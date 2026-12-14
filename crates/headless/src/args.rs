@@ -4,7 +4,7 @@ use clap::{Args, Parser, Subcommand, ValueEnum};
 use orbist_protocol::Role;
 
 #[derive(Parser)]
-#[command(name = "orbist-headless")]
+#[command(name = "orbist-headless", version)]
 pub(crate) struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -69,6 +69,28 @@ pub(crate) struct NodeArgs {
     pub name: Option<String>,
     #[arg(long, required_if_eq("kind", "loopback"))]
     pub tailnet: Option<String>,
+    #[command(flatten)]
+    pub update: UpdateArgs,
+}
+
+#[derive(Args, Clone)]
+pub(crate) struct UpdateArgs {
+    #[arg(long = "update-manifest", value_name = "URL")]
+    pub manifest: Option<String>,
+    #[arg(
+        long = "update-key",
+        value_name = "MINISIGN_KEY",
+        env = "ORBIST_UPDATE_KEY"
+    )]
+    pub key: Option<String>,
+    #[arg(long = "update-automatic")]
+    pub automatic: bool,
+    #[arg(
+        long = "update-interval",
+        value_name = "SECONDS",
+        default_value_t = 21600
+    )]
+    pub interval: u64,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]

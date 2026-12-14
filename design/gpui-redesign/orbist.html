@@ -85,6 +85,7 @@
   .statusbar .i { width: 13px; height: 13px; }
   .statusbar .row { gap: 6px; }
   .statusbar .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .statusbar .quota-switch { gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .statusbar .quota { width: 34px; height: 4px; border-radius: 6px; background: var(--raised); overflow: hidden; }
   .statusbar .quota::after { content: ""; display: block; width: var(--quota); height: 100%; background: var(--cyan); opacity: .62; }
   .rail { width: 51px; flex: 0 0 auto; background: #070a12; padding: 13px 0; display: flex; flex-direction: column; align-items: center; gap: 8px; border-right: 1px solid var(--line); }
@@ -596,8 +597,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   <footer class="statusbar row mono" aria-label="Workspace status">
     <span class="row grow" id="footer-scope"></span>
     <span class="row"><span class="dot cyan" id="footer-dot" aria-hidden="true"></span><span id="footer-device"></span></span>
-    <span class="status-quotas"><span class="row">Codex <span class="quota" style="--quota:72%" role="img" aria-label="72% of Codex allowance used"></span></span></span>
-    <span class="status-quotas"><span class="row">Claude <span class="quota" style="--quota:38%" role="img" aria-label="38% of Claude allowance used"></span></span></span>
+    <span class="status-quotas"><button type="button" class="row quota-switch" data-provider="Codex" aria-label="Codex quota 72% used">Codex <span class="quota" style="--quota:72%" aria-hidden="true"></span></button></span>
+    <span class="status-quotas"><button type="button" class="row quota-switch" data-provider="Claude" aria-label="Claude quota 38% used">Claude <span class="quota" style="--quota:38%" aria-hidden="true"></span></button></span>
     <span class="view-label">Local simulation</span>
   </footer>
 </div>
@@ -903,6 +904,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const items = orderedCrew();
     modal("Crew board", items.length ? '<div class="list">' + items.map(taskRow).join("") + "</div>" : '<p class="muted">No work queued. Send a request to give this first mate a task.</p>', { label: project().name, wide: true });
   }
+  const accounts = { Claude: ["Personal", "Team seat"], Codex: ["Work", "Studio"] };
+  function openAccounts(provider) {
+    const chosen = (state.accounts || {})[provider] || accounts[provider][0];
+    modal(provider + " account", '<div class="list">' + accounts[provider].map(name => `<button class="list-row" type="button" data-account="${name}" aria-pressed="${name === chosen}"><span class="grow">${name}</span></button>`).join("") + "</div>", { label: "Status bar" });
+    $("overlay-content").querySelectorAll("[data-account]").forEach(button => button.addEventListener("click", () => {
+      state.accounts = { ...state.accounts, [provider]: button.dataset.account };
+      save();
+      $("overlay").close();
+      announce(provider + " account: " + button.dataset.account + ".");
+    }));
+  }
+  document.querySelectorAll(".quota-switch").forEach(button => button.addEventListener("click", () => openAccounts(button.dataset.provider)));
   function openCards() {
     const items = openCardKeys();
     modal("Cards", items.length ? '<div class="list">' + items.map(taskRow).join("") + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });

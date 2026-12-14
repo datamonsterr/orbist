@@ -31,6 +31,13 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Profile**: Personal, Worker or Restricted; it bounds which granted capabilities reach a device.
 - **Provisioned tool**: a dependency staged in the workspace and published only after its pinned digest matches.
 - **Reuse provenance**: origin, pinned revision, digest, license and capture kind recorded in `parity/reuse.toml`.
+- **Ruling**: the gate's stored permission and policy revision for an action; an operation built on an older revision is stale.
+- **Verified combination**: a harness, sign-in method and model variant that a probe confirmed; nothing else is offered.
+- **Quota window**: the reset period of an allowance. A sample from an older window is ignored and one from the same window can only lower it.
+- **Allowance**: Unknown, Stale or Fresh; only a fresh, non-zero one authorizes spending.
+- **Route table**: rules from task kind, level and stage to an account pool; preview never consumes a turn.
+- **Lesson** and **runbook**: project-scoped taught knowledge; a disabled runbook is not applied automatically.
+- **Suggestion**: advice cited by at least two distinct pieces of evidence; dismissal holds until new evidence arrives.
 - **Scenario test**: a multi-device simulation test in `crates/sim/tests/` that runs a spec journey.
 
 ## Decisions
@@ -45,3 +52,5 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - Task retention removes only closed, unpinned, unblocked tasks; history export is scrubbed and omits receipts.
 - Warm attach requires the checkpointed nonce, account, session, workspace and generation; otherwise the gap says to reconstruct.
 - [ADR 0005](docs/adr/0005-replication.md): replicated log, elections, fencing, effect journal and checkpoints.
+- The effect gate derives permission, staleness, scope and peer trust itself; callers supply only the effect, operation, peer and time.
+- An Always grant releases work held on an identical operation.

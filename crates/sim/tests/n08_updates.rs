@@ -291,7 +291,6 @@ async fn recover_interrupted_install() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E26"]
 async fn restore_backup() -> Result {
     for failure in ["restart failed", "health check failed", "migration failed"] {
         let mut sim = offered().await?;
@@ -328,7 +327,6 @@ async fn restore_backup() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E27"]
 async fn fence_unsafe_reader() -> Result {
     let mut sim = offered().await?;
     sim.act(

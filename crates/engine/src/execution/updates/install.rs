@@ -130,14 +130,44 @@ fn restart(
     offered: &ReleaseManifest,
     host: &mut impl UpdateHost,
 ) -> Result<(), UpdateError> {
-    host.apply(&offered.version, InstallStep::Swap)?;
-    host.apply(&offered.version, InstallStep::Migrate)?;
-    host.apply(&offered.version, InstallStep::Health)?;
+    for step in [InstallStep::Swap, InstallStep::Migrate, InstallStep::Health] {
+        match host.apply(&offered.version, step) {
+            Ok(()) => {}
+            Err(InstallError::Crashed) => return Err(UpdateError::Interrupted),
+            Err(InstallError::Failed(reason)) => {
+                return roll_back(journal, name, machine, &offered.version, reason, host);
+            }
+        }
+    }
     machine.enter(Phase::Healthy);
     machine.enter(Phase::Admitting);
     machine.installation.version.clone_from(&offered.version);
     machine.installation.channel = offered.channel;
     machine.target = None;
     machine.status = vec!["healthy".to_owned()];
+    save(journal, name, machine)
+}
+
+fn roll_back(
+    journal: &mut impl Durable,
+    name: &str,
+    machine: &mut UpdateState,
+    failed: &str,
+    reason: String,
+    host: &mut impl UpdateHost,
+) -> Result<(), UpdateError> {
+    machine.target = None;
+    if host.restore(&machine.installation.version) {
+        machine.phase = Phase::Idle;
+        machine.blocked.push(failed.to_owned());
+        machine.status = vec![
+            "rolled back".to_owned(),
+            reason,
+            "manual recovery".to_owned(),
+        ];
+    } else {
+        machine.phase = Phase::Stranded;
+        machine.status = vec!["manual recovery".to_owned(), "missing backup".to_owned()];
+    }
     save(journal, name, machine)
 }

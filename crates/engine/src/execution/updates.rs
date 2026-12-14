@@ -67,6 +67,7 @@ pub trait UpdateHost {
     fn platform_signed(&self, payload: &[u8]) -> bool;
     fn free_bytes(&self) -> u64;
     fn reads_current_data(&self, version: &str) -> bool;
+    fn restore(&mut self, version: &str) -> bool;
     fn apply(&mut self, version: &str, step: InstallStep<'_>) -> Result<(), InstallError>;
 }
 
@@ -114,6 +115,7 @@ pub enum Phase {
     Restarting,
     Healthy,
     Admitting,
+    Stranded,
 }
 
 impl Phase {
@@ -129,6 +131,7 @@ impl Phase {
             Self::Restarting => "restarting",
             Self::Healthy => "healthy",
             Self::Admitting => "admitting",
+            Self::Stranded => "stranded",
         }
     }
 }
@@ -143,6 +146,7 @@ pub struct UpdateState {
     pub events: Vec<String>,
     offered: Option<String>,
     target: Option<String>,
+    blocked: Vec<String>,
 }
 
 impl UpdateState {
@@ -160,7 +164,7 @@ impl UpdateState {
     pub const fn admits(&self) -> bool {
         !matches!(
             self.phase,
-            Phase::Draining | Phase::Staged | Phase::Restarting | Phase::Healthy
+            Phase::Draining | Phase::Staged | Phase::Restarting | Phase::Healthy | Phase::Stranded
         )
     }
 
@@ -187,6 +191,10 @@ impl UpdateState {
     }
 
     fn check(&mut self) -> bool {
+        let retries = self.manifest().ok().flatten();
+        if retries.is_some_and(|offered| self.blocked.contains(&offered.version)) {
+            return false;
+        }
         self.enter(Phase::Checking);
         if let Some(guidance) = self.installation.owner.guidance() {
             self.status = vec![guidance];

@@ -41,6 +41,7 @@ pub(crate) struct Rig {
     crash: Option<String>,
     data: String,
     backup: Option<String>,
+    unopened: bool,
 }
 
 impl UpdateHost for Rig {
@@ -54,6 +55,17 @@ impl UpdateHost for Rig {
 
     fn download(&mut self, url: &str) -> Option<Vec<u8>> {
         Some(url.as_bytes().to_vec())
+    }
+
+    fn restore(&mut self, _version: &str) -> bool {
+        if self.has("backup missing after incompatible migration") {
+            self.unopened = true;
+            return false;
+        }
+        if let Some(backup) = self.backup.take() {
+            self.data = backup;
+        }
+        true
     }
 
     fn metadata_signed(&self, _manifest: &str) -> bool {
@@ -92,6 +104,15 @@ impl UpdateHost for Rig {
         if self.crash.as_deref() == Some(point) {
             self.crash = None;
             return Err(InstallError::Crashed);
+        }
+        let failure = match step {
+            InstallStep::Swap => "restart failed",
+            InstallStep::Migrate => "migration failed",
+            InstallStep::Health => "health check failed",
+            InstallStep::Stage(_) => return Ok(()),
+        };
+        if self.has(failure) {
+            return Err(InstallError::Failed(failure.to_owned()));
         }
         Ok(())
     }
@@ -365,7 +386,14 @@ impl Sim {
                 .rigs
                 .get(device)
                 .into_iter()
-                .flat_map(|rig| [rig.data.clone(), "compatible".to_owned()])
+                .flat_map(|rig| {
+                    let reader = if rig.unopened {
+                        "unopened"
+                    } else {
+                        "compatible"
+                    };
+                    [rig.data.clone(), reader.to_owned()]
+                })
                 .collect()));
         }
         let field: fn(execution::UpdateState) -> Vec<String> = match record {

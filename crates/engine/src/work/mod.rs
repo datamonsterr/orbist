@@ -4,6 +4,7 @@ mod browsers;
 mod conversations;
 mod copies;
 mod crew;
+mod delivery;
 mod drift;
 mod evidence;
 mod heavy;
@@ -43,9 +44,14 @@ pub use crew::{
     CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, reviews,
     revise_plan, run_plan,
 };
+pub use delivery::{
+    DeliveryError, Waiting, mergeable, propose_head, record_review, record_verification,
+    request_review,
+};
 pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
-    Resume, evidence, finish_task, finished_tasks, intend_edit, record_check, require, resume_point,
+    Resume, evidence, finish_task, finish_verified, finished_tasks, intend_edit, record_check,
+    require, resume_point,
 };
 pub use heavy::{
     HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,

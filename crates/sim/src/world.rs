@@ -77,6 +77,7 @@ pub(crate) struct World {
     pub(crate) openers: BTreeSet<String>,
     pub(crate) transfers: BTreeMap<String, (String, String)>,
     pub(crate) viewed: BTreeMap<(String, String), String>,
+    pub(crate) batch: Vec<String>,
     pub(crate) waiting: Vec<(String, Option<String>)>,
     pub(crate) typed: BTreeMap<String, Vec<String>>,
     pub(crate) now: u64,

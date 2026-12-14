@@ -7,7 +7,7 @@ use orbist_engine::execution::{
 };
 
 use orbist_domain::tasks::TaskId;
-use orbist_engine::work::{Unprepared, prepare_copy};
+use orbist_engine::work::{self, Unprepared, prepare_copy};
 use orbist_net::Transport;
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 
@@ -56,6 +56,9 @@ impl Sim {
             Record::Owner(task) => self
                 .controller(task)
                 .map(|held| held.map_or_else(|| self.owners(task), |holder| vec![holder])),
+            Record::Grants(subject) if world.batch.iter().any(|member| member == subject) => {
+                work::grants(&self.coordinator, subject).map_err(|_| FAILED)
+            }
             Record::Inputs(task) => Ok(world.typed.get(task).cloned().unwrap_or_default()),
             Record::Account(task) => self.chosen(task, "account"),
             Record::Model(task) => self.chosen(task, "model"),
@@ -106,6 +109,9 @@ impl Sim {
             Action::Launch(_) | Action::Discover(_) => {}
             Action::Place(task, machine) => self.launch(task, Some(machine))?,
             Action::Batch(tasks) => self.batch(tasks)?,
+            Action::Pause(task) if self.world.batch.iter().any(|member| member == task) => {
+                self.pause_batch_member(task)?;
+            }
             Action::Slots(machine, value) => self.slots(machine, value)?,
             Action::Prepare(task) if device == self.home => self.prepare(task)?,
             Action::Prepare(task) if self.world.faults.contains_key(device) => {
@@ -455,7 +461,27 @@ impl Sim {
                 known.priority = Priority::Interactive;
             }
             set_demand(&mut journal, task, &known).map_err(|_| FAILED)?;
+            self.world.batch.push(task.to_owned());
             self.launch(task, None)?;
+        }
+        Ok(())
+    }
+
+    fn pause_batch_member(&mut self, paused: &str) -> Result<(), Unsupported> {
+        let mut journal = self.world.journal(&self.world.home)?;
+        execution::queue(&mut journal, paused).map_err(|_| FAILED)?;
+        execution::release(&mut journal, paused).map_err(|_| FAILED)?;
+        let siblings: Vec<TaskId> = self
+            .world
+            .batch
+            .iter()
+            .filter(|member| *member != paused)
+            .map(|member| TaskId(member.clone()))
+            .collect();
+        for sibling in
+            work::finish_verified(&mut self.coordinator, &siblings).map_err(|_| FAILED)?
+        {
+            self.release(&sibling.0)?;
         }
         Ok(())
     }

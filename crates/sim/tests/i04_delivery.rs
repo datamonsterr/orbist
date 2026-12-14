@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E03"]
 async fn isolate_delivery_batch() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Grant("A", "check"))?;

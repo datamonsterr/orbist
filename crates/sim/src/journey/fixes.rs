@@ -58,6 +58,9 @@ impl Sim {
                 .insert(device.to_owned(), directory);
         }
         let path = self.world.fixes.sources[device].path().join(name);
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).map_err(|_| FAILED)?;
+        }
         fs::write(path, content).map_err(|_| FAILED)?;
         self.world.service.apply(device, &format!("edit:{name}"));
         Ok(())

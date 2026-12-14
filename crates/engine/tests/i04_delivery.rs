@@ -4,9 +4,13 @@ mod support;
 
 use std::{fs, path::Path, process::Command};
 
+use orbist_domain::tasks::TaskId;
 use orbist_engine::work::{
-    RegistryError, cancel_setup, finish_setup, register, registered, removal_scope, remove_project,
+    DeliveryError, RegistryError, Waiting, cancel_setup, finish_setup, grant, mergeable,
+    propose_head, record_review, record_verification, register, registered, removal_scope,
+    remove_project, request_review, revoke_grants,
 };
+use orbist_fleet::Coordinator;
 use support::{home, scratch};
 
 fn init(path: &Path) {
@@ -63,4 +67,65 @@ fn recover_setup_removal() {
         fs::read_to_string(repository.join("draft.txt")).unwrap(),
         "unsaved"
     );
+}
+
+fn verified(home: &mut Coordinator, task: &TaskId, revision: &str) {
+    propose_head(home, task, "author", revision).unwrap();
+    record_verification(home, task, revision, true).unwrap();
+}
+
+#[test]
+fn enforce_review_override() {
+    let path = scratch("review");
+    let mut home = home(&path);
+    let task = TaskId("app".to_owned());
+    grant(&mut home, "app", "merge").unwrap();
+    verified(&mut home, &task, "v1");
+    assert_eq!(mergeable(&home, &task).unwrap(), "v1");
+
+    request_review(&mut home, &task).unwrap();
+    assert_eq!(held(&home, &task), Waiting::Review);
+    assert_eq!(
+        record_review(&mut home, &task, "author", "v1", true),
+        Err(DeliveryError::OwnReview)
+    );
+    assert_eq!(held(&home, &task), Waiting::Review);
+
+    record_review(&mut home, &task, "reviewer", "v1", false).unwrap();
+    assert_eq!(held(&home, &task), Waiting::Review);
+    record_review(&mut home, &task, "reviewer", "v1", true).unwrap();
+    assert_eq!(mergeable(&home, &task).unwrap(), "v1");
+
+    revoke_grants(&mut home, "app").unwrap();
+    assert_eq!(held(&home, &task), Waiting::Grant);
+}
+
+#[test]
+fn invalidate_review_on_push() {
+    let path = scratch("push");
+    let mut home = home(&path);
+    let task = TaskId("app".to_owned());
+    grant(&mut home, "app", "merge").unwrap();
+    assert_eq!(held(&home, &task), Waiting::Head);
+    request_review(&mut home, &task).unwrap();
+    verified(&mut home, &task, "v1");
+    record_review(&mut home, &task, "reviewer", "v1", true).unwrap();
+
+    propose_head(&mut home, &task, "author", "v2").unwrap();
+    assert_eq!(held(&home, &task), Waiting::Check);
+    record_verification(&mut home, &task, "v1", true).unwrap();
+    assert_eq!(held(&home, &task), Waiting::Check);
+    record_verification(&mut home, &task, "v2", true).unwrap();
+    assert_eq!(held(&home, &task), Waiting::Review);
+    record_review(&mut home, &task, "reviewer", "v1", true).unwrap();
+    assert_eq!(held(&home, &task), Waiting::Review);
+    record_review(&mut home, &task, "reviewer", "v2", true).unwrap();
+    assert_eq!(mergeable(&home, &task).unwrap(), "v2");
+}
+
+fn held(home: &Coordinator, task: &TaskId) -> Waiting {
+    match mergeable(home, task) {
+        Err(DeliveryError::Waiting(waiting)) => waiting,
+        other => panic!("{other:?}"),
+    }
 }

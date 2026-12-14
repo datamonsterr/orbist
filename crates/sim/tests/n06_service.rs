@@ -48,7 +48,6 @@ async fn reboot_across_publication() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E22"]
 async fn deduplicate_recovery() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[]).await?;
     sim.act("home", Action::Launch("done"))?;
@@ -70,7 +69,6 @@ async fn deduplicate_recovery() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E23"]
 async fn hold_effect_across_boot() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("service", Role::Worker)]).await?;
     sim.act("home", Action::CrashAt("after effect"))?;

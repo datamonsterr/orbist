@@ -63,7 +63,10 @@ pub fn queue(journal: &mut impl Durable, id: &str) -> Result<(), ReplicaError> {
 }
 
 pub fn queued(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
-    journal::scan(journal, "queued/")
+    let mut queued: Vec<String> = journal::scan(journal, "queued/")?;
+    let held: Vec<(String, String)> = journal::scan(journal, "held/")?;
+    queued.extend(held.into_iter().map(|(subject, _)| subject));
+    Ok(queued)
 }
 
 pub fn commit(journal: &mut impl Durable, request: &Request<'_>) -> Result<Admission, Refused> {

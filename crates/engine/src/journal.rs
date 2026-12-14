@@ -68,3 +68,7 @@ pub(crate) fn scan<V: DeserializeOwned>(
         .map(|record| serde_json::from_value(record.value).map_err(Into::into))
         .collect()
 }
+
+pub(crate) fn held_key(subject: &str) -> String {
+    format!("held/{subject}")
+}

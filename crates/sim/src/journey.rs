@@ -11,6 +11,7 @@ use crate::{
     world::{FAILED, SECRET},
 };
 
+mod briefs;
 pub(crate) mod execution;
 pub(crate) mod recovery;
 pub(crate) mod settings;
@@ -284,8 +285,17 @@ impl Sim {
 
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
-        if matches!(action, Action::Invoke(_, SECRET)) && !self.redeem_secret(device)? {
-            return Ok(());
+        match action {
+            Action::Invoke(_, SECRET) if !self.redeem_secret(device)? => return Ok(()),
+            Action::CreateProject(name, summary) => return self.create_project(name, summary),
+            Action::Brief(_) => return self.brief(device),
+            Action::Dispatch(project, task) => return self.dispatch(device, project, task),
+            Action::Fault(fault) => return self.fault(device, fault),
+            Action::Restrict(subject, reason) if !self.world.gated.contains(subject) => {
+                return self.restrict_project(subject, reason);
+            }
+            Action::Grant(subject, capability) => self.grant_subject(subject, capability)?,
+            _ => {}
         }
         let world = &mut self.world;
         match action {
@@ -311,7 +321,6 @@ impl Sim {
             Action::Commit(message) => world.checkpoints.commit(device, message),
             Action::Checkpoint(_) => world.checkpoints.checkpoint(device),
             Action::Restore(_) => world.checkpoints.restore(device),
-            Action::Fault("lose fence ack") => Ok(()),
             Action::Fence(prior) => world.fence_off(device, prior),
             Action::ManualRecovery(proof) => world.recover(device, proof == "confirmed"),
             Action::Promote => world.promote(device),
@@ -346,11 +355,23 @@ impl Sim {
             Ok(values.get(device).cloned().unwrap_or_default())
         };
         match record {
+            Record::Instructions(subject) if world.order(device, subject).is_some() => Ok(world
+                .order(device, subject)
+                .map_or_else(Vec::new, |order| order.instructions.clone())),
             Record::Instructions(tab) => work::instructions(world, &self.coordinator, tab),
             Record::Session(tab) => work::session(world, &self.coordinator, tab),
             Record::Focus => work::focus(world, &self.coordinator, device),
             Record::Applied(name) => world.applied(device, name),
             Record::Conflict(name) => world.conflicts(device, name),
+            Record::Brief => self.briefed(device),
+            Record::Grants(subject) if world.order(device, subject).is_some() => Ok(world
+                .order(device, subject)
+                .map_or_else(Vec::new, |order| order.grants.clone())),
+            Record::Launches => Ok(world
+                .orders
+                .iter()
+                .map(|(_, order)| order.attempt.task_id.0.clone())
+                .collect()),
             Record::Draft(tab) => work::draft(world, &self.coordinator, tab),
             Record::Tasks(tab) => work::tasks(world, &self.coordinator, tab),
             Record::Conversation(tab) => work::conversation(world, &self.coordinator, tab),
@@ -372,7 +393,7 @@ impl Sim {
             Record::Queue => execution::queued(world, device),
             Record::Disclosures => self.disclosures(device),
             Record::Effects => Ok(world.service.effects(device, &world.home)),
-            Record::Prompts | Record::Launches => Ok(Vec::new()),
+            Record::Prompts => Ok(Vec::new()),
             _ => Err(Unsupported("history")),
         }
     }

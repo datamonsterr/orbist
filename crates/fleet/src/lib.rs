@@ -35,4 +35,10 @@ pub use replica::{Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};
 
 const PROGRESS_STEPS: &str = "progress-steps";
-const CAPABILITIES: &[&str] = &["assignment", "heartbeat", "reconcile", PROGRESS_STEPS];
+const CAPABILITIES: &[&str] = &[
+    "assignment",
+    "heartbeat",
+    "reconcile",
+    PROGRESS_STEPS,
+    orbist_protocol::PROJECT_GRANTS,
+];

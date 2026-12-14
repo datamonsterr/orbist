@@ -8,7 +8,7 @@ use std::{
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_fleet::{Custodian, Fence, Link, Replica, Replicated, Topology};
-use orbist_protocol::Role;
+use orbist_protocol::{Role, TaskOrder};
 use orbist_store::Store;
 use secrecy::SecretString;
 
@@ -62,6 +62,7 @@ pub(crate) struct World {
     pub(crate) custodian: Custodian,
     pub(crate) now: u64,
     pub(crate) settings: Settings,
+    pub(crate) orders: Vec<(String, TaskOrder)>,
     pub(crate) refusals: BTreeMap<String, Vec<String>>,
     pub(crate) results: BTreeMap<String, Vec<String>>,
     pub(crate) fence: Option<Fence>,
@@ -245,6 +246,13 @@ impl World {
                 .cloned()
                 .unwrap_or_default(),
         }
+    }
+
+    pub(crate) fn order(&self, device: &str, task: &str) -> Option<&TaskOrder> {
+        self.orders
+            .iter()
+            .find(|(worker, order)| worker == device && order.attempt.task_id.0 == task)
+            .map(|(_, order)| order)
     }
 
     pub(crate) fn open_project(&mut self, name: &str) -> NavigationTarget {

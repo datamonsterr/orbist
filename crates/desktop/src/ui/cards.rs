@@ -309,7 +309,11 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
             div()
                 .flex()
                 .gap(px(6.0))
-                .child(icon("check", 12.0, theme::accent()))
+                .child(icon(
+                    if index == 1 { "shield" } else { "check" },
+                    12.0,
+                    theme::accent(),
+                ))
                 .child(
                     line(("why", index), mask(&sentence))
                         .flex_1()

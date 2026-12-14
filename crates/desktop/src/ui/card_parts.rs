@@ -408,6 +408,19 @@ pub fn required_lead(card: &Card) -> AnyElement {
         .into_any_element()
 }
 
+fn ringed(glyph: &str, tone: gpui::Hsla) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(22.0))
+        .rounded_full()
+        .border_1()
+        .border_color(tone.opacity(0.5))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(glyph, 12.0, tone))
+}
+
 pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     card.details
         .iter()
@@ -450,9 +463,8 @@ pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(icon(
+                    .child(ringed(
                         if command.is_some() { "terminal" } else { glyph },
-                        13.0,
                         tone,
                     ))
                     .child(

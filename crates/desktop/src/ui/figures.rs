@@ -78,7 +78,7 @@ pub fn radar(card: &Card) -> AnyElement {
     .absolute()
     .size_full();
     let labels = (0..5).zip(AXES).map(|(index, name)| {
-        let (x, y) = corner(index, 54.0);
+        let (x, y) = corner(index, 57.0);
         mono(crate::locale::shown(name), 9.0)
             .absolute()
             .left(px(x - match index {
@@ -265,6 +265,24 @@ pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
         .collect()
 }
 
+fn divider() -> gpui::Div {
+    let handle = div()
+        .absolute()
+        .left(px(-7.0))
+        .top(px(34.0))
+        .size(px(16.0))
+        .rounded_full()
+        .border_2()
+        .border_color(theme::accent())
+        .bg(theme::surface());
+    div()
+        .relative()
+        .w(px(2.0))
+        .h_full()
+        .bg(theme::accent())
+        .child(handle)
+}
+
 pub fn before_after() -> AnyElement {
     let half = |accent: bool| {
         let bar = move |width: f32| {
@@ -301,7 +319,7 @@ pub fn before_after() -> AnyElement {
                 .border_color(theme::hairline())
                 .bg(theme::surface())
                 .child(half(false))
-                .child(div().w(px(2.0)).h_full().bg(theme::accent()))
+                .child(divider())
                 .child(half(true)),
         )
         .child(

@@ -1,12 +1,14 @@
+mod embedded;
 mod local_api;
 mod memory;
 mod tailscale;
 
 use std::{future::Future, io, net::SocketAddr};
 
+pub use embedded::{EmbeddedConfig, EmbeddedNode};
 pub use local_api::{LocalApi, LocalApiError, LocalStatus};
 pub use memory::{MemoryConnection, MemoryNetwork, MemoryTransport};
-use orbist_protocol::{PeerIdentity, TailnetId};
+use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 pub use tailscale::{SystemNode, TailnetNode, TailscaleConnection, TailscaleTransport};
 
 pub const MAX_FRAME_BYTES: usize = 1 << 20;
@@ -35,6 +37,26 @@ pub enum NetError {
     Io(#[from] io::Error),
     #[error(transparent)]
     LocalApi(#[from] LocalApiError),
+    #[error("authorize this device at {0}")]
+    Unauthorized(String),
+    #[error("{0} is not a known node in this tailnet")]
+    UnknownPeer(SocketAddr),
+    #[error("built-in Tailscale failed: {0}")]
+    Embedded(String),
+}
+
+#[must_use]
+pub fn embedded_identity(
+    stable_id: &str,
+    hostname: &str,
+    tailnet: Option<&str>,
+) -> Option<PeerIdentity> {
+    let tailnet = tailnet.filter(|tailnet| !tailnet.is_empty())?;
+    Some(PeerIdentity {
+        node_key: NodeKey(stable_id.to_owned()),
+        tailnet_id: TailnetId(tailnet.to_owned()),
+        device_name: hostname.to_owned(),
+    })
 }
 
 pub fn verify_pinned(found: &PeerIdentity, pinned: &PeerIdentity) -> Result<(), NetError> {

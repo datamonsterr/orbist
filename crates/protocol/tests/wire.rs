@@ -11,7 +11,7 @@ fn advertisement(major: u16, capabilities: &[&str]) -> Advertisement {
 
 #[test]
 fn unknown_response_fields_are_tolerated() {
-    let wire = br#"{"major":16,"minor":9,"later":true,"message":{"type":"welcome","body":{"advertisement":{"version":{"major":16,"minor":9},"capabilities":["new-thing"],"extra":1},"extra":[]}}}"#;
+    let wire = br#"{"major":16,"minor":9,"later":true,"message":{"type":"welcome","body":{"advertisement":{"version":{"major":16,"minor":9},"capabilities":["new-thing"],"extra":1},"role":"worker","extra":[]}}}"#;
     let envelope = Envelope::decode(wire).unwrap();
     assert!(matches!(envelope.message, Message::Welcome { .. }));
 }

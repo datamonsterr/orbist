@@ -7,7 +7,8 @@ mod version;
 pub use error::{ProtocolError, Refusal};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
 pub use message::{
-    AttemptReport, AttemptState, Envelope, Heartbeat, Message, PairingAccept, Timestamp,
+    AttemptReport, AttemptState, Envelope, Heartbeat, Message, PairingAccept, Progress,
+    ProgressStep, Timestamp,
 };
 pub use pairing::{HomePin, PairingOffer};
 pub use version::{

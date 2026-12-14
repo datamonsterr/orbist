@@ -44,7 +44,7 @@ async fn whois_yields_the_stable_node_tailnet_and_device_name() {
     let socket = serve_local_api(
         "whois",
         "200 OK",
-        r#"{"Node":{"StableID":"nStable","StableTailnetID":"TTail","ComputedName":"dat-1","New":1},"UserProfile":{}}"#,
+        r#"{"Node":{"StableID":"nStable","Name":"dat-1.acme.ts.net.","New":1},"UserProfile":{}}"#,
     );
     let peer = LocalApi::new(socket)
         .whois(SocketAddr::from(([100, 64, 0, 2], 1)))
@@ -54,7 +54,7 @@ async fn whois_yields_the_stable_node_tailnet_and_device_name() {
         peer,
         PeerIdentity {
             node_key: NodeKey("nStable".into()),
-            tailnet_id: TailnetId("TTail".into()),
+            tailnet_id: TailnetId("acme.ts.net".into()),
             device_name: "dat-1".into(),
         }
     );
@@ -65,12 +65,12 @@ async fn whois_without_a_tailnet_id_fails_closed() {
     let socket = serve_local_api(
         "no-tailnet",
         "200 OK",
-        r#"{"Node":{"StableID":"nStable","ComputedName":"dat-1"}}"#,
+        r#"{"Node":{"StableID":"nStable","Name":"dat-1"}}"#,
     );
     let result = LocalApi::new(socket)
         .whois(SocketAddr::from(([100, 64, 0, 2], 1)))
         .await;
-    assert!(matches!(result, Err(LocalApiError::Decode(_))));
+    assert!(matches!(result, Err(LocalApiError::NoTailnet)));
 }
 
 #[tokio::test]

@@ -6,7 +6,7 @@ use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use install::{InstallError, InstallStep, scheduled_check, update_now};
+pub use install::{InstallError, InstallStep, advance, cancel, scheduled_check, update_now};
 pub use manifest::{Artifact, Change, ReleaseChannel, ReleaseManifest, release_version};
 pub use verify::Rejection;
 
@@ -30,7 +30,35 @@ impl From<InstallError> for UpdateError {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Blocker {
+    Timeout,
+    UncertainEffect,
+    LostQuorum,
+    Cancelled,
+}
+
+impl Blocker {
+    const fn reason(self) -> &'static str {
+        match self {
+            Self::Timeout => "timeout",
+            Self::UncertainEffect => "uncertain effect",
+            Self::LostQuorum => "lost quorum",
+            Self::Cancelled => "cancel",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum Drain {
+    #[default]
+    Quiet,
+    Busy,
+    Blocked(Blocker),
+}
+
 pub trait UpdateHost {
+    fn drain(&mut self) -> Drain;
     fn target(&self) -> (String, String);
     fn download(&mut self, url: &str) -> Option<Vec<u8>>;
     fn metadata_signed(&self, manifest: &str) -> bool;
@@ -126,9 +154,31 @@ impl UpdateState {
         self.status = vec![message.to_owned()];
     }
 
+    #[must_use]
+    pub const fn admits(&self) -> bool {
+        !matches!(
+            self.phase,
+            Phase::Draining | Phase::Staged | Phase::Restarting | Phase::Healthy
+        )
+    }
+
+    fn defer(&mut self, blocker: Blocker) {
+        self.phase = Phase::Idle;
+        self.target = None;
+        self.status = vec!["deferred".to_owned(), blocker.reason().to_owned()];
+    }
+
     fn manifest(&self) -> Result<Option<ReleaseManifest>, UpdateError> {
         Ok(self
             .offered
+            .as_deref()
+            .map(serde_json::from_str)
+            .transpose()?)
+    }
+
+    fn targeted(&self) -> Result<Option<ReleaseManifest>, UpdateError> {
+        Ok(self
+            .target
             .as_deref()
             .map(serde_json::from_str)
             .transpose()?)

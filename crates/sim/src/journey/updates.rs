@@ -1,25 +1,50 @@
 use std::collections::BTreeSet;
 
 use orbist_engine::execution::{
-    self, InstallError, InstallOwner, InstallStep, Installation, ReleaseChannel, UpdateHost,
-    start_attempt,
+    self, Blocker, Drain, InstallError, InstallOwner, InstallStep, Installation, ReleaseChannel,
+    UpdateHost, save_point, start_attempt,
 };
 use orbist_fleet::hex;
+use orbist_store::Store;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
 use super::{Action, Record, Unsupported};
-use crate::{Sim, world::FAILED};
+use crate::{
+    Sim,
+    world::{FAILED, Scratch},
+};
 
 const BASE: &str = "https://datamonsterr.github.io/orbist/";
+
+pub(crate) struct Disk {
+    store: Store,
+    _directory: Scratch,
+}
+
+impl Disk {
+    fn create() -> Result<Self, Unsupported> {
+        let directory = Scratch::new()?;
+        let store = Store::open(&directory.path().join("updates.redb")).map_err(|_| FAILED)?;
+        Ok(Self {
+            store,
+            _directory: directory,
+        })
+    }
+}
 
 #[derive(Default)]
 pub(crate) struct Rig {
     offered: Option<(String, String)>,
     faults: BTreeSet<String>,
+    drain: Drain,
 }
 
 impl UpdateHost for Rig {
+    fn drain(&mut self) -> Drain {
+        self.drain
+    }
+
     fn target(&self) -> (String, String) {
         ("linux".to_owned(), "x86_64".to_owned())
     }
@@ -136,64 +161,122 @@ impl Sim {
         action: Action<'_>,
     ) -> Result<bool, Unsupported> {
         if let Action::Installed(version, name, install_owner) = action {
-            let mut journal = self.world.journal(&self.world.home)?;
             let installation = Installation {
                 version: version.to_owned(),
                 channel: channel(name),
                 owner: owner(install_owner),
             };
-            execution::register_install(&mut journal, device, installation).map_err(|_| FAILED)?;
+            if !self.world.disks.contains_key(device) {
+                self.world.disks.insert(device.to_owned(), Disk::create()?);
+            }
+            let disk = self.world.disks.get_mut(device).ok_or(FAILED)?;
+            execution::register_install(&mut disk.store, device, installation)
+                .map_err(|_| FAILED)?;
             self.world.rigs.entry(device.to_owned()).or_default();
             return Ok(true);
         }
         if !self.world.rigs.contains_key(device) {
             return Ok(false);
         }
-        let mut journal = self.world.journal(&self.world.home)?;
-        let rig = self
-            .world
-            .rigs
-            .get_mut(device)
-            .ok_or(Unsupported("no machine"))?;
+        if let Action::Release("deploy", _) = action {
+            self.act("home", Action::Grant("app", "deploy"))?;
+            return Ok(false);
+        }
+        let drain = self.drain_state(device)?;
+        let mut shared = self.world.journal(&self.world.home)?;
+        let (Some(rig), Some(disk)) = (
+            self.world.rigs.get_mut(device),
+            self.world.disks.get_mut(device),
+        ) else {
+            return Ok(false);
+        };
+        let journal = &mut disk.store;
+        let before = execution::update_state(journal, device).map_err(|_| FAILED)?;
+        rig.drain = drain;
         match action {
+            Action::Start(_, worker) if worker == device && !before.admits() => {}
             Action::Start(task, worker) if worker == device => {
-                start_attempt(&mut journal, task).map_err(|_| FAILED)?;
+                start_attempt(&mut shared, task).map_err(|_| FAILED)?;
                 return Ok(false);
+            }
+            Action::Checkpoint(task) if device == self.home => {
+                save_point(&mut shared, task, "checkpoint").map_err(|_| FAILED)?;
+            }
+            Action::Updater("continue") => {
+                execution::advance_update(journal, device, rig).map_err(|_| FAILED)?;
+            }
+            Action::Updater("cancel") => {
+                execution::cancel_update(journal, device).map_err(|_| FAILED)?;
             }
             Action::UpdateFault(fault) => {
                 rig.faults.insert(fault.to_owned());
                 if let Some(manifest) = rig.manifest() {
-                    execution::offer_release(&mut journal, device, &manifest)
-                        .map_err(|_| FAILED)?;
+                    execution::offer_release(journal, device, &manifest).map_err(|_| FAILED)?;
                 }
             }
             Action::OfferUpdate(version, feed) => {
                 rig.offered = Some((version.to_owned(), feed.to_owned()));
                 let manifest = rig.manifest().ok_or(FAILED)?;
-                execution::offer_release(&mut journal, device, &manifest).map_err(|_| FAILED)?;
+                execution::offer_release(journal, device, &manifest).map_err(|_| FAILED)?;
             }
             Action::Updater("check now") => {
-                execution::check_updates(&mut journal, device).map_err(|_| FAILED)?;
+                execution::check_updates(journal, device).map_err(|_| FAILED)?;
             }
             Action::Updater("update now") => {
-                execution::update_now(&mut journal, device, rig).map_err(|_| FAILED)?;
+                execution::update_now(journal, device, rig).map_err(|_| FAILED)?;
             }
             Action::Updater("scheduled check") => {
-                execution::scheduled_check(&mut journal, device, rig).map_err(|_| FAILED)?;
+                execution::scheduled_check(journal, device, rig).map_err(|_| FAILED)?;
             }
             Action::Updater("enable automatic installation") => {
-                execution::set_automatic(&mut journal, device, true).map_err(|_| FAILED)?;
+                execution::set_automatic(journal, device, true).map_err(|_| FAILED)?;
             }
             Action::Updater("disable automatic installation") => {
-                execution::set_automatic(&mut journal, device, false).map_err(|_| FAILED)?;
+                execution::set_automatic(journal, device, false).map_err(|_| FAILED)?;
             }
             Action::Configure("update channel", selection) => {
-                execution::select_channel(&mut journal, device, channel(selection))
+                execution::select_channel(journal, device, channel(selection))
                     .map_err(|_| FAILED)?;
             }
             _ => return Ok(false),
         }
+        let after = execution::update_state(journal, device).map_err(|_| FAILED)?;
+        if device == self.home && after.installation.version != before.installation.version {
+            self.restart_service("update")?;
+        }
         Ok(true)
+    }
+
+    fn drain_state(&self, device: &str) -> Result<Drain, Unsupported> {
+        let rig = self
+            .world
+            .rigs
+            .get(device)
+            .ok_or(Unsupported("no machine"))?;
+        if rig.has("timeout") {
+            return Ok(Drain::Blocked(Blocker::Timeout));
+        }
+        if rig.has("uncertain effect") {
+            return Ok(Drain::Blocked(Blocker::UncertainEffect));
+        }
+        if device != self.home {
+            return Ok(Drain::Quiet);
+        }
+        let peers: Vec<&String> = self
+            .world
+            .rigs
+            .keys()
+            .filter(|peer| *peer != device)
+            .collect();
+        if !peers.is_empty() && peers.iter().all(|peer| !self.world.connected(device, peer)) {
+            return Ok(Drain::Blocked(Blocker::LostQuorum));
+        }
+        let journal = self.world.journal(&self.world.home)?;
+        let quiet = execution::attempts(&journal)
+            .map_err(|_| FAILED)?
+            .iter()
+            .all(|known| known.finished || known.point.is_some());
+        Ok(if quiet { Drain::Quiet } else { Drain::Busy })
     }
 
     pub(super) fn update_record(
@@ -201,7 +284,7 @@ impl Sim {
         device: &str,
         record: Record<'_>,
     ) -> Option<Result<Vec<String>, Unsupported>> {
-        self.world.rigs.get(device)?;
+        let disk = self.world.disks.get(device)?;
         if matches!(record, Record::Running) {
             return Some(self.world.journal(&self.world.home).and_then(|journal| {
                 Ok(execution::attempts(&journal)
@@ -212,6 +295,15 @@ impl Sim {
                     .collect())
             }));
         }
+        if let Record::Resumes(task) = record {
+            return Some(self.world.journal(&self.world.home).and_then(|journal| {
+                Ok(execution::resumed(&journal)
+                    .map_err(|_| FAILED)?
+                    .into_iter()
+                    .filter(|from| from.starts_with(task))
+                    .collect())
+            }));
+        }
         let field: fn(execution::UpdateState) -> Vec<String> = match record {
             Record::OrbistVersion => |machine| vec![machine.installation.version],
             Record::UpdateStatus => |machine| machine.status,
@@ -219,10 +311,10 @@ impl Sim {
             Record::UpdateCard(_) => |_| Vec::new(),
             _ => return None,
         };
-        Some(self.world.journal(&self.world.home).and_then(|journal| {
-            execution::update_state(&journal, device)
+        Some(
+            execution::update_state(&disk.store, device)
                 .map(field)
-                .map_err(|_| FAILED)
-        }))
+                .map_err(|_| FAILED),
+        )
     }
 }

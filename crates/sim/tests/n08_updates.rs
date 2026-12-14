@@ -200,7 +200,6 @@ async fn verify_before_drain() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E23"]
 async fn drain_crew() -> Result {
     let mut sim = offered().await?;
     sim.act("home", Action::Start("build", "home"))?;
@@ -224,7 +223,6 @@ async fn drain_crew() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E24"]
 async fn defer_unsafe_swap() -> Result {
     for reason in ["timeout", "cancel", "uncertain effect", "lost quorum"] {
         let mut sim = offered().await?;

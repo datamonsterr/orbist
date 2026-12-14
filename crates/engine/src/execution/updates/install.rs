@@ -1,7 +1,7 @@
 use orbist_fleet::Durable;
 
 use super::{
-    Phase, UpdateError, UpdateHost, UpdateState, load,
+    Blocker, Drain, Phase, UpdateError, UpdateHost, UpdateState, load,
     manifest::ReleaseManifest,
     save,
     verify::{fetch, verify},
@@ -27,6 +27,9 @@ pub fn update_now(
     host: &mut impl UpdateHost,
 ) -> Result<(), UpdateError> {
     let mut machine = load(journal, name)?;
+    if !machine.admits() {
+        return Ok(());
+    }
     if machine.phase != Phase::Available && !machine.check() {
         return save(journal, name, &machine);
     }
@@ -41,9 +44,40 @@ pub fn update_now(
         return save(journal, name, &machine);
     }
     machine.enter(Phase::Draining);
-    machine.target = machine.offered.clone();
+    machine.target.clone_from(&machine.offered);
+    machine.status = vec!["draining".to_owned()];
     save(journal, name, &machine)?;
-    commit(journal, name, &mut machine, &offered, host)
+    advance(journal, name, host)
+}
+
+pub fn advance(
+    journal: &mut impl Durable,
+    name: &str,
+    host: &mut impl UpdateHost,
+) -> Result<(), UpdateError> {
+    let mut machine = load(journal, name)?;
+    if machine.phase != Phase::Draining {
+        return Ok(());
+    }
+    let Some(target) = machine.targeted()? else {
+        return Ok(());
+    };
+    match host.drain() {
+        Drain::Busy => Ok(()),
+        Drain::Blocked(blocker) => {
+            machine.defer(blocker);
+            save(journal, name, &machine)
+        }
+        Drain::Quiet => commit(journal, name, &mut machine, &target, host),
+    }
+}
+
+pub fn cancel(journal: &mut impl Durable, name: &str) -> Result<(), UpdateError> {
+    let mut machine = load(journal, name)?;
+    if machine.phase == Phase::Draining {
+        machine.defer(Blocker::Cancelled);
+    }
+    save(journal, name, &machine)
 }
 
 pub fn scheduled_check(
@@ -80,5 +114,6 @@ fn commit(
     machine.installation.version.clone_from(&offered.version);
     machine.installation.channel = offered.channel;
     machine.target = None;
+    machine.status = vec!["healthy".to_owned()];
     save(journal, name, machine)
 }

@@ -53,7 +53,7 @@ impl Sim {
         Ok(())
     }
 
-    fn restart_service(&mut self, cause: &str) -> Result<(), Unsupported> {
+    pub(super) fn restart_service(&mut self, cause: &str) -> Result<(), Unsupported> {
         let home = self.home.clone();
         self.restart(&home);
         self.world.supervised = false;

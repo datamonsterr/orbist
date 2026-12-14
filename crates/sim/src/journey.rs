@@ -537,7 +537,8 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
-        if self.tool(device, action)?
+        if self.updating(device, action)?
+            || self.tool(device, action)?
             || self.outside(device, action)?
             || self.recover_launch(action)?
             || self.relocate(device, action)?
@@ -545,7 +546,6 @@ impl Sim {
             || self.change(device, action)?
             || self.explain(action)?
             || self.pool(action)?
-            || self.updating(device, action)?
             || self.serve(device, action)?
             || self.run_native(device, action)?
             || self.allocate(device, action)?

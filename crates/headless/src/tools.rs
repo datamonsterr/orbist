@@ -128,11 +128,17 @@ pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>
         return Err(format!("no run is known for {agent}"));
     }
     let toolset = execution::toolset(&Journal(home), agent).map_err(text)?;
+    if toolset.excess() > 0 {
+        return Err(format!(
+            "{} tools exceed the limit of {}",
+            toolset.tools.len(),
+            toolset.limit
+        ));
+    }
     Ok(toolset
         .tools
         .into_iter()
         .filter(|tool| ORBIST_ACTIONS.contains(&tool.as_str()))
-        .take(toolset.limit)
         .collect())
 }
 

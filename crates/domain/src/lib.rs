@@ -1,3 +1,5 @@
+pub mod projects;
+
 #[derive(Debug, PartialEq, Eq)]
 pub struct TaskKeySplit<'a> {
     pub project: &'a str,

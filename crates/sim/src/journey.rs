@@ -7,13 +7,16 @@ pub struct Unsupported(pub &'static str);
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action<'a> {
     Account(&'a str, &'a str),
+    AdvanceMove(&'a str),
     Answer(&'a str, &'a str),
     Approve(&'a str, &'a str),
     Ask(&'a str, &'a str, &'a str),
+    Attach(&'a str),
     Batch(&'a str),
     Block(&'a str, &'a str),
     Browse(&'a str, &'a str),
     Check(&'a str, &'a str),
+    Claim(&'a str),
     Copy(&'a str, &'a str),
     CrashAt(&'a str),
     Deliver(&'a str),
@@ -21,12 +24,16 @@ pub enum Action<'a> {
     Emit(&'a str, &'a str, &'a str),
     ExpireSession(&'a str),
     Fault(&'a str),
+    Fence(&'a str),
     Grant(&'a str, &'a str),
     Hold(&'a str, &'a str),
     IdentityFault(&'a str),
     IntakeRule(&'a str, &'a str),
     Invoke(&'a str, &'a str),
     Launch(&'a str),
+    ManualRecovery(&'a str),
+    MoveHome(&'a str),
+    MoveTask(&'a str, &'a str),
     OpenFile(&'a str),
     OpenHistory(&'a str),
     Pause(&'a str),
@@ -47,6 +54,8 @@ pub enum Action<'a> {
     Review(&'a str, &'a str),
     Revoke(&'a str),
     Seen(&'a str, &'a str),
+    Select(&'a str),
+    SignIn(&'a str, &'a str),
     Slots(&'a str, &'a str),
     Spend(&'a str, &'a str, &'a str),
     Start(&'a str, &'a str),
@@ -54,10 +63,12 @@ pub enum Action<'a> {
     SwitchModel(&'a str, &'a str),
     Take(&'a str),
     Turn(&'a str, &'a str),
+    Update(&'a str, &'a str),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Record<'a> {
+    Accounts,
     Blocked(&'a str),
     Charges(&'a str),
     Completed,
@@ -68,26 +79,46 @@ pub enum Record<'a> {
     Disclosures,
     Effects,
     Evidence(&'a str),
+    Fenced,
     File(&'a str),
     Frames(&'a str),
     Grants(&'a str),
     Held,
     Inbox(&'a str),
     Inputs(&'a str),
+    LastContact,
     Launches,
+    MoveStage,
     Owner(&'a str),
+    Paired(&'a str),
+    PeakWriters,
     Prompts,
     Queue,
     Receipts(&'a str),
+    ReceiverProgress,
     Recovery(&'a str),
     Refusals,
     Remaining(&'a str),
     Resumes(&'a str),
     Running,
+    Steps,
     Tasks(&'a str),
     Unread,
+    Version,
+    Writers,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    System,
+    BuiltIn,
+}
+
+impl Sim {
+    pub fn live(_backend: Backend) -> Result<Self, Unsupported> {
+        Err(Unsupported("live tailnet fleet"))
+    }
+}
 impl Sim {
     pub fn act(&mut self, _device: &str, _action: Action<'_>) -> Result<(), Unsupported> {
         Err(Unsupported("action"))

@@ -65,6 +65,7 @@ jobs:
         working-directory: android
         env:
           ORBIST_PHONE_HOST: ${{ runner.temp }}/host/debug/orbist-mobile
+          ORBIST_ANDROID_REQUEST_MIRROR: "true"
         run: |
           ./gradlew --stacktrace :kit:test --rerun :app:testDebugUnitTest :app:assembleDebug
           python3 - <<'PY'

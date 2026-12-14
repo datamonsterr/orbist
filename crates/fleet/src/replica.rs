@@ -174,6 +174,11 @@ impl Replica {
         self.replicate(peers)
     }
 
+    pub fn appoint_witness(&mut self, node: &str, peers: &mut [Link]) -> Result<(), ReplicaError> {
+        self.step(|leader| leader.appoint_witness(node))??;
+        self.replicate(peers)
+    }
+
     pub fn observe_claim(&mut self, generation: u64, claimant: &str) -> Result<(), ReplicaError> {
         self.step(|node| node.observe_claim(generation, claimant))
     }

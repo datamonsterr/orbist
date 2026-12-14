@@ -326,6 +326,18 @@ impl<T: Clone> Node<T> {
         Ok(index)
     }
 
+    pub fn appoint_witness(&mut self, node: &str) -> Result<u64, Rejection> {
+        self.check_writable()?;
+        let mut topology = self.topology().clone();
+        if topology.data_voters.len() != COPIES_WITH_STANDBY || topology.holds_data(node) {
+            return Err(Rejection::Blocked(PromotionBlock::InvalidTopology));
+        }
+        topology.witness = Some(node.to_owned());
+        let index = self.push(Payload::Topology(topology));
+        self.advance();
+        Ok(index)
+    }
+
     #[must_use]
     pub fn append_for(&self, peer: &str) -> Option<Append<T>> {
         if !self.state.leading || peer == self.id {

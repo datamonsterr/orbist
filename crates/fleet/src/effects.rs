@@ -21,55 +21,93 @@ pub enum EffectError {
     Held,
     #[error("the effect id already names another operation")]
     Changed,
+    #[error("no such effect")]
+    Unknown,
 }
 
-#[derive(Serialize, Deserialize)]
-struct EffectRecord {
-    operation: String,
-    result: Option<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum EffectPhase {
+    Intent,
+    Absent,
+    Confirmed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct EffectRecord {
+    pub operation: String,
+    pub trail: Vec<EffectPhase>,
+    pub result: Option<String>,
+}
+
+pub fn effect(journal: &impl Durable, id: &str) -> Result<Option<EffectRecord>, ReplicaError> {
+    find(journal, Scope::Effects, id)
 }
 
 pub fn perform(
     journal: &mut impl Durable,
     service: &mut impl ExternalService,
-    effect: &str,
+    id: &str,
     operation: &str,
 ) -> Result<String, EffectError> {
-    let prior: Option<EffectRecord> = find(journal, Scope::Effects, effect)?;
-    let outcome = match prior {
+    let record = match effect(journal, id)? {
         None => {
-            settle(journal, effect, operation, None)?;
-            None
+            let record = EffectRecord {
+                operation: operation.to_owned(),
+                trail: vec![EffectPhase::Intent],
+                result: None,
+            };
+            save(journal, id, &record)?;
+            record
         }
         Some(record) if record.operation != operation => return Err(EffectError::Changed),
         Some(EffectRecord {
             result: Some(result),
             ..
         }) => return Ok(result),
-        Some(_) => Some(service.reconcile(effect)),
+        Some(record) if record.trail.last() == Some(&EffectPhase::Absent) => record,
+        Some(_) => return Err(EffectError::Held),
     };
-    let result = match outcome {
-        None => service.invoke(effect, operation),
-        Some((outcome, result)) => match recover_effect(outcome) {
-            EffectDecision::MayAttempt => service.invoke(effect, operation),
-            EffectDecision::PreserveSuccess => result,
-            EffectDecision::HoldForReconciliation => None,
-        },
-    }
-    .ok_or(EffectError::Held)?;
-    settle(journal, effect, operation, Some(result.clone()))?;
+    let result = service.invoke(id, operation).ok_or(EffectError::Held)?;
+    confirm(journal, id, record, result.clone())?;
     Ok(result)
 }
 
-fn settle(
+pub fn reconcile(
     journal: &mut impl Durable,
-    effect: &str,
-    operation: &str,
-    result: Option<String>,
+    service: &mut impl ExternalService,
+    id: &str,
+) -> Result<(), EffectError> {
+    let mut record = effect(journal, id)?.ok_or(EffectError::Unknown)?;
+    if record.result.is_some() {
+        return Ok(());
+    }
+    let (outcome, result) = service.reconcile(id);
+    match (recover_effect(outcome), result) {
+        (EffectDecision::MayAttempt, _) => {
+            if record.trail.last() != Some(&EffectPhase::Absent) {
+                record.trail.push(EffectPhase::Absent);
+                save(journal, id, &record)?;
+            }
+            Ok(())
+        }
+        (EffectDecision::PreserveSuccess, Some(result)) => {
+            Ok(confirm(journal, id, record, result)?)
+        }
+        _ => Err(EffectError::Held),
+    }
+}
+
+fn confirm(
+    journal: &mut impl Durable,
+    id: &str,
+    mut record: EffectRecord,
+    result: String,
 ) -> Result<(), ReplicaError> {
-    let record = EffectRecord {
-        operation: operation.to_owned(),
-        result,
-    };
-    journal.record(&[put(Scope::Effects, effect, &record, 0)?])
+    record.trail.push(EffectPhase::Confirmed);
+    record.result = Some(result);
+    save(journal, id, &record)
+}
+
+fn save(journal: &mut impl Durable, id: &str, record: &EffectRecord) -> Result<(), ReplicaError> {
+    journal.record(&[put(Scope::Effects, id, record, 0)?])
 }

@@ -296,3 +296,16 @@ fn a_deposed_leader_can_be_elected_again() {
     b.sever();
     a.lock().campaign(&mut links(&[b, c])).unwrap();
 }
+
+#[test]
+fn a_witness_appointed_later_can_break_the_tie() {
+    let fleet = fleet(&["a", "b"], None);
+    let (a, b) = (&fleet[0], &fleet[1]);
+    let w = Link::new(replica("w", &topology(&["a"], None)));
+    a.lock().appoint_witness("w", &mut links(&[b, &w])).unwrap();
+    a.lock()
+        .submit(&task("r1", "asked"), &mut links(&[b, &w]))
+        .unwrap();
+    a.sever();
+    b.lock().campaign(&mut links(&[a, &w])).unwrap();
+}

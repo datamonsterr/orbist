@@ -7,8 +7,8 @@ use std::{fs, path::Path, time::Instant};
 use common::scratch;
 use orbist_domain::{recovery::EffectOutcome, tasks::AttemptId};
 use orbist_fleet::{
-    Checkpoint, Durable, EffectError, ExternalService, ReplicaError, TurnEvidence, capture,
-    perform, restore,
+    Checkpoint, Durable, EffectError, EffectPhase, ExternalService, ReplicaError, TurnEvidence,
+    capture, effect, perform, reconcile, restore,
 };
 use orbist_store::{Change, Record, Scope, Store};
 
@@ -94,11 +94,15 @@ struct Service {
     applied: bool,
     lose_reply: bool,
     unanswerable: bool,
+    drop_call: bool,
 }
 
 impl ExternalService for Service {
     fn invoke(&mut self, _: &str, _: &str) -> Option<String> {
         self.calls += 1;
+        if self.drop_call {
+            return None;
+        }
         self.applied = true;
         (!self.lose_reply).then(|| "done".to_owned())
     }
@@ -148,7 +152,12 @@ fn uncertain_effects_are_held_and_never_duplicated() {
             Err(EffectError::Held)
         ));
     }
+    assert!(matches!(
+        reconcile(&mut journal, &mut service, "push-1"),
+        Err(EffectError::Held)
+    ));
     service.unanswerable = false;
+    reconcile(&mut journal, &mut service, "push-1").unwrap();
     for _ in 0..2 {
         assert_eq!(
             perform(&mut journal, &mut service, "push-1", "git push").unwrap(),
@@ -156,6 +165,35 @@ fn uncertain_effects_are_held_and_never_duplicated() {
         );
     }
     assert_eq!(service.calls, 1);
+    let journaled = effect(&journal, "push-1").unwrap().unwrap();
+    assert_eq!(
+        journaled.trail,
+        [EffectPhase::Intent, EffectPhase::Confirmed]
+    );
+}
+
+#[test]
+fn a_reconciled_absence_allows_exactly_one_retry() {
+    let mut journal = store("absent");
+    let mut service = Service::default();
+    service.drop_call = true;
+    assert!(matches!(
+        perform(&mut journal, &mut service, "pay", "pay"),
+        Err(EffectError::Held)
+    ));
+    reconcile(&mut journal, &mut service, "pay").unwrap();
+    service.drop_call = false;
+    perform(&mut journal, &mut service, "pay", "pay").unwrap();
+    perform(&mut journal, &mut service, "pay", "pay").unwrap();
+    assert_eq!(service.calls, 2);
+    assert_eq!(
+        effect(&journal, "pay").unwrap().unwrap().trail,
+        [
+            EffectPhase::Intent,
+            EffectPhase::Absent,
+            EffectPhase::Confirmed
+        ]
+    );
 }
 
 fn git(root: &Path, arguments: &[&str]) {

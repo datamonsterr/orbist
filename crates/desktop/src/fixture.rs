@@ -447,6 +447,10 @@ impl FixtureWorkspace {
 }
 
 impl Workspace for FixtureWorkspace {
+    fn knowledge_used(&self, _key: &str) -> usize {
+        2
+    }
+
     fn save_artifact(&self, _mate: &str, name: &str) -> Result<std::path::PathBuf, String> {
         Ok(std::path::Path::new("Downloads").join(name))
     }

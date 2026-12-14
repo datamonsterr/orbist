@@ -196,6 +196,7 @@ pub struct Views {
     key_row: Command,
     no_panel_slot: bool,
     board: BoardFilter,
+    expanded: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -212,6 +213,7 @@ impl Default for Views {
             browser_control: false,
             no_panel_slot: false,
             board: BoardFilter::default(),
+            expanded: false,
             cards_only: false,
             speed: 2,
             key_row: Command::Search,
@@ -1375,6 +1377,12 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|shell, _: &MainMessage, window, cx| {
+                if matches!(shell.session.stage(), Stage::Browser) {
+                    let address = stages::BROWSER_ADDRESS;
+                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
+                    shell.set_notice(Some(tr!("Copied {command}", command = address)), cx);
+                    return;
+                }
                 shell.composer.focus_handle(cx).focus(window, cx);
             }))
             .on_action(cx.listener(|shell, _: &PreviousCard, window, cx| {

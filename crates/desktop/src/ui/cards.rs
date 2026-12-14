@@ -832,7 +832,11 @@ fn pager(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Div {
         .justify_center()
         .gap(px(8.0))
         .children(many.then(|| turn("previous-card", tr!("Previous card"), "←", -1, cx)))
-        .children(many.then(|| line("count", count).font_family(theme::mono())))
+        .children(many.then(|| {
+            control("count", Role::Label, count)
+                .font_family(theme::mono())
+                .child(format!("{} / {total}", position + 1))
+        }))
         .children(many.then(|| turn("next-card", tr!("Next card"), "→", 1, cx)))
         .children((unseen > 0).then(|| {
             line("unseen", tr!("{unseen} new", unseen = unseen))
@@ -875,12 +879,9 @@ fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Statefu
         .enumerate()
         .map(|(index, card)| {
             let color = chip_color(card.chip);
-            let tag = card
-                .byline
-                .split(" · ")
-                .next()
-                .unwrap_or_default()
-                .to_owned();
+            let mut parts = card.byline.split(" · ");
+            let tag = parts.next().unwrap_or_default().to_owned();
+            let age = parts.nth(1).map(str::to_owned);
             button(("list-row", index), tr!("List row: {a0}", a0 = card.title))
                 .role(Role::ListBoxOption)
                 .aria_selected(index == position)
@@ -914,6 +915,13 @@ fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Statefu
                         .child(card.title.clone()),
                 )
                 .child(mono(tag, 11.0).text_color(theme::quiet()))
+                .children(age.map(|age| {
+                    control(("age", index), Role::Label, tr!("Age: {age}", age = age))
+                        .w(px(48.0))
+                        .flex()
+                        .justify_end()
+                        .child(mono(age, 11.0).text_color(theme::muted()))
+                }))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.select_card(index, window, cx);
                 }))

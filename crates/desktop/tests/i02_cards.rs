@@ -501,3 +501,55 @@ fn a_status_bar_meter_switches_the_account_in_place(cx: &mut TestAppContext) {
     press(cx, "escape");
     assert!(!seen(cx, &format!("Use {other}")));
 }
+
+#[gpui::test]
+fn the_task_record_shows_spend_rigor_tags_and_knowledge(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record("ORB-26".to_owned()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_seen(
+        cx,
+        &[
+            "Spend: —",
+            "Rigor: Default",
+            "Tags: infra",
+            "Knowledge used: 2 notes",
+        ],
+    );
+}
+
+#[gpui::test]
+fn the_browser_names_its_address_copies_it_and_expands(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.show_stage(Stage::Browser, window, cx));
+    });
+    cx.run_until_parked();
+    assert_seen(cx, &["Address: localhost:5173/cards, not secure"]);
+    press(cx, &primary_key("l"));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.notice().map(str::to_owned)),
+        Some("Copied localhost:5173/cards".to_owned())
+    );
+    click(cx, "Expand");
+    assert_seen(cx, &["Shrink"]);
+}
+
+#[gpui::test]
+fn the_card_list_shows_each_row_age(cx: &mut TestAppContext) {
+    let card = Card::new("row", Chip::Note, "A result", "ORB-1 · codex · 11 min");
+    let (_, cx) = open_cards(cx, vec![card]);
+    click(cx, "List view");
+    assert_seen(cx, &["Age: 11 min"]);
+}
+
+#[gpui::test]
+fn first_run_hides_the_tabs_and_the_status_bar(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, FixtureWorkspace::first_run());
+    assert!(!seen(cx, "Add project"));
+    assert!(!seen(cx, "Computer this computer"));
+}

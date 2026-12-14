@@ -77,6 +77,7 @@ embedded![
     "icons/pencil.svg",
     "icons/phone.svg",
     "icons/pick.svg",
+    "icons/pointer.svg",
     "icons/prev.svg",
     "icons/refresh.svg",
     "icons/repo.svg",

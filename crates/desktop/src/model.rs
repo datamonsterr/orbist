@@ -245,6 +245,10 @@ pub trait Workspace {
         Vec::new()
     }
 
+    fn knowledge_used(&self, _key: &str) -> usize {
+        0
+    }
+
     fn backlogged(&self, _key: &str) -> bool {
         false
     }

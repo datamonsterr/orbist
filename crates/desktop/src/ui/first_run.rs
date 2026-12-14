@@ -4,13 +4,13 @@ use gpui::{
 };
 
 use super::Shell;
-use super::chrome::{status_bar, title_bar};
 use super::common::{button, control, dot, heading, icon, keycap, size_of};
 use super::draw::tesseract;
 use super::stage::glow;
 use crate::keys::{Command, labelled};
 use crate::model::Provider;
 use crate::theme;
+use gpui_component::TitleBar;
 
 const CHOICES: [(&str, &str, &str); 3] = [
     (
@@ -288,7 +288,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .size_full()
         .flex()
         .flex_col()
-        .child(title_bar(shell, cx))
+        .child(TitleBar::new().bg(theme::void()))
         .child(
             div()
                 .flex_1()
@@ -297,6 +297,5 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(question)
                 .child(sign_in()),
         )
-        .child(status_bar(shell, cx))
         .into_any_element()
 }

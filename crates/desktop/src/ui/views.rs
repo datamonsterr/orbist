@@ -53,6 +53,7 @@ fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyEl
             .text_size(size_of(12.5))
             .child(crew.title.clone()),
     )
+    .children((crew.state == CrewState::Queued).then(|| icon("pause", 11.0, theme::quiet())))
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.show_stage(Stage::Record(key.clone()), window, cx);
     }))

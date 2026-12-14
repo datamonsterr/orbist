@@ -8,6 +8,10 @@ on:
       - '!android/app/src/main/assets/licenses/**'
       - 'ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures/**'
       - 'src/shared/i18n/messages/**'
+      - 'crates/mobile/Cargo.toml'
+      - 'crates/mobile/src/**'
+      - 'rust-toolchain.toml'
+      - 'scripts/test-phone'
       - 'scripts/build-android-tailscale.sh'
       - '.github/workflows/mobile-android.yml'
   push:
@@ -53,9 +57,23 @@ jobs:
         run: |
           ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
+      - name: Build phone host with the repository Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          cargo build --locked -p orbist-mobile --target-dir "$RUNNER_TEMP/host"
       - name: Run JVM and Robolectric tests and build debug APK
         working-directory: android
-        run: ./gradlew --stacktrace :kit:test :app:testDebugUnitTest :app:assembleDebug
+        env:
+          ORBIST_PHONE_HOST: ${{ runner.temp }}/host/debug/orbist-mobile
+        run: |
+          ./gradlew --stacktrace :kit:test --rerun :app:testDebugUnitTest :app:assembleDebug
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          report = ET.parse("kit/build/test-results/test/TEST-com.orbist.kit.PhoneHostTest.xml")
+          case = report.find("./testcase[@name='pairMessageAndAnswerCard']")
+          if case is None or case.find("skipped") is not None:
+              raise SystemExit("Phone host roundtrip did not run")
+          PY
 
       - name: Build release APK and app bundle
         if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'

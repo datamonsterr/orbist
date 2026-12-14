@@ -7,6 +7,10 @@ on:
       - '!ios/**/*.md'
       - '!ios/Infinitary/InfinitaryApp/Notices/**'
       - '!ios/Infinitary/InfinitaryApp/Fonts/Font-licenses.txt'
+      - 'crates/mobile/Cargo.toml'
+      - 'crates/mobile/src/**'
+      - 'rust-toolchain.toml'
+      - 'scripts/test-ios-phone'
       - 'scripts/build-phone-tailscale.sh'
       - '.github/workflows/mobile-ios.yml'
   push:
@@ -36,10 +40,16 @@ jobs:
         with:
           go-version: '1.27.4'
           cache: false
+      - name: Build phone host with the repository Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          cargo build --locked -p orbist-mobile --target-dir "$RUNNER_TEMP/host"
       - name: Test InfinitaryKit on macOS
+        env:
+          ORBIST_PHONE_HOST: ${{ runner.temp }}/host/debug/orbist-mobile
         run: |
           xcodebuild -version
-          swift test --package-path ios/Infinitary/InfinitaryKit
+          scripts/test-ios-phone --all
       - name: Build unsigned iOS device app with embedded Tailscale
         run: |
           lib="$RUNNER_TEMP/libtailscale"

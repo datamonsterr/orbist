@@ -78,6 +78,24 @@ pub struct Device {
     pub address: String,
     pub status: String,
     pub accounts: Vec<String>,
+    pub phone: bool,
+    pub restricted: bool,
+    pub progress: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mate {
+    pub name: String,
+    pub computer: String,
+    pub here: bool,
+    pub action: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceAction {
+    Update,
+    Restart,
+    Remove,
 }
 
 #[derive(Clone, Debug)]
@@ -99,6 +117,11 @@ pub struct DeviceBoard {
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
     pub refusals: Vec<Constraint>,
+    pub mates: Vec<Mate>,
+    pub update: Option<(String, String)>,
+    pub connections: Vec<(String, String)>,
+    pub tailscale: Option<String>,
+    pub phone_link: String,
 }
 
 pub trait DeviceSource {
@@ -106,6 +129,8 @@ pub trait DeviceSource {
     fn set_preset(&self, preset: Workload);
     fn set_enrollment(&self, enrollment: Option<Enrollment>);
     fn retry_move(&self);
+    fn device_action(&self, name: &str, action: DeviceAction);
+    fn end_connection(&self, address: &str);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

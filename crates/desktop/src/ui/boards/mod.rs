@@ -1,5 +1,6 @@
 mod appearance;
 mod automation;
+mod devices;
 mod integrations;
 mod intelligence;
 mod runbooks;
@@ -55,6 +56,7 @@ pub fn view(
         SettingsTab::AutomationRule(index) => automation::rule(shell, index, state, cx),
         SettingsTab::Integrations => Some(integrations::view(shell, state, cx)),
         SettingsTab::Secrets => Some(secrets::view(shell, cx)),
+        SettingsTab::Devices => Some(devices::view(shell, state, cx)),
         _ => None,
     }
 }

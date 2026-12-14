@@ -1,10 +1,9 @@
 use gpui::{
-    AnyElement, IntoElement, ParentElement, Role, SharedString, Styled, canvas, div,
+    AnyElement, IntoElement, ParentElement, Role, SharedString, Styled, div,
     prelude::FluentBuilder, px, relative,
 };
 
 use super::common::{control, icon, size_of};
-use super::draw::Brush;
 use crate::pages::Figure;
 use crate::sources::Visibility;
 use crate::theme;
@@ -66,82 +65,6 @@ fn boxed() -> gpui::Div {
         .bg(theme::surface())
 }
 
-fn hub(nodes: &[(String, String)]) -> AnyElement {
-    let places: Vec<(f32, f32)> = (0..nodes.len())
-        .map(|index| match index {
-            0 => (340.0, 80.0),
-            1 => (90.0, 100.0),
-            2 => (590.0, 60.0),
-            3 => (590.0, 140.0),
-            _ => (90.0, 40.0),
-        })
-        .collect();
-    let lines = places.clone();
-    let wires = canvas(
-        |_, _, _| (),
-        move |bounds, (), window, _| {
-            let dim = Brush::solid(bounds.origin, 1.0, theme::hairline_strong());
-            for spot in lines.iter().skip(1) {
-                dim.polyline(
-                    &[(380.0, 92.0), (spot.0 + 40.0, spot.1 + 12.0)],
-                    false,
-                    window,
-                );
-            }
-        },
-    )
-    .absolute()
-    .size_full();
-    let names: Vec<_> = nodes.iter().map(|(name, _)| name.as_str()).collect();
-    let spoken = format!("Topology: {}", names.join(", "));
-    let marks = nodes
-        .iter()
-        .zip(places)
-        .enumerate()
-        .map(|(index, ((name, status), (x, y)))| {
-            div()
-                .absolute()
-                .left(px(x))
-                .top(px(y))
-                .w(px(80.0))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(4.0))
-                .bg(theme::surface())
-                .child(icon(
-                    "monitor",
-                    26.0,
-                    if index == 0 {
-                        theme::accent()
-                    } else {
-                        theme::muted()
-                    },
-                ))
-                .child(div().text_size(size_of(11.5)).child(name.clone()))
-                .when(status.starts_with("Updating"), |mark| {
-                    mark.child(
-                        div()
-                            .text_size(size_of(11.0))
-                            .text_color(theme::ember())
-                            .child(status.clone()),
-                    )
-                })
-        });
-    boxed()
-        .flex()
-        .justify_center()
-        .child(
-            control("topology", Role::Image, spoken)
-                .relative()
-                .w(px(720.0))
-                .h(px(210.0))
-                .child(wires)
-                .children(marks),
-        )
-        .into_any_element()
-}
-
 fn window(left: &[Visibility], right: &[Visibility]) -> AnyElement {
     let rail = |panels: &[Visibility]| {
         div().w(px(150.0)).flex().flex_col().gap(px(8.0)).children(
@@ -198,7 +121,6 @@ fn window(left: &[Visibility], right: &[Visibility]) -> AnyElement {
 
 pub fn figure(figure: &Figure) -> AnyElement {
     match figure {
-        Figure::Hub(nodes) => hub(nodes),
         Figure::Window(left, right) => window(left, right),
     }
 }

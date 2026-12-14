@@ -270,3 +270,26 @@ fn secrets_are_added_and_copied_without_being_shown(cx: &mut TestAppContext) {
     assert_seen(cx, &["DEMO_TOKEN: not in use"]);
     assert!(!seen(cx, "abc123"));
 }
+
+#[gpui::test]
+fn devices_follow_the_board(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Devices);
+    assert_seen(
+        cx,
+        &[
+            "An update waits on home-server: 0.8.20",
+            "Studio first mate: Leave",
+            "Home first mate: Take over",
+            "Topology: octo-desktop, studio-mac, home-server, laptop, iPhone",
+            "Add a phone",
+            "100.64.0.21:7421: added 3d ago",
+            "Tailscale: Connected 100.64.0.3",
+        ],
+    );
+    click(cx, "home-server: More");
+    assert_seen(cx, &["home-server: Restart Orbist", "home-server: Remove"]);
+    click(cx, "home-server: Remove");
+    assert!(!seen(cx, "home-server: More"));
+    click(cx, "100.64.0.21:7421: End");
+    assert!(!seen(cx, "100.64.0.21:7421: added 3d ago"));
+}

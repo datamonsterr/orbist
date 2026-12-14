@@ -7,12 +7,12 @@ use crate::flows::{
 };
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Day,
-    Device, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource, IntelligenceBoard,
-    IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource,
-    PanelEntry, PanelSource, Process, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice,
-    RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage,
-    Standby, TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, Visibility,
-    WorkShare,
+    Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
+    ModelSpend, ObserveSource, PanelEntry, PanelSource, Process, ProjectSettings, ProjectSource,
+    REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
+    SecretSource, Server, Shortage, Standby, TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard,
+    UsageSource, Visibility, WorkShare,
 };
 
 pub struct FixtureSettings {
@@ -56,30 +56,51 @@ fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]
         address: address.to_owned(),
         status: status.to_owned(),
         accounts: owned(accounts),
+        phone: false,
+        restricted: false,
+        progress: None,
     }
+}
+
+fn mate(name: &str, computer: &str, here: bool, action: &str) -> Mate {
+    Mate {
+        name: name.to_owned(),
+        computer: computer.to_owned(),
+        here,
+        action: action.to_owned(),
+    }
+}
+
+fn computers() -> Vec<Device> {
+    let desktop = device(
+        "octo-desktop",
+        "this computer",
+        "localhost",
+        "Up to date",
+        &["Claude · Personal", "Codex · Work"],
+    );
+    let studio = device("studio-mac", "", "studio.local", "Up to date", &[]);
+    let mut server = device(
+        "home-server",
+        "",
+        "100.64.0.7",
+        "Updating 42%",
+        &["Claude · Personal"],
+    );
+    server.progress = Some(42);
+    let mut laptop = device("laptop", "", "100.64.0.12", "added 2w ago", &[]);
+    laptop.restricted = true;
+    let mut phone = device("iPhone", "phone", "paired", "Up to date", &[]);
+    phone.phone = true;
+    vec![desktop, studio, server, laptop, phone]
 }
 
 fn devices() -> DeviceBoard {
     let mut configuration = Configuration::machine_default("Studio");
     configuration.override_in_project("Harness", "codex");
+    let pair = |one: &str, two: &str| (one.to_owned(), two.to_owned());
     DeviceBoard {
-        devices: vec![
-            device(
-                "this computer",
-                "Personal, coordinator",
-                "100.64.0.3",
-                "Up to date",
-                &["Claude · Personal", "Codex · Work"],
-            ),
-            device(
-                "home-server",
-                "Worker, standby",
-                "100.64.0.7",
-                "Updating 42%",
-                &["Claude · Personal"],
-            ),
-            device("laptop", "Restricted", "100.64.0.9", "added 2w ago", &[]),
-        ],
+        devices: computers(),
         standby: Standby {
             active: "this computer".to_owned(),
             checkpoint: "14:02, event 812".to_owned(),
@@ -96,6 +117,18 @@ fn devices() -> DeviceBoard {
         enrollment: None,
         moving: Some(("home-server".to_owned(), 60)),
         refusals: vec![Constraint::Availability, Constraint::Quota],
+        mates: vec![
+            mate("Studio first mate", "this computer", true, "Leave"),
+            mate("Home first mate", "home-server", false, "Take over"),
+            mate("Travel first mate", "laptop", false, "Switch"),
+        ],
+        update: Some(pair("home-server", "0.8.20")),
+        connections: vec![
+            pair("100.64.0.21:7421", "added 3d ago"),
+            pair("office-nuc.tail.ts.net", "added 2w ago"),
+        ],
+        tailscale: Some("100.64.0.3".to_owned()),
+        phone_link: "orbist://pair?code=fixture-4m30s".to_owned(),
     }
 }
 
@@ -602,6 +635,31 @@ impl DeviceSource for FixtureSettings {
     }
     fn set_enrollment(&self, enrollment: Option<Enrollment>) {
         self.devices.borrow_mut().enrollment = enrollment;
+    }
+    fn device_action(&self, name: &str, action: DeviceAction) {
+        let mut board = self.devices.borrow_mut();
+        match action {
+            DeviceAction::Remove => board.devices.retain(|device| device.name != name),
+            DeviceAction::Update | DeviceAction::Restart => {
+                for device in &mut board.devices {
+                    if device.name == name {
+                        let status = if action == DeviceAction::Update {
+                            "Updating 0%"
+                        } else {
+                            "Restarting"
+                        };
+                        status.clone_into(&mut device.status);
+                        device.progress = (action == DeviceAction::Update).then_some(0);
+                    }
+                }
+            }
+        }
+    }
+    fn end_connection(&self, address: &str) {
+        self.devices
+            .borrow_mut()
+            .connections
+            .retain(|(known, _)| known != address);
     }
     fn retry_move(&self) {
         if let Some((_, progress)) = &mut self.devices.borrow_mut().moving {

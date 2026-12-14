@@ -4,8 +4,9 @@ use crate::flows::{
 };
 use crate::model::Provider;
 use crate::sources::{
-    APP_FONTS, AUTONOMY, AccountChange, Appearance, CODE_FONTS, DELIVERIES, LANGUAGES, ModelSlot,
-    READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, Visibility,
+    APP_FONTS, AUTONOMY, AccountChange, Appearance, CODE_FONTS, DELIVERIES, DeviceAction,
+    LANGUAGES, ModelSlot, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources,
+    Visibility,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -79,6 +80,8 @@ pub enum Intent {
     CancelPairing,
     Revoke,
     RetryMove,
+    Device(String, DeviceAction),
+    EndConnection(String),
     RoutingMode(usize),
     Menu(String),
     Model(ModelSlot, String),
@@ -207,7 +210,6 @@ impl Row {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Figure {
-    Hub(Vec<(String, String)>),
     Window(Vec<Visibility>, Vec<Visibility>),
 }
 
@@ -427,6 +429,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::CancelPairing => pairing(sources, Enrollment::cancel),
         Intent::Revoke => pairing(sources, Enrollment::revoke),
         Intent::RetryMove => sources.retry_move(),
+        Intent::Device(name, action) => sources.device_action(name, *action),
+        Intent::EndConnection(address) => sources.end_connection(address),
         Intent::RoutingMode(mode) => sources.set_routing_mode(*mode),
         Intent::Menu(_) => {}
         Intent::Model(slot, model) => sources.set_model(*slot, model),
@@ -510,11 +514,11 @@ pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
         | SettingsTab::Automation
         | SettingsTab::AutomationRule(_)
         | SettingsTab::Integrations
-        | SettingsTab::Secrets => return None,
+        | SettingsTab::Secrets
+        | SettingsTab::Devices => return None,
         SettingsTab::Panels => panels(sources),
         SettingsTab::Projects => projects(sources),
         SettingsTab::ProjectPage(index) => project_page(sources, index)?,
-        SettingsTab::Devices => devices(sources),
         SettingsTab::Observe => {
             if !observe_shown(sources) {
                 return None;
@@ -678,135 +682,6 @@ fn project_page(sources: &dyn SettingsSources, index: usize) -> Option<Page> {
             ),
         ],
     ))
-}
-
-fn enrollment(current: Option<Enrollment>) -> Vec<Row> {
-    let Some(enrollment) = current else {
-        return vec![
-            Row::new("monitor", "Add a computer", "").button("Discover", Intent::Discover),
-        ];
-    };
-    let chosen = enrollment.chosen.map(|profile| profile.explain().0);
-    match enrollment.state {
-        Pairing::Discovered => Profile::ALL
-            .into_iter()
-            .map(|profile| {
-                let (name, text) = profile.explain();
-                Row::new("monitor", name, text).button("Choose", Intent::Choose(profile))
-            })
-            .collect(),
-        Pairing::Waiting => vec![
-            Row::new("clock", "Pairing", "waiting for the other computer")
-                .button("Authorize", Intent::Authorize)
-                .button("Cancel", Intent::CancelPairing),
-            Row::new("clock", "Code expires", "in 4m 30s"),
-        ],
-        Pairing::Paired => vec![
-            Row::new(
-                "check",
-                "Pairing",
-                format!("paired as {}", chosen.unwrap_or("Worker")),
-            )
-            .button("Revoke", Intent::Revoke),
-        ],
-        Pairing::Revoked => vec![
-            Row::new("alert", "Pairing", "access revoked")
-                .button("Discover again", Intent::Discover),
-        ],
-    }
-}
-
-fn devices(sources: &dyn SettingsSources) -> Page {
-    let board = sources.devices();
-    let nodes = board
-        .devices
-        .iter()
-        .map(|device| (device.name.clone(), device.status.clone()))
-        .collect();
-    let machines = board
-        .devices
-        .into_iter()
-        .map(|device| {
-            let accounts = if device.accounts.is_empty() {
-                "no accounts".to_owned()
-            } else {
-                device.accounts.join(", ")
-            };
-            Row::new("monitor", device.name, device.role).hint(format!(
-                "{} · {} · {accounts}",
-                device.address, device.status
-            ))
-        })
-        .collect();
-    let moving = board
-        .moving
-        .into_iter()
-        .map(|(to, progress)| {
-            let label = format!("Move to {to}");
-            if progress >= 100 {
-                Row::new("check", label, "arrived")
-            } else {
-                Row::new(
-                    "alert",
-                    label,
-                    format!("sending files, {progress}%, stalled"),
-                )
-                .share(progress)
-                .alert()
-                .button("Retry the move", Intent::RetryMove)
-            }
-        })
-        .collect();
-    let standby = board.standby;
-    let mut ready = vec![
-        Row::new("check", "Active", standby.active),
-        Row::new("clock", "Last checkpoint", standby.checkpoint),
-    ];
-    for (label, value) in [
-        ("Standby gap", standby.gap),
-        ("Witness", standby.witness),
-        ("Election", standby.election),
-        ("Remedy", standby.remedy),
-    ] {
-        ready.extend(value.map(|value| Row::new("alert", label, value)));
-    }
-    let placement = board.placement;
-    let workloads = placement.order();
-    let limits = vec![
-        Row::new("activity", "Workload", "")
-            .hint(format!("{} is recommended", placement.recommended.name()))
-            .control(choice(
-                &workloads,
-                |workload| workload.name().to_owned(),
-                Intent::Preset,
-                placement.active(),
-            )),
-        Row::new("crew", "Access profile", "Worker, set separately"),
-        Row::new("general", "Advanced", "CPU, memory and crew slots"),
-    ];
-    let refusals = board
-        .refusals
-        .into_iter()
-        .map(Constraint::refusal)
-        .map(|(route, reason)| Row::new("alert", route, reason))
-        .collect();
-    page(
-        "Devices",
-        "Where the first mate lives and where the crew may work.",
-        vec![
-            drawn("Topology", Figure::Hub(nodes)),
-            tiles("Computers", machines),
-            list("Add", enrollment(board.enrollment)),
-            list("Move", moving),
-            list("Standby", ready),
-            list("How much work this computer takes", limits),
-            list("Why work is not placed", refusals),
-            list(
-                "Settings in effect",
-                facts("general", board.configuration.rows()),
-            ),
-        ],
-    )
 }
 
 fn observe(sources: &dyn SettingsSources, state: &PageState) -> Page {

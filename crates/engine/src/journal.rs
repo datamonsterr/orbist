@@ -45,6 +45,26 @@ pub(crate) fn list<V: DeserializeOwned>(
         .collect()
 }
 
+pub(crate) fn entries<V: DeserializeOwned>(
+    home: &Coordinator,
+    prefix: &str,
+) -> Result<Vec<(String, V)>, ReplicaError> {
+    home.records(Scope::Engine)?
+        .into_iter()
+        .filter(|record| record.key.starts_with(prefix))
+        .map(|record| Ok((record.key, serde_json::from_value(record.value)?)))
+        .collect()
+}
+
+pub(crate) fn keys(home: &Coordinator, prefix: &str) -> Result<Vec<String>, ReplicaError> {
+    Ok(home
+        .records(Scope::Engine)?
+        .into_iter()
+        .map(|record| record.key)
+        .filter(|key| key.starts_with(prefix))
+        .collect())
+}
+
 pub(crate) fn read<V: DeserializeOwned>(
     journal: &impl Durable,
     key: &str,

@@ -5,6 +5,7 @@ mod intake;
 mod notifications;
 mod projects;
 mod questions;
+mod retention;
 
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
@@ -28,3 +29,4 @@ pub use projects::{
     last_brief, restrict_project, retarget_project, start_task,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
+pub use retention::{close_task, history_export, pin_task, retain_tasks};

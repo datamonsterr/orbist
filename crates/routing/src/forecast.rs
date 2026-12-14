@@ -1,3 +1,5 @@
+use std::cmp::Reverse;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Quota {
     Unknown,
@@ -22,7 +24,17 @@ pub fn plan<'a>(demand: u64, subscriptions: &[Subscription<'a>]) -> Result<&'a s
     subscriptions
         .iter()
         .filter(|known| matches!(known.quota, Quota::Fresh(left) if left >= demand))
-        .min_by_key(|known| (known.resets_in.unwrap_or(u64::MAX), known.account))
+        .min_by_key(|known| {
+            let headroom = match known.quota {
+                Quota::Fresh(left) | Quota::Stale(left) => left,
+                Quota::Unknown => 0,
+            };
+            (
+                known.resets_in.unwrap_or(u64::MAX),
+                Reverse(headroom),
+                known.account,
+            )
+        })
         .map(|known| known.account)
         .ok_or_else(|| Shortage {
             demand,

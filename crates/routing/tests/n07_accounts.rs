@@ -1,7 +1,6 @@
 use orbist_routing::forecast::{Quota, Subscription, plan};
 
 #[test]
-#[ignore = "pending N07-E27"]
 fn prefer_headroom_before_id() {
     let low = Subscription {
         account: "alpha",

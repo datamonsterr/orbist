@@ -204,7 +204,6 @@ async fn route_fixture(mode: &str) -> Result<orbist_sim::Sim, Box<dyn std::error
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E19"]
 async fn explain_each_mode() -> Result<(), Box<dyn std::error::Error>> {
     for (mode, account, model) in [
         ("Active", "team", "large"),
@@ -253,7 +252,6 @@ async fn explain_each_mode() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E20"]
 async fn compare_route_usage() -> Result<(), Box<dyn std::error::Error>> {
     for (mode, account, model) in [
         ("Active", "team", "large"),

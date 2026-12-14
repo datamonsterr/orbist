@@ -7,6 +7,7 @@ mod disclosure;
 mod drivers;
 mod effects;
 mod endpoints;
+mod explain;
 mod forge;
 mod gate;
 mod holds;
@@ -17,6 +18,7 @@ mod models;
 mod native;
 mod pi;
 mod placement;
+mod pools;
 mod profile;
 mod provision;
 mod quota;
@@ -25,10 +27,13 @@ mod routing;
 mod scope;
 mod scrub;
 mod settings;
+mod shared_state;
 mod steering;
+mod switching;
 mod system;
 mod tools;
 mod units;
+mod updates;
 mod usage;
 mod vault;
 
@@ -38,9 +43,9 @@ pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };
 pub use agents::{
-    AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, agent_launches, finish_agent,
-    harness_for, held_agents, launch_agent, login, logins, record_login, set_instructions,
-    set_toolset, toolset,
+    AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, Waiting, agent_launches, disown_login,
+    finish_agent, harness_for, held_agents, launch_agent, login, logins, provider_mode,
+    queued_agents, record_login, set_instructions, set_provider_mode, set_toolset, toolset,
 };
 pub use binding::{
     Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,
@@ -61,6 +66,10 @@ pub use effects::{
     reconcile,
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
+pub use explain::{
+    Decision, RouteJob, RouteOption, add_route_option, decide_route, keep_route_job,
+    record_route_usage, route_job, route_options, usage_report,
+};
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
 };
@@ -80,17 +89,21 @@ pub use native::{DriveError, NativeLaunch, Opening, Process, Turn, Wire, convers
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
+pub use pools::{
+    Assignment, PoolAccount, Window, assignment, cut_off, held_assignments, next_turn,
+    pool_account, record_pushed_limit, record_window, select_account, set_account_metric,
+};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
-    charges, record_usage, refresh_quota, report_quota, set_price, spend, spend_at, standing,
-    take_reading, unresolved_usage,
+    charges, mark_stale, record_usage, refresh_quota, report_quota, reset_allowance, set_price,
+    spend, spend_at, standing, take_reading, unresolved_usage,
 };
 pub use recovery::{
-    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, record_start, resumed,
-    save_point, service_starts, start_attempt,
+    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
+    record_start, resumed, save_point, service_starts, start_attempt,
 };
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
@@ -109,10 +122,20 @@ pub use settings::{
     Compatibility, Setting, SettingError, acknowledge_setting, compatibility, edit_setting,
     pending_setting, record_applied, record_unsupported, resolve_setting, setting,
 };
+pub use shared_state::{share_state, shared_state};
 pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
+pub use switching::{
+    AgentSession, SwitchError, agent_session, keep_session, resolve_mode, switch_login,
+};
 pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use units::{Platform, Unit, service_unit};
+pub use updates::{
+    Artifact, Change, InstallError, InstallOwner, InstallStep, Installation, Phase, Rejection,
+    ReleaseChannel, ReleaseManifest, UpdateError, UpdateHost, UpdateState, check_updates,
+    offer_release, register_install, release_version, scheduled_check, select_channel,
+    set_automatic, update_now, update_state,
+};
 pub use usage::{Reporter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

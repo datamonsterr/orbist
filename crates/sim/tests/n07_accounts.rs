@@ -19,7 +19,6 @@ async fn accounts(names: &[&str]) -> Result<Sim> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E28"]
 async fn isolate_pool_samples() -> Result {
     let mut sim = accounts(&["a", "b"]).await?;
     sim.act("home", Action::PoolWindow("a", "claude", "daily", 50, 90))?;
@@ -38,7 +37,6 @@ async fn isolate_pool_samples() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E29"]
 async fn retain_window_evidence() -> Result {
     let mut sim = accounts(&["a", "b"]).await?;
     for (account, pool) in [("a", "codex"), ("b", "claude")] {
@@ -56,11 +54,11 @@ async fn retain_window_evidence() -> Result {
     sim.restart("home");
     assert_eq!(
         sim.history("home", Record::PoolWindows("a", "codex"))?,
-        ["5h:70@18000", "weekly:30@604_800"]
+        ["5h:70@18000", "weekly:30@604800"]
     );
     assert_eq!(
         sim.history("home", Record::PoolWindows("b", "claude"))?,
-        ["5h:70@18000", "weekly:30@604_800", "extra:7@604_800"]
+        ["5h:70@18000", "weekly:30@604800", "extra:7@604800"]
     );
     sim.act("home", Action::RateHeader("a", "codex", 0, 900))?;
     sim.act("home", Action::SelectAccount("crew", "codex", "Auto"))?;
@@ -72,7 +70,6 @@ async fn retain_window_evidence() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E30"]
 async fn filter_before_ranking() -> Result {
     for (key, value) in [
         ("enabled", "false"),
@@ -110,7 +107,6 @@ async fn filter_before_ranking() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E31"]
 async fn protect_reserved_accounts() -> Result {
     for (task, mode, winner) in [
         ("crew", "Auto", "b"),
@@ -127,7 +123,6 @@ async fn protect_reserved_accounts() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E32"]
 async fn replay_account_order() -> Result {
     let keys = [
         ("burn", "1", "5"),
@@ -168,7 +163,6 @@ async fn replay_account_order() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E33"]
 async fn spread_concurrent_crew() -> Result {
     for names in [&["a", "b"][..], &["a"][..]] {
         let mut sim = accounts(names).await?;
@@ -201,7 +195,6 @@ async fn active_turn(mode: &str) -> Result<Sim> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E34"]
 async fn fail_over_next_turn() -> Result {
     for mode in ["Auto", "Pinned:a:failover"] {
         for cause in ["quota", "rate-limit", "auth"] {
@@ -244,7 +237,6 @@ async fn fail_over_next_turn() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E35"]
 async fn offer_largest_sibling() -> Result {
     for cause in ["quota", "rate-limit", "auth"] {
         let mut sim = active_turn("Pinned:a").await?;
@@ -264,7 +256,6 @@ async fn offer_largest_sibling() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E36"]
 async fn reject_stale_switch() -> Result {
     let mut sim = active_turn("Pinned:a").await?;
     sim.act("home", Action::CutOff("crew", "quota"))?;

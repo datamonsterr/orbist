@@ -215,7 +215,6 @@ async fn fence_login_epoch() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E15"]
 async fn switch_codex_session() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::NativeRuntime("codex app-server"))?;

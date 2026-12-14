@@ -139,7 +139,6 @@ async fn steer_active_acp() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E26"]
 async fn switch_in_place() -> Result {
     for agent in AGENTS {
         for surface in ["status bar", "composer", "cli"] {
@@ -168,7 +167,6 @@ async fn switch_in_place() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E27"]
 async fn share_non_secret_state() -> Result {
     for (provider, allowed) in [
         (
@@ -210,7 +208,6 @@ async fn share_non_secret_state() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E28"]
 async fn require_confirmed_handoff() -> Result {
     for (from, to) in [
         ("antigravity", "antigravity"),
@@ -248,7 +245,6 @@ async fn require_confirmed_handoff() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E29"]
 async fn spread_owned_logins() -> Result {
     for provider in ["codex", "claude", "antigravity"] {
         let mut sim = support::fleet(&[]).await?;
@@ -273,7 +269,6 @@ async fn spread_owned_logins() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E30"]
 async fn serialize_provider_accounts() -> Result {
     let mut sim = support::fleet(&[]).await?;
     for (provider, account) in [("antigravity", "a"), ("antigravity", "b"), ("codex", "c")] {
@@ -451,7 +446,6 @@ async fn keep_bound_on_origin() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E37"]
 async fn reject_unavailable_pin() -> Result {
     for mode in ["Pinned:system", "Pinned:missing"] {
         let mut sim = support::fleet(&[]).await?;

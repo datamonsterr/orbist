@@ -25,6 +25,7 @@ mod browsers;
 mod capacity;
 mod context;
 pub(crate) mod execution;
+mod explain;
 pub(crate) mod fixes;
 mod movement;
 mod native;
@@ -32,6 +33,7 @@ mod notices;
 pub(crate) mod operations;
 mod outside;
 mod placement;
+mod pools;
 mod preferences;
 mod quota;
 pub(crate) mod recovery;
@@ -42,6 +44,7 @@ mod spent;
 pub(crate) mod steering;
 mod tools;
 mod turns;
+pub(crate) mod updates;
 mod work;
 
 #[derive(Debug, thiserror::Error)]
@@ -540,6 +543,9 @@ impl Sim {
             || self.relocate(device, action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
+            || self.explain(action)?
+            || self.pool(action)?
+            || self.updating(device, action)?
             || self.serve(device, action)?
             || self.run_native(device, action)?
             || self.allocate(device, action)?
@@ -624,7 +630,8 @@ impl Sim {
 
     pub fn history(&self, device: &str, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
         if let Some(found) = self
-            .delivered(record)
+            .update_record(device, record)
+            .or_else(|| self.delivered(record))
             .or_else(|| self.allocated(device, record))
             .or_else(|| self.relocated(device, record))
         {

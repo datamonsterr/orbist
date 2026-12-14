@@ -52,6 +52,12 @@ impl Sim {
         device: &str,
         record: Record<'_>,
     ) -> Option<Result<Vec<String>, Unsupported>> {
+        if let Some(found) = self.route_record(record) {
+            return Some(Ok(found));
+        }
+        if let Some(found) = self.pool_record(record) {
+            return Some(Ok(found));
+        }
         let world = &self.world;
         Some(match record {
             Record::Owner(task) => self
@@ -88,6 +94,20 @@ impl Sim {
             Record::LoginHolder(_) | Record::LoginEpoch(_) => self.lease_record(device, record),
             Record::ServiceStarts | Record::ResumedFrom | Record::ActiveAttempts => {
                 self.service_record(record)
+            }
+            Record::SharedState(_) | Record::LastConfirmed => self.session_record(record),
+            Record::LoginMode(agent)
+            | Record::Session(agent)
+            | Record::Draft(agent)
+            | Record::AgentBinding(agent)
+            | Record::Resumes(agent)
+                if self.holds_session(agent) =>
+            {
+                self.session_record(record)
+            }
+            Record::ProviderMode(_) => self.provider_record(record),
+            Record::Queue if self.drives_natively().unwrap_or_default() => {
+                self.provider_record(record)
             }
             Record::DiscoveredDrivers => self.discovered_drivers(),
             Record::RoleBinding(role) => self.role_bound(role),

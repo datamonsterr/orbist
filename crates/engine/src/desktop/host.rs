@@ -133,7 +133,7 @@ fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), R
     }
 }
 
-fn register_logins(home: &mut Coordinator, installed: &Vec<Harness>) -> Result<(), ReplicaError> {
+fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), ReplicaError> {
     let held = accounts(home)?;
     for (harness, provider) in NATIVE {
         let managed: Vec<_> = held
@@ -279,7 +279,7 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
-    installed: &Vec<Harness>,
+    installed: &[Harness],
     run: Run,
 ) -> Result<Option<Order>, ReplicaError> {
     let busy: Vec<Run> = runs(home)?
@@ -310,8 +310,7 @@ fn prepare(
         Err(error) => return refuse(home, run, &error.to_string()).map(|()| None),
     };
     let provider = execution::login(&Journal(home), &launch.account)?
-        .map(|login| login.provider)
-        .unwrap_or_default();
+        .map_or_else(String::new, |login| login.provider);
     let harness = execution::harness_for(&provider);
     let run = Run {
         account: launch.account.clone(),

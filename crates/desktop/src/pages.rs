@@ -341,7 +341,7 @@ fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
     Effect::None
 }
 
-pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
+fn toggle_menu(intent: &Intent, state: &mut PageState) {
     state.menu = match intent {
         Intent::Menu(name) => state
             .menu
@@ -350,6 +350,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             .map_or_else(|| Some(name.clone()), |_| None),
         _ => None,
     };
+}
+
+pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
+    toggle_menu(intent, state);
     match intent {
         Intent::Open(tab) => {
             state.tab = *tab;

@@ -3,8 +3,9 @@
 use std::collections::BTreeMap;
 
 use orbist_routing::{
-    Admission, Connection, HoldReason, Priority, Resources, Slots, Task, WorkKind, Worker, rank,
-    select_machine,
+    Admission, Connection, HoldReason, Priority, Resources, Slots, Task, WorkKind, Worker,
+    presets::{Dimension, Limits, Preset, Reading, admission},
+    rank, select_machine,
 };
 
 const TASK: Task<'static> = Task {
@@ -61,4 +62,141 @@ fn replay_without_tokens() {
     assert_eq!(rank(&TASK, &preferred).unwrap(), ["alpha", "charlie"]);
     let full: BTreeMap<_, _> = [("echo", worker(9, 4))].into();
     assert_eq!(rank(&TASK, &full), Err(HoldReason::AtCapacity));
+}
+
+fn idle() -> Reading {
+    let dimension = Dimension {
+        used: 20,
+        total: 100,
+        cap: None,
+    };
+    Reading {
+        preset: Preset::Dedicated,
+        cpu: dimension,
+        ram: dimension,
+        disk: dimension,
+        network: dimension,
+        gpu: dimension,
+        battery_percent: None,
+        celsius: 40,
+        hour: 12,
+    }
+}
+
+fn placed(reading: &Reading, limits: Limits, demand: Resources) -> Result<(), HoldReason> {
+    let mut machine = worker(1, 0);
+    machine.admission = admission(reading, &limits);
+    let task = Task { demand, ..TASK };
+    select_machine(&task, &[("only", machine)].into()).map(drop)
+}
+
+const OPEN: Limits = Limits {
+    min_battery_percent: 30,
+    max_celsius: 80,
+    hours: None,
+};
+
+#[test]
+fn enforce_resource_bounds() {
+    type Dimensioned = (
+        fn(u64) -> Resources,
+        fn(&mut Reading) -> &mut Dimension,
+        HoldReason,
+    );
+    let none = Resources::default;
+    let dimensions: [Dimensioned; 5] = [
+        (
+            |cpu_millicores| Resources {
+                cpu_millicores,
+                ..Resources::default()
+            },
+            |reading| &mut reading.cpu,
+            HoldReason::CpuLimit,
+        ),
+        (
+            |ram_mib| Resources {
+                ram_mib,
+                ..Resources::default()
+            },
+            |reading| &mut reading.ram,
+            HoldReason::RamLimit,
+        ),
+        (
+            |disk_mib| Resources {
+                disk_mib,
+                ..Resources::default()
+            },
+            |reading| &mut reading.disk,
+            HoldReason::DiskLimit,
+        ),
+        (
+            |network_kbps| Resources {
+                network_kbps,
+                ..Resources::default()
+            },
+            |reading| &mut reading.network,
+            HoldReason::NetworkLimit,
+        ),
+        (
+            |gpu_milli_devices| Resources {
+                gpu_milli_devices,
+                ..Resources::default()
+            },
+            |reading| &mut reading.gpu,
+            HoldReason::GpuLimit,
+        ),
+    ];
+    for (demand, dimension, reason) in dimensions {
+        for (preset, room) in [
+            (Preset::Dedicated, 80),
+            (Preset::Balanced, 55),
+            (Preset::Background, 30),
+        ] {
+            let reading = Reading { preset, ..idle() };
+            assert_eq!(placed(&reading, OPEN, demand(room - 1)), Ok(()));
+            assert_eq!(placed(&reading, OPEN, demand(room)), Ok(()));
+            assert_eq!(placed(&reading, OPEN, demand(room + 1)), Err(reason));
+        }
+        let mut capped = idle();
+        dimension(&mut capped).cap = Some(50);
+        assert_eq!(placed(&capped, OPEN, demand(30)), Ok(()));
+        assert_eq!(placed(&capped, OPEN, demand(31)), Err(reason));
+        dimension(&mut capped).cap = Some(10);
+        assert_eq!(placed(&capped, OPEN, demand(1)), Err(reason));
+    }
+    let paused = Reading {
+        preset: Preset::Paused,
+        ..idle()
+    };
+    assert_eq!(placed(&paused, OPEN, none()), Err(HoldReason::Paused));
+}
+
+#[test]
+fn constrain_power_hours() {
+    let night = Limits {
+        hours: Some((22, 6)),
+        ..OPEN
+    };
+    let fits = |battery_percent, celsius, hour, limits: Limits| {
+        let reading = Reading {
+            battery_percent,
+            celsius,
+            hour,
+            ..idle()
+        };
+        placed(&reading, limits, Resources::default())
+    };
+    assert_eq!(fits(Some(30), 80, 12, OPEN), Ok(()));
+    assert_eq!(fits(Some(29), 80, 12, OPEN), Err(HoldReason::Battery));
+    assert_eq!(fits(None, 81, 12, OPEN), Err(HoldReason::Thermal));
+    assert_eq!(fits(None, 80, 12, OPEN), Ok(()));
+    for (hour, open) in [(21, false), (22, true), (0, true), (5, true), (6, false)] {
+        assert_eq!(fits(None, 40, hour, night).is_ok(), open, "hour {hour}");
+    }
+    let day = Limits {
+        hours: Some((9, 17)),
+        ..OPEN
+    };
+    assert_eq!(fits(None, 40, 8, day), Err(HoldReason::OutsideSchedule));
+    assert_eq!(fits(None, 40, 9, day), Ok(()));
 }

@@ -17,7 +17,7 @@ impl Sim {
             .ok_or(Unsupported("unknown device"))
     }
 
-    fn worker(&self) -> Result<String, Unsupported> {
+    pub(super) fn worker(&self) -> Result<String, Unsupported> {
         self.nodes
             .iter()
             .find(|(_, node)| {

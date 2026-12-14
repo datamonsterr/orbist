@@ -91,7 +91,10 @@ fn read(path: &Path) -> io::Result<String> {
 fn stage(path: &Path, content: &str) -> io::Result<NamedTempFile> {
     let parent = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
-    let mut staged = NamedTempFile::new_in(parent)?;
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
+    let mut staged = builder.tempfile_in(parent)?;
     staged.write_all(content.as_bytes())?;
     match fs::metadata(path) {
         Ok(existing) => staged.as_file().set_permissions(existing.permissions())?,
@@ -102,13 +105,67 @@ fn stage(path: &Path, content: &str) -> io::Result<NamedTempFile> {
     Ok(staged)
 }
 
-fn publish(staged: NamedTempFile, path: &Path) -> io::Result<()> {
-    staged.persist(path).map_err(|failed| failed.error)?;
-    Ok(())
+#[cfg(any(target_os = "linux", target_vendor = "apple"))]
+fn exchange(left: &Path, right: &Path) -> io::Result<bool> {
+    use rustix::{
+        fs::{CWD, RenameFlags, renameat_with},
+        io::Errno,
+    };
+    match renameat_with(CWD, left, CWD, right, RenameFlags::EXCHANGE) {
+        Ok(()) => Ok(true),
+        Err(Errno::INVAL | Errno::NOSYS | Errno::NOTSUP) => Ok(false),
+        Err(error) => Err(error.into()),
+    }
 }
 
-fn write(path: &Path, content: &str) -> io::Result<()> {
-    publish(stage(path, content)?, path)
+#[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+fn exchange(_left: &Path, _right: &Path) -> io::Result<bool> {
+    Ok(false)
+}
+
+fn unchanged(path: &Path, base: &str) -> io::Result<bool> {
+    Ok(spec_digest(&read(path)?) == base)
+}
+
+fn create(staged: NamedTempFile, path: &Path) -> Result<(), SpecError> {
+    match staged.persist_noclobber(path) {
+        Ok(_) => Ok(()),
+        Err(failed) if failed.error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(SpecError::Conflict)
+        }
+        Err(failed) => Err(failed.error.into()),
+    }
+}
+
+fn restore(staged: NamedTempFile, path: &Path, content: &str) -> io::Result<()> {
+    let restored = exchange(staged.path(), path);
+    if restored.is_err() || !unchanged(staged.path(), &spec_digest(content))? {
+        staged.keep().map_err(|failed| failed.error)?;
+    }
+    restored.map(drop)
+}
+
+pub fn replace_spec(path: &Path, base: &str, content: &str) -> Result<(), SpecError> {
+    let staged = stage(path, content)?;
+    if !path.try_exists()? {
+        return if base == spec_digest("") {
+            create(staged, path)
+        } else {
+            Err(SpecError::Conflict)
+        };
+    }
+    if exchange(staged.path(), path)? {
+        if unchanged(staged.path(), base).unwrap_or(false) {
+            return Ok(());
+        }
+        restore(staged, path, content)?;
+        return Err(SpecError::Conflict);
+    }
+    if !unchanged(path, base)? {
+        return Err(SpecError::Conflict);
+    }
+    staged.persist(path).map_err(|failed| failed.error)?;
+    Ok(())
 }
 
 #[must_use]
@@ -146,11 +203,7 @@ pub fn publish_spec(
         if current != base {
             return Err(SpecError::Conflict);
         }
-        let staged = stage(file, content)?;
-        if spec_digest(&read(file)?) != base {
-            return Err(SpecError::Conflict);
-        }
-        publish(staged, file)?;
+        replace_spec(file, base, content)?;
         Published::Written
     };
     save(home, receipt, &wanted)?;
@@ -167,8 +220,8 @@ pub fn record_outcome(
         return Ok(Vec::new());
     }
     let spec = layout(folder).spec;
-    let content = format!("{}{note}\n", read(&spec)?);
-    write(&spec, &content)?;
+    let current = read(&spec)?;
+    replace_spec(&spec, &spec_digest(&current), &format!("{current}{note}\n"))?;
     Ok(vec![spec])
 }
 
@@ -193,8 +246,8 @@ pub fn save_instructions(
 ) -> Result<(), SpecError> {
     save(home, private_key(project), &private)?;
     let file = folder.join(SHARED);
-    let content = with_block(&read(&file)?, shared);
-    Ok(write(&file, &content)?)
+    let current = read(&file)?;
+    replace_spec(&file, &spec_digest(&current), &with_block(&current, shared))
 }
 
 pub fn private_instructions(

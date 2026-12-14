@@ -114,6 +114,38 @@ pub fn grants(home: &Coordinator, subject: &str) -> Result<Vec<String>, ReplicaE
     journal::list(home, &grant_prefix(subject))
 }
 
+pub fn revoke_grants(home: &mut Coordinator, subject: &str) -> Result<(), ReplicaError> {
+    let revoked: Vec<Change> = journal::keys(home, &grant_prefix(subject))?
+        .into_iter()
+        .map(journal::delete)
+        .collect();
+    home.commit_with(None, &revoked)
+        .map_err(|_| ReplicaError::Unreplicated)
+}
+
+pub fn assign_placed(
+    home: &mut Coordinator,
+    task: &TaskId,
+    worker: &NodeKey,
+    grants: Vec<String>,
+) -> Result<TaskOrder, ReplicaError> {
+    let attempt = AttemptRef {
+        task_id: task.clone(),
+        attempt_id: AttemptId("1".to_owned()),
+    };
+    let order = TaskOrder {
+        attempt: attempt.clone(),
+        target: NavigationTarget::Global,
+        instructions: Vec::new(),
+        grants,
+    };
+    let mut changes = intake::queued_task(home, task, order.target, "")?;
+    changes.push(journal::put(format!("order/{}", task.0), &order)?);
+    home.commit_with(Some((worker, attempt)), &changes)
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    Ok(order)
+}
+
 pub fn brief(home: &mut Coordinator, principal: &str) -> Result<Brief, ReplicaError> {
     let projects = journal::list::<Project>(home, "project/")?;
     let brief = Brief {

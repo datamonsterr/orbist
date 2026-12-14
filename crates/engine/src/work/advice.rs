@@ -4,7 +4,7 @@ use orbist_domain::projects::ProjectId;
 use orbist_fleet::{Coordinator, ReplicaError};
 use serde::{Deserialize, Serialize};
 
-use super::MemoryError;
+use super::{MemoryError, preferences};
 use crate::journal;
 
 const REPEATS: usize = 2;
@@ -136,10 +136,13 @@ pub fn suggestions(
     project: ProjectId,
 ) -> Result<Vec<Suggestion>, ReplicaError> {
     let known = journal::list::<Observed>(home, &prefix(project))?;
+    let lasting = preferences(home, project)?;
     Ok(known
         .into_iter()
         .filter(|observed| {
-            observed.evidence.len() >= REPEATS && !observed.evidence.is_subset(&observed.dismissed)
+            observed.evidence.len() >= REPEATS
+                && !observed.evidence.is_subset(&observed.dismissed)
+                && !(observed.kind == Advice::Preference && lasting.contains(&observed.subject))
         })
         .map(|observed| Suggestion {
             kind: observed.kind,

@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 #[allow(dead_code)]
 mod support;
@@ -7,12 +7,13 @@ use std::{error::Error, fmt};
 
 use orbist_domain::recovery::EffectOutcome;
 use orbist_engine::execution::{
-    Answer, Channel, Consent, Hook, HookError, Outbound, PreviewStore, Refused, Request, Scrubbed,
-    Scrubber, Settings, Surface, Surfaces, Withheld, approve, bracket, commit, deliver,
-    held_reason, hold, post_failures, prepare, preview, queue, queued, submit, withhold,
+    Admission, Answer, Channel, Consent, EffectError, ExternalService, Hook, HookError, Outbound,
+    PreviewStore, Refused, Request, Scrubbed, Scrubber, Settings, Surface, Surfaces, Withheld,
+    approve, bracket, commit, deliver, effect, held_reason, hold, invoke, permit, policy_revision,
+    post_failures, prepare, preview, queue, queued, submit, withhold,
 };
-use orbist_fleet::{Admission, ExternalService, OrderError, approvals, effect, perform};
-use orbist_policy::{Grant, Lifetime, Operation, Review};
+use orbist_fleet::{Coordinator, OrderError, approvals};
+use orbist_policy::{Grant, Lifetime, Operation, Permission, Review};
 use orbist_protocol::PeerIdentity;
 use orbist_store::Store;
 use secrecy::SecretString;
@@ -25,7 +26,7 @@ fn operation(destination: &str, command_revision: u64) -> Operation {
         task: "t".to_owned(),
         attempt: "1".to_owned(),
         step: "report".to_owned(),
-        pin: "node-worker".to_owned(),
+        pin: "node-home".to_owned(),
         selection: "local".to_owned(),
         action: "mcp.report".to_owned(),
         command_revision,
@@ -282,15 +283,34 @@ impl Hook for Script {
     }
 }
 
+fn perform(
+    journal: &mut Store,
+    home: &Coordinator,
+    tool: &mut Tool,
+    effect: &str,
+) -> Result<String, EffectError> {
+    let mut operation = operation("forge", 1);
+    permit(journal, &operation.action, Permission::Allow)?;
+    operation.policy_revision = policy_revision(journal, &operation.action)?;
+    let request = asking(effect, &operation, home.identity());
+    match commit(journal, home, &request) {
+        Ok(Admission::Invoke(committed)) => invoke(journal, tool, committed),
+        Ok(Admission::Recorded(result)) => Ok(result),
+        Err(Refused::Effect(error)) => Err(error),
+        Err(refused) => panic!("{refused}"),
+    }
+}
+
 #[test]
 fn bracket_effect_hooks() {
     let scrubber = scrubber();
     let path = support::scratch("hooks");
+    let home = support::home(&support::scratch("hooks-home"));
     let mut journal = Store::open(&path.join("orbist.redb")).unwrap();
     let mut tool = Tool::default();
     let mut run = |journal: &mut Store, hooks: &mut Script, effect: &str| {
         bracket(journal, &scrubber, hooks, effect, "export", |journal| {
-            perform(journal, &mut tool, effect, "export")
+            perform(journal, &home, &mut tool, effect)
         })
     };
 

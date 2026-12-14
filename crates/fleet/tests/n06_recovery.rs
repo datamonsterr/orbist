@@ -5,12 +5,9 @@ mod common;
 use std::{fs, path::Path, time::Instant};
 
 use common::scratch;
-use orbist_domain::{recovery::EffectOutcome, tasks::AttemptId};
-use orbist_fleet::{
-    Checkpoint, Durable, EffectError, EffectPhase, ExternalService, ReplicaError, TurnEvidence,
-    capture, effect, perform, reconcile, restore,
-};
-use orbist_store::{Change, Record, Scope, Store};
+use orbist_domain::tasks::AttemptId;
+use orbist_fleet::{Checkpoint, TurnEvidence, capture, restore};
+use orbist_store::Store;
 
 fn store(name: &str) -> Store {
     Store::open(&scratch(name).join("orbist.redb")).unwrap()
@@ -88,121 +85,6 @@ fn a_copy_is_recoverable_within_the_target() {
     );
 }
 
-#[derive(Default)]
-struct Service {
-    calls: u32,
-    applied: bool,
-    fault: Option<Fault>,
-    unanswerable: bool,
-}
-
-#[derive(Clone, Copy, PartialEq)]
-enum Fault {
-    DropCall,
-    LoseReply,
-}
-
-impl ExternalService for Service {
-    fn invoke(&mut self, _: &str, _: &str) -> Option<String> {
-        self.calls += 1;
-        if self.fault == Some(Fault::DropCall) {
-            return None;
-        }
-        self.applied = true;
-        (self.fault != Some(Fault::LoseReply)).then(|| "done".to_owned())
-    }
-
-    fn reconcile(&mut self, _: &str) -> (EffectOutcome, Option<String>) {
-        match (self.unanswerable, self.applied) {
-            (true, _) => (EffectOutcome::Uncertain, None),
-            (false, true) => (EffectOutcome::ConfirmedSuccess, Some("done".into())),
-            (false, false) => (EffectOutcome::ConfirmedNotApplied, None),
-        }
-    }
-}
-
-struct FailingJournal;
-
-impl Durable for FailingJournal {
-    fn records(&self, _: Scope) -> Result<Vec<Record>, ReplicaError> {
-        Ok(Vec::new())
-    }
-
-    fn record(&mut self, _: &[Change]) -> Result<(), ReplicaError> {
-        Err(ReplicaError::Unreplicated)
-    }
-}
-
-#[test]
-fn persist_effect_intent() {
-    let mut service = Service::default();
-    assert!(matches!(
-        perform(&mut FailingJournal, &mut service, "push-1", "git push"),
-        Err(EffectError::Journal(_))
-    ));
-    assert_eq!(service.calls, 0);
-}
-
-#[test]
-fn uncertain_effects_are_held_and_never_duplicated() {
-    let mut journal = store("effects");
-    let mut service = Service {
-        fault: Some(Fault::LoseReply),
-        unanswerable: true,
-        ..Service::default()
-    };
-    for _ in 0..2 {
-        assert!(matches!(
-            perform(&mut journal, &mut service, "push-1", "git push"),
-            Err(EffectError::Held)
-        ));
-    }
-    assert!(matches!(
-        reconcile(&mut journal, &mut service, "push-1"),
-        Err(EffectError::Held)
-    ));
-    service.unanswerable = false;
-    reconcile(&mut journal, &mut service, "push-1").unwrap();
-    for _ in 0..2 {
-        assert_eq!(
-            perform(&mut journal, &mut service, "push-1", "git push").unwrap(),
-            "done"
-        );
-    }
-    assert_eq!(service.calls, 1);
-    let journaled = effect(&journal, "push-1").unwrap().unwrap();
-    assert_eq!(
-        journaled.trail,
-        [EffectPhase::Intent, EffectPhase::Confirmed]
-    );
-}
-
-#[test]
-fn a_reconciled_absence_allows_exactly_one_retry() {
-    let mut journal = store("absent");
-    let mut service = Service {
-        fault: Some(Fault::DropCall),
-        ..Service::default()
-    };
-    assert!(matches!(
-        perform(&mut journal, &mut service, "pay", "pay"),
-        Err(EffectError::Held)
-    ));
-    reconcile(&mut journal, &mut service, "pay").unwrap();
-    service.fault = None;
-    perform(&mut journal, &mut service, "pay", "pay").unwrap();
-    perform(&mut journal, &mut service, "pay", "pay").unwrap();
-    assert_eq!(service.calls, 2);
-    assert_eq!(
-        effect(&journal, "pay").unwrap().unwrap().trail,
-        [
-            EffectPhase::Intent,
-            EffectPhase::Absent,
-            EffectPhase::Confirmed
-        ]
-    );
-}
-
 fn git(root: &Path, arguments: &[&str]) {
     let status = std::process::Command::new("git")
         .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
@@ -276,29 +158,4 @@ fn a_restored_repository_keeps_the_staged_content() {
         fs::read_to_string(recovered.join("base.txt")).unwrap(),
         "edited again"
     );
-}
-
-#[test]
-fn a_retry_that_loses_its_reply_is_held_again() {
-    let mut journal = store("retry-lost");
-    let mut service = Service {
-        fault: Some(Fault::DropCall),
-        ..Service::default()
-    };
-    assert!(perform(&mut journal, &mut service, "pay", "pay").is_err());
-    reconcile(&mut journal, &mut service, "pay").unwrap();
-    service.fault = Some(Fault::LoseReply);
-    for _ in 0..2 {
-        assert!(matches!(
-            perform(&mut journal, &mut service, "pay", "pay"),
-            Err(EffectError::Held)
-        ));
-    }
-    assert_eq!(service.calls, 2);
-    reconcile(&mut journal, &mut service, "pay").unwrap();
-    assert_eq!(
-        perform(&mut journal, &mut service, "pay", "pay").unwrap(),
-        "done"
-    );
-    assert_eq!(service.calls, 2);
 }

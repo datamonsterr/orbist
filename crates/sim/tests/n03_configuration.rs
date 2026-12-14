@@ -88,7 +88,6 @@ async fn reject_incompatible_settings() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E09"]
 async fn prefer_existing_sign_in() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("right", Action::SignIn("pro", "accept"))?;
@@ -107,7 +106,6 @@ async fn prefer_existing_sign_in() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E10"]
 async fn distinguish_portability() -> Result<(), Box<dyn std::error::Error>> {
     for kind in ["portable", "bound"] {
         let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
@@ -134,7 +132,6 @@ async fn distinguish_portability() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E11"]
 async fn withhold_machine_grant() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Require("t", "secret"))?;

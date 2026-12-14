@@ -296,7 +296,7 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
                     label(line.clone())
                         .pl(px(58.0))
                         .pb(px(10.0))
-                        .font_family(theme::MONO)
+                        .font_family(theme::mono())
                         .text_size(size_of(12.0))
                         .text_color(theme::muted())
                         .child(line),

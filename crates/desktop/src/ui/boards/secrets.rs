@@ -173,7 +173,7 @@ fn chips(
             .rounded(px(6.0))
             .border_1()
             .border_color(theme::hairline())
-            .font_family(theme::MONO)
+            .font_family(theme::mono())
             .text_size(size_of(11.5))
             .text_color(theme::muted())
             .child(name)

@@ -52,7 +52,7 @@ pub fn keycap(text: impl Into<SharedString>) -> AnyElement {
         .rounded(px(4.0))
         .border_1()
         .border_color(theme::hairline_strong())
-        .font_family(theme::MONO)
+        .font_family(theme::mono())
         .font_weight(FontWeight::MEDIUM)
         .text_size(size_of(10.5))
         .line_height(size_of(13.0))
@@ -101,7 +101,7 @@ pub fn mark(cue: Cue, color: gpui::Hsla, size: f32) -> AnyElement {
 
 pub fn mono(text: impl Into<SharedString>, size: f32) -> Div {
     div()
-        .font_family(theme::MONO)
+        .font_family(theme::mono())
         .text_size(size_of(size))
         .child(text.into())
 }

@@ -347,7 +347,7 @@ pub fn dropdown(
             .rounded(px(8.0))
             .border_1()
             .border_color(theme::hairline_strong())
-            .font_family(theme::MONO)
+            .font_family(theme::mono())
             .text_size(size_of(12.5))
             .child(current.to_owned())
             .child(icon("down", 12.0, theme::quiet())),

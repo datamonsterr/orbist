@@ -29,7 +29,7 @@ use self::forms::Forms;
 use crate::sources::{ProjectChange, Visibility};
 
 use crate::card::{Card, Hotkey};
-use crate::deck::{Answer, CardView, Deck};
+use crate::deck::{Answer, CardSize, CardView, Deck};
 use crate::flows::{Event, Inbox, Scale};
 use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
 use crate::model::{PodSize, Workspace};
@@ -158,8 +158,8 @@ fn dress(window: Option<&mut Window>, cx: &mut App) {
     Theme::change(mode, window, cx);
     let shared = Theme::global_mut(cx);
     shared.font_size = size;
-    shared.font_family = theme::SANS.into();
-    shared.mono_font_family = theme::MONO.into();
+    shared.font_family = theme::sans().into();
+    shared.mono_font_family = theme::mono().into();
     shared.colors.background = theme::void();
     shared.colors.foreground = theme::text();
     shared.colors.muted_foreground = theme::quiet();
@@ -358,12 +358,19 @@ impl Shell {
             found: Vec::new(),
             _subscriptions: subscriptions,
         };
-        shell.apply_theme(window, cx);
+        shell.apply_appearance(window, cx);
         shell
     }
 
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.sources().appearance().theme;
+        let appearance = self.sources().appearance();
+        let chosen = appearance.theme;
+        theme::set_look(theme::Look {
+            app: appearance.app_font,
+            reading: appearance.reading_font,
+            code: appearance.code_font,
+            style: appearance.style,
+        });
         let system_light = matches!(
             window.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight
@@ -372,6 +379,18 @@ impl Shell {
         dress(Some(window), cx);
         window.refresh();
         cx.notify();
+    }
+
+    fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_theme(window, cx);
+        self.apply_card_size();
+    }
+
+    fn apply_card_size(&mut self) {
+        let chosen = self.sources().appearance().card_size;
+        if let Some(size) = CardSize::ALL.get(chosen) {
+            self.deck.set_size(*size);
+        }
     }
 
     #[must_use]
@@ -1017,8 +1036,14 @@ impl Shell {
             self.composer
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
-        if matches!(intent, Intent::Theme(_)) {
+        if matches!(
+            intent,
+            Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
+        ) {
             self.apply_theme(window, cx);
+        }
+        if matches!(intent, Intent::CardSize(_)) {
+            self.apply_card_size();
         }
         if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
             self.fill_forms(window, cx);
@@ -1185,7 +1210,7 @@ impl Render for Shell {
             .size_full()
             .bg(theme::void())
             .text_color(theme::text())
-            .font_family(theme::SANS)
+            .font_family(theme::sans())
             .on_action(cx.listener(|shell, _: &OpenSearch, window, cx| {
                 shell.open_overlay(Overlay::Search, window, cx);
             }))

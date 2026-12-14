@@ -89,7 +89,7 @@ fn pace(account: &Account) -> AnyElement {
         .relative()
         .h(px(4.0))
         .rounded_full()
-        .bg(theme::hover())
+        .bg(theme::track())
         .child(
             div()
                 .h_full()
@@ -464,7 +464,7 @@ fn accounts_tab(
     );
     head.actions = vec![
         label(tr!("Accounts as of {a0}", a0 = board.as_of))
-            .font_family(theme::MONO)
+            .font_family(theme::mono())
             .text_size(size_of(12.0))
             .text_color(theme::quiet())
             .child(tr!("as of {a0}", a0 = board.as_of))
@@ -709,7 +709,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     .rounded(px(8.0))
     .border_1()
     .border_color(theme::hairline_strong())
-    .font_family(theme::MONO)
+    .font_family(theme::mono())
     .text_size(size_of(12.5))
     .child(div().text_color(theme::quiet()).child("$"))
     .child(board.ask_above.clone())

@@ -3,11 +3,13 @@ use gpui::{
 };
 
 use super::super::Shell;
-use super::super::common::{dot, icon, mono, size_of};
+use super::super::common::mark;
+use super::super::common::{icon, mono, size_of};
 use super::{
     Head, act, card, divided, item, label, link, outline, popup, row, section, switch, tile, titled,
 };
 use crate::card::mask;
+use crate::cues::{Cue, Health};
 use crate::pages::{Intent, PageState};
 use crate::sources::{Identity, Integration, Server};
 use crate::theme;
@@ -110,12 +112,12 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .iter()
         .filter(|action| action.on)
         .count();
-    let color = if integration.paused {
-        theme::idle()
+    let (standing, color) = if integration.paused {
+        (Health::Paused, theme::idle())
     } else if integration.healthy {
-        theme::accent()
+        (Health::Healthy, theme::accent())
     } else {
-        theme::ember()
+        (Health::Failing, theme::ember())
     };
     let health = if integration.paused {
         tr!("paused")
@@ -128,14 +130,11 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .actions
         .iter()
         .map(|action| {
-            dot(
-                if action.on {
-                    theme::muted()
-                } else {
-                    theme::hover()
-                },
-                6.0,
-            )
+            if action.on {
+                mark(Cue::Solid, theme::muted(), 6.0)
+            } else {
+                mark(Cue::Ring, theme::muted(), 6.0)
+            }
         })
         .collect::<Vec<_>>();
     let menu = tr!("menu {name}", name = name);
@@ -153,10 +152,11 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .flex_nowrap()
         .child(tile(glyph(integration), theme::muted()))
         .child(
-            label(tr!("{name} is {health}", name = name, health = health))
-                .size(px(8.0))
-                .rounded_full()
-                .bg(color),
+            label(tr!("{name} is {health}", name = name, health = health)).child(mark(
+                Cue::health(standing),
+                color,
+                8.0,
+            )),
         )
         .child(div().text_size(size_of(14.0)).child(name.clone()))
         .child(mono(shown, 12.0).flex_1().text_color(theme::quiet()))
@@ -296,7 +296,7 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
                     label(line.clone())
                         .pl(px(58.0))
                         .pb(px(10.0))
-                        .font_family(theme::MONO)
+                        .font_family(theme::mono())
                         .text_size(size_of(12.0))
                         .text_color(theme::muted())
                         .child(line),

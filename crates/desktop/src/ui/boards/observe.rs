@@ -1,5 +1,6 @@
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Styled, div, prelude::FluentBuilder, px, svg,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Styled, div,
+    prelude::FluentBuilder, px, svg,
 };
 
 use super::super::Shell;
@@ -253,6 +254,7 @@ pub fn view(
             .child(icon("chevron", 11.0, theme::quiet())),
     );
     let joined = card()
+        .id("orbist-developer-tools")
         .flex_row()
         .child(
             div()

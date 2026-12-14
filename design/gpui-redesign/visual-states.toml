@@ -53,6 +53,18 @@ height = 900
 state = {sel=0}
 
 [[state]]
+name = "search-refused"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Search.dc.html"
+width = 1440
+height = 900
+state = {sel=0}
+
+[[state]]
 name = "first-run"
 width = 1440
 height = 900
@@ -98,6 +110,39 @@ height = 1080
 
 [[state]]
 name = "card-attention"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
+name = "card-attention-sign-in"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
+name = "card-attention-error"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
+name = "card-attention-stalled"
 width = 1440
 height = 900
 design = "Cards and notes"

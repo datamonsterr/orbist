@@ -4,8 +4,10 @@ use gpui::{
 };
 
 use super::super::Shell;
-use super::super::common::{control, dot, heading, icon, mono, size_of};
+use super::super::common::mark;
+use super::super::common::{control, heading, icon, mono, size_of};
 use super::{Head, act, card, divided, dropdown, link, row, section, segmented};
+use crate::cues::Cue;
 use crate::model::Provider;
 use crate::pages::{Intent, PageState, UsageView};
 use crate::sources::{PERIODS, Shortage, TaskSpend, Tone, UsageBoard};
@@ -299,7 +301,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
                         .flex_1()
                         .h(px(4.0))
                         .rounded_full()
-                        .bg(theme::hover())
+                        .bg(theme::track())
                         .child(
                             div()
                                 .h_full()
@@ -334,7 +336,7 @@ fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
     row(spoken)
         .flex_nowrap()
         .min_h(px(44.0))
-        .child(dot(color, 7.0))
+        .child(mark(Cue::tone(task.tone), color, 7.0))
         .child(
             mono(task.key.clone(), 11.5)
                 .w(px(70.0))

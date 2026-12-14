@@ -3,8 +3,10 @@ use gpui::{
 };
 
 use super::super::Shell;
-use super::super::common::{dot, heading, icon, keycap, mono, size_of};
+use super::super::common::mark;
+use super::super::common::{heading, icon, keycap, mono, size_of};
 use super::{Head, act, card, divided, field, label, outline, row, section, titled};
+use crate::cues::Cue;
 use crate::model::Provider;
 use crate::pages::Intent;
 use crate::sources::{Secret, SecretBoard};
@@ -49,14 +51,11 @@ fn keyring(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
                     a1 = board.secrets.len()
                 ),
             ))
-            .child(dot(
-                if board.unlocked {
-                    theme::accent()
-                } else {
-                    theme::ember()
-                },
-                8.0,
-            ))
+            .child(if board.unlocked {
+                mark(Cue::Solid, theme::accent(), 8.0)
+            } else {
+                mark(Cue::Ring, theme::ember(), 8.0)
+            })
             .child(
                 outline(
                     tr!("Check again"),
@@ -174,7 +173,7 @@ fn chips(
             .rounded(px(6.0))
             .border_1()
             .border_color(theme::hairline())
-            .font_family(theme::MONO)
+            .font_family(theme::mono())
             .text_size(size_of(11.5))
             .text_color(theme::muted())
             .child(name)

@@ -648,7 +648,11 @@ fn body(
                     .text_color(theme::ember())
                     .child(mono(tr!("Revised"), 11.0))
             }))
-            .child(line("lead", mask(&card.lead)).text_color(theme::muted()))
+            .child(
+                line("lead", mask(&card.lead))
+                    .font_family(theme::reading())
+                    .text_color(theme::muted()),
+            )
     });
     let middle = if merge {
         vec![merge_columns(shell, card, cx).into_any_element()]
@@ -747,7 +751,7 @@ fn pager(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Div {
         .justify_center()
         .gap(px(8.0))
         .children(many.then(|| turn("previous-card", tr!("Previous card"), "←", -1, cx)))
-        .children(many.then(|| line("count", count).font_family(theme::MONO)))
+        .children(many.then(|| line("count", count).font_family(theme::mono())))
         .children(many.then(|| turn("next-card", tr!("Next card"), "→", 1, cx)))
         .children((unseen > 0).then(|| {
             line("unseen", tr!("{unseen} new", unseen = unseen))
@@ -868,7 +872,7 @@ fn talk(shell: &Shell, only_cards: bool) -> Vec<gpui::Div> {
         .into_iter()
         .enumerate()
         .map(|(index, turn)| {
-            let text = line(("turn", index), turn.text);
+            let text = line(("turn", index), turn.text).font_family(theme::reading());
             match turn.speaker {
                 Speaker::Captain => div().flex().justify_end().child(
                     text.max_w(relative(0.8))
@@ -1059,7 +1063,7 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     .bg(if step < crew.steps_done {
                         theme::accent()
                     } else {
-                        theme::hover()
+                        theme::track()
                     })
             });
             let color = state_color(crew.state);

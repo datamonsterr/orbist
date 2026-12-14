@@ -344,8 +344,8 @@ fn scale_typed_complexity(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn verify_type_and_motion(cx: &mut TestAppContext) {
-    assert_eq!(theme::SANS, "Space Grotesk");
-    assert_eq!(theme::MONO, "JetBrains Mono");
+    assert_eq!(theme::sans(), "Space Grotesk");
+    assert_eq!(theme::mono(), "JetBrains Mono");
     assert_eq!(orbist_desktop::ui::CLOCK_FPS.to_bits(), 30.0_f32.to_bits());
     let (shell, cx) = open(cx, FixtureWorkspace::every_state());
     for percent in [80, 150] {

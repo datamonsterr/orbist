@@ -5435,10 +5435,17 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
+ "orbist-domain",
+ "orbist-engine",
+ "orbist-fleet",
+ "orbist-protocol",
+ "orbist-store",
  "qrcodegen",
  "resvg",
  "rust-i18n",
+ "serde",
  "serde_json",
+ "tempfile",
  "tray-icon",
 ]
 

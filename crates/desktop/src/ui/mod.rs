@@ -16,6 +16,7 @@ mod views;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -29,7 +30,7 @@ use self::forms::Forms;
 use crate::sources::{ProjectChange, Visibility};
 
 use crate::card::{Card, Hotkey};
-use crate::deck::{CardView, Deck};
+use crate::deck::{Answer, CardSize, CardView, Deck};
 use crate::flows::{Event, Inbox, Scale};
 use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
 use crate::model::{PodSize, Workspace};
@@ -38,6 +39,7 @@ use crate::search::{SearchEntry, search};
 use crate::session::{Focus, Overlay, Panel, Session, Stage};
 use crate::sources::SettingsSources;
 use crate::theme;
+use crate::tray::TrayAction;
 
 actions!(
     orbist,
@@ -158,8 +160,8 @@ fn dress(window: Option<&mut Window>, cx: &mut App) {
     Theme::change(mode, window, cx);
     let shared = Theme::global_mut(cx);
     shared.font_size = size;
-    shared.font_family = theme::SANS.into();
-    shared.mono_font_family = theme::MONO.into();
+    shared.font_family = theme::sans().into();
+    shared.mono_font_family = theme::mono().into();
     shared.colors.background = theme::void();
     shared.colors.foreground = theme::text();
     shared.colors.muted_foreground = theme::quiet();
@@ -191,6 +193,7 @@ pub struct Views {
     cards_only: bool,
     speed: usize,
     key_row: Command,
+    no_panel_slot: bool,
 }
 
 impl Default for Views {
@@ -198,6 +201,7 @@ impl Default for Views {
         Self {
             record_tab: 0,
             browser_control: false,
+            no_panel_slot: false,
             cards_only: false,
             speed: 2,
             key_row: Command::Search,
@@ -234,6 +238,21 @@ pub struct Shell {
     revision: u32,
     found: Vec<String>,
     _subscriptions: Vec<Subscription>,
+}
+
+fn restored(
+    workspace: &dyn Workspace,
+    composer: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Session {
+    let mut session = Session::new(workspace);
+    if let Some(resume) = workspace.resume() {
+        session.resume(resume);
+    }
+    let draft = session.draft().to_owned();
+    composer.update(cx, |composer, cx| composer.set_value(draft, window, cx));
+    session
 }
 
 impl Shell {
@@ -274,6 +293,7 @@ impl Shell {
                         if let Some(card) = shell.current_card()
                             && shell.deck.reply(&card)
                         {
+                            shell.record(&card);
                             shell.root_focus.focus(window, cx);
                         }
                         cx.notify();
@@ -282,12 +302,16 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(&composer, window, |shell, state, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    shell.ask(window, cx);
+                }
                 if matches!(event, InputEvent::Change) {
                     let value = state.read(cx).value().to_string();
                     let start = shell.quiet().then(|| views::start(&value)).flatten();
                     if let Some(start) = start {
                         shell.start_with(start, window, cx);
                     } else {
+                        shell.workspace.save_draft(shell.session.active(), &value);
                         shell.session.set_draft(value);
                     }
                 }
@@ -305,7 +329,7 @@ impl Shell {
                 InputEvent::Focus | InputEvent::Blur => {}
             }),
         ]);
-        let session = Session::new(workspace.as_ref());
+        let session = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             views: Views::default(),
             workspace,
@@ -336,12 +360,19 @@ impl Shell {
             found: Vec::new(),
             _subscriptions: subscriptions,
         };
-        shell.apply_theme(window, cx);
+        shell.apply_appearance(window, cx);
         shell
     }
 
     fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let chosen = self.sources().appearance().theme;
+        let appearance = self.sources().appearance();
+        let chosen = appearance.theme;
+        theme::set_look(theme::Look {
+            app: appearance.app_font,
+            reading: appearance.reading_font,
+            code: appearance.code_font,
+            style: appearance.style,
+        });
         let system_light = matches!(
             window.appearance(),
             WindowAppearance::Light | WindowAppearance::VibrantLight
@@ -350,6 +381,18 @@ impl Shell {
         dress(Some(window), cx);
         window.refresh();
         cx.notify();
+    }
+
+    fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_theme(window, cx);
+        self.apply_card_size();
+    }
+
+    fn apply_card_size(&mut self) {
+        let chosen = self.sources().appearance().card_size;
+        if let Some(size) = CardSize::ALL.get(chosen) {
+            self.deck.set_size(*size);
+        }
     }
 
     #[must_use]
@@ -399,6 +442,7 @@ impl Shell {
 
     pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.session.activate(id);
+        self.remember_view();
         self.show_first_mate(window, cx);
     }
 
@@ -425,6 +469,106 @@ impl Shell {
         self.session.set_draft(text.to_owned());
         self.show_first_mate(window, cx);
         self.composer.focus_handle(cx).focus(window, cx);
+    }
+
+    fn remember_view(&self) {
+        self.workspace
+            .viewing(self.session.active(), self.session.recent());
+    }
+
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value().to_string();
+        if text.trim().is_empty() || !self.workspace.ask(self.session.active(), &text) {
+            return;
+        }
+        self.session.set_draft(String::new());
+        self.composer
+            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.refresh(window, cx);
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(next) = self.workspace.refreshed() {
+            self.replace_workspace(next, window, cx);
+        }
+    }
+
+    pub fn search_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.query
+            .update(cx, |query, cx| query.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    pub fn tray(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            TrayAction::Open => {
+                window.activate_window();
+                cx.activate(true);
+            }
+            TrayAction::PauseAll => self.run_setting(&Intent::PauseAll, window, cx),
+            TrayAction::Quit => cx.quit(),
+        }
+    }
+
+    pub fn watch_tray(
+        &self,
+        next: impl Fn() -> Option<TrayAction> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |shell, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                while let Some(action) = next() {
+                    let run = shell.update_in(cx, |shell, window, cx| {
+                        shell.tray(action, window, cx);
+                    });
+                    if run.is_err() {
+                        return;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn follow_notice(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((mate, card)) = self.workspace.follow(id) else {
+            return;
+        };
+        self.activate(&mate, window, cx);
+        self.open_overlay(Overlay::Cards, window, cx);
+        let cards = self.workspace.deck(&mate);
+        if let Some(index) = self
+            .deck
+            .visible(&cards)
+            .iter()
+            .position(|known| known.id == card)
+        {
+            self.select_card(index, window, cx);
+        }
+        self.refresh(window, cx);
+    }
+
+    fn record(&mut self, card: &Card) {
+        let Some(answer) = self.deck.answer(&card.id) else {
+            return;
+        };
+        let (answer, replies) = match answer {
+            Answer::Choice(choice) => (card.choices.get(choice).cloned(), true),
+            Answer::Action(action) => (
+                card.actions.get(action).map(|action| action.label.clone()),
+                false,
+            ),
+            Answer::Free => (Some(self.deck.draft(&card.id).to_owned()), true),
+        };
+        let answer = answer.unwrap_or_default();
+        if let Err(error) = self.workspace.decide(card, &answer, replies) {
+            self.notice = Some(tr!("That card has changed: {error}", error = error));
+        }
     }
 
     fn show_first_mate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -468,6 +612,7 @@ impl Shell {
             self.dismiss(window, cx);
             self.session.switch_recent();
             self.session.end_switch();
+            self.remember_view();
             self.show_first_mate(window, cx);
         } else if !entry.detail.is_empty() {
             self.open_overlay(Overlay::TaskDetail(entry.detail.clone()), window, cx);
@@ -485,6 +630,7 @@ impl Shell {
     fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             self.session.finish_first_run();
+            self.workspace.finish_first_run();
         } else if matches!(self.session.stage(), Stage::Board) {
             let first = self
                 .workspace
@@ -612,8 +758,10 @@ impl Shell {
     }
 
     pub(crate) fn choose(&mut self, choice: usize, cx: &mut Context<Self>) {
-        if let Some(card) = self.current_card() {
-            self.deck.choose(&card, choice);
+        if let Some(card) = self.current_card()
+            && self.deck.choose(&card, choice)
+        {
+            self.record(&card);
         }
         cx.notify();
     }
@@ -630,11 +778,13 @@ impl Shell {
         } else if chosen.primary && !card.evidence.is_empty() {
             self.show_stage(Stage::Viewer(0), window, cx);
         } else if chosen.primary && chosen.label == "Answer" {
-            if !self.deck.reply(&card) {
+            if self.deck.reply(&card) {
+                self.record(&card);
+            } else {
                 self.focus_reply(window, cx);
             }
-        } else {
-            self.deck.act(&card, action);
+        } else if self.deck.act(&card, action) {
+            self.record(&card);
         }
         cx.notify();
     }
@@ -923,12 +1073,19 @@ impl Shell {
             self.composer
                 .update(cx, |input, cx| input.set_value(text, window, cx));
         }
-        if matches!(intent, Intent::Theme(_)) {
+        if matches!(
+            intent,
+            Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
+        ) {
             self.apply_theme(window, cx);
+        }
+        if matches!(intent, Intent::CardSize(_)) {
+            self.apply_card_size();
         }
         if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
             self.fill_forms(window, cx);
         }
+        self.refresh(window, cx);
         cx.notify();
     }
 
@@ -1048,6 +1205,7 @@ impl Shell {
     ) {
         if !event.modifiers.modified() {
             self.session.end_switch();
+            self.remember_view();
             self.sync_focus(window, cx);
         }
     }
@@ -1089,7 +1247,7 @@ impl Render for Shell {
             .size_full()
             .bg(theme::void())
             .text_color(theme::text())
-            .font_family(theme::SANS)
+            .font_family(theme::sans())
             .on_action(cx.listener(|shell, _: &OpenSearch, window, cx| {
                 shell.open_overlay(Overlay::Search, window, cx);
             }))
@@ -1163,6 +1321,6 @@ impl Render for Shell {
                 Stage::Viewer(index) => Some(stages::viewer(self, *index, cx)),
                 _ => None,
             })
-            .children(views::notices(self))
+            .children(views::notices(self, cx))
     }
 }

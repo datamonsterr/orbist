@@ -259,7 +259,7 @@ pub fn allowance_bars(rows: &[Fact]) -> Vec<AnyElement> {
                     .flex_1()
                     .h(px(8.0))
                     .rounded_full()
-                    .bg(theme::hover())
+                    .bg(theme::track())
                     .child(div().h_full().w(relative(filled)).rounded_full().bg(color)),
                 )
                 .child(mono(value, 11.5).text_color(color))
@@ -280,7 +280,7 @@ pub fn command_box(shell: &str, cx: &mut Context<Shell>) -> AnyElement {
             label("command", shown.clone())
                 .flex_1()
                 .min_w_0()
-                .font_family(theme::MONO)
+                .font_family(theme::mono())
                 .text_size(size_of(12.5))
                 .child(shown),
         )
@@ -424,7 +424,7 @@ pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                     )
                     .children(note.map(|note| {
                         label(("note", id), note.clone())
-                            .font_family(theme::MONO)
+                            .font_family(theme::mono())
                             .text_size(size_of(11.0))
                             .text_color(theme::quiet())
                             .child(note.clone())

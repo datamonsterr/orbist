@@ -47,7 +47,7 @@ fn tile(runbook: &Runbook, cx: &mut Context<Shell>) -> AnyElement {
             .rounded(px(6.0))
             .border_1()
             .border_color(theme::ember().opacity(0.5))
-            .font_family(theme::MONO)
+            .font_family(theme::mono())
             .text_size(size_of(11.0))
             .text_color(theme::ember())
             .child(tr!("experimental"))
@@ -158,7 +158,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     );
     head.actions = vec![
         label(count.clone())
-            .font_family(theme::MONO)
+            .font_family(theme::mono())
             .text_size(size_of(12.0))
             .text_color(theme::quiet())
             .child(count)

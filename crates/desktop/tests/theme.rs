@@ -71,3 +71,42 @@ fn choosing_a_theme_repaints(cx: &mut TestAppContext) {
     click(cx, "Theme: Dark");
     assert!(!theme::is_light());
 }
+
+fn over(color: gpui::Hsla, ground: gpui::Hsla) -> gpui::Hsla {
+    let (top, below) = (color.to_rgb(), ground.to_rgb());
+    let mix = |one: f32, other: f32| one * top.a + other * (1.0 - top.a);
+    gpui::Rgba {
+        r: mix(top.r, below.r),
+        g: mix(top.g, below.g),
+        b: mix(top.b, below.b),
+        a: 1.0,
+    }
+    .into()
+}
+
+#[test]
+fn labels_and_marks_meet_wcag_aa_on_every_ground() {
+    for light in [false, true] {
+        theme::set_light(light);
+        for ground in [theme::void(), theme::raised(), theme::surface()] {
+            assert!(
+                contrast(theme::quiet(), ground) >= 4.5,
+                "labels, light {light}"
+            );
+            assert!(
+                contrast(theme::idle(), ground) >= if light { 4.5 } else { 3.0 },
+                "dim rows, light {light}"
+            );
+            if light {
+                for (name, mark) in [
+                    ("empty bar segments", theme::track()),
+                    ("off toggles", theme::edge()),
+                    ("queued pods", theme::queued()),
+                ] {
+                    assert!(contrast(over(mark, ground), ground) >= 3.0, "{name}");
+                }
+            }
+        }
+    }
+    theme::set_light(false);
+}

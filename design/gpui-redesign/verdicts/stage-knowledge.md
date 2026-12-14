@@ -1,12 +1,11 @@
 # stage-knowledge
 
 Verdict: pass
-Score: 82
+Score: 86
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Project control (board: "All projects" with chevron): "Orbist" with folder icon, no chevron. Minor.
-2. Inspector (board: description paragraph, boxed active tab): no description between tabs and readouts; active tab marked by underline. Minor.
-3. Graph (board: many unlabelled wire dots, ring nodes): six labelled nodes only, sparse; lit cyan node with cyan edges matches. Minor.
-4. Header meta and node kind (Direction vs Concept) are sample data. Not a defect.
-5. Matches: tabs with number keys, Find with slash, Reset view with 0, drag hint, Ask about this with Enter keycap, Sources/Used/Links readouts in Mono.
+1. Graph (board: many unlabelled wire dots and ring nodes): six labelled nodes, no unlabelled dots, sparser; lit cyan node with cyan edges matches. Minor.
+2. Header (board: boxed project control "All projects", count "4 directions . 16 concepts"): capture shows "Orbist" with folder and chevron; sample data. Minor.
+3. Inspector (board: boxed Overview tab, row of readouts): capture marks the active tab with a box too; description, SOURCES/USED/LINKS readouts in mono and Ask about this with Enter keycap match. Hint text sits lower right. Minor.
+4. Reset view with 0 keycap, Find with slash, tabs with number keys, drag hint all present.

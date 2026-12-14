@@ -3,10 +3,9 @@
 Verdict: pass
 Score: 84
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Header (board: Close level with title block): capture places Close lower, level with subtitle. Minor.
-2. Rows (board: four projects with tile, Mono path, repo count, delivery icon, dots): three fixture rows with same anatomy; fieldnotes has no delivery icon, glyphs differ. Fixture data. Minor.
-3. Add project: all six tiles present, Find a repo cyan outline, Task key with Mono INF. Tile padding differs slightly. Minor.
-4. Section labels sentence-case small caps rather than spaced caps. Minor.
-5. Matches: status dots paired with counts, filled versus hollow shape, chevrons, New projects go in row with Choose folder and Use default.
+1. Header (board: Close level with subtitle in a tighter block): Close sits lower, title block spaced wider. Minor.
+2. Rows (board: four projects): three fixture rows, same anatomy (tile, mono path, count, delivery icon, dots with counts); fieldnotes has no delivery icon. Fixture data. Minor.
+3. Section labels are sentence-case small caps, not spaced caps. Minor.
+4. Add project: six tiles, Find a repo in cyan outline, Task key with mono INF, New projects go in with Choose folder and Use default all match. Minor padding differences.

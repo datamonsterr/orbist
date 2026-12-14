@@ -119,7 +119,7 @@ fn choice(
     act(tr!("Add: {title}", title = title), intent, cx)
         .justify_start()
         .w(px(374.0))
-        .h(px(68.0))
+        .h(px(84.0))
         .px(px(14.0))
         .gap(px(12.0))
         .rounded(px(12.0))
@@ -185,7 +185,7 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
     .collect::<Vec<_>>();
     let key = card()
         .w(px(374.0))
-        .h(px(68.0))
+        .h(px(84.0))
         .px(px(14.0))
         .flex_row()
         .items_center()

@@ -346,6 +346,8 @@ pub struct Card {
     pub details: Vec<Detail>,
     pub evidence: Vec<String>,
     pub claims: Vec<String>,
+    pub verdict: String,
+    pub patches: Vec<Detail>,
 }
 
 impl Card {
@@ -364,6 +366,8 @@ impl Card {
             details: Vec::new(),
             evidence: Vec::new(),
             claims: Vec::new(),
+            verdict: String::new(),
+            patches: Vec::new(),
         }
     }
 
@@ -400,6 +404,22 @@ impl Card {
     #[must_use]
     pub fn claims(mut self, claims: &[&str]) -> Self {
         self.claims = claims.iter().map(|claim| (*claim).to_owned()).collect();
+        self
+    }
+
+    #[must_use]
+    pub fn verdict(mut self, verdict: &str) -> Self {
+        verdict.clone_into(&mut self.verdict);
+        self
+    }
+
+    #[must_use]
+    pub fn patch(mut self, file: &str, lines: &[&str]) -> Self {
+        self.patches.push(Detail {
+            label: file.to_owned(),
+            lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+            notes: Vec::new(),
+        });
         self
     }
 

@@ -1,12 +1,12 @@
 # card-attention
 
 Verdict: pass
-Score: 87
+Score: 86
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Head (lava ring tile, "Claude is out of allowance", mono "claude · resets in 2h 10m", Attention chip), lava 100% and ice 38% bars, reply row, Open settings and Make Codex active on Enter: match Crd-Attention. Previous mismatches 2-5 re-checked, still present, all minor. Severity: none.
-2. Bars sit in a bordered "Allowance" box with a title; board has bare rows. Values are coloured mono with "resets in 2h 10m" in the Claude row (board: quiet grey "100% · 2h 10m"); tracks differ in length so they do not share a scale. Severity: minor.
-3. Lead-in "Codex has allowance now." is dropped; copy reads "Moved tasks start a new conversation on Codex." Severity: minor.
-4. Open settings carries a sliders icon and Ctrl+, keycap (board: gear, no keycap). Severity: minor.
-5. Stack chrome (view tabs, Find / Point at / Maximize / Put aside, pager, size steps) wraps the card; board shows the card alone. Severity: minor.
+1. Whole card, Crd-Attention out of allowance: lava Attention chip, Claude tile, Allowance bars (Claude lava 100% resets in 2h 10m, Codex ice 38% has room), reply row, Open settings (Ctrl+,) and Make Codex active on Enter. Matches board and design.md Attention (one figure, fix on Enter). Severity: none.
+2. Figure sits inside a framed Allowance box with a heading; board draws bare rows with agent marks and no frame. Severity: minor.
+3. Board copy "Codex has allowance now. Moved tasks start a new conversation there." is shortened to "Moved tasks start a new conversation on Codex."; row values read "100% . resets in 2h 10m" instead of "100% . 2h 10m". Severity: minor.
+4. Card hairline reads ice, board uses a lava-tinted hairline for attention cards; header tile is a solid lava ring, board an ember ring. Open settings icon differs (sliders vs sun). Severity: minor.
+5. Stack chrome and quick-action chips wrap the card. Severity: minor.

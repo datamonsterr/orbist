@@ -108,6 +108,7 @@ fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
             let radius = diameter * 22.0 / 48.0;
             match state {
                 CrewState::Queued => Brush {
+                    width: 1.8,
                     dashes: &[2.0, 5.0],
                     ..brush
                 }
@@ -247,7 +248,11 @@ fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyE
     .top(px(top))
     .size(px(diameter))
     .rounded_full()
-    .opacity(placed.opacity)
+    .opacity(if placed.state == CrewState::Queued {
+        placed.opacity.max(0.9)
+    } else {
+        placed.opacity
+    })
     .cursor_pointer()
     .on_click(move |_, window, cx| {
         let _ignored_when_closed = shell.update(cx, |shell, cx| {

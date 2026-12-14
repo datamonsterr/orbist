@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use super::Shell;
-use super::common::{button, control, icon, keycap, mono, size_of};
+use super::common::{button, control, icon, mono, size_of};
 use super::figures::tone_color;
 use crate::card::{Card, Chip, Fact, Figure, Spot, Step, StepState, Tone, mask};
 use crate::deck::Answer;
@@ -73,7 +73,8 @@ pub fn question(
             }))
             .child(
                 label(("status", index), format!("{}: {status}", step.label))
-                    .text_size(size_of(11.5))
+                    .font_family(theme::mono())
+                    .text_size(size_of(11.0))
                     .text_color(theme::muted())
                     .child(status),
             );
@@ -127,8 +128,12 @@ pub fn stepper(shell: &Shell, card: &Card, steps: &[Step], cx: &mut Context<Shel
         |id: &'static str, name: &'static str, glyph: &str, to: usize, cx: &mut Context<Shell>| {
             let card = card.id.clone();
             button(id, name)
-                .p(px(4.0))
-                .child(keycap(glyph.to_owned()))
+                .size(px(28.0))
+                .justify_center()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .child(icon(glyph, 14.0, theme::text()))
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.deck.set_step(&card, to);
                     cx.notify();
@@ -142,7 +147,7 @@ pub fn stepper(shell: &Shell, card: &Card, steps: &[Step], cx: &mut Context<Shel
         .child(turn(
             "previous-question",
             tr!("Previous question"),
-            "‹",
+            "chevron-left",
             shown.saturating_sub(1),
             cx,
         ))
@@ -155,7 +160,7 @@ pub fn stepper(shell: &Shell, card: &Card, steps: &[Step], cx: &mut Context<Shel
         .child(turn(
             "next-question",
             tr!("Next question"),
-            "›",
+            "chevron",
             (shown + 1).min(total.saturating_sub(1)),
             cx,
         ))

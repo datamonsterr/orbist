@@ -1,11 +1,11 @@
 # card-attention-sign-in
 
 Verdict: pass
-Score: 88
+Score: 85
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Tile, "Claude needs you to sign in", "claude · work account", Attention chip, dashed ring figure with "Its sign-in ran out. 3 tasks are paused." and clock line, reply row, Keep waiting and Sign in on Enter: match Crd-Attention. Severity: none.
-2. Keep waiting carries a Ctrl+Shift+M keycap the board does not show. Severity: minor.
-3. Header tile ring is solid lava; board uses an ember-toned ring. Severity: minor.
-4. Stack chrome wraps the card and the orbit shows through below it. Severity: minor.
+1. Whole card, Crd-Attention sign-in: lava Attention chip, Claude tile, dashed-ring Claude figure with "Its sign-in ran out. 3 tasks are paused." and clock line "Not signed in on this computer", reply row, Keep waiting and Sign in (Enter). Matches board. Severity: none.
+2. Keep waiting carries a Ctrl+Shift+M keycap; board shows none on this secondary button. Severity: minor.
+3. Card hairline is ice, board lava-tinted. Severity: minor.
+4. Stack chrome and quick-action chips wrap the card. Severity: minor.

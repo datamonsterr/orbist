@@ -101,6 +101,7 @@ pub fn radar(card: &Card) -> AnyElement {
     .flex_none()
     .w(px(200.0))
     .h(px(124.0))
+    .mr(px(12.0))
     .child(shape)
     .children(labels)
     .into_any_element()
@@ -391,15 +392,22 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
             .h(px(20.0))
             .child(
                 div()
-                    .size(px(if index == chosen { 14.0 } else { 9.0 }))
+                    .size(px(if index == chosen { 18.0 } else { 9.0 }))
+                    .flex()
+                    .items_center()
+                    .justify_center()
                     .rounded_full()
                     .border_1()
                     .border_color(theme::accent())
-                    .bg(if index <= chosen {
-                        theme::accent()
-                    } else {
-                        theme::clear()
-                    }),
+                    .bg(match index.cmp(&chosen) {
+                        std::cmp::Ordering::Less => theme::accent(),
+                        std::cmp::Ordering::Equal => theme::raised(),
+                        std::cmp::Ordering::Greater => theme::clear(),
+                    })
+                    .children(
+                        (index == chosen)
+                            .then(|| div().size(px(9.0)).rounded_full().bg(theme::accent())),
+                    ),
             )
             .on_click(cx.listener(move |shell, _, _, cx| {
                 shell.views.speed = index;

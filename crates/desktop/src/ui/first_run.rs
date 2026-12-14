@@ -3,28 +3,27 @@ use gpui::{
     Styled, canvas, div, prelude::FluentBuilder as _, px, svg,
 };
 
-use super::Shell;
 use super::common::{button, control, dot, heading, icon, keycap, size_of};
 use super::draw::tesseract;
 use super::stage::glow;
+use super::{Shell, chrome};
 use crate::keys::{Command, labelled};
 use crate::model::Provider;
 use crate::theme;
-use gpui_component::TitleBar;
 
 const CHOICES: [(&str, &str, &str); 3] = [
     (
-        "laptop",
+        "choice-laptop",
         "This computer",
         "Sign in to a subscription here. I live and work on this computer.",
     ),
     (
-        "monitor",
+        "choice-remote",
         "Another computer",
         "Let me run on another computer. You control me from here.",
     ),
     (
-        "pulse",
+        "choice-pulse",
         "One already running",
         "Connect to me where I already run on another computer, and control me from here.",
     ),
@@ -62,7 +61,7 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 } else {
                     theme::hairline()
                 })
-                .child(icon(glyph, 44.0, color))
+                .child(icon(glyph, 56.0, color))
                 .child(
                     div()
                         .flex()
@@ -201,14 +200,14 @@ fn sign_in() -> AnyElement {
         .child(check_again())
         .into_any_element();
     div()
-        .w(px(420.0))
+        .w(px(500.0))
         .flex_none()
         .h_full()
         .flex()
         .flex_col()
         .justify_center()
         .gap(px(8.0))
-        .px(px(28.0))
+        .px(px(40.0))
         .border_l_1()
         .border_color(theme::hairline())
         .child(heading(tr!("Next step · sign in")))
@@ -288,7 +287,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .size_full()
         .flex()
         .flex_col()
-        .child(TitleBar::new().bg(theme::void()))
+        .child(chrome::title_bar(shell, cx))
         .child(
             div()
                 .flex_1()
@@ -297,5 +296,6 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(question)
                 .child(sign_in()),
         )
+        .child(chrome::status_bar(shell, cx))
         .into_any_element()
 }

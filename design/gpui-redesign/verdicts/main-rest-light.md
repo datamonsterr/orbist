@@ -3,9 +3,10 @@
 Verdict: pass
 Score: 82
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Whole frame (no light board; judged against design.md tokens): light ground, cyan darkened to teal, ember to burnt orange, lava to red; hairlines, orbit and tether keep weights. Severity: minor (no reference).
-2. State cues without colour: same shapes as dark (dashed queued ring, working arc, tethered asking pod, cracked failed pod, ticked landed pod, distinct rail glyphs). Severity: none.
-3. Queued pod and dotted-circle rail glyph: pale on pale ground, low contrast. Severity: minor.
-4. Composer, tabs, keycaps and status bar keep layout and outlines. Severity: none.
+1. Frame (Main board, dark only; no light board, so judged on layout and design.md tokens): tabs with keycaps, left rail, orbit with tesseract, pods, tether to composer, right rail with state-grouped marks, status bar all present on a pale ground. Severity: none.
+2. Colour tokens: cyan reads as deep teal, ember as burnt orange, lava as red; hairlines and orbit ring now visible. Severity: minor (no light reference).
+3. Queued dotted pod and tiny dotted-circle rail glyph are still faint but legible; shape cues (dashed ring, cracked pod, tick badge, working arc) carry state without colour. Severity: minor.
+4. Right rail uses outline glyphs (warning, x, filled dot) where the board uses coloured dots; sample data has fewer pods than the board. Severity: minor.
+5. Composer placeholder caret sits over the first letter. Severity: minor.

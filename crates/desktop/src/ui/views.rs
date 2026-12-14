@@ -320,7 +320,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
     let members = crew(shell);
     let (label, title, glyph) = match panel {
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
-        Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "board"),
+        Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "list"),
     };
     let chevron = button("collapse-panel", tr!("Collapse {title}", title = title))
         .size(px(20.0))
@@ -353,6 +353,24 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
                 })),
         );
     }
+    if panel == Panel::Activity
+        && let Some(latest) = shell.workspace.activity(shell.session.active()).last()
+    {
+        let age = tr!("Latest activity {age}", age = latest.age);
+        header = header.child(
+            control("latest-activity", Role::Label, age)
+                .flex()
+                .items_center()
+                .gap(px(5.0))
+                .text_color(theme::quiet())
+                .child(mark(
+                    Cue::crew(latest.state),
+                    state_color(latest.state),
+                    8.0,
+                ))
+                .child(mono(latest.age.clone(), 11.0)),
+        );
+    }
     let mut card = div()
         .id(("panel-card", panel as usize))
         .min_h_0()
@@ -379,27 +397,9 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
                 .first_mate(shell.session.active())
                 .map_or_else(Vec::new, |mate| mate.history.clone());
             let turns = if events.is_empty() { turns } else { Vec::new() };
-            card = card.children(events.into_iter().enumerate().map(|(index, event)| {
-                let Event {
-                    key,
-                    text,
-                    age,
-                    state,
-                } = event;
-                control(
-                    ("event", index),
-                    Role::Label,
-                    format!("{key}, {text}, {age}"),
-                )
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .text_size(size_of(12.5))
-                .child(mark(Cue::crew(state), state_color(state), 8.0))
-                .child(mono(key, 11.0))
-                .child(div().flex_1().min_w_0().truncate().child(text))
-                .child(mono(age, 11.0).text_color(theme::quiet()))
-            }));
+            if !events.is_empty() {
+                card = card.child(event_rail(events));
+            }
             card = card.children(turns.into_iter().enumerate().map(|(index, turn)| {
                 control(("activity", index), Role::Label, turn.text.clone())
                     .flex()
@@ -411,6 +411,54 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
         }
     }
     card
+}
+
+fn event_rail(events: Vec<Event>) -> gpui::Div {
+    let rows = events.into_iter().enumerate().map(|(index, event)| {
+        let Event {
+            key,
+            text,
+            age,
+            state,
+        } = event;
+        control(
+            ("event", index),
+            Role::Label,
+            format!("{key}, {text}, {age}"),
+        )
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(26.0))
+        .text_size(size_of(12.5))
+        .child(
+            div()
+                .w(px(12.0))
+                .flex_none()
+                .flex()
+                .justify_center()
+                .py(px(2.0))
+                .bg(theme::surface())
+                .child(mark(Cue::crew(state), state_color(state), 8.0)),
+        )
+        .child(mono(key, 11.0))
+        .child(div().flex_1().min_w_0().truncate().child(text))
+        .child(mono(age, 11.0).text_color(theme::quiet()))
+    });
+    div()
+        .relative()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .absolute()
+                .left(px(5.5))
+                .top(px(4.0))
+                .bottom(px(4.0))
+                .w(px(1.0))
+                .bg(theme::hairline_strong()),
+        )
+        .children(rows)
 }
 
 pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {

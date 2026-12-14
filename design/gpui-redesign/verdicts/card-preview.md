@@ -1,11 +1,13 @@
 # card-preview
 
 Verdict: pass
-Score: 82
+Score: 85
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Pod mark, "Decision" chip, ember "Revised" tag with reason, live body box with stacked back card, five-step slider with filled and open dots, "1.8s" under the thumb, Calm and Snappy labels, Ask more (Ctrl+2) and Keep 1.8s (Ctrl+Enter): match the Crd-Kinds working preview. Severity: none.
-2. Action bar sits below a hairline under the slider as on the board, but the reply row and "Checks" / "Review evidence" disclosures follow it; board ends at the action bar. Disclosures are collapsed. Severity: minor.
-3. The previous extra "Working preview" frame is gone; body box is bare as on the board. Severity: none.
-4. Stack chrome wraps the card. Severity: minor.
+1. Head (Crd-Kinds working preview): pod mark, title, mono key and agent, Decision chip; extra mono word "preview" in the meta, which matches the board. Severity: none.
+2. Revised tag in ember with reason text, as on the board. Severity: none.
+3. Live body box with stacked back card, five-step slider, 1.8s readout, Calm and Snappy labels. The selected thumb is now ringed as on the board. Severity: none.
+4. Actions: Ask more Ctrl+2 left, Keep 1.8s Ctrl+Enter right, both with keycaps. Severity: none.
+5. Extra rows not on the board: reply field, Checks and Review evidence disclosures, card-tool chips, size switch, view tabs and Esc. Severity: minor.
+6. Tokens: void, hairlines, ice-cyan, ember only on Revised, Space Grotesk with mono data, no emoji. Severity: none.

@@ -1,11 +1,11 @@
 # card-note
 
 Verdict: pass
-Score: 82
+Score: 86
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Head with result title ("Fix the iOS framework search path"), mono subtitle, verdict line, four stat cells with bars, file rows with add/remove bars, three tick claims, "No answer needed" and a single Got it on Enter: match Notes board and design.md Notes. Severity: none.
-2. Chip is a bare "Note"; board shows a "Ready to merge" tick chip. Severity: minor.
-3. File rows lack the board's chevrons and inline diff; detail sits behind a "More" disclosure. Rows sit in an extra "Files changed" frame. Severity: minor.
-4. Claims stack vertically with ticks; board lays three icon-led claims in a row. Board also has Discard / Keep for later / Merge (merge-card variant); Got it is correct for a note. Severity: minor.
+1. Whole card, Notes board and design.md Notes: result title, mono subtitle, Ready to merge tick chip, verdict line, four stat cells with bars, file rows with add/remove bars, three icon-led claims, No answer needed and a single Got it on Enter. Matches board. Severity: none.
+2. File rows show one chevron only and no inline diff; detail sits behind a More disclosure; board lists directory prefixes and expands project.pbxproj to a diff. Severity: minor.
+3. Claims row wraps the first claim to two lines; board fits three on one line. Severity: minor.
+4. Board's Discard / Keep for later / Merge actions belong to the merge variant; Got it is right for a note. Stack chrome, quick-action chips and 1 / 6 pager wrap the card. Severity: minor.

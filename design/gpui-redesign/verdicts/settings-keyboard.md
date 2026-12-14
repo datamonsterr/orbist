@@ -3,11 +3,12 @@
 Verdict: pass
 Score: 82
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-No blockers or majors. Board shows Record/Remove/Reset on every row; design.md Settings opens them in place on the chosen row, and the capture does that (Search row open with Record dot, Remove, Reset, Anywhere / When not typing).
-1. Command list (board: Talk to your first mate, Press the recommended choice, Make everything larger): different set, no push-to-talk row. Minor.
-2. Icons: Open and Point at a part share a check; Previous/Next crewmate reuse chevrons. Minor.
-3. Changed-key dot (board: cyan dot beside changed keys): absent. Minor.
-4. Extra "Everywhere in Orbist, also while typing" line under KEYS. Minor.
-5. Key names use Ctrl+ text (board: Mac glyphs); acceptable on Linux. Minor.
+Design.md Settings opens Record/Remove/Reset in place on the chosen row; the capture does that (Search row) while the board shows it on every row.
+1. Command list differs from the board (Talk to your first mate with a key, Press the recommended choice, Make everything larger); push-to-talk row is disabled with "Voice input is not available yet". Severity: minor.
+2. Icons: Open and Point at a part reuse glyphs; Previous and Next crewmate use similar marks. Severity: minor.
+3. Changed-key dot present on Put card aside, as on the board. Severity: none.
+4. Extra "Everywhere in Orbist, also while typing" line beside KEYS. Severity: minor.
+5. Key names use Ctrl+ text where the board uses Mac glyphs; acceptable on Linux. Severity: minor.
+6. Preset toggle, search keys field, group headings, sidebar selection and keycaps match the board. Severity: none.

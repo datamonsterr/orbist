@@ -5369,7 +5369,13 @@ dependencies = [
 name = "orbist-engine"
 version = "0.1.0"
 dependencies = [
+ "orbist-domain",
  "orbist-fleet",
+ "orbist-protocol",
+ "orbist-store",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
 ]
 
 [[package]]

@@ -66,7 +66,7 @@ run_check 'Git conflicts' check_conflicts
 run_check 'Product and design references' python3 scripts/check-spec
 if [[ ${GITHUB_ACTIONS:-} != true || -z ${CHECK_BASE:-} || $CHECK_BASE =~ ^0+$ ]] ||
     ! git diff --quiet "$CHECK_BASE" -- ios/ android/ src/shared/i18n/messages/ \
-        scripts/check-mobile notices/ docs/infinitary-coverage.md; then
+        scripts/check-mobile packaging/release-identity.json notices/ docs/infinitary-coverage.md; then
     run_check 'Mobile compatibility' python3 scripts/check-mobile
 fi
 run_check 'Release notes' python3 scripts/release-notes.py validate

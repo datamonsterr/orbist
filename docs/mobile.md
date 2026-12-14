@@ -28,7 +28,9 @@ On both clients, verify sample isolation, then pair and reject a mismatched iden
 
 ### Private artifacts
 
-PRs and main pushes run only the workflows whose paths match, including shared iOS fixtures and message catalogs for Android. Manual runs and matching platform tags also upload private Actions artifacts. Neither workflow publishes releases or submits to stores.
+PRs and main pushes run only the workflows whose paths match, including shared iOS fixtures and message catalogs for Android. Manual runs and matching platform tags also upload private Actions artifacts. The `ios-v*` and `android-v*` build jobs never publish releases or submit to stores.
+
+Tags matching `mobile-vX.Y.Z` start the separate [combined store workflow](../.github/workflows/mobile-release.yml) for `dev.orbist.ios` and `dev.orbist.android`. See the [release guide](release.md) for signing and test tracks.
 
 - `ios-vX.Y.Z` or manual runs produce `orbist-ios-unsigned` containing an unsigned IPA. Device installation requires separate signing and provisioning.
 - `android-v*` or manual runs produce an APK and AAB in `orbist-android-unsigned` by default. Only a manual run on main with `sign` enabled can produce `orbist-android-signed`. Before enabling it, restrict the `android-signing` GitHub environment to main, require reviewers and store both secrets only there. Set `ORBIST_UPLOAD_KEYSTORE_BASE64` to the base64-encoded PKCS12 upload keystore with alias `upload` and `ORBIST_UPLOAD_KEY_PASSWORD` to its shared store and key password. Keep the keystore outside Git.

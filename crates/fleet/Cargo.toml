@@ -1,0 +1,15 @@
+[package]
+name = "orbist-fleet"
+version = "0.1.0"
+edition.workspace = true
+
+[dependencies]
+orbist-domain = { path = "../domain" }
+orbist-net = { path = "../net" }
+orbist-protocol = { path = "../protocol" }
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "time"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }

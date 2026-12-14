@@ -90,7 +90,6 @@ async fn reject_incompatible_adapter() -> Result<(), Box<dyn std::error::Error>>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E13"]
 async fn compare_entry_contracts() -> Result<(), Box<dyn std::error::Error>> {
     for entry in ["desktop", "headless"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;

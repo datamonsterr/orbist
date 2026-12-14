@@ -19,15 +19,45 @@ pub fn require_grant(
     task: &str,
     effect: &str,
 ) -> Result<(), GrantError> {
-    if !DELIVERY_ACTIONS.contains(&effect)
-        || work::grants(home, task)?.is_empty()
-        || work::allows(home, task, effect)?
-    {
+    if work::grants(home, task)?.is_empty() {
         return Ok(());
     }
+    note(journal, task, "started")?;
+    if !DELIVERY_ACTIONS.contains(&effect) || work::allows(home, task, effect)? {
+        return Ok(());
+    }
+    note(journal, task, "held")?;
     let held = journal::put(format!("{PREFIX}{effect}"), &effect)?;
     journal.record(&[held])?;
     Err(GrantError::Missing)
+}
+
+pub fn record_done(
+    journal: &mut impl Durable,
+    task: &str,
+    effect: &str,
+) -> Result<(), ReplicaError> {
+    if task_trail(journal, task)?.is_empty() {
+        return Ok(());
+    }
+    note(journal, task, &format!("{effect}ed"))
+}
+
+pub fn task_trail(journal: &impl Durable, task: &str) -> Result<Vec<String>, ReplicaError> {
+    Ok(journal::read(journal, &trail_key(task))?.unwrap_or_default())
+}
+
+fn trail_key(task: &str) -> String {
+    format!("task-trail/{task}")
+}
+
+fn note(journal: &mut impl Durable, task: &str, event: &str) -> Result<(), ReplicaError> {
+    let mut trail = task_trail(journal, task)?;
+    if trail.iter().any(|known| known == event) {
+        return Ok(());
+    }
+    trail.push(event.to_owned());
+    journal.record(&[journal::put(trail_key(task), &trail)?])
 }
 
 pub fn grant_holds(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {

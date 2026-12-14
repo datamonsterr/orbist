@@ -117,7 +117,7 @@ impl Sim {
             Action::Launch(task) if self.may_launch()? || self.needs_access(task) => {
                 self.launch(task, None)?;
             }
-            Action::Launch(_) | Action::Discover(_) => {}
+            Action::Launch(_) | Action::Discover(_) | Action::Attach("desktop" | "headless") => {}
             Action::Place(task, machine) => self.launch(task, Some(machine))?,
             Action::Batch(tasks) => self.batch(tasks)?,
             Action::Pause(task) if self.world.batch.iter().any(|member| member == task) => {
@@ -144,6 +144,7 @@ impl Sim {
             }
             Action::Measure(kind, value) => self.measure(device, kind, value)?,
             Action::Rebalance => self.rebalance_queued()?,
+            Action::Replay(id) if self.delivered_grant(id)? => {}
             Action::Replay("capacity") => self.send_reading(device)?,
             _ => return Ok(false),
         }
@@ -481,6 +482,15 @@ impl Sim {
             self.launch(task, None)?;
         }
         Ok(())
+    }
+
+    fn delivered_grant(&self, id: &str) -> Result<bool, Unsupported> {
+        if !self.world.bound.contains_key(id) {
+            return Ok(false);
+        }
+        let journal = self.world.journal(&self.world.home)?;
+        let recorded = execution::effect(&journal, id).map_err(|_| FAILED)?;
+        Ok(recorded.is_some_and(|record| record.result.is_some()))
     }
 
     fn pause_batch_member(&mut self, paused: &str) -> Result<(), Unsupported> {

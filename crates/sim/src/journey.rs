@@ -1,7 +1,9 @@
 use std::collections::BTreeMap;
 
 use orbist_domain::tasks::TaskId;
-use orbist_engine::execution::{CustodyError, GrantError, Handle, grant_holds, require_grant};
+use orbist_engine::execution::{
+    CustodyError, GrantError, Handle, grant_holds, record_done, require_grant, task_trail,
+};
 use orbist_engine::execution::{
     Refused, Request, Scrubber, held_reason, payload, policy_revision, redeem, setting,
 };
@@ -511,7 +513,8 @@ impl Sim {
                 let payload =
                     payload(&journal, &self.coordinator, device, task).map_err(|_| FAILED)?;
                 world.payloads.insert(device.to_owned(), payload);
-                execution::invoke(world, &self.coordinator, device, task, effect)
+                execution::invoke(world, &self.coordinator, device, task, effect)?;
+                completed(world, task, effect)
             }
             Action::Grant(task, capability) => {
                 world.bound.insert(capability.to_owned(), task.to_owned());
@@ -624,7 +627,7 @@ impl Sim {
             Record::Grants(approval) => world.grants(device, approval),
             Record::Consumed => world.consumed(device),
             Record::Held => held_effects(world, device),
-            Record::Journal(effect) => world.trail(device, effect),
+            Record::Journal(subject) => journal_of(world, device, subject),
             Record::Queue => self.queued_work(device),
             Record::Disclosures => self.disclosures(device),
             Record::Logs => Ok(world.log.clone()),
@@ -659,4 +662,25 @@ fn held_effects(world: &World, device: &str) -> Result<Vec<String>, Unsupported>
     let journal = world.journal(&world.home)?;
     held.extend(grant_holds(&journal).map_err(|_| FAILED)?);
     Ok(held)
+}
+
+fn completed(world: &World, task: &str, effect: &str) -> Result<(), Unsupported> {
+    let mut journal = world.journal(&world.home)?;
+    let confirmed = orbist_engine::execution::effect(&journal, effect)
+        .map_err(|_| FAILED)?
+        .is_some_and(|record| record.result.is_some());
+    if confirmed {
+        record_done(&mut journal, task, effect).map_err(|_| FAILED)?;
+    }
+    Ok(())
+}
+
+fn journal_of(world: &World, device: &str, subject: &str) -> Result<Vec<String>, Unsupported> {
+    let journal = world.journal(&world.home)?;
+    let trail = task_trail(&journal, subject).map_err(|_| FAILED)?;
+    if trail.is_empty() {
+        world.trail(device, subject)
+    } else {
+        Ok(trail)
+    }
 }

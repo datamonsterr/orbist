@@ -7,9 +7,11 @@ use crate::{Sim, world::FAILED};
 
 impl Sim {
     pub(super) fn start(&mut self, task: &str, worker: &str) -> Result<(), Unsupported> {
-        let key = self.node_key(worker)?;
-        work::start_task(&mut self.coordinator, &TaskId(task.to_owned()), &key)
-            .map_err(|_| FAILED)?;
+        if worker != self.home {
+            let key = self.node_key(worker)?;
+            work::start_task(&mut self.coordinator, &TaskId(task.to_owned()), &key)
+                .map_err(|_| FAILED)?;
+        }
         self.world
             .assigned
             .insert(task.to_owned(), worker.to_owned());

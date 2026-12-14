@@ -61,6 +61,14 @@ pub struct Replica {
     persisted: Vec<u64>,
     heard: u64,
     staging: Option<PathBuf>,
+    election: Option<Election>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Election {
+    pub deposed: String,
+    pub votes: Vec<String>,
+    pub won: bool,
 }
 
 impl Replica {
@@ -84,6 +92,7 @@ impl Replica {
             persisted,
             heard: 0,
             staging: None,
+            election: None,
         };
         replica.step(|_| ())?;
         Ok(replica)
@@ -153,17 +162,27 @@ impl Replica {
             })
             .max()
             .unwrap_or_default();
+        let deposed = self.node.leader().to_owned();
         let request = self.step(|node| node.campaign(floor))??;
+        let mut votes = vec![request.candidate.clone()];
         let mut behind = false;
         for peer in peers.iter() {
             let Some(Reply::Vote(reply)) = peer.call(Request::Vote(request.clone())) else {
                 continue;
             };
             behind |= reply.ballot == Ballot::Behind;
+            if reply.ballot == Ballot::Granted {
+                votes.push(peer.id().to_owned());
+            }
             if self.step(|node| node.on_vote_reply(&reply))?? {
                 break;
             }
         }
+        self.election = Some(Election {
+            deposed,
+            votes,
+            won: self.node.authority().is_some(),
+        });
         let Some(generation) = self.node.authority() else {
             return Err(ReplicaError::Blocked(if behind {
                 PromotionBlock::StaleData
@@ -241,6 +260,11 @@ impl Replica {
             }
         }
         Ok(())
+    }
+
+    #[must_use]
+    pub fn election(&self) -> Option<&Election> {
+        self.election.as_ref()
     }
 
     pub fn accept_moves_into(&mut self, directory: PathBuf) {

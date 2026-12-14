@@ -31,7 +31,7 @@ pub use orders::{
     Approval, OrderError, accept_request, approvals, approve, expire, request, requests, revoke,
     spend, spending, standing,
 };
-pub use replica::{Link, Replica, ReplicaError};
+pub use replica::{Election, Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};
 
 const PROGRESS_STEPS: &str = "progress-steps";

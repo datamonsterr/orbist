@@ -14,7 +14,10 @@ use std::{
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::Need;
 use orbist_engine::execution::{Custodian, Judge, Telemetry};
-use orbist_fleet::{Fence, Link, Relay, Remote, Replica, Replicated, Topology, Watchdog};
+use orbist_fleet::{
+    Fence, HomeMove, Link, MoveStep, Project, Relay, Remote, Replica, Replicated, Topology,
+    Watchdog,
+};
 use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
 use orbist_protocol::{NodeKey, PeerIdentity, Role, TailnetId, TaskOrder};
 use orbist_store::Store;
@@ -58,6 +61,8 @@ impl Drop for Scratch {
     }
 }
 
+const INCOMING: &str = "incoming";
+const MOVE: &str = "move";
 const REPLICATION_PORT: u16 = 4101;
 const REPLICATION_DEADLINE: Duration = Duration::from_secs(2);
 
@@ -67,7 +72,7 @@ struct Holder {
     link: Link,
     watch: Watchdog,
     transport: Arc<MemoryTransport>,
-    _directory: Scratch,
+    directory: Scratch,
 }
 
 #[derive(Default)]
@@ -126,6 +131,7 @@ pub(crate) struct World {
     pub(crate) fence: Option<Fence>,
     pub(crate) promotion: Vec<String>,
     pub(crate) peak_writers: usize,
+    pub(crate) authority_events: Vec<String>,
 }
 
 #[derive(Default)]
@@ -204,6 +210,8 @@ impl World {
             witness: None,
         };
         let link = Link::new(Replica::open(name, store, topology).map_err(|_| FAILED)?);
+        link.lock()
+            .accept_moves_into(directory.path().join(INCOMING));
         let host = u8::try_from(self.replicas.len() + 1).map_err(|_| FAILED)?;
         let identity = PeerIdentity {
             node_key: NodeKey(format!("node-{name}")),
@@ -220,7 +228,7 @@ impl World {
             link,
             watch: Watchdog::default(),
             transport,
-            _directory: directory,
+            directory,
         })
     }
 
@@ -285,6 +293,88 @@ impl World {
         self.count_writers();
     }
 
+    pub(crate) fn deposed(&self, device: &str) -> bool {
+        self.replica(device)
+            .is_ok_and(|replica| replica.lock().authority().is_none())
+    }
+
+    pub(crate) fn start_move(&mut self, target: &str) -> Result<HomeMove, Unsupported> {
+        let home = self.writer(&self.home)?;
+        let mut journal = self.journal(&home)?;
+        HomeMove::start(&mut journal, MOVE, &home, target).map_err(|_| FAILED)
+    }
+
+    pub(crate) fn home_move(&self, viewer: &str) -> Result<HomeMove, Unsupported> {
+        HomeMove::load(&self.journal(viewer)?, MOVE)
+            .map_err(|_| FAILED)?
+            .ok_or(Unsupported("no home move"))
+    }
+
+    pub(crate) fn drive_move(
+        &mut self,
+        until: impl Fn(&HomeMove) -> bool,
+    ) -> Result<HomeMove, Unsupported> {
+        let mut moving = self.home_move(&self.home)?;
+        let mut journal = self.journal(&moving.source)?;
+        let mut target = self.follower(&moving.source, &moving.target)?;
+        let projects: Vec<Project> = self
+            .folders
+            .get(&moving.source)
+            .map(|folder| Project {
+                name: "home".to_owned(),
+                root: folder.path().to_owned(),
+            })
+            .into_iter()
+            .collect();
+        while !until(&moving) && !self.deposed(&moving.source) {
+            let before = moving.step;
+            moving
+                .drive(&mut journal, &mut target, &projects, self.now)
+                .map_err(|_| FAILED)?;
+            if before == MoveStep::FinalCopy {
+                self.authority_events.push("replicate".to_owned());
+            }
+        }
+        Ok(moving)
+    }
+
+    pub(crate) fn hand_off_home(&mut self, target: &str) -> Result<(), Unsupported> {
+        let source = self.start_move(target)?.source;
+        self.authority_events.push("quiesce".to_owned());
+        self.drive_move(|_| false)?;
+        self.authority_events.push(format!("fence:{source}"));
+        let mut journal = self.journal(target)?;
+        self.home_move(target)?
+            .finish(&mut journal)
+            .map_err(|_| FAILED)?;
+        self.authority_events.push(format!("activate:{target}"));
+        self.arrive(target)?;
+        self.count_writers();
+        Ok(())
+    }
+
+    fn arrive(&mut self, target: &str) -> Result<(), Unsupported> {
+        let incoming = self
+            .replicas
+            .get(target)
+            .ok_or(FAILED)?
+            .directory
+            .path()
+            .join(INCOMING)
+            .join(MOVE)
+            .join("home");
+        if !incoming.exists() {
+            return Ok(());
+        }
+        let folder = Scratch::new()?;
+        for entry in fs::read_dir(incoming).map_err(|_| FAILED)? {
+            let entry = entry.map_err(|_| FAILED)?;
+            fs::copy(entry.path(), folder.path().join(entry.file_name())).map_err(|_| FAILED)?;
+        }
+        self.folders.insert(target.to_owned(), folder);
+        Ok(())
+    }
+
     pub(crate) fn voters(&self) -> usize {
         self.replicas.len()
     }
@@ -315,6 +405,11 @@ impl World {
     }
 
     pub(crate) fn journal(&self, viewer: &str) -> Result<Replicated<Follower>, Unsupported> {
+        if let Ok(replica) = self.replica(viewer)
+            && replica.lock().topology().witness.as_deref() == Some(viewer)
+        {
+            return Ok(Replicated::new(replica, Vec::new()));
+        }
         let writer = self.writer(viewer)?;
         Ok(Replicated::new(self.replica(&writer)?, self.peers(&writer)))
     }

@@ -26,6 +26,7 @@ mod capacity;
 mod context;
 pub(crate) mod execution;
 pub(crate) mod fixes;
+mod movement;
 mod notices;
 pub(crate) mod operations;
 mod outside;
@@ -460,6 +461,7 @@ impl Sim {
         if self.tool(device, action)?
             || self.outside(device, action)?
             || self.recover_launch(action)?
+            || self.relocate(device, action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
             || self.allocate(device, action)?
@@ -546,6 +548,7 @@ impl Sim {
         if let Some(found) = self
             .delivered(record)
             .or_else(|| self.allocated(device, record))
+            .or_else(|| self.relocated(device, record))
         {
             return found;
         }

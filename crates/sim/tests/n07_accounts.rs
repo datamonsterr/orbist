@@ -163,7 +163,6 @@ async fn replay_account_order() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E33"]
 async fn spread_concurrent_crew() -> Result {
     for names in [&["a", "b"][..], &["a"][..]] {
         let mut sim = accounts(names).await?;

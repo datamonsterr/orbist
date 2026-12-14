@@ -4,8 +4,8 @@ use crate::flows::{
 };
 use crate::model::Provider;
 use crate::sources::{
-    APP_FONTS, AUTONOMY, Appearance, CODE_FONTS, DELIVERIES, LANGUAGES, PERIODS, READING_FONTS,
-    ROUTING_MODES, STYLES, Server, SettingsSources, Spend, Visibility,
+    APP_FONTS, AUTONOMY, AccountChange, Appearance, CODE_FONTS, DELIVERIES, LANGUAGES, ModelSlot,
+    PERIODS, READING_FONTS, STYLES, Server, SettingsSources, Spend, Visibility,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -19,6 +19,8 @@ pub enum SettingsTab {
     ProjectPage(usize),
     Intelligence,
     Models,
+    Routing,
+    Limits,
     Usage,
     Runbooks,
     Automation,
@@ -34,7 +36,7 @@ impl SettingsTab {
     pub const fn group(self) -> Self {
         match self {
             Self::ProjectPage(_) => Self::Projects,
-            Self::Models => Self::Intelligence,
+            Self::Models | Self::Routing | Self::Limits => Self::Intelligence,
             Self::AutomationRule(_) => Self::Automation,
             tab => tab,
         }
@@ -78,6 +80,13 @@ pub enum Intent {
     Revoke,
     RetryMove,
     RoutingMode(usize),
+    Menu(String),
+    Model(ModelSlot, String),
+    Reasoning(ModelSlot, usize),
+    Summarize(usize),
+    Reporting(bool),
+    Refresh,
+    Account(String, AccountChange),
     Period(u16),
     EndAccess(String),
     Pause(String, bool),
@@ -241,6 +250,7 @@ pub struct PageState {
     pub shown_command: Option<String>,
     pub shown_actions: Option<String>,
     pub observe: Observe,
+    pub menu: Option<String>,
 }
 
 impl Default for PageState {
@@ -251,6 +261,7 @@ impl Default for PageState {
             shown_command: None,
             shown_actions: None,
             observe: Observe::default(),
+            menu: None,
         }
     }
 }
@@ -321,6 +332,14 @@ fn watch(sources: &dyn SettingsSources, state: &mut PageState, key: &str, index:
 }
 
 pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
+    state.menu = match intent {
+        Intent::Menu(name) => state
+            .menu
+            .take()
+            .filter(|open| open == name)
+            .map_or_else(|| Some(name.clone()), |_| None),
+        _ => None,
+    };
     match intent {
         Intent::Open(tab) => state.tab = *tab,
         Intent::Theme(theme) => change(sources, |appearance| appearance.theme = *theme),
@@ -366,6 +385,13 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Revoke => pairing(sources, Enrollment::revoke),
         Intent::RetryMove => sources.retry_move(),
         Intent::RoutingMode(mode) => sources.set_routing_mode(*mode),
+        Intent::Menu(_) => {}
+        Intent::Model(slot, model) => sources.set_model(*slot, model),
+        Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
+        Intent::Summarize(choice) => sources.set_summarize(*choice),
+        Intent::Reporting(on) => sources.set_reporting(*on),
+        Intent::Refresh => sources.refresh_accounts(),
+        Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::Period(days) => state.period = *days,
         Intent::EndAccess(name) => sources.end_access(name),
         Intent::Pause(name, paused) => sources.set_paused(name, *paused),
@@ -400,12 +426,16 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
 #[must_use]
 pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
     Some(match state.tab {
-        SettingsTab::General | SettingsTab::Appearance | SettingsTab::Keyboard => return None,
+        SettingsTab::General
+        | SettingsTab::Appearance
+        | SettingsTab::Keyboard
+        | SettingsTab::Intelligence
+        | SettingsTab::Models
+        | SettingsTab::Routing
+        | SettingsTab::Limits => return None,
         SettingsTab::Panels => panels(sources),
         SettingsTab::Projects => projects(sources),
         SettingsTab::ProjectPage(index) => project_page(sources, index)?,
-        SettingsTab::Intelligence => intelligence(sources),
-        SettingsTab::Models => models(sources),
         SettingsTab::Usage => usage(sources, state.period),
         SettingsTab::Runbooks => runbooks(sources),
         SettingsTab::Automation => automation(sources),
@@ -576,91 +606,6 @@ fn project_page(sources: &dyn SettingsSources, index: usize) -> Option<Page> {
             ),
         ],
     ))
-}
-
-fn intelligence(sources: &dyn SettingsSources) -> Page {
-    let rows = sources
-        .accounts()
-        .into_iter()
-        .map(|account| {
-            let reset = account.reset.map_or_else(
-                || "no reset".to_owned(),
-                |reset| format!("resets in {reset}"),
-            );
-            let mut row = Row::new(
-                "intelligence",
-                format!("{} · {}", account.provider, account.name),
-                account.machines.join(", "),
-            )
-            .hint(format!(
-                "{}, {}% used, {}% expected by now, {reset}",
-                account.plan, account.used, account.expected
-            ))
-            .share(account.used);
-            row.tick = Some(account.expected);
-            row.pod = Provider::ALL
-                .into_iter()
-                .find(|provider| provider.name() == account.provider);
-            row
-        })
-        .collect();
-    page(
-        "Intelligence",
-        "One row for each account, on every computer that is signed in.",
-        vec![
-            list("Accounts", rows),
-            list(
-                "Routing",
-                vec![
-                    Row::new("knowledge", "Models and routing", "")
-                        .button("Open", Intent::Open(SettingsTab::Models)),
-                ],
-            ),
-        ],
-    )
-}
-
-fn models(sources: &dyn SettingsSources) -> Page {
-    let board = sources.models();
-    let levels = board
-        .levels
-        .into_iter()
-        .zip(Provider::ALL)
-        .map(|(level, provider)| {
-            let mut row = Row::new(
-                "intelligence",
-                level.name,
-                format!("{}, then {}", level.preferred, level.fallback),
-            )
-            .hint(format!("{} reasoning", level.reasoning));
-            row.pod = Some(provider);
-            row
-        })
-        .collect();
-    let route = board
-        .route
-        .into_iter()
-        .map(|(label, value)| Row::new("knowledge", label, value))
-        .collect();
-    page(
-        "Models and routing",
-        "Which model takes each level of work, and why.",
-        vec![
-            tiles("Levels", levels),
-            list(
-                "Routing",
-                vec![
-                    Row::new("knowledge", "Routing mode", "").control(named(
-                        &ROUTING_MODES,
-                        Intent::RoutingMode,
-                        board.routing_mode,
-                    )),
-                    Row::new("usage", "Ask above", board.ask_above),
-                ],
-            ),
-            list("The latest route", route),
-        ],
-    )
 }
 
 fn bars(icon: &'static str, spends: Vec<Spend>) -> Vec<Row> {

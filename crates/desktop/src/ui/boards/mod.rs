@@ -1,8 +1,9 @@
 mod appearance;
+mod intelligence;
 
 use gpui::{
-    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Role, SharedString, Stateful,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
 use super::Shell;
@@ -35,6 +36,10 @@ pub fn view(
 ) -> Option<(Head, Vec<AnyElement>)> {
     match state.tab {
         SettingsTab::Appearance => Some(appearance::view(shell, cx)),
+        SettingsTab::Intelligence
+        | SettingsTab::Models
+        | SettingsTab::Routing
+        | SettingsTab::Limits => Some(intelligence::view(shell, state, cx)),
         _ => None,
     }
 }
@@ -256,4 +261,83 @@ pub fn lede_row(glyph: &str, title: &str, sub: &str, spoken: &str) -> Stateful<D
     row(spoken.to_owned())
         .child(tile(glyph, theme::muted()))
         .child(titled(title.to_owned(), sub.to_owned()))
+}
+
+pub fn popup(items: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+    gpui::deferred(
+        card()
+            .absolute()
+            .top_full()
+            .right_0()
+            .mt(px(4.0))
+            .min_w(px(220.0))
+            .p(px(4.0))
+            .bg(theme::raised())
+            .border_color(theme::hairline_strong())
+            .occlude()
+            .children(items),
+    )
+    .into_any_element()
+}
+
+pub fn item(
+    label: impl Into<SharedString>,
+    glyph: &str,
+    text: impl Into<SharedString>,
+    intent: Intent,
+    cx: &mut Context<Shell>,
+) -> Stateful<Div> {
+    act(label, intent, cx)
+        .justify_start()
+        .h(px(30.0))
+        .px(px(10.0))
+        .gap(px(10.0))
+        .text_size(size_of(13.0))
+        .child(icon(glyph, 14.0, theme::muted()))
+        .child(div().flex_1().child(text.into()))
+}
+
+pub fn dropdown(
+    name: &str,
+    current: &str,
+    options: Vec<(String, Intent)>,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let open = state.menu.as_deref() == Some(name);
+    let list = open.then(|| {
+        popup(options.into_iter().map(|(option, intent)| {
+            let glyph = if option == current { "check" } else { "dots" };
+            item(
+                format!("{name} option: {option}"),
+                glyph,
+                option,
+                intent,
+                cx,
+            )
+            .into_any_element()
+        }))
+    });
+    div()
+        .relative()
+        .flex_none()
+        .child(
+            act(
+                format!("{name}: {current}"),
+                Intent::Menu(name.to_owned()),
+                cx,
+            )
+            .h(px(30.0))
+            .px(px(12.0))
+            .gap(px(8.0))
+            .rounded(px(8.0))
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .font_family(theme::MONO)
+            .text_size(size_of(12.5))
+            .child(current.to_owned())
+            .child(icon("down", 12.0, theme::quiet())),
+        )
+        .children(list)
+        .into_any_element()
 }

@@ -6,11 +6,11 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, Appearance, AppearanceSource, AutomationSource, Device, DeviceBoard, DeviceSource,
-    Integration, IntegrationSource, IntelligenceSource, Level, ModelBoard, ModelSource,
-    ObserveSource, PanelEntry, PanelSource, ProjectSettings, ProjectSource, Rule, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Spend, Standby, Trace,
-    Turn, UsageBoard, UsageSource, Visibility,
+    Account, AccountChange, Appearance, AppearanceSource, AutomationSource, Device, DeviceBoard,
+    DeviceSource, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level,
+    ModelBoard, ModelSlot, ModelSource, ObserveSource, PanelEntry, PanelSource, ProjectSettings,
+    ProjectSource, REASONING, Rule, Runbook, RunbookSource, Secret, SecretBoard, SecretSource,
+    Server, Shortage, Spend, Standby, TaskRoute, Trace, Turn, UsageBoard, UsageSource, Visibility,
 };
 
 pub struct FixtureSettings {
@@ -18,7 +18,8 @@ pub struct FixtureSettings {
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
     devices: RefCell<DeviceBoard>,
-    routing_mode: RefCell<usize>,
+    models: RefCell<ModelBoard>,
+    intelligence: RefCell<IntelligenceBoard>,
     secrets: RefCell<SecretBoard>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
@@ -327,7 +328,8 @@ impl Default for FixtureSettings {
                 project("~/work/apps", "Two apps, one goal", &["ios", "web"], (0, 0)),
             ]),
             devices: RefCell::new(devices()),
-            routing_mode: RefCell::new(0),
+            models: RefCell::new(models()),
+            intelligence: RefCell::new(intelligence()),
             secrets: RefCell::new(SecretBoard {
                 keyring: "system keyring · unlocked".to_owned(),
                 secrets: vec![
@@ -405,45 +407,91 @@ impl DeviceSource for FixtureSettings {
     }
 }
 
+fn models() -> ModelBoard {
+    let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
+        name: name.to_owned(),
+        preferred: preferred.to_owned(),
+        fallback: fallback.to_owned(),
+        reasoning: reasoning.to_owned(),
+    };
+    let task = |kind: &str, model: &str, reasoning: &str| TaskRoute {
+        kind: kind.to_owned(),
+        model: model.to_owned(),
+        reasoning: reasoning.to_owned(),
+    };
+    let route = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+    ModelBoard {
+        levels: vec![
+            level("low", "claude-haiku-5-5", "gpt-5.5-mini", "Low"),
+            level("medium", "claude-sonnet-5-5", "gpt-5.5", "Medium"),
+            level("high", "gpt-5.5", "claude-sonnet-5-5", "High"),
+            level("premium", "claude-fable-5", "gpt-5.5", "High"),
+        ],
+        decisions: "claude-haiku-5-5".to_owned(),
+        decisions_uses: "10 uses, such as reviewing crew actions".to_owned(),
+        web_search: "Built in".to_owned(),
+        image: "gpt-image-1".to_owned(),
+        routing_mode: 0,
+        compare: "Cost and speed".to_owned(),
+        tasks: vec![
+            task("Plan", "claude-fable-5", "High"),
+            task("Build", "claude-sonnet-5-5", "Medium"),
+            task("Fix", "gpt-5.5", "Medium"),
+            task("Research", "gpt-5.5", "High"),
+            task("Review", "claude-fable-5", "High"),
+        ],
+        ask_above: "5.00".to_owned(),
+        summarize: 0,
+        reporting: true,
+        skills: "2 skills".to_owned(),
+        route: vec![
+            route("Chosen", "claude-sonnet-5-5 on the work account"),
+            route("Skipped", "personal account: policy forbids this project"),
+            route("Waiting", "the work account resets in 2h 10m"),
+            route("Allowance", "about 40% left, estimated"),
+        ],
+    }
+}
+
 impl ModelSource for FixtureSettings {
     fn models(&self) -> ModelBoard {
-        let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
-            name: name.to_owned(),
-            preferred: preferred.to_owned(),
-            fallback: fallback.to_owned(),
-            reasoning: reasoning.to_owned(),
-        };
-        ModelBoard {
-            levels: vec![
-                level("Low", "claude-haiku-5-5", "gpt-5.5-mini", "Low"),
-                level("Medium", "claude-sonnet-5-5", "gpt-5.5", "Medium"),
-                level("High", "gpt-5.5", "claude-sonnet-5-5", "High"),
-                level("Premium", "claude-fable-5", "gpt-5.5", "High"),
-            ],
-            routing_mode: *self.routing_mode.borrow(),
-            ask_above: "$5.00".to_owned(),
-            route: vec![
-                (
-                    "Chosen".to_owned(),
-                    "claude-sonnet-5-5 on the work account".to_owned(),
-                ),
-                (
-                    "Skipped".to_owned(),
-                    "personal account: policy forbids this project".to_owned(),
-                ),
-                (
-                    "Waiting".to_owned(),
-                    "the work account resets in 2h 10m".to_owned(),
-                ),
-                (
-                    "Allowance".to_owned(),
-                    "about 40% left, estimated".to_owned(),
-                ),
-            ],
-        }
+        self.models.borrow().clone()
     }
     fn set_routing_mode(&self, mode: usize) {
-        *self.routing_mode.borrow_mut() = mode;
+        self.models.borrow_mut().routing_mode = mode;
+    }
+    fn set_model(&self, slot: ModelSlot, model: &str) {
+        let mut board = self.models.borrow_mut();
+        let target = match slot {
+            ModelSlot::Level(index) => board.levels.get_mut(index).map(|row| &mut row.preferred),
+            ModelSlot::Task(index) => board.tasks.get_mut(index).map(|row| &mut row.model),
+            ModelSlot::Decisions => Some(&mut board.decisions),
+            ModelSlot::Image => Some(&mut board.image),
+            ModelSlot::Mate => None,
+        };
+        if let Some(target) = target {
+            model.clone_into(target);
+        } else if slot == ModelSlot::Mate {
+            model.clone_into(&mut self.intelligence.borrow_mut().mate_model);
+        }
+    }
+    fn set_reasoning(&self, slot: ModelSlot, reasoning: usize) {
+        let name = REASONING.get(reasoning).copied().unwrap_or("Medium");
+        let mut board = self.models.borrow_mut();
+        let target = match slot {
+            ModelSlot::Level(index) => board.levels.get_mut(index).map(|row| &mut row.reasoning),
+            ModelSlot::Task(index) => board.tasks.get_mut(index).map(|row| &mut row.reasoning),
+            _ => None,
+        };
+        if let Some(target) = target {
+            name.clone_into(target);
+        }
+    }
+    fn set_summarize(&self, choice: usize) {
+        self.models.borrow_mut().summarize = choice;
+    }
+    fn set_reporting(&self, on: bool) {
+        self.models.borrow_mut().reporting = on;
     }
 }
 
@@ -512,54 +560,124 @@ impl IntegrationSource for FixtureSettings {
     }
 }
 
+fn intelligence() -> IntelligenceBoard {
+    let account = |provider: &str,
+                   name: &str,
+                   plan: &str,
+                   (used, expected): (u8, u8),
+                   reset: Option<&str>,
+                   machines: &[&str]| {
+        Account {
+            provider: provider.to_owned(),
+            name: name.to_owned(),
+            plan: plan.to_owned(),
+            used,
+            expected,
+            reset: reset.map(str::to_owned),
+            machines: owned(machines),
+            active: false,
+            paused: false,
+        }
+    };
+    let mut accounts = vec![
+        account(
+            "Claude",
+            "Personal",
+            "Max 20x",
+            (48, 44),
+            Some("3h 10m"),
+            &["this computer", "home-server"],
+        ),
+        account(
+            "Codex",
+            "Work",
+            "Pro",
+            (31, 52),
+            Some("1d 4h"),
+            &["this computer"],
+        ),
+        account(
+            "Antigravity",
+            "Personal",
+            "AI Pro",
+            (74, 40),
+            Some("2d"),
+            &["this computer"],
+        ),
+        account(
+            "Cursor",
+            "Pro",
+            "Grok Build",
+            (55, 55),
+            Some("9d"),
+            &["this computer"],
+        ),
+        account(
+            "Pi",
+            "OpenRouter",
+            "credit $18",
+            (22, 30),
+            None,
+            &["this computer"],
+        ),
+        account(
+            "Claude",
+            "Team seat",
+            "Team",
+            (63, 41),
+            Some("5h 20m"),
+            &["studio-mac"],
+        ),
+        account(
+            "Codex",
+            "Studio",
+            "Plus",
+            (12, 20),
+            Some("3d"),
+            &["studio-mac"],
+        ),
+    ];
+    for (index, entry) in accounts.iter_mut().enumerate() {
+        entry.active = index == 0 || index == 5;
+        entry.paused = index == 4;
+    }
+    IntelligenceBoard {
+        accounts,
+        as_of: "09:40".to_owned(),
+        mate_model: "claude-sonnet-5-5".to_owned(),
+        mate_account: "Claude · Personal".to_owned(),
+    }
+}
+
 impl IntelligenceSource for FixtureSettings {
-    fn accounts(&self) -> Vec<Account> {
-        let account = |provider: &str,
-                       name: &str,
-                       plan: &str,
-                       used,
-                       expected,
-                       reset: Option<&str>,
-                       machines: &[&str]| {
-            Account {
-                provider: provider.to_owned(),
-                name: name.to_owned(),
-                plan: plan.to_owned(),
-                used,
-                expected,
-                reset: reset.map(str::to_owned),
-                machines: owned(machines),
-            }
+    fn intelligence(&self) -> IntelligenceBoard {
+        self.intelligence.borrow().clone()
+    }
+    fn refresh_accounts(&self) {
+        "just now".clone_into(&mut self.intelligence.borrow_mut().as_of);
+    }
+    fn change_account(&self, id: &str, change: AccountChange) {
+        let mut board = self.intelligence.borrow_mut();
+        let Some(found) = board.accounts.iter().position(|account| account.id() == id) else {
+            return;
         };
-        vec![
-            account(
-                "Claude",
-                "Personal",
-                "Max 20x",
-                62,
-                55,
-                Some("1d 4h"),
-                &["this computer", "home-server"],
-            ),
-            account(
-                "Codex",
-                "Work",
-                "Team seat",
-                35,
-                50,
-                Some("2h 10m"),
-                &["this computer"],
-            ),
-            account(
-                "Grok",
-                "Build",
-                "credit $18",
-                88,
-                60,
-                None,
-                &["home-server"],
-            ),
-        ]
+        match change {
+            AccountChange::Activate => {
+                let machine = board.accounts[found].machines.first().cloned();
+                for account in &mut board.accounts {
+                    if account.machines.first() == machine.as_ref() {
+                        account.active = account.id() == id;
+                    }
+                }
+            }
+            AccountChange::Pause => {
+                board.accounts[found].paused = !board.accounts[found].paused;
+            }
+            AccountChange::Disconnect => {
+                board.accounts.remove(found);
+            }
+            AccountChange::FirstMate => id.clone_into(&mut board.mate_account),
+        }
     }
 }
 

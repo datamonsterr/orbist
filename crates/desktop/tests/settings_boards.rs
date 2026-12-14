@@ -40,3 +40,63 @@ fn appearance_has_the_boards_sections(cx: &mut TestAppContext) {
     click(cx, "Group crew animation by project, on");
     assert_seen(cx, &["Group crew animation by project, off"]);
 }
+
+#[gpui::test]
+fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::Intelligence,
+    );
+    assert_seen(
+        cx,
+        &[
+            "Accounts as of 09:40",
+            "Refresh",
+            "Computer: This computer",
+            "Computer: studio-mac",
+            "Claude · Personal pace: 48% used, 44% expected, on pace or ahead, resets 3h 10m",
+            "Antigravity · Personal pace: 74% used, 40% expected, behind, resets 2d",
+            "Claude · Personal: active",
+            "Add account: Custom API",
+            "First mate model: claude-sonnet-5-5",
+        ],
+    );
+    click(cx, "Codex · Work: More");
+    assert_seen(
+        cx,
+        &[
+            "Codex · Work: Disconnect",
+            "Codex · Work: Prefer for crew work",
+        ],
+    );
+    click(cx, "Codex · Work: Make active");
+    assert_seen(cx, &["Codex · Work: active"]);
+    click(cx, "Codex · Work: More");
+    click(cx, "Codex · Work: Disconnect");
+    assert!(!seen(cx, "Codex · Work: More"));
+    click(cx, "Refresh");
+    assert_seen(cx, &["Accounts as of just now"]);
+    click(cx, "Tab: Models");
+    assert_seen(
+        cx,
+        &[
+            "Helper: Decisions",
+            "Web search: Built in",
+            "Helper: Image generation",
+            "Task Plan",
+            "Ask before spending more than $5.00",
+            "Global instructions and skills: 2 skills",
+        ],
+    );
+    click(cx, "medium model: claude-sonnet-5-5");
+    click(cx, "medium model option: gpt-5.5");
+    assert_seen(cx, &["medium model: gpt-5.5"]);
+    click(cx, "Usage reporting, on");
+    assert_seen(cx, &["Usage reporting, off"]);
+    click(cx, "Summarize at: Each model's limit");
+    assert_seen(cx, &["Summarize at Each model's limit"]);
+    click(cx, "Tab: Limits");
+    assert_seen(cx, &["Setting Usage reporting"]);
+    assert!(!seen(cx, "Helper: Decisions"));
+}

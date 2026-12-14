@@ -117,18 +117,58 @@ pub struct Level {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRoute {
+    pub kind: String,
+    pub model: String,
+    pub reasoning: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelBoard {
     pub levels: Vec<Level>,
+    pub decisions: String,
+    pub decisions_uses: String,
+    pub web_search: String,
+    pub image: String,
     pub routing_mode: usize,
+    pub compare: String,
+    pub tasks: Vec<TaskRoute>,
     pub ask_above: String,
+    pub summarize: usize,
+    pub reporting: bool,
+    pub skills: String,
     pub route: Vec<(String, String)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelSlot {
+    Level(usize),
+    Task(usize),
+    Decisions,
+    Image,
+    Mate,
+}
+
 pub const ROUTING_MODES: [&str; 3] = ["Active", "Preview", "Upstream"];
+pub const REASONING: [&str; 3] = ["Low", "Medium", "High"];
+pub const SUMMARIZE: [&str; 2] = ["Automatic", "Each model's limit"];
+pub const MODELS: [&str; 6] = [
+    "claude-haiku-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5",
+    "gpt-5.5",
+    "gpt-5.5-mini",
+    "gemini-3-pro",
+];
+pub const IMAGE_MODELS: [&str; 2] = ["gpt-image-1", "gemini-3-pro-image"];
 
 pub trait ModelSource {
     fn models(&self) -> ModelBoard;
     fn set_routing_mode(&self, mode: usize);
+    fn set_model(&self, slot: ModelSlot, model: &str);
+    fn set_reasoning(&self, slot: ModelSlot, reasoning: usize);
+    fn set_summarize(&self, choice: usize);
+    fn set_reporting(&self, on: bool);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -215,10 +255,42 @@ pub struct Account {
     pub expected: u8,
     pub reset: Option<String>,
     pub machines: Vec<String>,
+    pub active: bool,
+    pub paused: bool,
+}
+
+impl Account {
+    #[must_use]
+    pub fn id(&self) -> String {
+        format!("{} · {}", self.provider, self.name)
+    }
+
+    #[must_use]
+    pub const fn behind(&self) -> bool {
+        self.used > self.expected.saturating_add(4)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntelligenceBoard {
+    pub accounts: Vec<Account>,
+    pub as_of: String,
+    pub mate_model: String,
+    pub mate_account: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountChange {
+    Activate,
+    Pause,
+    Disconnect,
+    FirstMate,
 }
 
 pub trait IntelligenceSource {
-    fn accounts(&self) -> Vec<Account>;
+    fn intelligence(&self) -> IntelligenceBoard;
+    fn refresh_accounts(&self);
+    fn change_account(&self, id: &str, change: AccountChange);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

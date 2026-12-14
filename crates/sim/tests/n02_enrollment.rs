@@ -1,6 +1,8 @@
+#[path = "support/disk.rs"]
+mod disk;
 mod support;
 use orbist_fleet::{Liveness, SessionError};
-use orbist_protocol::{AttemptState, Refusal, Role};
+use orbist_protocol::{AttemptState, Progress, Refusal, Role};
 use orbist_sim::journey::{Action, Backend, Record};
 use orbist_sim::{Sim, SimError, attempt};
 
@@ -156,7 +158,13 @@ async fn hold_running_attempt() -> Result<(), Box<dyn std::error::Error>> {
 
 #[tokio::test(start_paused = true)]
 async fn reconcile_output_replay() -> Result<(), Box<dyn std::error::Error>> {
-    let mut sim = support::fleet(&[("worker", Role::Worker), ("view", Role::Phone)]).await?;
+    let disk = disk::Disk::new("n02-output")?;
+    let mut sim = Sim::new("home", "team");
+    sim.reopen_home(&disk.store())?;
+    for (peer, role) in [("worker", Role::Worker), ("view", Role::Phone)] {
+        sim.add(peer, role, "team")?;
+        sim.pair(peer).await?;
+    }
     let a = attempt("t", "1");
     let b = attempt("other", "1");
     sim.assign("worker", &a)?;
@@ -170,10 +178,27 @@ async fn reconcile_output_replay() -> Result<(), Box<dyn std::error::Error>> {
     sim.restart("worker");
     sim.heal("home", "worker");
     sim.sync("worker").await?;
+    sim.kill("home");
+    sim.reopen_home(&disk.store())?;
+    sim.restart("home");
+    assert_eq!(
+        sim.state(&a),
+        Some(AttemptState::Completed {
+            output: "first".into()
+        })
+    );
     sim.assign("worker", &a)?;
     sim.sync("worker").await?;
+    let progress = Progress {
+        stage: "completed".into(),
+        text: "first".into(),
+        steps: None,
+    };
+    sim.record_progress(&a, progress.clone())?;
     sim.wake("view");
+    sim.watch("view", &a)?;
     sim.sync("view").await?;
+    assert_eq!(sim.progress("view"), Some(progress));
     assert_eq!(sim.liveness("view"), Some(Liveness::Online));
     for (work, output) in [(a, "first"), (b, "second")] {
         assert_eq!(

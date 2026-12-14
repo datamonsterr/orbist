@@ -15,6 +15,7 @@ pub mod fixture_settings;
 pub mod flows;
 pub mod keys;
 pub mod layout;
+pub mod live;
 pub mod model;
 pub mod motion;
 pub mod os_motion;

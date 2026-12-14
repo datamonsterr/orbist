@@ -7,7 +7,7 @@ use gpui::{AppContext, Bounds, Global, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
 use orbist_desktop::assets::{Assets, load_fonts};
 use orbist_desktop::brand;
-use orbist_desktop::fixture::FixtureWorkspace;
+use orbist_desktop::live::{self, Home, LiveWorkspace};
 use orbist_desktop::os_motion::reduced_motion;
 use orbist_desktop::ui::{self, Motion, Shell};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
@@ -30,7 +30,7 @@ fn tray() -> anyhow::Result<TrayIcon> {
     Ok(builder.build()?)
 }
 
-fn run_window() {
+fn run_window(home: Rc<Home>) {
     gpui_platform::application().with_assets(Assets).run(|cx| {
         if let Err(error) = load_fonts(cx) {
             eprintln!("Cannot load the embedded fonts: {error}");
@@ -47,14 +47,8 @@ fn run_window() {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            let shell = cx.new(|cx| {
-                Shell::new(
-                    Rc::new(FixtureWorkspace::sample()),
-                    Motion::Live,
-                    window,
-                    cx,
-                )
-            });
+            let shell = cx
+                .new(|cx| Shell::new(Rc::new(LiveWorkspace::new(home)), Motion::Live, window, cx));
             shell.update(cx, |shell, cx| shell.sync_focus(window, cx));
             cx.new(|cx| Root::new(shell, window, cx))
         });
@@ -82,10 +76,16 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        [] => {
-            run_window();
-            ExitCode::SUCCESS
-        }
+        [] => match live::data_dir().and_then(|folder| Home::open(&folder)) {
+            Ok(home) => {
+                run_window(home);
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Cannot open the Orbist home: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         #[cfg(feature = "snapshot")]
         ["--snapshot", state, output, width, height] => snapshot(state, output, width, height),
         _ => {

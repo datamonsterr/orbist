@@ -14,7 +14,7 @@ pub const THEMES: [&str; 6] = [
 ];
 pub const SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Appearance {
     pub theme: usize,
@@ -425,7 +425,7 @@ pub trait IntelligenceSource {
     fn change_account(&self, id: &str, change: AccountChange);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Visibility {
     Shown,
     Collapsed,
@@ -452,7 +452,7 @@ impl Visibility {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(serde::Serialize, serde::Deserialize, Clone, Debug, PartialEq, Eq)]
 pub struct PanelEntry {
     pub name: String,
     pub right: bool,
@@ -649,4 +649,56 @@ impl<T> SettingsSources for T where
         + AutomationSource
         + ObserveSource
 {
+}
+
+fn panel(name: &str, right: bool, visibility: Visibility, note: Option<&str>) -> PanelEntry {
+    PanelEntry {
+        name: name.to_owned(),
+        right,
+        bottom: false,
+        only: None,
+        visibility,
+        empty_note: note.map(str::to_owned),
+    }
+}
+
+#[must_use]
+pub fn default_panels() -> Vec<PanelEntry> {
+    vec![
+        panel("Activity", false, Visibility::Collapsed, None),
+        panel("Tasks", false, Visibility::Collapsed, None),
+        panel(
+            "Knowledge",
+            false,
+            Visibility::Collapsed,
+            Some("Shows once there is knowledge"),
+        ),
+        panel("Crew", true, Visibility::Shown, None),
+        PanelEntry {
+            bottom: true,
+            only: Some("2 projects".to_owned()),
+            ..panel(
+                "Standup notes",
+                true,
+                Visibility::Hidden,
+                Some("Nothing to show right now"),
+            )
+        },
+    ]
+}
+
+pub(crate) fn cycle_panel(panels: &mut [PanelEntry], name: &str) {
+    for panel in panels.iter_mut().filter(|panel| panel.name == name) {
+        panel.visibility = panel.visibility.next();
+    }
+}
+
+pub(crate) fn move_panel(panels: &mut Vec<PanelEntry>, name: &str, right: bool, bottom: bool) {
+    let Some(at) = panels.iter().position(|panel| panel.name == name) else {
+        return;
+    };
+    let mut moved = panels.remove(at);
+    moved.right = right;
+    moved.bottom = bottom;
+    panels.push(moved);
 }

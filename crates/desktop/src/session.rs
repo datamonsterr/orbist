@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 
-use crate::model::Workspace;
+use crate::model::{Resume, Workspace};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Overlay {
@@ -200,7 +200,30 @@ impl Session {
         }
     }
 
+    pub fn resume(&mut self, resume: Resume) {
+        let known = |id: &String| self.recent.contains(id);
+        let mut recent: Vec<String> = resume.recent.into_iter().filter(known).collect();
+        let missing: Vec<String> = self
+            .recent
+            .iter()
+            .filter(|id| !recent.contains(id))
+            .cloned()
+            .collect();
+        recent.extend(missing);
+        self.recent = recent;
+        if self.recent.contains(&resume.active) {
+            self.active = resume.active;
+        }
+        self.drafts.extend(resume.drafts);
+    }
+
     pub fn repair_focus(&mut self, workspace: &dyn Workspace) {
+        for mate in workspace.first_mates() {
+            if !self.recent.contains(&mate.id) {
+                self.recent.push(mate.id.clone());
+            }
+        }
+        self.recent.retain(|id| workspace.first_mate(id).is_some());
         let Focus::Crew(key) = &self.focus else {
             return;
         };

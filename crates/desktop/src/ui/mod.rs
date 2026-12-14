@@ -29,7 +29,7 @@ use self::forms::Forms;
 use crate::sources::{ProjectChange, Visibility};
 
 use crate::card::{Card, Hotkey};
-use crate::deck::{CardView, Deck};
+use crate::deck::{Answer, CardView, Deck};
 use crate::flows::{Event, Inbox, Scale};
 use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
 use crate::model::{PodSize, Workspace};
@@ -236,6 +236,21 @@ pub struct Shell {
     _subscriptions: Vec<Subscription>,
 }
 
+fn restored(
+    workspace: &dyn Workspace,
+    composer: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> Session {
+    let mut session = Session::new(workspace);
+    if let Some(resume) = workspace.resume() {
+        session.resume(resume);
+    }
+    let draft = session.draft().to_owned();
+    composer.update(cx, |composer, cx| composer.set_value(draft, window, cx));
+    session
+}
+
 impl Shell {
     pub fn new(
         workspace: Rc<dyn Workspace>,
@@ -274,6 +289,7 @@ impl Shell {
                         if let Some(card) = shell.current_card()
                             && shell.deck.reply(&card)
                         {
+                            shell.record(&card);
                             shell.root_focus.focus(window, cx);
                         }
                         cx.notify();
@@ -282,12 +298,16 @@ impl Shell {
                 },
             ),
             cx.subscribe_in(&composer, window, |shell, state, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    shell.ask(window, cx);
+                }
                 if matches!(event, InputEvent::Change) {
                     let value = state.read(cx).value().to_string();
                     let start = shell.quiet().then(|| views::start(&value)).flatten();
                     if let Some(start) = start {
                         shell.start_with(start, window, cx);
                     } else {
+                        shell.workspace.save_draft(shell.session.active(), &value);
                         shell.session.set_draft(value);
                     }
                 }
@@ -305,7 +325,7 @@ impl Shell {
                 InputEvent::Focus | InputEvent::Blur => {}
             }),
         ]);
-        let session = Session::new(workspace.as_ref());
+        let session = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             views: Views::default(),
             workspace,
@@ -399,6 +419,7 @@ impl Shell {
 
     pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         self.session.activate(id);
+        self.remember_view();
         self.show_first_mate(window, cx);
     }
 
@@ -425,6 +446,64 @@ impl Shell {
         self.session.set_draft(text.to_owned());
         self.show_first_mate(window, cx);
         self.composer.focus_handle(cx).focus(window, cx);
+    }
+
+    fn remember_view(&self) {
+        self.workspace
+            .viewing(self.session.active(), self.session.recent());
+    }
+
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value().to_string();
+        if text.trim().is_empty() || !self.workspace.ask(self.session.active(), &text) {
+            return;
+        }
+        self.session.set_draft(String::new());
+        self.composer
+            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.refresh(window, cx);
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(next) = self.workspace.refreshed() {
+            self.replace_workspace(next, window, cx);
+        }
+    }
+
+    pub fn follow_notice(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((mate, card)) = self.workspace.follow(id) else {
+            return;
+        };
+        self.activate(&mate, window, cx);
+        self.open_overlay(Overlay::Cards, window, cx);
+        let cards = self.workspace.deck(&mate);
+        if let Some(index) = self
+            .deck
+            .visible(&cards)
+            .iter()
+            .position(|known| known.id == card)
+        {
+            self.select_card(index, window, cx);
+        }
+        self.refresh(window, cx);
+    }
+
+    fn record(&mut self, card: &Card) {
+        let Some(answer) = self.deck.answer(&card.id) else {
+            return;
+        };
+        let (answer, replies) = match answer {
+            Answer::Choice(choice) => (card.choices.get(choice).cloned(), true),
+            Answer::Action(action) => (
+                card.actions.get(action).map(|action| action.label.clone()),
+                false,
+            ),
+            Answer::Free => (Some(self.deck.draft(&card.id).to_owned()), true),
+        };
+        let answer = answer.unwrap_or_default();
+        if let Err(error) = self.workspace.decide(card, &answer, replies) {
+            self.notice = Some(tr!("That card has changed: {error}", error = error));
+        }
     }
 
     fn show_first_mate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -468,6 +547,7 @@ impl Shell {
             self.dismiss(window, cx);
             self.session.switch_recent();
             self.session.end_switch();
+            self.remember_view();
             self.show_first_mate(window, cx);
         } else if !entry.detail.is_empty() {
             self.open_overlay(Overlay::TaskDetail(entry.detail.clone()), window, cx);
@@ -485,6 +565,7 @@ impl Shell {
     fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             self.session.finish_first_run();
+            self.workspace.finish_first_run();
         } else if matches!(self.session.stage(), Stage::Board) {
             let first = self
                 .workspace
@@ -612,8 +693,10 @@ impl Shell {
     }
 
     pub(crate) fn choose(&mut self, choice: usize, cx: &mut Context<Self>) {
-        if let Some(card) = self.current_card() {
-            self.deck.choose(&card, choice);
+        if let Some(card) = self.current_card()
+            && self.deck.choose(&card, choice)
+        {
+            self.record(&card);
         }
         cx.notify();
     }
@@ -630,11 +713,13 @@ impl Shell {
         } else if chosen.primary && !card.evidence.is_empty() {
             self.show_stage(Stage::Viewer(0), window, cx);
         } else if chosen.primary && chosen.label == "Answer" {
-            if !self.deck.reply(&card) {
+            if self.deck.reply(&card) {
+                self.record(&card);
+            } else {
                 self.focus_reply(window, cx);
             }
-        } else {
-            self.deck.act(&card, action);
+        } else if self.deck.act(&card, action) {
+            self.record(&card);
         }
         cx.notify();
     }
@@ -929,6 +1014,7 @@ impl Shell {
         if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
             self.fill_forms(window, cx);
         }
+        self.refresh(window, cx);
         cx.notify();
     }
 
@@ -1048,6 +1134,7 @@ impl Shell {
     ) {
         if !event.modifiers.modified() {
             self.session.end_switch();
+            self.remember_view();
             self.sync_focus(window, cx);
         }
     }
@@ -1163,6 +1250,6 @@ impl Render for Shell {
                 Stage::Viewer(index) => Some(stages::viewer(self, *index, cx)),
                 _ => None,
             })
-            .children(views::notices(self))
+            .children(views::notices(self, cx))
     }
 }

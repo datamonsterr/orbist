@@ -350,7 +350,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement
         .into_any_element()
 }
 
-pub fn notices(shell: &Shell) -> Option<AnyElement> {
+pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let mut lines: Vec<(String, gpui::Hsla)> = shell
         .inbox
         .urgent
@@ -364,9 +364,20 @@ pub fn notices(shell: &Shell) -> Option<AnyElement> {
         lines.push((shell.inbox.announcement(), theme::muted()));
     }
     lines.extend(shell.notice.clone().map(|text| (text, theme::ember())));
-    if lines.is_empty() {
+    let waiting = shell.workspace.notices();
+    if lines.is_empty() && waiting.is_empty() {
         return None;
     }
+    let followable = waiting.into_iter().enumerate().map(|(index, notice)| {
+        let id = notice.id;
+        button(("notice-link", index), notice.text.clone())
+            .text_size(size_of(12.5))
+            .text_color(theme::ember())
+            .child(notice.text)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.follow_notice(&id, window, cx);
+            }))
+    });
     let rows = lines.into_iter().enumerate().map(|(index, (text, color))| {
         control(("notice", index), Role::Alert, text.clone())
             .text_size(size_of(12.5))
@@ -387,6 +398,7 @@ pub fn notices(shell: &Shell) -> Option<AnyElement> {
             .flex_col()
             .gap(px(6.0))
             .children(rows)
+            .children(followable)
             .into_any_element(),
     )
 }

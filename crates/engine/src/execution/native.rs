@@ -1,0 +1,251 @@
+use std::{
+    io::{self, BufRead, BufReader, Write},
+    path::Path,
+    process::{Child, ChildStdin, Command, Stdio},
+    sync::mpsc::{Receiver, RecvTimeoutError, channel},
+    thread,
+    time::Duration,
+};
+
+use serde_json::{Value, json};
+
+use super::{Harness, driver_command};
+
+const INHERITED_CREDENTIALS: [&str; 6] = [
+    "ANTHROPIC_API_KEY",
+    "ANTHROPIC_AUTH_TOKEN",
+    "OPENAI_API_KEY",
+    "CODEX_API_KEY",
+    "GEMINI_API_KEY",
+    "GOOGLE_API_KEY",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NativeLaunch {
+    pub program: &'static str,
+    pub arguments: Vec<String>,
+    pub environment: Vec<(&'static str, String)>,
+}
+
+impl NativeLaunch {
+    #[must_use]
+    pub fn command(&self) -> Command {
+        let mut command = Command::new(self.program);
+        for name in INHERITED_CREDENTIALS {
+            command.env_remove(name);
+        }
+        command.args(&self.arguments).envs(
+            self.environment
+                .iter()
+                .map(|(name, value)| (*name, value.as_str())),
+        );
+        command
+    }
+}
+
+#[must_use]
+pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
+    let (program, arguments) = driver_command(harness)?;
+    let root = root.display().to_string();
+    let environment = match harness {
+        Harness::Codex => vec![("CODEX_HOME", root)],
+        _ => return None,
+    };
+    Some(NativeLaunch {
+        program,
+        arguments: arguments
+            .iter()
+            .map(|&argument| argument.to_owned())
+            .collect(),
+        environment,
+    })
+}
+
+pub trait Wire {
+    fn send(&mut self, message: &Value) -> io::Result<()>;
+
+    fn receive(&mut self) -> io::Result<Option<Value>>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Turn {
+    pub session: String,
+    pub reply: String,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum DriveError {
+    #[error("this provider has no native driver")]
+    Unsupported,
+    #[error("the account is signed out")]
+    SignedOut,
+    #[error("the driver refused: {0}")]
+    Refused(String),
+    #[error("the driver ended before the turn finished")]
+    Ended,
+    #[error(transparent)]
+    Io(#[from] io::Error),
+}
+
+pub fn converse(
+    harness: Harness,
+    wire: &mut impl Wire,
+    directory: &Path,
+    resume: Option<&str>,
+    text: &str,
+) -> Result<Turn, DriveError> {
+    match harness {
+        Harness::Codex => codex(wire, directory, resume, text),
+        _ => Err(DriveError::Unsupported),
+    }
+}
+
+fn next(wire: &mut impl Wire) -> Result<Value, DriveError> {
+    wire.receive()?.ok_or(DriveError::Ended)
+}
+
+fn refuse_request(wire: &mut impl Wire, message: &Value) -> Result<bool, DriveError> {
+    if message.get("id").is_none() || message.get("method").is_none() {
+        return Ok(false);
+    }
+    wire.send(&json!({
+        "id": message["id"],
+        "error": { "code": -32601, "message": "refused without an Orbist approval" },
+    }))?;
+    Ok(true)
+}
+
+fn failure(error: &Value) -> DriveError {
+    let message = error["message"].as_str().unwrap_or("unknown error");
+    if message.to_ascii_lowercase().contains("auth") {
+        DriveError::SignedOut
+    } else {
+        DriveError::Refused(message.to_owned())
+    }
+}
+
+fn answer(wire: &mut impl Wire, id: u64) -> Result<Value, DriveError> {
+    loop {
+        let message = next(wire)?;
+        if refuse_request(wire, &message)? || message["id"] != id {
+            continue;
+        }
+        return match message.get("error") {
+            Some(error) => Err(failure(error)),
+            None => Ok(message["result"].clone()),
+        };
+    }
+}
+
+fn text_of(value: &Value) -> Result<String, DriveError> {
+    value.as_str().map(str::to_owned).ok_or(DriveError::Ended)
+}
+
+fn codex(
+    wire: &mut impl Wire,
+    directory: &Path,
+    resume: Option<&str>,
+    text: &str,
+) -> Result<Turn, DriveError> {
+    wire.send(&json!({
+        "id": 1,
+        "method": "initialize",
+        "params": { "clientInfo": { "name": "orbist", "version": env!("CARGO_PKG_VERSION") } },
+    }))?;
+    answer(wire, 1)?;
+    wire.send(&json!({ "method": "initialized" }))?;
+    let (method, params) = match resume {
+        Some(thread) => (
+            "thread/resume",
+            json!({ "threadId": thread, "cwd": directory }),
+        ),
+        None => ("thread/start", json!({ "cwd": directory })),
+    };
+    wire.send(&json!({ "id": 2, "method": method, "params": params }))?;
+    let session = text_of(&answer(wire, 2)?["thread"]["id"])?;
+    wire.send(&json!({
+        "id": 3,
+        "method": "turn/start",
+        "params": { "threadId": session, "input": [{ "type": "text", "text": text }] },
+    }))?;
+    answer(wire, 3)?;
+    let mut reply = String::new();
+    loop {
+        let message = next(wire)?;
+        if refuse_request(wire, &message)? {
+            continue;
+        }
+        match message["method"].as_str() {
+            Some("item/agentMessage/delta") => {
+                reply.push_str(message["params"]["delta"].as_str().unwrap_or_default());
+            }
+            Some("turn/completed") => {
+                let turn = &message["params"]["turn"];
+                return if turn["status"] == "completed" {
+                    Ok(Turn { session, reply })
+                } else {
+                    Err(failure(&turn["error"]))
+                };
+            }
+            _ => {}
+        }
+    }
+}
+
+const SILENCE: Duration = Duration::from_secs(600);
+
+pub struct Process {
+    child: Child,
+    input: ChildStdin,
+    output: Receiver<Value>,
+}
+
+impl Process {
+    pub fn spawn(launch: &NativeLaunch, directory: &Path) -> io::Result<Self> {
+        let mut child = launch
+            .command()
+            .current_dir(directory)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()?;
+        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            return Err(io::Error::from(io::ErrorKind::BrokenPipe));
+        };
+        let (messages, received) = channel();
+        thread::spawn(move || {
+            BufReader::new(output)
+                .lines()
+                .map_while(Result::ok)
+                .filter_map(|line| serde_json::from_str(&line).ok())
+                .try_for_each(|message| messages.send(message))
+        });
+        Ok(Self {
+            child,
+            input,
+            output: received,
+        })
+    }
+}
+
+impl Wire for Process {
+    fn send(&mut self, message: &Value) -> io::Result<()> {
+        writeln!(self.input, "{message}")?;
+        self.input.flush()
+    }
+
+    fn receive(&mut self) -> io::Result<Option<Value>> {
+        match self.output.recv_timeout(SILENCE) {
+            Ok(message) => Ok(Some(message)),
+            Err(RecvTimeoutError::Disconnected) => Ok(None),
+            Err(RecvTimeoutError::Timeout) => Err(io::Error::from(io::ErrorKind::TimedOut)),
+        }
+    }
+}
+
+impl Drop for Process {
+    fn drop(&mut self) {
+        drop(self.child.kill());
+        drop(self.child.wait());
+    }
+}

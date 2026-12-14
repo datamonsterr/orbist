@@ -12,6 +12,7 @@ mod holds;
 mod hooks;
 mod judgment;
 mod models;
+mod native;
 mod placement;
 mod profile;
 mod provision;
@@ -59,6 +60,7 @@ pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail}
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use native::{DriveError, NativeLaunch, Process, Turn, Wire, converse, native_launch};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};

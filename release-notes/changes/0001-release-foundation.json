@@ -1,0 +1,24 @@
+{
+  "entries": [
+    {
+      "id": "release-foundation",
+      "kind": "feature",
+      "area": "releases",
+      "title": "Read release notes from one shared ledger",
+      "body": "The changelog, documentation, store notes and update manifest now share the same entries.",
+      "highlight": 1,
+      "docsPages": ["docs/whats-new"]
+    },
+    {
+      "id": "source-distribution",
+      "kind": "improvement",
+      "area": "installation",
+      "title": "Check release downloads",
+      "body": "Source releases include SHA-256 checksums. Installers explain how to build the libraries while desktop binaries are pending.",
+      "docsPages": []
+    }
+  ],
+  "exclusions": [
+    {"id": "workflow-checks", "reason": "Internal validation steps have no user-facing behavior."}
+  ]
+}

@@ -1,0 +1,113 @@
+#Requires -Version 5.1
+param(
+    [ValidateSet('stable', 'alpha')][string]$Channel = 'stable',
+    [string]$Version,
+    [switch]$Headless,
+    [string]$Prefix = "$env:LOCALAPPDATA\Orbist",
+    [string]$BaseUrl = 'https://github.com/datamonsterr/orbist/releases',
+    [switch]$DryRun,
+    [switch]$Yes,
+    [switch]$Help
+)
+$ErrorActionPreference = 'Stop'
+if ($Help) {
+    Write-Output @'
+Usage: install.ps1 [-Channel stable|alpha] [-Version vX.Y.Z] [-Headless]
+                   [-Prefix DIR] [-BaseUrl URL] [-DryRun] [-Yes] [-Help]
+Installs DIR\bin\orbist.exe under %LOCALAPPDATA%\Orbist by default.
+Alpha requires -Version vX.Y.Z or vX.Y.Z-alpha.N. -Yes skips confirmation. Use a releases base URL
+or set ORBIST_MANIFEST_URL to a trusted manifest.
+'@
+    return
+}
+$Channel = $Channel.ToLowerInvariant()
+if ($Channel -eq 'alpha' -and !$Version) { throw 'Alpha requires -Version vX.Y.Z' }
+$release = 'latest/download'
+$pattern = '^v[0-9]+\.[0-9]+\.[0-9]+'
+if ($Channel -eq 'alpha') { $pattern += '(-alpha\.[0-9]+)?' }
+$pattern += '\z'
+if ($Version) {
+    if ($Version -cnotmatch $pattern) { throw 'Expected -Version vX.Y.Z' }
+    $release = "download/$Version"
+}
+$cpu = $env:PROCESSOR_ARCHITEW6432
+if (!$cpu) { $cpu = $env:PROCESSOR_ARCHITECTURE }
+$arch = switch ($cpu) {
+    'AMD64' { 'x86_64' }
+    'ARM64' { 'arm64' }
+    default { throw 'Requires Windows x64 or arm64' }
+}
+$manifest = $env:ORBIST_MANIFEST_URL
+if (!$manifest) { $manifest = "$($BaseUrl.TrimEnd('/'))/$release/update-manifest.json" }
+$bin = Join-Path $Prefix 'bin'
+$target = Join-Path $bin 'orbist.exe'
+Write-Output "Orbist $Channel windows/$arch headless=$Headless" "Manifest: $manifest" "Install to: $target"
+if ($DryRun) {
+    Write-Output 'Dry run. Would download, verify SHA256 and install.'
+    return
+}
+if (!$Yes -and (Read-Host 'Install or replace Orbist? [y/N]') -notin 'y', 'yes') { throw 'Cancelled' }
+
+function Get-ReleaseFile([uri]$Url, [string]$Destination) {
+    if ($Url.Scheme -eq 'file' -and $manifest -like 'file://*' -and !$Url.IsUnc) {
+        [IO.File]::Copy($Url.LocalPath, $Destination)
+    } elseif ($Url.Scheme -eq 'https') {
+        Invoke-WebRequest -UseBasicParsing -Uri $Url -OutFile $Destination
+    } else {
+        throw 'Use HTTPS or file:// for offline testing.'
+    }
+}
+
+$guidance = 'Foundation has no published binary yet. Run git clone https://github.com/datamonsterr/orbist.git then cd orbist and cargo build --workspace to build the Rust libraries.'
+$work = Join-Path ([IO.Path]::GetTempPath()) ([IO.Path]::GetRandomFileName())
+$null = New-Item -ItemType Directory -Path $work
+$json = Join-Path $work 'manifest.json'
+$archive = Join-Path $work 'orbist.zip'
+$stage = $null
+$protocol = [Net.ServicePointManager]::SecurityProtocol
+try {
+    [Net.ServicePointManager]::SecurityProtocol = $protocol -bor [Net.SecurityProtocolType]::Tls12
+    try { Get-ReleaseFile $manifest $json } catch { throw "Manifest unavailable. $guidance $_" }
+    $data = Get-Content -LiteralPath $json -Raw -Encoding UTF8 | ConvertFrom-Json
+    if (($data.schemaVersion -isnot [int] -and $data.schemaVersion -isnot [long]) -or
+        $data.schemaVersion -ne 1 -or $data.channel -isnot [string] -or $data.channel -cne $Channel -or
+        $data.version -isnot [string] -or $data.version -cnotmatch $pattern -or
+        ($Version -and $data.version -cne $Version) -or $data.artifacts -isnot [array]) {
+        throw 'Unexpected manifest schema, channel or version'
+    }
+    $items = @($data.artifacts | Where-Object {
+        $_.os -is [string] -and $_.os -ceq 'windows' -and $_.arch -is [string] -and $_.arch -ceq $arch
+    })
+    if ($items.Count -ne 1) { throw "Expected exactly one matching artifact. $guidance" }
+    $item = $items[0]
+    if ($item.sha256 -isnot [string] -or $item.sha256 -notmatch '^[0-9a-f]{64}\z' -or
+        $item.url -isnot [string] -or !$item.url) { throw 'Invalid SHA256 or URL' }
+    try { Get-ReleaseFile $item.url $archive } catch { throw "Artifact unavailable. $guidance $_" }
+    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $item.sha256) {
+        throw 'SHA256 mismatch. Refusing to extract.'
+    }
+
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($archive)
+    try {
+        $entries = @($zip.Entries | Where-Object { $_.Name -eq 'orbist.exe' })
+        if ($entries.Count -ne 1 -or !$entries[0].Length) { throw 'Expected one nonempty orbist.exe' }
+        $dir = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($bin))
+        $stage = Join-Path $dir.FullName ([IO.Path]::GetRandomFileName())
+        [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $stage)
+    } finally {
+        $zip.Dispose()
+    }
+    $target = Join-Path $dir.FullName 'orbist.exe'
+    if ([IO.File]::Exists($target)) {
+        [IO.File]::Replace($stage, $target, [NullString]::Value)
+    } else {
+        [IO.File]::Move($stage, $target)
+    }
+    Write-Output "Installed $target"
+    if ($Headless) { Write-Output "Run & '$($target.Replace("'", "''"))' --headless" }
+} finally {
+    [Net.ServicePointManager]::SecurityProtocol = $protocol
+    if ($stage) { [IO.File]::Delete($stage) }
+    Remove-Item -LiteralPath $work -Recurse -Force
+}

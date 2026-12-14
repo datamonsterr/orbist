@@ -1,0 +1,5 @@
+packages: ["."]
+
+# Match Starlight's Sätteri 0.4 peer until it moves to 0.5.
+overrides:
+  '@astrojs/starlight>@astrojs/mdx': 8.1.0

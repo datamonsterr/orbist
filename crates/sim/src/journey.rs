@@ -16,6 +16,7 @@ use crate::{
 };
 
 mod briefs;
+mod browsers;
 mod context;
 pub(crate) mod execution;
 pub(crate) mod fixes;
@@ -371,6 +372,10 @@ impl Sim {
             Action::Approve(preference, "personal") => {
                 self.promote_personal(device, preference)?;
             }
+            Action::Grant(task, site) if site.starts_with("private") => {
+                self.grant_private_site(task, site)?;
+            }
+            Action::Browse(task, site) => self.browse(device, task, site)?,
             Action::SignIn(account, "accept") => self.sign_in(device, account),
             Action::Launch(task) if self.needs_access(task) => self.launch(task, None)?,
             Action::Place(task, machine) => self.launch(task, Some(machine))?,
@@ -532,6 +537,8 @@ impl Sim {
                 Ok(completed)
             }
             Record::Evidence(task) => self.evidence(task),
+            Record::Cookies(task) => self.browser_record(device, task, true),
+            Record::Frames(task) => self.browser_record(device, task, false),
             Record::Owner(task) => Ok(self.owners(task)),
             Record::Running => Ok(self.running_on(device)),
             Record::Decisions => {

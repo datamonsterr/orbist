@@ -73,6 +73,7 @@ pub(crate) struct World {
     pub(crate) settings: Settings,
     pub(crate) orders: Vec<(String, TaskOrder)>,
     pub(crate) fixes: Fixes,
+    pub(crate) browsing: BTreeSet<(String, String)>,
     pub(crate) needs: BTreeMap<String, Vec<Need>>,
     pub(crate) signed_in: BTreeSet<(String, String)>,
     pub(crate) answers: BTreeMap<(String, String), String>,

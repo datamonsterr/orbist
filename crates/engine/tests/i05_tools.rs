@@ -8,14 +8,14 @@ use orbist_domain::{projects::ProjectId, recovery::EffectOutcome, tasks::TaskId}
 use orbist_engine::{
     execution::{self, ExternalService, Hook, Request, Scrubber},
     work::{
-        self, Entry, Health, Integration, IntegrationError, Kind, Load, LoadProbe, LocalShell,
-        Platform, Reachable, Skill, Source,
+        self, Browser, BrowserError, Entry, Health, Integration, IntegrationError, Kind, Load,
+        LoadProbe, LocalShell, Page, Platform, Reachable, Skill, Source,
     },
 };
 use orbist_fleet::Coordinator;
 use orbist_policy::{Operation, Permission};
 use orbist_store::Store;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use support::{home, scratch};
 
 #[test]
@@ -378,4 +378,66 @@ fn enforce_integration_rules() {
     );
     assert_eq!(work::integration_actions(&home).unwrap(), ["notes.append"]);
     assert_eq!(remote.calls, ["cached"]);
+}
+
+#[derive(Default)]
+struct Pages {
+    signed_in: Vec<String>,
+    forgotten: Vec<String>,
+}
+
+impl Browser for Pages {
+    fn load(&mut self, _task: &TaskId, site: &str) -> Page {
+        Page {
+            frame: format!("loaded {site}"),
+            needs_sign_in: site.starts_with("private"),
+        }
+    }
+
+    fn sign_in(&mut self, task: &TaskId, site: &str, password: &SecretString) -> String {
+        self.signed_in.push(format!("{} {site}", task.0));
+        format!("typed {} into {site}", password.expose_secret())
+    }
+
+    fn forget(&mut self, task: &TaskId, site: &str) {
+        self.forgotten.push(format!("{} {site}", task.0));
+    }
+}
+
+#[test]
+fn revoke_browser_sign_in() {
+    let path = scratch("browser");
+    let password = SecretString::from("hunter2-password".to_owned());
+    let task = TaskId("a".into());
+    let mut pages = Pages::default();
+    {
+        let mut home = home(&path);
+        assert!(matches!(
+            work::browse(&mut home, &mut pages, &task, "private mail"),
+            Err(BrowserError::SignIn)
+        ));
+        work::grant_site(&mut home, &task, "private mail").unwrap();
+        work::grant_site(&mut home, &task, "private wiki").unwrap();
+        work::browse(&mut home, &mut pages, &task, "private wiki").unwrap();
+        work::complete_sign_in(&mut home, &mut pages, &task, "private wiki", &password).unwrap();
+        work::browse(&mut home, &mut pages, &task, "private mail").unwrap();
+        work::revoke_site(&mut home, &mut pages, &task, "private mail").unwrap();
+    }
+
+    let mut home = home(&path);
+    assert!(matches!(
+        work::complete_sign_in(&mut home, &mut pages, &task, "private mail", &password),
+        Err(BrowserError::SignIn)
+    ));
+    assert!(matches!(
+        work::browse(&mut home, &mut pages, &task, "private mail"),
+        Err(BrowserError::SignIn)
+    ));
+    assert_eq!(pages.signed_in, ["a private wiki"]);
+    assert_eq!(pages.forgotten, ["a private mail"]);
+    let state = work::browser_state(&home, &task).unwrap();
+    assert_eq!(state.cookies.iter().collect::<Vec<_>>(), ["private wiki"]);
+    let shown = format!("{state:?}");
+    assert!(!shown.contains("hunter2"), "{shown}");
+    assert!(!shown.contains("private mail"), "{shown}");
 }

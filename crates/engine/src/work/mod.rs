@@ -1,4 +1,5 @@
 mod advice;
+mod browsers;
 mod conversations;
 mod crew;
 mod drift;
@@ -22,6 +23,10 @@ mod turns;
 
 pub use advice::{
     Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
+};
+pub use browsers::{
+    Browser, BrowserError, BrowserState, Page, browse, browser_state, complete_sign_in, grant_site,
+    revoke_site,
 };
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,

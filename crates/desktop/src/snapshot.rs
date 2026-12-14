@@ -11,6 +11,7 @@ use crate::card::Card;
 use crate::cases;
 use crate::deck::CardView;
 use crate::fixture::FixtureWorkspace;
+use crate::keys::Command;
 use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Panel, Stage};
 use crate::ui::{self, Motion, Shell};
@@ -160,7 +161,11 @@ fn state(name: &str) -> anyhow::Result<State> {
         },
         "settings-general" => open(Overlay::Settings),
         "settings-keyboard" => State {
-            prepare: Some(|shell, _, cx| shell.show_keyboard_page(cx)),
+            prepare: Some(|shell, window, cx| {
+                shell.show_keyboard_page(cx);
+                let remapped = shell.record_key(Command::PutAside, "ctrl-shift-m", window, cx);
+                debug_assert_eq!(remapped, Ok(()));
+            }),
             ..open(Overlay::Settings)
         },
         "stage-board" => prepared(|shell, window, cx| shell.show_stage(Stage::Board, window, cx)),

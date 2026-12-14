@@ -386,18 +386,44 @@ pub(super) fn command_icon(command: Command) -> &'static str {
         Command::SwitchFirstMate => "route",
         Command::Cards => "cards",
         Command::PreviousCard => "prev",
-        Command::NextCard | Command::NextCrew => "next",
+        Command::NextCard => "next",
+        Command::NextCrew => "crew-next",
         Command::PutAside => "inbox",
         Command::PutAllAside => "layers",
         Command::Maximize => "max",
         Command::FindInCard => "scope",
-        Command::PointAt => "pick",
-        Command::Open => "check",
+        Command::PointAt => "pointer",
+        Command::Open => "enter",
         Command::Board => "board",
-        Command::PreviousCrew => "back",
+        Command::PreviousCrew => "crew-prev",
         Command::Settings => "general",
         Command::Dismiss => "close",
     }
+}
+
+fn talk_row() -> gpui::Stateful<gpui::Div> {
+    let name = tr!("Talk to your first mate");
+    let reason = tr!("Voice input is not available yet");
+    control("talk", Role::Label, format!("{name}: {reason}"))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(34.0))
+        .px(px(16.0))
+        .child(icon("mic", 14.0, theme::quiet()))
+        .child(
+            div()
+                .flex_1()
+                .text_size(size_of(13.0))
+                .text_color(theme::muted())
+                .child(name),
+        )
+        .child(
+            div()
+                .text_size(size_of(12.0))
+                .text_color(theme::quiet())
+                .child(reason),
+        )
 }
 
 fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
@@ -598,18 +624,26 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .pb(px(4.0))
                 .child(heading(shown)),
             )
+            .children((name == KEY_GROUPS[0].0).then(talk_row))
             .children(rows)
     });
     div()
         .flex()
         .flex_col()
         .gap(px(10.0))
-        .child(div().pl(px(4.0)).child(heading(tr!("Keys"))))
         .child(
-            control("scope", Role::Label, crate::locale::shown(Keymap::SCOPE))
-                .text_size(size_of(13.0))
-                .text_color(theme::quiet())
-                .child(crate::locale::shown(Keymap::SCOPE)),
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .px(px(4.0))
+                .child(heading(tr!("Keys")))
+                .child(
+                    control("scope", Role::Label, crate::locale::shown(Keymap::SCOPE))
+                        .text_size(size_of(12.0))
+                        .text_color(theme::quiet())
+                        .child(crate::locale::shown(Keymap::SCOPE)),
+                ),
         )
         .children(shell.collision.clone().map(|text| {
             control("collision", Role::Alert, text.clone())
@@ -713,7 +747,7 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
         }));
     div()
         .flex()
-        .items_end()
+        .items_center()
         .gap(px(12.0))
         .child(text.flex_1().min_w_0())
         .children(actions)

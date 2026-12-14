@@ -125,6 +125,6 @@ veils! {
     scrim = 0x0507_0dc4 / 0xe1e8_f4cc,
     danger_edge = 0xff6b_5266 / 0xbd36_2066,
     edge = 0x96b4_ff3d / 0x7682_9cff,
-    queued = 0x7fdc_ff80 / 0x1a6f_95ff,
+    queued = 0x7fdc_ff80 / 0x0b4f_73ff,
     clear = 0x0000_0000 / 0x0000_0000,
 }

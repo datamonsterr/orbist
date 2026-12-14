@@ -9,7 +9,7 @@ use super::boards::popup;
 use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::Brush;
-use super::stage::{crew_pod, state_color};
+use super::stage::{crew_pod, glow, state_color};
 use super::views::{crew, group_count};
 use super::{Frame, Shell};
 use crate::card::StepState;
@@ -993,88 +993,137 @@ fn skeleton(width: f32) -> gpui::Div {
         .bg(theme::hover())
 }
 
+fn block(width: f32) -> gpui::Div {
+    div()
+        .h(px(10.0))
+        .w(relative(width))
+        .rounded(px(4.0))
+        .bg(theme::hairline())
+}
+
+fn panel() -> gpui::Div {
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .p(px(16.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+}
+
+fn pointed(crew: &Crewmate) -> gpui::Div {
+    div()
+        .absolute()
+        .right(px(-30.0))
+        .bottom(px(12.0))
+        .w(px(92.0))
+        .h(px(50.0))
+        .child(
+            gpui::svg()
+                .absolute()
+                .top_0()
+                .left_0()
+                .path(crew.provider.mark_path())
+                .size(px(28.0))
+                .text_color(theme::ember()),
+        )
+        .child(
+            div()
+                .absolute()
+                .left(px(30.0))
+                .bottom_0()
+                .px(px(8.0))
+                .py(px(2.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::ember().opacity(0.6))
+                .bg(theme::ember().opacity(0.18))
+                .child(mono(crew.provider.name(), 10.5).text_color(theme::ember())),
+        )
+}
+
 fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
     let tile = |lit: bool| {
-        div()
+        panel()
+            .relative()
             .flex_1()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .p(px(14.0))
-            .h(px(110.0))
-            .rounded(px(10.0))
-            .border_1()
-            .border_color(if lit {
-                theme::ember()
-            } else {
-                theme::hairline()
-            })
-            .when(lit, |tile| tile.bg(theme::ember().opacity(0.06)))
-            .child(skeleton(0.5))
+            .h(px(130.0))
+            .child(block(0.5))
             .child(skeleton(0.9))
-            .child(skeleton(0.7))
+            .child(skeleton(0.4))
+            .when(lit, |tile| {
+                tile.border_color(theme::ember())
+                    .shadow(glow(theme::ember().opacity(0.25), 16.0))
+                    .child(
+                        div()
+                            .absolute()
+                            .left(px(16.0))
+                            .bottom(px(16.0))
+                            .w(px(72.0))
+                            .h(px(24.0))
+                            .rounded(px(8.0))
+                            .border_1()
+                            .border_color(theme::ember().opacity(0.6)),
+                    )
+                    .children(pointer.map(pointed))
+            })
     };
-    let mark = pointer.map(|crew| {
-        div()
-            .absolute()
-            .left(relative(0.55))
-            .top(px(120.0))
-            .flex()
-            .items_center()
-            .gap(px(4.0))
-            .child(icon("pointer", 14.0, theme::ember()))
-            .child(
-                gpui::svg()
-                    .path(crew.provider.mark_path())
-                    .size(px(18.0))
-                    .text_color(theme::ember()),
-            )
-            .child(mono(crew.provider.name(), 10.5).text_color(theme::ember()))
-    });
     let bar = div()
         .flex()
         .items_center()
-        .gap(px(14.0))
-        .px(px(16.0))
-        .h(px(36.0))
+        .gap(px(16.0))
+        .px(px(20.0))
+        .h(px(44.0))
         .flex_none()
         .border_b_1()
         .border_color(theme::hairline())
-        .child(div().size(px(18.0)).rounded(px(5.0)).bg(theme::hover()))
-        .child(div().w(px(80.0)).child(skeleton(1.0)))
-        .child(div().w(px(50.0)).child(skeleton(1.0)))
-        .child(div().w(px(50.0)).child(skeleton(1.0)));
+        .child(div().size(px(22.0)).rounded(px(5.0)).bg(theme::hover()))
+        .child(div().w(px(90.0)).child(skeleton(1.0)))
+        .children([(); 3].map(|()| div().w(px(56.0)).child(skeleton(1.0))))
+        .child(div().flex_1())
+        .child(div().size(px(28.0)).rounded_full().bg(theme::hover()));
     let side = div()
-        .w(px(150.0))
+        .w(px(170.0))
         .flex_none()
         .flex()
         .flex_col()
         .gap(px(14.0))
-        .p(px(14.0))
+        .p(px(16.0))
         .border_r_1()
         .border_color(theme::hairline())
         .children([0.9, 0.7, 1.0, 0.6, 0.8].map(skeleton));
     let body = div()
-        .relative()
         .flex_1()
         .min_w_0()
         .flex()
         .flex_col()
         .gap(px(14.0))
-        .p(px(20.0))
-        .child(skeleton(0.3))
-        .child(skeleton(0.55))
+        .p(px(28.0))
+        .child(
+            div()
+                .w(relative(0.3))
+                .h(px(16.0))
+                .rounded(px(4.0))
+                .bg(theme::hairline()),
+        )
+        .child(skeleton(0.45))
         .child(
             div()
                 .flex()
-                .gap(px(12.0))
+                .gap(px(16.0))
                 .child(tile(false))
                 .child(tile(true))
                 .child(tile(false)),
         )
-        .child(skeleton(0.95))
-        .child(skeleton(0.8))
-        .children(mark);
+        .child(
+            panel()
+                .child(block(0.3))
+                .child(skeleton(0.95))
+                .child(skeleton(0.87))
+                .child(skeleton(0.72)),
+        );
     div()
         .size_full()
         .flex()
@@ -1366,7 +1415,7 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
 fn inspector_tabs() -> gpui::Div {
     div()
         .flex()
-        .gap(px(14.0))
+        .gap(px(4.0))
         .border_b_1()
         .border_color(theme::hairline())
         .children(
@@ -1382,14 +1431,16 @@ fn inspector_tabs() -> gpui::Div {
                 button(tab, tab)
                     .role(Role::Tab)
                     .aria_selected(index == 0)
-                    .pb(px(6.0))
-                    .rounded_none()
-                    .border_b_2()
+                    .px(px(8.0))
+                    .py(px(5.0))
+                    .rounded_b_none()
+                    .border_1()
                     .border_color(if index == 0 {
-                        theme::accent()
+                        theme::hairline_strong()
                     } else {
                         theme::clear()
                     })
+                    .when(index == 0, |tab| tab.bg(theme::raised()))
                     .text_size(size_of(12.0))
                     .text_color(if index == 0 {
                         theme::text()
@@ -1399,6 +1450,23 @@ fn inspector_tabs() -> gpui::Div {
                     .child(tab)
             }),
         )
+}
+
+fn description(members: &[Crewmate]) -> gpui::Stateful<gpui::Div> {
+    let titles: Vec<&str> = members
+        .iter()
+        .take(2)
+        .map(|crew| crew.title.as_str())
+        .collect();
+    let text = tr!(
+        "Served by {a0} tasks, among them {a1}.",
+        a0 = members.len(),
+        a1 = titles.join(" · ")
+    );
+    control("direction-about", Role::Label, text.clone())
+        .text_size(size_of(12.5))
+        .text_color(theme::muted())
+        .child(text)
 }
 
 fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
@@ -1459,6 +1527,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             .text_color(theme::quiet()),
         )
         .child(inspector_tabs())
+        .child(description(members))
         .child(div().flex().gap(px(6.0)).children(numbers))
         .child(div().flex_1())
         .child(
@@ -1571,11 +1640,11 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child(div().flex_1())
         .child(tabs)
         .child(find)
-        .child(chip("knowledge-project", name.clone(), false).child(icon(
-            "folder",
-            13.0,
-            theme::muted(),
-        )))
+        .child(
+            chip("knowledge-project", name.clone(), false)
+                .child(icon("folder", 13.0, theme::muted()))
+                .child(icon("chevron-down", 12.0, theme::muted())),
+        )
         .child(close(cx))
         .into_any_element();
     let body = div()

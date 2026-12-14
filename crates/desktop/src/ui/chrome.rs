@@ -446,11 +446,30 @@ fn center(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .child(stage)
             .into_any_element();
     }
-    if shell.quiet() {
+    let body = if shell.quiet() {
         views::greeting(shell, cx)
     } else {
         stage::view(shell, cx)
+    };
+    if shell.session.panel().is_none() {
+        return body;
     }
+    let caption = tr!("Rows on both rails wear the same marks as the orbit");
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .flex()
+        .flex_col()
+        .child(div().flex_1().min_h_0().flex().child(body))
+        .child(
+            control("orbit-caption", Role::Label, caption)
+                .flex()
+                .justify_center()
+                .pb(px(14.0))
+                .child(heading(caption)),
+        )
+        .into_any_element()
 }
 
 fn column() -> Div {

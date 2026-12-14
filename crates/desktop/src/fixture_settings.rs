@@ -6,30 +6,49 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, Appearance, AppearanceSource, AutomationSource, Device, DeviceBoard, DeviceSource,
-    Integration, IntegrationSource, IntelligenceSource, Level, ModelBoard, ModelSource,
-    ObserveSource, PanelEntry, PanelSource, ProjectSettings, ProjectSource, Rule, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Spend, Standby, Trace,
-    Turn, UsageBoard, UsageSource, Visibility,
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
+    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
+    ModelSpend, ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings,
+    ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
+    SecretBoard, SecretSource, Server, Shortage, Standby, TaskRoute, TaskSpend, Tone, Trace, Turn,
+    UsageBoard, UsageSource, Visibility, WorkShare,
 };
 
 pub struct FixtureSettings {
     appearance: RefCell<Appearance>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
+    task_key: RefCell<String>,
     devices: RefCell<DeviceBoard>,
-    routing_mode: RefCell<usize>,
+    models: RefCell<ModelBoard>,
+    intelligence: RefCell<IntelligenceBoard>,
     secrets: RefCell<SecretBoard>,
     integrations: RefCell<Vec<Integration>>,
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
     rules: RefCell<Vec<Rule>>,
+    processes: RefCell<Vec<Process>>,
     feedback: RefCell<Feedback>,
     pub build: Build,
 }
 
 fn owned(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+fn tagged(mut settings: ProjectSettings) -> ProjectSettings {
+    for (tag, note) in [
+        ("bug", "Something that used to work and is broken now"),
+        (
+            "feature",
+            "Something people can do that they could not before",
+        ),
+    ] {
+        settings.project.tag(tag);
+        settings.tag_notes.push((tag.to_owned(), note.to_owned()));
+    }
+    settings
 }
 
 fn project(folder: &str, goal: &str, repositories: &[&str], counts: (u8, u8)) -> ProjectSettings {
@@ -42,6 +61,16 @@ fn project(folder: &str, goal: &str, repositories: &[&str], counts: (u8, u8)) ->
         priority: "Normal".to_owned(),
         waiting: counts.0,
         working: counts.1,
+        rigor: 1,
+        cost_limit: 0,
+        runs_on: "This computer".to_owned(),
+        accounts: 2,
+        remote: repositories.first().map_or_else(String::new, |repository| {
+            format!("github.com/octo-example/{repository}")
+        }),
+        working_branch: "orbist/work".to_owned(),
+        default_branch: "main".to_owned(),
+        tag_notes: Vec::new(),
     }
 }
 
@@ -52,30 +81,51 @@ fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]
         address: address.to_owned(),
         status: status.to_owned(),
         accounts: owned(accounts),
+        phone: false,
+        restricted: false,
+        progress: None,
     }
+}
+
+fn mate(name: &str, computer: &str, here: bool, action: &str) -> Mate {
+    Mate {
+        name: name.to_owned(),
+        computer: computer.to_owned(),
+        here,
+        action: action.to_owned(),
+    }
+}
+
+fn computers() -> Vec<Device> {
+    let desktop = device(
+        "octo-desktop",
+        "this computer",
+        "localhost",
+        "Up to date",
+        &["Claude · Personal", "Codex · Work"],
+    );
+    let studio = device("studio-mac", "", "studio.local", "Up to date", &[]);
+    let mut server = device(
+        "home-server",
+        "",
+        "100.64.0.7",
+        "Updating 42%",
+        &["Claude · Personal"],
+    );
+    server.progress = Some(42);
+    let mut laptop = device("laptop", "", "100.64.0.12", "added 2w ago", &[]);
+    laptop.restricted = true;
+    let mut phone = device("iPhone", "phone", "paired", "Up to date", &[]);
+    phone.phone = true;
+    vec![desktop, studio, server, laptop, phone]
 }
 
 fn devices() -> DeviceBoard {
     let mut configuration = Configuration::machine_default("Studio");
     configuration.override_in_project("Harness", "codex");
+    let pair = |one: &str, two: &str| (one.to_owned(), two.to_owned());
     DeviceBoard {
-        devices: vec![
-            device(
-                "this computer",
-                "Personal, coordinator",
-                "100.64.0.3",
-                "Up to date",
-                &["Claude · Personal", "Codex · Work"],
-            ),
-            device(
-                "home-server",
-                "Worker, standby",
-                "100.64.0.7",
-                "Updating 42%",
-                &["Claude · Personal"],
-            ),
-            device("laptop", "Restricted", "100.64.0.9", "added 2w ago", &[]),
-        ],
+        devices: computers(),
         standby: Standby {
             active: "this computer".to_owned(),
             checkpoint: "14:02, event 812".to_owned(),
@@ -92,6 +142,18 @@ fn devices() -> DeviceBoard {
         enrollment: None,
         moving: Some(("home-server".to_owned(), 60)),
         refusals: vec![Constraint::Availability, Constraint::Quota],
+        mates: vec![
+            mate("Studio first mate", "this computer", true, "Leave"),
+            mate("Home first mate", "home-server", false, "Take over"),
+            mate("Travel first mate", "laptop", false, "Switch"),
+        ],
+        update: Some(pair("home-server", "0.8.20")),
+        connections: vec![
+            pair("100.64.0.21:7421", "added 3d ago"),
+            pair("office-nuc.tail.ts.net", "added 2w ago"),
+        ],
+        tailscale: Some("100.64.0.3".to_owned()),
+        phone_link: "orbist://pair?code=fixture-4m30s".to_owned(),
     }
 }
 
@@ -99,7 +161,7 @@ fn integration(
     name: &str,
     signed_in: Option<&str>,
     server: Server,
-    actions: &[(&str, bool)],
+    actions: &[(&str, bool, bool)],
 ) -> Integration {
     Integration {
         name: name.to_owned(),
@@ -109,23 +171,52 @@ fn integration(
         server,
         actions: actions
             .iter()
-            .map(|(action, always)| ((*action).to_owned(), *always))
+            .map(|&(name, ask, on)| Action {
+                name: name.to_owned(),
+                ask,
+                on,
+            })
             .collect(),
     }
 }
 
 fn integrations() -> Vec<Integration> {
+    let mut slack = integration(
+        "Slack",
+        Some("#crew"),
+        Server::Service,
+        &[
+            ("Read channels", false, true),
+            ("Post messages", true, false),
+            ("Read threads", false, true),
+        ],
+    );
+    slack.healthy = false;
     vec![
         integration(
             "GitHub",
             Some("octo-example"),
             Server::Service,
             &[
-                ("Read repositories", true),
-                ("Open pull requests", true),
-                ("Merge pull requests", false),
+                ("Read repositories", false, true),
+                ("Open pull requests", true, true),
+                ("Merge pull requests", true, true),
+                ("Create issues", true, false),
+                ("Delete branches", true, false),
             ],
         ),
+        integration(
+            "Google",
+            Some("octo@example.com"),
+            Server::Service,
+            &[
+                ("Read mail", false, true),
+                ("Send mail", true, false),
+                ("Read calendar", false, true),
+                ("Change calendar", true, false),
+            ],
+        ),
+        slack,
         integration(
             "mcp-files",
             None,
@@ -133,7 +224,7 @@ fn integrations() -> Vec<Integration> {
                 command: "./tools/mcp-files --API_TOKEN=abc123".to_owned(),
                 host: "home-server".to_owned(),
             },
-            &[("List files", true), ("Write files", false)],
+            &[("List files", false, true), ("Write files", true, true)],
         ),
         integration(
             "Team search",
@@ -141,7 +232,7 @@ fn integrations() -> Vec<Integration> {
             Server::Addressed {
                 url: "mcp.example.invalid".to_owned(),
             },
-            &[("Search", true)],
+            &[("Search", false, true)],
         ),
         integration("Old computer tool", None, Server::Unknown, &[]),
     ]
@@ -176,92 +267,258 @@ fn panels() -> Vec<PanelEntry> {
     ]
 }
 
+const BUILT_IN: [(&str, &str, &str, bool, bool); 18] = [
+    (
+        "Rigor levels",
+        "shield",
+        "What Quick, Default and Careful ask of a change",
+        true,
+        false,
+    ),
+    (
+        "Delivery judgment",
+        "send",
+        "How crewmates judge checks and readiness to merge",
+        true,
+        false,
+    ),
+    (
+        "Batched pull requests",
+        "layers",
+        "Merge approved changes as one batch",
+        false,
+        false,
+    ),
+    (
+        "Pull request comments",
+        "msg",
+        "A crewmate answers comments until it merges",
+        true,
+        false,
+    ),
+    (
+        "Testing rules",
+        "check-circle",
+        "Testing guidance for plans and code changes",
+        true,
+        false,
+    ),
+    (
+        "Commit and PR naming",
+        "tag",
+        "Conventional names for commits and branches",
+        true,
+        false,
+    ),
+    (
+        "Common workflows",
+        "bars",
+        "How to plan, build, fix and research",
+        true,
+        false,
+    ),
+    (
+        "Casual projects",
+        "heart",
+        "Setting up small projects for fun",
+        true,
+        false,
+    ),
+    (
+        "Heartbeat",
+        "pulse",
+        "A look over work that waits after 55 quiet minutes",
+        true,
+        false,
+    ),
+    (
+        "Programs",
+        "terminal",
+        "Work a script can decide becomes a program",
+        true,
+        false,
+    ),
+    (
+        "Computer cleanup",
+        "trash",
+        "Choose which leftovers to stop or delete",
+        true,
+        false,
+    ),
+    (
+        "Outside work items",
+        "link",
+        "Tell the ticket how the work ended",
+        true,
+        false,
+    ),
+    (
+        "Moving secrets in",
+        "secrets",
+        "Move secrets into Secrets, no agent sees a value",
+        true,
+        false,
+    ),
+    (
+        "Moving from kunchenguid/firstmate",
+        "next",
+        "Bring projects and standing preferences over",
+        true,
+        false,
+    ),
+    (
+        "Feedback",
+        "chat",
+        "Turns /feedback into an issue you review",
+        true,
+        false,
+    ),
+    (
+        "Lessons",
+        "book",
+        "Guidance for learning and practising",
+        true,
+        false,
+    ),
+    (
+        "Advanced architecture",
+        "cpu",
+        "Map a project and see what a change moves",
+        false,
+        true,
+    ),
+    (
+        "Formal verification",
+        "check",
+        "Check each rule across many cases",
+        false,
+        true,
+    ),
+];
+
+const YOURS: [(&str, &str, &str, bool, bool); 2] = [
+    (
+        "Release checklist",
+        "bars",
+        "Steps before every release of the app",
+        true,
+        false,
+    ),
+    (
+        "Weekly tidy",
+        "trash",
+        "Close stale branches and old drafts",
+        false,
+        false,
+    ),
+];
+
 fn runbooks() -> Vec<Runbook> {
-    [
-        (
-            "Rigor levels",
-            "What Quick, Default and Careful ask of a change",
-            true,
-            false,
-        ),
-        (
-            "Testing rules",
-            "Testing guidance for plans and code changes",
-            true,
-            false,
-        ),
-        (
-            "Commit and PR naming",
-            "Conventional names for commits and branches",
-            true,
-            false,
-        ),
-        (
-            "Casual projects",
-            "Setting up small projects for fun",
-            false,
-            false,
-        ),
-        (
-            "Release checklist",
-            "Steps before every release of the app",
-            true,
-            true,
-        ),
-        (
-            "Weekly tidy",
-            "Close stale branches and old drafts",
-            false,
-            true,
-        ),
-    ]
-    .into_iter()
-    .map(|(name, hint, on, yours)| Runbook {
-        name: name.to_owned(),
-        hint: hint.to_owned(),
-        on,
-        yours,
-    })
-    .collect()
+    BUILT_IN
+        .iter()
+        .map(|entry| (entry, false))
+        .chain(YOURS.iter().map(|entry| (entry, true)))
+        .map(|(&(name, icon, hint, on, experimental), yours)| Runbook {
+            name: name.to_owned(),
+            hint: hint.to_owned(),
+            on,
+            yours,
+            icon,
+            experimental,
+        })
+        .collect()
 }
 
-fn rule(name: &str, when: &str, what: &str, next_run: &str) -> Rule {
+struct Entry {
+    name: &'static str,
+    project: &'static str,
+    icon: &'static str,
+    when: &'static str,
+    what: &'static str,
+    next_run: &'static str,
+}
+
+fn rule(entry: &Entry, approved: bool) -> Rule {
     let mut rule = Rule {
-        name: name.to_owned(),
-        project: "orbist".to_owned(),
-        when: when.to_owned(),
-        what: what.to_owned(),
-        only_if: "the project is orbist".to_owned(),
-        next_run: next_run.to_owned(),
+        name: entry.name.to_owned(),
+        project: entry.project.to_owned(),
+        when: entry.when.to_owned(),
+        what: entry.what.to_owned(),
+        only_if: String::new(),
+        next_run: entry.next_run.to_owned(),
         approved: None,
         paused: false,
+        icon: entry.icon,
+        minutes: 30,
+        zone: "Europe/Berlin".to_owned(),
     };
-    rule.approved = Some(rule.declared());
+    if approved {
+        rule.approved = Some(rule.declared());
+    }
     rule
 }
 
 fn rules() -> Vec<Rule> {
-    let mut draft = rule(
-        "Morning review",
-        "every day at 08:30",
-        "look over what landed overnight, then tell me what needs me first.",
-        "in 3h · 08:30",
-    );
-    draft.approved = None;
+    let morning = Entry {
+        name: "Morning review",
+        project: "orbist",
+        icon: "clock",
+        when: "every day at 08:30",
+        what: "Look over what landed overnight, then tell me what needs me first.",
+        next_run: "in 3h · 08:30",
+    };
+    let sweep = Entry {
+        name: "Dependency sweep",
+        project: "orbist",
+        icon: "calendar",
+        when: "every Monday at 09:00",
+        what: "Update dependencies and open one pull request.",
+        next_run: "Mon 09:00",
+    };
+    let email = Entry {
+        name: "New email from a customer",
+        project: "support-site",
+        icon: "bolt",
+        when: "a customer writes",
+        what: "Read the message and draft an answer.",
+        next_run: "when it happens",
+    };
+    let release = Entry {
+        name: "Release day check",
+        project: "mobile-app",
+        icon: "check-circle",
+        when: "every Friday at 16:00",
+        what: "Run the release checklist.",
+        next_run: "Fri 16:00",
+    };
+    let changelog = Entry {
+        name: "Weekly changelog",
+        project: "docs",
+        icon: "calendar",
+        when: "every Friday at 15:00",
+        what: "Write the changelog from what merged.",
+        next_run: "Fri 15:00",
+    };
+    let mut release = rule(&release, true);
+    release.paused = true;
     vec![
-        draft,
-        rule(
-            "Dependency sweep",
-            "every Monday at 09:00",
-            "update dependencies and open one pull request.",
-            "Mon 09:00",
-        ),
-        rule(
-            "Weekly changelog",
-            "every Friday at 16:00",
-            "write the changelog from what merged.",
-            "Fri 16:00",
-        ),
+        rule(&morning, false),
+        rule(&sweep, true),
+        rule(&email, true),
+        release,
+        rule(&changelog, false),
+    ]
+}
+
+fn processes() -> Vec<Process> {
+    let process = |name: &str, checked: &str, computer: &str| Process {
+        name: name.to_owned(),
+        checked: checked.to_owned(),
+        computer: computer.to_owned(),
+    };
+    vec![
+        process("Dev server on port 3000", "checked 2m ago", "this computer"),
+        process("Build watcher", "checked 14m ago", "studio-mac"),
     ]
 }
 
@@ -298,6 +555,12 @@ impl Default for FixtureSettings {
                 keep_maximized: false,
                 pause_when_away: true,
                 notice_sound: true,
+                card_size: 0,
+                group_crew: true,
+                app_font: 0,
+                reading_font: 0,
+                code_font: 0,
+                style: 0,
             }),
             voice: RefCell::new(Voice {
                 download: Download::Ready,
@@ -305,6 +568,7 @@ impl Default for FixtureSettings {
                 music: false,
                 volume: 60,
             }),
+            task_key: RefCell::new("INF".to_owned()),
             projects: RefCell::new(vec![
                 project(
                     "~/work/fieldnotes",
@@ -318,24 +582,35 @@ impl Default for FixtureSettings {
                     &["orbist"],
                     (1, 1),
                 ),
-                project("~/work/apps", "Two apps, one goal", &["ios", "web"], (0, 0)),
+                tagged(project(
+                    "~/work/apps",
+                    "Two apps, one goal",
+                    &["ios", "web"],
+                    (0, 0),
+                )),
             ]),
             devices: RefCell::new(devices()),
-            routing_mode: RefCell::new(0),
+            models: RefCell::new(models()),
+            intelligence: RefCell::new(intelligence()),
             secrets: RefCell::new(SecretBoard {
-                keyring: "system keyring · unlocked".to_owned(),
+                keyring: "system keyring".to_owned(),
+                unlocked: true,
                 secrets: vec![
+                    secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
                     secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
                     secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
                     secret("OPENAI_API_KEY", "not in use", false),
                     secret("DEPLOY_SSH_KEY", "not in use", true),
+                    secret("PROD_DB_URL", "not in use", true),
                 ],
                 sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
+                reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
             }),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(panels()),
             runbooks: RefCell::new(runbooks()),
             rules: RefCell::new(rules()),
+            processes: RefCell::new(processes()),
             feedback: RefCell::new(feedback()),
             build: if cfg!(debug_assertions) {
                 Build::Development
@@ -375,6 +650,34 @@ impl ProjectSource for FixtureSettings {
             project.delivery = delivery;
         }
     }
+    fn projects_home(&self) -> String {
+        "~/work".to_owned()
+    }
+    fn task_key(&self) -> String {
+        self.task_key.borrow().clone()
+    }
+    fn set_task_key(&self, key: &str) {
+        key.clone_into(&mut self.task_key.borrow_mut());
+    }
+    fn change_project(&self, index: usize, change: &ProjectChange) {
+        let mut projects = self.projects.borrow_mut();
+        if *change == ProjectChange::Remove {
+            if index < projects.len() {
+                projects.remove(index);
+            }
+            return;
+        }
+        let Some(settings) = projects.get_mut(index) else {
+            return;
+        };
+        match change {
+            ProjectChange::Rename(name) => settings.project.rename(name),
+            ProjectChange::Tag(tag) => settings.project.tag(tag),
+            ProjectChange::Rigor(rigor) => settings.rigor = *rigor,
+            ProjectChange::CostLimit(limit) => settings.cost_limit = *limit,
+            ProjectChange::Remove => {}
+        }
+    }
     fn set_autonomy(&self, index: usize, autonomy: usize) {
         if let Some(project) = self.projects.borrow_mut().get_mut(index) {
             project.autonomy = autonomy;
@@ -392,6 +695,31 @@ impl DeviceSource for FixtureSettings {
     fn set_enrollment(&self, enrollment: Option<Enrollment>) {
         self.devices.borrow_mut().enrollment = enrollment;
     }
+    fn device_action(&self, name: &str, action: DeviceAction) {
+        let mut board = self.devices.borrow_mut();
+        match action {
+            DeviceAction::Remove => board.devices.retain(|device| device.name != name),
+            DeviceAction::Update | DeviceAction::Restart => {
+                for device in &mut board.devices {
+                    if device.name == name {
+                        let status = if action == DeviceAction::Update {
+                            "Updating 0%"
+                        } else {
+                            "Restarting"
+                        };
+                        status.clone_into(&mut device.status);
+                        device.progress = (action == DeviceAction::Update).then_some(0);
+                    }
+                }
+            }
+        }
+    }
+    fn end_connection(&self, address: &str) {
+        self.devices
+            .borrow_mut()
+            .connections
+            .retain(|(known, _)| known != address);
+    }
     fn retry_move(&self) {
         if let Some((_, progress)) = &mut self.devices.borrow_mut().moving {
             *progress = 100;
@@ -399,77 +727,231 @@ impl DeviceSource for FixtureSettings {
     }
 }
 
+fn models() -> ModelBoard {
+    let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
+        name: name.to_owned(),
+        preferred: preferred.to_owned(),
+        fallback: fallback.to_owned(),
+        reasoning: reasoning.to_owned(),
+    };
+    let task = |kind: &str, model: &str, reasoning: &str| TaskRoute {
+        kind: kind.to_owned(),
+        model: model.to_owned(),
+        reasoning: reasoning.to_owned(),
+    };
+    let route = |label: &str, value: &str| (label.to_owned(), value.to_owned());
+    ModelBoard {
+        levels: vec![
+            level("low", "claude-haiku-5-5", "gpt-5.5-mini", "Low"),
+            level("medium", "claude-sonnet-5-5", "gpt-5.5", "Medium"),
+            level("high", "gpt-5.5", "claude-sonnet-5-5", "High"),
+            level("premium", "claude-fable-5", "gpt-5.5", "High"),
+        ],
+        decisions: "claude-haiku-5-5".to_owned(),
+        decisions_uses: "10 uses, such as reviewing crew actions".to_owned(),
+        web_search: "Built in".to_owned(),
+        image: "gpt-image-1".to_owned(),
+        routing_mode: 0,
+        compare: "Cost and speed".to_owned(),
+        tasks: vec![
+            task("Plan", "claude-fable-5", "High"),
+            task("Build", "claude-sonnet-5-5", "Medium"),
+            task("Fix", "gpt-5.5", "Medium"),
+            task("Research", "gpt-5.5", "High"),
+            task("Review", "claude-fable-5", "High"),
+        ],
+        ask_above: "5.00".to_owned(),
+        summarize: 0,
+        reporting: true,
+        skills: "2 skills".to_owned(),
+        route: vec![
+            route("Chosen", "claude-sonnet-5-5 on the work account"),
+            route("Skipped", "personal account: policy forbids this project"),
+            route("Waiting", "the work account resets in 2h 10m"),
+            route("Allowance", "about 40% left, estimated"),
+        ],
+    }
+}
+
 impl ModelSource for FixtureSettings {
     fn models(&self) -> ModelBoard {
-        let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
-            name: name.to_owned(),
-            preferred: preferred.to_owned(),
-            fallback: fallback.to_owned(),
-            reasoning: reasoning.to_owned(),
-        };
-        ModelBoard {
-            levels: vec![
-                level("Low", "claude-haiku-5-5", "gpt-5.5-mini", "Low"),
-                level("Medium", "claude-sonnet-5-5", "gpt-5.5", "Medium"),
-                level("High", "gpt-5.5", "claude-sonnet-5-5", "High"),
-                level("Premium", "claude-fable-5", "gpt-5.5", "High"),
-            ],
-            routing_mode: *self.routing_mode.borrow(),
-            ask_above: "$5.00".to_owned(),
-            route: vec![
-                (
-                    "Chosen".to_owned(),
-                    "claude-sonnet-5-5 on the work account".to_owned(),
-                ),
-                (
-                    "Skipped".to_owned(),
-                    "personal account: policy forbids this project".to_owned(),
-                ),
-                (
-                    "Waiting".to_owned(),
-                    "the work account resets in 2h 10m".to_owned(),
-                ),
-                (
-                    "Allowance".to_owned(),
-                    "about 40% left, estimated".to_owned(),
-                ),
-            ],
-        }
+        self.models.borrow().clone()
     }
     fn set_routing_mode(&self, mode: usize) {
-        *self.routing_mode.borrow_mut() = mode;
+        self.models.borrow_mut().routing_mode = mode;
+    }
+    fn set_model(&self, slot: ModelSlot, model: &str) {
+        let mut board = self.models.borrow_mut();
+        let target = match slot {
+            ModelSlot::Level(index) => board.levels.get_mut(index).map(|row| &mut row.preferred),
+            ModelSlot::Task(index) => board.tasks.get_mut(index).map(|row| &mut row.model),
+            ModelSlot::Decisions => Some(&mut board.decisions),
+            ModelSlot::Image => Some(&mut board.image),
+            ModelSlot::Mate => None,
+        };
+        if let Some(target) = target {
+            model.clone_into(target);
+        } else if slot == ModelSlot::Mate {
+            model.clone_into(&mut self.intelligence.borrow_mut().mate_model);
+        }
+    }
+    fn set_reasoning(&self, slot: ModelSlot, reasoning: usize) {
+        let name = REASONING.get(reasoning).copied().unwrap_or("Medium");
+        let mut board = self.models.borrow_mut();
+        let target = match slot {
+            ModelSlot::Level(index) => board.levels.get_mut(index).map(|row| &mut row.reasoning),
+            ModelSlot::Task(index) => board.tasks.get_mut(index).map(|row| &mut row.reasoning),
+            _ => None,
+        };
+        if let Some(target) = target {
+            name.clone_into(target);
+        }
+    }
+    fn set_summarize(&self, choice: usize) {
+        self.models.borrow_mut().summarize = choice;
+    }
+    fn set_reporting(&self, on: bool) {
+        self.models.borrow_mut().reporting = on;
+    }
+}
+
+const WORKS: [&str; 4] = ["All", "First mate", "orbist", "docs-site"];
+
+fn amount(tokens: &str, cost: &str) -> Amount {
+    Amount {
+        tokens: tokens.to_owned(),
+        cost: cost.to_owned(),
+    }
+}
+
+fn date(ago: u16) -> String {
+    let day = 14_i32 - i32::from(ago);
+    match day {
+        1.. => format!("Dec {day}"),
+        -29..=0 => format!("Nov {}", 30 + day),
+        -60..=-30 => format!("Oct {}", 61 + day),
+        _ => format!("Sep {}", 91 + day),
+    }
+}
+
+fn daily(days: u16) -> Vec<Day> {
+    (0..days)
+        .rev()
+        .map(|ago| {
+            let share = u8::try_from(30 + (u32::from(ago) * 37 + 25) % 70).unwrap_or(50);
+            let tokens = if ago == 0 {
+                394
+            } else {
+                u32::from(share) * 7 + 2
+            };
+            Day {
+                date: date(ago),
+                amount: amount(
+                    &format!("{tokens}k"),
+                    &format!("${}.{:02}", tokens / 400, tokens % 100),
+                ),
+                share,
+            }
+        })
+        .collect()
+}
+
+fn model_spend(
+    model: &str,
+    provider: &str,
+    spent: Amount,
+    share: u8,
+    parts: [&str; 4],
+) -> ModelSpend {
+    let [input, output, read, write] = parts;
+    ModelSpend {
+        model: model.to_owned(),
+        provider: provider.to_owned(),
+        amount: spent,
+        share,
+        parts: [
+            (input.to_owned(), 100),
+            (output.to_owned(), 17),
+            (read.to_owned(), 64),
+            (write.to_owned(), 12),
+        ],
+    }
+}
+
+fn task_spend(
+    key: &str,
+    title: &str,
+    provider: &str,
+    spent: Amount,
+    rank: u32,
+    tone: Tone,
+) -> TaskSpend {
+    TaskSpend {
+        key: key.to_owned(),
+        title: title.to_owned(),
+        provider: provider.to_owned(),
+        amount: spent,
+        rank,
+        tone,
     }
 }
 
 impl UsageSource for FixtureSettings {
-    fn usage(&self, days: u16) -> UsageBoard {
-        let spend = |label: &str, amount: &str, share| Spend {
-            label: label.to_owned(),
-            amount: amount.to_owned(),
+    fn works(&self) -> Vec<String> {
+        owned(&WORKS)
+    }
+    fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        let share = |name: &str, share| WorkShare {
+            name: name.to_owned(),
             share,
         };
+        let mut work_shares = vec![
+            share("First mate", 34),
+            share("orbist", 38),
+            share("docs-site", 19),
+            share("Other work", 9),
+        ];
+        if let Some(chosen) = WORKS.get(work).filter(|_| work > 0) {
+            work_shares.retain(|entry| entry.name == *chosen);
+        }
         UsageBoard {
-            total: format!("$42.10 in {days} days"),
-            tokens: "3.4M tokens".to_owned(),
-            tasks: "31 tasks".to_owned(),
-            days: vec![
-                spend("Mon", "$6.20", 70),
-                spend("Tue", "$8.80", 100),
-                spend("Wed", "$3.10", 35),
-                spend("Thu", "$5.00", 57),
-            ],
-            work: vec![
-                spend("orbist", "$30.40", 72),
-                spend("First mate", "$11.70", 28),
-            ],
+            days,
+            total: amount("18.4M", "$42.10"),
+            per_day: amount("613k", "$1.40"),
+            per_task: amount("219k", "$1.36"),
+            daily: daily(days),
+            work: work_shares,
             models: vec![
-                spend("claude-sonnet-5-5", "2.1M", 62),
-                spend("gpt-5.5", "1.3M", 38),
+                model_spend(
+                    "gpt-5.5-codex",
+                    "Codex",
+                    amount("7.0M", "$17.80"),
+                    100,
+                    ["3.6M", "629k", "2.3M", "420k"],
+                ),
+                model_spend(
+                    "claude-sonnet-5-5",
+                    "Claude",
+                    amount("5.7M", "$15.10"),
+                    81,
+                    ["2.9M", "510k", "2.0M", "290k"],
+                ),
+                model_spend(
+                    "gemini-3-pro",
+                    "Antigravity",
+                    amount("3.1M", "$5.90"),
+                    44,
+                    ["1.8M", "240k", "900k", "160k"],
+                ),
+                model_spend(
+                    "composer-2",
+                    "Cursor",
+                    amount("1.7M", "$3.30"),
+                    24,
+                    ["1.0M", "150k", "480k", "70k"],
+                ),
             ],
-            recent: vec![
-                spend("Fit routing on one row", "$1.84, estimated", 30),
-                spend("Codex output truncation", "$0.62, estimated", 10),
-            ],
+            recent: recent_tasks(),
             shortages: vec![Shortage {
                 affected: "FM3K-118 and FM3K-120".to_owned(),
                 shortfall: "Claude allowance, about 30 minutes early".to_owned(),
@@ -478,6 +960,67 @@ impl UsageSource for FixtureSettings {
             }],
         }
     }
+}
+
+fn recent_tasks() -> Vec<TaskSpend> {
+    vec![
+        task_spend(
+            "FM3K-112",
+            "Fit routing on one row",
+            "Codex",
+            amount("307k", "$1.84"),
+            307,
+            Tone::Fine,
+        ),
+        task_spend(
+            "FM3K-108",
+            "Compact record routing",
+            "Claude",
+            amount("475k", "$2.40"),
+            475,
+            Tone::Fine,
+        ),
+        task_spend(
+            "FM3K-097",
+            "Fix session copy symlinks",
+            "Cursor",
+            amount("77k", "$0.31"),
+            77,
+            Tone::Failed,
+        ),
+        task_spend(
+            "FM3K-121",
+            "Codex output truncation",
+            "Codex",
+            amount("981k", "$0.62"),
+            981,
+            Tone::Warning,
+        ),
+        task_spend(
+            "FM3K-104",
+            "Linked tool usage",
+            "Claude",
+            amount("184k", "$0.95"),
+            184,
+            Tone::Fine,
+        ),
+        task_spend(
+            "FM3K-099",
+            "Trim the onboarding copy",
+            "Antigravity",
+            amount("96k", "$0.22"),
+            96,
+            Tone::Fine,
+        ),
+        task_spend(
+            "FM3K-093",
+            "Add the export button",
+            "Claude",
+            amount("140k", "$0.70"),
+            140,
+            Tone::Fine,
+        ),
+    ]
 }
 
 impl SecretSource for FixtureSettings {
@@ -491,11 +1034,67 @@ impl SecretSource for FixtureSettings {
             }
         }
     }
+    fn add_secret(&self, name: &str, _: &str) {
+        let mut board = self.secrets.borrow_mut();
+        if board.secrets.iter().all(|secret| secret.name != name) {
+            board.secrets.push(Secret {
+                name: name.to_owned(),
+                use_note: "not in use".to_owned(),
+                protected: false,
+            });
+        }
+    }
+    fn secret_value(&self, name: &str) -> Option<String> {
+        self.secrets
+            .borrow()
+            .secrets
+            .iter()
+            .any(|secret| secret.name == name)
+            .then(|| "fixture-value".to_owned())
+    }
+    fn check_keyring(&self) {
+        self.secrets.borrow_mut().unlocked = true;
+    }
+    fn delete_history(&self) {
+        self.secrets.borrow_mut().reads.clear();
+    }
 }
 
 impl IntegrationSource for FixtureSettings {
     fn integrations(&self) -> Vec<Integration> {
         self.integrations.borrow().clone()
+    }
+    fn set_action(&self, name: &str, action: &str, on: bool) {
+        for integration in self.integrations.borrow_mut().iter_mut() {
+            if integration.name == name {
+                for entry in &mut integration.actions {
+                    if entry.name == action {
+                        entry.on = on;
+                    }
+                }
+            }
+        }
+    }
+    fn check_integration(&self, name: &str) {
+        for integration in self.integrations.borrow_mut().iter_mut() {
+            if integration.name == name {
+                integration.healthy = true;
+            }
+        }
+    }
+    fn remove_integration(&self, name: &str) {
+        self.integrations
+            .borrow_mut()
+            .retain(|integration| integration.name != name);
+    }
+    fn identity(&self) -> Identity {
+        Identity {
+            name: "octo-example".to_owned(),
+            email: "octo@example.com".to_owned(),
+            signed_in_on: (2, 3),
+            notes: 12,
+            google_content: "1.2 GB".to_owned(),
+        }
     }
     fn set_paused(&self, name: &str, paused: bool) {
         for integration in self.integrations.borrow_mut().iter_mut() {
@@ -506,54 +1105,124 @@ impl IntegrationSource for FixtureSettings {
     }
 }
 
+fn intelligence() -> IntelligenceBoard {
+    let account = |provider: &str,
+                   name: &str,
+                   plan: &str,
+                   (used, expected): (u8, u8),
+                   reset: Option<&str>,
+                   machines: &[&str]| {
+        Account {
+            provider: provider.to_owned(),
+            name: name.to_owned(),
+            plan: plan.to_owned(),
+            used,
+            expected,
+            reset: reset.map(str::to_owned),
+            machines: owned(machines),
+            active: false,
+            paused: false,
+        }
+    };
+    let mut accounts = vec![
+        account(
+            "Claude",
+            "Personal",
+            "Max 20x",
+            (48, 44),
+            Some("3h 10m"),
+            &["this computer", "home-server"],
+        ),
+        account(
+            "Codex",
+            "Work",
+            "Pro",
+            (31, 52),
+            Some("1d 4h"),
+            &["this computer"],
+        ),
+        account(
+            "Antigravity",
+            "Personal",
+            "AI Pro",
+            (74, 40),
+            Some("2d"),
+            &["this computer"],
+        ),
+        account(
+            "Cursor",
+            "Pro",
+            "Grok Build",
+            (55, 55),
+            Some("9d"),
+            &["this computer"],
+        ),
+        account(
+            "Pi",
+            "OpenRouter",
+            "credit $18",
+            (22, 30),
+            None,
+            &["this computer"],
+        ),
+        account(
+            "Claude",
+            "Team seat",
+            "Team",
+            (63, 41),
+            Some("5h 20m"),
+            &["studio-mac"],
+        ),
+        account(
+            "Codex",
+            "Studio",
+            "Plus",
+            (12, 20),
+            Some("3d"),
+            &["studio-mac"],
+        ),
+    ];
+    for (index, entry) in accounts.iter_mut().enumerate() {
+        entry.active = index == 0 || index == 5;
+        entry.paused = index == 4;
+    }
+    IntelligenceBoard {
+        accounts,
+        as_of: "09:40".to_owned(),
+        mate_model: "claude-sonnet-5-5".to_owned(),
+        mate_account: "Claude · Personal".to_owned(),
+    }
+}
+
 impl IntelligenceSource for FixtureSettings {
-    fn accounts(&self) -> Vec<Account> {
-        let account = |provider: &str,
-                       name: &str,
-                       plan: &str,
-                       used,
-                       expected,
-                       reset: Option<&str>,
-                       machines: &[&str]| {
-            Account {
-                provider: provider.to_owned(),
-                name: name.to_owned(),
-                plan: plan.to_owned(),
-                used,
-                expected,
-                reset: reset.map(str::to_owned),
-                machines: owned(machines),
-            }
+    fn intelligence(&self) -> IntelligenceBoard {
+        self.intelligence.borrow().clone()
+    }
+    fn refresh_accounts(&self) {
+        "just now".clone_into(&mut self.intelligence.borrow_mut().as_of);
+    }
+    fn change_account(&self, id: &str, change: AccountChange) {
+        let mut board = self.intelligence.borrow_mut();
+        let Some(found) = board.accounts.iter().position(|account| account.id() == id) else {
+            return;
         };
-        vec![
-            account(
-                "Claude",
-                "Personal",
-                "Max 20x",
-                62,
-                55,
-                Some("1d 4h"),
-                &["this computer", "home-server"],
-            ),
-            account(
-                "Codex",
-                "Work",
-                "Team seat",
-                35,
-                50,
-                Some("2h 10m"),
-                &["this computer"],
-            ),
-            account(
-                "Grok",
-                "Build",
-                "credit $18",
-                88,
-                60,
-                None,
-                &["home-server"],
-            ),
-        ]
+        match change {
+            AccountChange::Activate => {
+                let machine = board.accounts[found].machines.first().cloned();
+                for account in &mut board.accounts {
+                    if account.machines.first() == machine.as_ref() {
+                        account.active = account.id() == id;
+                    }
+                }
+            }
+            AccountChange::Pause => {
+                board.accounts[found].paused = !board.accounts[found].paused;
+            }
+            AccountChange::Disconnect => {
+                board.accounts.remove(found);
+            }
+            AccountChange::FirstMate => id.clone_into(&mut board.mate_account),
+        }
     }
 }
 
@@ -587,7 +1256,7 @@ impl RunbookSource for FixtureSettings {
     fn proposal(&self) -> Option<Vec<Fact>> {
         self.feedback.borrow().proposal()
     }
-    fn approve_proposal(&self) {
+    fn approve_proposal(&self, wording: Option<&str>) {
         let rule = self
             .feedback
             .borrow()
@@ -595,10 +1264,12 @@ impl RunbookSource for FixtureSettings {
             .and_then(|rows| rows.into_iter().next());
         if let Some(rule) = rule {
             self.runbooks.borrow_mut().push(Runbook {
-                name: rule.value,
+                name: wording.map_or(rule.value, str::to_owned),
                 hint: "Added from your corrections".to_owned(),
                 on: true,
                 yours: true,
+                icon: "book",
+                experimental: false,
             });
             self.feedback.borrow_mut().dismissed = true;
         }
@@ -615,6 +1286,11 @@ impl AutomationSource for FixtureSettings {
     fn pause_all(&self) {
         for rule in self.rules.borrow_mut().iter_mut() {
             rule.paused = true;
+        }
+    }
+    fn resume_all(&self) {
+        for rule in self.rules.borrow_mut().iter_mut() {
+            rule.paused = false;
         }
     }
     fn approve(&self, index: usize, declared: &str) -> bool {
@@ -634,6 +1310,153 @@ impl AutomationSource for FixtureSettings {
             what.clone_into(&mut rule.what);
         }
     }
+    fn save_rule(&self, index: usize, draft: &RuleDraft) {
+        if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
+            draft.when.clone_into(&mut rule.when);
+            draft.what.clone_into(&mut rule.what);
+            draft.only_if.clone_into(&mut rule.only_if);
+            rule.minutes = draft.minutes;
+        }
+    }
+    fn choose_rule(&self, index: usize, choice: &RuleChoice) {
+        if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
+            match choice {
+                RuleChoice::Frequency(frequency) => {
+                    let time = rule.schedule().1.to_owned();
+                    rule.when = format!("{frequency} at {time}");
+                }
+                RuleChoice::Zone(zone) => zone.clone_into(&mut rule.zone),
+                RuleChoice::Project(project) => project.clone_into(&mut rule.project),
+            }
+        }
+    }
+    fn delete_rule(&self, index: usize) {
+        let mut rules = self.rules.borrow_mut();
+        if index < rules.len() {
+            rules.remove(index);
+        }
+    }
+    fn history(&self, index: usize) -> Vec<(String, String)> {
+        match self.rules.borrow().get(index) {
+            Some(rule) if rule.approved.is_some() => vec![
+                ("Dec 14".to_owned(), "Ran, opened one card".to_owned()),
+                ("Dec 13".to_owned(), "Skipped, nothing new".to_owned()),
+            ],
+            _ => Vec::new(),
+        }
+    }
+    fn notes(&self, _: usize) -> String {
+        "Your first mate keeps what it learned from earlier runs here.".to_owned()
+    }
+    fn processes(&self) -> Vec<Process> {
+        self.processes.borrow().clone()
+    }
+    fn check_process(&self, name: &str) {
+        for process in self.processes.borrow_mut().iter_mut() {
+            if process.name == name {
+                "checked just now".clone_into(&mut process.checked);
+            }
+        }
+    }
+    fn remove_process(&self, name: &str) {
+        self.processes
+            .borrow_mut()
+            .retain(|process| process.name != name);
+    }
+}
+
+type Step = (&'static str, &'static str, &'static str, bool);
+
+fn turn(tokens: &str, share: u8, message: &str, calls: &[Step]) -> Turn {
+    Turn {
+        tokens: tokens.to_owned(),
+        share,
+        message: message.to_owned(),
+        calls: calls
+            .iter()
+            .map(|&(tool, args, cost, failed)| Call {
+                tool: tool.to_owned(),
+                args: args.to_owned(),
+                cost: cost.to_owned(),
+                failed,
+            })
+            .collect(),
+    }
+}
+
+fn trace(key: &str, provider: &str, model: &str, duration: &str, turns: Vec<Turn>) -> Trace {
+    Trace {
+        key: key.to_owned(),
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        duration: duration.to_owned(),
+        input: "41k".to_owned(),
+        output: "9.8k".to_owned(),
+        turns,
+        done: None,
+    }
+}
+
+fn traces() -> Vec<Trace> {
+    let mut first = trace(
+        "FM3K-112",
+        "Codex",
+        "gpt-5.5-codex",
+        "14m 20s",
+        vec![
+            turn(
+                "4.1k / 0.9k",
+                20,
+                "Read the task and the failing test",
+                &[
+                    ("read_file", "src/core/pi/modelRuntime.ts", "1.2k", false),
+                    ("grep", "SessionFactory src/", "0.8k", false),
+                ],
+            ),
+            turn(
+                "9.6k / 2.4k",
+                60,
+                "Plan the change in three steps",
+                &[
+                    (
+                        "edit_file",
+                        "src/renderer/tasks/Row.tsx +18 -4",
+                        "0.9k",
+                        false,
+                    ),
+                    ("bash", "pnpm test row.test.ts · exit 1", "2.0k", true),
+                ],
+            ),
+            turn(
+                "7.0k / 1.7k",
+                44,
+                "Fix the failing assertion",
+                &[
+                    ("edit_file", "tests/row.test.ts +2 -2", "0.4k", false),
+                    ("bash", "pnpm test row.test.ts · exit 0", "1.1k", false),
+                ],
+            ),
+        ],
+    );
+    first.done = Some("Done · landed on the shelf".to_owned());
+    let second = trace(
+        "FM3K-108",
+        "Claude",
+        "claude-sonnet-5-5",
+        "9m 02s",
+        vec![turn("2.2k / 0.4k", 14, "Fix the failing assertion", &[])],
+    );
+    let mut all = vec![first, second];
+    for (key, provider, model, duration) in [
+        ("FM3K-097", "Cursor", "composer-2", "3m 41s"),
+        ("FM3K-121", "Codex", "gpt-5.5-codex", "22m 10s"),
+        ("FM3K-104", "Claude", "claude-sonnet-5-5", "6m 33s"),
+        ("FM3K-099", "Antigravity", "gemini-3-pro", "4m 18s"),
+        ("first mate", "Claude", "claude-opus", "1h 02m"),
+    ] {
+        all.push(trace(key, provider, model, duration, Vec::new()));
+    }
+    all
 }
 
 impl ObserveSource for FixtureSettings {
@@ -644,40 +1467,6 @@ impl ObserveSource for FixtureSettings {
         true
     }
     fn traces(&self) -> Vec<Trace> {
-        let turn = |title: &str, tokens: &str, lines: &[&str]| Turn {
-            title: title.to_owned(),
-            tokens: tokens.to_owned(),
-            lines: owned(lines),
-        };
-        vec![
-            Trace {
-                key: "FM3K-112".to_owned(),
-                agent: "codex · gpt-5.5-codex".to_owned(),
-                turns: vec![
-                    turn(
-                        "Turn 1",
-                        "4.1k / 0.9k",
-                        &["Read the task and the failing test"],
-                    ),
-                    turn(
-                        "Turn 2",
-                        "9.6k / 2.4k",
-                        &[
-                            "Plan the change in three steps",
-                            "pnpm test row.test.ts · exit 1",
-                        ],
-                    ),
-                ],
-            },
-            Trace {
-                key: "FM3K-108".to_owned(),
-                agent: "claude · claude-sonnet-5-5".to_owned(),
-                turns: vec![turn(
-                    "Turn 1",
-                    "2.2k / 0.4k",
-                    &["Fix the failing assertion"],
-                )],
-            },
-        ]
+        traces()
     }
 }

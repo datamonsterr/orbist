@@ -59,6 +59,10 @@ fn prepared(prepare: Prepare) -> State {
     }
 }
 
+fn light(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    shell.run_setting(&Intent::Theme(1), window, cx);
+}
+
 fn card_state(name: &str) -> Option<State> {
     Some(match name {
         "stack-open" => open(Overlay::Cards),
@@ -107,9 +111,25 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
     })
 }
 
+fn as_drawn(tab: SettingsTab) -> Option<Intent> {
+    Some(match tab {
+        SettingsTab::Intelligence => Intent::Menu("menu Codex · Work".to_owned()),
+        SettingsTab::Devices => Intent::Menu("menu home-server".to_owned()),
+        SettingsTab::Integrations => Intent::ShowActions("GitHub".to_owned()),
+        _ => return None,
+    })
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
     if let Some(state) = card_state(name) {
         return Ok(state);
+    }
+    if name == "settings-appearance-light" {
+        return Ok(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(light),
+            ..open(Overlay::Settings)
+        });
     }
     if let Some(tab) = settings_tab(name) {
         return Ok(State {
@@ -119,6 +139,7 @@ fn state(name: &str) -> anyhow::Result<State> {
     }
     Ok(match name {
         "main-rest" => main_state(),
+        "main-rest-light" => prepared(light),
         "main-reduced-motion" => State {
             motion: Motion::Live,
             reduce_motion: true,
@@ -184,10 +205,9 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
             }
             if let Some(tab) = state.tab {
                 view.show_settings(tab, window, cx);
-            }
-            if state.tab == Some(SettingsTab::Observe) {
-                let watch = Intent::Watch("FM3K-112".to_owned(), 0);
-                view.run_setting(&watch, window, cx);
+                if let Some(intent) = as_drawn(tab) {
+                    view.run_setting(&intent, window, cx);
+                }
             }
         });
         cx.new(|cx| Root::new(view, window, cx))

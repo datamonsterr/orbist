@@ -105,8 +105,8 @@ fn integrations_tell_programs_from_servers(cx: &mut TestAppContext) {
     assert_seen(cx, &[masked]);
     click(cx, "GitHub: Actions");
     assert_seen(cx, &["Merge pull requests: asks first"]);
-    click(cx, "GitHub, on");
-    assert_seen(cx, &["GitHub, off"]);
+    click(cx, "GitHub: Pause");
+    assert_seen(cx, &["GitHub: Resume"]);
 }
 
 #[gpui::test]

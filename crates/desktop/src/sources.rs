@@ -3,12 +3,13 @@ use crate::flows::{
     Build, Configuration, Constraint, Enrollment, Placement, Project, Voice, Workload,
 };
 
-pub const THEMES: [&str; 5] = [
+pub const THEMES: [&str; 6] = [
     "Dark",
     "Light",
     "Tokyo Night",
     "Dracula",
     "Catppuccin Mocha",
+    "System",
 ];
 pub const SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
 
@@ -26,7 +27,20 @@ pub struct Appearance {
     pub keep_maximized: bool,
     pub pause_when_away: bool,
     pub notice_sound: bool,
+    pub card_size: usize,
+    pub group_crew: bool,
+    pub app_font: usize,
+    pub reading_font: usize,
+    pub code_font: usize,
+    pub style: usize,
 }
+
+pub const CARD_SIZES: [&str; 4] = ["Usual", "Wide", "Full", "Maximized"];
+pub const APP_FONTS: [&str; 2] = ["Space Grotesk", "System"];
+pub const READING_FONTS: [&str; 3] = ["Same as the app font", "Source Serif", "System"];
+pub const CODE_FONTS: [&str; 3] = ["JetBrains Mono", "Fira Code", "System mono"];
+pub const STYLES: [&str; 3] = ["Orbist", "Deep field", "Rain"];
+pub const LANGUAGES: [&str; 1] = ["English"];
 
 pub trait AppearanceSource {
     fn appearance(&self) -> Appearance;
@@ -36,6 +50,8 @@ pub trait AppearanceSource {
 }
 
 pub const DELIVERIES: [&str; 3] = ["As a pull request", "Local merge", "Batched pull request"];
+pub const RIGOR: [&str; 3] = ["Quick", "Default", "Careful"];
+pub const COST_LIMITS: [&str; 3] = ["Follow app", "Own amount", "No limit"];
 pub const AUTONOMY: [&str; 3] = ["Ask first", "Follow app", "Run on its own"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -48,6 +64,33 @@ pub struct ProjectSettings {
     pub priority: String,
     pub waiting: u8,
     pub working: u8,
+    pub rigor: usize,
+    pub cost_limit: usize,
+    pub runs_on: String,
+    pub accounts: u8,
+    pub remote: String,
+    pub working_branch: String,
+    pub default_branch: String,
+    pub tag_notes: Vec<(String, String)>,
+}
+
+impl ProjectSettings {
+    #[must_use]
+    pub fn tag_note(&self, tag: &str) -> &str {
+        self.tag_notes
+            .iter()
+            .find(|(name, _)| name == tag)
+            .map_or("", |(_, note)| note)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectChange {
+    Rename(String),
+    Tag(String),
+    Rigor(usize),
+    CostLimit(usize),
+    Remove,
 }
 
 pub trait ProjectSource {
@@ -55,6 +98,10 @@ pub trait ProjectSource {
     fn add_project(&self, folder: &str, goal: &str);
     fn set_delivery(&self, project: usize, delivery: usize);
     fn set_autonomy(&self, project: usize, autonomy: usize);
+    fn change_project(&self, project: usize, change: &ProjectChange);
+    fn projects_home(&self) -> String;
+    fn task_key(&self) -> String;
+    fn set_task_key(&self, key: &str);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -64,6 +111,24 @@ pub struct Device {
     pub address: String,
     pub status: String,
     pub accounts: Vec<String>,
+    pub phone: bool,
+    pub restricted: bool,
+    pub progress: Option<u8>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mate {
+    pub name: String,
+    pub computer: String,
+    pub here: bool,
+    pub action: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeviceAction {
+    Update,
+    Restart,
+    Remove,
 }
 
 #[derive(Clone, Debug)]
@@ -85,6 +150,11 @@ pub struct DeviceBoard {
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
     pub refusals: Vec<Constraint>,
+    pub mates: Vec<Mate>,
+    pub update: Option<(String, String)>,
+    pub connections: Vec<(String, String)>,
+    pub tailscale: Option<String>,
+    pub phone_link: String,
 }
 
 pub trait DeviceSource {
@@ -92,6 +162,8 @@ pub trait DeviceSource {
     fn set_preset(&self, preset: Workload);
     fn set_enrollment(&self, enrollment: Option<Enrollment>);
     fn retry_move(&self);
+    fn device_action(&self, name: &str, action: DeviceAction);
+    fn end_connection(&self, address: &str);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -103,36 +175,122 @@ pub struct Level {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRoute {
+    pub kind: String,
+    pub model: String,
+    pub reasoning: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelBoard {
     pub levels: Vec<Level>,
+    pub decisions: String,
+    pub decisions_uses: String,
+    pub web_search: String,
+    pub image: String,
     pub routing_mode: usize,
+    pub compare: String,
+    pub tasks: Vec<TaskRoute>,
     pub ask_above: String,
+    pub summarize: usize,
+    pub reporting: bool,
+    pub skills: String,
     pub route: Vec<(String, String)>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ModelSlot {
+    Level(usize),
+    Task(usize),
+    Decisions,
+    Image,
+    Mate,
+}
+
 pub const ROUTING_MODES: [&str; 3] = ["Active", "Preview", "Upstream"];
+pub const REASONING: [&str; 3] = ["Low", "Medium", "High"];
+pub const SUMMARIZE: [&str; 2] = ["Automatic", "Each model's limit"];
+pub const MODELS: [&str; 6] = [
+    "claude-haiku-5-5",
+    "claude-sonnet-5-5",
+    "claude-fable-5",
+    "gpt-5.5",
+    "gpt-5.5-mini",
+    "gemini-3-pro",
+];
+pub const IMAGE_MODELS: [&str; 2] = ["gpt-image-1", "gemini-3-pro-image"];
 
 pub trait ModelSource {
     fn models(&self) -> ModelBoard;
     fn set_routing_mode(&self, mode: usize);
+    fn set_model(&self, slot: ModelSlot, model: &str);
+    fn set_reasoning(&self, slot: ModelSlot, reasoning: usize);
+    fn set_summarize(&self, choice: usize);
+    fn set_reporting(&self, on: bool);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Spend {
-    pub label: String,
-    pub amount: String,
+pub struct Amount {
+    pub tokens: String,
+    pub cost: String,
+}
+
+impl Amount {
+    #[must_use]
+    pub fn shown(&self, dollars: bool) -> &str {
+        if dollars { &self.cost } else { &self.tokens }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Day {
+    pub date: String,
+    pub amount: Amount,
     pub share: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkShare {
+    pub name: String,
+    pub share: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelSpend {
+    pub model: String,
+    pub provider: String,
+    pub amount: Amount,
+    pub share: u8,
+    pub parts: [(String, u8); 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Fine,
+    Warning,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSpend {
+    pub key: String,
+    pub title: String,
+    pub provider: String,
+    pub amount: Amount,
+    pub rank: u32,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
-    pub total: String,
-    pub tokens: String,
-    pub tasks: String,
-    pub days: Vec<Spend>,
-    pub work: Vec<Spend>,
-    pub models: Vec<Spend>,
-    pub recent: Vec<Spend>,
+    pub days: u16,
+    pub total: Amount,
+    pub per_day: Amount,
+    pub per_task: Amount,
+    pub daily: Vec<Day>,
+    pub work: Vec<WorkShare>,
+    pub models: Vec<ModelSpend>,
+    pub recent: Vec<TaskSpend>,
     pub shortages: Vec<Shortage>,
 }
 
@@ -147,7 +305,8 @@ pub struct Shortage {
 pub const PERIODS: [u16; 3] = [7, 30, 90];
 
 pub trait UsageSource {
-    fn usage(&self, days: u16) -> UsageBoard;
+    fn usage(&self, days: u16, work: usize) -> UsageBoard;
+    fn works(&self) -> Vec<String>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -160,13 +319,19 @@ pub struct Secret {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretBoard {
     pub keyring: String,
+    pub unlocked: bool,
     pub secrets: Vec<Secret>,
     pub sites: Vec<(String, u8)>,
+    pub reads: Vec<u8>,
 }
 
 pub trait SecretSource {
     fn secrets(&self) -> SecretBoard;
     fn end_access(&self, name: &str);
+    fn add_secret(&self, name: &str, value: &str);
+    fn secret_value(&self, name: &str) -> Option<String>;
+    fn check_keyring(&self);
+    fn delete_history(&self);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -184,12 +349,32 @@ pub struct Integration {
     pub healthy: bool,
     pub paused: bool,
     pub server: Server,
-    pub actions: Vec<(String, bool)>,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub name: String,
+    pub ask: bool,
+    pub on: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub name: String,
+    pub email: String,
+    pub signed_in_on: (u8, u8),
+    pub notes: u32,
+    pub google_content: String,
 }
 
 pub trait IntegrationSource {
     fn integrations(&self) -> Vec<Integration>;
     fn set_paused(&self, name: &str, paused: bool);
+    fn set_action(&self, name: &str, action: &str, on: bool);
+    fn check_integration(&self, name: &str);
+    fn remove_integration(&self, name: &str);
+    fn identity(&self) -> Identity;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -201,10 +386,42 @@ pub struct Account {
     pub expected: u8,
     pub reset: Option<String>,
     pub machines: Vec<String>,
+    pub active: bool,
+    pub paused: bool,
+}
+
+impl Account {
+    #[must_use]
+    pub fn id(&self) -> String {
+        format!("{} · {}", self.provider, self.name)
+    }
+
+    #[must_use]
+    pub const fn behind(&self) -> bool {
+        self.used > self.expected.saturating_add(4)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntelligenceBoard {
+    pub accounts: Vec<Account>,
+    pub as_of: String,
+    pub mate_model: String,
+    pub mate_account: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AccountChange {
+    Activate,
+    Pause,
+    Disconnect,
+    FirstMate,
 }
 
 pub trait IntelligenceSource {
-    fn accounts(&self) -> Vec<Account>;
+    fn intelligence(&self) -> IntelligenceBoard;
+    fn refresh_accounts(&self);
+    fn change_account(&self, id: &str, change: AccountChange);
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -254,13 +471,17 @@ pub struct Runbook {
     pub hint: String,
     pub on: bool,
     pub yours: bool,
+    pub icon: &'static str,
+    pub experimental: bool,
 }
+
+pub const RUNBOOK_FOLDER: &str = "~/Orbist/runbooks";
 
 pub trait RunbookSource {
     fn runbooks(&self) -> Vec<Runbook>;
     fn toggle_runbook(&self, name: &str);
     fn proposal(&self) -> Option<Vec<Fact>>;
-    fn approve_proposal(&self);
+    fn approve_proposal(&self, wording: Option<&str>);
     fn dismiss_proposal(&self);
 }
 
@@ -274,15 +495,15 @@ pub struct Rule {
     pub next_run: String,
     pub approved: Option<String>,
     pub paused: bool,
+    pub icon: &'static str,
+    pub minutes: u16,
+    pub zone: String,
 }
 
 impl Rule {
     #[must_use]
     pub fn declared(&self) -> String {
-        format!(
-            "When {}, {} Only if {}.",
-            self.when, self.what, self.only_if
-        )
+        sentence(&self.when, &self.what, &self.only_if)
     }
 
     #[must_use]
@@ -294,27 +515,91 @@ impl Rule {
             None => "Draft",
         }
     }
+
+    #[must_use]
+    pub fn schedule(&self) -> (&str, &str) {
+        self.when
+            .split_once(" at ")
+            .unwrap_or((self.when.as_str(), ""))
+    }
 }
+
+#[must_use]
+pub fn sentence(when: &str, what: &str, only_if: &str) -> String {
+    if only_if.is_empty() {
+        format!("When {when}, {what}")
+    } else {
+        format!("When {when}, {what} Only if {only_if}.")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleDraft {
+    pub when: String,
+    pub what: String,
+    pub only_if: String,
+    pub minutes: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuleChoice {
+    Frequency(String),
+    Zone(String),
+    Project(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Process {
+    pub name: String,
+    pub checked: String,
+    pub computer: String,
+}
+
+pub const FREQUENCIES: [&str; 3] = ["every day", "every Monday", "every Friday"];
+pub const ZONES: [&str; 3] = ["Europe/Berlin", "UTC", "America/New_York"];
 
 pub trait AutomationSource {
     fn rules(&self) -> Vec<Rule>;
     fn pause_all(&self);
+    fn resume_all(&self);
     fn approve(&self, rule: usize, declared: &str) -> bool;
     fn edit_rule(&self, rule: usize, what: &str);
+    fn save_rule(&self, rule: usize, draft: &RuleDraft);
+    fn choose_rule(&self, rule: usize, choice: &RuleChoice);
+    fn delete_rule(&self, rule: usize);
+    fn history(&self, rule: usize) -> Vec<(String, String)>;
+    fn notes(&self, rule: usize) -> String;
+    fn processes(&self) -> Vec<Process>;
+    fn check_process(&self, name: &str);
+    fn remove_process(&self, name: &str);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub tool: String,
+    pub args: String,
+    pub cost: String,
+    pub failed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
-    pub title: String,
     pub tokens: String,
-    pub lines: Vec<String>,
+    pub share: u8,
+    pub message: String,
+    pub calls: Vec<Call>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trace {
     pub key: String,
-    pub agent: String,
+    pub provider: String,
+    pub model: String,
+    pub duration: String,
+    pub input: String,
+    pub output: String,
     pub turns: Vec<Turn>,
+    pub done: Option<String>,
 }
 
 pub trait ObserveSource {

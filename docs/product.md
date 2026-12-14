@@ -189,6 +189,16 @@ Replay identical placement inputs and verify eligibility and ranking are determi
 On a mixed fleet, keep a memory-heavy build off a 4 GB server while allowing light work there. Prefer a capable plugged-in worker over a busy laptop on battery. Apply project priority overrides, preserve interactive capacity and prevent starvation. Reuse sessions and files where compatible with quality and authorization.
 Estimate remaining demand and quota resets before selecting a subscription. Prefer outcomes with fewer retries and less context reconstruction when quality is comparable. Require sufficient local samples before letting historical estimates influence placement. Feed local measurements and quota usage into routing. Verify they inform subsequent placement and forecasts, and warn before a predicted capacity or quota shortage. Show the affected work, expected reset time and available remedies. Rebalance silently when that prevents disruption. Verify the autonomous backlog runs only after opt-in and leaves a reserve for interactive work, even while the backlog is full.
 
+<a id="n08"></a>
+### N08 · Public site, installation, mobile release and auto-updates
+
+Reach the landing page, documentation and generated What's New on one GitHub Pages site.
+Install desktop or headless Orbist in one line on macOS, Linux, WSL and Windows. Verify the platform archive checksum before extraction and preserve the installed copy on failure.
+Scan a mobile QR code and reach the correct verified store listing. Deliver the same release ledger through automated App Store and Google Play test and production tracks with changelogs.
+Offer one-click updates and separately opt-in auto-updates. Reject downgrades across channels, drain crew safely, preserve in-flight work and verify coordinator and worker versions match before resuming placement.
+Exercise failed verification, interrupted restart and rollback. After a successful update, show one dismissible What's New notification with highlights and a link to the full notes.
+See the [release plan](release.md) for publication gates and outstanding journeys.
+
 <a id="r01"></a>
 ### R01 · Delivery and reuse
 

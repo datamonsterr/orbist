@@ -1,0 +1,98 @@
+name: Desktop and source release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+    inputs:
+      channel:
+        type: choice
+        options: [stable, alpha]
+        default: stable
+        required: true
+      dry_run:
+        description: Build artifacts only (publication requires a version tag)
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+concurrency: release-${{ github.ref }}
+
+jobs:
+  package:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - name: Resolve release identity
+        env:
+          CHANNEL: ${{ inputs.channel }}
+          DRY_RUN: ${{ inputs.dry_run || false }}
+        run: |
+          if [[ $GITHUB_REF_TYPE == tag ]]; then
+            version=$GITHUB_REF_NAME
+          elif [[ $DRY_RUN == true ]]; then
+            version=v0.0.0
+          else
+            echo "::error::Dispatch against a version tag to publish."
+            exit 1
+          fi
+          [[ $version =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$ ]] || {
+            echo "::error::Expected vX.Y.Z or vX.Y.Z-alpha.N"
+            exit 1
+          }
+          if [[ $version == *-alpha.* ]]; then
+            [[ $CHANNEL != stable ]] || { echo "::error::Choose the alpha channel."; exit 1; }
+            CHANNEL=alpha
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+          echo "CHANNEL=${CHANNEL:-stable}" >> "$GITHUB_ENV"
+      - run: scripts/check
+      # Desktop gate stays closed until a binary crate and signing identities exist.
+      # Add macOS (sign + notarize), Linux and Windows (sign) matrix jobs for
+      # arm64/x86_64. Collect verified archives into dist and pass their target
+      # records via --artifacts-json below. Never list source as executable.
+      - name: Build release assets
+        run: |
+          mkdir dist
+          python3 scripts/release-notes.py validate
+          python3 scripts/release-notes.py changelog --version "$VERSION" --out dist/RELEASE_NOTES.md
+          python3 scripts/release-notes.py manifest --version "$VERSION" --channel "$CHANNEL" --out dist/update-manifest.json
+          archive="orbist-$VERSION-source.tar.gz"
+          git archive --format=tar.gz --prefix="orbist-$VERSION/" --output="dist/$archive" "$GITHUB_SHA"
+          cd dist
+          tar -tzf "$archive" > /dev/null
+          sha256sum "$archive" update-manifest.json > SHA256SUMS
+          sha256sum --check SHA256SUMS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    needs: package
+    if: ${{ !inputs.dry_run && github.ref_type == 'tag' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release
+      - name: Publish GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          flags=()
+          if [[ $(jq -r .channel update-manifest.json) == alpha ]]; then
+            flags+=(--prerelease)
+          fi
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "$GITHUB_REF_NAME" --notes-file RELEASE_NOTES.md "${flags[@]}" \
+            ./*.tar.gz SHA256SUMS update-manifest.json

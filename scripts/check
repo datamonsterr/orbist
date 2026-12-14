@@ -69,6 +69,9 @@ if [[ ${GITHUB_ACTIONS:-} != true || -z ${CHECK_BASE:-} || $CHECK_BASE =~ ^0+$ ]
         scripts/check-mobile notices/ docs/infinitary-coverage.md; then
     run_check 'Mobile compatibility' python3 scripts/check-mobile
 fi
+run_check 'Release notes' python3 scripts/release-notes.py validate
+PYTHONDONTWRITEBYTECODE=1 run_check 'Release notes tests' python3 -m unittest scripts/release_notes_test.py
+run_check 'Installer syntax' sh -n packaging/install/install.sh
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-features --keep-going -- \
     -D warnings -F unsafe_code -D unused_must_use -D clippy::let_underscore_must_use \

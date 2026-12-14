@@ -1,13 +1,15 @@
 # settings-devices
 
 Verdict: pass
-Score: 91
+Score: 88
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
 
-1. Your first mates marks (board: framed square glyph): capture uses the orbit-eye glyph, cyan for the current one. Minor.
-2. Row menu (board: text only): capture adds leading icons; Remove stays lava. Minor.
-3. Title block (board: subtitle tight under title): capture has a looser gap. Minor.
-4. Topology labels are larger than the board and nodes sit slightly lower. Minor.
-5. Extra stalled move banner and a Standby section cut by the frame edge: beyond the board, preserved behaviour, not defects. Row name octo-desktop is fixture data.
-6. Status cues (dot plus Up to date or Updating 42% text, dashed laptop link) read without colour. Matches: update banner, first mates with Leave, Take over and Switch, device list, Add a computer and Add a phone tiles with QR, Connections, Tailscale, nav Devices ember dot.
+1. Banners (board: one update row only): capture adds a move-stalled warning with Retry the move above the lists; warning icon plus text, so not colour alone. Fixture or added state; not a defect. Severity: minor.
+2. First mates rows (board: boxed first-mate glyph): orbit marks, active one in cyan; consistent with the brand. Leave, Take over, Switch buttons match. Severity: none.
+3. Topology figure (design.md Devices: topology above rows): hub, laptop dashed link, ring with "Updating 42%" in ember, phone: matches. Node labels are larger than the board. Severity: minor.
+4. Device rows (board): icon, name, mono address, state dot plus text, ⋯ menu; ember "Updating 42%" with text. Matches. Severity: none.
+5. ⋯ menu (board: text only): capture adds leading icons; Remove in lava. Menu overlaps the Add a phone tile as on the board. Severity: minor.
+6. Add tiles (board: Add a computer, Add a phone with QR): present. Severity: none.
+7. Page title and subtitle sit lower than the board. Severity: minor.
+8. Frame continues past the board with a Standby section (design.md machines and agent settings). Severity: none.

@@ -1,13 +1,13 @@
 # stage-browser
 
 Verdict: pass
-Score: 82
+Score: 80
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
 
-No blockers or majors. No state is distinguished by colour alone: the working state is a pill with a dot plus the words "Working, Replaying...", Not secure carries a warning glyph and words, Stop browser has a word label.
-1. Chrome row (Stg-Browser: icons on Take control and Stop browser, Cmd+L keycap in the address, overflow button, path in the address): text-only buttons, no keycap, no overflow, host only. Severity: minor.
-2. Tab (board: "Browser . localhost:5173"): reads "Browser 7". Severity: minor.
-3. Page body (board: app frame with top bar and sidebar, button in the glowing card, pointer glyph on the chip): simpler skeleton with three cards, no sidebar or top bar; Codex chip has mark but no pointer glyph and no ember wash on the highlighted card. Severity: minor.
-4. Footer (board: back chevron and ember dot before the status): both absent; "Back to the card" has its Esc keycap. Severity: minor.
-5. Header (board: Held pill, expand and close icons): Esc keycap replaces the close icon, no expand icon. Severity: minor.
+1. Tab label (board: "Browser . localhost:5173"): "Browser" only. Skip noted in report; contradicts the board. Minor.
+2. Chrome row (board: URL with /cards path and Ctrl+L keycap in the field, pointer icon on Take control, more button, expand icon in the header): no keycap in the URL field, Take control carries a tick instead of a pointer, no more button, no expand icon. Minor.
+3. Crewmate pointer (board: mark with name chip at the pointer position, a button shape in the lit card): Codex name with tick sits in the card corner as a label, not a pointer; no button shape. Minor.
+4. Page picture (board: avatar circle, wider title bar, bottom text card): simpler skeleton, large empty lower area. Minor.
+5. Footer: Back to the card with Esc keycap and "Codex is checking the page" with dot. Matches.
+6. Not secure carries a warning glyph and words, Stop browser is lava with a square mark, Working pill has dot and word; no colour-only state.

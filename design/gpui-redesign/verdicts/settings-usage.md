@@ -1,14 +1,14 @@
 # settings-usage
 
 Verdict: pass
-Score: 86
+Score: 88
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
 
-1. GPT-5.5-codex details (board and design.md: four readouts Input, Output, Cache read, Cache write in a row, Input in cyan): capture draws four horizontal bar rows. Same data, different figure form. Minor, borderline.
-2. Where it went bar (board: First mate neutral, orbist in cyan): capture highlights First mate in cyan, orbist in muted teal. Minor.
-3. Filters (board: inline on one row, Work: All chip): capture stacks labels above controls and uses an All dropdown. Minor.
-4. Daily usage (board: Dec 14 and 394k inside card top, lighter bars): capture puts labels under the bars and bars are darker. Minor.
-5. Recent tasks (board: agent names in Mono, See more inside box, SORT label): capture shows agent marks, cyan token values, See more outside the box, no SORT label. Failure and warning rows use X and triangle shapes, so state is not colour alone. Minor.
-6. Tokens per model (board: centred names): left-aligned after icons. Minor.
-7. Matches: three readouts, Wrapped button, daily bars with accent latest bar, Mono data, sentence case.
+1. Filters (board: Show usage as, Period, Work: All on one row with Wrapped right-aligned): Work is a separate All dropdown with the label above, Wrapped sits on its own row at left. Minor.
+2. Below Recent tasks the capture shows a cut-off "Affected FM3K-118 and FM3K-120" card the board does not have; the capture frame ends mid-card. Minor.
+3. Daily usage (board: bars fill the card, lighter): bars shorter, darker, with a gap above the baseline. Minor.
+4. Where it went bar (board: First mate neutral, orbist cyan): matches; segment gaps absent. Minor.
+5. Tokens per model: names left aligned after icon (board: centred); values cyan-tinted bar for first row only, matches. Minor.
+6. Recent tasks: state dots replaced by dot, X and triangle shapes (state not by colour alone, good); See more has a trailing chevron (board none). Minor.
+7. Matches: three readouts, Wrapped accent button, accent latest bar, four readouts in a row with Input in cyan (earlier mismatch fixed), Sort control, Mono data, sentence case.

@@ -1,13 +1,14 @@
 # settings-project-page
 
 Verdict: pass
-Score: 78
+Score: 86
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
 
-No blockers or majors. Selected delivery tile has outline, glow and tick; segmented controls show selection by fill and weight, not colour alone.
-1. Details (board: icon on every row): "Where it lives" has an icon in capture, as the board lacks one; Mono values match. Severity: none.
-2. Where changes go (board: three tiles with figures, ticked first): present; the Batched figure is simpler (fan of lines). Severity: minor.
-3. Extra section "How the crew works" (Autonomy, Instructions, Specification, Priority) beyond the board: not a defect.
-4. Remove (board: lava Remove row with trash icon, hint and Remove button): lava title and Remove button present; the hint line is cut by the capture edge. Severity: minor.
-5. Back link "< Projects", title, subtitle, Details, Repositories with Move and Add, Tags, Rigor, Runs on with Accounts and Cost limit all present; Mono values, tokens, sentence case, no emoji. Fixture values differ (apps versus orbist). Header text sits slightly lower than the board. Severity: minor.
+1. Details (board: Where it lives has no icon): capture adds one. Minor.
+2. Where changes go (board: three tiles with figures, ticked first): present; Batched figure simpler. Minor.
+3. Extra section "How the crew works" (Autonomy, Instructions, Specification, Priority) beyond the board; design.md A project's page lists these, so not a defect.
+4. Scope row (board: Mono value then Edit): present. Header text sits slightly lower than board. Minor.
+5. Runs on row (board: no icon): capture has an icon. Minor.
+6. Remove (board: lava title, trash, hint, Remove button): all present, including hint. Matches.
+7. Fixture values differ (apps versus orbist). Not a defect.

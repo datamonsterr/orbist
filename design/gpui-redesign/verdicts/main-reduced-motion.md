@@ -1,13 +1,13 @@
 # main-reduced-motion
 
 Verdict: pass
-Score: 84
+Score: 87
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
 
-1. Crew state language (design.md, States board): the still frame reads without motion. Working pod has a partial ember arc on the ring, asking pod sits off the ring with a dashed tether to the input, failed pod drops below the ring with a dashed ring and diagonal crack, landed pod sits on the shelf with a tick, queued pod has a dashed ring. Severity: none.
-2. Failed pod (States board: split cube, larger crack, dropped 60px): thin crack, readable by shape. Severity: minor.
-3. Asking pod (States board: larger ring with beacon, forward 6px): same size as the other pods, off the ring with tether. Severity: minor.
-4. Frame is a stable still: tesseract and pod positions differ slightly from main-rest (frozen at a different phase). Expected. Severity: none.
-5. Working pod lacks the "thrum" and wire flicker the board describes; only the arc remains, which is the intended still cue. Severity: minor.
-6. Tokens and layout as main-rest. Severity: none.
+1. Still frame (design.md crew state language, States board: working ember arc on ring, asking pod off the ring with dashed tether to the input, failed pod below the ring with dashed ring and diagonal crack, landed pod ticked on the shelf, queued dashed ring): every state reads from shape and place without motion. Severity: none.
+2. Failed pod (States board: larger split, 60 px drop): thin crack, readable by shape. Severity: minor.
+3. Working pod (board: comet arc with a dot at its head): partial arc present, no head dot. Severity: minor.
+4. Right rail (design.md: agent marks grouped by state, same marks as orbit): warning, x, dot, dotted circle and tick glyphs distinguish groups without colour. Severity: none.
+5. Chrome: tabs with keycaps, status bar quota meters, composer with option keycap and mic. Severity: none.
+6. Tokens: void, ice-cyan first mate, ember, lava, hairlines, mono data, no emoji. Severity: none.

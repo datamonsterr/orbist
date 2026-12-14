@@ -1,14 +1,13 @@
 # search-refused
 
 Verdict: pass
-Score: 84
+Score: 89
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
 
-1. Refused command (design.md: a refused command stays visible with its reason): "Stop all crewmates" stays in the list and carries the text "Nothing is running" in ember on the right. The reason is a text cue. Severity: none.
-2. Refused row styling (board: dimmed row with a square icon): the row is not dimmed and keeps the bolt icon, so it looks like an enabled row apart from the reason text. Severity: minor.
-3. Selected row: the refused row is the highlighted one, with the fill raised. Enter on it does nothing visible in a still. Severity: minor.
-4. Filter: query "stop" shows Commands then Settings ("Stop command", General). Grouping and mono group label match the board. Severity: none.
-5. Backdrop: the empty greeting ("What should we work on first?") sits behind the panel and its heading is clipped by the panel bottom edge. Fixture state, but the overlap looks untidy. Severity: minor.
-6. Footer keycaps and the Esc keycap in the input are present. Severity: none.
-7. Fixture shows "Nothing is running" while the other frames show running pods; sample-data difference. Severity: minor.
+1. Refused command (design.md Command search: a refused command stays visible with its reason): "Stop all crewmates" stays listed, dimmed with a square icon, and carries "Nothing is running" in ember on the right. Matches the board. Severity: none.
+2. Selected state (board: refused row not selected): the refused row holds the raised fill, so it reads as the active row. Enter does nothing, which is acceptable; selection could skip refused rows. Severity: minor.
+3. Filtered list: query "stop" shows Commands then Settings ("Stop command", General); grouping and mono group label match. Severity: none.
+4. Backdrop: greeting heading sits directly under the panel bottom edge and looks clipped; board backdrop is empty void. Severity: minor.
+5. Input: query text, caret and Esc keycap present; footer keycaps present. Severity: none.
+6. Chrome differs from the board (tabs, rails, keycaps in top bar); design.md main screen. Severity: none.

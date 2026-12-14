@@ -26,10 +26,19 @@ pub struct Receipt {
     pub peer: PeerIdentity,
 }
 
+#[derive(Debug, Clone)]
+pub enum Found {
+    Launched(Receipt),
+    Absent,
+    Unknown,
+}
+
 pub trait Adapter {
     fn offer(&mut self, machine: &str) -> Option<Offer>;
 
     fn launch(&mut self, binding: &Binding) -> Option<Receipt>;
+
+    fn find(&mut self, binding: &Binding) -> Found;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -71,6 +80,9 @@ fn key(task: &str) -> String {
 }
 
 fn confirms(home: &Coordinator, peer: &PeerIdentity) -> Result<(), BindError> {
+    if peer == home.identity() {
+        return Ok(());
+    }
     home.confirms(peer).map_err(|refusal| match refusal {
         Refusal::ForeignTailnet => BindError::ForeignTailnet,
         Refusal::Revoked => BindError::Revoked,
@@ -117,7 +129,11 @@ pub fn start(
     if bound.trail.contains(&Step::Started) {
         return Ok(());
     }
-    let receipt = adapter.launch(&bound.binding).ok_or(BindError::Uncertain)?;
+    let receipt = match adapter.find(&bound.binding) {
+        Found::Launched(receipt) => receipt,
+        Found::Absent => adapter.launch(&bound.binding).ok_or(BindError::Uncertain)?,
+        Found::Unknown => return Err(BindError::Uncertain),
+    };
     started(journal, home, bound, &receipt)
 }
 
@@ -134,6 +150,11 @@ fn started(
     bound.trail.push(Step::Started);
     let change = journal::put(key(&bound.binding.task), &bound)?;
     Ok(journal.record(&[change])?)
+}
+
+pub fn unreconciled(journal: &impl Durable, task: &str) -> Result<bool, ReplicaError> {
+    let trail = binding_trail(journal, task)?;
+    Ok(!trail.is_empty() && !trail.contains(&Step::Started))
 }
 
 pub fn binding_trail(journal: &impl Durable, task: &str) -> Result<Vec<Step>, ReplicaError> {

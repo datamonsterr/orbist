@@ -26,7 +26,8 @@ pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };
 pub use binding::{
-    Adapter, BindError, Binding, Offer, Receipt, Step, binding_trail, compatible, intend, start,
+    Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,
+    start, unreconciled,
 };
 pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
 pub use custody::{Custodian, CustodyError, Disclosure, Handle};

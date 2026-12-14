@@ -47,7 +47,6 @@ async fn reject_rerouting_race() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E06"]
 async fn recover_adapter_receipt() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["before order", "after launch"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

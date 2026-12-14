@@ -1,17 +1,17 @@
-use std::collections::BTreeMap;
-
 use orbist_engine::execution::{
-    self, Adapter, BindError, Binding, Offer, Receipt, Routed, binding_trail, compatible, intend,
-    selection, setting,
+    self, Adapter, BindError, Binding, Found, Offer, Receipt, Routed, binding_trail, compatible,
+    intend, selection, setting,
 };
 use orbist_store::Change;
 
-use super::Unsupported;
+use super::{Action, Unsupported};
 use crate::{Sim, world::FAILED};
 
 struct Remote<'a> {
     offer: Offer,
-    launches: &'a mut BTreeMap<String, Binding>,
+    launches: &'a mut Vec<Binding>,
+    reachable: bool,
+    receipt_lost: bool,
 }
 
 impl Adapter for Remote<'_> {
@@ -20,11 +20,27 @@ impl Adapter for Remote<'_> {
     }
 
     fn launch(&mut self, binding: &Binding) -> Option<Receipt> {
-        self.launches.insert(binding.task.clone(), binding.clone());
-        Some(Receipt {
+        self.launches.push(binding.clone());
+        (!self.receipt_lost).then(|| self.receipt(binding))
+    }
+
+    fn find(&mut self, binding: &Binding) -> Found {
+        if !self.reachable {
+            Found::Unknown
+        } else if self.launches.contains(binding) {
+            Found::Launched(self.receipt(binding))
+        } else {
+            Found::Absent
+        }
+    }
+}
+
+impl Remote<'_> {
+    fn receipt(&self, binding: &Binding) -> Receipt {
+        Receipt {
             binding: binding.clone(),
             peer: self.offer.peer.clone(),
-        })
+        }
     }
 }
 
@@ -117,12 +133,51 @@ impl Sim {
         let mut journal = self.world.journal(&self.world.home)?;
         let mut remote = Remote {
             offer,
+            reachable: self.world.connected(&self.home, machine) && self.world.running(machine),
+            receipt_lost: self
+                .world
+                .service
+                .crashed_at([&self.home; 2], "after launch"),
             launches: &mut self.world.adapter_launches,
         };
         match execution::start(&mut journal, &self.coordinator, &mut remote, task) {
             Ok(()) => Ok(None),
             Err(error) => refusal(error).map(Some),
         }
+    }
+
+    pub(super) fn interrupted(&mut self, task: &str, points: &[&str]) -> bool {
+        let hit = points
+            .iter()
+            .any(|point| self.world.service.crashed_at([&self.home; 2], point));
+        if hit {
+            self.world.interrupted.insert(task.to_owned());
+        }
+        hit
+    }
+
+    pub(super) fn recover_launch(&mut self, action: Action<'_>) -> Result<bool, Unsupported> {
+        let (Action::Reconcile(task) | Action::Replay(task)) = action else {
+            return Ok(false);
+        };
+        if !self.world.interrupted.contains(task) {
+            return Ok(false);
+        }
+        let placed = self
+            .world
+            .orders
+            .iter()
+            .find(|(_, order)| order.attempt.task_id.0 == task)
+            .map(|(machine, _)| machine.clone());
+        match placed {
+            Some(machine) => {
+                if matches!(action, Action::Reconcile(_)) {
+                    self.start_bound(task, &machine)?;
+                }
+            }
+            None => self.drain()?,
+        }
+        Ok(true)
     }
 
     pub(super) fn bound_trail(&self, task: &str) -> Result<Option<Vec<String>>, Unsupported> {

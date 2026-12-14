@@ -8,9 +8,10 @@ use std::{
 
 use orbist_domain::{split_task_key, tasks::TaskId};
 use orbist_engine::execution::{
-    Blocked, Candidate, Harness, Journey, Judge, Launch, Machine, Model, RecordingError, Selection,
-    Station, Withdrawal, compare, recorded, refresh_models, route, routed, select_model,
-    set_selection, withdraw_account,
+    Adapter, BindError, Binding as LaunchBinding, Blocked, Candidate, Found, Harness, Journey,
+    Judge, Launch, Machine, Model, Offer, Receipt, RecordingError, Selection, Station, Withdrawal,
+    compare, intend, recorded, refresh_models, route, routed, select_model, set_selection, start,
+    unreconciled, withdraw_account,
 };
 use orbist_engine::work::{Attached, Binding, bind_worktree, checkpoint_turn, follow_worktree};
 use orbist_fleet::Coordinator;
@@ -269,4 +270,76 @@ fn refuse_unavailable_tuple() {
         Err(Blocked::Withdrawn(Withdrawal::Removed))
     ));
     assert!(routed(&journal, "t").unwrap().is_none());
+}
+
+struct Lossy {
+    peer: PeerIdentity,
+    launched: u32,
+    reachable: bool,
+}
+
+impl Adapter for Lossy {
+    fn offer(&mut self, _: &str) -> Option<Offer> {
+        None
+    }
+
+    fn launch(&mut self, _: &LaunchBinding) -> Option<Receipt> {
+        self.launched += 1;
+        None
+    }
+
+    fn find(&mut self, binding: &LaunchBinding) -> Found {
+        match (self.reachable, self.launched) {
+            (false, _) => Found::Unknown,
+            (true, 0) => Found::Absent,
+            (true, _) => Found::Launched(Receipt {
+                binding: binding.clone(),
+                peer: self.peer.clone(),
+            }),
+        }
+    }
+}
+
+#[test]
+fn reconcile_lost_receipt() {
+    let folder = TempDir::new().unwrap();
+    let home = Coordinator::new(
+        PeerIdentity {
+            node_key: NodeKey("node-home".into()),
+            tailnet_id: TailnetId("team".into()),
+            device_name: "home".into(),
+        },
+        ([100, 64, 0, 1], 4100).into(),
+    );
+    let mut journal = Store::open(&folder.path().join("journal.redb")).unwrap();
+    let binding = LaunchBinding {
+        task: "t".to_owned(),
+        attempt: "1".to_owned(),
+        machine: "worker".to_owned(),
+        account: "pro".to_owned(),
+        model: "large".to_owned(),
+    };
+    let changes = intend(&journal, &binding, 0).unwrap();
+    journal.apply(&changes).unwrap();
+    let mut adapter = Lossy {
+        peer: home.identity().clone(),
+        launched: 0,
+        reachable: true,
+    };
+
+    let launch = |journal: &mut Store, adapter: &mut Lossy| start(journal, &home, adapter, "t");
+    assert!(matches!(
+        launch(&mut journal, &mut adapter),
+        Err(BindError::Uncertain)
+    ));
+    adapter.reachable = false;
+    assert!(matches!(
+        launch(&mut journal, &mut adapter),
+        Err(BindError::Uncertain)
+    ));
+    assert!(unreconciled(&journal, "t").unwrap());
+    adapter.reachable = true;
+    launch(&mut journal, &mut adapter).unwrap();
+    assert!(!unreconciled(&journal, "t").unwrap());
+    assert_eq!(adapter.launched, 1);
 }

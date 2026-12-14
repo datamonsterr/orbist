@@ -138,7 +138,6 @@ async fn require_backlog_opt_in() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E19"]
 async fn restore_reservations() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["before admission", "after admission", "lost receipt"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

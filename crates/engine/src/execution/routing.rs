@@ -13,6 +13,7 @@ use orbist_routing::{
 use orbist_store::Change;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
+use super::binding::unreconciled;
 use super::{
     gate::{policy_revision, queued_key, turn_key},
     judgment::{Judge, judge},
@@ -509,6 +510,9 @@ pub fn claim(task: &str, routed: &Routed) -> Result<Vec<Change>, ReplicaError> {
 }
 
 pub fn release(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    if unreconciled(journal, task)? {
+        return Ok(());
+    }
     match routed(journal, task)? {
         Some(held) if !held.released => store(
             journal,

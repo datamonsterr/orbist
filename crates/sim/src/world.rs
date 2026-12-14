@@ -79,8 +79,8 @@ pub(crate) struct World {
     pub(crate) viewed: BTreeMap<(String, String), String>,
     pub(crate) batch: Vec<String>,
     pub(crate) releases: std::collections::BTreeMap<String, (String, String)>,
-    pub(crate) adapter_launches:
-        std::collections::BTreeMap<String, orbist_engine::execution::Binding>,
+    pub(crate) adapter_launches: Vec<orbist_engine::execution::Binding>,
+    pub(crate) interrupted: std::collections::BTreeSet<String>,
     pub(crate) waiting: Vec<(String, Option<String>)>,
     pub(crate) typed: BTreeMap<String, Vec<String>>,
     pub(crate) now: u64,

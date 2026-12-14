@@ -39,9 +39,17 @@ impl Sim {
     }
 
     pub(super) fn launch(&mut self, task: &str, pinned: Option<&str>) -> Result<(), Unsupported> {
+        if self.interrupted(task, &["before order", "before admission"]) {
+            return self.wait_to_launch(task, pinned);
+        }
         let Some(refusal) = self.attempt_launch(task, pinned)? else {
             return Ok(());
         };
+        self.wait_to_launch(task, pinned)?;
+        self.world.refuse(&self.home, &refusal)
+    }
+
+    fn wait_to_launch(&mut self, task: &str, pinned: Option<&str>) -> Result<(), Unsupported> {
         let mut journal = self.world.journal(&self.world.home)?;
         execution::queue(&mut journal, task).map_err(|_| FAILED)?;
         if !self.world.waiting.iter().any(|(known, _)| known == task) {
@@ -49,7 +57,7 @@ impl Sim {
                 .waiting
                 .push((task.to_owned(), pinned.map(str::to_owned)));
         }
-        self.world.refuse(&self.home, &refusal)
+        Ok(())
     }
 
     pub(crate) fn drain(&mut self) -> Result<(), Unsupported> {
@@ -147,6 +155,13 @@ impl Sim {
         .map_err(|_| FAILED)?;
         self.world.orders.push((routed.machine.clone(), order));
         self.note_peaks(&routed.machine)?;
+        if self.interrupted(task, &["after admission", "lost receipt"]) {
+            return Ok(None);
+        }
+        if self.interrupted(task, &["after launch"]) {
+            self.start_bound(task, &routed.machine)?;
+            return Ok(None);
+        }
         self.start_bound(task, &routed.machine)
     }
 

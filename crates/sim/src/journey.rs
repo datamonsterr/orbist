@@ -453,7 +453,8 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
-        if self.release_step(device, action)?
+        if self.recover_launch(action)?
+            || self.release_step(device, action)?
             || self.allocate(device, action)?
             || self.control_browser(device, action)?
             || self.artifact(device, action)?

@@ -3,12 +3,12 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Project and view chips: Board, Backlog, Done, By tag are separate chips, not one segmented pill (board). Minor.
-2. Header: project chips All, Global 0, Orbist 5, Fieldnotes 3 (board All, orbist 7...) are sample data. Tag row present. Matches.
-3. Waiting band: cyan heading, Show all with W keycap, two tiles. Tiles are larger with key above title and state word at right; board uses compact one-line tiles with key beside title. Minor.
-4. Columns: Backlog 0 empty with no hint; Queued and Working populated in two columns. Minor.
-5. Tiles: pod rings separate asking, failed (cracked dashed), queued (dashed), working (orbit); state word shown, not colour alone. Matches.
-6. Large empty area under tiles (sample data). Minor.
-7. Footer: Dropped with bin icon, pager 1-5 of 5. Matches.
+1. View chips: Board, Backlog, Done 7d, By tag are separate chips, not one segmented pill as on the board. Severity: minor.
+2. Header: project chips (All, Global 0, Orbist 5, Fieldnotes 3), tag row, Find with slash keycap and close are present; counts are sample data. Severity: none.
+3. Waiting band: cyan heading, Show all with W keycap, two tiles; tiles are larger with key above title and state word at right, board uses compact one-line tiles. Severity: minor.
+4. Columns: Backlog 0 is empty without a hint; Queued and Working populated. Severity: minor.
+5. Tile pods differ by shape (asking ring, cracked failed, dashed queued, working arc) and carry a state word, so state does not rely on colour. Severity: none.
+6. Large empty area below the tiles (sample data). Severity: minor.
+7. Footer: Dropped with bin icon and pager 1-5 of 5 match; pager chevrons are framed per the last fix. Severity: none.

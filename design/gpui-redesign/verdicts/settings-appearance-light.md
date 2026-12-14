@@ -3,10 +3,11 @@
 Verdict: pass
 Score: 87
 Majors: 0
-Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
-1. Light theme applied across page: pale surface, ink text, deep-teal accent for switches, bars, check and selected tab; hairlines readable; Light tile holds the selection check and ring (Set-Appearance with theme switched; design.md Appearance). Severity: none.
-2. Selection reads without colour: check mark on Light tile and filled sidebar pill. Severity: none.
-3. Window wash and Volume unfilled steps are mid-grey and heavy against the filled teal; low contrast between on and off steps is weaker than the dark board. Severity: minor.
-4. Same layout deltas as dark Appearance: extra Reduce motion and Follow the system theme rows, plus and minus buttons on bars, Group crew animation On. Severity: minor.
-5. Devices ember dot reads as a dark amber; acceptable. Severity: minor.
+1. Light theme applied across the page: pale surface, ink text, deep-teal accent on switches, bars and selected tab; Light tile holds the selection ring and check (Set-Appearance with theme switched; design.md Appearance). Severity: none.
+2. Selection reads without colour: check on the Light tile and filled sidebar pill. Severity: none.
+3. Window wash and Volume unfilled steps are mid-grey and heavy against filled teal, so on/off contrast is weaker than the dark board. Severity: minor.
+4. Layout deltas against the board: extra Reduce motion and Follow the system theme rows, plus and minus buttons on the bars, Group crew animation On, Developer group in the sidebar. Severity: minor.
+5. Make my own tile shows a plus and label instead of an empty dashed preview. Severity: minor.
+6. Devices dot sits beside the label rather than right-aligned, and reads dark amber. Severity: minor.

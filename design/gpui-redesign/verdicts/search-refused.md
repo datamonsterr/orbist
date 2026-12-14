@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
+Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
 
 1. Refused command (design.md Command search): Stop all crewmates stays listed, dimmed, square icon, ember "Nothing is running" on the right. Matches board. Severity: none.
 2. Selected state: the refused row holds the raised fill so it reads as active; board has no selected refused row. Severity: minor.

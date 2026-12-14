@@ -1,4 +1,15 @@
+mod disclosure;
+mod scrub;
+mod usage;
+
 use orbist_protocol::Order;
+
+pub use disclosure::{
+    Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
+    Withheld, deliver, prepare, preview, submit,
+};
+pub use scrub::{Scrubbed, Scrubber};
+pub use usage::{Reporter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("execution is not wired yet")]

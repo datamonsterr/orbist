@@ -43,6 +43,7 @@ class PhoneCard private constructor(val value: JsonObject) {
     val currentUpdateId: String? get() = value["currentUpdateId"].text
     val currentUpdateSeen: Boolean get() = value["currentUpdateSeen"].flag
     val actions: List<JsonElement> get() = value["actions"].list
+    val dueForAlert: Boolean get() = awaiting == null && !minimized && !isPast && !currentUpdateSeen
     val isPast: Boolean get() = !value["ending"].isNull
 
     /**

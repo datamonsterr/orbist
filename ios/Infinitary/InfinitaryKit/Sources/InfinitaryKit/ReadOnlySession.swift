@@ -708,7 +708,20 @@ import Observation
         }
     }
 
-    private func observeCards(_ snapshot: [PhoneCard]) {
+    @ObservationIgnored public var onLiveCard: ((String) -> Bool)?
+    @ObservationIgnored private var arrivals = LiveCardArrivals()
+
+    private func observeCards(_ snapshot: [PhoneCard], arrival: Bool = false) {
+        guard !isSample else { return }
+        if let onLiveCard {
+            if let notice, !snapshot.contains(where: { $0.id == notice.cardID && $0.dueForAlert }) { self.notice = nil }
+            let fresh = arrivals.observe(snapshot, live: primed && arrival && canChange)
+            primed = true
+            for card in fresh where !hasSeen(card) && onLiveCard(card.id) {
+                notice = PhoneNotice(cardID: card.id, title: PhoneMessages.phonePushCardReady(), reply: false)
+            }
+            return
+        }
         let live = snapshot.filter { $0.awaiting == nil || $0.sentBackAt != nil }
         let news = live.filter { !$0.minimized && primed && (notified[$0.id] == nil || (notified[$0.id] == true && $0.awaiting == nil)) }
         // A card that waited on its author after the captain's reply returns as a reply: one the stage
@@ -1512,7 +1525,7 @@ import Observation
                 let departed = syncedCards.filter { old in !updated.contains { $0.id == old.id } }.map(\.id)
                 syncedCards = updated
                 for id in departed { Task { try? await self.readPast(id) } }
-                observeCards(syncedCards)
+                observeCards(syncedCards, arrival: !replayed)
                 saw(.cards(updated), replayed: replayed)
                 // A replayed push can predate a lost change, so the cards read sent at the welcome still settles it.
                 if !replayed { supersede(PhoneContract.cards) }

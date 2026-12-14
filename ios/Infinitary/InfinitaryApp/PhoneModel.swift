@@ -521,6 +521,7 @@ struct AddressJoin: Equatable {
     /// Lets go of a forgotten computer's pushes: its key and notifications, and the push address too once it was the
     /// last computer kept.
     private func forgotPushes(_ pin: String?) {
+        if let pin { LiveCardAlerts.disable(pin) }
         guard let pushes else { return }
         Task {
             await pushes.forgot(computer: pin)
@@ -635,9 +636,16 @@ struct AddressJoin: Equatable {
             do { try files.save(next); kept = next } catch { problem = PhoneMessages.phoneModelKeepAddressFailed() }
             keptPushes()
         }
+        if pushes == nil {
+            session.onLiveCard = { [weak self, weak session] card in
+                guard let self, let session, self.connection === session else { return false }
+                return LiveCardAlerts.post(card, pin: session.mac.pin)
+            }
+        }
         session.onRemoved = { [weak self, weak session] in
             guard let self, let session, connection === session, leavingSession !== session else { return }
             let pin = session.mac.pin
+            LiveCardAlerts.disable(pin)
             do { try forget(); glance.none() } catch {
                 // Not forgotten: the removed screen stays on this computer, and its Forget tries again.
                 problem = PhoneMessages.phoneModelForgetTryLeave(); removed = true; return
@@ -669,7 +677,7 @@ struct AddressJoin: Equatable {
                     guard let session else { return }
                     _ = try await session.request(.devicesPhoneTailscale, args: [reading.argument], as: PhoneJSON.self)
                 })
-            guard let pushes = self.pushes else { return }
+            guard let pushes = self.pushes else { LiveCardAlerts.clear(session); return }
             // The list again first, so a key a failed write left unkept is made before it is handed.
             self.keptPushes()
             Task {

@@ -13,6 +13,11 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LifecycleEventEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -53,6 +58,32 @@ fun CardAlertAsk(pushes: PhonePushes, session: PhoneSession) {
 
 /** What Settings' Notifications offers beside its line: Turn on, Android's own settings for the app, or nothing. */
 enum class CardAlertsChoice { TurnOn, OpenSettings, None }
+
+@Composable
+internal fun LiveAlertSettings(alerts: CardAlerts, session: PhoneSession) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val pin = session.mac.value.pin
+    var live by remember(pin) { mutableStateOf(alerts.live(pin)) }
+    var allowed by remember { mutableStateOf(alerts.enabled()) }
+    LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { allowed = alerts.enabled() }
+    val palette = LocalPalette.current
+    Column(Modifier.fillMaxWidth().padding(PhoneTheme.space3), verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2)) {
+        Text(PhoneMessages.`phoneSettingsNotifications`(), style = PhoneFonts.body, color = palette.text)
+        Text("New cards from this computer only while connected with full access. Remote push is unavailable. No delivery while suspended.",
+            style = PhoneFonts.caption, color = palette.secondary)
+        PhoneButton(if (live) "Turn off live alerts" else "Turn on live alerts", tag = "live-alerts") {
+            live = !live
+            alerts.setLive(pin, live)
+            if (live) scope.launch { allowed = alerts.askPermissionIfNeeded() }
+            else session.notice.value?.let(session::dismissNotice)
+        }
+        if (live) {
+            Text(if (allowed) "In-app and Android notifications" else "In-app only", style = PhoneFonts.caption, color = palette.secondary)
+            PhoneButton(PhoneMessages.`phoneSettingsNotificationsOpen`()) { openAlertSettings(context) }
+        }
+    }
+}
 
 /** Settings' Notifications for the shown computer, read from the phone's alerts and the computer's welcome. */
 @Composable

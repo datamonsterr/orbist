@@ -21,7 +21,7 @@ import WidgetKit
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Set before launch ends, so a tap that opened Orbist reaches this delegate.
-        if model.pushes != nil { UNUserNotificationCenter.current().delegate = self }
+        UNUserNotificationCenter.current().delegate = self
         return true
     }
 
@@ -59,6 +59,15 @@ import WidgetKit
         let info = notification.request.content.userInfo
         let card = info[PhonePush.cardKey] as? String
         let computer = info[PhonePushSeal.computerKey] as? String
+        if notification.request.identifier.hasPrefix("live.") {
+            guard let computer, let card else { return [] }
+            let current = await MainActor.run {
+                guard let session = self.model.connection, session.mac.pin == computer, session.canChange,
+                      LiveCardAlerts.enabled(computer) else { return false }
+                return session.cards.contains { $0.id == card && $0.dueForAlert && !session.hasSeen($0) }
+            }
+            return current ? [.list] : []
+        }
         // INF-5265: a card from a kept computer that is not shown always shows, since no stage shows it. Its computer is
         // the one its tap goes by (`PhoneModel.keptOwner`): a card from a computer no longer kept, or from none known,
         // shows nothing in front, as its tap opens nothing.

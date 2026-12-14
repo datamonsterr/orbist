@@ -381,6 +381,43 @@ class PhoneSessionTest {
         assertNull("Reading the card takes its notice down", h.session.notice.value)
     }
 
+    @Test fun connectedAlertsLearnReadsAndReplayAndOnlyAnnounceFreshActionableCardsOnce() = runTest {
+        val h = harness()
+        val first = h.computer()
+        val sent = mutableListOf<String>()
+        h.session.onLiveCard = { sent.add(it) }
+        h.session.start()
+        runCurrent()
+        h.welcome(first, 0, "reload")
+        h.answer(first)
+        val second = h.computer()
+        first.cancel(1001)
+        advanceTimeBy(PhoneSession.PATIENCE_MS + 1)
+        runCurrent()
+        h.welcome(second, 1, "replay")
+        fun push(seq: Int, vararg cards: JsonObject) {
+            second.frame("t" to "push", "seq" to seq, "channel" to "inf:cards", "payload" to JsonArray(home.list + cards))
+            runCurrent()
+        }
+        fun card(id: String, key: String, value: JsonElement) =
+            JsonObject(lights + mapOf("id" to JsonPrimitive(id), key to value))
+        push(1, lights)
+        push(2)
+        push(3, lights, card("seen", "currentUpdateSeen", JsonPrimitive(true)), card("past", "ending", JsonObject(emptyMap())),
+            card("waiting", "awaiting", JsonPrimitive("answer")), card("aside", "minimized", JsonPrimitive(true)))
+        assertTrue(sent.isEmpty())
+        val fresh = card("fresh", "currentUpdateSeen", JsonPrimitive(false))
+        push(4, fresh)
+        push(5, fresh)
+        assertEquals(listOf("fresh"), sent)
+        assertEquals(PhoneNotice("fresh", PhoneMessages.`phonePushCardReady`()), h.session.notice.value)
+        push(6)
+        assertNull(h.session.notice.value)
+        h.session.onLiveCard = { false }
+        push(7, card("off", "currentUpdateSeen", JsonPrimitive(false)))
+        assertNull(h.session.notice.value)
+    }
+
     /** The iPhone's rule: with the computer's Notifications switch off, a card that arrives raises no notice. */
     @Test fun aCardThatArrivesWhileNotificationsAreOffRaisesNoNotice() = runTest {
         val h = harness()

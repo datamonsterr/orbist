@@ -648,7 +648,7 @@ struct PhoneWorkspace<Tasks: View, Composer: View>: View {
                     .task(id: change.id) { session.noticeShown(change) }
                     .padding(.top, PhoneTheme.space2).padding(.horizontal, PhoneTheme.space4)
                     .transition(reduceMotion ? .opacity : .move(edge: .top).combined(with: .opacity))
-                } else if let notice = session.notice, !phoneOnItsSide(verticalSize), !(home && !notice.reply),
+                } else if let notice = session.notice, session.onLiveCard != nil || (!phoneOnItsSide(verticalSize) && !(home && !notice.reply)),
                    !(messageContext.cardsVisible && messageContext.card == .current(notice.cardID)) {
                     PhoneNoticePill(notice: notice, open: {
                         selection = .home; session.showCardID = notice.cardID; session.notice = nil

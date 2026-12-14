@@ -196,9 +196,9 @@ async fn verify_before_drain() -> Result {
             fault
         };
         assert_eq!(sim.history("home", Record::UpdateStatus)?, [message]);
-        assert!(
-            sim.history("home", Record::UpdateCard("default"))?
-                .is_empty()
+        assert_eq!(
+            sim.history("home", Record::UpdateCard("default"))?,
+            [] as [String; 0]
         );
     }
     Ok(())
@@ -327,9 +327,9 @@ async fn restore_backup() -> Result {
                 .count(),
             1
         );
-        assert!(
-            sim.history("home", Record::UpdateCard("default"))?
-                .is_empty()
+        assert_eq!(
+            sim.history("home", Record::UpdateCard("default"))?,
+            [] as [String; 0]
         );
     }
     Ok(())
@@ -433,7 +433,7 @@ async fn recheck_returning_worker() -> Result {
         sim.heal("home", "worker");
         sim.act("home", Action::Updater("recheck fleet"))?;
         sim.act("home", Action::Start("queued", "worker"))?;
-        assert!(sim.history("worker", Record::Running)?.is_empty());
+        assert_eq!(sim.history("worker", Record::Running)?, [] as [String; 0]);
         assert_eq!(sim.history("worker", Record::OrbistVersion)?, [version]);
         assert_eq!(
             sim.history("home", Record::UpdateRollout)?,
@@ -514,18 +514,27 @@ async fn present_highlights() -> Result {
 async fn deduplicate_cards() -> Result {
     let mut sim = offered().await?;
     sim.act("home", Action::UpdateProfile("a", "open"))?;
-    assert!(sim.history("home", Record::UpdateCard("a"))?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::UpdateCard("a"))?,
+        [] as [String; 0]
+    );
     sim.act("home", Action::Updater("update now"))?;
     for profile in ["a", "b"] {
         for _ in 0..2 {
             sim.act("home", Action::UpdateProfile(profile, "open"))?;
         }
-        assert!(!sim.history("home", Record::UpdateCard(profile))?.is_empty());
+        assert_ne!(
+            sim.history("home", Record::UpdateCard(profile))?,
+            [] as [String; 0]
+        );
         sim.act("home", Action::UpdateProfile(profile, "dismiss"))?;
         sim.kill("home");
         sim.restart("home");
         sim.act("home", Action::UpdateProfile(profile, "open"))?;
-        assert!(sim.history("home", Record::UpdateCard(profile))?.is_empty());
+        assert_eq!(
+            sim.history("home", Record::UpdateCard(profile))?,
+            [] as [String; 0]
+        );
         assert_eq!(
             sim.history("home", Record::UpdateHistory(profile))?,
             ["v1.10.0"]

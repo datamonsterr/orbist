@@ -45,26 +45,29 @@ async fn retain_window_evidence() -> Result {
         sim.act("home", Action::PoolWindow(account, pool, "5h", 70, 18000))?;
         sim.act(
             "home",
-            Action::PoolWindow(account, pool, "weekly", 30, 604800),
+            Action::PoolWindow(account, pool, "weekly", 30, 604_800),
         )?;
     }
     sim.act(
         "home",
-        Action::PoolWindow("b", "claude", "extra", 7, 604800),
+        Action::PoolWindow("b", "claude", "extra", 7, 604_800),
     )?;
     sim.kill("home");
     sim.restart("home");
     assert_eq!(
         sim.history("home", Record::PoolWindows("a", "codex"))?,
-        ["5h:70@18000", "weekly:30@604800"]
+        ["5h:70@18000", "weekly:30@604_800"]
     );
     assert_eq!(
         sim.history("home", Record::PoolWindows("b", "claude"))?,
-        ["5h:70@18000", "weekly:30@604800", "extra:7@604800"]
+        ["5h:70@18000", "weekly:30@604_800", "extra:7@604_800"]
     );
     sim.act("home", Action::RateHeader("a", "codex", 0, 900))?;
     sim.act("home", Action::SelectAccount("crew", "codex", "Auto"))?;
-    assert!(sim.history("home", Record::AccountRank("crew"))?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::AccountRank("crew"))?,
+        [] as [String; 0]
+    );
     Ok(())
 }
 
@@ -95,11 +98,12 @@ async fn filter_before_ranking() -> Result {
                 sim.act("home", Action::AccountMetric("a", key, value))?;
             }
             sim.act("home", Action::SelectAccount("crew", "gemini", mode))?;
-            assert!(
-                sim.history("home", Record::AccountRank("crew"))?.is_empty(),
+            assert_eq!(
+                sim.history("home", Record::AccountRank("crew"))?,
+                [] as [String; 0],
                 "{key} {mode}"
             );
-            assert!(sim.history("home", Record::Launches)?.is_empty());
+            assert_eq!(sim.history("home", Record::Launches)?, [] as [String; 0]);
         }
     }
     Ok(())
@@ -218,9 +222,9 @@ async fn fail_over_next_turn() -> Result {
             );
             sim.advance(Duration::from_secs(59)).await;
             sim.act("home", Action::SelectAccount("probe", "gemini", "Pinned:a"))?;
-            assert!(
-                sim.history("home", Record::AccountRank("probe"))?
-                    .is_empty()
+            assert_eq!(
+                sim.history("home", Record::AccountRank("probe"))?,
+                [] as [String; 0]
             );
             assert_eq!(
                 sim.history("home", Record::PoolWindows("a", "gemini"))?,
@@ -272,9 +276,9 @@ async fn reject_stale_switch() -> Result {
         sim.act("home", Action::AccountMetric(name, "enabled", "false"))?;
     }
     sim.act("home", Action::SelectAccount("crew", "gemini", "Pinned:c"))?;
-    assert!(
-        sim.history("home", Record::SwitchOffers("crew"))?
-            .is_empty()
+    assert_eq!(
+        sim.history("home", Record::SwitchOffers("crew"))?,
+        [] as [String; 0]
     );
     assert_eq!(
         sim.history("home", Record::Blocked("crew"))?,

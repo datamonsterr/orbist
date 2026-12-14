@@ -46,7 +46,10 @@ async fn check_selection(runtime: Action<'_>) -> Result<(), Box<dyn std::error::
     );
     if let Action::NativeRuntime(driver) = runtime {
         assert_eq!(sim.history("right", Record::ExternalProcesses)?, [driver]);
-        assert!(sim.history("home", Record::ExternalProcesses)?.is_empty());
+        assert_eq!(
+            sim.history("home", Record::ExternalProcesses)?,
+            [] as [String; 0]
+        );
         assert_eq!(sim.executions("right"), 1);
     }
     assert_eq!(sim.history("left", Record::Running)?, Vec::<String>::new());
@@ -207,7 +210,7 @@ async fn fence_login_epoch() -> Result<(), Box<dyn std::error::Error>> {
         sim.executions("old") + sim.executions("left") + sim.executions("right"),
         0
     );
-    assert!(sim.history("old", Record::Disclosures)?.is_empty());
+    assert_eq!(sim.history("old", Record::Disclosures)?, [] as [String; 0]);
     let winner = &holder[0];
     sim.act("home", Action::Pin("fresh", winner, "pro", "large"))?;
     sim.act(winner, Action::UseLoginEpoch("pro", 8))?;
@@ -233,7 +236,7 @@ async fn switch_codex_session() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::Launch("t"))?;
     sim.act("home", Action::Draft("t", "unsent"))?;
     let session = sim.history("worker", Record::Session("t"))?;
-    assert!(!session.is_empty());
+    assert_ne!(session, [] as [String; 0]);
     for (choice, identity) in [
         ("Pinned:team", "team"),
         ("system", "system"),
@@ -252,7 +255,7 @@ async fn switch_codex_session() -> Result<(), Box<dyn std::error::Error>> {
             sim.history("worker", Record::Selection("t"))?,
             ["worker", identity, "large"]
         );
-        assert!(sim.history("home", Record::Disclosures)?.is_empty());
+        assert_eq!(sim.history("home", Record::Disclosures)?, [] as [String; 0]);
     }
     Ok(())
 }

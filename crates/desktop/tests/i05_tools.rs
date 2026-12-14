@@ -1,9 +1,14 @@
 mod common;
 
-use common::{assert_seen, assert_spoken, open_cards, open_rows, press, primary_key, seen};
+use common::{
+    assert_seen, assert_spoken, click, open_cards, open_rows, open_settings, press, primary_key,
+    seen,
+};
 use gpui::TestAppContext;
 use orbist_desktop::card::{Card, Chip, fact, primary};
+use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::flows::{Capability, PanelHost, PanelState, Sandbox};
+use orbist_desktop::pages::SettingsTab;
 
 #[gpui::test]
 fn show_mcp_location(cx: &mut TestAppContext) {
@@ -80,4 +85,36 @@ fn sandbox_preview(cx: &mut TestAppContext) {
     let rows: Vec<_> = sandbox.notice().iter().map(|line| fact(line, "")).collect();
     let (_, cx) = open_rows(cx, "Preview", rows.clone());
     assert_spoken(cx, &rows);
+}
+
+#[gpui::test]
+fn integrations_tell_programs_from_servers(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Integrations);
+    assert_seen(
+        cx,
+        &[
+            "GitHub: signed in as octo-example",
+            "mcp-files: program the coordinator runs on home-server",
+            "Team search: server at mcp.example.invalid",
+            "Old computer tool",
+        ],
+    );
+    let masked = "Command: ./tools/mcp-files --API_TOKEN=••••";
+    assert!(!seen(cx, masked));
+    click(cx, "mcp-files: Show command");
+    assert_seen(cx, &[masked]);
+    click(cx, "GitHub: Actions");
+    assert_seen(cx, &["Merge pull requests: asks first"]);
+    click(cx, "GitHub, on");
+    assert_seen(cx, &["GitHub, off"]);
+}
+
+#[gpui::test]
+fn panels_cycle_their_visibility(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Panels);
+    assert_seen(cx, &["Standup notes: right rail, Hidden"]);
+    click(cx, "Standup notes: Hidden");
+    assert_seen(cx, &["Standup notes: right rail, Shown"]);
+    click(cx, "Layout: Reset panels");
+    assert_seen(cx, &["Standup notes: right rail, Hidden"]);
 }

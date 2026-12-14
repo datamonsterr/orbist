@@ -11,6 +11,7 @@ use crate::card::Card;
 use crate::cases;
 use crate::deck::CardView;
 use crate::fixture::FixtureWorkspace;
+use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Panel, Stage};
 use crate::ui::{self, Motion, Shell};
 
@@ -22,6 +23,7 @@ struct State {
     reduce_motion: bool,
     overlay: Option<Overlay>,
     prepare: Option<Prepare>,
+    tab: Option<SettingsTab>,
 }
 
 fn main_state() -> State {
@@ -31,6 +33,7 @@ fn main_state() -> State {
         reduce_motion: false,
         overlay: None,
         prepare: None,
+        tab: None,
     }
 }
 
@@ -89,9 +92,35 @@ fn card_state(name: &str) -> Option<State> {
     })
 }
 
+fn settings_tab(name: &str) -> Option<SettingsTab> {
+    Some(match name {
+        "settings-appearance" => SettingsTab::Appearance,
+        "settings-panels" => SettingsTab::Panels,
+        "settings-projects" => SettingsTab::Projects,
+        "settings-project-page" => SettingsTab::ProjectPage(2),
+        "settings-intelligence" => SettingsTab::Intelligence,
+        "settings-models" => SettingsTab::Models,
+        "settings-usage" => SettingsTab::Usage,
+        "settings-runbooks" => SettingsTab::Runbooks,
+        "settings-automation" => SettingsTab::Automation,
+        "settings-automation-rule" => SettingsTab::AutomationRule(0),
+        "settings-integrations" => SettingsTab::Integrations,
+        "settings-secrets" => SettingsTab::Secrets,
+        "settings-devices" => SettingsTab::Devices,
+        "settings-observe" => SettingsTab::Observe,
+        _ => return None,
+    })
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
     if let Some(state) = card_state(name) {
         return Ok(state);
+    }
+    if let Some(tab) = settings_tab(name) {
+        return Ok(State {
+            tab: Some(tab),
+            ..open(Overlay::Settings)
+        });
     }
     Ok(match name {
         "main-rest" => main_state(),
@@ -157,6 +186,13 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
             }
             if let Some(prepare) = state.prepare {
                 prepare(view, window, cx);
+            }
+            if let Some(tab) = state.tab {
+                view.show_settings(tab, window, cx);
+            }
+            if state.tab == Some(SettingsTab::Observe) {
+                let watch = Intent::Watch("FM3K-112".to_owned(), 0);
+                view.run_setting(&watch, window, cx);
             }
         });
         cx.new(|cx| Root::new(view, window, cx))

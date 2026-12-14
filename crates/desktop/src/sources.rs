@@ -1,4 +1,7 @@
-use crate::flows::{Build, Configuration, Enrollment, Placement, Project, Voice, Workload};
+use crate::card::Fact;
+use crate::flows::{
+    Build, Configuration, Constraint, Enrollment, Placement, Project, Voice, Workload,
+};
 
 pub const THEMES: [&str; 5] = [
     "Dark",
@@ -69,6 +72,7 @@ pub struct Standby {
     pub checkpoint: String,
     pub gap: Option<String>,
     pub witness: Option<String>,
+    pub election: Option<String>,
     pub remedy: Option<String>,
 }
 
@@ -80,6 +84,7 @@ pub struct DeviceBoard {
     pub configuration: Configuration,
     pub enrollment: Option<Enrollment>,
     pub moving: Option<(String, u8)>,
+    pub refusals: Vec<Constraint>,
 }
 
 pub trait DeviceSource {
@@ -128,6 +133,15 @@ pub struct UsageBoard {
     pub work: Vec<Spend>,
     pub models: Vec<Spend>,
     pub recent: Vec<Spend>,
+    pub shortages: Vec<Shortage>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Shortage {
+    pub affected: String,
+    pub shortfall: String,
+    pub resets: Option<String>,
+    pub remedy: String,
 }
 
 pub const PERIODS: [u16; 3] = [7, 30, 90];
@@ -245,6 +259,9 @@ pub struct Runbook {
 pub trait RunbookSource {
     fn runbooks(&self) -> Vec<Runbook>;
     fn toggle_runbook(&self, name: &str);
+    fn proposal(&self) -> Option<Vec<Fact>>;
+    fn approve_proposal(&self);
+    fn dismiss_proposal(&self);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

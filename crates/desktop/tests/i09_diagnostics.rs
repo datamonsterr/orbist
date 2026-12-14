@@ -1,9 +1,11 @@
 mod common;
 
-use common::{assert_seen, open_rows};
+use common::{assert_seen, click, open_rows, open_settings, seen};
 use gpui::TestAppContext;
 use orbist_desktop::card::fact;
+use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::flows::{Build, Observe, observe_available};
+use orbist_desktop::pages::SettingsTab;
 
 #[test]
 fn restrict_observe_builds() {
@@ -31,4 +33,31 @@ fn inspect_observe_session(cx: &mut TestAppContext) {
     let rows = vec![fact("Session", &observe.status())];
     let (_, cx) = open_rows(cx, "Observe", rows);
     assert_seen(cx, &["Session: Watching FM3K-120, paused"]);
+}
+
+#[gpui::test]
+fn observe_is_absent_from_release_builds(cx: &mut TestAppContext) {
+    let mut workspace = FixtureWorkspace::sample();
+    workspace.settings_data.build = Build::Normal;
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Observe);
+    assert!(!seen(cx, "Observe"));
+    assert!(!seen(cx, "Session FM3K-112"));
+}
+
+#[gpui::test]
+fn observe_page_switches_and_pauses(cx: &mut TestAppContext) {
+    let mut workspace = FixtureWorkspace::sample();
+    workspace.settings_data.build = Build::Alpha;
+    let (_, cx) = open_settings(cx, workspace, SettingsTab::Observe);
+    assert_seen(cx, &["Observe", "Session FM3K-112", "Session FM3K-108"]);
+    click(cx, "Session FM3K-108");
+    assert_seen(
+        cx,
+        &[
+            "Status: Watching FM3K-108, live at event 1",
+            "Turn 1: Fix the failing assertion",
+        ],
+    );
+    click(cx, "Status: Pause");
+    assert_seen(cx, &["Status: Watching FM3K-108, paused"]);
 }

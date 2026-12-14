@@ -5,6 +5,8 @@ mod draw;
 mod figures;
 mod first_run;
 mod search_panel;
+mod settings_blocks;
+mod settings_figures;
 mod settings_page;
 mod stage;
 mod stages;
@@ -26,8 +28,10 @@ use crate::deck::{CardView, Deck};
 use crate::flows::{Event, Inbox, Scale};
 use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
 use crate::model::{PodSize, Workspace};
+use crate::pages::{self, Effect, Intent, PageState, SettingsTab};
 use crate::search::{SearchEntry, search};
 use crate::session::{Focus, Overlay, Panel, Session, Stage};
+use crate::sources::SettingsSources;
 use crate::theme;
 
 actions!(
@@ -198,7 +202,9 @@ pub struct Shell {
     deck: Deck,
     reply: Entity<InputState>,
     keymap: Keymap,
-    keyboard_page: bool,
+    pages: PageState,
+    new_folder: Entity<InputState>,
+    new_goal: Entity<InputState>,
     recording: Option<Command>,
     collision: Option<String>,
     scale: Scale,
@@ -227,6 +233,8 @@ impl Shell {
             InputState::new(window, cx).placeholder("Search commands, cards and settings")
         });
         let reply = cx.new(|cx| InputState::new(window, cx).placeholder("Your own answer"));
+        let new_folder = cx.new(|cx| InputState::new(window, cx).placeholder("~/work/project"));
+        let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder("What it is for"));
         let subscriptions = vec![
             cx.subscribe_in(
                 &reply,
@@ -281,7 +289,9 @@ impl Shell {
             deck: Deck::default(),
             reply,
             keymap: Keymap::default(),
-            keyboard_page: false,
+            pages: PageState::default(),
+            new_folder,
+            new_goal,
             recording: None,
             collision: None,
             scale: Scale::Percent(100),
@@ -327,7 +337,7 @@ impl Shell {
                 self.deck.select(&cards, position);
                 self.load_reply(window, cx);
             }
-            Overlay::Settings => self.keyboard_page = false,
+            Overlay::Settings => self.pages.tab = SettingsTab::General,
             Overlay::TaskDetail(_) => {}
         }
         self.session.open(overlay);
@@ -782,8 +792,45 @@ impl Shell {
         }
     }
 
+    pub fn show_settings(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() != Some(&Overlay::Settings) {
+            self.open_overlay(Overlay::Settings, window, cx);
+        }
+        self.pages.tab = tab;
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn sources(&self) -> &dyn SettingsSources {
+        self.workspace.sources()
+    }
+
+    pub(crate) fn run_setting(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if *intent == Intent::AddProject {
+            let folder = self.new_folder.read(cx).value().trim().to_owned();
+            let goal = self.new_goal.read(cx).value().trim().to_owned();
+            if !folder.is_empty() && !goal.is_empty() {
+                self.workspace.sources().add_project(&folder, &goal);
+                for input in [&self.new_folder, &self.new_goal] {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+        }
+        match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
+            Effect::Size(scale) => self.set_scale(scale, window, cx),
+            Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
+            Effect::None => {}
+        }
+        cx.notify();
+    }
+
     pub fn show_keyboard_page(&mut self, cx: &mut Context<Self>) {
-        self.keyboard_page = true;
+        self.pages.tab = SettingsTab::Keyboard;
         cx.notify();
     }
 
@@ -897,7 +944,7 @@ impl Render for Shell {
         let body = if self.session.in_first_run() {
             first_run::view(self, cx)
         } else if self.session.overlay() == Some(&Overlay::Settings) {
-            settings_page::view(self, cx)
+            settings_page::view(self, window, cx)
         } else {
             chrome::main_view(self, window, cx)
         };

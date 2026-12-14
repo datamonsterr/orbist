@@ -1,14 +1,16 @@
 use std::cell::RefCell;
 
+use crate::card::Fact;
 use crate::flows::{
-    Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
+    Build, Configuration, Constraint, Download, Enrollment, Feedback, Placement, Project, Voice,
+    Workload,
 };
 use crate::sources::{
     Account, Appearance, AppearanceSource, AutomationSource, Device, DeviceBoard, DeviceSource,
     Integration, IntegrationSource, IntelligenceSource, Level, ModelBoard, ModelSource,
     ObserveSource, PanelEntry, PanelSource, ProjectSettings, ProjectSource, Rule, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Spend, Standby, Trace, Turn,
-    UsageBoard, UsageSource, Visibility,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Spend, Standby, Trace,
+    Turn, UsageBoard, UsageSource, Visibility,
 };
 
 pub struct FixtureSettings {
@@ -22,6 +24,7 @@ pub struct FixtureSettings {
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
     rules: RefCell<Vec<Rule>>,
+    feedback: RefCell<Feedback>,
     pub build: Build,
 }
 
@@ -78,6 +81,7 @@ fn devices() -> DeviceBoard {
             checkpoint: "14:02, event 812".to_owned(),
             gap: Some("home-server is 3 events behind".to_owned()),
             witness: Some("laptop, voting only".to_owned()),
+            election: Some("blocked: only one vote is reachable".to_owned()),
             remedy: Some("Wake home-server, or keep this computer on".to_owned()),
         },
         placement: Placement {
@@ -87,6 +91,7 @@ fn devices() -> DeviceBoard {
         configuration,
         enrollment: None,
         moving: Some(("home-server".to_owned(), 60)),
+        refusals: vec![Constraint::Availability, Constraint::Quota],
     }
 }
 
@@ -260,6 +265,19 @@ fn rules() -> Vec<Rule> {
     ]
 }
 
+fn feedback() -> Feedback {
+    let mut feedback = Feedback::default();
+    feedback.correct("use sentence case");
+    feedback.correct("use sentence case");
+    feedback
+}
+
+impl FixtureSettings {
+    pub fn set_refusals(&self, refusals: &[Constraint]) {
+        refusals.clone_into(&mut self.devices.borrow_mut().refusals);
+    }
+}
+
 impl Default for FixtureSettings {
     fn default() -> Self {
         let secret = |name: &str, use_note: &str, protected| Secret {
@@ -318,6 +336,7 @@ impl Default for FixtureSettings {
             panels: RefCell::new(panels()),
             runbooks: RefCell::new(runbooks()),
             rules: RefCell::new(rules()),
+            feedback: RefCell::new(feedback()),
             build: if cfg!(debug_assertions) {
                 Build::Development
             } else {
@@ -410,6 +429,10 @@ impl ModelSource for FixtureSettings {
                     "Waiting".to_owned(),
                     "the work account resets in 2h 10m".to_owned(),
                 ),
+                (
+                    "Allowance".to_owned(),
+                    "about 40% left, estimated".to_owned(),
+                ),
             ],
         }
     }
@@ -447,6 +470,12 @@ impl UsageSource for FixtureSettings {
                 spend("Fit routing on one row", "$1.84, estimated", 30),
                 spend("Codex output truncation", "$0.62, estimated", 10),
             ],
+            shortages: vec![Shortage {
+                affected: "FM3K-118 and FM3K-120".to_owned(),
+                shortfall: "Claude allowance, about 30 minutes early".to_owned(),
+                resets: None,
+                remedy: "move to Codex or wait".to_owned(),
+            }],
         }
     }
 }
@@ -554,6 +583,28 @@ impl RunbookSource for FixtureSettings {
                 runbook.on = !runbook.on;
             }
         }
+    }
+    fn proposal(&self) -> Option<Vec<Fact>> {
+        self.feedback.borrow().proposal()
+    }
+    fn approve_proposal(&self) {
+        let rule = self
+            .feedback
+            .borrow()
+            .proposal()
+            .and_then(|rows| rows.into_iter().next());
+        if let Some(rule) = rule {
+            self.runbooks.borrow_mut().push(Runbook {
+                name: rule.value,
+                hint: "Added from your corrections".to_owned(),
+                on: true,
+                yours: true,
+            });
+            self.feedback.borrow_mut().dismissed = true;
+        }
+    }
+    fn dismiss_proposal(&self) {
+        self.feedback.borrow_mut().dismissed = true;
     }
 }
 

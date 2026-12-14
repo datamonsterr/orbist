@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I06-E01"]
 async fn gate_every_adapter() -> Result<(), Box<dyn std::error::Error>> {
     for adapter in [
         "shell",

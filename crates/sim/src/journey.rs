@@ -37,6 +37,7 @@ mod releases;
 pub(crate) mod settings;
 mod spent;
 pub(crate) mod steering;
+mod tools;
 mod turns;
 mod work;
 
@@ -456,7 +457,8 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
-        if self.outside(device, action)?
+        if self.tool(device, action)?
+            || self.outside(device, action)?
             || self.recover_launch(action)?
             || self.release_step(device, action)?
             || self.change(device, action)?

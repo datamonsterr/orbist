@@ -19,6 +19,7 @@ mod routing;
 mod scrub;
 mod settings;
 mod system;
+mod tools;
 mod usage;
 
 use orbist_protocol::Order;
@@ -74,6 +75,7 @@ pub use settings::{
     pending_setting, record_applied, record_unsupported, resolve_setting, setting,
 };
 pub use system::SystemInstall;
+pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use usage::{Reporter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

@@ -55,7 +55,7 @@ impl Service {
     }
 }
 
-struct Caller<'a> {
+pub(super) struct Caller<'a> {
     service: &'a mut Service,
     device: &'a str,
     writer: &'a str,
@@ -96,7 +96,7 @@ impl ExternalService for Caller<'_> {
     }
 }
 
-fn caller<'a>(world: &'a mut World, device: &'a str, writer: &'a str) -> Caller<'a> {
+pub(super) fn caller<'a>(world: &'a mut World, device: &'a str, writer: &'a str) -> Caller<'a> {
     let reachable = world.connected(device, "service") && world.running("service");
     Caller {
         service: &mut world.service,

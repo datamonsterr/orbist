@@ -46,6 +46,19 @@ pub struct AttemptReport {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ProgressStep {
+    pub name: String,
+    pub done: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Progress {
+    pub stage: String,
+    pub text: String,
+    pub steps: Option<Vec<ProgressStep>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum Message {
     Challenge {
@@ -59,6 +72,7 @@ pub enum Message {
     PairingAccept(PairingAccept),
     Welcome {
         advertisement: Advertisement,
+        role: Role,
     },
     Refused {
         reason: Refusal,
@@ -78,6 +92,14 @@ pub enum Message {
         reports: Vec<AttemptReport>,
     },
     Idle,
+    ProgressRequest {
+        attempt: AttemptRef,
+        steps: bool,
+    },
+    ProgressReport {
+        attempt: AttemptRef,
+        progress: Option<Progress>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -13,18 +13,32 @@ Status: accepted, 2026-12-15.
 
 ## Decision
 
-`orbist-net` talks to the system `tailscaled` through its own typed client for `status` and `whois` over `/var/run/tailscale/tailscaled.sock`. `TailscaleTransport` is generic over `TailnetNode` (listen, dial, whois). `SystemNode` is the only implementation today. A built-in node based on `tailscale` implements the same trait when that crate is ready for it.
+`TailscaleTransport` is generic over `TailnetNode` (listen, dial, whois), with two implementations.
+
+- `SystemNode` uses the system `tailscaled` through a typed LocalAPI client for `status` and `whois`.
+- `EmbeddedNode` is the built-in node on the official `tailscale` 0.7 crate. It keeps its keys in a key file, joins with `TS_AUTH_KEY` or reports the authorization URL, and resolves peers from its netmap.
 
 ## Identity
 
-- `PeerIdentity.node_key` holds the Tailscale stable node ID. The WireGuard node public key rotates on reauthentication, so it cannot be pinned.
-- `tailnet_id` is the stable tailnet ID and `device_name` is the MagicDNS host label. A response without a tailnet ID is rejected.
+Both nodes derive identity the same way, so a pin made through one holds through the other.
+
+- `node_key` is the Tailscale stable node ID. The WireGuard node public key rotates on reauthentication, so it cannot be pinned.
+- `tailnet_id` is the tailnet's MagicDNS suffix and `device_name` is the first label of the node name. The built-in node exposes no stable tailnet ID, so neither backend uses it. A node name without a suffix is rejected.
 - `tailnet_id` and `node_key` are pinned. The device name scopes a pairing credential and may change afterwards.
 - Each device also holds an Ed25519 key and signs a fresh challenge with it on every session.
 - The device pins the home from the pairing token and checks it before sending anything.
 
+## Built-in node limitations
+
+- The crate is pre-1.0 and calls itself work in progress, with no compatibility guarantee.
+- NAT traversal is incomplete, so peers may be reached only through DERP relays, with higher latency and lower throughput.
+- Private DERP relays, split DNS and subnet routes are not supported.
+- Verified offline for identity and pinning, and on the real control plane only up to the authorization URL. Joining with an auth key and exchanging frames has not been exercised.
+- Its dependencies need license exceptions in `deny.toml`: 0BSD, CDLA-Permissive-2.0 and Apache-2.0 with the LLVM exception.
+
 ## Consequences
 
-- `tailscaled` must run with a TUN interface, because `SystemNode` binds the tailnet address.
+- Renaming the tailnet changes `tailnet_id`, and every device must pair again.
+- The system node needs a `tailscaled` with a TUN interface, because it binds the tailnet address.
 - The LocalAPI is not a versioned public contract. The `ORBIST_TAILNET=1` test checks the fields used against the local daemon.
 - A device shared in from another tailnet is refused.

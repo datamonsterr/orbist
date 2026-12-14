@@ -8,9 +8,11 @@ use bytes::Bytes;
 use http_body_util::{BodyExt, Empty};
 use hyper::{Request, client::conn::http1, header};
 use hyper_util::rt::TokioIo;
-use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+use orbist_protocol::PeerIdentity;
 use serde::{Deserialize, de::DeserializeOwned};
 use tokio::net::UnixStream;
+
+use crate::embedded_identity;
 
 const SYSTEM_SOCKET: &str = "/var/run/tailscale/tailscaled.sock";
 const LOCAL_HOST: &str = "local-tailscaled.sock";
@@ -29,6 +31,8 @@ pub enum LocalApiError {
     Decode(#[from] serde_json::Error),
     #[error("this device has no tailnet address")]
     NoAddress,
+    #[error("node name carries no tailnet")]
+    NoTailnet,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -47,18 +51,14 @@ struct Whois {
 struct WhoisNode {
     #[serde(rename = "StableID")]
     stable_id: String,
-    #[serde(rename = "StableTailnetID")]
-    stable_tailnet_id: String,
-    #[serde(rename = "ComputedName")]
-    computed_name: String,
+    #[serde(rename = "Name")]
+    name: String,
 }
 
 #[derive(Deserialize)]
 struct Status {
     #[serde(rename = "Self")]
     this: StatusNode,
-    #[serde(rename = "CurrentTailnet")]
-    tailnet: StatusTailnet,
 }
 
 #[derive(Deserialize)]
@@ -71,10 +71,11 @@ struct StatusNode {
     addresses: Vec<IpAddr>,
 }
 
-#[derive(Deserialize)]
-struct StatusTailnet {
-    #[serde(rename = "StableID")]
-    stable_id: String,
+fn identity(stable_id: &str, fqdn: &str) -> Result<PeerIdentity, LocalApiError> {
+    let name = fqdn.strip_suffix('.').unwrap_or(fqdn);
+    name.split_once('.')
+        .and_then(|(hostname, tailnet)| embedded_identity(stable_id, hostname, Some(tailnet)))
+        .ok_or(LocalApiError::NoTailnet)
 }
 
 #[derive(Debug, Clone)]
@@ -97,11 +98,7 @@ impl LocalApi {
         let whois: Whois = self
             .get(&format!("/localapi/v0/whois?addr={address}"))
             .await?;
-        Ok(PeerIdentity {
-            node_key: NodeKey(whois.node.stable_id),
-            tailnet_id: TailnetId(whois.node.stable_tailnet_id),
-            device_name: whois.node.computed_name,
-        })
+        identity(&whois.node.stable_id, &whois.node.name)
     }
 
     pub async fn status(&self) -> Result<LocalStatus, LocalApiError> {
@@ -112,19 +109,8 @@ impl LocalApi {
             .first()
             .copied()
             .ok_or(LocalApiError::NoAddress)?;
-        let device_name = status
-            .this
-            .dns_name
-            .split('.')
-            .next()
-            .unwrap_or_default()
-            .to_owned();
         Ok(LocalStatus {
-            identity: PeerIdentity {
-                node_key: NodeKey(status.this.stable_id),
-                tailnet_id: TailnetId(status.tailnet.stable_id),
-                device_name,
-            },
+            identity: identity(&status.this.stable_id, &status.this.dns_name)?,
             address,
         })
     }

@@ -1,7 +1,7 @@
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{Envelope, Message, ProtocolError, Refusal, Timestamp};
 
-use crate::{Coordinator, Device, SessionRejection};
+use crate::{Coordinator, CoordinatorError, Device};
 
 #[derive(Debug, thiserror::Error)]
 pub enum SessionError {
@@ -33,10 +33,11 @@ pub async fn serve<C: Connection>(
 ) -> Result<(), SessionError> {
     let mut session = match coordinator.open(connection.peer().clone()) {
         Ok(session) => session,
-        Err(SessionRejection::Refused(reason)) => {
-            return send(connection, Message::Refused { reason }).await;
+        Err(CoordinatorError::Refused(reason)) => return refuse(connection, reason).await,
+        Err(CoordinatorError::Failed(error)) => return Err(error.into()),
+        Err(CoordinatorError::Store(_)) => {
+            return refuse(connection, Refusal::StorageUnavailable).await;
         }
-        Err(SessionRejection::Failed(error)) => return Err(error.into()),
     };
     send(connection, session.challenge()).await?;
     loop {
@@ -48,9 +49,14 @@ pub async fn serve<C: Connection>(
         };
         match reply {
             Ok(message) => send(connection, message).await?,
-            Err(reason) => return send(connection, Message::Refused { reason }).await,
+            Err(reason) => return refuse(connection, reason).await,
         }
     }
+}
+
+async fn refuse<C: Connection>(connection: &mut C, reason: Refusal) -> Result<(), SessionError> {
+    send(connection, Message::Refused { reason }).await?;
+    Err(SessionError::Refused(reason))
 }
 
 async fn send<C: Connection>(connection: &mut C, message: Message) -> Result<(), SessionError> {

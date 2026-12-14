@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd "$(dirname "$0")/.."
+if [[ -z ${ORBIST_PHONE_HOST:-} ]]; then
+    cargo build -p orbist-mobile
+    ORBIST_PHONE_HOST="${CARGO_TARGET_DIR:-target}/debug/orbist-mobile"
+fi
+[[ -x "$ORBIST_PHONE_HOST" ]] || { echo 'Expected executable ORBIST_PHONE_HOST' >&2; exit 1; }
+ORBIST_PHONE_HOST=$(realpath "$ORBIST_PHONE_HOST")
+export ORBIST_PHONE_HOST
+exec android/gradlew -p android :kit:test --rerun --no-build-cache --tests com.orbist.kit.PhoneHostTest

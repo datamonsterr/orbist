@@ -16,6 +16,7 @@ import zipfile
 SYSTEMS = ("linux", "macos", "windows")
 ARCHES = ("x86_64", "arm64")
 PREVIEW = "v0.0.0"
+IDENTITY = Path(__file__).resolve().parents[1] / "packaging/release-identity.json"
 NEEDS = {
     "linux": [],
     "macos": ["MACOS_SIGN_IDENTITY", "APPLE_API_KEY_PATH", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"],
@@ -39,6 +40,7 @@ def sign(args):
     env = os.environ
     if args.os == "macos":
         subprocess.run(["codesign", "--force", "--options", "runtime", "--timestamp",
+                        "--identifier", json.loads(IDENTITY.read_text())["desktop"],
                         "--sign", env["MACOS_SIGN_IDENTITY"], args.binary], check=True)
         upload = args.binary.with_suffix(".notarize.zip")
         subprocess.run(["ditto", "-c", "-k", args.binary, upload], check=True)

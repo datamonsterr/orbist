@@ -83,6 +83,9 @@ pub enum Message {
         reason: Refusal,
     },
     Heartbeat(Heartbeat),
+    AssignmentWithdrawn {
+        attempt: AttemptRef,
+    },
     AssignmentOffer {
         attempt: AttemptRef,
     },

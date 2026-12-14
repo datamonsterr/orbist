@@ -2,6 +2,8 @@ mod advice;
 mod artifacts;
 mod automation;
 mod browsers;
+mod cards;
+mod cleanup;
 mod conversations;
 mod copies;
 mod crew;
@@ -43,6 +45,11 @@ pub use browsers::{
     complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,
     take_control,
 };
+pub use cards::{
+    Card, CardDecision, CardError, answer_card, card_decisions, publish_card, seen_card,
+    seen_cards, unread_cards, withhold_cards,
+};
+pub use cleanup::{Target, confirm_cleanup, pending_cleanup, settle_cleanup};
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
 };
@@ -57,8 +64,8 @@ pub use delivery::{
 };
 pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
-    Resume, evidence, finish_task, finish_verified, finished_tasks, intend_edit, record_check,
-    require, resume_point,
+    Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
+    record_check, require, resume_point,
 };
 pub use heavy::{
     HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,
@@ -86,8 +93,8 @@ pub use outside::{OutsideError, OutsideEvent, admit_rule, receive_event, set_int
 pub use preferences::{Reach, approve_preference, preferences, undo_preference};
 pub use projects::{
     Brief, Dispatch, Dispatched, Hold, allows, assign_placed, brief, create_project, dispatch_task,
-    grant, grants, last_brief, restrict_project, retarget_project, revoke_grants, start_task,
-    task_summary,
+    grant, grants, last_brief, move_task, restrict_project, retarget_project, revoke_grants,
+    start_task, task_summary,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
 pub use registry::{

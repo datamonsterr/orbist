@@ -423,6 +423,7 @@ pub fn settle_run(
         return Ok(());
     };
     release(home, setup, task)?;
+    super::approvals::forget_approvals(home, task)?;
     let turn = match outcome {
         Ok(turn) => turn,
         Err(reason) => {

@@ -62,7 +62,7 @@ impl Drop for Scratch {
 }
 
 const INCOMING: &str = "incoming";
-const MOVE: &str = "move";
+pub(crate) const MOVE: &str = "move";
 const REPLICATION_PORT: u16 = 4101;
 const REPLICATION_DEADLINE: Duration = Duration::from_secs(2);
 
@@ -138,7 +138,18 @@ pub(crate) struct World {
     pub(crate) fence: Option<Fence>,
     pub(crate) promotion: Vec<String>,
     pub(crate) peak_writers: usize,
+    pub(crate) excluded: BTreeSet<String>,
+    pub(crate) copies: BTreeMap<String, crate::journey::copies::Shelf>,
+    pub(crate) transit: BTreeMap<String, String>,
+    pub(crate) lost: Option<String>,
+    pub(crate) claims: BTreeSet<String>,
+    pub(crate) held_claims: Vec<String>,
+    pub(crate) chosen: Option<String>,
+    pub(crate) crash_point: Option<(String, String)>,
+    pub(crate) receipt: Option<orbist_fleet::Request>,
     pub(crate) authority_events: Vec<String>,
+    pub(crate) devices: crate::journey::devices::State,
+    pub(crate) views: crate::journey::viewers::State,
 }
 
 #[derive(Default)]
@@ -272,13 +283,14 @@ impl World {
             name,
             remote.transport.local_address(),
             REPLICATION_DEADLINE,
-        ))
+        )
+        .expecting(NodeKey(format!("node-{name}"))))
     }
 
     pub(crate) fn peers(&self, viewer: &str) -> Vec<Follower> {
         self.replicas
             .keys()
-            .filter(|name| name.as_str() != viewer)
+            .filter(|name| name.as_str() != viewer && !self.excluded.contains(*name))
             .filter_map(|name| self.follower(viewer, name).ok())
             .collect()
     }
@@ -350,6 +362,10 @@ impl World {
         self.authority_events.push("quiesce".to_owned());
         self.drive_move(|_| false)?;
         self.authority_events.push(format!("fence:{source}"));
+        self.activate_home(target)
+    }
+
+    pub(crate) fn activate_home(&mut self, target: &str) -> Result<(), Unsupported> {
         let mut journal = self.journal(target)?;
         self.home_move(target)?
             .finish(&mut journal)
@@ -422,12 +438,48 @@ impl World {
     }
 
     pub(crate) fn replicate(&mut self) {
-        if !self.running(&self.home) {
+        let Ok(writer) = self.writer(&self.home) else {
+            return;
+        };
+        if !self.running(&writer) {
             return;
         }
-        if let Ok(home) = self.replica(&self.home) {
-            let _not_leading = home.lock().replicate(&mut self.peers(&self.home)).is_err();
+        if let Ok(leader) = self.replica(&writer) {
+            let _not_leading = leader.lock().replicate(&mut self.peers(&writer)).is_err();
         }
+    }
+
+    pub(crate) fn serve_again(
+        &mut self,
+        name: &str,
+        identity: PeerIdentity,
+        link: Option<Link>,
+    ) -> Result<(), Unsupported> {
+        let relay = self.relay.clone().ok_or(FAILED)?;
+        let holder = self.replicas.get_mut(name).ok_or(FAILED)?;
+        let address = holder.transport.local_address();
+        holder.transport = Arc::new(self.network.bind(identity, address));
+        if let Some(link) = link {
+            holder.link = link;
+        }
+        relay.serve(Arc::clone(&holder.transport), holder.link.clone(), |_| true);
+        Ok(())
+    }
+
+    pub(crate) fn replica_directory(&self, name: &str) -> Result<PathBuf, Unsupported> {
+        self.replicas
+            .get(name)
+            .map(|holder| holder.directory.path().to_owned())
+            .ok_or(Unsupported("device holds no replica"))
+    }
+
+    pub(crate) fn quorate(&self, device: &str) -> bool {
+        let reachable = self
+            .replicas
+            .keys()
+            .filter(|name| self.running(name) && self.connected(name, device))
+            .count();
+        reachable * 2 > self.replicas.len()
     }
 
     pub(crate) fn target(&self, name: &str) -> NavigationTarget {

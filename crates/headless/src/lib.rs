@@ -2,6 +2,7 @@ mod args;
 mod loopback;
 mod run;
 mod state;
+mod update;
 
 use std::ffi::OsString;
 use std::process::ExitCode;
@@ -9,6 +10,8 @@ use std::process::ExitCode;
 use clap::Parser;
 
 pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
+    let arguments: Vec<OsString> = arguments.into_iter().collect();
+    let restart = update::Restart::new(service_prefix, &arguments);
     let cli = args::Cli::parse_from(arguments);
     let ran = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -16,7 +19,7 @@ pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsStri
         .map_err(|error| error.to_string())
         .and_then(|runtime| {
             runtime
-                .block_on(run::run(cli, service_prefix))
+                .block_on(run::run(cli, service_prefix, restart))
                 .map_err(|error| error.to_string())
         });
     match ran {

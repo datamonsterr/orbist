@@ -8,7 +8,7 @@ use std::{
 };
 
 use orbist_net::{Connection, NetError, Transport};
-use orbist_protocol::PeerIdentity;
+use orbist_protocol::{NodeKey, PeerIdentity};
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -190,6 +190,7 @@ pub struct Remote<T> {
     transport: Arc<T>,
     address: SocketAddr,
     deadline: Duration,
+    pinned: Option<NodeKey>,
 }
 
 impl<T> Remote<T> {
@@ -207,19 +208,30 @@ impl<T> Remote<T> {
             transport,
             address,
             deadline,
+            pinned: None,
         }
+    }
+
+    #[must_use]
+    pub fn expecting(mut self, node: NodeKey) -> Self {
+        self.pinned = Some(node);
+        self
     }
 }
 
 async fn exchange<T: Transport>(
     transport: &T,
     name: &str,
+    pinned: Option<&NodeKey>,
     address: SocketAddr,
     frame: Vec<u8>,
 ) -> Result<Vec<u8>, NetError> {
     let mut connection = transport.dial_unverified(address).await?;
     let peer = connection.peer();
-    if peer.device_name != name || peer.tailnet_id != transport.local_identity().tailnet_id {
+    if peer.device_name != name
+        || peer.tailnet_id != transport.local_identity().tailnet_id
+        || pinned.is_some_and(|node| *node != peer.node_key)
+    {
         return Err(NetError::Unreachable(address));
     }
     connection.send(frame).await?;
@@ -244,8 +256,9 @@ where
         let transport = Arc::clone(&self.transport);
         let name = self.id.clone();
         let (address, deadline) = (self.address, self.deadline);
+        let pinned = self.pinned.clone();
         self.relay.spawn(async move {
-            let exchanged = exchange(transport.as_ref(), &name, address, frame);
+            let exchanged = exchange(transport.as_ref(), &name, pinned.as_ref(), address, frame);
             if let Ok(Ok(reply)) = tokio::time::timeout(deadline, exchanged).await {
                 let _abandoned = answered.send(reply).is_err();
             }

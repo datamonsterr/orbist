@@ -1,0 +1,76 @@
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+#[path = "support/release.rs"]
+mod release;
+
+use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+use orbist_engine::execution::{
+    Installation, Phase, ReleaseHost, offer_release, register_install, update_now, update_state,
+};
+use orbist_store::Store;
+use release::{Published, publish, script};
+
+fn run(release: &Published, directory: &Path) -> (Phase, Vec<String>, String) {
+    let program = directory.join("orbist");
+    fs::write(&program, script("0.1.0", 0)).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let mut journal = Store::open(&directory.join("updates.redb")).unwrap();
+    let mut host = ReleaseHost::new(&program, &release.key).unwrap();
+    register_install(
+        &mut journal,
+        "box",
+        Installation {
+            version: "0.1.0".to_owned(),
+            ..Installation::default()
+        },
+    )
+    .unwrap();
+    let manifest = host.latest(&release.url).unwrap();
+    offer_release(&mut journal, "box", &manifest).unwrap();
+    update_now(&mut journal, "box", &mut host).unwrap();
+    let state = update_state(&journal, "box").unwrap();
+    let installed = fs::read_to_string(&program).unwrap();
+    (state.phase, state.status, installed)
+}
+
+fn scratch() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
+#[test]
+fn a_signed_release_is_swapped_in_and_health_checked() {
+    let new = script("0.2.0", 0);
+    let release = publish(&new, false, false);
+
+    let (phase, _, installed) = run(&release, scratch().path());
+
+    assert_eq!(phase, Phase::Admitting);
+    assert_eq!(installed, new);
+}
+
+#[test]
+fn forged_metadata_or_artifacts_never_replace_the_program() {
+    for (metadata, artifact, reason) in [
+        (true, false, "unsigned metadata"),
+        (false, true, "invalid platform signature"),
+    ] {
+        let release = publish(&script("0.2.0", 0), metadata, artifact);
+
+        let (phase, status, installed) = run(&release, scratch().path());
+
+        assert_eq!(phase, Phase::Idle, "{reason}");
+        assert_eq!(status, [reason]);
+        assert_eq!(installed, script("0.1.0", 0));
+    }
+}
+
+#[test]
+fn a_release_that_fails_its_health_check_is_rolled_back() {
+    let release = publish(&script("0.2.0", 1), false, false);
+
+    let (_, _, installed) = run(&release, scratch().path());
+
+    assert_eq!(installed, script("0.1.0", 0));
+}

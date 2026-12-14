@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E02"]
 async fn reconnect_sleeping_laptop() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("view", Role::Phone),
@@ -131,7 +130,6 @@ async fn elect_with_witness() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E09"]
 async fn deny_minority_dispatch() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("standby", Role::Standby),
@@ -158,7 +156,6 @@ async fn deny_minority_dispatch() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E10"]
 async fn require_all_acknowledged_data() -> Result<(), Box<dyn std::error::Error>> {
     for gap in ["task", "request", "approval", "consumption"] {
         let mut sim =
@@ -184,7 +181,6 @@ async fn require_all_acknowledged_data() -> Result<(), Box<dyn std::error::Error
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E11"]
 async fn wait_for_eligible_candidate() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby), ("second", Role::Standby)]).await?;
     sim.act("standby", Action::Fault("disk full"))?;
@@ -206,7 +202,6 @@ async fn wait_for_eligible_candidate() -> Result<(), Box<dyn std::error::Error>>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E12"]
 async fn race_candidates() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby), ("second", Role::Standby)]).await?;
     sim.kill("home");
@@ -225,7 +220,6 @@ async fn race_candidates() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E13"]
 async fn interrupt_fence_commit() -> Result<(), Box<dyn std::error::Error>> {
     for point in [
         "before fence commit",
@@ -249,7 +243,6 @@ async fn interrupt_fence_commit() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E14"]
 async fn reject_old_generation() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("standby", Role::Standby),
@@ -277,7 +270,6 @@ async fn reject_old_generation() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E15"]
 async fn hold_equal_generation() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby), ("worker", Role::Worker)]).await?;
     sim.act("home", Action::Claim("epoch7"))?;
@@ -302,7 +294,6 @@ async fn hold_equal_generation() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E16"]
 async fn reconcile_leader_effect() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("standby", Role::Standby),
@@ -325,7 +316,6 @@ async fn reconcile_leader_effect() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E17"]
 async fn exclude_invalid_votes() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["revoked", "wrong pin", "foreign tailnet", "incompatible"] {
         let mut sim =

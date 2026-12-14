@@ -1,3 +1,4 @@
+use crate::journal;
 use orbist_domain::recovery::{EffectDecision, EffectOutcome, recover_effect};
 use orbist_fleet::{Durable, ReplicaError};
 use orbist_store::{Change, Record, Scope};
@@ -55,6 +56,18 @@ pub struct Committed {
 pub enum Admission {
     Invoke(Committed),
     Recorded(String),
+}
+
+pub fn awaits_outcome(
+    journal: &impl Durable,
+    dependencies: &[String],
+) -> Result<bool, ReplicaError> {
+    for dependency in dependencies {
+        if effect(journal, dependency)?.is_some_and(|record| record.result.is_none()) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 
 pub fn effect(journal: &impl Durable, id: &str) -> Result<Option<EffectRecord>, ReplicaError> {
@@ -152,8 +165,17 @@ pub fn reconcile(
         (EffectDecision::PreserveSuccess, Some(result)) => {
             Ok(confirm(journal, id, record, result)?)
         }
-        _ => Err(EffectError::Held),
+        _ => {
+            journal.record(&[journal::put(unknown_key(id), &UNKNOWN_OUTCOME)?])?;
+            Err(EffectError::Held)
+        }
     }
+}
+
+pub(super) const UNKNOWN_OUTCOME: &str = "unknown outcome";
+
+pub(super) fn unknown_key(id: &str) -> String {
+    format!("unknown-outcome/{id}")
 }
 
 fn confirm(
@@ -164,6 +186,7 @@ fn confirm(
 ) -> Result<(), ReplicaError> {
     record.trail.push(EffectPhase::Confirmed);
     record.result = Some(result);
+    journal.record(&[journal::delete(unknown_key(id))])?;
     save(journal, id, &record)
 }
 

@@ -21,6 +21,7 @@ use crate::{
     args::{Cli, Command, NodeArgs, NodeKind, Offer, Peer, ServicePlatform},
     loopback::LoopbackNode,
     state::{self, StateError},
+    update::{self, Restart},
 };
 
 const DEFAULT_PORT: u16 = 4100;
@@ -47,6 +48,8 @@ pub(crate) enum RunError {
     Durability(#[from] ReplicaError),
     #[error(transparent)]
     Replication(#[from] io::Error),
+    #[error(transparent)]
+    Update(#[from] update::CheckError),
 }
 
 enum Task {
@@ -78,7 +81,11 @@ fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), Run
     Ok(())
 }
 
-pub(crate) async fn run(cli: Cli, service_prefix: &[&str]) -> Result<(), RunError> {
+pub(crate) async fn run(
+    cli: Cli,
+    service_prefix: &[&str],
+    restart: Restart,
+) -> Result<(), RunError> {
     let (node, task) = match cli.command {
         Command::ServiceUnit {
             platform,
@@ -119,6 +126,7 @@ pub(crate) async fn run(cli: Cli, service_prefix: &[&str]) -> Result<(), RunErro
         Task::Work { .. } => ("worker", 0),
     };
     let directory = state::directory(node.state.clone(), role)?;
+    update::schedule(node.update.clone(), &directory, restart)?;
     let port = node.port.unwrap_or(default_port);
     match node.kind {
         NodeKind::System => {

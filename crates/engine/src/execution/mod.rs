@@ -3,6 +3,7 @@ mod agents;
 mod binding;
 mod comparison;
 mod custody;
+mod debug;
 mod disclosure;
 mod drivers;
 mod effects;
@@ -54,6 +55,7 @@ pub use binding::{
 };
 pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
 pub use custody::{Custodian, CustodyError, Disclosure, Handle};
+pub use debug::{DEBUG_VIEW, authorize_debug, identify_debug_viewer};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
@@ -63,8 +65,8 @@ pub use drivers::{
     record_discovery,
 };
 pub use effects::{
-    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, effect, invoke,
-    reconcile,
+    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,
+    effect, invoke, reconcile,
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use explain::{
@@ -135,13 +137,13 @@ pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use units::{Platform, Unit, service_unit};
 pub use updates::{
-    Artifact, Attestation, Blocker, Change, Drain, InstallError, InstallOwner, InstallStep,
-    Installation, Peers, Phase, Proposal, ProposalRefusal, Rejection, ReleaseChannel,
-    ReleaseManifest, UpdateConsent, UpdateError, UpdateHost, UpdateState, Upgrade, accept_proposal,
-    advance as advance_update, await_returning, cancel as cancel_update, check_updates,
-    dismiss_whats_new, offer_release, recheck_fleet, recover as recover_update, register_install,
-    release_version, roll_fleet, scheduled_check, select_channel, set_automatic, update_now,
-    update_state, whats_new,
+    Artifact, Attestation, Blocker, Change, Drain, HostError, InstallError, InstallOwner,
+    InstallStep, Installation, Peers, Phase, Proposal, ProposalRefusal, Rejection, ReleaseChannel,
+    ReleaseHost, ReleaseManifest, UpdateConsent, UpdateError, UpdateHost, UpdateState, Upgrade,
+    accept_proposal, advance as advance_update, await_returning, cancel as cancel_update,
+    check_updates, dismiss_whats_new, offer_release, recheck_fleet, recover as recover_update,
+    register_install, release_version, roll_fleet, scheduled_check, select_channel, set_automatic,
+    update_now, update_state, whats_new,
 };
 pub use usage::{Reporter, Usage};
 

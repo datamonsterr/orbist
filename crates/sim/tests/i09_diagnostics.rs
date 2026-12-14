@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I09-E02"]
 async fn reject_remote_debug() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["unsupported", "revoked"] {
         let mut sim = support::fleet(&[("view", Role::Phone)]).await?;
@@ -24,7 +23,6 @@ async fn reject_remote_debug() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I09-E07"]
 async fn revoke_diagnostic_share() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("sink", Role::Worker)]).await?;
     sim.act("view", Action::Approve("diagnostics", "once"))?;
@@ -42,7 +40,6 @@ async fn revoke_diagnostic_share() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I09-E12"]
 async fn isolate_debug_streams() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("view", Role::Phone)]).await?;
@@ -66,7 +63,6 @@ async fn isolate_debug_streams() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I09-E13"]
 async fn deny_corpus_scope_reuse() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("sink", Role::Worker)]).await?;
     sim.act("view", Action::Approve("diagnostics:vendor", "once"))?;

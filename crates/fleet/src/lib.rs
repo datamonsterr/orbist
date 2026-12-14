@@ -15,7 +15,8 @@ mod session;
 mod wire;
 
 pub use checkpoint::{
-    Captured, Checkpoint, CheckpointError, RECOVERY_TARGET, TurnEvidence, capture, hex, restore,
+    CHECKPOINT_FORMAT, Captured, Checkpoint, CheckpointError, Package, RECOVERY_TARGET,
+    TurnEvidence, capture, hex, receive, received, restore,
 };
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use control::{ControlState, Controlled};
@@ -37,11 +38,13 @@ pub use replica::{Election, Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};
 
 const PROGRESS_STEPS: &str = "progress-steps";
+const ATTEMPT_WITHDRAWAL: &str = "attempt-withdrawal";
 const CAPABILITIES: &[&str] = &[
     "assignment",
     "heartbeat",
     "reconcile",
     PROGRESS_STEPS,
+    ATTEMPT_WITHDRAWAL,
     orbist_protocol::PROJECT_GRANTS,
     CONSENT_GATE,
     orbist_protocol::STEERING,

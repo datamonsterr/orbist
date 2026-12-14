@@ -52,6 +52,15 @@ impl Member {
     }
 }
 
+pub(crate) fn unbinding(attempt: &AttemptRef) -> Result<Change, StoreError> {
+    let key =
+        serde_json::to_string(attempt).map_err(|error| StoreError::Damaged(error.to_string()))?;
+    Ok(Change::Delete {
+        scope: Scope::Attempts,
+        key,
+    })
+}
+
 pub(crate) fn binding(
     attempt: &AttemptRef,
     assignment: &Assignment,

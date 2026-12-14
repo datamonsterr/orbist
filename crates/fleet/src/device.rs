@@ -268,6 +268,7 @@ impl Device {
                     None => break,
                 },
                 Message::AssignmentOffer { attempt } => self.start(attempt)?,
+                Message::AssignmentWithdrawn { attempt } => self.withdraw(attempt)?,
                 Message::ReconcileRequest { attempts } => self.report(attempts),
                 Message::Control(order) => {
                     self.control = Some(order);
@@ -312,6 +313,17 @@ impl Device {
         Ok(Message::AssignmentAck {
             attempt,
             accepted: true,
+        })
+    }
+
+    fn withdraw(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
+        let state = AttemptState::Failed {
+            reason: "withdrawn by home".to_owned(),
+        };
+        self.note_attempt(&attempt, state)?;
+        Ok(Message::AssignmentAck {
+            attempt,
+            accepted: false,
         })
     }
 

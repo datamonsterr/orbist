@@ -64,7 +64,6 @@ async fn restore_folder_deltas() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E03"]
 async fn reject_wrong_delta_base() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["reordered", "duplicate", "corrupt", "wrong base"] {
         let mut sim =
@@ -86,7 +85,6 @@ async fn reject_wrong_delta_base() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E06"]
 async fn adapt_before_sleep() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker), ("standby", Role::Standby)]).await?;
     sim.act("worker", Action::Edit("src", "v1"))?;
@@ -138,7 +136,6 @@ async fn measure_recoverable_lag() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E08"]
 async fn protect_previous_checkpoint() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["disk full", "before commit", "after commit"] {
         let mut sim =
@@ -160,7 +157,6 @@ async fn protect_previous_checkpoint() -> Result<(), Box<dyn std::error::Error>>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E10"]
 async fn refuse_context_transfer() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["revoked", "wrong pin", "foreign tailnet"] {
         let mut sim =
@@ -188,7 +184,6 @@ async fn refuse_context_transfer() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E11"]
 async fn negotiate_checkpoint_version() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby)]).await?;
     sim.act("home", Action::Edit("src", "v2"))?;
@@ -309,7 +304,6 @@ async fn lose_effect_reply() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E17"]
 async fn keep_unknown_outcome() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("standby", Role::Standby),

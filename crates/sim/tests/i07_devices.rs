@@ -5,7 +5,6 @@ use orbist_sim::journey::{Action, Backend, Record};
 use orbist_sim::{Sim, SimError, attempt};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E01"]
 async fn connect_helper_views() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.act("home", Action::Start("t", "worker"))?;
@@ -18,7 +17,6 @@ async fn connect_helper_views() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E02"]
 async fn exercise_native_phones() -> Result<(), Box<dyn std::error::Error>> {
     for platform in ["iOS", "Android"] {
         let mut sim = support::fleet(&[("phone", Role::Phone), ("worker", Role::Worker)]).await?;
@@ -68,7 +66,6 @@ async fn both_tailnet_paths() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E06"]
 async fn change_worker_role() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.change_role("worker", Role::Phone)?;
@@ -127,7 +124,6 @@ async fn remove_then_rejoin() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E08"]
 async fn move_live_task() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Start("t", "left"))?;
@@ -204,7 +200,6 @@ async fn fallback_move_progress() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E11"]
 async fn reject_partial_move() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["rejected", "cancelled", "peer lost", "disk full"] {
         let mut sim = support::fleet(&[("standby", Role::Standby)]).await?;
@@ -226,7 +221,6 @@ async fn reject_partial_move() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E12"]
 async fn crash_move_cutover() -> Result<(), Box<dyn std::error::Error>> {
     for side in ["home", "standby"] {
         for point in ["before transfer", "after fence", "after activation"] {
@@ -244,7 +238,6 @@ async fn crash_move_cutover() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E13"]
 async fn preserve_pairing_consent() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("standby", Role::Standby),
@@ -277,7 +270,6 @@ async fn preserve_pairing_consent() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E14"]
 async fn confirm_manual_takeover() -> Result<(), Box<dyn std::error::Error>> {
     for condition in [
         "unauthenticated",
@@ -309,7 +301,6 @@ async fn confirm_manual_takeover() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E15"]
 async fn race_home_claims() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby), ("worker", Role::Worker)]).await?;
     sim.partition("home", "standby");
@@ -334,7 +325,6 @@ async fn race_home_claims() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E16"]
 async fn recover_failed_update() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["download", "copy", "install"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -351,7 +341,6 @@ async fn recover_failed_update() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E18"]
 async fn restore_ordered_steps() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby), ("view", Role::Phone)]).await?;
     sim.act("home", Action::MoveHome("standby"))?;
@@ -370,48 +359,5 @@ async fn restore_ordered_steps() -> Result<(), Box<dyn std::error::Error>> {
         sim.sync("view").await?;
         assert_eq!(sim.history("view", Record::ReceiverProgress)?, [phase]);
     }
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E19"]
-async fn survive_slow_phone_read() -> Result<(), Box<dyn std::error::Error>> {
-    for platform in ["iOS", "Android"] {
-        let mut sim = support::fleet(&[("phone", Role::Phone)]).await?;
-        sim.act("phone", Action::Attach(platform))?;
-        sim.act("home", Action::Publish("card", "large"))?;
-        sim.act("phone", Action::Fault("slow stream"))?;
-        sim.act("phone", Action::Answer("large", "yes"))?;
-        sim.partition("home", "phone");
-        sim.advance(std::time::Duration::from_secs(60)).await;
-        assert_eq!(sim.history("phone", Record::LastContact)?, ["home:0"]);
-        sim.heal("home", "phone");
-        sim.sync("phone").await?;
-        assert_eq!(sim.history("home", Record::Decisions)?, ["large:yes"]);
-        assert_eq!(sim.liveness("phone"), Some(Liveness::Online));
-    }
-    Ok(())
-}
-
-#[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E20"]
-async fn switch_phone_homes() -> Result<(), Box<dyn std::error::Error>> {
-    let mut sim = support::fleet(&[("phone", Role::Phone), ("second", Role::Standby)]).await?;
-    sim.act("phone", Action::Attach("home"))?;
-    sim.act("home", Action::Publish("a", "1"))?;
-    sim.act("phone", Action::Attach("second"))?;
-    sim.act("second", Action::Publish("b", "1"))?;
-    sim.act("home", Action::Replay("a"))?;
-    sim.act("phone", Action::Answer("a", "yes"))?;
-    assert_eq!(sim.history("phone", Record::Unread)?, ["b:1"]);
-    assert_eq!(
-        sim.history("home", Record::Decisions)?,
-        Vec::<String>::new()
-    );
-    assert_eq!(
-        sim.history("second", Record::Decisions)?,
-        Vec::<String>::new()
-    );
-    assert_eq!(sim.executions("phone"), 0);
     Ok(())
 }

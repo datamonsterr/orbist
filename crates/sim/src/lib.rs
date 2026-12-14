@@ -136,8 +136,11 @@ impl Sim {
             .get_mut(name)
             .and_then(|node| node.device.take())
             .ok_or_else(unknown)?;
-        if self.world.replica(name).is_ok() {
+        if self.world.replica(name).is_ok() || self.world.deposed(&self.home) {
             self.world.replicate();
+        }
+        if self.world.deposed(&self.home) {
+            return Ok(());
         }
         let result = match (self.nodes.get(&self.home), self.nodes.get(name)) {
             (Some(home), Some(node)) => exchange(
@@ -156,6 +159,8 @@ impl Sim {
         }
         if result.is_ok() {
             self.world.apply_settings(name)?;
+            self.report_interrupted_update(name);
+            self.deliver_receipts(name)?;
             self.drain()?;
         }
         result
@@ -218,6 +223,18 @@ impl Sim {
             if name == self.home && !self.external_home {
                 self.coordinator = coordinator(&identity, &self.world);
             }
+        }
+    }
+
+    fn follow_leader(&mut self, device: &str) {
+        let leads = self.world.deposed(&self.home)
+            && self
+                .world
+                .writers(device)
+                .iter()
+                .any(|writer| writer == device);
+        if let Some(node) = self.nodes.get(device).filter(|_| leads) {
+            self.coordinator = coordinator(node.transport.local_identity(), &self.world);
         }
     }
 

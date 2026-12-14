@@ -62,7 +62,7 @@ impl Drop for Scratch {
 }
 
 const INCOMING: &str = "incoming";
-const MOVE: &str = "move";
+pub(crate) const MOVE: &str = "move";
 const REPLICATION_PORT: u16 = 4101;
 const REPLICATION_DEADLINE: Duration = Duration::from_secs(2);
 
@@ -148,6 +148,7 @@ pub(crate) struct World {
     pub(crate) crash_point: Option<(String, String)>,
     pub(crate) receipt: Option<orbist_fleet::Request>,
     pub(crate) authority_events: Vec<String>,
+    pub(crate) devices: crate::journey::devices::State,
 }
 
 #[derive(Default)]
@@ -360,6 +361,10 @@ impl World {
         self.authority_events.push("quiesce".to_owned());
         self.drive_move(|_| false)?;
         self.authority_events.push(format!("fence:{source}"));
+        self.activate_home(target)
+    }
+
+    pub(crate) fn activate_home(&mut self, target: &str) -> Result<(), Unsupported> {
         let mut journal = self.journal(target)?;
         self.home_move(target)?
             .finish(&mut journal)

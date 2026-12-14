@@ -628,6 +628,17 @@ impl Sim {
             if self.role(device) == Some(orbist_protocol::Role::Phone) {
                 return Ok(self.world.assigned.keys().cloned().collect());
             }
+            if self.world.orders.is_empty() {
+                let sees_all = device == self.home
+                    || self.role(device) == Some(orbist_protocol::Role::Standby);
+                return Ok(self
+                    .world
+                    .assigned
+                    .iter()
+                    .filter(|(_, worker)| sees_all || worker.as_str() == device)
+                    .map(|(task, _)| task.clone())
+                    .collect());
+            }
             return Ok(self.running_on(device));
         }
         Ok(launched.into_iter().map(|launch| launch.agent).collect())

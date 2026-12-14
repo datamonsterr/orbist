@@ -3,7 +3,7 @@ use orbist_fleet::{MoveStep, StartupPhase};
 use super::{Action, Record, Unsupported};
 use crate::{Sim, world::FAILED};
 
-fn stage(step: MoveStep) -> &'static str {
+pub(super) fn stage(step: MoveStep) -> &'static str {
     match step {
         MoveStep::Tasks => "tasks",
         MoveStep::Projects => "projects",
@@ -14,7 +14,7 @@ fn stage(step: MoveStep) -> &'static str {
     }
 }
 
-fn phase(phase: StartupPhase) -> &'static str {
+pub(super) fn phase(phase: StartupPhase) -> &'static str {
     match phase {
         StartupPhase::Checking => "checking",
         StartupPhase::Installing => "installing",

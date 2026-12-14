@@ -177,6 +177,25 @@ impl Sim {
         Ok(())
     }
 
+    pub(super) fn keep_copy(&mut self, root: &Path) -> Result<(), Unsupported> {
+        let home = self.home.clone();
+        let sequence = self.shelf(&home)?.history()?.len();
+        let mut sender = Shelf::create()?;
+        let sequence = u64::try_from(sequence).map_err(|_| FAILED)? + 1;
+        capture(root, evidence(), &mut sender.store, sequence).map_err(|_| FAILED)?;
+        let package = Package::latest(&sender.store, &AttemptId(ATTEMPT.to_owned()))
+            .map_err(|_| FAILED)?
+            .ok_or(FAILED)?;
+        receive(&mut self.shelf(&home)?.store, &package).map_err(|_| FAILED)
+    }
+
+    pub(super) fn restore_kept(&mut self, into: &Path) -> Result<(), Unsupported> {
+        let home = self.home.clone();
+        let kept = self.shelf(&home)?;
+        let latest = kept.history()?.pop().ok_or(Unsupported("no checkpoint"))?;
+        restore(&kept.store, &latest, into).map_err(|_| FAILED)
+    }
+
     fn receiver(&self, sender: &str) -> String {
         if sender == RECEIVER {
             self.home.clone()

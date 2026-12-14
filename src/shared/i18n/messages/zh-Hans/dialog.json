@@ -1,0 +1,13 @@
+{
+  "dialogAdd": "添加",
+  "dialogAttach": "附加",
+  "dialogCancel": "取消",
+  "dialogChoose": "选择",
+  "dialogExport": "导出",
+  "dialogLeaveIt": "保持不变",
+  "dialogOnceClosedDetail": "请使用它的窗口。如果没有窗口出现，它可能仍在完成工作；它关闭后，你可以在这里打开 Orbist。",
+  "dialogOpenInDock": "Orbist 已经打开。",
+  "dialogOpenInDockDetail": "点按程序坞中的 Orbist 以显示它的窗口。",
+  "dialogOpenOnceClosed": "关闭后在这里打开",
+  "dialogSandboxOffPackageDetail": "沙盒让网页和卡片与电脑的其余部分隔开。这个系统不允许 Orbist 创建沙盒，比如在容器中，所以 Orbist 会在没有沙盒的情况下运行。"
+}

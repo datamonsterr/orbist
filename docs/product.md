@@ -1,6 +1,10 @@
 # Orbist product specification
 
 Orbist's target is a Rust and GPUI desktop app for solo product builders on macOS, Linux and Windows.
+Native SwiftUI for iPhone and iPad (iOS 18+) and Kotlin/Compose for Android 10+ provide remote views of the active Rust coordinator. Phones never execute agent work or serve as coordinators, workers or voters.
+
+Planning recommendation only, with no committed schedule. Establish the Linux/macOS core first, then integrate both phone clients, then address Windows as a separate desktop target.
+
 Start with a fresh workspace. Ask the global first mate or a project's first mate to plan and delegate to crewmates with their own tasks and working copies.
 Review results and decisions as cards. Add computers over Tailscale for more capacity and continued work when the laptop closes.
 
@@ -45,9 +49,11 @@ Use the design boards for layout and interaction while preserving the fork's act
 <a id="i03"></a>
 ### I03 · Accounts, routing and usage
 
-Exercise installed harnesses and provider subscriptions, keys and custom endpoints on supported hosts, plus model listing, account restrictions, quota reads/resets, usage and reporting.
+Keep Infinitary UX parity except for Orbist's native drivers and account switching under [N03](#n03), smart distribution under [N07](#n07) and runtime ownership under [R01](#r01).
+Orbist lifts Infinitary's role restriction. Select Antigravity (`agy acp`) as the global first mate, any project's first mate or a crewmate.
+Exercise installed harnesses, subscriptions, keys and custom endpoints on supported hosts. Verify model lists, `Use on` account restrictions, quota reads and resets, usage and reporting.
 Compare task-kind and review routing, cheap decision models, user-selected account/model, budgets, estimates, spent-allowance holds, level and stage decisions, and Active/Preview/Upstream behavior.
-A route explains its model and account, skipped options, whether allowance is known, and why it waited.
+Each Active, Preview or Upstream route explains its model and account, skipped options, whether allowance is known, and why it waited.
 Test exhausted, unknown and stale allowance data and a disappearing model.
 
 <a id="i04"></a>
@@ -82,6 +88,10 @@ Verify diagnostics preview and sharing controls, disclosure for audit/usage/feed
 ### I07 · Devices, phones and recovery
 
 Exercise the window, headless helper, command entry points, remote views and native iOS and Android client journeys at their documented parity levels.
+On each phone start with the local sample and verify that actions stay isolated from real work. In the installed app, scan a single-use pairing QR code once and confirm the computer. Keep [store links](#n08) separate from pairing.
+Use the [Unix companion](mobile.md#pair-with-a-computer) to exchange text with a human operator, answer questions, annotate notes and revoke a phone. Keep the composer, cards and annotations usable on narrow screens and in landscape. Offer generic new-card alerts only by opt-in while connected. Verify background push separately.
+The companion shares one conversation and board. With a production coordinator, switch between Global and two projects, send an ask, inspect tasks and cards and answer a decision in the intended conversation. Preserve selection and drafts across reconnect. A project filter alone cannot establish separate conversations.
+Bind each request to the paired identities and current grants. Reject changed identities, expired approvals and revoked clients, including queued writes on reconnect. Show unsupported actions as unavailable with a reason and never send an unsupported request. After failover verify the new authority, reconcile pending replies and resume the same task without repeating an approval or effect. See [mobile verification and gaps](mobile.md#verification).
 Test LAN, authorized SSH and built-in or system Tailscale paths, pairing, role changes, sign-in on the executing device, removal/rejoin, updates, task move, home move and standby takeover.
 A device answers with its pinned identity before its address counts.
 Reopen a view mid-move and recover all six steps, including the receiving machine’s progress. With an older peer, fall back to stage and text without requesting unsupported progress fields.
@@ -145,7 +155,25 @@ Show each effective setting, its source, where it executes and whether the worke
 Managed and local harness limits still apply.
 Apply task/project/device preferences only within those limits.
 Change a tool version, MCP server, skill and environment setting while a worker is offline and submit a competing edit. Verify the last applied revision stays visible, conflicts have a clear outcome, authorized settings converge on reconnect and dependent work waits for the required revision.
-Credentials remain with the authorized device or secret custodian.
+
+Orbist owns the orchestrator and native CLI drivers. Isolate credentials per account on macOS, Linux and Windows.
+
+- Run Codex through `codex app-server` with a separate `CODEX_HOME` per account. Use Codex sign-in instead of Pi OAuth.
+- Run Claude Code with a separate `CLAUDE_CONFIG_DIR` per account.
+- Run Antigravity through `agy acp` with a separate `.gemini` per account. Set `--gemini_dir` on every run and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. Verify concurrent accounts avoid Keychain collisions on all three platforms.
+- Keep Pi for providers without native drivers, API-key providers and custom endpoints. Exercise Grok, Kimi Code, Copilot, OpenCode Go, OpenRouter and Amazon Bedrock.
+
+Run the global first mate, per-project first mates and crewmates on unmodified `agy acp`. Append instructions through `_meta.antigravity.systemPrompt.append` and expose Orbist actions through MCP tools.
+Show the tool budget and runtime limits. Check the full first-mate tool set before launch. If it exceeds a limit, report the excess and hold without silently dropping tools.
+Steer mid-turn with a concurrent `session/prompt`. If unavailable, issue `session/cancel` and continue with the steering input.
+
+Switch any first mate, interactive session or crewmate instantly in place from the status bar, composer or CLI. Choose `Auto` for smart distribution (default for crewmates) or `Pinned` for a managed account or the host's `system` login.
+Keep the conversation and draft open. Share only non-secret session state where supported. Share Codex `sessions/`, `archived_sessions/`, `AGENTS.md` and non-secret caches across `CODEX_HOME` directories. Carry Claude transcripts across configuration folders. For Antigravity or cross-provider moves, hand off a confirmed checkpoint under [N06](#n06).
+Default each multi-account provider, including Antigravity, to `spread` across the user's own accounts. Offer `one_active` per provider to limit execution to one active account at a time.
+
+Import existing local CLI sign-ins without copying live tokens between computers. Credentials remain with the authorized device or secret custodian.
+For portable OAuth accounts with rotating refresh tokens, allow at most one holder machine. Transfer the lease atomically only when idle, fence the old epoch and never duplicate live rotating tokens across machines.
+Keep device-bound accounts (`system`, OS-keychain-only and enterprise-bound sign-ins) on their origin machine. Pull eligible work there.
 Prefer running near an existing sign-in. Show accounts once with their eligible machines. Test a portable account on a second authorized worker and a device-bound account that must stay on its original machine. Withhold a required grant and verify the task routes to an eligible machine or waits. Revoke a device and reject subsequent access, including after reconnect.
 A remote peer receives credentials, environment values and authority scoped to the approved work. Run the same operation under Personal, Worker and Restricted profiles. Verify Personal can use authorized personal settings, Worker gets settings scoped to its assignment, and Restricted honors the narrower explicit grants.
 Provision a missing approved dependency automatically inside the isolated workspace. Withhold consent for a system-level change and verify it waits.
@@ -172,6 +200,7 @@ Partition the fleet, test a stale standby, and return the old coordinator. Verif
 <a id="n06"></a>
 ### N06 · Checkpoints and effect recovery
 
+Orbist restarts automatically after a crash or system reboot and automatically resumes interrupted tasks from their latest safe checkpoints. Hold uncertain effects until reconciled. Active work continues when the desktop window closes.
 Run equivalent tasks with Git-first transfer for a repo and snapshot/delta transfer for a repo-free folder. Verify the standby can recover uncommitted edits from each. Exercise adaptive checkpointing at turn boundaries and before sleep. Capture the objective, acceptance criteria, completed steps, tool results, provider session reference, file deltas and artifact references without an extra model request. Skip unchanged data and rebuildable caches. On a different provider reconstruct from confirmed evidence when permitted, surface any gap and never claim an exact session resume when the provider cannot supply one. Under healthy links, measure elapsed time from code changes to a recoverable copy against a 10-second target.
 Persist intent before an external effect and its confirmed result afterward. Acknowledge requests and approvals only after durable recording sufficient to survive the promised failover. A witness vote cannot replace a missing copy of the data. Fail the coordinator after acknowledgement and verify the successor recovers the request, approval scope and consumption state without resubmission. Interrupt an external effect before its outcome is recorded and hold it while its outcome is uncertain. Reconcile the actual outcome before continuing and verify retries and failover produce no duplicate effect.
 
@@ -179,20 +208,38 @@ Persist intent before an external effect and its confirmed result afterward. Ack
 ### N07 · Capacity, quotas and routing
 
 Exercise the Dedicated, Balanced, Background and Paused machine presets. Verify Orbist recommends and tunes settings as conditions change, honors user overrides and caps for RAM, CPU, disk, network, GPU, battery, thermals and allowed hours, and accounts for agents and builds separately. Paused machines receive no new work.
-Replay identical placement inputs and verify eligibility and ranking are deterministic, use zero model tokens and prioritize each project's quality preferences among eligible options. Use the small System 1 decision model only for remaining ambiguity. Reuse an applicable previous judgment and invalidate it when the task or policy changes. Exercise that path and verify it respects eligibility and project policy. Show which availability, locality, capability, quota, policy or capacity constraint blocked a route.
+Replay identical placement inputs and verify eligibility and ranking are deterministic, use zero model tokens and prioritize each project's quality preferences among eligible options. Use the small System 1 decision model only for remaining placement ambiguity outside account selection. Reuse an applicable previous judgment and invalidate it when the task or policy changes. Exercise that path and verify it respects eligibility and project policy. Show which availability, locality, capability, quota, policy or capacity constraint blocked a route.
 On a mixed fleet, keep a memory-heavy build off a 4 GB server while allowing light work there. Prefer a capable plugged-in worker over a busy laptop on battery. Apply project priority overrides, preserve interactive capacity and prevent starvation. Reuse sessions and files where compatible with quality and authorization.
 Estimate remaining demand and quota resets before selecting a subscription. Prefer outcomes with fewer retries and less context reconstruction when quality is comparable. Require sufficient local samples before letting historical estimates influence placement. Feed local measurements and quota usage into routing. Verify they inform subsequent placement and forecasts, and warn before a predicted capacity or quota shortage. Show the affected work, expected reset time and available remedies. Rebalance silently when that prevents disruption. Verify the autonomous backlog runs only after opt-in and leaves a reserve for interactive work, even while the backlog is full.
+
+Track headroom per `(account, pool)` and window. Keep Antigravity's `gemini` and `claude` pools separate. Track 5-hour and weekly windows for Codex and Claude, saved Codex reset times, Claude extra usage and pushed rate-limit headers.
+
+Select accounts deterministically in `Auto` with zero model tokens. Require an enabled, signed-in account, matching `Use on` project scope, sufficient pool headroom, no manual cooldown, room under the account concurrency cap and an eligible computer under [N03](#n03).
+Exclude accounts reserved for interactive or first-mate work from automatic crew selection. An explicit pin can use the reserve but must pass the other checks.
+Rank eligible accounts by burn-adjusted headroom and reset urgency (spend soon-expiring quota first), locality (current holder and warm worktree or session), fewest active runs, account priority, then least recently used. Break remaining ties by stable account ID. Verify concurrent crewmates spread across otherwise equal accounts.
+
+On a quota, rate-limit or auth cut-off, mark the affected `(account, pool)` exhausted until reset. In `Auto` or `Pinned` with auto-failover, bind the next turn to the next-ranked eligible sibling and preserve context under [N03](#n03).
+In strict `Pinned`, hold and offer one switch action naming the eligible sibling with the most headroom. If none qualifies, explain the hold.
+
+<a id="n08"></a>
+### N08 · Public site, installation, mobile release and auto-updates
+
+Reach the landing page, documentation and generated What's New on one GitHub Pages site.
+Install desktop or headless Orbist in one line on macOS, Linux, WSL and Windows. Verify the platform archive checksum before extraction and preserve the installed copy on failure.
+Scan a mobile QR code and reach the correct verified store listing. Deliver the same release ledger through automated App Store and Google Play test and production tracks with changelogs.
+Offer one-click updates and separately opt-in auto-updates. Reject downgrades across channels, drain crew safely, preserve in-flight work and verify coordinator and worker versions match before resuming placement.
+Exercise failed verification, interrupted restart and rollback. After a successful update, show one dismissible What's New notification with highlights and a link to the full notes.
+See the [release plan](release.md) for publication gates and outstanding journeys.
 
 <a id="r01"></a>
 ### R01 · Delivery and reuse
 
 Use the smallest implementation that passes comparable journeys.
-Orbist is the sole routing owner and retains task identity, placement, consent and recovery.
-Use SO's eligibility and ranking patterns as a reference.
-Use SO for discovery or execution if its adapter honors Orbist's selected machine, account and model or returns a refusal before launch.
+Orbist owns its orchestrator and native harness drivers and controls routing, task identity, placement, consent and recovery.
+SO is reference only for separating eligibility from ranking and fencing single-holder login leases by epoch. Discovery and execution must work without SO.
 Verify that an unavailable selection yields a refusal and that no other selection launches under the original approval.
 Reuse Sorcar's GPUI components, diff and terminal/worktree pieces where compatible.
-Use stablyai/orca as a reference for worktree and session behavior missing from those pieces.
+Use `stablyai/orca` as a reference for worktrees and sessions, instant account switching (`Auto`, `Pinned`, `system`), shared Codex sessions across `CODEX_HOME` directories and mid-turn `agy acp` steering (concurrent `session/prompt` with `session/cancel` and continue as fallback).
 Use rust-anything selectively to record deterministic legacy TypeScript behavior and compare it to Rust, with scrubbed inputs and pinned fixtures.
 Check applicable licenses before adopting code and keep provenance for reused dependencies.
 Port behavior in slices through normal entry points and keep the desktop, home and worker on the same behavior contracts.

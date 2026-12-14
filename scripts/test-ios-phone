@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+cd "$(dirname "$0")/.."
+args=(test --package-path ios/Infinitary/InfinitaryKit)
+if (( $# == 0 )); then
+    args+=(--filter OrbistPhoneHostTests)
+elif [[ $# != 1 || $1 != --all ]]; then
+    echo "Usage: scripts/test-ios-phone [--all]" >&2
+    exit 2
+fi
+
+if [[ -z ${ORBIST_PHONE_HOST:-} ]]; then
+    cargo build --locked -p orbist-mobile
+    target=${CARGO_TARGET_DIR:-target}
+    export ORBIST_PHONE_HOST
+    ORBIST_PHONE_HOST="$(cd "$target" && pwd)/debug/orbist-mobile"
+fi
+if [[ $ORBIST_PHONE_HOST != /* || ! -x $ORBIST_PHONE_HOST ]]; then
+    echo "Set ORBIST_PHONE_HOST to the absolute path of an executable orbist-mobile" >&2
+    exit 1
+fi
+
+# SwiftPM also exits successfully when XCTest skips the test or finds no matching tests.
+swift "${args[@]}" 2>&1 | awk '
+    { print }
+    /^Test Case .*[^[:alnum:]_]OrbistPhoneHostTests[ .]testPairMessageAndAnswer[^[:alnum:]_]+passed / { passed = 1 }
+    END {
+        if (!passed) {
+            print "Missing XCTest pass for OrbistPhoneHostTests.testPairMessageAndAnswer" > "/dev/stderr"
+            exit 1
+        }
+    }
+'

@@ -1,0 +1,44 @@
+{
+  "automationEventsSkipped": "Eventos omitidos",
+  "automationKeptOffer": "La automatización ahora responde a «{offer}» con «{choice}», sin tarjeta - {rule}",
+  "automationLooksFailing": "Cada consulta de eventos nuevos falla desde {since}, así que no llega nada nuevo a tu primer oficial. Vuelve a funcionar sola en cuanto una consulta salga bien.",
+  "automationLooksFailingAnswer": "La respuesta más reciente: {reason}",
+  "automationNotesCarried": "Las notas de la automatización \"{rule}\" cambiaron después de entregarse a esta tarea; las líneas que añadió y que faltan en las notas más nuevas pasan a la siguiente tarea de esa automatización",
+  "automationPanelActiveCount": {
+    "plural": "count",
+    "one": "activas: {count}",
+    "many": "activas: {count}",
+    "other": "activas: {count}"
+  },
+  "automationPanelEmpty": "Todavía no hay automatizaciones",
+  "automationPanelKeptCount": {
+    "plural": "count",
+    "one": "en marcha: {count}",
+    "many": "en marcha: {count}",
+    "other": "en marcha: {count}"
+  },
+  "automationPanelKeptHeading": "Sigue en marcha",
+  "automationPanelKeptRow": "{label} · {computer} · Abrir en Configuración",
+  "automationPanelListLabel": "Automatizaciones",
+  "automationPanelPausedCount": {
+    "plural": "count",
+    "one": "en pausa: {count}",
+    "many": "en pausa: {count}",
+    "other": "en pausa: {count}"
+  },
+  "automationPanelUnreadableSummary": "no se puede leer",
+  "automationRunAlsoSkipped": "{count} omitidos",
+  "automationRunFound": "Encontrado: {words}",
+  "automationRunSkipped": {
+    "plural": "count",
+    "one": "{count} evento, {date}",
+    "many": "{count} de eventos, {date}",
+    "other": "{count} eventos, {date}"
+  },
+  "automationRunSkippedState": "Omitido",
+  "automationScreenedNote": "No se envió a tu primer oficial: el modelo de decisión leyó estos eventos como claramente fuera de la condición Solo si de esta automatización.",
+  "automationStateFailing": "Con fallos",
+  "automationWaitsFor": "Solo si",
+  "automationWaitsForNote": "Tu primer oficial solo actúa ante los eventos que cumplen esto. Mientras el filtro de eventos esté activado en Configuración, un evento que claramente no cumple esto no llega a tu primer oficial y sigue en el historial de esta automatización.",
+  "automationWaitsForPlaceholder": "Cada evento"
+}

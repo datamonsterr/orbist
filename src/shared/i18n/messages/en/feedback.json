@@ -1,0 +1,10 @@
+{
+  "feedbackStripAccount": "Nothing is sent before your click. It goes under your GitHub account {login}.",
+  "feedbackStripBug": "A new problem report",
+  "feedbackStripComment": "A comment on issue #{number}",
+  "feedbackStripHeading": "Your click publishes this on {place}, publicly, once",
+  "feedbackStripIdea": "A new idea",
+  "feedbackStripNoAccount": "Nothing is sent before your click. It goes under your GitHub account.",
+  "feedbackSubmitButton": "Submit feedback",
+  "feedbackTaskTitle": "Feedback for Orbist's maker"
+}

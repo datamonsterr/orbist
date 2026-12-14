@@ -1,0 +1,5 @@
+{
+  "bootOffRunAgain": "Chạy lại lệnh này để dừng.",
+  "bootOffStopRefusedLinux": "Orbist không còn khởi động cùng hệ thống dưới tên người dùng {user}, nhưng systemd không dừng lần chạy hiện tại: {reason}",
+  "bootOffStopRefusedMac": "launchd không dừng lần chạy của Orbist, nên ứng dụng vẫn khởi động cùng hệ thống dưới tên người dùng {user}: {reason}"
+}

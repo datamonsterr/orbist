@@ -1,0 +1,44 @@
+{
+  "automationEventsSkipped": "Eventos ignorados",
+  "automationKeptOffer": "A automação agora responde a “{offer}” com “{choice}”, sem cartão - {rule}",
+  "automationLooksFailing": "Toda verificação de novos eventos falha desde {since}, então nada novo chega ao seu imediato. Ela volta a funcionar sozinha assim que uma verificação der certo.",
+  "automationLooksFailingAnswer": "A resposta mais recente: {reason}",
+  "automationNotesCarried": "As notas da automação \"{rule}\" mudaram depois de serem entregues a esta tarefa; as linhas que ela acrescentou e que faltam nas notas mais novas vão para a próxima tarefa dessa automação",
+  "automationPanelActiveCount": {
+    "plural": "count",
+    "one": "{count} ativa",
+    "many": "{count} ativas",
+    "other": "{count} ativas"
+  },
+  "automationPanelEmpty": "Nenhuma automação ainda",
+  "automationPanelKeptCount": {
+    "plural": "count",
+    "one": "{count} mantida",
+    "many": "{count} mantidas",
+    "other": "{count} mantidas"
+  },
+  "automationPanelKeptHeading": "Continua rodando",
+  "automationPanelKeptRow": "{label} · {computer} · Abrir nos Ajustes",
+  "automationPanelListLabel": "Automações",
+  "automationPanelPausedCount": {
+    "plural": "count",
+    "one": "{count} pausada",
+    "many": "{count} pausadas",
+    "other": "{count} pausadas"
+  },
+  "automationPanelUnreadableSummary": "não pode ser lida",
+  "automationRunAlsoSkipped": "{count} ignorados",
+  "automationRunFound": "Encontrado: {words}",
+  "automationRunSkipped": {
+    "plural": "count",
+    "one": "{count} evento, {date}",
+    "many": "{count} eventos, {date}",
+    "other": "{count} eventos, {date}"
+  },
+  "automationRunSkippedState": "Ignorado",
+  "automationScreenedNote": "Não enviado ao seu imediato: o modelo de decisão leu estes eventos como claramente fora da condição Somente se desta automação.",
+  "automationStateFailing": "Com falha",
+  "automationWaitsFor": "Somente se",
+  "automationWaitsForNote": "Seu imediato só age nos eventos que atendem a isto. Enquanto o filtro de eventos estiver ativado nos Ajustes, um evento que claramente não atende a isto não chega ao seu imediato e continua no histórico desta automação.",
+  "automationWaitsForPlaceholder": "Todo evento"
+}

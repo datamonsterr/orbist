@@ -1,0 +1,7 @@
+{
+  "displayXvfbFailed": "Xvfb مثبّت على هذا الحاسوب، لكنه لم يبدأ، ويحتاج إليه Orbist ليعمل من دون شاشة.",
+  "displayXvfbFix": "أصلح ما يمنع Xvfb من البدء، ثم شغّل هذا الأمر مرة أخرى.",
+  "displayXvfbSaid": "قال Xvfb: {said}",
+  "displayXvfbSilent": "توقف Xvfb من دون أن يذكر السبب.",
+  "displayXvfbSlow": "كان Xvfb لا يزال يبدأ عندما توقف Orbist عن انتظاره."
+}

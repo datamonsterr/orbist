@@ -64,6 +64,14 @@ run_check() {
 run_check 'Git whitespace' check_whitespace
 run_check 'Git conflicts' check_conflicts
 run_check 'Product and design references' python3 scripts/check-spec
+if [[ ${GITHUB_ACTIONS:-} != true || -z ${CHECK_BASE:-} || $CHECK_BASE =~ ^0+$ ]] ||
+    ! git diff --quiet "$CHECK_BASE" -- ios/ android/ src/shared/i18n/messages/ \
+        scripts/check-mobile packaging/release-identity.json notices/ docs/infinitary-coverage.md; then
+    run_check 'Mobile compatibility' python3 scripts/check-mobile
+fi
+run_check 'Release notes' python3 scripts/release-notes.py validate
+PYTHONDONTWRITEBYTECODE=1 run_check 'Release notes tests' python3 -m unittest scripts/release_notes_test.py
+run_check 'Installer syntax' sh -n packaging/install/install.sh
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
 run_check 'Scenario coverage' cargo --locked xtask scenarios

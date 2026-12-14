@@ -1,0 +1,103 @@
+{
+  "projectsAddressDiffers": "The app found a different address in this project's folder than the one it saved.",
+  "projectsAddressKept": "Until you apply the change, the project keeps its saved address.",
+  "projectsContributionBuildLocally": {
+    "plural": "count",
+    "one": "{count} task in {project} now builds locally, without a pull request.",
+    "other": "{count} tasks in {project} now build locally, without a pull request."
+  },
+  "projectsHost": "the project's host",
+  "projectsMoveAfterNew": "A project of its own ({key})",
+  "projectsMoveAfterRevive": "Its own project again ({key})",
+  "projectsMoveApply": "Apply move",
+  "projectsMoveAsks": {
+    "plural": "count",
+    "one": "Your first mate asks to move this repository. Nothing moves until you click Apply move.",
+    "other": "Your first mate asks to move these repositories. Nothing moves until you click Apply move."
+  },
+  "projectsMoveAutomations": {
+    "plural": "count",
+    "one": "{count} automation about the projects that leave the list is then about {project}.",
+    "other": "{count} automations about the projects that leave the list are then about {project}."
+  },
+  "projectsMoveColumnAfter": "After your click",
+  "projectsMoveColumnNow": "Project now",
+  "projectsMoveColumnRepository": "Repository",
+  "projectsMoveDirections": "Directions saved for any repository in {project} then reach every one of them, these included.",
+  "projectsMoveFileRules": {
+    "plural": "count",
+    "one": "{count} automation from the moving repositories' files moves to {project} turned off; turn it on again there.",
+    "other": "{count} automations from the moving repositories' files move to {project} turned off; turn each on again there."
+  },
+  "projectsMoveFinishedTasks": {
+    "plural": "count",
+    "one": "{count} finished task follows, keys kept.",
+    "other": "{count} finished tasks follow, keys kept."
+  },
+  "projectsMoveKeeps": "Each keeps its name, folder and settings.",
+  "projectsMoveLeaves": {
+    "plural": "count",
+    "one": "This project leaves the project list, and nobody can take its key again:",
+    "other": "These {count} projects leave the project list, and nobody can take their keys again:"
+  },
+  "projectsMoveListMore": {
+    "plural": "count",
+    "one": "{first} and {count} more",
+    "other": "{first} and {count} more"
+  },
+  "projectsMoveListTwo": "{first} and {second}",
+  "projectsMoveNoOpenTask": "No open task moves.",
+  "projectsMoveNoTask": "No task moves.",
+  "projectsMoveNotNow": "Not now",
+  "projectsMoveOpenTasks": {
+    "plural": "count",
+    "one": "{count} open task joins {project}, keys kept:",
+    "other": "{count} open tasks join {project}, keys kept:"
+  },
+  "projectsMoveTitleInto": "Move {repositories} into {project}?",
+  "projectsMoveTitleOwn": "Move {repositories} into a project of its own?",
+  "projectsPickerAll": "All projects",
+  "projectsPickerCancel": "Cancel",
+  "projectsPickerClear": "Clear",
+  "projectsPickerCount": {
+    "plural": "count",
+    "one": "{count} of {total} selected",
+    "other": "{count} of {total} selected"
+  },
+  "projectsPickerList": "Projects",
+  "projectsPickerNoMatch": "No project matches",
+  "projectsPickerNone": "Choose at least one project",
+  "projectsPickerSave": "Save",
+  "projectsPickerSearch": "Search by name or key",
+  "projectsPickerSelectShown": "Select all shown",
+  "projectsPickerSelected": "Selected projects",
+  "projectsSetupBatchAdd": "Add projects",
+  "projectsSetupBatchLead": "Your first mate asks to add these projects. Untick any you want to skip, or open a row to change its settings. Nothing changes until you click Add projects.",
+  "projectsSetupBatchListLegend": "Projects to add",
+  "projectsSetupBatchSuggested": "Suggested",
+  "projectsSetupBatchTitle": {
+    "plural": "count",
+    "one": "Add {count} project?",
+    "other": "Add {count} projects?"
+  },
+  "projectsSetupBatchWork": "Once they are added, your first mate starts this work: {work}",
+  "projectsSetupDeliveryDirectPr": "Pull requests",
+  "projectsSetupDeliveryLocalOnly": "Local merge",
+  "projectsSetupDeliveryQueuePr": "Batched pull requests",
+  "projectsSetupLeftFolder": "Its folder is still in your projects folder, so adding it links that folder instead of cloning a second copy.",
+  "projectsSetupWorkLead": "Start adds {name} to your projects, and a crewmate begins the work. Nothing changes until you click Start.",
+  "projectsSetupWorkLeadInto": "Start adds the repository {name} to {project} (key {key}), and a crewmate begins the work. Nothing changes until you click Start.",
+  "projectsSetupWorkStart": "Start",
+  "projectsSetupWorkSuggested": "Suggested settings · {delivery} · {autonomy} · {care}",
+  "projectsSetupWorkTitleClone": "{work} in a clone of {name}?",
+  "projectsSetupWorkTitleFolder": "{work} in {name}?",
+  "projectsSetupWorkTitleNew": "{work} in a new project?",
+  "projectsTagCount": {
+    "plural": "count",
+    "one": "{count} project",
+    "other": "{count} projects"
+  },
+  "projectsTagTitle": "Shown only in {projects}",
+  "projectsWorkingBranchMissing": "{branch} is not a branch where this project lives, so work cannot start from it.",
+  "projectsWorkingBranchUpdate": "{name} must be updated before new work can start from {branch}."
+}

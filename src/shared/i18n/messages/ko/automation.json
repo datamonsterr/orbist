@@ -1,0 +1,36 @@
+{
+  "automationEventsSkipped": "건너뛴 이벤트",
+  "automationKeptOffer": "이제 자동화가 \"{offer}\"에 카드 없이 \"{choice}\"(으)로 답해요 - {rule}",
+  "automationLooksFailing": "{since}부터 새 이벤트 확인이 모두 실패해 일등항해사에게 새로운 내용이 전달되지 않습니다. 확인이 성공하면 자동으로 다시 실행됩니다.",
+  "automationLooksFailingAnswer": "최근 응답: {reason}",
+  "automationNotesCarried": "자동화 \"{rule}\"의 메모가 이 작업에 넘어간 뒤에 바뀌었어요. 이 작업이 더한 줄 중 새 메모에 없는 줄은 이 자동화의 다음 작업에 넘어가요",
+  "automationPanelActiveCount": {
+    "plural": "count",
+    "other": "{count}개 실행 중"
+  },
+  "automationPanelEmpty": "아직 자동화가 없어요",
+  "automationPanelKeptCount": {
+    "plural": "count",
+    "other": "{count}개 계속 실행 중"
+  },
+  "automationPanelKeptHeading": "계속 실행 중",
+  "automationPanelKeptRow": "{label} · {computer} · 설정에서 열기",
+  "automationPanelListLabel": "자동화",
+  "automationPanelPausedCount": {
+    "plural": "count",
+    "other": "{count}개 일시 정지됨"
+  },
+  "automationPanelUnreadableSummary": "읽을 수 없음",
+  "automationRunAlsoSkipped": "{count}개 건너뜀",
+  "automationRunFound": "찾은 내용: {words}",
+  "automationRunSkipped": {
+    "plural": "count",
+    "other": "이벤트 {count}개, {date}"
+  },
+  "automationRunSkippedState": "건너뜀",
+  "automationScreenedNote": "일등항해사에게 보내지 않았어요. 결정 모델이 이 이벤트들은 이 자동화의 조건에 분명히 맞지 않는다고 판단했어요.",
+  "automationStateFailing": "실패 중",
+  "automationWaitsFor": "조건",
+  "automationWaitsForNote": "일등항해사는 이 조건에 맞는 이벤트에만 대응해요. 설정에서 이벤트 선별이 켜져 있는 동안, 이 조건에 분명히 맞지 않는 이벤트는 일등항해사에게 가지 않고 이 자동화의 기록에는 남아요.",
+  "automationWaitsForPlaceholder": "모든 이벤트"
+}

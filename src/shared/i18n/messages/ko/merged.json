@@ -1,0 +1,18 @@
+{
+  "mergedAt": "{at}에 병합됨",
+  "mergedChangeNewerOn": "{place}에서 {change} 병합됨, 승인된 버전 이후의 푸시가 포함됨",
+  "mergedChangeOn": "{place}에서 {change} 병합됨",
+  "mergedChangeOnHost": "프로젝트 호스트에서 {change} 병합됨",
+  "mergedChangeSkippedReview": "{place}에서 {change} 병합됨. {place}이(가) 내 로그인에 {who}에게 요청한 리뷰를 건너뛰도록 허용했습니다",
+  "mergedChangeSkippedReviewUnnamed": "{place}에서 {change} 병합됨. {place}이(가) 내 로그인에 필수 리뷰를 건너뛰도록 허용했습니다",
+  "mergedChangeWhereItLives": "프로젝트가 있는 곳에서 {change} 병합됨",
+  "mergedFiledNoShownStep": "클릭한 병합 카드에 병합 후 단계가 있었지만 병합에서 하나도 등록되지 않았어요: {steps}. 일등항해사에게 알렸어요.",
+  "mergedInCommit": "커밋 {commit}에서 병합됨",
+  "mergedInPull": "끌어오기 요청 {change}에서 병합됨",
+  "mergedOn": "{place}에서 병합됨",
+  "mergedOnItsOwnAt": "{at}에 알아서 병합됨",
+  "mergedOutsideNewerOpen": "{place}에서 {change}의 승인된 버전을 병합함, 이후 푸시가 있어 열린 상태로 남아 새 검토가 필요함",
+  "mergedWhereItLives": "프로젝트가 있는 곳에서 병합됨",
+  "mergedWithBatchOn": "{place}에서 일괄 끌어오기 요청 {change}와 함께 병합됨",
+  "mergedWithBatchWhereItLives": "프로젝트가 있는 곳에서 일괄 끌어오기 요청 {change}와 함께 병합됨"
+}

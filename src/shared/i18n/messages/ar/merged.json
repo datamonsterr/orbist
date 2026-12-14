@@ -1,0 +1,18 @@
+{
+  "mergedAt": "دُمج في {at}",
+  "mergedChangeNewerOn": "دُمج {change} على {place} مع دفع أُجري بعد النسخة المعتمدة",
+  "mergedChangeOn": "دُمج {change} على {place}",
+  "mergedChangeOnHost": "دُمج {change} على مستضيف المشروع",
+  "mergedChangeSkippedReview": "دُمج {change} على {place}. سمح {place} لتسجيل دخولك بتخطي المراجعة المطلوبة من {who}",
+  "mergedChangeSkippedReviewUnnamed": "دُمج {change} على {place}. سمح {place} لتسجيل دخولك بتخطي المراجعة التي يتطلبها",
+  "mergedChangeWhereItLives": "دُمج {change} حيث يُستضاف المشروع",
+  "mergedFiledNoShownStep": "بطاقة الدمج التي نقرتها ذكرت خطوات لما بعد الدمج، ولم يسجّل الدمج أيًا منها: {steps}. أُبلغ نائب القبطان.",
+  "mergedInCommit": "دُمج في الإيداع {commit}",
+  "mergedInPull": "دُمج في طلب السحب {change}",
+  "mergedOn": "دُمج على {place}",
+  "mergedOnItsOwnAt": "دُمج تلقائيًا في {at}",
+  "mergedOutsideNewerOpen": "دُمجت النسخة المعتمدة من {change} على {place}، ويبقى مفتوحًا مع دفع لاحق يحتاج إلى مراجعة جديدة",
+  "mergedWhereItLives": "دُمج حيث يُستضاف المشروع",
+  "mergedWithBatchOn": "دُمج مع الدفعة {change} على {place}",
+  "mergedWithBatchWhereItLives": "دُمج مع الدفعة {change} حيث يُستضاف المشروع"
+}

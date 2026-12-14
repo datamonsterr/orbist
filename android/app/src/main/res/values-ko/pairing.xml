@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">QR 코드를 한 번 스캔한 다음 컴퓨터를 확인하세요.</string>
+    <string name="pairing_command">컴퓨터에서 실행 중인 Orbist 도우미에 pair를 입력하면 QR 코드가 표시됩니다.</string>
+    <string name="pairing_nearby">주변에 컴퓨터가 없습니다. QR 코드는 스캔할 수 있습니다.</string>
+    <string name="pairing_paste">스캔할 수 없나요? 컴퓨터의 일회용 참여 링크를 붙여넣으세요.</string>
+    <string name="pairing_guide">컴퓨터와 페어링하는 방법</string>
+    <string name="live_alerts_description">전체 권한으로 이 컴퓨터에 연결된 동안에만 새 카드 알림을 받습니다. 앱이 일시 중단되면 푸시 알림이 오지 않습니다.</string>
+    <string name="live_alerts_enable">실시간 알림 켜기</string>
+    <string name="live_alerts_disable">실시간 알림 끄기</string>
+    <string name="live_alerts_system">앱 내 알림 및 시스템 알림</string>
+    <string name="live_alerts_in_app">앱 내에서만</string>
+</resources>

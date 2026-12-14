@@ -1,0 +1,7 @@
+{
+  "displayXvfbFailed": "Xvfb is installed on this computer, but it would not start, and Orbist needs it to run with no screen.",
+  "displayXvfbFix": "Fix what keeps Xvfb from starting, then run this again.",
+  "displayXvfbSaid": "Xvfb said: {said}",
+  "displayXvfbSilent": "Xvfb stopped without saying why.",
+  "displayXvfbSlow": "Xvfb was still starting when Orbist stopped waiting for it."
+}

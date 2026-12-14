@@ -1,0 +1,92 @@
+{
+  "projectsAddressDiffers": "このプロジェクトのフォルダに、保存済みとは異なるアドレスが見つかりました。",
+  "projectsAddressKept": "変更を適用するまで、プロジェクトは保存済みのアドレスのままです。",
+  "projectsContributionBuildLocally": {
+    "plural": "count",
+    "other": "{project} のタスク{count}件は、プルリクエストを作らずにローカルで作業するようになりました。"
+  },
+  "projectsHost": "プロジェクトのホスト",
+  "projectsMoveAfterNew": "単独のプロジェクト（{key}）",
+  "projectsMoveAfterRevive": "再び単独のプロジェクト（{key}）",
+  "projectsMoveApply": "移動を適用",
+  "projectsMoveAsks": {
+    "plural": "count",
+    "other": "一等航海士がこれらのリポジトリの移動を求めています。「移動を適用」をクリックするまで、何も移動しません。"
+  },
+  "projectsMoveAutomations": {
+    "plural": "count",
+    "other": "一覧から外れるプロジェクトに関する自動化{count}件は、以後 {project} に関するものになります。"
+  },
+  "projectsMoveColumnAfter": "クリック後",
+  "projectsMoveColumnNow": "現在のプロジェクト",
+  "projectsMoveColumnRepository": "リポジトリ",
+  "projectsMoveDirections": "{project} のいずれかのリポジトリに保存された方針は、以後これらを含むすべてのリポジトリに適用されます。",
+  "projectsMoveFileRules": {
+    "plural": "count",
+    "other": "移動するリポジトリのファイルにある自動化{count}件は、オフの状態で {project} に移ります。移動先でもう一度オンにしてください。"
+  },
+  "projectsMoveFinishedTasks": {
+    "plural": "count",
+    "other": "完了したタスク{count}件も、キーはそのままで移動します。"
+  },
+  "projectsMoveKeeps": "それぞれ名前、フォルダ、設定はそのままです。",
+  "projectsMoveLeaves": {
+    "plural": "count",
+    "other": "次の{count}件のプロジェクトが一覧から外れます。そのタスクキーは今後誰も使えません："
+  },
+  "projectsMoveListMore": {
+    "plural": "count",
+    "other": "{first} ほか{count}件"
+  },
+  "projectsMoveListTwo": "{first} と {second}",
+  "projectsMoveNoOpenTask": "移動する未完了のタスクはありません。",
+  "projectsMoveNoTask": "移動するタスクはありません。",
+  "projectsMoveNotNow": "今はしない",
+  "projectsMoveOpenTasks": {
+    "plural": "count",
+    "other": "未完了のタスク{count}件が {project} に加わります。キーはそのままです："
+  },
+  "projectsMoveTitleInto": "{repositories} を {project} に移動しますか？",
+  "projectsMoveTitleOwn": "{repositories} を単独のプロジェクトに移動しますか？",
+  "projectsPickerAll": "すべてのプロジェクト",
+  "projectsPickerCancel": "キャンセル",
+  "projectsPickerClear": "クリア",
+  "projectsPickerCount": {
+    "plural": "count",
+    "other": "{total} 件中 {count} 件を選択"
+  },
+  "projectsPickerList": "プロジェクト",
+  "projectsPickerNoMatch": "一致するプロジェクトはありません",
+  "projectsPickerNone": "プロジェクトを 1 つ以上選んでください",
+  "projectsPickerSave": "保存",
+  "projectsPickerSearch": "名前またはキーで検索",
+  "projectsPickerSelectShown": "表示中をすべて選択",
+  "projectsPickerSelected": "選んだプロジェクト",
+  "projectsSetupBatchAdd": "プロジェクトを追加",
+  "projectsSetupBatchLead": "一等航海士がこれらのプロジェクトの追加を求めています。スキップしたいもののチェックを外すか、行を開いて設定を変更してください。「プロジェクトを追加」をクリックするまで、何も変更されません。",
+  "projectsSetupBatchListLegend": "追加するプロジェクト",
+  "projectsSetupBatchSuggested": "提案",
+  "projectsSetupBatchTitle": {
+    "plural": "count",
+    "other": "{count}件のプロジェクトを追加しますか？"
+  },
+  "projectsSetupBatchWork": "追加されると、一等航海士は次の作業を開始します: {work}",
+  "projectsSetupDeliveryDirectPr": "プルリクエスト",
+  "projectsSetupDeliveryLocalOnly": "ローカルマージ",
+  "projectsSetupDeliveryQueuePr": "一括プルリクエスト",
+  "projectsSetupLeftFolder": "フォルダがまだプロジェクトのフォルダに残っているので、追加するともう一度クローンせずにそのフォルダをリンクします。",
+  "projectsSetupWorkLead": "「開始」をクリックすると {name} がプロジェクトに追加され、乗組員が作業を始めます。「開始」をクリックするまで、何も変更されません。",
+  "projectsSetupWorkLeadInto": "「開始」をクリックするとリポジトリ {name} が {project}（キー {key}）に追加され、乗組員が作業を始めます。「開始」をクリックするまで、何も変更されません。",
+  "projectsSetupWorkStart": "開始",
+  "projectsSetupWorkSuggested": "提案された設定 · {delivery} · {autonomy} · {care}",
+  "projectsSetupWorkTitleClone": "{name} のクローンで「{work}」を始めますか？",
+  "projectsSetupWorkTitleFolder": "{name} で「{work}」を始めますか？",
+  "projectsSetupWorkTitleNew": "新しいプロジェクトで「{work}」を始めますか？",
+  "projectsTagCount": {
+    "plural": "count",
+    "other": "{count} 件のプロジェクト"
+  },
+  "projectsTagTitle": "{projects} でのみ表示",
+  "projectsWorkingBranchMissing": "{branch} はこのプロジェクトがある場所のブランチではないため、そこから作業を始められません。",
+  "projectsWorkingBranchUpdate": "新しい作業を {branch} から始める前に、{name} を更新する必要があります。"
+}

@@ -1,16 +1,12 @@
 # settings-intelligence
 
-Verdict: fail
-Score: 40
-Majors: 6
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Verdict: pass
+Score: 90
+Majors: 0
+Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
 
-1. Page title row (board: Refresh button and "as of 09:40" at right; pace legend: pace, on pace or ahead, behind): both absent. Major.
-2. Accounts (board: grouped by computer, This computer and Studio-mac headers, rows with name, plan in Mono, pace bar with 48% and reset time, active dot, ... menu): capture is one flat list of sentence rows with thin bars; no per-computer grouping, no percent/reset columns, no active dot, no row menu. Major.
-3. Row menu (board: Make active, Prefer for crew work, Paused switch, Rename, Check for new models, Model slots, Spending budget, Allowance reader, Use on, Disconnect in lava): absent. Major.
-4. Add account chips (board: Claude, Codex, Antigravity, Cursor, Pi, Custom API with plus): absent. Major.
-5. First mate section (board: Model and Account dropdown rows): absent; replaced by a Models and routing Open row that the board does not have. Major.
-6. Pace bars (board: ember bar for behind, cyan for on pace, pace tick): all bars cyan, including Grok at 88 percent used; behind state not distinguishable by colour or text cue. Major.
-7. Account icons: dashed-ring marks small and low contrast vs board filled-ring marks. Minor.
-8. Header: back chevron and window controls absent. Minor.
-9. Matches: tab column grouping with Intelligence as the one accent, Devices ember dot, Find a setting with slash keycap, Space Grotesk and Mono split, tokens, no emoji.
+1. Row menu (board: Paused row carries an off switch; Model slots, Spending budget, Allowance reader, Use on carry right chevrons): capture shows plain rows with no switch and no chevrons, so submenu and toggle affordances are less clear. Minor.
+2. First mate Account row (board: account mark in a ringed tile left of the label): capture shows a person glyph and bold label instead. Minor.
+3. Title block (board: subtitle directly under the title, tabs not on this board): capture adds the Accounts/Models/Routing/Limits pill tabs and spaces the subtitle further from the title; tabs are consistent with the Models board. Minor.
+4. Header: back chevron present; window controls absent (headless, ignored).
+5. Matches: Refresh and "as of 09:40" at right, pace legend, This computer and Studio-mac groups, percent and reset columns, active dot, ember behind bars with pace ticks, dimmed OpenRouter row, Add account chips with dashed Custom API, First mate Model dropdown, Disconnect in lava, Devices ember dot, tokens and type split.

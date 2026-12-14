@@ -1,84 +1,33 @@
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    StatefulInteractiveElement as _, Styled, div, prelude::FluentBuilder, px,
 };
 use gpui_component::input::Input;
 
 use super::Shell;
-use super::common::{button, control, dot, heading, icon, mono, size_of};
+use super::boards;
+use super::common::{control, dot, heading, icon, mono, size_of};
 use super::settings_figures::{self, meter, steps};
 use super::stage::crew_pod;
 use crate::model::CrewState;
 use crate::pages::{Block, Control, Intent, Page, Row};
 use crate::theme;
 
-fn pressed(
-    id: SharedString,
-    label: String,
-    intent: Intent,
-    cx: &mut Context<Shell>,
-) -> gpui::Stateful<gpui::Div> {
-    button(id, label).on_click(cx.listener(move |shell, _, window, cx| {
-        shell.run_setting(&intent, window, cx);
-    }))
-}
-
-fn switch(
-    id: SharedString,
-    label: &str,
-    on: bool,
-    intent: Intent,
-    cx: &mut Context<Shell>,
-) -> AnyElement {
-    let state = if on { "on" } else { "off" };
-    let knob =
-        div()
-            .size(px(14.0))
-            .rounded_full()
-            .bg(if on { theme::accent() } else { theme::quiet() });
-    pressed(id, format!("{label}, {state}"), intent, cx)
-        .role(Role::Switch)
-        .flex_none()
-        .w(px(34.0))
-        .h(px(20.0))
-        .rounded_full()
-        .border_1()
-        .border_color(if on {
-            theme::accent()
-        } else {
-            theme::hairline_strong()
-        })
-        .bg(if on {
-            theme::accent_fill()
-        } else {
-            theme::hover()
-        })
-        .px(px(2.0))
-        .justify_start()
-        .children(on.then(|| div().flex_1()))
-        .child(knob)
-        .into_any_element()
-}
-
-fn control_of(id: &str, row: &Row, index: usize, cx: &mut Context<Shell>) -> AnyElement {
-    let id = |name: &str| SharedString::from(format!("{id}-{index}-{name}"));
+fn control_of(row: &Row, index: usize, cx: &mut Context<Shell>) -> AnyElement {
     match &row.controls[index] {
-        Control::Switch(on, intent) => switch(id("switch"), &row.label, *on, intent.clone(), cx),
-        Control::Button(name, intent) => pressed(
-            id(name),
-            format!("{}: {name}", row.label),
-            intent.clone(),
-            cx,
-        )
-        .flex_none()
-        .h(px(30.0))
-        .px(px(12.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .text_size(size_of(12.5))
-        .child(name.clone())
-        .into_any_element(),
+        Control::Switch(on, intent) => boards::switch(&row.label, *on, intent.clone(), cx),
+        Control::Button(name, intent) => {
+            boards::act(format!("{}: {name}", row.label), intent.clone(), cx)
+                .flex_none()
+                .h(px(30.0))
+                .px(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_size(size_of(12.5))
+                .child(name.clone())
+                .into_any_element()
+        }
         Control::Choice(options, picked) => div()
             .flex()
             .flex_wrap()
@@ -93,27 +42,22 @@ fn control_of(id: &str, row: &Row, index: usize, cx: &mut Context<Shell>) -> Any
                     .enumerate()
                     .map(|(position, (name, intent))| {
                         let current = position == *picked;
-                        pressed(
-                            id(name),
-                            format!("{}: {name}", row.label),
-                            intent.clone(),
-                            cx,
-                        )
-                        .aria_selected(current)
-                        .h(px(26.0))
-                        .px(px(10.0))
-                        .text_size(size_of(12.0))
-                        .bg(if current {
-                            theme::hover()
-                        } else {
-                            theme::clear()
-                        })
-                        .text_color(if current {
-                            theme::text()
-                        } else {
-                            theme::quiet()
-                        })
-                        .child(name.clone())
+                        boards::act(format!("{}: {name}", row.label), intent.clone(), cx)
+                            .aria_selected(current)
+                            .h(px(26.0))
+                            .px(px(10.0))
+                            .text_size(size_of(12.0))
+                            .bg(if current {
+                                theme::hover()
+                            } else {
+                                theme::clear()
+                            })
+                            .text_color(if current {
+                                theme::text()
+                            } else {
+                                theme::quiet()
+                            })
+                            .child(name.clone())
                     }),
             )
             .into_any_element(),
@@ -171,14 +115,9 @@ fn row(id: &str, row: &Row, tile: bool, cx: &mut Context<Shell>) -> gpui::Statef
             }
         }));
     let mut line = match &row.open {
-        Some(intent) => pressed(
-            SharedString::from(format!("{id}-row")),
-            row.spoken(),
-            intent.clone(),
-            cx,
-        )
-        .justify_start()
-        .text_left(),
+        Some(intent) => boards::act(row.spoken(), intent.clone(), cx)
+            .justify_start()
+            .text_left(),
         None => control(
             SharedString::from(format!("{id}-row")),
             Role::Group,
@@ -211,7 +150,7 @@ fn row(id: &str, row: &Row, tile: bool, cx: &mut Context<Shell>) -> gpui::Statef
             )
         }));
     for index in 0..row.controls.len() {
-        line = line.child(control_of(id, row, index, cx));
+        line = line.child(control_of(row, index, cx));
     }
     line
 }
@@ -261,10 +200,7 @@ fn block(shell: &Shell, position: usize, block: &Block, cx: &mut Context<Shell>)
             }
         })
         .collect();
-    let figure = block
-        .figure
-        .as_ref()
-        .map(|figure| settings_figures::figure(figure, cx));
+    let figure = block.figure.as_ref().map(settings_figures::figure);
     let body = if block.tiles {
         div().flex().flex_wrap().gap(px(8.0)).children(rows)
     } else {

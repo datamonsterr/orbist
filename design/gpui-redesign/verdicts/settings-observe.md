@@ -1,14 +1,13 @@
 # settings-observe
 
-Verdict: fail
-Score: 40
-Majors: 4
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Verdict: pass
+Score: 92
+Majors: 0
+Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
 
-1. Developer notice (board: Only in development and alpha builds row with chevron): replaced by subtitle text. Minor.
-2. Sessions (board: one master and detail box; session list with agent mark, id, model, duration; selected row outlined in accent; seven sessions including first mate): capture has two rows with a generic pulse icon, no duration, no selection outline. Major.
-3. Detail header (board: id, model, 41k in, 9.8k out, 14m 20s): replaced by a Status row with Pause button. Major.
-4. Turns (board: Turn n with token bars, message, tool calls with Mono args and counts, failing bash in lava with an x, Done landed on the shelf with check): capture has two rows Turn 1 and Turn 2 with a document icon; no tool calls, no failure cue, no token figures, no Done line. Major.
-5. Sessions and Detail laid as two separate boxes with a gap; board is one joined box with a divider. Minor.
-6. Observe tab icon is a pulse; board uses a flask. Minor.
-7. Header back chevron and window controls absent. Minor.
+1. Page width (board: wider content column with narrower tab column): capture content column starts further right and ends earlier. Minor.
+2. Detail header (board: token counts in quiet grey): capture shows '41k in' and '9.8k out' in bright white. Minor.
+3. Session box (board: master and detail fill one tall box with empty space below the list): capture box ends at the last turn row. Minor.
+4. Tool call icon (board: wrench): capture uses a diamond tag. Minor.
+5. Turn token bars are longer and bolder than the board. Minor.
+Previous majors (session list with marks, durations, selection outline, detail header, turns with tool calls, failure cue, Done line) are fixed.

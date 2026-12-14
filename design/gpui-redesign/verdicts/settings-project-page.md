@@ -1,13 +1,15 @@
 # settings-project-page
 
-Verdict: fail
-Score: 60
-Majors: 1
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Verdict: pass
+Score: 86
+Majors: 0
+Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
 
-1. Quality (design.md: "A project's page: instructions, specification location, quality, autonomy and priority"; board Rigor row Quick/Default/Careful): no quality or rigor control. Severity: major.
-2. Delivery (board: three illustrated tiles, selected one glowed with a tick; design.md: show delivery only for repositories): app shows a text segmented control under How the crew works, and also lists a Delivery target row per repository; no illustrations. Severity: minor.
-3. Sections (board: Details with Name, Scope, Where it lives, branches; Repositories with Move and Add; Tags; Runs on with accounts and cost limit; lava Remove): app has Project and How the crew works only; no Repositories actions, Tags, Runs on or Remove. Severity: minor.
-4. Rows (board: distinct icons): every row carries the same folder or file glyph, including Autonomy-adjacent rows; Git repository rows duplicate with "ios" and "web" values only. Severity: minor.
-5. Back (board: "< Projects" link above the title; header chevron): app puts a Back button in a trailing "All projects" box at the foot. Severity: minor.
-6. Matches: Instructions, Specification, Autonomy and Priority present with Mono values, segmented Autonomy, tab column with Projects accent, tokens, sentence case, no emoji.
+Previous major resolved: Rigor row (Quick / Default / Careful) is present.
+
+1. Delivery tiles (board: three illustrated tiles under "Where changes go", glowed selected tile with tick): present with illustrations; batched illustration differs in detail. Severity: minor.
+2. Section order (board: Details, Repositories, Tags, Where changes go, Rigor, Runs on, Remove): app adds a "How the crew works" section (Autonomy, Instructions, Specification, Priority) before Remove; extra, preserves existing behaviour, not a defect. Severity: minor.
+3. Row icons (board: distinct per row; Where it lives has none): app icons differ in places (globe on Where it lives, person on Autonomy). Severity: minor.
+4. Back link (board: "< Projects" above title): present. Header chevron present.
+5. Remove (board: lava Remove apps row with trash icon and hint): present with lava Remove button; hint line cut by the capture edge. Severity: minor.
+6. Matches: Details, Repositories with Move/Add, Tags, Runs on with Accounts and Cost limit, tokens, Mono values, tab column with Projects accent, sentence case, no emoji.

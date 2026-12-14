@@ -1,3 +1,4 @@
+mod boards;
 mod card_parts;
 mod cards;
 mod chrome;
@@ -5,6 +6,7 @@ mod common;
 mod draw;
 mod figures;
 mod first_run;
+mod forms;
 mod search_panel;
 mod settings_blocks;
 mod settings_figures;
@@ -19,10 +21,13 @@ use std::rc::Rc;
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
     KeyBinding, KeyDownEvent, Keystroke, ModifiersChangedEvent, NoAction, ParentElement, Render,
-    ScrollHandle, Styled, Subscription, Window, actions, div, px,
+    ScrollHandle, Styled, Subscription, Window, WindowAppearance, actions, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
+
+use self::forms::Forms;
+use crate::sources::ProjectChange;
 
 use crate::card::{Card, Hotkey};
 use crate::deck::{CardView, Deck};
@@ -140,8 +145,20 @@ fn bindings(keymap: &Keymap) -> Vec<KeyBinding> {
 
 pub fn init(cx: &mut App) {
     gpui_component::init(cx);
-    Theme::change(ThemeMode::Dark, None, cx);
+    dress(None, cx);
+    cx.bind_keys(bindings(&Keymap::default()));
+}
+
+fn dress(window: Option<&mut Window>, cx: &mut App) {
+    let mode = if theme::is_light() {
+        ThemeMode::Light
+    } else {
+        ThemeMode::Dark
+    };
+    let size = Theme::global(cx).font_size;
+    Theme::change(mode, window, cx);
     let shared = Theme::global_mut(cx);
+    shared.font_size = size;
     shared.font_family = theme::SANS.into();
     shared.mono_font_family = theme::MONO.into();
     shared.colors.background = theme::void();
@@ -152,7 +169,6 @@ pub fn init(cx: &mut App) {
     shared.colors.title_bar = theme::void();
     shared.colors.title_bar_border = theme::hairline();
     shared.colors.selection = theme::accent_fill();
-    cx.bind_keys(bindings(&Keymap::default()));
 }
 
 pub const CLOCK_FPS: f32 = 30.0;
@@ -206,6 +222,8 @@ pub struct Shell {
     pages: PageState,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
+    wording: Entity<InputState>,
+    forms: Forms,
     recording: Option<Command>,
     collision: Option<String>,
     scale: Scale,
@@ -236,7 +254,12 @@ impl Shell {
         let reply = cx.new(|cx| InputState::new(window, cx).placeholder("Your own answer"));
         let new_folder = cx.new(|cx| InputState::new(window, cx).placeholder("~/work/project"));
         let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder("What it is for"));
-        let subscriptions = vec![
+        let wording =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Reword it before you approve"));
+        let forms = Forms::new(window, cx);
+        let mut subscriptions = forms.watch(window, cx);
+        subscriptions.extend([
+            cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(
                 &reply,
                 window,
@@ -281,9 +304,9 @@ impl Shell {
                 InputEvent::PressEnter { .. } => shell.run_selected(window, cx),
                 InputEvent::Focus | InputEvent::Blur => {}
             }),
-        ];
+        ]);
         let session = Session::new(workspace.as_ref());
-        Self {
+        let mut shell = Self {
             views: Views::default(),
             workspace,
             session,
@@ -299,6 +322,8 @@ impl Shell {
             pages: PageState::default(),
             new_folder,
             new_goal,
+            wording,
+            forms,
             recording: None,
             collision: None,
             scale: Scale::Percent(100),
@@ -310,7 +335,21 @@ impl Shell {
             revision: 0,
             found: Vec::new(),
             _subscriptions: subscriptions,
-        }
+        };
+        shell.apply_theme(window, cx);
+        shell
+    }
+
+    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let chosen = self.sources().appearance().theme;
+        let system_light = matches!(
+            window.appearance(),
+            WindowAppearance::Light | WindowAppearance::VibrantLight
+        );
+        theme::set_light(theme::light_for(chosen, system_light));
+        dress(Some(window), cx);
+        window.refresh();
+        cx.notify();
     }
 
     #[must_use]
@@ -816,6 +855,7 @@ impl Shell {
             self.open_overlay(Overlay::Settings, window, cx);
         }
         self.pages.tab = tab;
+        self.fill_forms(window, cx);
         cx.notify();
     }
 
@@ -840,12 +880,55 @@ impl Shell {
                 }
             }
         }
+        let reworded = self
+            .reworded(intent, window, cx)
+            .or_else(|| self.drafted(intent, cx))
+            .or_else(|| self.secret_entry(intent, window, cx));
+        let intent = reworded.as_ref().unwrap_or(intent);
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
             Effect::None => {}
         }
+        if *intent == Intent::Close {
+            self.dismiss(window, cx);
+        }
+        if matches!(intent, Intent::Project(_, ProjectChange::Tag(_))) {
+            self.forms
+                .tag
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if let Intent::Ask(text) = intent {
+            self.dismiss(window, cx);
+            let text = text.clone();
+            self.composer
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        if matches!(intent, Intent::Theme(_)) {
+            self.apply_theme(window, cx);
+        }
+        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
+            self.fill_forms(window, cx);
+        }
         cx.notify();
+    }
+
+    fn reworded(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Intent> {
+        if *intent != Intent::ApproveProposal {
+            return None;
+        }
+        let wording = self.wording.read(cx).value().trim().to_owned();
+        if wording.is_empty() {
+            return None;
+        }
+        self.wording
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        Some(Intent::ApproveWording(wording))
     }
 
     pub fn show_keyboard_page(&mut self, cx: &mut Context<Self>) {
@@ -882,6 +965,10 @@ impl Shell {
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
                 self.show_record_tab(number - 1, window, cx);
             }
+            return;
+        }
+        if self.session.overlay() == Some(&Overlay::Settings) {
+            self.settings_key(&keystroke.key, window, cx);
             return;
         }
         if self.session.overlay() != Some(&Overlay::Cards) {

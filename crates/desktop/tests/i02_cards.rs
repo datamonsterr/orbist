@@ -413,11 +413,11 @@ fn appearance_page_changes_size_and_motion(cx: &mut TestAppContext) {
         click(cx, &format!("Size: {percent}%"));
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
         assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
-        assert_seen(cx, &["Translucency: 40%", "Volume: 60%"]);
+        assert_seen(cx, &["Window wash: 40%", "Volume: 60%"]);
     }
     click(cx, "Reduce motion, off");
     assert_seen(cx, &["Reduce motion, on"]);
     assert!(cx.update(|_, cx| cx.reduce_motion()));
-    click(cx, "Translucency: More");
-    assert_seen(cx, &["Translucency: 50%"]);
+    click(cx, "Window wash: More");
+    assert_seen(cx, &["Window wash: 50%"]);
 }

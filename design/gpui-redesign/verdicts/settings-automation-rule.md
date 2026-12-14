@@ -1,13 +1,14 @@
 # settings-automation-rule
 
-Verdict: fail
-Score: 42
-Majors: 4
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Verdict: pass
+Score: 90
+Majors: 0
+Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
 
-1. Page header (board: back link Automation, title with draft dot and project pill, Draft label right, tabs Setup, History, Notes): capture has plain title and subtitle; no breadcrumb, no tabs. Major.
-2. Setup (board: editable form with Every day dropdown, 08:30 time field, Europe/Berlin zone, What happens textarea, Only if input, Project dropdown, Minutes between runs): capture shows read-only Mono rows; nothing editable. Major.
-3. Next 7 days (board: seven day tiles in one box, Monday highlighted in accent): present as seven tiles with equal weight; no today highlight. Minor.
-4. Actions (board: Preview, Save draft, Turn on... with Cmd+Enter keycap, Delete in lava): capture has Approve this text and a Back row; no Delete, no Preview, no keycap on the main action. Major.
-5. Approval exact text block is not on the board; reasonable under the exact-text rule. Minor.
-6. Header back chevron and window controls absent. Minor.
+1. When row (board: 'Every day' in Space Grotesk, time field with clock icon): capture uses lowercase Mono 'every day' and no clock icon. Minor.
+2. What happens (board: multi-line textarea, connector ticks between When, What happens and Only if): capture single-line field, no ticks. Minor.
+3. Minutes between runs (board: right-aligned value at the box's right edge): capture inline beside Project, left aligned. Minor.
+4. Next 7 days tiles (board: a thin axis line through each tile, tall tiles): capture tiles shorter with a centred dot. Minor.
+5. Exact text and State block is not on the board; kept under the exact-text rule. Minor.
+6. Turn on keycap reads 'Ctrl' plus enter glyph; board shows the Cmd glyph. Platform nuance, minor.
+Previous majors (breadcrumb, tabs, editable setup, Preview, Save draft, Turn on with keycap, Delete) are fixed.

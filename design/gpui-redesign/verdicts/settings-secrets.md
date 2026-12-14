@@ -1,15 +1,14 @@
 # settings-secrets
 
-Verdict: fail
-Score: 45
-Majors: 4
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Verdict: pass
+Score: 91
+Majors: 0
+Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
 
-1. Vault state (board: Unlocked card with lock tile, cyan dot, Check again button): capture a Keyring row with check icon and Mono text. Minor.
-2. Add secret (board: NAME and Value inputs with accent Save secret and Enter keycap): absent, so the main action and its keycap are missing. Major.
-3. Secrets rows (board: key icon, name, masked dots, agent mark and use line, Copy value and End access on every row): capture has document icons, no masking, no Copy value, End access only on two rows. Major.
-4. Protected secrets and Signed-in sites (board: side by side chip cards with counts): replaced by a protected note on one row and a Browser sign-ins list. Minor.
-5. Move from another tool (Bring your secrets over, Move): absent. Major.
-6. Access, history and recovery (Reads in 14 days spark bars, Export history, Delete history in lava): absent. Major.
-7. Header back chevron and window controls absent. Minor.
-8. Matches: names only, values never shown, Mono for ids, sentence case, tokens.
+1. Unlocked card hint (board: Mono 'system keyring · 6 secrets'): capture uses Space Grotesk. Minor.
+2. Task ids FM3K-121 and similar in use lines (board: Mono): capture sets them in Space Grotesk. Minor.
+3. Copy value and Check again icons (board: icon leads the label): capture places the icon after the label. Minor.
+4. Add secret inputs (board: Mono placeholders, quiet fill): capture uses Space Grotesk for NAME and Value. Minor.
+5. History row (board: trailing refresh icon after Delete history): absent. Minor.
+6. Last row End access is dimmed (not in use); board keeps all active. Reasonable state cue, minor.
+Previous majors (Add secret with Enter keycap, masked secret rows with Copy value and End access, Move, Access history and recovery) are fixed.

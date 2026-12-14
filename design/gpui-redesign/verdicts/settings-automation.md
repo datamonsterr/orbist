@@ -1,13 +1,13 @@
 # settings-automation
 
-Verdict: fail
-Score: 40
-Majors: 5
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Verdict: pass
+Score: 88
+Majors: 0
+Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
 
-1. Header (board: Pause all switch at right, Search automations field with slash keycap, accent New automation button with N keycap): capture has none; keycap on the main action missing. Major.
-2. Automations list (board: kind icon tile, name, project pill, time, status dot, chevron; five rows including event trigger and disabled): capture has three rows of clock icon, name, Mono summary string and an Open button; no pills, no status dots, no chevron, no event or disabled row. Major.
-3. Kept running section (Dev server on port 3000, Build watcher with this computer pill, Check, Remove in lava): absent. Major.
-4. Pause all (board: switch in header): capture a Pause all button in an All section with a warning icon; different control and place. Minor.
-5. Draft state (board: hollow dot): only the word Draft in Mono. Minor.
-6. Header back chevron and window controls absent. Minor.
+1. Search field (board: magnifier icon at left, slash keycap at right): capture has plain field with neither. Minor.
+2. Header (board: Pause all switch sits beside the subtitle line, lower than the title): capture places it level with the title. Minor.
+3. Row tiles (board: icon tiles outlined and accent-tinted for active rows; dim row for disabled): capture tiles are unoutlined and untinted; Morning review shows a hollow dot where the board shows a filled one (fixture state). Minor.
+4. Kept running hint (board: Mono 'checked 2m ago'): capture sets it in Space Grotesk, Mono only for data. Minor.
+5. Developer group shows Observe in the tab column (not on this board); acceptable per design.md Settings table. Minor.
+Previous majors 1 to 3 (header keycap and search, five rows with pills, dots and chevrons, Kept running section) are fixed.

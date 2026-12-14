@@ -1,13 +1,14 @@
 # settings-panels
 
-Verdict: pass
-Score: 66
-Majors: 0
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Verdict: fail
+Score: 60
+Majors: 1
+Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
 
-1. Miniature (board: dashed drop zones for left top/bottom and right top/bottom, filled bars per panel, centre stage zone): app draws three bars, a centre box with the mark and one right box, with no dashed zones and no top/bottom split. Reads as a live miniature per design.md. Severity: minor.
-2. Rail lists (board: two columns Left rail / Right rail, each with Top and Bottom groups): app stacks Left and Right as two full-width lists with no Top/Bottom grouping. Severity: minor.
-3. Rows (board: drag handle, per-panel icon, project chip, state pill with cyan dot, remove X): every row uses the same monitor icon; no drag handle, chip or remove; pill is a plain outlined button without the dot; row also repeats the state in Mono ("left rail, Collapsed") beside the pill. design.md only requires the pill that cycles Shown/Collapsed/Hidden, which is present. Severity: minor.
-4. Reset (board: "Start over" section, lava "Reset to defaults" with hint, lava Reset button): app shows "Defaults / Layout / Reset panels" in neutral colour, no hint. Severity: minor.
-5. Header lacks back chevron; subtitle copy differs (drag copy not applicable). Severity: minor.
-6. Matches: tab column with Panels as accent, Find a setting, Devices ember dot, Mono values, tokens, sentence case.
+1. Rails (board: Left rail and Right rail columns, each split into Top and Bottom drop groups; rows with drag handle, per-panel icon, project chip, remove X): app stacks Left and Right as full-width lists with no Top/Bottom placement, no drag handle and no remove control, so a panel cannot be placed or moved, only its state cycled. Severity: major.
+2. Miniature (board: dashed drop zones for left top/bottom, right top/bottom, filled bars, glowed stage bar): three bars, a centre box with the mark and one right box; no zones. Severity: minor.
+3. State pill (board: cyan dot + Shown/Collapsed/Hidden): plain outlined button without the dot, and the state repeats in Mono ("left rail, Collapsed") beside it, which is machinery copy. Severity: minor.
+4. Rows (board: distinct icons): same monitor icon on every row. Severity: minor.
+5. Reset (board: "Start over" with lava "Reset to defaults", hint, lava Reset button): neutral "Defaults / Layout / Reset panels", no hint. Severity: minor.
+6. Header (board: subtitle "Drag a panel to move it. Click its state..."): subtitle differs; "Window" label added. Severity: minor.
+7. Matches: tab column with Panels as accent, Find a setting, Devices ember dot, tokens, sentence case, no emoji.

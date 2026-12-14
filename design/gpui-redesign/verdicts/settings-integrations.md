@@ -1,14 +1,13 @@
 # settings-integrations
 
-Verdict: fail
-Score: 38
-Majors: 5
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Verdict: pass
+Score: 90
+Majors: 0
+Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
 
-1. Connected list (board: GitHub as datamonsterr, Google, Slack, MCP server; service icon, status dot, name, account in Mono, permission dots, 3 of 5 count, ... menu, expand chevron): capture shows GitHub, mcp-files, Team search, Old computer tool with a generic routing icon, a switch and an Actions button; no expansion, no counts, no chevrons. Major.
-2. Expanded GitHub permissions (Read repositories Always, Open pull requests Ask me in ember, switches, Check now, Pause, Edit command, Sign out and remove in lava): absent. Major.
-3. Connect grid (GitHub, GitLab, GitHub Enterprise, Bitbucket, Google, Slack, MCP server, Notion, Linear, Atlassian): absent, so nothing can be added. Major.
-4. Commit identity and Orbist inbox cards: absent. Major.
-5. Data section (Delete Google content, Delete Orbist Inbox notes with Delete in lava): absent. Major.
-6. Row text wraps oddly: Mono status string floats above the hint line, misaligned with the name. Minor.
-7. Header back chevron and window controls absent. Minor.
+1. Permission rows Create issues and Delete branches (board: ember 'Ask me' beside an off switch): capture shows 'Off'. Copy nuance, minor.
+2. Connected list (board: four services, MCP server named 'MCP server' with grey dot): capture lists five including mcp-files with a Show command link, extra rows are fixture data. Not a defect.
+3. Commit identity Edit (board: plain text link): capture draws a bordered button. Minor.
+4. Data rows and Commit identity titles are bold; board uses regular weight. Minor.
+5. GitHub Enterprise tile lacks the board's icon alignment and label is cramped against the edge. Minor.
+Previous majors (expanded GitHub permissions, Connect grid, Commit identity, Orbist inbox, Data section, row structure) are fixed.

@@ -97,7 +97,6 @@ async fn legacy_recover_adapter_receipt() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E06"]
 async fn recover_native_receipt() -> Result<(), Box<dyn std::error::Error>> {
     for driver in ["codex app-server", "claude", "agy acp"] {
         check_receipt_recovery(Action::NativeRuntime(driver)).await?;

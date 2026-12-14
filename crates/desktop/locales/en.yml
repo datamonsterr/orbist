@@ -654,6 +654,7 @@ _version: 1
 "Use default": "Use default"
 "Use on": "Use on"
 "Use what is already there": "Use what is already there"
+"Use {account}": "Use {account}"
 "Used": "Used"
 "Used in": "Used in"
 "Value": "Value"

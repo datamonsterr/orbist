@@ -280,12 +280,21 @@ pub fn tile(glyph: &str, color: gpui::Hsla) -> AnyElement {
 }
 
 pub fn popup(items: impl IntoIterator<Item = AnyElement>) -> AnyElement {
+    floating(false, items)
+}
+
+pub fn floating(above: bool, items: impl IntoIterator<Item = AnyElement>) -> AnyElement {
     gpui::deferred(
         card()
             .absolute()
-            .top_full()
+            .map(|card| {
+                if above {
+                    card.bottom_full().mb(px(4.0))
+                } else {
+                    card.top_full().mt(px(4.0))
+                }
+            })
             .right_0()
-            .mt(px(4.0))
             .min_w(px(220.0))
             .p(px(4.0))
             .bg(theme::raised())

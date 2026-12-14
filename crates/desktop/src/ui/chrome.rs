@@ -6,6 +6,7 @@ use gpui_component::TitleBar;
 use gpui_component::status_bar::StatusBar;
 
 use super::Shell;
+use super::boards::{act, floating, item};
 use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::stage::{self, state_color};
@@ -13,8 +14,10 @@ use super::views;
 use crate::cues::Cue;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Provider};
+use crate::pages::Intent;
 use crate::pages::SettingsTab;
 use crate::session::{Overlay, Panel, Stage};
+use crate::sources::AccountChange;
 use crate::sources::Visibility;
 use crate::theme;
 
@@ -292,22 +295,51 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     rail.into_any_element()
 }
 
-pub fn status_bar(shell: &Shell) -> AnyElement {
+fn account_menu(shell: &Shell, provider: Provider, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let name = format!("meter-{}", provider.name());
+    if shell.pages.menu.as_deref() != Some(name.as_str()) {
+        return None;
+    }
+    let board = shell.sources().intelligence();
+    let choices: Vec<_> = board
+        .accounts
+        .iter()
+        .filter(|account| account.provider == provider.name())
+        .map(|account| {
+            let glyph = if account.id() == board.mate_account {
+                "check"
+            } else {
+                "dots"
+            };
+            item(
+                tr!("Use {account}", account = account.id()),
+                glyph,
+                account.name.clone(),
+                Intent::Account(account.id(), AccountChange::FirstMate),
+                cx,
+            )
+            .into_any_element()
+        })
+        .collect();
+    Some(floating(true, choices))
+}
+
+pub fn status_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let branch = shell
         .workspace
         .first_mate(shell.session.active())
         .and_then(|mate| mate.branch.clone());
-    let meter = |provider: Provider, used: u8| {
+    let meter = |provider: Provider, used: u8, cx: &mut Context<Shell>| {
         let label = tr!("{a0} quota {used}% used", a0 = provider.name(), used = used);
         let color = if used >= 80 {
             theme::ember()
         } else {
             theme::accent()
         };
-        control(
-            gpui::SharedString::from(format!("quota-{}", provider.name())),
-            Role::Meter,
+        let button = act(
             label,
+            Intent::Menu(format!("meter-{}", provider.name())),
+            cx,
         )
         .flex()
         .items_center()
@@ -331,7 +363,12 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
                         .w(px(0.4 * f32::from(used)))
                         .bg(color),
                 ),
-        )
+        );
+        div()
+            .relative()
+            .flex_none()
+            .child(button)
+            .children(account_menu(shell, provider, cx))
     };
     let mut left = div().flex().items_center().gap(px(16.0));
     if let Some(branch) = branch {
@@ -365,7 +402,8 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
             .workspace
             .quotas()
             .iter()
-            .map(|quota| meter(quota.provider, quota.used_percent)),
+            .map(|quota| meter(quota.provider, quota.used_percent, cx))
+            .collect::<Vec<_>>(),
     );
     StatusBar::new()
         .left(left)
@@ -537,6 +575,6 @@ pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyE
                     right_rail(shell, cx)
                 }),
         )
-        .child(status_bar(shell))
+        .child(status_bar(shell, cx))
         .into_any_element()
 }

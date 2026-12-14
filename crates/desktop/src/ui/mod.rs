@@ -1,4 +1,4 @@
-mod boards;
+pub(crate) mod boards;
 mod card_figures;
 mod card_parts;
 mod cards;
@@ -445,6 +445,10 @@ impl Shell {
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.recording = None;
+        if self.pages.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
         self.session.dismiss();
         self.session.repair_focus(self.workspace.as_ref());
         self.sync_focus(window, cx);

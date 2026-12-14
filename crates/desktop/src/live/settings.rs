@@ -825,7 +825,12 @@ impl IntelligenceSource for Home {
         let mate_account = accounts
             .iter()
             .find(|account| account.first_mate)
-            .map_or_else(String::new, |account| account.sign_in.identity.clone());
+            .map_or_else(String::new, |account| {
+                format!(
+                    "{:?} · {}",
+                    account.sign_in.harness, account.sign_in.identity
+                )
+            });
         let mate_model = self
             .slots()
             .into_iter()

@@ -469,3 +469,28 @@ fn the_viewer_saves_the_picture_by_button_or_key(cx: &mut TestAppContext) {
     );
     assert_seen(cx, &[&format!("Save, {}", keycap("s"))]);
 }
+
+#[gpui::test]
+fn a_status_bar_meter_switches_the_account_in_place(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    let chosen = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| shell.sources().intelligence().mate_account)
+    };
+    let meter = "Claude quota 62% used";
+    click(cx, meter);
+    let other = shell.read_with(cx, |shell, _| {
+        let board = shell.sources().intelligence();
+        board
+            .accounts
+            .iter()
+            .map(orbist_desktop::sources::Account::id)
+            .find(|id| id.starts_with("Claude") && *id != board.mate_account)
+            .expect("a second Claude account")
+    });
+    click(cx, &format!("Use {other}"));
+    assert_eq!(chosen(cx), other);
+    assert!(!seen(cx, &format!("Use {other}")));
+    click(cx, meter);
+    press(cx, "escape");
+    assert!(!seen(cx, &format!("Use {other}")));
+}

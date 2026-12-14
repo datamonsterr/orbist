@@ -297,6 +297,6 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .child(question)
                 .child(sign_in()),
         )
-        .child(status_bar(shell))
+        .child(status_bar(shell, cx))
         .into_any_element()
 }

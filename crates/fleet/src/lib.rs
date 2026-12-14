@@ -10,12 +10,14 @@ mod orders;
 mod persisted;
 mod replica;
 mod session;
+mod wire;
 
 pub use checkpoint::{
     Captured, Checkpoint, CheckpointError, RECOVERY_TARGET, TurnEvidence, capture, restore,
 };
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};
+pub use wire::{Follower, Relay, Remote, Reply, Request};
 pub const CONSENT_GATE: &str = "consent-gate";
 pub use device::Device;
 pub use durable::{Durable, Replicated};

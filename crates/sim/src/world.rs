@@ -1,16 +1,22 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs,
+    net::SocketAddr,
     path::{Path, PathBuf},
     process,
-    sync::atomic::{AtomicU64, Ordering},
+    sync::{
+        Arc,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::Duration,
 };
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::Need;
 use orbist_engine::execution::{Custodian, Judge, Telemetry};
-use orbist_fleet::{Fence, Link, Replica, Replicated, Topology};
-use orbist_protocol::{PeerIdentity, Role, TaskOrder};
+use orbist_fleet::{Fence, Link, Relay, Remote, Replica, Replicated, Topology};
+use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
+use orbist_protocol::{NodeKey, PeerIdentity, Role, TailnetId, TaskOrder};
 use orbist_store::Store;
 use secrecy::SecretString;
 
@@ -52,8 +58,14 @@ impl Drop for Scratch {
     }
 }
 
+const REPLICATION_PORT: u16 = 4101;
+const REPLICATION_DEADLINE: Duration = Duration::from_secs(2);
+
+pub(crate) type Follower = Remote<MemoryTransport>;
+
 struct Holder {
     link: Link,
+    transport: Arc<MemoryTransport>,
     _directory: Scratch,
 }
 
@@ -63,6 +75,8 @@ pub(crate) struct World {
     down: BTreeSet<String>,
     cuts: BTreeSet<(String, String)>,
     replicas: BTreeMap<String, Holder>,
+    network: MemoryNetwork,
+    relay: Option<Relay>,
     projects: Vec<String>,
     pub(crate) checkpoints: Checkpoints,
     pub(crate) service: Service,
@@ -135,37 +149,25 @@ fn pair(first: &str, second: &str) -> (String, String) {
     (low, high)
 }
 
-fn open(name: &str, home: &str) -> Result<Holder, Unsupported> {
-    let directory = Scratch::new()?;
-    let store = Store::open(&directory.path().join("orbist.redb")).map_err(|_| FAILED)?;
-    let topology = Topology {
-        data_voters: vec![home.to_owned()],
-        witness: None,
-    };
-    let replica = Replica::open(name, store, topology).map_err(|_| FAILED)?;
-    Ok(Holder {
-        link: Link::new(replica),
-        _directory: directory,
-    })
-}
-
 impl World {
-    pub(crate) fn new(home: &str) -> Self {
+    pub(crate) fn new(home: &str, network: MemoryNetwork) -> Self {
         let mut world = Self {
             home: home.to_owned(),
+            network,
+            relay: Relay::start().ok(),
             peak_writers: 1,
             ..Self::default()
         };
         world
             .custodian
             .hold(SECRET, SecretString::from("sim-secret".to_owned()));
-        if let Ok(holder) = open(home, home) {
+        if let Ok(holder) = world.open(home) {
             world.replicas.insert(home.to_owned(), holder);
         }
         world
     }
 
-    pub(crate) fn home_journal(&self) -> Option<Replicated> {
+    pub(crate) fn home_journal(&self) -> Option<Replicated<Follower>> {
         self.journal(&self.home).ok()
     }
 
@@ -175,7 +177,6 @@ impl World {
         } else {
             self.down.insert(name.to_owned());
         }
-        self.refresh(&self.home);
     }
 
     pub(crate) fn set_connected(&mut self, first: &str, second: &str, connected: bool) {
@@ -184,7 +185,6 @@ impl World {
         } else {
             self.cuts.insert(pair(first, second));
         }
-        self.refresh(&self.home);
     }
 
     pub(crate) fn running(&self, name: &str) -> bool {
@@ -195,23 +195,39 @@ impl World {
         !self.cuts.contains(&pair(first, second))
     }
 
-    pub(crate) fn refresh(&self, viewer: &str) {
-        for (name, holder) in &self.replicas {
-            if self.running(name) && self.connected(name, viewer) {
-                holder.link.restore();
-            } else {
-                holder.link.sever();
-            }
-        }
+    fn open(&self, name: &str) -> Result<Holder, Unsupported> {
+        let directory = Scratch::new()?;
+        let store = Store::open(&directory.path().join("orbist.redb")).map_err(|_| FAILED)?;
+        let topology = Topology {
+            data_voters: vec![self.home.clone()],
+            witness: None,
+        };
+        let link = Link::new(Replica::open(name, store, topology).map_err(|_| FAILED)?);
+        let host = u8::try_from(self.replicas.len() + 1).map_err(|_| FAILED)?;
+        let identity = PeerIdentity {
+            node_key: NodeKey(format!("node-{name}")),
+            tailnet_id: TailnetId("team".to_owned()),
+            device_name: name.to_owned(),
+        };
+        let address = SocketAddr::from(([100, 64, 1, host], REPLICATION_PORT));
+        let transport = Arc::new(self.network.bind(identity, address));
+        self.relay
+            .as_ref()
+            .ok_or(FAILED)?
+            .serve(Arc::clone(&transport), link.clone(), |_| true);
+        Ok(Holder {
+            link,
+            transport,
+            _directory: directory,
+        })
     }
 
     pub(crate) fn enlist(&mut self, name: &str, role: Role) -> Result<bool, Unsupported> {
         if !matches!(role, Role::Standby | Role::Witness) {
             return Ok(false);
         }
-        let holder = open(name, &self.home)?;
+        let holder = self.open(name)?;
         self.replicas.insert(name.to_owned(), holder);
-        self.refresh(&self.home);
         let home = self.replica(&self.home)?;
         let mut peers = self.peers(&self.home);
         let joined = if role == Role::Witness {
@@ -230,11 +246,23 @@ impl World {
             .ok_or(Unsupported("device holds no replica"))
     }
 
-    pub(crate) fn peers(&self, name: &str) -> Vec<Link> {
+    pub(crate) fn follower(&self, viewer: &str, name: &str) -> Result<Follower, Unsupported> {
+        let local = self.replicas.get(viewer).ok_or(FAILED)?;
+        let remote = self.replicas.get(name).ok_or(FAILED)?;
+        Ok(Remote::new(
+            self.relay.clone().ok_or(FAILED)?,
+            Arc::clone(&local.transport),
+            remote.transport.local_identity().clone(),
+            remote.transport.local_address(),
+            REPLICATION_DEADLINE,
+        ))
+    }
+
+    pub(crate) fn peers(&self, viewer: &str) -> Vec<Follower> {
         self.replicas
-            .iter()
-            .filter(|(peer, _)| *peer != name)
-            .map(|(_, holder)| holder.link.clone())
+            .keys()
+            .filter(|name| name.as_str() != viewer)
+            .filter_map(|name| self.follower(viewer, name).ok())
             .collect()
     }
 
@@ -267,9 +295,8 @@ impl World {
             .ok_or(Unsupported("no writer"))
     }
 
-    pub(crate) fn journal(&self, viewer: &str) -> Result<Replicated, Unsupported> {
+    pub(crate) fn journal(&self, viewer: &str) -> Result<Replicated<Follower>, Unsupported> {
         let writer = self.writer(viewer)?;
-        self.refresh(&writer);
         Ok(Replicated::new(self.replica(&writer)?, self.peers(&writer)))
     }
 
@@ -277,7 +304,6 @@ impl World {
         if !self.running(&self.home) {
             return;
         }
-        self.refresh(&self.home);
         if let Ok(home) = self.replica(&self.home) {
             let _not_leading = home.lock().replicate(&mut self.peers(&self.home)).is_err();
         }

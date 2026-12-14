@@ -5429,6 +5429,9 @@ dependencies = [
 [[package]]
 name = "orbist-policy"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "orbist-protocol"

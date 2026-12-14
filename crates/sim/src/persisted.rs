@@ -1,0 +1,16 @@
+use crate::Sim;
+use orbist_fleet::Coordinator;
+use orbist_net::Transport;
+use orbist_store::{Store, StoreError};
+use std::path::Path;
+
+impl Sim {
+    pub fn reopen_home(&mut self, path: &Path) -> Result<(), StoreError> {
+        let home = &self.nodes[&self.home].transport;
+        let identity = home.local_identity().clone();
+        let address = home.local_address();
+        self.coordinator = Coordinator::new(identity.clone(), address);
+        self.coordinator = Coordinator::restore(identity, address, Store::open(path)?)?;
+        Ok(())
+    }
+}

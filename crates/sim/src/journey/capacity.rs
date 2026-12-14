@@ -82,6 +82,10 @@ impl Sim {
             {
                 self.said(agent)
             }
+            Record::Accounts | Record::LiveTokens(_) | Record::LeaseHolder(_) => {
+                self.lease_record(device, record)
+            }
+            Record::LoginHolder(_) | Record::LoginEpoch(_) => self.lease_record(device, record),
             Record::DiscoveredDrivers => self.discovered_drivers(),
             Record::RoleBinding(role) => self.role_bound(role),
             Record::AvailableModels(account) => self.available_models(account),

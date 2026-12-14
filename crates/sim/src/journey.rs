@@ -539,7 +539,7 @@ impl Sim {
             || self.relocate(device, action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
-            || self.run_native(action)?
+            || self.run_native(device, action)?
             || self.allocate(device, action)?
             || self.control_browser(device, action)?
             || self.artifact(device, action)?

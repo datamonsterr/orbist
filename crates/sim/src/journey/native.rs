@@ -1,11 +1,12 @@
 use std::path::Path;
 
 use orbist_engine::execution::{
-    AgentError, Harness, Installed, ORBIST_ACTIONS, RoleBinding, Selection, Toolset,
-    account_models, agent_launches, bind_role, discovered, driver_name, held_agents, launch_agent,
-    list_account_models, logins, prompt_turn, record_discovery, record_login, role_binding,
-    selection, set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting,
-    steer_turn, toolset, transcript,
+    AgentError, Harness, Installed, Lease, LeaseError, ORBIST_ACTIONS, RoleBinding, Selection,
+    Toolset, account_models, agent_launches, begin_refresh, bind_role, discovered, driver_name,
+    finish_agent, finish_refresh, held_agents, import_login, launch_agent, lease,
+    list_account_models, logins, prompt_turn, record_discovery, role_binding, selection,
+    set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting,
+    steer_turn, toolset, transcript, transfer_lease,
 };
 
 use super::{Action, Record, Unsupported};
@@ -24,7 +25,54 @@ impl Sim {
         Ok(setting(&journal, "driver").map_err(|_| FAILED)?.value)
     }
 
-    pub(super) fn run_native(&mut self, action: Action<'_>) -> Result<bool, Unsupported> {
+    fn run_login(&mut self, device: &str, action: Action<'_>) -> Result<bool, Unsupported> {
+        match action {
+            Action::ImportLogin(provider, account, origin) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                import_login(&mut journal, account, provider, device, origin)
+                    .map_err(|_| FAILED)?;
+                self.sign_in(device, account);
+            }
+            Action::TransferLease(account, target, epoch) => {
+                self.transfer(account, target, epoch)?;
+            }
+            Action::RefreshLogin(account, epoch) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                let outcome = begin_refresh(&mut journal, account, device, epoch);
+                if outcome.is_ok() && !self.world.faults.contains_key("delay refresh response") {
+                    finish_refresh(&mut journal, account).map_err(|_| FAILED)?;
+                }
+                self.refused(outcome)?;
+            }
+            Action::LoginFixture(..) => {}
+            Action::Deliver("refresh response") => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                let waiting: Vec<String> = logins(&journal)
+                    .map_err(|_| FAILED)?
+                    .into_iter()
+                    .map(|login| login.account)
+                    .collect();
+                for account in waiting {
+                    finish_refresh(&mut journal, &account).map_err(|_| FAILED)?;
+                }
+            }
+            Action::Finish(agent) if self.launched(agent)? => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                finish_agent(&mut journal, agent).map_err(|_| FAILED)?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn run_native(
+        &mut self,
+        device: &str,
+        action: Action<'_>,
+    ) -> Result<bool, Unsupported> {
+        if self.run_login(device, action)? {
+            return Ok(true);
+        }
         match action {
             Action::NativeRuntime(driver) => {
                 let home = self.home.clone();
@@ -42,10 +90,6 @@ impl Sim {
                 let mut journal = self.world.journal(&self.world.home)?;
                 record_discovery(&mut journal, &self.coordinator, &peer, machine, &found)
                     .map_err(|_| FAILED)?;
-            }
-            Action::ImportLogin(provider, account, _) => {
-                let mut journal = self.world.journal(&self.world.home)?;
-                record_login(&mut journal, account, provider).map_err(|_| FAILED)?;
             }
             Action::LaunchAgent(agent, account) => {
                 let mut journal = self.world.journal(&self.world.home)?;
@@ -114,7 +158,9 @@ impl Sim {
             }
             Action::Replay(agent) if self.speaks_acp(agent)? => {}
             Action::Fault(fault)
-                if fault.contains("concurrent") || fault == "lose steering acknowledgement" =>
+                if fault.contains("concurrent")
+                    || fault == "lose steering acknowledgement"
+                    || fault == "delay refresh response" =>
             {
                 self.world.faults.insert(fault.to_owned(), fault.to_owned());
             }
@@ -140,6 +186,72 @@ impl Sim {
         }
         listed.sort();
         Ok(listed)
+    }
+
+    fn launched(&self, agent: &str) -> Result<bool, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        Ok(agent_launches(&journal)
+            .map_err(|_| FAILED)?
+            .iter()
+            .any(|launch| launch.agent == agent))
+    }
+
+    fn refused<T>(&mut self, outcome: Result<T, LeaseError>) -> Result<Option<T>, Unsupported> {
+        match outcome {
+            Ok(value) => Ok(Some(value)),
+            Err(LeaseError::Journal(_) | LeaseError::Login(_) | LeaseError::Unknown) => Err(FAILED),
+            Err(refusal) => {
+                let home = self.home.clone();
+                self.world.refuse(&home, &refusal.to_string())?;
+                Ok(None)
+            }
+        }
+    }
+
+    fn transfer(&mut self, account: &str, target: &str, epoch: u64) -> Result<(), Unsupported> {
+        let mut journal = self.world.journal(&self.world.home)?;
+        let outcome = transfer_lease(&mut journal, account, target, epoch);
+        if let Some(moved) = self.refused(outcome)? {
+            self.world.signed_in.retain(|(_, known)| known != account);
+            self.sign_in(&moved.holder, account);
+        }
+        Ok(())
+    }
+
+    fn holder(&self, account: &str) -> Result<Option<Lease>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        lease(&journal, account).map_err(|_| FAILED)
+    }
+
+    pub(super) fn lease_record(
+        &self,
+        device: &str,
+        record: Record<'_>,
+    ) -> Result<Vec<String>, Unsupported> {
+        Ok(match record {
+            Record::Accounts => {
+                let journal = self.world.journal(&self.world.home)?;
+                logins(&journal)
+                    .map_err(|_| FAILED)?
+                    .into_iter()
+                    .map(|login| login.account)
+                    .collect()
+            }
+            Record::LiveTokens(account) => self
+                .holder(account)?
+                .filter(|lease| lease.holder == device)
+                .map_or_else(Vec::new, |_| vec![format!("token:{account}")]),
+            Record::LeaseHolder(account) => self.holder(account)?.map_or_else(Vec::new, |lease| {
+                vec![format!("{}:{}", lease.holder, lease.epoch)]
+            }),
+            Record::LoginHolder(account) => self
+                .holder(account)?
+                .map_or_else(Vec::new, |lease| vec![lease.holder]),
+            Record::LoginEpoch(account) => self
+                .holder(account)?
+                .map_or_else(Vec::new, |lease| vec![lease.epoch.to_string()]),
+            _ => return Err(Unsupported("record")),
+        })
     }
 
     fn speaks_acp(&self, agent: &str) -> Result<bool, Unsupported> {

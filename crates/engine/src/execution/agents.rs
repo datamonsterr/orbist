@@ -187,6 +187,10 @@ pub fn launch_agent(
     Ok(launch)
 }
 
+pub fn finish_agent(journal: &mut impl Durable, agent: &str) -> Result<(), ReplicaError> {
+    journal.record(&[journal::delete(format!("{AGENTS}{agent}"))])
+}
+
 pub fn agent_launches(journal: &impl Durable) -> Result<Vec<AgentLaunch>, ReplicaError> {
     journal::scan(journal, AGENTS)
 }

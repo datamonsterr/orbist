@@ -300,7 +300,6 @@ async fn serialize_provider_accounts() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E31"]
 async fn import_local_only() -> Result {
     for provider in ["codex", "claude", "antigravity"] {
         let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
@@ -436,7 +435,6 @@ async fn deny_revoked_lease() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E36"]
 async fn keep_bound_on_origin() -> Result {
     for kind in ["system", "OS-keychain-only", "enterprise-bound"] {
         let mut sim = support::fleet(&[("origin", Role::Worker), ("other", Role::Worker)]).await?;

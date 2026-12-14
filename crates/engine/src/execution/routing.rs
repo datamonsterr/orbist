@@ -18,6 +18,7 @@ use super::binding::unreconciled;
 use super::{
     gate::{policy_revision, queued_key, turn_key},
     judgment::{Judge, judge},
+    lease::lease,
     models::{Model, SlotError, launch_model},
     placement::{Machine, Need, Unplaced, place},
     quota::{Allowance, allowance, costs},
@@ -234,6 +235,8 @@ pub enum Blocked {
     MachineGone,
     #[error("model unavailable")]
     ModelGone,
+    #[error("login held elsewhere")]
+    LeaseElsewhere,
     #[error("account not allowed for this project")]
     OutOfScope,
     #[error("capacity exhausted")]
@@ -456,6 +459,9 @@ fn available(
     }
     if let Some(withdrawal) = withdrawn(journal, &selection.account)? {
         return Err(Blocked::Withdrawn(withdrawal));
+    }
+    if lease(journal, &selection.account)?.is_some_and(|held| held.holder != selection.machine) {
+        return Err(Blocked::LeaseElsewhere);
     }
     if account_models(journal, &selection.account)?
         .is_some_and(|listed| !listed.contains(&selection.model))

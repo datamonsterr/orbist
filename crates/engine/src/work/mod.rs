@@ -13,6 +13,7 @@ mod questions;
 mod registry;
 mod retention;
 mod spec;
+mod spent;
 mod turns;
 
 pub use advice::{
@@ -58,6 +59,7 @@ pub use spec::{
     Layout, Published, SpecError, layout, maintenance, private_instructions, publish_spec,
     record_outcome, replace_spec, save_instructions, set_maintenance, spec_digest,
 };
+pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
     finish_turn, follow_worktree, turn_completed,

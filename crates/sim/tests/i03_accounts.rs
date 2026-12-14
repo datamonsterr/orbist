@@ -21,7 +21,6 @@ async fn restrict_account_hosts() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E08"]
 async fn race_spent_answer() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["before commit", "after commit"] {
         let mut sim = support::fleet(&[

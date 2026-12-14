@@ -11,7 +11,7 @@ use orbist_engine::{
     execution,
     work::{self, Outcome, Report, SubmitError, Unusable},
 };
-use orbist_protocol::{Capture, Command, Order, RequestId};
+use orbist_protocol::{Capture, Command, NodeKey, Order, PeerIdentity, RequestId};
 use support::{home, scratch};
 
 const TARGET: NavigationTarget = NavigationTarget::Global;
@@ -331,4 +331,28 @@ fn teach_and_recall() {
         work::copy_runbook(&mut home, alpha, "absent", beta),
         Err(work::MemoryError::Unknown)
     ));
+}
+
+#[test]
+fn a_spent_hold_is_released_only_by_an_enrolled_sender() {
+    let path = scratch("spent");
+    let mut home = home(&path);
+    let task = TaskId("t".into());
+    let stranger = PeerIdentity {
+        node_key: NodeKey("node-stranger".into()),
+        ..home.identity().clone()
+    };
+    let owner = home.identity().clone();
+    work::hold_spent(&mut home, &task).unwrap();
+
+    let worker = owner.node_key.clone();
+    assert!(matches!(
+        work::answer_spent(&mut home, &stranger, &task, "continue", &worker),
+        Err(work::SpentError::Sender(_))
+    ));
+    assert_eq!(
+        work::answer_spent(&mut home, &owner, &task, "wait", &worker).unwrap(),
+        None
+    );
+    assert_eq!(work::spent_decisions(&home).unwrap(), Vec::<String>::new());
 }

@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use orbist_domain::tasks::TaskId;
 use orbist_engine::execution::{
     Refused, Request, Scrubber, held_reason, payload, policy_revision, redeem, setting,
 };
@@ -24,6 +25,7 @@ mod preferences;
 mod quota;
 pub(crate) mod recovery;
 pub(crate) mod settings;
+mod spent;
 pub(crate) mod steering;
 mod turns;
 mod work;
@@ -367,6 +369,12 @@ impl Sim {
             Action::Approve(preference, "personal") => {
                 self.promote_personal(device, preference)?;
             }
+            Action::Hold(task, "spent") => {
+                orbist_engine::work::hold_spent(&mut self.coordinator, &TaskId(task.to_owned()))
+                    .map_err(|_| FAILED)?;
+            }
+            Action::RaceAnswers(task, first, second) => self.race_answers(task, first, second)?,
+            Action::Replay(task) if self.answer_again(device, task)? => {}
             Action::Hold(task, _) => self.hold_task(task)?,
             Action::Launch(_) if !self.may_launch()? => {}
             Action::Quota(account, window, remaining) => {
@@ -515,6 +523,9 @@ impl Sim {
                 Ok(completed)
             }
             Record::Evidence(task) => self.evidence(task),
+            Record::Decisions => {
+                orbist_engine::work::spent_decisions(&self.coordinator).map_err(|_| FAILED)
+            }
             Record::Recall(name) => self.recalled(name),
             Record::Preferences(name) => self.preferred(name),
             Record::Remaining(account) => self.remaining(account),

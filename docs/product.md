@@ -1,6 +1,10 @@
 # Orbist product specification
 
 Orbist's target is a Rust and GPUI desktop app for solo product builders on macOS, Linux and Windows.
+Native SwiftUI for iPhone and iPad (iOS 18+) and Kotlin/Compose for Android 10+ provide remote views of the active Rust coordinator. Phones never execute agent work or serve as coordinators, workers or voters.
+
+Planning recommendation only, with no committed schedule. Establish the Linux/macOS core first, then integrate both phone clients, then address Windows as a separate desktop target.
+
 Start with a fresh workspace. Ask the global first mate or a project's first mate to plan and delegate to crewmates with their own tasks and working copies.
 Review results and decisions as cards. Add computers over Tailscale for more capacity and continued work when the laptop closes.
 
@@ -82,6 +86,8 @@ Verify diagnostics preview and sharing controls, disclosure for audit/usage/feed
 ### I07 · Devices, phones and recovery
 
 Exercise the window, headless helper, command entry points, remote views and native iOS and Android client journeys at their documented parity levels.
+On each phone start with the local sample before pairing. Verify sample actions stay isolated from real work. Join a coordinator, switch between Global and two projects, send an ask, inspect tasks and cards and answer a decision in the intended conversation. Preserve selection and drafts across reconnect. A project filter alone cannot establish separate conversations.
+Bind each request to the paired identities and current grants. Reject changed identities, expired approvals and revoked clients, including queued writes on reconnect. Show unsupported actions as unavailable with a reason and never send an unsupported request. After failover verify the new authority, reconcile pending replies and resume the same task without repeating an approval or effect. See [mobile verification and gaps](mobile.md#verification).
 Test LAN, authorized SSH and built-in or system Tailscale paths, pairing, role changes, sign-in on the executing device, removal/rejoin, updates, task move, home move and standby takeover.
 A device answers with its pinned identity before its address counts.
 Reopen a view mid-move and recover all six steps, including the receiving machine’s progress. With an older peer, fall back to stage and text without requesting unsupported progress fields.

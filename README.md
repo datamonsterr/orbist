@@ -2,7 +2,7 @@
 
 Use Global for a briefing across projects. Switch tabs to continue a project’s own conversation. Pair a worker over Tailscale, set what it may run, and let the first mate place work. Routine progress stays on the board. Decisions that need you come back to the conversation.
 
-**Foundation stage.** This repository contains Rust libraries, compatibility tests, a product specification and the GPUI design. The desktop, network transport, configuration sync and agent execution remain to be built.
+**Foundation stage.** This repository contains Rust libraries, compatibility tests, the GPUI design and both native [mobile apps](docs/mobile.md) imported from the pinned fork. Start with the local sample on iPhone/iPad (iOS 18+, SwiftUI) or Android (10+, Kotlin/Compose). Live use needs the Rust coordinator. The desktop, coordinator transport, configuration sync and agent execution remain to be built.
 
 [Product requirements](docs/product.md) · [Migration inventory](docs/infinitary-coverage.md) · [GPUI design](design/gpui-redesign/design.md) · [Interactive reference](design/gpui-redesign/orbist.html) · [Brand and mark](design/gpui-redesign/canvas/Brand.dc.html)
 
@@ -40,3 +40,5 @@ Orbist owns task identity, placement, consent and recovery. An execution adapter
 ## Delivery
 
 Pull requests to main and pushes to main run the same gate. Manual runs and version tags matching `v*` also produce a source archive with SHA-256 checksums after the gate passes. Download the artifact from GitHub Actions. This workflow does not sign or distribute a desktop build.
+
+[Android](.github/workflows/mobile-android.yml) and [iOS](.github/workflows/mobile-ios.yml) CI filter PRs and main pushes to related changes. See [mobile checks and private artifacts](docs/mobile.md#verification) and [privacy](docs/mobile.md#privacy). No public releases or hosted Orbist services are available.

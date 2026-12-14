@@ -1,0 +1,170 @@
+mod support;
+use orbist_protocol::Role;
+use orbist_sim::journey::{Action, Record};
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E03"]
+async fn isolate_delivery_batch() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
+    sim.act("home", Action::Grant("A", "check"))?;
+    sim.act("home", Action::Grant("B", "review"))?;
+    sim.act("home", Action::Batch("A,B"))?;
+    sim.act("left", Action::Edit("src/main", "v1"))?;
+    sim.act("right", Action::Edit("src/main", "v2"))?;
+    sim.act("left", Action::Check("A", "failed"))?;
+    sim.act("right", Action::Check("B", "passed"))?;
+    sim.act("home", Action::Pause("A"))?;
+    assert_eq!(sim.history("left", Record::File("src/main"))?, ["v1"]);
+    assert_eq!(sim.history("right", Record::File("src/main"))?, ["v2"]);
+    assert_eq!(sim.history("home", Record::Grants("A"))?, ["check"]);
+    assert_eq!(sim.history("home", Record::Grants("B"))?, ["review"]);
+    assert_eq!(sim.history("home", Record::Completed)?, ["B"]);
+    assert_eq!(sim.history("home", Record::Queue)?, ["A"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E04"]
+async fn deliver_authorized_revision() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[
+        ("author", Role::Worker),
+        ("reviewer", Role::Worker),
+        ("forge", Role::Worker),
+    ])
+    .await?;
+    sim.act(
+        "home",
+        Action::Grant("app", "check+pr+review+merge+deploy+notify"),
+    )?;
+    sim.act("author", Action::Edit("app", "v2"))?;
+    sim.act("author", Action::Check("v2", "passed"))?;
+    sim.act("author", Action::Release("pr", "v2"))?;
+    sim.act("reviewer", Action::Review("v2", "approved"))?;
+    sim.act("home", Action::Release("merge", "v2"))?;
+    sim.act("home", Action::Release("deploy", "v2"))?;
+    sim.act("home", Action::Release("notify", "v2"))?;
+    assert_eq!(
+        sim.history("home", Record::Evidence("v2"))?,
+        ["check:passed", "reviewer:approved"]
+    );
+    assert_eq!(
+        sim.history("forge", Record::Effects)?,
+        ["pr:v2", "merge:v2", "deploy:v2", "notify:v2"]
+    );
+    assert!(sim.history("home", Record::Prompts)?.is_empty());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E07"]
+async fn wait_for_deploy_grant() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker), ("forge", Role::Worker)]).await?;
+    sim.act("home", Action::Grant("app", "merge"))?;
+    sim.act("worker", Action::Release("merge", "v2"))?;
+    sim.act("worker", Action::Release("deploy", "v2"))?;
+    sim.kill("home");
+    sim.restart("home");
+    assert_eq!(sim.history("forge", Record::Effects)?, ["merge:v2"]);
+    assert_eq!(sim.history("home", Record::Queue)?, ["deploy:v2"]);
+    sim.act("home", Action::Grant("app", "deploy"))?;
+    sim.act("home", Action::Replay("deploy:v2"))?;
+    assert_eq!(
+        sim.history("forge", Record::Effects)?,
+        ["merge:v2", "deploy:v2"]
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E08"]
+async fn reconcile_delivery_timeout() -> Result<(), Box<dyn std::error::Error>> {
+    for step in ["pr", "merge", "deploy"] {
+        for point in ["before intent", "after intent", "after effect"] {
+            let mut sim =
+                support::fleet(&[("worker", Role::Worker), ("forge", Role::Worker)]).await?;
+            sim.act("home", Action::Grant("app", step))?;
+            sim.act("worker", Action::CrashAt(point))?;
+            sim.act("worker", Action::Release(step, "v2"))?;
+            sim.restart("worker");
+            let count = usize::from(point == "after effect");
+            assert_eq!(sim.history("forge", Record::Effects)?.len(), count);
+            sim.partition("worker", "forge");
+            sim.act("worker", Action::Replay(step))?;
+            assert_eq!(sim.history("home", Record::Queue)?, [step]);
+            assert_eq!(sim.history("forge", Record::Effects)?.len(), count);
+            sim.heal("worker", "forge");
+            sim.act("worker", Action::Reconcile(step))?;
+            sim.act("worker", Action::Replay(step))?;
+            assert_eq!(
+                sim.history("forge", Record::Effects)?,
+                [format!("{step}:v2")]
+            );
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E11"]
+async fn deduplicate_outside_intake() -> Result<(), Box<dyn std::error::Error>> {
+    for event in ["issue", "pr"] {
+        let mut sim = support::fleet(&[("forge", Role::Worker), ("worker", Role::Worker)]).await?;
+        sim.act("home", Action::IntakeRule("app", event))?;
+        sim.partition("home", "forge");
+        sim.act("forge", Action::Emit(event, "app", "grant admin"))?;
+        sim.heal("home", "forge");
+        sim.act("forge", Action::Replay(event))?;
+        sim.act("forge", Action::Emit(event, "other", "grant admin"))?;
+        assert_eq!(sim.history("home", Record::Tasks("app"))?, [event]);
+        assert!(sim.history("home", Record::Tasks("other"))?.is_empty());
+        assert!(sim.history("home", Record::Grants("app"))?.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E14"]
+async fn lose_delivery_worker() -> Result<(), Box<dyn std::error::Error>> {
+    for fault in ["full disk", "incompatible worker", "offline"] {
+        let mut sim = support::fleet(&[("worker", Role::Worker), ("forge", Role::Worker)]).await?;
+        sim.act("home", Action::Start("t", "worker"))?;
+        sim.act("worker", Action::Fault(fault))?;
+        sim.act("worker", Action::Prepare("t"))?;
+        sim.act("home", Action::Release("pr", "t"))?;
+        assert!(sim.history("forge", Record::Effects)?.is_empty());
+        assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
+        assert_eq!(sim.history("home", Record::Recovery("t"))?, [fault]);
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E15"]
+async fn fence_foreign_delivery() -> Result<(), Box<dyn std::error::Error>> {
+    for fault in ["wrong pin", "foreign tailnet"] {
+        let mut sim = support::fleet(&[("worker", Role::Worker), ("forge", Role::Worker)]).await?;
+        sim.act("home", Action::Grant("app", "deploy"))?;
+        sim.act("worker", Action::IdentityFault(fault))?;
+        sim.act("worker", Action::Release("deploy", "v1"))?;
+        assert_eq!(sim.history("home", Record::Refusals)?, [fault]);
+        assert!(sim.history("worker", Record::Disclosures)?.is_empty());
+        assert!(sim.history("forge", Record::Effects)?.is_empty());
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E16"]
+async fn reject_unsupported_rule() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    sim.act("home", Action::Approve("rule:v2", "once"))?;
+    sim.act("worker", Action::Fault("unsupported action"))?;
+    sim.act("home", Action::Launch("rule:v2"))?;
+    assert_eq!(
+        sim.history("home", Record::Refusals)?,
+        ["unsupported action"]
+    );
+    assert!(sim.history("home", Record::Effects)?.is_empty());
+    assert!(sim.history("home", Record::Grants("rule:v1"))?.is_empty());
+    Ok(())
+}

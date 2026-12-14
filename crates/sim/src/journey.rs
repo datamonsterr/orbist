@@ -1,0 +1,51 @@
+use crate::Sim;
+
+#[derive(Debug, thiserror::Error)]
+#[error("unsupported simulation operation: {0}")]
+pub struct Unsupported(pub &'static str);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Action<'a> {
+    Ask(&'a str, &'a str, &'a str),
+    Batch(&'a str),
+    Block(&'a str, &'a str),
+    CrashAt(&'a str),
+    Deliver(&'a str),
+    Edit(&'a str, &'a str),
+    ExpireSession(&'a str),
+    IdentityFault(&'a str),
+    OpenHistory(&'a str),
+    Replay(&'a str),
+    Reply(&'a str, &'a str),
+    Restrict(&'a str, &'a str),
+    Slots(&'a str, &'a str),
+    Start(&'a str, &'a str),
+    Steer(&'a str, &'a str),
+    SwitchModel(&'a str, &'a str),
+    Turn(&'a str, &'a str),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Record<'a> {
+    Blocked(&'a str),
+    Completed,
+    Conversation(&'a str),
+    Disclosures,
+    File(&'a str),
+    Inbox(&'a str),
+    Queue,
+    Recovery(&'a str),
+    Refusals,
+    Resumes(&'a str),
+    Running,
+    Tasks(&'a str),
+}
+
+impl Sim {
+    pub fn act(&mut self, _device: &str, _action: Action<'_>) -> Result<(), Unsupported> {
+        Err(Unsupported("action"))
+    }
+    pub fn history(&self, _device: &str, _record: Record<'_>) -> Result<Vec<String>, Unsupported> {
+        Err(Unsupported("history"))
+    }
+}

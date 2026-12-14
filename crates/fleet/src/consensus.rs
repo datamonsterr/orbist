@@ -76,6 +76,7 @@ pub struct Append<T> {
     entries: Vec<Entry<T>>,
     commit: u64,
     committed: (u64, u64),
+    witness: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -357,6 +358,7 @@ impl<T: Clone> Node<T> {
             entries: self.log.get(length(after)..)?.to_vec(),
             commit: self.state.commit,
             committed: (self.generation_at(self.state.commit)?, self.state.commit),
+            witness: self.topology().witness.clone(),
         })
     }
 
@@ -387,7 +389,8 @@ impl<T: Clone> Node<T> {
         self.state.leader = append.leader;
         self.state.leading = false;
         self.state.contested = false;
-        if self.topology().witness.as_deref() == Some(self.id.as_str()) {
+        if append.witness.as_deref() == Some(self.id.as_str()) {
+            self.state.topology.witness = append.witness;
             self.state.watermark = self.state.watermark.max(append.committed);
             return Copied::Witnessed;
         }

@@ -1,14 +1,15 @@
 # greeting
 
 Verdict: pass
-Score: 60
-Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
+Score: 78
+Majors: 0
+Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
 
-No visible change from the previous verdict; the two majors remain, which is the pass limit.
+Previous majors fixed: first-mate mark with glow now sits above the heading and the composer carries the mark; starts are icon tiles with number keycaps; "Move my projects over" is its own button under a hairline.
 
-1. Hero (design.md Brand core-and-orbit; Stg-Greeting board: first mate mark with glow above the heading): actual has empty stage above the heading and the composer lacks its first-mate mark. Severity: major.
-2. Choices (design.md: offer a folder, a project brief or a new request; board: four icon tiles Build something new, Work in a folder on my computer, Clone a project, Find something out, plus a separate Move my projects over button): actual is four text rows 'Move my projects over', 'Set up this computer', 'Look through a folder', 'Tell me what you can do'; no icons, no tile shape, no new-request or clone option, migration promoted into the four. Severity: major.
-3. Layout (board: composer anchored at the bottom, label 'Or start with one', hint '1-4 pick a start, hold to talk'): composer sits mid-height under the rows, label merged into the sentence, no hint line. Severity: minor.
-4. Composer lacks the alt keycap and mic button shown elsewhere. Severity: minor.
-5. Window controls missing (headless; known), tabs win over the board's project pill. Severity: minor (no action).
-6. Tokens, Space Grotesk heading, mono keycaps 1-4, sentence case, no emoji match.
+1. Choices (board: four tiles with icon chips, label bottom-left; design.md: "picks one of its three starts with 1-3"): three centred tiles with bare icons, no icon chip; no Clone a project tile (board has it, design.md names three). Severity: minor.
+2. Layout (board: composer anchored at the bottom, content spaced up the stage): composer sits mid-stage under the Move button; large empty void below. Severity: minor.
+3. Composer (board: alt keycap and mic button at right): absent. Severity: minor.
+4. Hint (board: keycaps "1-4 pick a start" and "alt hold to talk"): plain text "1-3 pick a start", no keycaps, no hold-to-talk. Severity: minor.
+5. Label "OR START WITH ONE:" smaller than board; heading smaller. Left rail selected tile absent. Severity: minor.
+6. Matches: tokens, Space Grotesk heading, Mono keycaps on tiles, sentence case, no emoji.

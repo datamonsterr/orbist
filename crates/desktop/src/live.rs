@@ -7,6 +7,8 @@ use std::rc::Rc;
 
 use anyhow::Context as _;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
+use orbist_engine::desktop::{self, Decision};
+use orbist_engine::execution::Custodian;
 use orbist_engine::work;
 use orbist_fleet::Coordinator;
 use orbist_protocol::{Capture, Command, NodeKey, PeerIdentity, RequestId, TailnetId};
@@ -24,7 +26,7 @@ use crate::sources::SettingsSources;
 mod prefs;
 mod settings;
 
-use prefs::{Decision, Prefs, ProjectMeta};
+use prefs::Prefs;
 
 const PRINCIPAL: &str = "captain";
 const GLOBAL: &str = "global";
@@ -57,6 +59,7 @@ pub struct Home {
     prefs: RefCell<Prefs>,
     computer: String,
     requests: RefCell<u64>,
+    custodian: RefCell<Custodian>,
 }
 
 impl Home {
@@ -86,6 +89,7 @@ impl Home {
             prefs: RefCell::new(prefs),
             computer: "This computer".to_owned(),
             requests: RefCell::new(0),
+            custodian: RefCell::new(Custodian::default()),
         }))
     }
 
@@ -96,7 +100,7 @@ impl Home {
 
     #[must_use]
     pub fn decisions(&self) -> Vec<Decision> {
-        self.prefs.borrow().decisions.clone()
+        desktop::decisions(&self.coordinator()).unwrap_or_default()
     }
 
     fn change<T>(&self, edit: impl FnOnce(&mut Prefs) -> T) -> T {
@@ -151,15 +155,14 @@ impl LiveWorkspace {
     }
 
     fn read(&mut self) {
-        let projects = self.home.prefs.borrow().projects.clone();
+        let projects = desktop::projects(&self.home.coordinator()).unwrap_or_default();
         self.add_mate(NavigationTarget::Global, None);
         for project in &projects {
-            let target = NavigationTarget::Project(ProjectId(project.id));
-            self.add_mate(target, Some(project));
+            self.add_mate(NavigationTarget::Project(project.id), Some(project));
         }
     }
 
-    fn add_mate(&mut self, target: NavigationTarget, project: Option<&ProjectMeta>) {
+    fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
         let id = target.conversation().0;
         let home = self.home.coordinator.borrow();
         let finished = work::finished_tasks(&home).unwrap_or_default();
@@ -234,12 +237,15 @@ impl LiveWorkspace {
         self.cards.insert(id.clone(), cards);
         self.first_mates.push(FirstMate {
             id,
-            name: project.map_or_else(|| "Global".to_owned(), |project| project.name.clone()),
-            folder: project.map(|project| project.folder.clone()),
+            name: project.map_or_else(
+                || "Global".to_owned(),
+                |project| project.settings.name.clone(),
+            ),
+            folder: project.map(|project| project.folder.to_string_lossy().into_owned()),
             branch: None,
             purpose: project.map_or_else(
                 || tr!("Everything that belongs to no one project").to_owned(),
-                |project| project.goal.clone(),
+                |project| project.settings.goal.clone(),
             ),
             crew,
             history,
@@ -358,20 +364,16 @@ impl Workspace for LiveWorkspace {
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
         let seen = self.updates.get(&card.id).cloned().unwrap_or_default();
         let question = self.updates.get(&card.id).filter(|_| replies);
+        let mut home = self.home.coordinator();
         if let Some(question) = question
             && card.chip == Chip::Decision
         {
-            work::reply(&mut self.home.coordinator(), &card.id, question)
-                .map_err(|error| error.to_string())?;
+            desktop::answer(&mut home, &card.id, question, answer)
+                .map_err(|error| error.to_string())
+        } else {
+            desktop::record_decision(&mut home, &card.id, &seen, answer)
+                .map_err(|error| error.to_string())
         }
-        self.home.change(|prefs| {
-            prefs.decisions.push(Decision {
-                card: card.id.clone(),
-                update: seen,
-                answer: answer.to_owned(),
-            });
-        });
-        Ok(())
     }
 
     fn notices(&self) -> Vec<Notice> {

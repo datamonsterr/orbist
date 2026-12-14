@@ -5,6 +5,7 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use gpui::{AppContext, Bounds, Global, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
+use orbist_desktop::announce;
 use orbist_desktop::assets::{Assets, load_fonts};
 use orbist_desktop::brand;
 use orbist_desktop::live::{self, Home, LiveWorkspace};
@@ -69,6 +70,8 @@ fn run_window(home: Rc<Home>) {
             shell.update(cx, |shell, cx| {
                 shell.sync_focus(window, cx);
                 shell.watch_tray(chosen, window, cx);
+                let (post, clicked) = announce::notifier();
+                shell.watch_notices(post, clicked, window, cx);
             });
             cx.new(|cx| Root::new(shell, window, cx))
         });

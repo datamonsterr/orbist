@@ -49,10 +49,9 @@ pub fn sign_in() -> Card {
         "claude · work account",
     )
     .lead("Its sign-in ran out. 3 tasks are paused.")
-    .rows(
-        "Sign-in",
-        vec![fact("Claude", "signed out").tone(Tone::Lava)],
-    )
+    .figure(Figure::SignIn {
+        wait: "Not signed in on this computer".to_owned(),
+    })
     .action(primary("Sign in"))
     .action(secondary("Keep waiting", Hotkey::Primary("shift-m")))
 }
@@ -82,19 +81,16 @@ pub fn stalled() -> Card {
     Card::new(
         "stalled",
         Chip::Attention,
-        "A task has stopped moving",
+        "Crewmate stopped moving",
         "FM3K-118 · codex · 24m",
     )
-    .lead("No progress for 12 minutes. Nothing was lost.")
-    .steps(
-        "Progress",
-        vec![
-            step("Plan approved", StepState::Done),
-            step("Waiting on the build", StepState::Current),
-        ],
-    )
-    .action(primary("Restart the step"))
-    .action(secondary("Keep waiting", Hotkey::Primary("shift-m")))
+    .lead("FM3K-118 has been stuck for 1h 20m")
+    .figure(Figure::Timeline {
+        stuck: "1h 20m".to_owned(),
+    })
+    .action(primary("Nudge"))
+    .action(secondary("Back to backlog", Hotkey::None))
+    .action(secondary("Discard", Hotkey::None))
 }
 
 #[must_use]
@@ -106,14 +102,17 @@ pub fn turn_failed() -> Card {
         "FM3K-118 · codex · 6m",
     )
     .lead("Nothing was lost. The task keeps its place.")
-    .rows(
-        "Provider reply",
-        vec![
-            fact("turn 14", "503 service unavailable").tone(Tone::Lava),
-            fact("Request", "Authorization: Bearer:abc123"),
-        ],
-    )
-    .action(primary("Try again"))
+    .figure(Figure::Log {
+        lines: [
+            "$ turn 14 · provider reply",
+            "✕ 503 service unavailable",
+            "  the provider asked to try again later",
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+    })
+    .action(primary("Retry"))
+    .action(secondary("Discard", Hotkey::None))
 }
 
 #[must_use]

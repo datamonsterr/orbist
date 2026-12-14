@@ -348,6 +348,7 @@ pub struct Integration {
     pub name: String,
     pub signed_in: Option<String>,
     pub healthy: bool,
+    pub checked: bool,
     pub paused: bool,
     pub server: Server,
     pub actions: Vec<Action>,

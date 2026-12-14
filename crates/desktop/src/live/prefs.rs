@@ -2,33 +2,12 @@ use serde::{Deserialize, Serialize};
 
 use crate::sources::{Appearance, PanelEntry, default_panels};
 
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Decision {
-    pub card: String,
-    pub update: String,
-    pub answer: String,
-}
-
-#[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct ProjectMeta {
-    pub id: u64,
-    pub folder: String,
-    pub name: String,
-    pub goal: String,
-    pub tags: Vec<String>,
-    pub delivery: usize,
-    pub autonomy: usize,
-    pub rigor: usize,
-    pub cost_limit: usize,
-}
-
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(default)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Prefs {
     pub first_run_done: bool,
     pub recent: Vec<String>,
-    pub projects: Vec<ProjectMeta>,
     pub appearance: Appearance,
     pub muted: bool,
     pub music: bool,
@@ -36,7 +15,9 @@ pub struct Prefs {
     pub panels: Vec<PanelEntry>,
     pub task_key: String,
     pub paused: bool,
-    pub decisions: Vec<Decision>,
+    pub routing_mode: usize,
+    pub summarize: usize,
+    pub reporting: bool,
 }
 
 impl Default for Prefs {
@@ -44,7 +25,6 @@ impl Default for Prefs {
         Self {
             first_run_done: false,
             recent: Vec::new(),
-            projects: Vec::new(),
             appearance: Appearance {
                 theme: 0,
                 language: "English".to_owned(),
@@ -70,7 +50,9 @@ impl Default for Prefs {
             panels: default_panels(),
             task_key: "ORB".to_owned(),
             paused: false,
-            decisions: Vec::new(),
+            routing_mode: 0,
+            summarize: 0,
+            reporting: false,
         }
     }
 }

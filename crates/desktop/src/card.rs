@@ -172,6 +172,15 @@ pub enum Figure {
         shell: String,
         done_when: String,
     },
+    SignIn {
+        wait: String,
+    },
+    Log {
+        lines: Vec<String>,
+    },
+    Timeline {
+        stuck: String,
+    },
 }
 
 impl Figure {
@@ -187,6 +196,9 @@ impl Figure {
             Self::Motion { .. } => "motion preview",
             Self::Swimlane { .. } => "swimlane",
             Self::Command { .. } => "command",
+            Self::SignIn { .. } => "sign-in",
+            Self::Log { .. } => "log",
+            Self::Timeline { .. } => "timeline",
         }
     }
 
@@ -218,7 +230,18 @@ impl Figure {
             Self::Command { shell, done_when } => {
                 vec![mask(shell), done_when.clone()]
             }
+            Self::SignIn { wait } => vec![wait.clone()],
+            Self::Log { lines } => lines.iter().map(|line| mask(line)).collect(),
+            Self::Timeline { stuck } => vec![format!("No activity for {stuck}")],
         }
+    }
+
+    #[must_use]
+    pub const fn holds_the_lead(&self) -> bool {
+        matches!(
+            self,
+            Self::SignIn { .. } | Self::Log { .. } | Self::Timeline { .. }
+        )
     }
 
     #[must_use]
@@ -235,7 +258,10 @@ impl Figure {
             | Self::BeforeAfter { .. }
             | Self::Prototype { .. }
             | Self::Motion { .. }
-            | Self::Command { .. } => 1,
+            | Self::Command { .. }
+            | Self::SignIn { .. }
+            | Self::Log { .. }
+            | Self::Timeline { .. } => 1,
             Self::None => 0,
         }
     }
@@ -256,6 +282,19 @@ pub struct Action {
     pub hotkey: Hotkey,
     pub primary: bool,
     pub enabled: bool,
+}
+
+#[must_use]
+pub fn glyph(label: &str) -> Option<&'static str> {
+    match label {
+        "Run in Terminal" => Some("terminal"),
+        "Sign in" => Some("user"),
+        "Retry" => Some("reset"),
+        "Nudge" => Some("bolt"),
+        "Discard" => Some("trash"),
+        "Back to backlog" => Some("back"),
+        _ => None,
+    }
 }
 
 #[must_use]

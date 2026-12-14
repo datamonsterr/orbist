@@ -308,6 +308,56 @@ fn verify_test(
     Ok(status.clone())
 }
 
+fn planned(plan: &str) -> Vec<(&str, Vec<&str>)> {
+    plan.lines()
+        .filter_map(|line| {
+            let cells = table_cells(line)?;
+            let slice = *cells.first()?;
+            let numbered = slice
+                .strip_prefix(['A', 'B'])
+                .is_some_and(|number| number.parse::<u8>().is_ok());
+            let cases = cells.iter().rev().find(|cell| !cell.is_empty())?;
+            numbered.then(|| (slice, cases.split(", ").collect()))
+        })
+        .collect()
+}
+
+pub(super) fn engine_plan(root: &Path) -> Result<bool, String> {
+    let plan = read_text(&root.join("docs/engine-plan.md"))?;
+    let slices = planned(&plan);
+    if slices.is_empty() {
+        return Err("docs/engine-plan.md: no slice rows found".to_owned());
+    }
+    let mut sources = Vec::new();
+    for document in files_with_extension(&root.join("docs/edge-cases"), "md")? {
+        let source = read_text(&document)?;
+        sources.push((document, source));
+    }
+    let cases: BTreeMap<_, _> = sources
+        .iter()
+        .flat_map(|(document, source)| test_cells(source).map(move |row| (row.id, (document, row))))
+        .collect();
+    let mut tests = BTreeMap::new();
+    let mut failures = 0;
+    for (slice, required) in &slices {
+        for id in required {
+            let found = cases
+                .get(id)
+                .ok_or_else(|| "no edge-case row".to_owned())
+                .and_then(|(document, row)| verify_test(root, document, row, &mut tests));
+            let failure = match found {
+                Ok(Status::Active) => continue,
+                Ok(Status::Ignored(reason)) => format!("test is ignored: {reason:?}"),
+                Err(error) => error,
+            };
+            eprintln!("docs/engine-plan.md: {slice} {id}: {failure}");
+            failures += 1;
+        }
+    }
+    println!("{} slices, {failures} failing edge cases", slices.len());
+    Ok(failures == 0)
+}
+
 #[derive(Default)]
 struct Pending(Vec<String>);
 
@@ -467,6 +517,18 @@ mod tests {
         assert!(rows[0].required());
         assert!(rows[1].required());
         assert!(!rows[2].required());
+    }
+
+    #[test]
+    fn reads_the_edge_cases_each_slice_requires() {
+        let plan = "| Slice | Depends | Result | Layers | Cases |\n| --- | --- | --- | --- | --- |\n| A01 | - | Start | engine | I01-E17, I01-E18 |\n| Lane | notes | | | x |\n| B02 | B01 | Mask | engine | N03-E01 |";
+        assert_eq!(
+            super::planned(plan),
+            [
+                ("A01", vec!["I01-E17", "I01-E18"]),
+                ("B02", vec!["N03-E01"])
+            ]
+        );
     }
 
     #[test]

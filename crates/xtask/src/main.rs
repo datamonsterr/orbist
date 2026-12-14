@@ -37,12 +37,13 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         [command, flag] if command == "scenarios" && flag == "--no-pending" => {
             scenarios::check(&root, false, true)
         }
+        [command] if command == "engine-plan" => scenarios::engine_plan(&root),
         [command] if command == "snapshot" => snapshot::capture(&root),
         [command] if command == "verdicts" => verdicts::check(&root),
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask no-comments | scenarios [--require-all | --no-pending] | snapshot | verdicts | reuse [checkout]"
+            "Usage: cargo xtask no-comments | scenarios [--require-all | --no-pending] | engine-plan | snapshot | verdicts | reuse [checkout]"
                 .to_owned(),
         ),
     }

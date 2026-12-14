@@ -205,7 +205,7 @@ fn inert_history(cx: &mut TestAppContext) {
     past.chip = Chip::Past;
     let (shell, cx) = open_cards(cx, vec![cases::questions(), cases::ended(), past]);
     press(cx, &primary_key("1"));
-    press(cx, &primary_key("shift-m"));
+    press(cx, &primary_key("shift-x"));
     assert_eq!(shell.read_with(cx, |shell, _| shell.deck().aside()), 1);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| shell.restore_card("questions", window, cx));

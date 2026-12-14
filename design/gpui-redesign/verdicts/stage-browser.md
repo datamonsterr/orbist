@@ -1,10 +1,13 @@
 # stage-browser
 
-Verdict: fail
-Score: 22
-Desktop tree: `8fb8fb133b0acc7371fdc357952e6b4127f5d5b8`
+Verdict: pass
+Score: 82
+Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
 
-1. Whole view (design.md Task browser: one chrome row; the crewmate's mark is its pointer; Take control turns it violet; board Stg-Browser): app is a placeholder. Text "localhost preview" and an empty panel reading "Pages the crew open appear here." No chrome row, no back, forward, reload, address with security note, Take control, Stop browser, no page content, no crewmate pointer. Severity: blocker.
-2. Task context (board: header with crewmate mark, key, "Held" state pill, tab row with Browser tab selected): absent. Severity: major.
-3. Footer (board: "Back to the card" with Esc keycap and a live status line): absent apart from the Esc keycap top right. Severity: major.
-4. Matches: tokens, type and top-level chrome only.
+Previous blocker and majors fixed: one chrome row with back, forward, reload, address with 'Not secure', Take control, Stop browser; page content area with the crewmate pointer chip; header pod, state pill and tab row; footer with Back to the card on Esc and status line.
+
+1. Chrome row (board: icons on Take control and Stop browser, ⌘L keycap in the address, overflow button, path in address): text-only buttons, no keycap, no overflow, address shows host only. Severity: minor.
+2. Tab (board: 'Browser · localhost:5173'): tab reads 'Browser 7'. Severity: minor.
+3. Page body (board: app frame with sidebar, glowing target card): simpler skeleton; pointer chip is ember and labelled 'Codex' without the pointer glyph. Severity: minor.
+4. Footer (board: back chevron and a state dot before the status): both absent. Severity: minor.
+5. Tokens, fonts, keycaps match; no emoji.

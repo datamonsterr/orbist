@@ -1,55 +1,34 @@
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled, div,
-    px,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, div, px,
 };
 use gpui_component::input::Input;
 
 use super::Shell;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
-use super::stage::state_color;
+use super::stage::{crew_pod, state_color};
+use super::stages;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Crewmate};
-use crate::session::{Panel, Stage};
+use crate::session::{Overlay, Panel, Stage};
 use crate::theme;
 
-pub const TASK_GROUPS: [(&str, &[CrewState]); 4] = [
-    ("Waiting", &[CrewState::Asking, CrewState::Failed]),
-    ("Working", &[CrewState::Working]),
-    ("Queued", &[CrewState::Queued]),
-    ("Done", &[CrewState::Landed]),
+const TASK_GROUPS: [(&str, &str, &[CrewState]); 4] = [
+    (
+        "Waiting",
+        "Waiting on you",
+        &[CrewState::Asking, CrewState::Failed],
+    ),
+    ("Working", "Working", &[CrewState::Working]),
+    ("Queued", "Queued", &[CrewState::Queued]),
+    ("Done", "Done · 7d", &[CrewState::Landed]),
 ];
 
-fn crew(shell: &Shell) -> Vec<Crewmate> {
+pub fn crew(shell: &Shell) -> Vec<Crewmate> {
     shell
         .workspace
         .first_mate(shell.session.active())
         .map_or_else(Vec::new, |mate| mate.crew.clone())
-}
-
-fn page(title: &str, label: &'static str, cx: &mut Context<Shell>) -> gpui::Div {
-    div()
-        .size_full()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .p(px(24.0))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .justify_between()
-                .child(
-                    control("stage-title", Role::Heading, label)
-                        .text_size(size_of(20.0))
-                        .child(title.to_owned()),
-                )
-                .child(
-                    button("close-stage", Command::Dismiss.accessible_label())
-                        .p(px(4.0))
-                        .child(keycap(Command::Dismiss.keycap()))
-                        .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
-                ),
-        )
 }
 
 fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyElement {
@@ -61,13 +40,7 @@ fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyEl
     .justify_start()
     .h(px(30.0))
     .px(px(8.0))
-    .child(
-        gpui::svg()
-            .path(crew.provider.mark_path())
-            .size(px(18.0))
-            .flex_none()
-            .text_color(state_color(crew.state)),
-    )
+    .child(crew_pod(crew.provider, crew.state, 20.0))
     .child(mono(crew.key.clone(), 11.0).text_color(theme::quiet()))
     .child(
         div()
@@ -83,223 +56,46 @@ fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyEl
     .into_any_element()
 }
 
+pub fn group_count(id: &'static str, name: &str, shown: &str, count: usize) -> AnyElement {
+    control(
+        gpui::SharedString::from(format!("{id}-{name}")),
+        Role::Heading,
+        format!("{name}: {count}"),
+    )
+    .flex()
+    .gap(px(6.0))
+    .child(heading(shown))
+    .child(mono(count.to_string(), 10.5).text_color(theme::quiet()))
+    .into_any_element()
+}
+
 fn group(
-    label: &str,
+    name: &str,
+    shown: &str,
     states: &[CrewState],
     members: &[Crewmate],
-    id: &'static str,
     cx: &mut Context<Shell>,
 ) -> gpui::Div {
     let rows: Vec<_> = members
         .iter()
         .filter(|crew| states.contains(&crew.state))
-        .map(|crew| task_row(crew, id, cx))
+        .map(|crew| task_row(crew, "panel", cx))
         .collect();
-    let count = format!("{label}: {}", rows.len());
     div()
         .flex()
         .flex_col()
         .gap(px(2.0))
-        .child(
-            control(
-                gpui::SharedString::from(format!("{id}-{label}")),
-                Role::Heading,
-                count,
-            )
-            .flex()
-            .gap(px(6.0))
-            .child(heading(label))
-            .child(mono(rows.len().to_string(), 10.5).text_color(theme::quiet())),
-        )
+        .child(group_count("panel", name, shown, rows.len()))
         .children(rows)
-}
-
-fn board(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let members = crew(shell);
-    let columns = TASK_GROUPS.map(|(label, states)| {
-        group(label, states, &members, "board", cx)
-            .w(px(280.0))
-            .flex_none()
-    });
-    page("Tasks", "Task board", cx)
-        .child(div().flex().gap(px(16.0)).children(columns))
-        .into_any_element()
-}
-
-fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
-    let Some(crew) = crew(shell).into_iter().find(|crew| crew.key == key) else {
-        return page("Task", "Task record", cx)
-            .child("This task is no longer here.")
-            .into_any_element();
-    };
-    let branch = shell
-        .workspace
-        .first_mate(shell.session.active())
-        .and_then(|mate| mate.branch.clone())
-        .unwrap_or_else(|| "none".to_owned());
-    let facts = [
-        ("Status", crew.state.spoken().to_owned()),
-        ("Model", crew.provider.name().to_owned()),
-        ("Branch", branch),
-        ("Runs on", crew.machine.clone()),
-        ("Time", crew.elapsed.clone()),
-        ("Files", crew.files.clone()),
-    ]
-    .map(|(name, value)| {
-        control(name, Role::Label, format!("{name}: {value}"))
-            .flex()
-            .gap(px(12.0))
-            .text_size(size_of(12.5))
-            .child(div().w(px(80.0)).text_color(theme::quiet()).child(name))
-            .child(value)
-    });
-    let plan = (0..crew.steps_total).map(|step| {
-        div()
-            .flex_1()
-            .h(px(6.0))
-            .rounded(px(3.0))
-            .bg(if step < crew.steps_done {
-                theme::accent()
-            } else {
-                theme::hover()
-            })
-    });
-    let summary = format!("{} of {} done", crew.steps_done, crew.steps_total);
-    page(&crew.title, "Task record", cx)
-        .max_w(px(760.0))
-        .child(mono(crew.key.clone(), 11.5).text_color(theme::quiet()))
-        .children(facts)
-        .child(
-            control("plan", Role::Group, "Plan")
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(heading("Plan"))
-                .child(div().flex().gap(px(3.0)).children(plan))
-                .child(mono(summary, 11.5)),
-        )
-        .child(
-            div()
-                .text_size(size_of(13.0))
-                .text_color(theme::muted())
-                .child(crew.note.clone()),
-        )
-        .into_any_element()
-}
-
-fn browser(cx: &mut Context<Shell>) -> AnyElement {
-    page("Browser", "Built-in browser", cx)
-        .child(
-            control("address", Role::Label, "Address: localhost preview")
-                .h(px(32.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .flex()
-                .items_center()
-                .child(mono("localhost preview", 12.0)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .bg(theme::surface())
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(theme::quiet())
-                .child("Pages the crew open appear here."),
-        )
-        .into_any_element()
-}
-
-fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let purpose = shell
-        .workspace
-        .first_mate(shell.session.active())
-        .map_or_else(String::new, |mate| mate.purpose.clone());
-    page("Knowledge", "Project knowledge", cx)
-        .child(
-            control("direction", Role::Label, format!("Direction: {purpose}"))
-                .p(px(12.0))
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .child(purpose),
-        )
-        .into_any_element()
-}
-
-fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElement {
-    let cards = shell.cards();
-    let card = shell.deck.current(&cards);
-    let files = card.map_or_else(Vec::new, |card| card.evidence.clone());
-    let from = card.map_or_else(String::new, |card| card.title.clone());
-    let name = files.get(index).cloned().unwrap_or_default();
-    let missing = shell.missing.contains(&name);
-    let label = if missing {
-        format!("{name} is missing")
-    } else {
-        format!("Evidence {name}, {} of {}", index + 1, files.len())
-    };
-    let zoom = format!("Zoom {}%", shell.zoom);
-    let strip = files.iter().enumerate().map(|(position, file)| {
-        button(("strip", position), format!("Show {file}"))
-            .h(px(28.0))
-            .px(px(8.0))
-            .border_1()
-            .border_color(if position == index {
-                theme::accent()
-            } else {
-                theme::hairline()
-            })
-            .child(mono(file.clone(), 11.0))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.show_stage(Stage::Viewer(position), window, cx);
-            }))
-    });
-    let strip = strip.collect::<Vec<_>>();
-    page("Evidence", "File viewer", cx)
-        .bg(theme::void())
-        .child(
-            control("from-card", Role::Label, format!("From card {from}"))
-                .text_color(theme::quiet())
-                .child(format!("From card {from}")),
-        )
-        .child(
-            control("media", Role::Image, label.clone())
-                .flex_1()
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .bg(theme::surface())
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(size_of(14.0 * f32::from(shell.zoom) / 100.0))
-                .child(label),
-        )
-        .child(
-            control("zoom", Role::Label, zoom.clone())
-                .font_family(theme::MONO)
-                .text_size(size_of(12.0))
-                .child(zoom),
-        )
-        .child(div().flex().gap(px(8.0)).children(strip))
-        .into_any_element()
 }
 
 pub fn stage(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     match shell.session.stage() {
-        Stage::Orbit => None,
-        Stage::Board => Some(board(shell, cx)),
-        Stage::Browser => Some(browser(cx)),
-        Stage::Knowledge => Some(knowledge(shell, cx)),
-        Stage::Record(key) => Some(record(shell, &key.clone(), cx)),
-        Stage::Viewer(index) => Some(viewer(shell, *index, cx)),
+        Stage::Orbit | Stage::Viewer(_) => None,
+        Stage::Board => Some(stages::board(shell, cx)),
+        Stage::Browser => Some(stages::browser(shell, cx)),
+        Stage::Knowledge => Some(stages::knowledge(shell, cx)),
+        Stage::Record(key) => Some(stages::record(shell, &key.clone(), cx)),
     }
 }
 
@@ -358,56 +154,93 @@ pub fn greeting(shell: &Shell) -> AnyElement {
         .into_any_element()
 }
 
-pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement {
-    let members = crew(shell);
-    let (label, title) = match panel {
-        Panel::Activity => ("Activity panel", "Activity"),
-        Panel::Tasks => ("Tasks panel", "Tasks"),
-    };
-    let header = div()
+fn marks(members: &[Crewmate]) -> impl Iterator<Item = AnyElement> {
+    TASK_GROUPS.into_iter().map(|(name, _, states)| {
+        let count = members
+            .iter()
+            .filter(|crew| states.contains(&crew.state))
+            .count();
+        let state = states.first().copied().unwrap_or(CrewState::Queued);
+        control(
+            gpui::SharedString::from(format!("mark-{name}")),
+            Role::Image,
+            format!("{count} {}", name.to_lowercase()),
+        )
         .flex()
         .items_center()
-        .gap(px(8.0))
+        .gap(px(3.0))
+        .child(crew_pod_dot(state))
+        .child(mono(count.to_string(), 11.0))
+        .into_any_element()
+    })
+}
+
+fn crew_pod_dot(state: CrewState) -> AnyElement {
+    let color = state_color(state);
+    let ring = div()
+        .size(px(10.0))
+        .rounded_full()
+        .border_1()
+        .border_color(color);
+    match state {
+        CrewState::Queued => ring.border_dashed(),
+        CrewState::Landed => ring.bg(color.opacity(0.4)),
+        _ => ring,
+    }
+    .into_any_element()
+}
+
+pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement {
+    let members = crew(shell);
+    let (label, title, glyph) = match panel {
+        Panel::Activity => ("Activity panel", "Activity", "activity"),
+        Panel::Tasks => ("Tasks panel", "Tasks", "board"),
+    };
+    let chevron = button("collapse-panel", format!("Collapse {title}"))
+        .size(px(20.0))
+        .text_size(size_of(10.0))
+        .child("▾")
+        .on_click(cx.listener(move |shell, _, _, cx| shell.toggle_panel(panel, cx)));
+    let mut header = div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(chevron)
+        .child(icon(glyph, 13.0, theme::muted()))
         .child(
             control("panel-title", Role::Heading, label)
                 .flex_1()
-                .text_size(size_of(14.0))
-                .child(title),
-        )
-        .child(mono(shell.keymap.keycap(Command::FindTask), 10.5));
-    let mut column = div()
-        .w(px(300.0))
-        .flex_none()
-        .h_full()
-        .border_r_1()
+                .child(heading(title)),
+        );
+    if panel == Panel::Tasks {
+        let tooltip = format!("Search tasks, {}", shell.keymap.keycap(Command::FindTask));
+        header = header.children(marks(&members)).child(
+            button("find-task", "Find a task")
+                .aria_description(tooltip)
+                .size(px(22.0))
+                .child(icon("search", 12.0, theme::quiet()))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.open_overlay(Overlay::Search, window, cx);
+                })),
+        );
+    }
+    let mut card = div()
+        .id("panel-card")
+        .max_h_full()
+        .overflow_y_scroll()
+        .rounded(px(14.0))
+        .border_1()
         .border_color(theme::hairline())
-        .p(px(12.0))
+        .bg(theme::surface())
+        .p(px(10.0))
         .flex()
         .flex_col()
         .gap(px(12.0))
         .child(header);
     match panel {
         Panel::Tasks => {
-            column = column.child(
-                control("find-task", Role::SearchInput, "Find a task")
-                    .h(px(30.0))
-                    .px(px(8.0))
-                    .rounded(px(8.0))
-                    .border_1()
-                    .border_color(theme::hairline())
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(icon("search", 12.0, theme::quiet()))
-                    .child(
-                        div()
-                            .text_size(size_of(12.0))
-                            .text_color(theme::quiet())
-                            .child("Find a task"),
-                    ),
-            );
-            for (label, states) in TASK_GROUPS {
-                column = column.child(group(label, states, &members, "panel", cx));
+            for (name, shown, states) in TASK_GROUPS {
+                card = card.child(group(name, shown, states, &members, cx));
             }
         }
         Panel::Activity => {
@@ -415,7 +248,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement
                 .workspace
                 .first_mate(shell.session.active())
                 .map_or_else(Vec::new, |mate| mate.history.clone());
-            column = column.children(turns.into_iter().enumerate().map(|(index, turn)| {
+            card = card.children(turns.into_iter().enumerate().map(|(index, turn)| {
                 control(("activity", index), Role::Label, turn.text.clone())
                     .flex()
                     .gap(px(8.0))
@@ -425,7 +258,16 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement
             }));
         }
     }
-    column.into_any_element()
+    div()
+        .w(px(300.0))
+        .flex_none()
+        .h_full()
+        .p(px(10.0))
+        .flex()
+        .flex_col()
+        .justify_end()
+        .child(card)
+        .into_any_element()
 }
 
 pub fn notices(shell: &Shell) -> Option<AnyElement> {

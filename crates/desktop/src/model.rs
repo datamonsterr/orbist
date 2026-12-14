@@ -1,6 +1,7 @@
 use crate::card::Card;
 use crate::cases::crew_card;
 use crate::settings::SettingsSection;
+use crate::sources::SettingsSources;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Provider {
@@ -211,6 +212,7 @@ pub trait Workspace {
     fn computer(&self) -> &str;
     fn needs_first_run(&self) -> bool;
     fn general_settings(&self) -> &[SettingsSection];
+    fn sources(&self) -> &dyn SettingsSources;
 
     fn legacy_installs(&self) -> Vec<String> {
         Vec::new()

@@ -65,11 +65,17 @@ fn card_state(name: &str) -> Option<State> {
     Some(match name {
         "stack-open" => open(Overlay::Cards),
         "cards-list" => State {
-            prepare: Some(|shell, _, cx| shell.show_cards_as(CardView::List, cx)),
+            prepare: Some(|shell, window, cx| {
+                shell.put_aside(window, cx);
+                shell.show_cards_as(CardView::List, window, cx);
+            }),
             ..open(Overlay::Cards)
         },
         "cards-conversation" => State {
-            prepare: Some(|shell, _, cx| shell.show_cards_as(CardView::Conversation, cx)),
+            prepare: Some(|shell, window, cx| {
+                shell.choose(0, cx);
+                shell.show_cards_as(CardView::Conversation, window, cx);
+            }),
             ..open(Overlay::Cards)
         },
         "card-attention" => cards(vec![cases::allowance(), cases::sign_in()], None),

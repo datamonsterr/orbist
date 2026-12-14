@@ -351,7 +351,7 @@ pub fn prototype() -> Card {
     .detail("Checks", &["lint passed", "drop journey failed"])
     .detail("Failed check log", &["expected 220 ms, measured 410 ms"])
     .detail("Review evidence", &["drop.webm recorded on this computer"])
-    .action(primary("Use this speed").key(Hotkey::PrimaryEnter))
+    .action(primary("Keep 1.8s").key(Hotkey::PrimaryEnter))
     .action(secondary("Ask more", Hotkey::Primary("2")))
 }
 
@@ -393,7 +393,13 @@ pub fn handoff() -> Card {
 pub fn notes() -> Vec<Card> {
     let note = |id: &str, title: &str| {
         Card::new(id, Chip::Note, title, "FM3K-115 · codex · 18m")
-            .facts(vec![fact("Files", "6"), fact("Checks", "12 / 12")])
+            .lead("Nothing to decide. Signing untouched.")
+            .facts(vec![
+                fact("Files", "6"),
+                fact("Lines", "+136 -16"),
+                fact("Checks", "12 / 12"),
+                fact("Risk", "Low").tone(Tone::Accent),
+            ])
             .detail("More", &["Full record"])
             .action(primary("Got it"))
     };
@@ -402,7 +408,11 @@ pub fn notes() -> Vec<Card> {
             "Files changed",
             vec![
                 fact("queue.rs", "+90 -4").tone(Tone::Accent),
+                fact("retry.rs", "+24 -6"),
                 fact("lib.rs", "+2"),
+                fact("queue_test.rs", "+14"),
+                fact("docs/queue.md", "+4 -4"),
+                fact("Cargo.toml", "+2 -2"),
             ],
         ),
         note("checks", "Checks strip").rows(

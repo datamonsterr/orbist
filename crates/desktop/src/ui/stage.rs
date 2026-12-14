@@ -164,6 +164,35 @@ fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
     .into_any_element()
 }
 
+pub fn crew_pod(provider: Provider, state: CrewState, diameter: f32) -> AnyElement {
+    let color = state_color(state);
+    div()
+        .relative()
+        .flex_none()
+        .size(px(diameter))
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .child(ring(state, diameter, 0.2)),
+        )
+        .child(
+            div()
+                .absolute()
+                .size_full()
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(mark(
+                    provider,
+                    state == CrewState::Failed,
+                    diameter * 0.56,
+                    color,
+                )),
+        )
+        .into_any_element()
+}
+
 fn mark(provider: Provider, broken: bool, size: f32, color: Hsla) -> AnyElement {
     let path = if broken {
         provider.mark_path().replace(".svg", "-broken.svg")

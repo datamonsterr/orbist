@@ -1,12 +1,13 @@
 # stage-record
 
-Verdict: fail
-Score: 36
-Desktop tree: `8fb8fb133b0acc7371fdc357952e6b4127f5d5b8`
+Verdict: pass
+Score: 78
+Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
 
-1. Tabs (design.md Task record: tabs with number keys; board shows Info 1, Timeline 2, Cards 3, Files 4, Activity 5, Crewmate 6, Browser 7): none. Severity: blocker.
-2. Info (design.md: grid of icon-and-number facts; board 3x3 grid with model, spend, branch, rigor, delivery, goes into, runs on, tags, knowledge): app shows a flat label/value list with six rows, no icons, no grid. Severity: major.
-3. Header (board: crewmate pod mark, key, agent, time, state pill "Held ...", expand and close): app has plain title, key line and Esc keycap, no mark and no state pill, so the state is not readable. Severity: major.
-4. Main action (design.md: crewmate's one main action on the Enter key; board "Continue" with Enter keycap and Drop task): absent; no keycap on a main action. Severity: major.
-5. Plan track (board: step segments with labelled steps, active step ember, pending dashed): app has six bars with no labels and no ember active step; "4 of 6 done" in mono is fine. Severity: minor.
-6. Matches: step-track idea, tokens, cyan bars, type pairing, Esc keycap.
+Previous blocker and majors fixed: seven numbered tabs, 3x3 icon fact grid, pod header with state pill, Open card on Enter plus Drop task, labelled plan track with ember active step.
+
+1. Header pill (board: 'Held' word in ember plus short reason): pill reads 'Working, Replaying acknowledged requests and...' truncated mid-sentence with a comma; no expand control, Esc keycap in place of a close icon. Severity: minor.
+2. Plan track (board: each step labelled with a state mark: cyan dot, ember ring, dashed ring): labels are bare text, so done, active and pending differ by bar colour and dimming only. Severity: minor.
+3. Info grid (board facts include spend, rigor, tags, knowledge used): fact set is sample-driven; Status and Time are present, Model has no chevron. Severity: minor.
+4. Tabs (board: counts beside Cards and Files): counts absent. Footer lacks the explanatory status line beside the action. Severity: minor.
+5. Tokens, fonts, mono data, keycaps, no emoji match.

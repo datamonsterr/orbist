@@ -1,13 +1,13 @@
 # card-attention
 
 Verdict: pass
-Score: 64
-Desktop tree: `8fb8fb133b0acc7371fdc357952e6b4127f5d5b8`
+Score: 74
+Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
 
-1. Figure (board Crd-Attention out-of-allowance; design.md "Attention cards ... each draw one figure"): expected two horizontal allowance bars (lava 100%, ice 38%) with agent marks and right-aligned values. Actual: a text box "Allowance" with two lines and a thin coloured tick; no bars. Severity: major.
-2. Card header: no agent tile (board has a lava-ringed Claude mark); chip is bare ATTENTION text, board shows a pill with a warning triangle (the icon is the non-colour cue). Severity: major.
-3. Card outline (board: lava-tinted hairline): app outline is the standard blue hairline, so the card does not read as attention beyond the label. Severity: minor.
-4. Reply row (board: "Reply to your first mate..." with send icon and Enter keycap): app shows "Your own answer" without icon or keycap. Severity: minor.
-5. Footer (board: band with hairline above, Open settings with gear icon left, primary right): matches in order and keys (Ctrl+, and Enter); no divider and no icon. Severity: minor.
-6. Tools row duplicates Put aside key with Not now elsewhere; wraps to two lines. Severity: minor.
-7. Matches: fix on Enter bottom-right, ember/lava used only for the problem, sentence case, mono ids.
+Fixed since last verdict: agent tile with lava ring, Attention pill with warning triangle (non-colour cue), lava edge, Space Grotesk lead, keycaps on both buttons.
+
+1. Figure (board Crd-Attention out-of-allowance: two drawn bars, lava for Claude at 100%, ice for Codex at 38%, mono values right; design.md "each draw one figure of what is wrong"): actual is a bordered "Allowance" box with two text lines and a thin side tick, no bars. Severity: major.
+2. Reply row (board: "Reply to your first mate..." with send icon and Enter keycap, always present): shows "Your own answer" with no icon or key. Severity: minor.
+3. Footer (board: hairline footer band, Open settings left with gear, primary right): both buttons grouped right, no band, no icons. Severity: minor.
+4. Values (board: "100% . 2h 10m" in mono): set in Space Grotesk sentence "Claude: 100%, resets in 2h 10m". Severity: minor.
+5. Lead sentence sits above the figure; board puts the fact line after it. Severity: minor.

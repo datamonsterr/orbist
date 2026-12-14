@@ -35,6 +35,7 @@ tokens! {
     core = 0x00e9_f8ff,
     ember = 0x00ff_a257,
     lava = 0x00ff_6b52,
+    violet = 0x00b9_9cff,
 }
 
 veils! {

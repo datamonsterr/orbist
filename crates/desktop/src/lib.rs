@@ -5,6 +5,7 @@ pub mod card;
 pub mod cases;
 pub mod deck;
 pub mod fixture;
+pub mod fixture_settings;
 pub mod flows;
 pub mod keys;
 pub mod layout;
@@ -17,5 +18,6 @@ pub mod session;
 pub mod settings;
 #[cfg(feature = "snapshot")]
 pub mod snapshot;
+pub mod sources;
 pub mod theme;
 pub mod ui;

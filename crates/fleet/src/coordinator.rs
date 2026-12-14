@@ -10,7 +10,7 @@ use orbist_protocol::{
     NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress, ProtocolError, ProtocolVersion,
     Refusal, Role, Timestamp, Transcript, negotiate, nonce,
 };
-use orbist_store::{Change, StoreError};
+use orbist_store::{Change, Record, Scope, StoreError};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
@@ -204,6 +204,36 @@ impl Coordinator {
     }
 
     pub fn assign(&mut self, node: &NodeKey, attempt: AttemptRef) -> Result<(), Refusal> {
+        self.commit_with(Some((node, attempt)), &[])
+    }
+
+    pub fn commit_with(
+        &mut self,
+        assignment: Option<(&NodeKey, AttemptRef)>,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        let changed = match assignment {
+            Some((node, attempt)) => self.bind(node, attempt)?,
+            None => Vec::new(),
+        };
+        self.put_assignments(changed, records)
+    }
+
+    pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+        self.store
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |store| store.records(scope))
+    }
+
+    pub fn assignments(&self) -> impl Iterator<Item = (&AttemptRef, &Assignment)> {
+        self.assignments.iter()
+    }
+
+    fn bind(
+        &self,
+        node: &NodeKey,
+        attempt: AttemptRef,
+    ) -> Result<Vec<(AttemptRef, Assignment)>, Refusal> {
         let member = self.members.get(node).ok_or(Refusal::NotEnrolled)?;
         if member.revoked {
             return Err(Refusal::Revoked);
@@ -212,9 +242,9 @@ impl Coordinator {
             return Err(Refusal::OutOfScope);
         }
         match self.assignments.get(&attempt) {
-            Some(assignment) if assignment.node == *node => Ok(()),
+            Some(assignment) if assignment.node == *node => Ok(Vec::new()),
             Some(_) => Err(Refusal::AttemptAlreadyAssigned),
-            None => self.put_assignments(vec![(
+            None => Ok(vec![(
                 attempt,
                 Assignment {
                     node: node.clone(),
@@ -256,7 +286,7 @@ impl Coordinator {
             .ok_or(Refusal::OutOfScope)?
             .clone();
         assignment.progress = Some(progress);
-        self.put_assignments(vec![(attempt.clone(), assignment)])
+        self.put_assignments(vec![(attempt.clone(), assignment)], &[])
     }
 
     #[must_use]
@@ -469,7 +499,7 @@ impl Coordinator {
         let changed = self
             .updated(node, attempt, state)
             .map(|assignment| (attempt.clone(), assignment));
-        self.put_assignments(changed.into_iter().collect())
+        self.put_assignments(changed.into_iter().collect(), &[])
     }
 
     fn reconcile(&mut self, node: &NodeKey, reports: Vec<AttemptReport>) -> Result<(), Refusal> {
@@ -481,7 +511,7 @@ impl Coordinator {
                     .map(|assignment| (report.attempt, assignment))
             })
             .collect();
-        self.put_assignments(changed)
+        self.put_assignments(changed, &[])
     }
 
     fn updated(
@@ -499,13 +529,18 @@ impl Coordinator {
         })
     }
 
-    fn put_assignments(&mut self, changed: Vec<(AttemptRef, Assignment)>) -> Result<(), Refusal> {
-        let records = changed
+    fn put_assignments(
+        &mut self,
+        changed: Vec<(AttemptRef, Assignment)>,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        let mut changes = changed
             .iter()
             .map(|(attempt, assignment)| persisted::binding(attempt, assignment, self.clock))
             .collect::<Result<Vec<_>, _>>()
             .map_err(unavailable)?;
-        self.commit(&records).map_err(unavailable)?;
+        changes.extend_from_slice(records);
+        self.commit(&changes).map_err(unavailable)?;
         self.assignments.extend(changed);
         Ok(())
     }

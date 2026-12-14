@@ -5,7 +5,6 @@ use orbist_sim::SimError;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E03"]
 async fn compare_offline_edits() -> Result<(), Box<dyn std::error::Error>> {
     for setting in ["tool", "MCP", "skill", "environment"] {
         let mut sim = support::fleet(&[
@@ -30,7 +29,6 @@ async fn compare_offline_edits() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E04"]
 async fn converge_resolved_revision() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("view", Role::Phone),

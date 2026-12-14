@@ -13,6 +13,7 @@ use crate::{
 
 pub(crate) mod execution;
 pub(crate) mod recovery;
+pub(crate) mod settings;
 mod work;
 
 #[derive(Debug, thiserror::Error)]
@@ -297,6 +298,11 @@ impl Sim {
             }
             Action::Select(tab) => work::select(world, &mut self.coordinator, device, tab),
             Action::ReplaceSession(tab) => work::replace_session(world, &mut self.coordinator, tab),
+            Action::Configure(name, value) => world.configure(device, name, value),
+            Action::Resolve(name, value) => world.resolve_setting(device, name, value),
+            Action::Replay(id) if id.starts_with("receipt:") => {
+                world.replay_receipt(id.trim_start_matches("receipt:"))
+            }
             Action::Workspace(kind, _) => world.checkpoints.create(device, kind == "git"),
             Action::Edit(name, content) => world.checkpoints.edit(device, name, content),
             Action::Delete(name) => world.checkpoints.delete(device, name),
@@ -343,6 +349,8 @@ impl Sim {
             Record::Instructions(tab) => work::instructions(world, &self.coordinator, tab),
             Record::Session(tab) => work::session(world, &self.coordinator, tab),
             Record::Focus => work::focus(world, &self.coordinator, device),
+            Record::Applied(name) => world.applied(device, name),
+            Record::Conflict(name) => world.conflicts(device, name),
             Record::Draft(tab) => work::draft(world, &self.coordinator, tab),
             Record::Tasks(tab) => work::tasks(world, &self.coordinator, tab),
             Record::Conversation(tab) => work::conversation(world, &self.coordinator, tab),

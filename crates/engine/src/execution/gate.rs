@@ -4,7 +4,6 @@ use orbist_fleet::{
 };
 use orbist_policy::{Operation, Permission};
 use orbist_protocol::{PeerIdentity, Timestamp};
-use orbist_store::Scope;
 use secrecy::SecretString;
 
 use crate::journal;
@@ -64,12 +63,7 @@ pub fn queue(journal: &mut impl Durable, id: &str) -> Result<(), ReplicaError> {
 }
 
 pub fn queued(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
-    journal
-        .records(Scope::Engine)?
-        .into_iter()
-        .filter(|record| record.key.starts_with("queued/"))
-        .map(|record| serde_json::from_value(record.value).map_err(Into::into))
-        .collect()
+    journal::scan(journal, "queued/")
 }
 
 pub fn commit(journal: &mut impl Durable, request: &Request<'_>) -> Result<Admission, Refused> {

@@ -14,6 +14,7 @@ mod registry;
 mod retention;
 mod spec;
 mod spent;
+mod tools;
 mod turns;
 
 pub use advice::{
@@ -60,6 +61,10 @@ pub use spec::{
     record_outcome, replace_spec, save_instructions, set_maintenance, spec_digest,
 };
 pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
+pub use tools::{
+    CommandRecord, LocalShell, Ran, Shell, Stop, ToolError, allow_commands, command_record,
+    run_command, withdraw_commands,
+};
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
     finish_turn, follow_worktree, turn_completed,

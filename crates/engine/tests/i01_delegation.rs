@@ -12,6 +12,7 @@ use orbist_engine::{
     work::{self, Outcome, Report, SubmitError, Unusable},
 };
 use orbist_protocol::{Capture, Command, NodeKey, Order, PeerIdentity, RequestId};
+use secrecy::SecretString;
 use support::{home, scratch};
 
 const TARGET: NavigationTarget = NavigationTarget::Global;
@@ -355,4 +356,59 @@ fn a_spent_hold_is_released_only_by_an_enrolled_sender() {
         None
     );
     assert_eq!(work::spent_decisions(&home).unwrap(), Vec::<String>::new());
+}
+
+struct Broken(u32);
+
+impl work::Shell for Broken {
+    fn run(&mut self, _command: &str) -> work::Ran {
+        self.0 += 1;
+        work::Ran {
+            succeeded: false,
+            output: "denied for sk-canary-1".into(),
+        }
+    }
+}
+
+#[test]
+fn task_command_limits() {
+    let path = scratch("limits");
+    let mut home = home(&path);
+    let task = TaskId("t".into());
+    let scrubber =
+        execution::Scrubber::new([SecretString::from("sk-canary-1".to_owned())]).unwrap();
+    let mut shell = Broken(0);
+    let run = |home: &mut _, task: &TaskId, command: &str, shell: &mut Broken| {
+        work::run_command(home, &scrubber, shell, task, command)
+    };
+
+    assert!(matches!(
+        run(&mut home, &task, "curl", &mut shell),
+        Err(work::ToolError::Stopped(work::Stop::Ungranted))
+    ));
+    work::allow_commands(&mut home, &task, 2).unwrap();
+    for _ in 0..2 {
+        run(&mut home, &task, "curl sk-canary-1", &mut shell).unwrap();
+    }
+    for command in ["curl sk-canary-1", "ls"] {
+        assert!(matches!(
+            run(&mut home, &task, command, &mut shell),
+            Err(work::ToolError::Stopped(work::Stop::Repeated))
+        ));
+    }
+    assert_eq!(shell.0, 2);
+
+    work::allow_commands(&mut home, &task, 2).unwrap();
+    run(&mut home, &task, "ls", &mut shell).unwrap();
+    work::withdraw_commands(&mut home, &task).unwrap();
+    assert!(matches!(
+        run(&mut home, &task, "ls", &mut shell),
+        Err(work::ToolError::Stopped(work::Stop::Withdrawn))
+    ));
+    assert_eq!(shell.0, 3);
+
+    let record = work::command_record(&home, &task).unwrap();
+    assert_eq!(record.stopped, Some(work::Stop::Withdrawn));
+    assert_eq!(record.outputs.len(), 3);
+    assert!(!format!("{record:?}").contains("canary"));
 }

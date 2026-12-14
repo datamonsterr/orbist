@@ -710,6 +710,20 @@ fn spend_of(shell: &Shell, key: &str) -> String {
         .map_or_else(|| "—".to_owned(), |spend| spend.amount.tokens)
 }
 
+fn budget_of(shell: &Shell, key: &str) -> Option<String> {
+    let (tools, limit, held) = shell.workspace.tool_budget(key)?;
+    Some(if held {
+        tr!(
+            "{tools} of {limit}, held, {excess} over",
+            tools = tools,
+            limit = limit,
+            excess = tools.saturating_sub(limit)
+        )
+    } else {
+        tr!("{tools} of {limit}", tools = tools, limit = limit)
+    })
+}
+
 fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
     let target = shell
         .workspace
@@ -745,6 +759,8 @@ fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
         ("monitor", tr!("Runs on"), crew.machine.clone()),
         ("branch", tr!("Goes into"), target),
     ]
+    .into_iter()
+    .chain(budget_of(shell, &crew.key).map(|value| ("intelligence", tr!("Tools"), value)))
     .map(|(glyph, name, value)| {
         control(name, Role::Label, format!("{name}: {value}"))
             .flex()

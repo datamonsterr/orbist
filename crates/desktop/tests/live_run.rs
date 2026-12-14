@@ -1,16 +1,23 @@
 #![allow(clippy::expect_used)]
 #![cfg(unix)]
 
+mod common;
+
 use std::fs;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
 
+use gpui::TestAppContext;
+
 use orbist_desktop::live::{Home, LiveWorkspace};
 use orbist_desktop::model::{CrewState, Crewmate, Provider, Workspace};
+use orbist_desktop::session::Stage;
 use orbist_engine::desktop;
-use orbist_engine::execution::{Authentication, Harness, Host, Method, Probe, Scrubber, connect};
+use orbist_engine::execution::{
+    Authentication, Harness, Host, Method, Probe, Scrubber, Toolset, connect, set_toolset,
+};
 
 struct SignedIn;
 
@@ -95,6 +102,42 @@ fn an_ask_launches_the_native_agent_and_shows_what_it_did() {
         fs::read_to_string(copy).expect("the agent wrote here"),
         "worked\n"
     );
+}
+
+#[gpui::test]
+fn the_record_of_a_launched_task_shows_its_tool_budget(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    agent(folder.path(), ANSWERS);
+    let home = open(folder.path());
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    let landed = settled(&home);
+    let (shell, cx) = common::open_with(cx, Rc::new(landed));
+    common::press(cx, "enter");
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record("t1".to_owned()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    common::assert_seen(cx, &["Tools: 8 of 8"]);
+}
+
+#[test]
+fn an_agent_over_its_tool_budget_is_held_and_says_by_how_much() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    agent(folder.path(), ANSWERS);
+    let home = open(folder.path());
+    let tools = ["task_create", "task_status"].map(str::to_owned).to_vec();
+    set_toolset(
+        &mut desktop::Journal(&mut home.coordinator()),
+        "t1",
+        &Toolset { tools, limit: 1 },
+    )
+    .expect("a toolset");
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    let held = settled(&home);
+    assert_eq!(crew(&held).state, CrewState::Failed);
+    assert_eq!(held.tool_budget("t1"), Some((2, 1, true)));
 }
 
 #[test]

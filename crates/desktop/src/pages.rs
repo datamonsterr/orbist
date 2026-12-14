@@ -89,6 +89,10 @@ pub enum Intent {
     Reporting(bool),
     Refresh,
     Account(String, AccountChange),
+    Login {
+        mode: String,
+        account: Option<String>,
+    },
     Period(u16),
     ShowCost(bool),
     UsageWork(usize),
@@ -426,6 +430,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
         Intent::Menu(_)
+        | Intent::Login { .. }
         | Intent::AddProject
         | Intent::Close
         | Intent::RenameProject(_)

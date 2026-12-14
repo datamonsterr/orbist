@@ -28,7 +28,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
-use crate::sources::{ProjectChange, Visibility};
+use crate::sources::{AccountChange, ProjectChange, Visibility};
 
 use crate::card::{Card, Hotkey};
 use crate::deck::{Answer, CardSize, CardView, Deck};
@@ -1153,6 +1153,10 @@ impl Shell {
                 }
             }
         }
+        if let Intent::Login { mode, account } = intent {
+            self.choose_login(mode, account.as_deref(), window, cx);
+            return;
+        }
         let reworded = self
             .reworded(intent, window, cx)
             .or_else(|| self.drafted(intent, cx))
@@ -1340,6 +1344,28 @@ fn wrap(index: usize, delta: isize, length: usize) -> usize {
 }
 
 impl Shell {
+    fn choose_login(
+        &mut self,
+        mode: &str,
+        account: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pages.menu = None;
+        match self.workspace.choose_login(self.session.active(), mode) {
+            Ok(()) => {
+                if let Some(account) = account {
+                    self.workspace
+                        .sources()
+                        .change_account(account, AccountChange::FirstMate);
+                }
+            }
+            Err(error) => self.set_notice(Some(error), cx),
+        }
+        self.refresh(window, cx);
+        cx.notify();
+    }
+
     fn main_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if matches!(self.session.stage(), Stage::Browser) {
             let address = stages::BROWSER_ADDRESS;

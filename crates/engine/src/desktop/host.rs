@@ -177,7 +177,8 @@ pub fn choose_login(
     mode: &str,
 ) -> Result<(), SwitchError> {
     register_logins(home, &setup.installed())?;
-    if execution::agent_session(&Journal(home), agent)?.is_some() {
+    let held = execution::agent_session(&Journal(home), agent)?;
+    if held.is_some_and(|session| session.confirmed.is_some()) {
         execution::switch_login(&mut Journal(home), agent, mode)?;
         return Ok(());
     }

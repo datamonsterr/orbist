@@ -1,0 +1,83 @@
+use crate::keys::Command;
+use crate::model::{CrewState, Workspace};
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchEntry {
+    pub title: String,
+    pub detail: String,
+    pub keycap: Option<String>,
+    pub refused: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchGroup {
+    pub title: &'static str,
+    pub entries: Vec<SearchEntry>,
+}
+
+fn entry(title: &str, detail: &str) -> SearchEntry {
+    SearchEntry {
+        title: title.to_owned(),
+        detail: detail.to_owned(),
+        keycap: None,
+        refused: None,
+    }
+}
+
+fn commands(workspace: &dyn Workspace, active: &str) -> Vec<SearchEntry> {
+    let working = workspace.first_mate(active).is_some_and(|mate| {
+        mate.crew
+            .iter()
+            .any(|crew| crew.state == CrewState::Working)
+    });
+    let mut entries: Vec<_> = [Command::Cards, Command::Settings, Command::SwitchFirstMate]
+        .into_iter()
+        .map(|command| SearchEntry {
+            keycap: Some(command.keycap()),
+            ..entry(command.name(), "")
+        })
+        .collect();
+    entries.push(SearchEntry {
+        refused: (!working).then(|| "Nothing is running".to_owned()),
+        ..entry("Stop all crewmates", "")
+    });
+    entries
+}
+
+#[must_use]
+pub fn search(workspace: &dyn Workspace, active: &str, query: &str) -> Vec<SearchGroup> {
+    let cards = workspace
+        .cards(active)
+        .into_iter()
+        .map(|crew| entry(&crew.title, &crew.key))
+        .collect();
+    let settings = workspace
+        .general_settings()
+        .iter()
+        .flat_map(|section| &section.rows)
+        .map(|row| entry(&row.label, "General"))
+        .collect();
+    let tasks = workspace.first_mate(active).map_or_else(Vec::new, |mate| {
+        mate.crew
+            .iter()
+            .map(|crew| entry(&crew.title, &crew.key))
+            .collect()
+    });
+    let query = query.trim().to_lowercase();
+    [
+        ("Commands", commands(workspace, active)),
+        ("Cards", cards),
+        ("Settings", settings),
+        ("Tasks", tasks),
+    ]
+    .into_iter()
+    .map(|(title, mut entries): (_, Vec<SearchEntry>)| {
+        entries.retain(|item| {
+            item.title.to_lowercase().contains(&query)
+                || item.detail.to_lowercase().contains(&query)
+        });
+        SearchGroup { title, entries }
+    })
+    .filter(|group| !group.entries.is_empty())
+    .collect()
+}

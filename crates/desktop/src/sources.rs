@@ -1,0 +1,339 @@
+use crate::flows::{Build, Configuration, Enrollment, Placement, Project, Voice, Workload};
+
+pub const THEMES: [&str; 5] = [
+    "Dark",
+    "Light",
+    "Tokyo Night",
+    "Dracula",
+    "Catppuccin Mocha",
+];
+pub const SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct Appearance {
+    pub theme: usize,
+    pub language: String,
+    pub scale: u16,
+    pub reduced_motion: bool,
+    pub wash: u8,
+    pub volume: u8,
+    pub crew_model_names: bool,
+    pub side_by_side: bool,
+    pub keep_maximized: bool,
+    pub pause_when_away: bool,
+    pub notice_sound: bool,
+}
+
+pub trait AppearanceSource {
+    fn appearance(&self) -> Appearance;
+    fn set_appearance(&self, appearance: Appearance);
+    fn voice(&self) -> Voice;
+    fn set_voice(&self, voice: Voice);
+}
+
+pub const DELIVERIES: [&str; 3] = ["As a pull request", "Local merge", "Batched pull request"];
+pub const AUTONOMY: [&str; 3] = ["Ask first", "Follow app", "Run on its own"];
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProjectSettings {
+    pub project: Project,
+    pub instructions: String,
+    pub spec: String,
+    pub delivery: usize,
+    pub autonomy: usize,
+    pub priority: String,
+    pub waiting: u8,
+    pub working: u8,
+}
+
+pub trait ProjectSource {
+    fn projects(&self) -> Vec<ProjectSettings>;
+    fn add_project(&self, folder: &str, goal: &str);
+    fn set_delivery(&self, project: usize, delivery: usize);
+    fn set_autonomy(&self, project: usize, autonomy: usize);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Device {
+    pub name: String,
+    pub role: String,
+    pub address: String,
+    pub status: String,
+    pub accounts: Vec<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Standby {
+    pub active: String,
+    pub checkpoint: String,
+    pub gap: Option<String>,
+    pub witness: Option<String>,
+    pub remedy: Option<String>,
+}
+
+#[derive(Clone, Debug)]
+pub struct DeviceBoard {
+    pub devices: Vec<Device>,
+    pub standby: Standby,
+    pub placement: Placement,
+    pub configuration: Configuration,
+    pub enrollment: Option<Enrollment>,
+    pub moving: Option<(String, u8)>,
+}
+
+pub trait DeviceSource {
+    fn devices(&self) -> DeviceBoard;
+    fn set_preset(&self, preset: Workload);
+    fn set_enrollment(&self, enrollment: Option<Enrollment>);
+    fn retry_move(&self);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Level {
+    pub name: String,
+    pub preferred: String,
+    pub fallback: String,
+    pub reasoning: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelBoard {
+    pub levels: Vec<Level>,
+    pub routing_mode: usize,
+    pub ask_above: String,
+    pub route: Vec<(String, String)>,
+}
+
+pub const ROUTING_MODES: [&str; 3] = ["Active", "Preview", "Upstream"];
+
+pub trait ModelSource {
+    fn models(&self) -> ModelBoard;
+    fn set_routing_mode(&self, mode: usize);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Spend {
+    pub label: String,
+    pub amount: String,
+    pub share: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UsageBoard {
+    pub total: String,
+    pub tokens: String,
+    pub tasks: String,
+    pub days: Vec<Spend>,
+    pub work: Vec<Spend>,
+    pub models: Vec<Spend>,
+    pub recent: Vec<Spend>,
+}
+
+pub const PERIODS: [u16; 3] = [7, 30, 90];
+
+pub trait UsageSource {
+    fn usage(&self, days: u16) -> UsageBoard;
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Secret {
+    pub name: String,
+    pub use_note: String,
+    pub protected: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SecretBoard {
+    pub keyring: String,
+    pub secrets: Vec<Secret>,
+    pub sites: Vec<(String, u8)>,
+}
+
+pub trait SecretSource {
+    fn secrets(&self) -> SecretBoard;
+    fn end_access(&self, name: &str);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Server {
+    Service,
+    Coordinator { command: String, host: String },
+    Addressed { url: String },
+    Unknown,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Integration {
+    pub name: String,
+    pub signed_in: Option<String>,
+    pub healthy: bool,
+    pub paused: bool,
+    pub server: Server,
+    pub actions: Vec<(String, bool)>,
+}
+
+pub trait IntegrationSource {
+    fn integrations(&self) -> Vec<Integration>;
+    fn set_paused(&self, name: &str, paused: bool);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub provider: String,
+    pub name: String,
+    pub plan: String,
+    pub used: u8,
+    pub expected: u8,
+    pub reset: Option<String>,
+    pub machines: Vec<String>,
+}
+
+pub trait IntelligenceSource {
+    fn accounts(&self) -> Vec<Account>;
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Visibility {
+    Shown,
+    Collapsed,
+    Hidden,
+}
+
+impl Visibility {
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Shown => "Shown",
+            Self::Collapsed => "Collapsed",
+            Self::Hidden => "Hidden",
+        }
+    }
+
+    #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::Shown => Self::Collapsed,
+            Self::Collapsed => Self::Hidden,
+            Self::Hidden => Self::Shown,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PanelEntry {
+    pub name: String,
+    pub right: bool,
+    pub visibility: Visibility,
+    pub empty_note: Option<String>,
+}
+
+pub trait PanelSource {
+    fn panel_entries(&self) -> Vec<PanelEntry>;
+    fn cycle_panel(&self, name: &str);
+    fn reset_panels(&self);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Runbook {
+    pub name: String,
+    pub hint: String,
+    pub on: bool,
+    pub yours: bool,
+}
+
+pub trait RunbookSource {
+    fn runbooks(&self) -> Vec<Runbook>;
+    fn toggle_runbook(&self, name: &str);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Rule {
+    pub name: String,
+    pub project: String,
+    pub when: String,
+    pub what: String,
+    pub only_if: String,
+    pub next_run: String,
+    pub approved: Option<String>,
+    pub paused: bool,
+}
+
+impl Rule {
+    #[must_use]
+    pub fn declared(&self) -> String {
+        format!(
+            "When {}, {} Only if {}.",
+            self.when, self.what, self.only_if
+        )
+    }
+
+    #[must_use]
+    pub fn state(&self) -> &'static str {
+        match &self.approved {
+            _ if self.paused => "Paused",
+            Some(text) if *text == self.declared() => "On",
+            Some(_) => "Changed, approve again",
+            None => "Draft",
+        }
+    }
+}
+
+pub trait AutomationSource {
+    fn rules(&self) -> Vec<Rule>;
+    fn pause_all(&self);
+    fn approve(&self, rule: usize, declared: &str) -> bool;
+    fn edit_rule(&self, rule: usize, what: &str);
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn {
+    pub title: String,
+    pub tokens: String,
+    pub lines: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Trace {
+    pub key: String,
+    pub agent: String,
+    pub turns: Vec<Turn>,
+}
+
+pub trait ObserveSource {
+    fn build(&self) -> Build;
+    fn observe_preference(&self) -> bool;
+    fn traces(&self) -> Vec<Trace>;
+}
+
+pub trait SettingsSources:
+    AppearanceSource
+    + ProjectSource
+    + DeviceSource
+    + ModelSource
+    + UsageSource
+    + SecretSource
+    + IntegrationSource
+    + IntelligenceSource
+    + PanelSource
+    + RunbookSource
+    + AutomationSource
+    + ObserveSource
+{
+}
+
+impl<T> SettingsSources for T where
+    T: AppearanceSource
+        + ProjectSource
+        + DeviceSource
+        + ModelSource
+        + UsageSource
+        + SecretSource
+        + IntegrationSource
+        + IntelligenceSource
+        + PanelSource
+        + RunbookSource
+        + AutomationSource
+        + ObserveSource
+{
+}

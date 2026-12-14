@@ -13,6 +13,8 @@ pub enum Command {
     PreviousCard,
     NextCard,
     PutAside,
+    PutAllAside,
+    Maximize,
     FindInCard,
     PointAt,
     MainMessage,
@@ -21,7 +23,7 @@ pub enum Command {
 }
 
 impl Command {
-    pub const ALL: [Self; 16] = [
+    pub const ALL: [Self; 18] = [
         Self::Search,
         Self::Cards,
         Self::Board,
@@ -33,6 +35,8 @@ impl Command {
         Self::PreviousCard,
         Self::NextCard,
         Self::PutAside,
+        Self::PutAllAside,
+        Self::Maximize,
         Self::FindInCard,
         Self::PointAt,
         Self::MainMessage,
@@ -54,6 +58,8 @@ impl Command {
             Self::PreviousCard => "Previous card",
             Self::NextCard => "Next card",
             Self::PutAside => "Put card aside",
+            Self::PutAllAside => "Put every card aside",
+            Self::Maximize => "Maximize the card",
             Self::FindInCard => "Find in this card",
             Self::PointAt => "Point at a part",
             Self::MainMessage => "Main message",
@@ -77,7 +83,9 @@ impl Command {
             Self::NextCrew => "alt-right",
             Self::PreviousCard => pick("cmd-shift-[", "ctrl-shift-["),
             Self::NextCard => pick("cmd-shift-]", "ctrl-shift-]"),
-            Self::PutAside => pick("cmd-shift-m", "ctrl-shift-m"),
+            Self::PutAside => pick("cmd-shift-x", "ctrl-shift-x"),
+            Self::PutAllAside => pick("cmd-alt-x", "ctrl-alt-x"),
+            Self::Maximize => pick("cmd-shift-e", "ctrl-shift-e"),
             Self::FindInCard => pick("cmd-f", "ctrl-f"),
             Self::PointAt => pick("cmd-shift-a", "ctrl-shift-a"),
             Self::MainMessage => pick("cmd-l", "ctrl-l"),

@@ -1,0 +1,632 @@
+use std::cell::RefCell;
+
+use crate::flows::{
+    Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
+};
+use crate::sources::{
+    Account, Appearance, AppearanceSource, AutomationSource, Device, DeviceBoard, DeviceSource,
+    Integration, IntegrationSource, IntelligenceSource, Level, ModelBoard, ModelSource,
+    ObserveSource, PanelEntry, PanelSource, ProjectSettings, ProjectSource, Rule, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Spend, Standby, Trace, Turn,
+    UsageBoard, UsageSource, Visibility,
+};
+
+pub struct FixtureSettings {
+    appearance: RefCell<Appearance>,
+    voice: RefCell<Voice>,
+    projects: RefCell<Vec<ProjectSettings>>,
+    devices: RefCell<DeviceBoard>,
+    routing_mode: RefCell<usize>,
+    secrets: RefCell<SecretBoard>,
+    integrations: RefCell<Vec<Integration>>,
+    panels: RefCell<Vec<PanelEntry>>,
+    runbooks: RefCell<Vec<Runbook>>,
+    rules: RefCell<Vec<Rule>>,
+    pub build: Build,
+}
+
+fn owned(items: &[&str]) -> Vec<String> {
+    items.iter().map(|item| (*item).to_owned()).collect()
+}
+
+fn project(folder: &str, goal: &str, repositories: &[&str], counts: (u8, u8)) -> ProjectSettings {
+    ProjectSettings {
+        project: Project::new(folder, goal, repositories),
+        instructions: "AGENTS.md".to_owned(),
+        spec: "docs/product.md".to_owned(),
+        delivery: 0,
+        autonomy: 1,
+        priority: "Normal".to_owned(),
+        waiting: counts.0,
+        working: counts.1,
+    }
+}
+
+fn device(name: &str, role: &str, address: &str, status: &str, accounts: &[&str]) -> Device {
+    Device {
+        name: name.to_owned(),
+        role: role.to_owned(),
+        address: address.to_owned(),
+        status: status.to_owned(),
+        accounts: owned(accounts),
+    }
+}
+
+fn devices() -> DeviceBoard {
+    let mut configuration = Configuration::machine_default("Studio");
+    configuration.override_in_project("Harness", "codex");
+    DeviceBoard {
+        devices: vec![
+            device(
+                "this computer",
+                "Personal, coordinator",
+                "100.64.0.3",
+                "Up to date",
+                &["Claude · Personal", "Codex · Work"],
+            ),
+            device(
+                "home-server",
+                "Worker, standby",
+                "100.64.0.7",
+                "Updating 42%",
+                &["Claude · Personal"],
+            ),
+            device("laptop", "Restricted", "100.64.0.9", "added 2w ago", &[]),
+        ],
+        standby: Standby {
+            active: "this computer".to_owned(),
+            checkpoint: "14:02, event 812".to_owned(),
+            gap: Some("home-server is 3 events behind".to_owned()),
+            witness: Some("laptop, voting only".to_owned()),
+            remedy: Some("Wake home-server, or keep this computer on".to_owned()),
+        },
+        placement: Placement {
+            recommended: Workload::Balanced,
+            chosen: None,
+        },
+        configuration,
+        enrollment: None,
+        moving: Some(("home-server".to_owned(), 60)),
+    }
+}
+
+fn integration(
+    name: &str,
+    signed_in: Option<&str>,
+    server: Server,
+    actions: &[(&str, bool)],
+) -> Integration {
+    Integration {
+        name: name.to_owned(),
+        signed_in: signed_in.map(str::to_owned),
+        healthy: true,
+        paused: false,
+        server,
+        actions: actions
+            .iter()
+            .map(|(action, always)| ((*action).to_owned(), *always))
+            .collect(),
+    }
+}
+
+fn integrations() -> Vec<Integration> {
+    vec![
+        integration(
+            "GitHub",
+            Some("octo-example"),
+            Server::Service,
+            &[
+                ("Read repositories", true),
+                ("Open pull requests", true),
+                ("Merge pull requests", false),
+            ],
+        ),
+        integration(
+            "mcp-files",
+            None,
+            Server::Coordinator {
+                command: "./tools/mcp-files --API_TOKEN=abc123".to_owned(),
+                host: "home-server".to_owned(),
+            },
+            &[("List files", true), ("Write files", false)],
+        ),
+        integration(
+            "Team search",
+            None,
+            Server::Addressed {
+                url: "mcp.example.invalid".to_owned(),
+            },
+            &[("Search", true)],
+        ),
+        integration("Old computer tool", None, Server::Unknown, &[]),
+    ]
+}
+
+fn panel(name: &str, right: bool, visibility: Visibility, note: Option<&str>) -> PanelEntry {
+    PanelEntry {
+        name: name.to_owned(),
+        right,
+        visibility,
+        empty_note: note.map(str::to_owned),
+    }
+}
+
+fn panels() -> Vec<PanelEntry> {
+    vec![
+        panel("Activity", false, Visibility::Collapsed, None),
+        panel("Tasks", false, Visibility::Collapsed, None),
+        panel(
+            "Knowledge",
+            false,
+            Visibility::Collapsed,
+            Some("Shows once there is knowledge"),
+        ),
+        panel("Crew", true, Visibility::Shown, None),
+        panel(
+            "Standup notes",
+            true,
+            Visibility::Hidden,
+            Some("Nothing to show right now"),
+        ),
+    ]
+}
+
+fn runbooks() -> Vec<Runbook> {
+    [
+        (
+            "Rigor levels",
+            "What Quick, Default and Careful ask of a change",
+            true,
+            false,
+        ),
+        (
+            "Testing rules",
+            "Testing guidance for plans and code changes",
+            true,
+            false,
+        ),
+        (
+            "Commit and PR naming",
+            "Conventional names for commits and branches",
+            true,
+            false,
+        ),
+        (
+            "Casual projects",
+            "Setting up small projects for fun",
+            false,
+            false,
+        ),
+        (
+            "Release checklist",
+            "Steps before every release of the app",
+            true,
+            true,
+        ),
+        (
+            "Weekly tidy",
+            "Close stale branches and old drafts",
+            false,
+            true,
+        ),
+    ]
+    .into_iter()
+    .map(|(name, hint, on, yours)| Runbook {
+        name: name.to_owned(),
+        hint: hint.to_owned(),
+        on,
+        yours,
+    })
+    .collect()
+}
+
+fn rule(name: &str, when: &str, what: &str, next_run: &str) -> Rule {
+    let mut rule = Rule {
+        name: name.to_owned(),
+        project: "orbist".to_owned(),
+        when: when.to_owned(),
+        what: what.to_owned(),
+        only_if: "the project is orbist".to_owned(),
+        next_run: next_run.to_owned(),
+        approved: None,
+        paused: false,
+    };
+    rule.approved = Some(rule.declared());
+    rule
+}
+
+fn rules() -> Vec<Rule> {
+    let mut draft = rule(
+        "Morning review",
+        "every day at 08:30",
+        "look over what landed overnight, then tell me what needs me first.",
+        "in 3h · 08:30",
+    );
+    draft.approved = None;
+    vec![
+        draft,
+        rule(
+            "Dependency sweep",
+            "every Monday at 09:00",
+            "update dependencies and open one pull request.",
+            "Mon 09:00",
+        ),
+        rule(
+            "Weekly changelog",
+            "every Friday at 16:00",
+            "write the changelog from what merged.",
+            "Fri 16:00",
+        ),
+    ]
+}
+
+impl Default for FixtureSettings {
+    fn default() -> Self {
+        let secret = |name: &str, use_note: &str, protected| Secret {
+            name: name.to_owned(),
+            use_note: use_note.to_owned(),
+            protected,
+        };
+        Self {
+            appearance: RefCell::new(Appearance {
+                theme: 0,
+                language: "English".to_owned(),
+                scale: 100,
+                reduced_motion: false,
+                wash: 40,
+                volume: 60,
+                crew_model_names: true,
+                side_by_side: true,
+                keep_maximized: false,
+                pause_when_away: true,
+                notice_sound: true,
+            }),
+            voice: RefCell::new(Voice {
+                download: Download::Ready,
+                muted: false,
+                music: false,
+                volume: 60,
+            }),
+            projects: RefCell::new(vec![
+                project(
+                    "~/work/fieldnotes",
+                    "Make field research searchable",
+                    &[],
+                    (0, 1),
+                ),
+                project(
+                    "~/work/orbist",
+                    "A local-first workspace",
+                    &["orbist"],
+                    (1, 1),
+                ),
+                project("~/work/apps", "Two apps, one goal", &["ios", "web"], (0, 0)),
+            ]),
+            devices: RefCell::new(devices()),
+            routing_mode: RefCell::new(0),
+            secrets: RefCell::new(SecretBoard {
+                keyring: "system keyring · unlocked".to_owned(),
+                secrets: vec![
+                    secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
+                    secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
+                    secret("OPENAI_API_KEY", "not in use", false),
+                    secret("DEPLOY_SSH_KEY", "not in use", true),
+                ],
+                sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
+            }),
+            integrations: RefCell::new(integrations()),
+            panels: RefCell::new(panels()),
+            runbooks: RefCell::new(runbooks()),
+            rules: RefCell::new(rules()),
+            build: if cfg!(debug_assertions) {
+                Build::Development
+            } else {
+                Build::Normal
+            },
+        }
+    }
+}
+
+impl AppearanceSource for FixtureSettings {
+    fn appearance(&self) -> Appearance {
+        self.appearance.borrow().clone()
+    }
+    fn set_appearance(&self, appearance: Appearance) {
+        *self.appearance.borrow_mut() = appearance;
+    }
+    fn voice(&self) -> Voice {
+        self.voice.borrow().clone()
+    }
+    fn set_voice(&self, voice: Voice) {
+        *self.voice.borrow_mut() = voice;
+    }
+}
+
+impl ProjectSource for FixtureSettings {
+    fn projects(&self) -> Vec<ProjectSettings> {
+        self.projects.borrow().clone()
+    }
+    fn add_project(&self, folder: &str, goal: &str) {
+        self.projects
+            .borrow_mut()
+            .push(project(folder, goal, &[], (0, 0)));
+    }
+    fn set_delivery(&self, index: usize, delivery: usize) {
+        if let Some(project) = self.projects.borrow_mut().get_mut(index) {
+            project.delivery = delivery;
+        }
+    }
+    fn set_autonomy(&self, index: usize, autonomy: usize) {
+        if let Some(project) = self.projects.borrow_mut().get_mut(index) {
+            project.autonomy = autonomy;
+        }
+    }
+}
+
+impl DeviceSource for FixtureSettings {
+    fn devices(&self) -> DeviceBoard {
+        self.devices.borrow().clone()
+    }
+    fn set_preset(&self, preset: Workload) {
+        self.devices.borrow_mut().placement.choose(preset);
+    }
+    fn set_enrollment(&self, enrollment: Option<Enrollment>) {
+        self.devices.borrow_mut().enrollment = enrollment;
+    }
+    fn retry_move(&self) {
+        if let Some((_, progress)) = &mut self.devices.borrow_mut().moving {
+            *progress = 100;
+        }
+    }
+}
+
+impl ModelSource for FixtureSettings {
+    fn models(&self) -> ModelBoard {
+        let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
+            name: name.to_owned(),
+            preferred: preferred.to_owned(),
+            fallback: fallback.to_owned(),
+            reasoning: reasoning.to_owned(),
+        };
+        ModelBoard {
+            levels: vec![
+                level("Low", "claude-haiku-5-5", "gpt-5.5-mini", "Low"),
+                level("Medium", "claude-sonnet-5-5", "gpt-5.5", "Medium"),
+                level("High", "gpt-5.5", "claude-sonnet-5-5", "High"),
+                level("Premium", "claude-fable-5", "gpt-5.5", "High"),
+            ],
+            routing_mode: *self.routing_mode.borrow(),
+            ask_above: "$5.00".to_owned(),
+            route: vec![
+                (
+                    "Chosen".to_owned(),
+                    "claude-sonnet-5-5 on the work account".to_owned(),
+                ),
+                (
+                    "Skipped".to_owned(),
+                    "personal account: policy forbids this project".to_owned(),
+                ),
+                (
+                    "Waiting".to_owned(),
+                    "the work account resets in 2h 10m".to_owned(),
+                ),
+            ],
+        }
+    }
+    fn set_routing_mode(&self, mode: usize) {
+        *self.routing_mode.borrow_mut() = mode;
+    }
+}
+
+impl UsageSource for FixtureSettings {
+    fn usage(&self, days: u16) -> UsageBoard {
+        let spend = |label: &str, amount: &str, share| Spend {
+            label: label.to_owned(),
+            amount: amount.to_owned(),
+            share,
+        };
+        UsageBoard {
+            total: format!("$42.10 in {days} days"),
+            tokens: "3.4M tokens".to_owned(),
+            tasks: "31 tasks".to_owned(),
+            days: vec![
+                spend("Mon", "$6.20", 70),
+                spend("Tue", "$8.80", 100),
+                spend("Wed", "$3.10", 35),
+                spend("Thu", "$5.00", 57),
+            ],
+            work: vec![
+                spend("orbist", "$30.40", 72),
+                spend("First mate", "$11.70", 28),
+            ],
+            models: vec![
+                spend("claude-sonnet-5-5", "2.1M", 62),
+                spend("gpt-5.5", "1.3M", 38),
+            ],
+            recent: vec![
+                spend("Fit routing on one row", "$1.84, estimated", 30),
+                spend("Codex output truncation", "$0.62, estimated", 10),
+            ],
+        }
+    }
+}
+
+impl SecretSource for FixtureSettings {
+    fn secrets(&self) -> SecretBoard {
+        self.secrets.borrow().clone()
+    }
+    fn end_access(&self, name: &str) {
+        for secret in &mut self.secrets.borrow_mut().secrets {
+            if secret.name == name {
+                "not in use".clone_into(&mut secret.use_note);
+            }
+        }
+    }
+}
+
+impl IntegrationSource for FixtureSettings {
+    fn integrations(&self) -> Vec<Integration> {
+        self.integrations.borrow().clone()
+    }
+    fn set_paused(&self, name: &str, paused: bool) {
+        for integration in self.integrations.borrow_mut().iter_mut() {
+            if integration.name == name {
+                integration.paused = paused;
+            }
+        }
+    }
+}
+
+impl IntelligenceSource for FixtureSettings {
+    fn accounts(&self) -> Vec<Account> {
+        let account = |provider: &str,
+                       name: &str,
+                       plan: &str,
+                       used,
+                       expected,
+                       reset: Option<&str>,
+                       machines: &[&str]| {
+            Account {
+                provider: provider.to_owned(),
+                name: name.to_owned(),
+                plan: plan.to_owned(),
+                used,
+                expected,
+                reset: reset.map(str::to_owned),
+                machines: owned(machines),
+            }
+        };
+        vec![
+            account(
+                "Claude",
+                "Personal",
+                "Max 20x",
+                62,
+                55,
+                Some("1d 4h"),
+                &["this computer", "home-server"],
+            ),
+            account(
+                "Codex",
+                "Work",
+                "Team seat",
+                35,
+                50,
+                Some("2h 10m"),
+                &["this computer"],
+            ),
+            account(
+                "Grok",
+                "Build",
+                "credit $18",
+                88,
+                60,
+                None,
+                &["home-server"],
+            ),
+        ]
+    }
+}
+
+impl PanelSource for FixtureSettings {
+    fn panel_entries(&self) -> Vec<PanelEntry> {
+        self.panels.borrow().clone()
+    }
+    fn cycle_panel(&self, name: &str) {
+        for panel in self.panels.borrow_mut().iter_mut() {
+            if panel.name == name {
+                panel.visibility = panel.visibility.next();
+            }
+        }
+    }
+    fn reset_panels(&self) {
+        *self.panels.borrow_mut() = panels();
+    }
+}
+
+impl RunbookSource for FixtureSettings {
+    fn runbooks(&self) -> Vec<Runbook> {
+        self.runbooks.borrow().clone()
+    }
+    fn toggle_runbook(&self, name: &str) {
+        for runbook in self.runbooks.borrow_mut().iter_mut() {
+            if runbook.name == name {
+                runbook.on = !runbook.on;
+            }
+        }
+    }
+}
+
+impl AutomationSource for FixtureSettings {
+    fn rules(&self) -> Vec<Rule> {
+        self.rules.borrow().clone()
+    }
+    fn pause_all(&self) {
+        for rule in self.rules.borrow_mut().iter_mut() {
+            rule.paused = true;
+        }
+    }
+    fn approve(&self, index: usize, declared: &str) -> bool {
+        let mut rules = self.rules.borrow_mut();
+        let Some(rule) = rules.get_mut(index) else {
+            return false;
+        };
+        let exact = rule.declared() == declared;
+        if exact {
+            rule.approved = Some(declared.to_owned());
+            rule.paused = false;
+        }
+        exact
+    }
+    fn edit_rule(&self, index: usize, what: &str) {
+        if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
+            what.clone_into(&mut rule.what);
+        }
+    }
+}
+
+impl ObserveSource for FixtureSettings {
+    fn build(&self) -> Build {
+        self.build
+    }
+    fn observe_preference(&self) -> bool {
+        true
+    }
+    fn traces(&self) -> Vec<Trace> {
+        let turn = |title: &str, tokens: &str, lines: &[&str]| Turn {
+            title: title.to_owned(),
+            tokens: tokens.to_owned(),
+            lines: owned(lines),
+        };
+        vec![
+            Trace {
+                key: "FM3K-112".to_owned(),
+                agent: "codex · gpt-5.5-codex".to_owned(),
+                turns: vec![
+                    turn(
+                        "Turn 1",
+                        "4.1k / 0.9k",
+                        &["Read the task and the failing test"],
+                    ),
+                    turn(
+                        "Turn 2",
+                        "9.6k / 2.4k",
+                        &[
+                            "Plan the change in three steps",
+                            "pnpm test row.test.ts · exit 1",
+                        ],
+                    ),
+                ],
+            },
+            Trace {
+                key: "FM3K-108".to_owned(),
+                agent: "claude · claude-sonnet-5-5".to_owned(),
+                turns: vec![turn(
+                    "Turn 1",
+                    "2.2k / 0.4k",
+                    &["Fix the failing assertion"],
+                )],
+            },
+        ]
+    }
+}

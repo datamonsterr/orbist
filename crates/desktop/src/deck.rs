@@ -141,6 +141,22 @@ impl Deck {
         true
     }
 
+    #[must_use]
+    pub fn aside_count(&self, cards: &[Card]) -> usize {
+        cards
+            .iter()
+            .filter(|card| self.aside.contains(&card.id))
+            .count()
+    }
+
+    pub fn put_all_aside(&mut self, cards: &[Card]) {
+        self.aside.extend(cards.iter().map(|card| card.id.clone()));
+    }
+
+    pub fn restore_all(&mut self) {
+        self.aside.clear();
+    }
+
     pub fn put_aside(&mut self, id: &str) {
         self.aside.insert(id.to_owned());
     }

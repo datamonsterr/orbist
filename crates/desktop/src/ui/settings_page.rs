@@ -310,58 +310,236 @@ fn organization() -> AnyElement {
     .into_any_element()
 }
 
-fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let rows = Command::ALL.into_iter().map(|command| {
-        let recording = shell.recording == Some(command);
-        let cap = if recording {
-            "press keys".to_owned()
-        } else {
-            shell.keymap.keycap(command)
-        };
-        let act = |id: &'static str, name: &str| {
-            button((id, command as usize), labelled(name, command.name()))
-                .h(px(26.0))
-                .px(px(8.0))
-                .text_size(size_of(12.0))
-                .text_color(theme::muted())
-                .child(name.to_owned())
-        };
+const KEY_GROUPS: [(&str, &str, &[Command]); 4] = [
+    (
+        "Talking",
+        "mic",
+        &[
+            Command::Search,
+            Command::MainMessage,
+            Command::SwitchFirstMate,
+        ],
+    ),
+    (
+        "Cards",
+        "doc",
+        &[
+            Command::Cards,
+            Command::PreviousCard,
+            Command::NextCard,
+            Command::PutAside,
+            Command::PutAllAside,
+            Command::Maximize,
+            Command::FindInCard,
+            Command::PointAt,
+            Command::Open,
+        ],
+    ),
+    (
+        "Tasks",
+        "board",
+        &[
+            Command::Board,
+            Command::FindTask,
+            Command::PreviousCrew,
+            Command::NextCrew,
+        ],
+    ),
+    ("Windows", "general", &[Command::Settings, Command::Dismiss]),
+];
+
+fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
+    let act = |id: &'static str, name: &str| {
+        button((id, command as usize), labelled(name, command.name()))
+            .h(px(26.0))
+            .px(px(10.0))
+            .border_1()
+            .border_color(theme::hairline_strong())
+            .text_size(size_of(12.0))
+            .child(name.to_owned())
+    };
+    let scope = |text: &str, current: bool| {
         div()
+            .px(px(8.0))
+            .h(px(22.0))
             .flex()
             .items_center()
-            .gap(px(8.0))
-            .min_h(px(36.0))
-            .px(px(16.0))
-            .child(
-                control(
-                    ("binding", command as usize),
-                    Role::Label,
-                    format!("{}: {cap}", command.name()),
-                )
-                .flex_1()
-                .flex()
-                .justify_between()
-                .text_size(size_of(13.0))
-                .child(command.name())
-                .child(keycap(cap)),
-            )
-            .child(
-                act("record", "Record").on_click(cx.listener(move |shell, _, window, cx| {
+            .rounded(px(6.0))
+            .text_size(size_of(11.5))
+            .bg(if current {
+                theme::hover()
+            } else {
+                theme::clear()
+            })
+            .text_color(if current {
+                theme::text()
+            } else {
+                theme::idle()
+            })
+            .child(text.to_owned())
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .pl(px(42.0))
+        .pr(px(16.0))
+        .pb(px(10.0))
+        .child(
+            act("record", "Record")
+                .border_color(theme::accent())
+                .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.recording = Some(command);
                     shell.root_focus.focus(window, cx);
                     cx.notify();
                 })),
-            )
+        )
+        .child(
+            act("remove", "Remove").on_click(cx.listener(move |shell, _, window, cx| {
+                shell.remove_key(command, window, cx);
+            })),
+        )
+        .child(
+            act("reset", "Reset").on_click(cx.listener(move |shell, _, window, cx| {
+                let _always_resets = shell.reset_key(command, window, cx);
+            })),
+        )
+        .child(div().flex_1())
+        .child(
+            control("where", Role::Group, "Where it works: Anywhere")
+                .flex()
+                .gap(px(2.0))
+                .p(px(2.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .child(scope("Anywhere", true))
+                .child(scope("When not typing", false)),
+        )
+}
+
+fn key_row(shell: &Shell, command: Command, glyph: &str, cx: &mut Context<Shell>) -> gpui::Div {
+    let chosen = shell.views.key_row == command;
+    let cap = if shell.recording == Some(command) {
+        "press keys".to_owned()
+    } else {
+        shell.keymap.keycap(command)
+    };
+    let row = control(
+        ("binding", command as usize),
+        Role::Button,
+        format!("{}: {cap}", command.name()),
+    )
+    .flex()
+    .items_center()
+    .gap(px(10.0))
+    .h(px(34.0))
+    .px(px(16.0))
+    .cursor_pointer()
+    .child(icon(glyph, 14.0, theme::quiet()))
+    .child(
+        div()
+            .flex_1()
+            .text_size(size_of(13.0))
+            .child(command.name()),
+    )
+    .children(
+        shell
+            .keymap
+            .changed(command)
+            .then(|| dot(theme::accent(), 5.0)),
+    )
+    .child(keycap(cap))
+    .on_click(cx.listener(move |shell, _, _, cx| {
+        shell.views.key_row = command;
+        cx.notify();
+    }));
+    div()
+        .flex()
+        .flex_col()
+        .child(row)
+        .children(chosen.then(|| key_actions(command, cx)))
+}
+
+fn key_tools() -> gpui::Div {
+    let preset = |name: &str, current: bool| {
+        control(
+            gpui::SharedString::from(format!("preset-{name}")),
+            Role::Label,
+            format!("Preset {name}"),
+        )
+        .px(px(10.0))
+        .h(px(24.0))
+        .flex()
+        .items_center()
+        .rounded(px(6.0))
+        .text_size(size_of(12.0))
+        .bg(if current {
+            theme::hover()
+        } else {
+            theme::clear()
+        })
+        .text_color(if current {
+            theme::text()
+        } else {
+            theme::idle()
+        })
+        .child(name.to_owned())
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .px(px(16.0))
+        .py(px(10.0))
+        .child(heading("Preset"))
+        .child(preset("Orbist", true))
+        .child(preset("Tmux", false))
+        .child(div().flex_1())
+        .child(
+            control("key-search", Role::SearchInput, "Search keys")
+                .w(px(220.0))
+                .h(px(28.0))
+                .px(px(8.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(icon("search", 12.0, theme::quiet()))
+                .child(
+                    div()
+                        .text_size(size_of(12.0))
+                        .text_color(theme::quiet())
+                        .child("Search keys"),
+                ),
+        )
+}
+
+fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let groups = KEY_GROUPS.map(|(name, glyph, commands)| {
+        let rows: Vec<_> = commands
+            .iter()
+            .map(|command| key_row(shell, *command, glyph, cx))
+            .collect();
+        div()
+            .flex()
+            .flex_col()
+            .border_t_1()
+            .border_color(theme::hairline())
             .child(
-                act("remove", "Remove").on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.remove_key(command, window, cx);
-                })),
+                control(
+                    gpui::SharedString::from(format!("keys-{name}")),
+                    Role::Heading,
+                    name,
+                )
+                .px(px(16.0))
+                .pt(px(10.0))
+                .pb(px(4.0))
+                .child(heading(name)),
             )
-            .child(
-                act("reset", "Reset").on_click(cx.listener(move |shell, _, window, cx| {
-                    let _always_resets = shell.reset_key(command, window, cx);
-                })),
-            )
+            .children(rows)
     });
     div()
         .flex()
@@ -385,7 +563,8 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .border_1()
                 .border_color(theme::hairline())
                 .bg(theme::surface())
-                .children(rows),
+                .child(key_tools())
+                .children(groups),
         )
         .into_any_element()
 }

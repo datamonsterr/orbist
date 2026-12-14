@@ -6,9 +6,9 @@ use std::{
 };
 
 use orbist_fleet::{
-    AttemptId, Checkpoint, Durable, EffectPhase, EffectRecord, Fence, OrderError, ReplicaError,
-    Takeover, TurnEvidence, accept_request, approvals, approve, capture, requests, restore, revoke,
-    spend,
+    AttemptId, Checkpoint, Coordinator, Durable, EffectPhase, EffectRecord, Fence, OrderError,
+    ReplicaError, Takeover, TurnEvidence, accept_request, approvals, approve, capture, requests,
+    restore, revoke, spend,
 };
 use orbist_store::{Scope, Store};
 
@@ -262,9 +262,14 @@ impl World {
         Ok(())
     }
 
-    pub(super) fn replay(&mut self, device: &str, id: &str) -> Result<(), Unsupported> {
+    pub(super) fn replay(
+        &mut self,
+        home: &Coordinator,
+        device: &str,
+        id: &str,
+    ) -> Result<(), Unsupported> {
         if self.gated.contains(id) || execution::journaled(self, device, id)? {
-            execution::invoke(self, device, "t", id)
+            execution::invoke(self, home, device, "t", id)
         } else {
             self.consume(device, id)
         }

@@ -17,8 +17,8 @@ pub use disclosure::{
     Withheld, deliver, prepare, preview, submit,
 };
 pub use gate::{
-    Consent, Refused, Request, approve, commit, held_reason, hold, queue, queued, redeem, scope_of,
-    withhold,
+    Consent, Refused, Request, approve, commit, held_reason, hold, permit, policy_revision, queue,
+    queued, redeem, revise_policy, revoke_always, scope_of, withhold,
 };
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use profile::{Profile, payload};

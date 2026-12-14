@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
-use orbist_engine::execution::{Refused, Request, Scrubber, held_reason, payload, redeem, setting};
+use orbist_engine::execution::{
+    Refused, Request, Scrubber, held_reason, payload, policy_revision, redeem, setting,
+};
 use orbist_engine::work::Attached;
-use orbist_fleet::{CONSENT_GATE, CustodyError, Handle, approvals};
+use orbist_fleet::{CONSENT_GATE, CustodyError, Handle};
 use orbist_net::Transport;
-use orbist_policy::Permission;
-use orbist_protocol::{NodeKey, Refusal, TailnetId, Timestamp};
+use orbist_protocol::{NodeKey, TailnetId, Timestamp};
 use secrecy::SecretString;
 
 use crate::{
@@ -254,25 +255,19 @@ impl Sim {
         }
         self.log_redemption(task)?;
         let journal = self.world.journal(device)?;
-        let scope = approvals(&journal)
-            .map_err(|_| FAILED)?
-            .into_iter()
-            .find(|(approval, _)| approval == effect)
-            .map(|(_, approval)| approval.scope)
-            .ok_or(Unsupported("no such approval"))?;
+        let revision = policy_revision(&journal, effect).map_err(|_| FAILED)?;
+        let operation = self.world.operations.operation(effect, revision);
         let request = Request {
             effect,
-            scope: &scope,
-            permission: Permission::Ask,
+            operation: &operation,
+            peer: &peer,
             now: self.now,
-            verified: true,
         };
         let refusal = match redeem(
             &journal,
             &request,
             &mut self.world.custodian,
             &self.coordinator,
-            &peer,
             task,
             &handle,
         ) {
@@ -362,14 +357,20 @@ impl Sim {
         Ok(true)
     }
 
+    fn identify(&mut self) {
+        self.world.peers = self
+            .nodes
+            .iter()
+            .map(|(name, node)| (name.clone(), node.transport.local_identity().clone()))
+            .collect();
+        self.world
+            .peers
+            .insert(self.home.clone(), self.coordinator.identity().clone());
+    }
+
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
-        let revoked = self.nodes.get(device).is_some_and(|node| {
-            self.coordinator.confirms(node.transport.local_identity()) == Err(Refusal::Revoked)
-        });
-        if revoked {
-            self.world.revoked.insert(device.to_owned());
-        }
+        self.identify();
         if self.coordinate(device, action)? {
             return Ok(());
         }
@@ -406,7 +407,7 @@ impl Sim {
             Action::Approve(approval, mode) => world.grant(device, approval, mode),
             Action::Consume(approval) => world.consume(device, approval),
             Action::Revoke(approval) => world.withdraw(device, approval),
-            Action::Replay(id) => world.replay(device, id),
+            Action::Replay(id) => world.replay(&self.coordinator, device, id),
             Action::CrashAt(point) => {
                 world.service.crash_at(device, point);
                 Ok(())
@@ -416,7 +417,7 @@ impl Sim {
                 let payload =
                     payload(&journal, &self.coordinator, device, task).map_err(|_| FAILED)?;
                 world.payloads.insert(device.to_owned(), payload);
-                execution::invoke(world, device, task, effect)
+                execution::invoke(world, &self.coordinator, device, task, effect)
             }
             Action::Grant(task, capability) => {
                 world.bound.insert(capability.to_owned(), task.to_owned());
@@ -426,18 +427,15 @@ impl Sim {
                 Some(outcome) => world.withhold(device, effect, outcome),
                 None => execution::restrict(world, device, effect, change),
             },
-            Action::Mutate(effect, change) => {
-                world.mutate(effect, change);
-                Ok(())
-            }
+            Action::Mutate(effect, change) => world.mutate(device, effect, change),
             Action::IdentityFault(fault) => {
                 world.faults.insert(device.to_owned(), fault.to_owned());
                 Ok(())
             }
             Action::Reconcile(effect) => execution::settle(world, device, effect),
             Action::RaceCalls(effect, first, second) => {
-                execution::invoke(world, first, "t", effect)?;
-                execution::invoke(world, second, "t", effect)
+                execution::invoke(world, &self.coordinator, first, "t", effect)?;
+                execution::invoke(world, &self.coordinator, second, "t", effect)
             }
             _ => Err(Unsupported("action")),
         }

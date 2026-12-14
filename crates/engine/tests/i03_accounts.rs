@@ -1,11 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
 use orbist_engine::execution::{
-    Authentication, Channel, Harness, Host, Method, Outbound, Probe, Reporter, Scrubbed, Scrubber,
-    Settings, SignInError, Usage, connect, sign_ins,
+    Authentication, Channel, Endpoint, EndpointError, EndpointProfile, Harness, Host, Method,
+    Outbound, Probe, Reporter, Scrubbed, Scrubber, Settings, SignInError, Usage, connect,
+    open_reviewed, sign_ins,
 };
 use orbist_store::Store;
-use secrecy::SecretString;
+use secrecy::{ExposeSecret, SecretString};
 use tempfile::TempDir;
 
 const KEY: &str = "sk-raw-key-2718";
@@ -146,4 +147,56 @@ fn supported_sign_ins() {
         .map(|sign_in| sign_in.harness)
         .collect();
     assert_eq!(connected, Harness::ALL);
+}
+
+#[derive(Default)]
+struct Provider {
+    calls: Vec<String>,
+    failure: Option<String>,
+}
+
+impl Endpoint for Provider {
+    fn open(&mut self, address: &str, key: &SecretString) -> Result<(), String> {
+        self.calls.push(address.to_owned());
+        self.failure
+            .clone()
+            .map_or(Ok(()), |why| Err(format!("{why} {}", key.expose_secret())))
+    }
+}
+
+#[test]
+fn review_custom_endpoint() {
+    let file = r#"{"name":"local","address":"https://models.example.invalid/v1"}"#;
+    let discovered = EndpointProfile::from_file(file).unwrap();
+    assert_eq!(
+        discovered,
+        EndpointProfile::at("local", "https://models.example.invalid/v1").unwrap()
+    );
+    for unsafe_address in ["http://models.example.invalid", "ftp://host", ""] {
+        assert!(EndpointProfile::at("local", unsafe_address).is_err());
+    }
+    assert!(EndpointProfile::at("local", "http://127.0.0.1:8080").is_ok());
+
+    let key = SecretString::from(KEY.to_owned());
+    let reviewed = discovered.review();
+    let mut provider = Provider::default();
+    let changed = EndpointProfile::at("local", "https://elsewhere.example.invalid").unwrap();
+    assert!(matches!(
+        open_reviewed(&mut provider, &reviewed, &changed, &key),
+        Err(EndpointError::Changed)
+    ));
+    assert_eq!(provider.calls, Vec::<String>::new());
+
+    open_reviewed(&mut provider, &changed.review(), &changed, &key).unwrap();
+    assert_eq!(provider.calls, ["https://elsewhere.example.invalid"]);
+
+    provider.failure = Some("refused".into());
+    let Err(EndpointError::Failed(reason)) =
+        open_reviewed(&mut provider, &reviewed, &discovered, &key)
+    else {
+        unreachable!("the failure was swallowed");
+    };
+    let shown = reason.value().to_string();
+    assert!(shown.contains("refused"));
+    assert!(!shown.contains(KEY));
 }

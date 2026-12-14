@@ -1,6 +1,7 @@
 mod adapters;
 mod comparison;
 mod disclosure;
+mod endpoints;
 mod gate;
 mod hooks;
 mod profile;
@@ -20,6 +21,7 @@ pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
 };
+pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use gate::{
     Consent, Refused, Request, approve, commit, held_reason, hold, permit, policy_revision, queue,
     queued, redeem, revise_policy, revoke_always, scope_of, withhold,

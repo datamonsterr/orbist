@@ -14,7 +14,7 @@ use crate::flows::{
 };
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
     IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend,
     ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings, ProjectSource,
     REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
@@ -447,11 +447,88 @@ impl ModelSource for Home {
     }
 }
 
-fn tokens(count: u64) -> Amount {
-    Amount {
-        tokens: count.to_string(),
-        cost: "—".to_owned(),
+const DAY: u64 = 86_400_000;
+
+#[derive(Clone, Copy, Default)]
+struct Used {
+    tokens: u64,
+    money: Option<u64>,
+}
+
+impl Used {
+    fn of<'a>(spends: impl IntoIterator<Item = &'a desktop::Spend>) -> Self {
+        spends
+            .into_iter()
+            .fold(Self::default(), |used, spend| Self {
+                tokens: used.tokens.saturating_add(spend.cost),
+                money: spend.money.map_or(used.money, |money| {
+                    Some(used.money.unwrap_or_default().saturating_add(money))
+                }),
+            })
     }
+
+    fn split(self, parts: u64) -> Self {
+        let parts = parts.max(1);
+        Self {
+            tokens: self.tokens / parts,
+            money: self.money.map(|money| money / parts),
+        }
+    }
+
+    fn amount(self) -> Amount {
+        Amount {
+            tokens: self.tokens.to_string(),
+            cost: self.money.map_or_else(
+                || "—".to_owned(),
+                |micros| format!("${}.{:02}", micros / 1_000_000, micros % 1_000_000 / 10_000),
+            ),
+        }
+    }
+}
+
+fn today() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs() / 86_400)
+}
+
+fn date(day: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let shifted = day + 719_468;
+    let of_era = shifted % 146_097;
+    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let march_month = (5 * of_year + 2) / 153;
+    let month = usize::try_from((march_month + 2) % 12).unwrap_or_default();
+    format!(
+        "{} {}",
+        MONTHS[month],
+        of_year - (153 * march_month + 2) / 5 + 1
+    )
+}
+
+fn daily(spends: &[desktop::Spend], days: u16) -> Vec<Day> {
+    let last = today();
+    let used: Vec<_> = (0..u64::from(days))
+        .rev()
+        .map(|ago| {
+            let day = last.saturating_sub(ago);
+            let on = spends
+                .iter()
+                .filter(|spend| spend.at.is_some_and(|at| at / DAY == day));
+            (day, Used::of(on))
+        })
+        .collect();
+    let most = used.iter().map(|(_, used)| used.tokens).max().unwrap_or(0);
+    used.into_iter()
+        .map(|(day, used)| Day {
+            date: date(day),
+            amount: used.amount(),
+            share: share(used.tokens, most),
+        })
+        .collect()
 }
 
 fn share(part: u64, whole: u64) -> u8 {
@@ -498,13 +575,16 @@ impl UsageSource for Home {
             .checked_sub(1)
             .and_then(|index| targets.get(index))
             .map(|(name, _)| name);
+        let since = today().saturating_sub(u64::from(days.max(1)) - 1);
         let spends: Vec<_> = spends
             .into_iter()
+            .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .filter(|spend| {
                 chosen.is_none_or(|name| task(&spend.charge).is_some_and(|task| task.1 == *name))
             })
             .collect();
-        let total: u64 = spends.iter().map(|spend| spend.cost).sum();
+        let used = Used::of(&spends);
+        let total = used.tokens;
         let by = |key: &dyn Fn(&desktop::Spend) -> String| {
             grouped(
                 &spends
@@ -521,10 +601,10 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         UsageBoard {
             days,
-            total: tokens(total),
-            per_day: tokens(total / u64::from(days.max(1))),
-            per_task: tokens(total / u64::try_from(charged.max(1)).unwrap_or(1)),
-            daily: Vec::new(),
+            total: used.amount(),
+            per_day: used.split(u64::from(days)).amount(),
+            per_task: used.split(u64::try_from(charged).unwrap_or(1)).amount(),
+            daily: daily(&spends, days),
             work: works
                 .into_iter()
                 .map(|(name, cost)| WorkShare {
@@ -536,8 +616,9 @@ impl UsageSource for Home {
                 .into_iter()
                 .map(|(account, cost)| ModelSpend {
                     provider: provider(&account),
+                    amount: Used::of(spends.iter().filter(|spend| spend.account == account))
+                        .amount(),
                     model: account,
-                    amount: tokens(cost),
                     share: share(cost, most),
                     parts: std::array::from_fn(|_| (String::new(), 0)),
                 })
@@ -551,7 +632,7 @@ impl UsageSource for Home {
                     title: task(&spend.charge)
                         .map_or_else(|| spend.charge.clone(), |task| task.2.clone()),
                     provider: provider(&spend.account),
-                    amount: tokens(spend.cost),
+                    amount: Used::of([spend]).amount(),
                     rank,
                     tone: Tone::Fine,
                 })

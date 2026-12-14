@@ -19,7 +19,9 @@ use orbist_desktop::sources::{
 };
 use orbist_desktop::ui::Shell;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
-use orbist_engine::execution::{Harness, Model, refresh_models, select_model, spend};
+use orbist_engine::execution::{
+    Harness, Model, refresh_models, select_model, set_price, spend, spend_at,
+};
 use orbist_engine::{desktop, work};
 
 fn home(folder: &Path) -> Rc<Home> {
@@ -451,4 +453,47 @@ fn a_trace_lists_the_turns_the_engine_observed() {
         (call.tool.as_str(), call.args.as_str(), call.failed),
         ("read", "notes.md", true)
     );
+}
+
+#[test]
+fn usage_is_dated_priced_and_limited_to_the_period() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let day = 86_400_000;
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time");
+    let today = now / day * day;
+    {
+        let mut engine = first.coordinator();
+        let journal = &mut desktop::Journal(&mut engine);
+        set_price(journal, "work account", 4_000_000).expect("a price");
+        for (charge, amount, at) in [
+            ("t1", 500_000, today),
+            ("t2", 250_000, today - 2 * day),
+            ("t3", 900_000, today - 40 * day),
+        ] {
+            spend_at(journal, "work account", charge, amount, at).expect("a charge");
+        }
+    }
+    let board = first.usage(7, 0);
+    assert_eq!(
+        (board.total.tokens.as_str(), board.total.cost.as_str()),
+        ("750000", "$3.00")
+    );
+    assert_eq!(board.daily.len(), 7);
+    let bars: Vec<_> = board
+        .daily
+        .iter()
+        .map(|day| (day.amount.tokens.as_str(), day.share))
+        .collect();
+    assert_eq!(bars[4..], [("250000", 50), ("0", 0), ("500000", 100)]);
+    assert_eq!(board.daily[6].amount.cost, "$2.00");
+    assert_ne!(board.daily[6].date, board.daily[5].date);
+    assert_eq!(board.recent.len(), 2);
+    assert_eq!(first.usage(90, 0).total.tokens, "1650000");
 }

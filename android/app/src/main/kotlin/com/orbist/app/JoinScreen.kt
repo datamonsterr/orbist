@@ -11,18 +11,21 @@ import androidx.camera.core.Preview
 import androidx.camera.core.UseCase
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -58,6 +61,11 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.focus.FocusRequester
@@ -109,7 +117,11 @@ fun JoinScreen(home: PhoneHome) {
     }
 
     if (scanning) {
-        ScanScreen(onCode = { scanning = false; home.offer(it) }, onPaste = { scanning = false; pasting = true }, onClose = { scanning = false })
+        ScanScreen(
+            onCode = { if (scanning) { scanning = false; home.offer(it) } },
+            onPaste = { scanning = false; pasting = true },
+            onClose = { scanning = false },
+        )
         return
     }
 
@@ -124,7 +136,7 @@ fun JoinScreen(home: PhoneHome) {
     LaunchedEffect(joining, problem) { if (joining || problem != null) scroll.animateScrollTo(scroll.maxValue) }
     Box(Modifier.fillMaxSize().background(palette.background).safeDrawingPadding().focusRequester(start).focusable(), contentAlignment = Alignment.Center) {
         Column(
-            Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(scroll).padding(horizontal = PhoneTheme.space4),
+            Modifier.widthIn(max = 560.dp).fillMaxWidth().verticalScroll(scroll).padding(PhoneTheme.space4),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             if (adding) {
@@ -136,12 +148,13 @@ fun JoinScreen(home: PhoneHome) {
                 Spacer(Modifier.size(PhoneTheme.space2))
                 Text(PhoneMessages.`phoneComputerAddLine`(), style = PhoneFonts.callout, color = palette.secondary, textAlign = TextAlign.Center)
             } else {
-                Text(PhoneMessages.`phoneJoinWelcomeTitle`(), style = PhoneFonts.display, color = palette.text, textAlign = TextAlign.Center)
-                Spacer(Modifier.size(PhoneTheme.space2))
-                Text(PhoneMessages.`phoneJoinWelcomeLine`(), style = PhoneFonts.callout, color = palette.secondary, textAlign = TextAlign.Center)
+                Image(painterResource(R.drawable.orbist), contentDescription = null, modifier = Modifier.size(72.dp))
                 Spacer(Modifier.size(PhoneTheme.space3))
+                Text(PhoneMessages.`phoneJoinWelcomeTitle`(), style = PhoneFonts.display, color = palette.text,
+                    textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
+                Spacer(Modifier.size(PhoneTheme.space2))
                 // Without Orbist on a computer there is nothing to join, so the screen says so, and where to get it, first.
-                Text(PhoneMessages.`phoneJoinNeedsComputer`(), style = PhoneFonts.caption, color = palette.secondary, textAlign = TextAlign.Center)
+                Text(PhoneMessages.`phoneJoinNeedsComputer`(), style = PhoneFonts.callout, color = palette.secondary, textAlign = TextAlign.Center)
                 // A phone with no app for https links makes openUri throw, as a card link would; the press then does nothing.
                 val links = LocalUriHandler.current
                 Text(
@@ -153,13 +166,15 @@ fun JoinScreen(home: PhoneHome) {
                 )
             }
             Spacer(Modifier.size(PhoneTheme.space3))
+            val shape = RoundedCornerShape(PhoneTheme.cardRadius)
+            Box(Modifier.clip(shape).background(palette.accentDim).border(1.dp, palette.accent, shape)) {
+                WayIn(PhoneIcons.scan, PhoneMessages.`phoneJoinScanTitle`(), stringResource(R.string.pairing_scan_once), "join-scan", enabled = !joining) { scanning = true }
+            }
+            Spacer(Modifier.size(PhoneTheme.space3))
             Column(
-                Modifier.fillMaxWidth().background(palette.panel, RoundedCornerShape(PhoneTheme.cardRadius))
-                    .border(1.dp, palette.line, RoundedCornerShape(PhoneTheme.cardRadius)),
+                Modifier.fillMaxWidth().clip(shape).background(palette.panel).border(1.dp, palette.line, shape),
             ) {
-                WayIn(PhoneIcons.scan, PhoneMessages.`phoneJoinScanTitle`(), PhoneMessages.`phoneJoinScanLine`(), "join-scan") { scanning = true }
-                HorizontalDivider(color = palette.line, modifier = Modifier.padding(start = 52.dp))
-                WayIn(PhoneIcons.clipboard, PhoneMessages.`phoneJoinPasteTitle`(), PhoneMessages.`phoneJoinPasteLine`(), "join-paste") { pasting = true }
+                WayIn(PhoneIcons.clipboard, PhoneMessages.`phoneJoinPasteTitle`(), PhoneMessages.`phoneJoinPasteLine`(), "join-paste", enabled = !joining) { pasting = true }
                 HorizontalDivider(color = palette.line, modifier = Modifier.padding(start = 52.dp))
                 // A computer away from this network, reached by the address its person signs in with.
                 WayIn(PhoneIcons.at, PhoneMessages.`phoneJoinAddressTitle`(), PhoneMessages.`phoneJoinAddressLine`(), "join-by-address", enabled = !joining) { addressing = true }
@@ -167,13 +182,12 @@ fun JoinScreen(home: PhoneHome) {
             // The sample: made-up work the app's own views draw, to look around before any computer is joined.
             if (!adding) Spacer(Modifier.size(PhoneTheme.space3))
             if (!adding) Column(
-                Modifier.fillMaxWidth().background(palette.panel, RoundedCornerShape(PhoneTheme.cardRadius))
-                    .border(1.dp, palette.line, RoundedCornerShape(PhoneTheme.cardRadius)),
+                Modifier.fillMaxWidth().clip(shape).background(palette.panel).border(1.dp, palette.line, shape),
             ) {
                 WayIn(PhoneIcons.card, PhoneMessages.`phoneSampleOpenTitle`(), PhoneMessages.`phoneSampleOpenLine`(), "open-sample", enabled = !joining, onPress = home::openSample)
             }
             Spacer(Modifier.size(PhoneTheme.space3))
-            NearbyLine(nearby, refused) { scanning = true }
+            NearbyLine(nearby, refused, enabled = !joining) { scanning = true }
             if (joining) {
                 Spacer(Modifier.size(PhoneTheme.space4))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -184,7 +198,7 @@ fun JoinScreen(home: PhoneHome) {
             }
             problem?.let {
                 Spacer(Modifier.size(PhoneTheme.space4))
-                Text(it, style = PhoneFonts.callout, color = palette.warning, textAlign = TextAlign.Center, modifier = Modifier.testTag("join-problem"))
+                Text(it, style = PhoneFonts.callout, color = palette.warning, textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("join-problem"))
             }
             // A link no route answered while Tailscale in this app was off may answer through it: turning it on joins again.
             if (failedTailscaleJoin != null && !tailscaleState.isRunning && !joining) {
@@ -208,7 +222,7 @@ fun JoinScreen(home: PhoneHome) {
 private fun WayIn(icon: ImageVector, title: String, line: String, tag: String, enabled: Boolean = true, onPress: () -> Unit) {
     val palette = LocalPalette.current
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled, onClick = onPress).testTag(tag).padding(horizontal = PhoneTheme.space4, vertical = PhoneTheme.space3),
+        Modifier.fillMaxWidth().heightIn(min = 64.dp).clickable(enabled = enabled, role = Role.Button, onClick = onPress).testTag(tag).padding(horizontal = PhoneTheme.space4, vertical = PhoneTheme.space3),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Icon(icon, contentDescription = null, tint = palette.accent, modifier = Modifier.size(24.dp))
@@ -223,7 +237,7 @@ private fun WayIn(icon: ImageVector, title: String, line: String, tag: String, e
 
 /** Nearby is one plain line under the list: the way to find a computer, or each computer announcing Orbist. */
 @Composable
-private fun NearbyLine(found: List<NearbyComputer>, refused: Boolean, onScan: () -> Unit) {
+private fun NearbyLine(found: List<NearbyComputer>, refused: Boolean, enabled: Boolean, onScan: () -> Unit) {
     val palette = LocalPalette.current
     if (found.isEmpty()) {
         Text(
@@ -235,7 +249,10 @@ private fun NearbyLine(found: List<NearbyComputer>, refused: Boolean, onScan: ()
     Column(Modifier.fillMaxWidth().testTag("join-nearby")) {
         for (computer in found) {
             Row(
-                Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(onClick = onScan).padding(horizontal = PhoneTheme.space4),
+                Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    .clickable(enabled = enabled, role = Role.Button,
+                        onClickLabel = PhoneMessages.`phoneJoinNearbyScanLabel`(computer.name), onClick = onScan)
+                    .padding(horizontal = PhoneTheme.space4),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Box(Modifier.size(8.dp).background(palette.accent, CircleShape))
@@ -268,7 +285,7 @@ private fun PasteSheet(onLink: (String) -> Unit, onClose: () -> Unit) {
     val palette = LocalPalette.current
     var text by rememberSaveable { mutableStateOf("") }
     ModalBottomSheet(onDismissRequest = onClose, containerColor = palette.panel) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = PhoneTheme.space4).padding(bottom = PhoneTheme.space5)) {
+        Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = PhoneTheme.space4).padding(bottom = PhoneTheme.space5)) {
             Text(PhoneMessages.`phoneJoinPasteTitle`(), style = PhoneFonts.headline, color = palette.text)
             Spacer(Modifier.size(PhoneTheme.space2))
             Text(PhoneMessages.`phoneJoinPasteHelp`(), style = PhoneFonts.callout, color = palette.secondary)
@@ -295,28 +312,45 @@ private fun ScanScreen(onCode: (String) -> Unit, onPaste: () -> Unit, onClose: (
         onDispose {}
     }
     androidx.activity.compose.BackHandler(onBack = onClose)
+    var failed by remember { mutableStateOf(false) }
+    val preview = allowed && !failed
     Box(Modifier.fillMaxSize().background(palette.background)) {
-        if (allowed) CameraPreview(onCode)
-        Column(Modifier.fillMaxSize().safeDrawingPadding().padding(PhoneTheme.space4), horizontalAlignment = Alignment.CenterHorizontally) {
-            Text(PhoneMessages.`phoneJoinScanTitle`(), style = PhoneFonts.headline, color = palette.text)
-            Spacer(Modifier.weight(1f))
-            if (allowed) {
-                Box(Modifier.size(240.dp).border(BorderStroke(2.dp, palette.accent), RoundedCornerShape(PhoneTheme.cardRadius)))
-                Spacer(Modifier.size(PhoneTheme.space4))
-                Text(PhoneMessages.`phoneJoinScanLine`(), style = PhoneFonts.callout, color = palette.text, textAlign = TextAlign.Center)
-            } else if (asked) {
-                Text(PhoneMessages.`phoneJoinCameraNotAllowed`(), style = PhoneFonts.callout, color = palette.warning, textAlign = TextAlign.Center)
-                Spacer(Modifier.size(PhoneTheme.space3))
-                PhoneButton(PhoneMessages.`phoneJoinPasteTitle`(), primary = true, onClick = onPaste)
+        if (preview) CameraPreview(onCode, onFailure = { failed = true })
+        BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().padding(PhoneTheme.space4)) {
+            // Reserve preview space even with large text in landscape.
+            val controlsHeight = if (preview) minOf(200.dp, maxHeight / 2) else maxHeight
+            if (preview) Box(Modifier.fillMaxSize().padding(bottom = controlsHeight), contentAlignment = Alignment.Center) {
+                Box(Modifier.widthIn(max = 280.dp).aspectRatio(1f)
+                    .border(2.dp, palette.accent, RoundedCornerShape(PhoneTheme.cardRadius)))
             }
-            Spacer(Modifier.weight(1f))
-            PhoneButton(PhoneMessages.`phoneCommonCancel`(), onClick = onClose)
+            Column(
+                Modifier.align(if (preview) Alignment.BottomCenter else Alignment.Center)
+                    .widthIn(max = 480.dp).heightIn(max = controlsHeight)
+                    .background(palette.panel, RoundedCornerShape(PhoneTheme.cardRadius))
+                    .verticalScroll(rememberScrollState()).padding(PhoneTheme.space3),
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
+            ) {
+                Text(PhoneMessages.`phoneJoinScanTitle`(), style = PhoneFonts.headline, color = palette.text)
+                val line = when {
+                    failed -> PhoneMessages.`phoneJoinCameraFailed`()
+                    preview -> PhoneMessages.`phoneJoinScanLine`()
+                    asked -> PhoneMessages.`phoneJoinCameraNotAllowed`()
+                    else -> null
+                }
+                line?.let {
+                    Text(it, style = PhoneFonts.callout, color = if (preview) palette.secondary else palette.warning,
+                        textAlign = TextAlign.Center, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite })
+                }
+                if (!preview && (asked || failed)) PhoneButton(PhoneMessages.`phoneJoinPasteTitle`(), primary = true, onClick = onPaste)
+                PhoneButton(PhoneMessages.`phoneCommonCancel`(), onClick = onClose)
+            }
         }
     }
 }
 
 @Composable
-private fun CameraPreview(onCode: (String) -> Unit) {
+private fun CameraPreview(onCode: (String) -> Unit, onFailure: () -> Unit) {
     val context = LocalContext.current
     val owner = LocalLifecycleOwner.current
     val analyzer = remember { Executors.newSingleThreadExecutor() }
@@ -339,21 +373,22 @@ private fun CameraPreview(onCode: (String) -> Unit) {
             val view = PreviewView(viewContext)
             val future = ProcessCameraProvider.getInstance(viewContext)
             future.addListener({
-                val provider = future.get()
+                if (gone) return@addListener
+                val provider = runCatching { future.get() }.getOrElse {
+                    onFailure()
+                    return@addListener
+                }
                 val preview = Preview.Builder().build().also { it.surfaceProvider = view.surfaceProvider }
                 val reader = MultiFormatReader().apply { setHints(mapOf(DecodeHintType.POSSIBLE_FORMATS to listOf(BarcodeFormat.QR_CODE))) }
                 val analysis = ImageAnalysis.Builder().setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST).build()
                 analysis.setAnalyzer(analyzer) { image ->
-                    val text = decode(reader, image)
-                    image.close()
-                    if (text != null) ContextCompat.getMainExecutor(context).execute { if (!done) { done = true; onCode(text) } }
+                    val text = try { decode(reader, image) } finally { image.close() }
+                    if (text != null) ContextCompat.getMainExecutor(context).execute { if (!gone && !done) { done = true; onCode(text) } }
                 }
-                if (gone) return@addListener
                 runCatching {
-                    provider.unbindAll()
                     provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview, analysis)
                     bound[0] = provider to arrayOf(preview, analysis)
-                }
+                }.onFailure { onFailure() }
             }, ContextCompat.getMainExecutor(viewContext))
             view
         },
@@ -365,7 +400,11 @@ private fun decode(reader: MultiFormatReader, image: ImageProxy): String? {
     val plane = image.planes.firstOrNull() ?: return null
     val buffer = plane.buffer
     val bytes = ByteArray(buffer.remaining()).also { buffer.get(it) }
-    val source = PlanarYUVLuminanceSource(bytes, plane.rowStride, image.height, 0, 0, image.width, image.height, false)
+    return decodeJoinQr(reader, bytes, plane.rowStride, image.width, image.height)
+}
+
+internal fun decodeJoinQr(reader: MultiFormatReader, bytes: ByteArray, stride: Int, width: Int, height: Int): String? {
+    val source = PlanarYUVLuminanceSource(bytes, stride, height, 0, 0, width, height, false)
     return try { reader.decodeWithState(BinaryBitmap(HybridBinarizer(source))).text } catch (_: Exception) { null } finally { reader.reset() }
 }
 

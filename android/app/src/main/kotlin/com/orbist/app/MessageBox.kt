@@ -8,6 +8,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.TransferableContent
@@ -19,12 +20,18 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -60,6 +67,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -72,6 +80,8 @@ import androidx.compose.ui.input.key.type
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.onLongClick
@@ -118,7 +128,7 @@ private const val READING_MS = 15_000L
  * composed so its sending state stays; it then answers to `message-box-aside`, as the iPhone's composer answers to
  * `phone-composer-aside`, so a reading of the message box never finds it undrawn.
  */
-@OptIn(ExperimentalFoundationApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
 @Composable
 fun MessageBox(
     session: PhoneSession, draft: MessageDraft, focus: String?, hint: () -> Map<String, String>, haze: HazeState, frosted: Boolean, over: OverScene?,
@@ -218,6 +228,8 @@ fun MessageBox(
         }
     }
     val input = remember { FocusRequester() }
+    var focused by remember { mutableStateOf(false) }
+    val keyboardUp = WindowInsets.isImeVisible
     var edits by remember { mutableIntStateOf(0) }
     LaunchedEffect(edits) {
         if (edits == 0) return@LaunchedEffect
@@ -243,7 +255,7 @@ fun MessageBox(
     val canSend = canMessage && (canChange || photos.isEmpty()) && (text.isNotBlank() || photos.isNotEmpty()) && !loading && sending == null
 
     fun send() {
-        if (!canSend) return
+        if (!canSend || sending != null) return
         if (text.length > PhoneLimits.text) { problem = PhoneMessages.`phoneComposerTooLong`(); return }
         val words = text
         val pictures = photos.toList()
@@ -285,8 +297,11 @@ fun MessageBox(
         }
     }
 
+    // Keep the input end visible when large type, attachments and the IME leave less than a full round of space.
+    val shape = RoundedCornerShape(PhoneTheme.cardRadius)
     Column(
-        Modifier.fillMaxWidth().widthIn(max = 720.dp).padding(horizontal = PhoneTheme.space4).padding(bottom = PhoneTheme.space2),
+        Modifier.fillMaxWidth().wrapContentWidth().widthIn(max = 720.dp).fillMaxWidth().verticalScroll(rememberScrollState(), reverseScrolling = true)
+            .padding(horizontal = if (short) PhoneTheme.space2 else PhoneTheme.space4).padding(bottom = PhoneTheme.space2),
         verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
     ) {
         if (!short) LastRounds(turn, sending, busy, openConversation, revertible, revert = { ask -> session.launch { takeBack(ask) } }, edit = ::edit)
@@ -306,7 +321,9 @@ fun MessageBox(
             }
         }
         Column(
-            Modifier.fillMaxWidth().floating(haze, RoundedCornerShape(24.dp), palette, frosted, over).padding(PhoneTheme.space2)
+            Modifier.fillMaxWidth().floating(haze, shape, palette, frosted, over)
+                .then(if (focused) Modifier.border(1.dp, palette.accent, shape) else Modifier)
+                .padding(4.dp)
                 .testTag(if (aside) "message-box-aside" else "message-box"),
         ) {
             if (photos.isNotEmpty()) {
@@ -318,20 +335,25 @@ fun MessageBox(
                     IconButton(
                         onClick = { picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         enabled = !loading && PhonePictureBudget.hasRoom(photos.map { it.data.size }, sets),
-                        modifier = Modifier.size(44.dp).testTag("photos-button")
+                        modifier = Modifier.size(48.dp).testTag("photos-button")
                             .semantics { contentDescription = PhoneMessages.`phoneComposerPhotos`() },
                     ) { Icon(PhoneIcons.image, contentDescription = null, tint = palette.secondary, modifier = Modifier.size(20.dp)) }
                 }
                 Box(Modifier.weight(1f).padding(horizontal = PhoneTheme.space2), contentAlignment = Alignment.CenterStart) {
-                    if (text.isEmpty()) Text(PhoneMessages.`phoneComposerPlaceholder`(), style = PhoneFonts.body, color = palette.muted, maxLines = 1,
+                    if (text.isEmpty()) Text(PhoneMessages.`phoneComposerPlaceholder`(), style = PhoneFonts.body, color = palette.secondary, maxLines = if (short) 1 else 2,
                         overflow = TextOverflow.Ellipsis)
                     BasicTextField(
                         state = field,
+                        decorator = { inner ->
+                            Box(Modifier.heightIn(min = 48.dp), contentAlignment = Alignment.CenterStart) { inner() }
+                        },
                         textStyle = PhoneFonts.body.copy(color = palette.text), cursorBrush = SolidColor(palette.accent),
-                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (short) 2 else 6),
+                        lineLimits = TextFieldLineLimits.MultiLine(maxHeightInLines = if (short || keyboardUp) 2 else 4),
                         // A computer that lets the phone only read takes words alone, so there a copied picture offers no Paste.
                         modifier = (if (canChange) Modifier.contentReceiver { takePictures(it) } else Modifier)
-                            .fillMaxWidth().heightIn(min = 32.dp).focusRequester(input).testTag("message-input").onPreviewKeyEvent { event ->
+                            .fillMaxWidth().onFocusChanged { focused = it.isFocused }.focusRequester(input)
+                            .semantics { contentDescription = PhoneMessages.`phoneComposerPlaceholder`() }
+                            .testTag("message-input").onPreviewKeyEvent { event ->
                                 if (event.type == KeyEventType.KeyDown && event.key == Key.Enter && (event.isCtrlPressed || event.isMetaPressed)) {
                                     send(); true
                                 } else false
@@ -340,9 +362,10 @@ fun MessageBox(
                 }
                 IconButton(
                     onClick = ::send, enabled = canSend,
-                    modifier = Modifier.size(40.dp).background(if (canSend) palette.accent else palette.raised, CircleShape)
+                    modifier = Modifier.size(48.dp)
                         .testTag("send-button").semantics { contentDescription = PhoneMessages.`phoneCommonSend`() },
-                ) { Icon(PhoneIcons.send, contentDescription = null, tint = if (canSend) palette.onAccent else palette.muted, modifier = Modifier.size(18.dp)) }
+                ) { Icon(PhoneIcons.send, contentDescription = null, tint = if (canSend) palette.onAccent else palette.muted, modifier = Modifier.size(40.dp)
+                    .background(if (canSend) palette.accent else palette.raised, CircleShape).padding(10.dp)) }
             }
         }
         val line = when {
@@ -351,7 +374,7 @@ fun MessageBox(
             // Reading only, the first mate still hears plain words, and the line says so rather than that changes are off.
             else -> messageLine ?: changesOff
         }
-        line?.let { Text(it, style = PhoneFonts.caption, color = if (problem != null) palette.warning else palette.secondary, modifier = Modifier.testTag("message-line")) }
+        line?.let { Text(it, style = PhoneFonts.caption, color = if (problem != null) palette.warning else palette.secondary, modifier = Modifier.semantics { liveRegion = LiveRegionMode.Polite }.testTag("message-line")) }
         // The computer's own update, while the versions differ or it moves on (docs/android.md, "Updating the computer").
         if (!session.isSample && !short) HomeUpdateControls(session)
     }

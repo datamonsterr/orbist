@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">QR 코드를 한 번 스캔한 다음 컴퓨터를 확인하세요.</string>
+</resources>

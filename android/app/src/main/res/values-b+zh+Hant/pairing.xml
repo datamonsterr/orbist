@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">掃描一次 QR 碼，然後確認你的電腦。</string>
+</resources>

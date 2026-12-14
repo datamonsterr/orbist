@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">QR コードを一度スキャンし、接続先のコンピューターを確認してください。</string>
+</resources>

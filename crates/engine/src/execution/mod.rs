@@ -1,6 +1,7 @@
 mod disclosure;
 mod gate;
 mod hooks;
+mod profile;
 mod scrub;
 mod settings;
 mod usage;
@@ -13,6 +14,7 @@ pub use disclosure::{
 };
 pub use gate::{Refused, Request, approve, commit, queue, queued, redeem, scope_of};
 pub use hooks::{Hook, HookError, bracket, post_failures};
+pub use profile::{Profile, payload};
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
     Setting, SettingError, acknowledge_setting, edit_setting, pending_setting, resolve_setting,

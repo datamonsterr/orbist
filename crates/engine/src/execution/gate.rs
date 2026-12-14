@@ -103,7 +103,7 @@ pub fn redeem<'a>(
     custodian: &'a mut Custodian,
     home: &Coordinator,
     peer: &PeerIdentity,
-    capabilities: &[String],
+    task: &str,
     handle: &Handle,
 ) -> Result<&'a SecretString, Refused> {
     admissible(request)?;
@@ -111,5 +111,5 @@ pub fn redeem<'a>(
         standing(journal, request.effect, request.scope, request.now)?;
     }
     let now = Timestamp(request.now);
-    Ok(custodian.redeem(home, peer, capabilities, handle, now)?)
+    Ok(custodian.redeem(home, peer, handle, task, now)?)
 }

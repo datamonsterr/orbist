@@ -41,4 +41,5 @@ const CAPABILITIES: &[&str] = &[
     "reconcile",
     PROGRESS_STEPS,
     orbist_protocol::PROJECT_GRANTS,
+    CONSENT_GATE,
 ];

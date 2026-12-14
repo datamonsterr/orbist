@@ -104,7 +104,7 @@ pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Un
             Permission::Allow
         },
         now: world.now,
-        verified: !world.unverifiable.contains(id),
+        verified: !world.unverifiable.contains(id) && !world.revoked.contains(device),
     };
     let result = match execution::commit(&mut journal, &request) {
         Ok(Admission::Recorded(result)) => result,

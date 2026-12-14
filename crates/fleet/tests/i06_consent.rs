@@ -103,26 +103,49 @@ async fn bind_secret_custodian() {
         scope: "push alpha".into(),
         expires_at: Timestamp(10),
     };
-    let gates = [CONSENT_GATE.to_owned()];
+    assert!(
+        rig.coordinator
+            .capabilities(&worker.key())
+            .contains(CONSENT_GATE)
+    );
     let confirmed = worker.transport.local_identity().clone();
-    let mut redeem = |peer: &PeerIdentity, gates: &[String], now: u64| {
+    let mut redeem = |home: &Coordinator, peer: &PeerIdentity, scope: &str, now: u64| {
         custodian
-            .redeem(&rig.coordinator, peer, gates, &handle, Timestamp(now))
+            .redeem(home, peer, &handle, scope, Timestamp(now))
             .map(|secret| secret.expose_secret().to_owned())
     };
 
+    let home = &mut rig.coordinator;
     assert_eq!(
-        redeem(pending.transport.local_identity(), &gates, 0),
+        redeem(home, pending.transport.local_identity(), "push alpha", 0),
         Err(CustodyError::Enrollment)
     );
-    assert_eq!(redeem(&impostor, &gates, 0), Err(CustodyError::Enrollment));
     assert_eq!(
-        redeem(&identity("worker", "other"), &gates, 0),
+        redeem(home, &impostor, "push alpha", 0),
+        Err(CustodyError::Enrollment)
+    );
+    assert_eq!(
+        redeem(home, &identity("worker", "other"), "push alpha", 0),
         Err(CustodyError::Tailnet)
     );
-    assert_eq!(redeem(&confirmed, &[], 0), Err(CustodyError::Gate));
-    assert_eq!(redeem(&confirmed, &gates, 10), Err(CustodyError::Expired));
-    assert_eq!(redeem(&confirmed, &gates, 0), Ok("canary".to_owned()));
+    assert_eq!(
+        redeem(home, &confirmed, "push beta", 0),
+        Err(CustodyError::Scope)
+    );
+    assert_eq!(
+        redeem(home, &confirmed, "push alpha", 10),
+        Err(CustodyError::Expired)
+    );
+    assert_eq!(
+        redeem(home, &confirmed, "push alpha", 0),
+        Ok("canary".to_owned())
+    );
+    home.withdraw_capability(&worker.key(), CONSENT_GATE)
+        .unwrap();
+    assert_eq!(
+        redeem(home, &confirmed, "push alpha", 0),
+        Err(CustodyError::Gate)
+    );
     assert_eq!(
         custodian.history(),
         [Disclosure {
@@ -135,7 +158,13 @@ async fn bind_secret_custodian() {
     rig.coordinator.revoke(&worker.key()).unwrap();
     assert_eq!(
         custodian
-            .redeem(&rig.coordinator, &confirmed, &gates, &handle, Timestamp(0))
+            .redeem(
+                &rig.coordinator,
+                &confirmed,
+                &handle,
+                "push alpha",
+                Timestamp(0)
+            )
             .err(),
         Some(CustodyError::Enrollment)
     );

@@ -1,10 +1,11 @@
 use std::collections::BTreeMap;
 
-use orbist_engine::execution::{Refused, Request, redeem};
+use orbist_engine::execution::{Refused, Request, Scrubber, payload, redeem, setting};
 use orbist_fleet::{CONSENT_GATE, CustodyError, Handle, approvals};
 use orbist_net::Transport;
 use orbist_policy::Permission;
-use orbist_protocol::{NodeKey, TailnetId, Timestamp};
+use orbist_protocol::{NodeKey, Refusal, TailnetId, Timestamp};
+use secrecy::SecretString;
 
 use crate::{
     Sim,
@@ -214,7 +215,12 @@ impl Sim {
     }
 }
 impl Sim {
-    fn redeem_secret(&mut self, device: &str) -> Result<bool, Unsupported> {
+    fn redeem_secret(
+        &mut self,
+        device: &str,
+        task: &str,
+        effect: &str,
+    ) -> Result<bool, Unsupported> {
         let mut peer = self
             .nodes
             .get(device)
@@ -223,26 +229,34 @@ impl Sim {
         let handle = Handle {
             secret: SECRET.to_owned(),
             recipient: peer.node_key.clone(),
-            scope: SECRET.to_owned(),
+            scope: self
+                .world
+                .bound
+                .get(effect)
+                .map_or(task, String::as_str)
+                .to_owned(),
             expires_at: Timestamp(u64::MAX),
         };
-        let mut gates = vec![CONSENT_GATE.to_owned()];
         match self.world.faults.get(device).map(String::as_str) {
-            Some("unsupported gate") => gates.clear(),
+            Some("unsupported gate") => self
+                .coordinator
+                .withdraw_capability(&peer.node_key, CONSENT_GATE)
+                .map_err(|_| FAILED)?,
             Some("wrong pin") => peer.node_key = NodeKey("node-impostor".to_owned()),
             Some("foreign tailnet") => peer.tailnet_id = TailnetId("other".to_owned()),
             Some(_) => return Err(Unsupported("identity fault")),
             None => {}
         }
+        self.log_redemption(task)?;
         let journal = self.world.journal(device)?;
         let scope = approvals(&journal)
             .map_err(|_| FAILED)?
             .into_iter()
-            .find(|(approval, _)| approval == SECRET)
+            .find(|(approval, _)| approval == effect)
             .map(|(_, approval)| approval.scope)
             .ok_or(Unsupported("no such approval"))?;
         let request = Request {
-            effect: SECRET,
+            effect,
             scope: &scope,
             permission: Permission::Ask,
             now: self.now,
@@ -254,17 +268,32 @@ impl Sim {
             &mut self.world.custodian,
             &self.coordinator,
             &peer,
-            &gates,
+            task,
             &handle,
         ) {
             Ok(_) => return Ok(true),
             Err(Refused::Custody(CustodyError::Gate)) => "unsupported gate",
             Err(Refused::Custody(CustodyError::Enrollment)) => "wrong pin",
             Err(Refused::Custody(CustodyError::Tailnet)) => "foreign tailnet",
+            Err(Refused::Custody(CustodyError::Scope)) => "different task",
             Err(_) => return Err(FAILED),
         };
         self.world.refuse(device, refusal)?;
         Ok(false)
+    }
+
+    fn log_redemption(&mut self, task: &str) -> Result<(), Unsupported> {
+        let environment = setting(&self.world.journal(&self.world.home)?, "env")
+            .map_err(|_| FAILED)?
+            .value
+            .unwrap_or_default();
+        let scrubber =
+            Scrubber::new([SecretString::from(environment.clone())]).map_err(|_| FAILED)?;
+        let line = scrubber.text(&format!("redeem {task} env={environment}"));
+        self.world
+            .log
+            .push(line.value().as_str().unwrap_or_default().to_owned());
+        Ok(())
     }
 
     fn disclosures(&self, device: &str) -> Result<Vec<String>, Unsupported> {
@@ -273,20 +302,31 @@ impl Sim {
             .get(device)
             .map(|node| node.transport.local_identity().node_key.clone())
             .ok_or(Unsupported("unknown device"))?;
-        Ok(self
+        let redeemed = self
             .world
             .custodian
             .history()
             .iter()
             .filter(|disclosure| disclosure.node == key)
-            .map(|disclosure| disclosure.secret.clone())
-            .collect())
+            .map(|disclosure| disclosure.secret.clone());
+        let payload = self.world.payloads.get(device).into_iter().flatten();
+        Ok(redeemed.chain(payload.cloned()).collect())
     }
 
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
+        let revoked = self.nodes.get(device).is_some_and(|node| {
+            self.coordinator.confirms(node.transport.local_identity()) == Err(Refusal::Revoked)
+        });
+        if revoked {
+            self.world.revoked.insert(device.to_owned());
+        }
         match action {
-            Action::Invoke(_, SECRET) if !self.redeem_secret(device)? => return Ok(()),
+            Action::Invoke(task, effect)
+                if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? =>
+            {
+                return Ok(());
+            }
             Action::CreateProject(name, summary) => return self.create_project(name, summary),
             Action::Brief(_) => return self.brief(device),
             Action::Dispatch(project, task) => return self.dispatch(device, project, task),
@@ -333,8 +373,17 @@ impl Sim {
                 world.service.crash_at(device, point);
                 Ok(())
             }
-            Action::Invoke(_, effect) => execution::invoke(world, device, effect),
-            Action::Grant(task, capability) => world.grant(device, capability, task),
+            Action::Invoke(task, effect) => {
+                let journal = world.journal(&world.home)?;
+                let payload =
+                    payload(&journal, &self.coordinator, device, task).map_err(|_| FAILED)?;
+                world.payloads.insert(device.to_owned(), payload);
+                execution::invoke(world, device, effect)
+            }
+            Action::Grant(task, capability) => {
+                world.bound.insert(capability.to_owned(), task.to_owned());
+                world.grant(device, capability, task)
+            }
             Action::Restrict(effect, change) => execution::restrict(world, device, effect, change),
             Action::IdentityFault(fault) => {
                 world.faults.insert(device.to_owned(), fault.to_owned());
@@ -392,6 +441,7 @@ impl Sim {
             Record::Journal(effect) => world.trail(device, effect),
             Record::Queue => execution::queued(world, device),
             Record::Disclosures => self.disclosures(device),
+            Record::Logs => Ok(world.log.clone()),
             Record::Effects => Ok(world.service.effects(device, &world.home)),
             Record::Prompts => Ok(Vec::new()),
             _ => Err(Unsupported("history")),

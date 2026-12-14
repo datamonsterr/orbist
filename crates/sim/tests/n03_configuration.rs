@@ -150,7 +150,6 @@ async fn withhold_machine_grant() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E12"]
 async fn revoke_offline_device() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Grant("worker", "env"))?;
@@ -171,7 +170,6 @@ async fn revoke_offline_device() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E13"]
 async fn limit_profile_payload() -> Result<(), Box<dyn std::error::Error>> {
     for profile in ["Personal", "Worker", "Restricted"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -191,7 +189,6 @@ async fn limit_profile_payload() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E14"]
 async fn prevent_assignment_reuse() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["different task", "wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

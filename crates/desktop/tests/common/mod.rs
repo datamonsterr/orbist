@@ -97,3 +97,12 @@ pub fn type_into(cx: &mut VisualTestContext, text: &str) {
     cx.simulate_input(text);
     cx.run_until_parked();
 }
+
+#[track_caller]
+pub fn center_of(cx: &mut VisualTestContext, label: &str) -> gpui::Point<gpui::Pixels> {
+    cx.update(|window, cx| window.draw(cx).clear(cx));
+    let label: &'static str = Box::leak(label.to_owned().into_boxed_str());
+    let bounds = cx.debug_bounds(label);
+    assert!(bounds.is_some(), "missing {label:?}");
+    bounds.map_or_else(gpui::Point::default, |bounds| bounds.center())
+}

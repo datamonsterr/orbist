@@ -24,6 +24,7 @@ embedded![
     "marks/grok-broken.svg",
     "marks/pi-broken.svg",
     "icons/activity.svg",
+    "icons/alert.svg",
     "icons/appearance.svg",
     "icons/automation.svg",
     "icons/bell.svg",

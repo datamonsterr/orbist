@@ -32,6 +32,9 @@ impl Workspace for LegacyProbe {
     fn general_settings(&self) -> &[SettingsSection] {
         self.inner.general_settings()
     }
+    fn sources(&self) -> &dyn orbist_desktop::sources::SettingsSources {
+        self.inner.sources()
+    }
     fn legacy_installs(&self) -> Vec<String> {
         self.reads.set(self.reads.get() + 1);
         vec!["~/.legacy-install".to_owned()]

@@ -2,10 +2,12 @@ mod cards;
 mod chrome;
 mod common;
 mod draw;
+mod figures;
 mod first_run;
 mod search_panel;
 mod settings_page;
 mod stage;
+mod stages;
 mod views;
 
 use std::collections::{HashMap, HashSet};
@@ -49,6 +51,8 @@ actions!(
         PreviousCard,
         NextCard,
         PutAside,
+        PutAllAside,
+        Maximize,
         ListView,
         StackView,
         ConversationView,
@@ -97,6 +101,8 @@ fn app_binding(command: Command, keystroke: &str, context: &str) -> Option<KeyBi
         Command::PreviousCard => KeyBinding::new(keystroke, PreviousCard, context),
         Command::NextCard => KeyBinding::new(keystroke, NextCard, context),
         Command::PutAside => KeyBinding::new(keystroke, PutAside, context),
+        Command::PutAllAside => KeyBinding::new(keystroke, PutAllAside, context),
+        Command::Maximize => KeyBinding::new(keystroke, Maximize, context),
         Command::MainMessage => KeyBinding::new(keystroke, MainMessage, context),
         Command::Dismiss => KeyBinding::new(keystroke, Dismiss, context),
         Command::FindInCard | Command::PointAt | Command::Open => return None,
@@ -158,7 +164,29 @@ pub struct TaskRequest {
     query: String,
 }
 
+#[derive(Clone, Copy, Debug)]
+pub struct Views {
+    record_tab: usize,
+    browser_control: bool,
+    cards_only: bool,
+    speed: usize,
+    key_row: Command,
+}
+
+impl Default for Views {
+    fn default() -> Self {
+        Self {
+            record_tab: 0,
+            browser_control: false,
+            cards_only: false,
+            speed: 2,
+            key_row: Command::Search,
+        }
+    }
+}
+
 pub struct Shell {
+    views: Views,
     workspace: Rc<dyn Workspace>,
     session: Session,
     motion: Motion,
@@ -241,6 +269,7 @@ impl Shell {
         ];
         let session = Session::new(workspace.as_ref());
         Self {
+            views: Views::default(),
             workspace,
             session,
             motion,
@@ -461,11 +490,9 @@ impl Shell {
         let typing = self.reply.focus_handle(cx).is_focused(window);
         self.deck.turn(&cards, delta);
         self.load_reply(window, cx);
-        if !typing
-            || self
-                .current_card()
-                .is_none_or(|card| self.deck.inert(&card))
-        {
+        if typing {
+            self.release_hidden_reply(window, cx);
+        } else {
             self.root_focus.focus(window, cx);
         }
         cx.notify();
@@ -478,12 +505,45 @@ impl Shell {
         cx.notify();
     }
 
-    pub(crate) fn show_cards_as(&mut self, view: CardView, cx: &mut Context<Self>) {
+    pub(crate) fn show_cards_as(
+        &mut self,
+        view: CardView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.deck.view = view;
+        self.release_hidden_reply(window, cx);
         cx.notify();
     }
 
-    fn choose(&mut self, choice: usize, cx: &mut Context<Self>) {
+    fn release_hidden_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.reply.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let shown = self
+            .current_card()
+            .is_some_and(|card| match self.deck.view {
+                CardView::List => false,
+                CardView::Conversation => true,
+                CardView::Stack => !self.deck.inert(&card) && cards::takes_reply(&card),
+            });
+        if !shown {
+            self.root_focus.focus(window, cx);
+        }
+    }
+
+    pub fn put_all_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() != Some(&Overlay::Cards) {
+            return;
+        }
+        let cards = self.cards();
+        self.deck.put_all_aside(&cards);
+        self.load_reply(window, cx);
+        self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn choose(&mut self, choice: usize, cx: &mut Context<Self>) {
         if let Some(card) = self.current_card() {
             self.deck.choose(&card, choice);
         }
@@ -549,6 +609,9 @@ impl Shell {
     pub fn show_stage(&mut self, stage: Stage, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             return;
+        }
+        if matches!(stage, Stage::Record(_)) {
+            self.views.record_tab = 0;
         }
         self.session.show_stage(stage);
         self.root_focus.focus(window, cx);
@@ -710,6 +773,15 @@ impl Shell {
         Ok(())
     }
 
+    fn show_record_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab == stages::BROWSER_TAB {
+            self.show_stage(Stage::Browser, window, cx);
+        } else {
+            self.views.record_tab = tab;
+            cx.notify();
+        }
+    }
+
     pub fn show_keyboard_page(&mut self, cx: &mut Context<Self>) {
         self.keyboard_page = true;
         cx.notify();
@@ -734,9 +806,16 @@ impl Shell {
             match keystroke.key.as_str() {
                 "+" | "=" => self.zoom = (self.zoom + 25).min(400),
                 "-" => self.zoom = self.zoom.saturating_sub(25).max(25),
+                "0" | "1" => self.zoom = 100,
                 _ => return,
             }
             cx.notify();
+            return;
+        }
+        if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
+            if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
+                self.show_record_tab(number - 1, window, cx);
+            }
             return;
         }
         if self.session.overlay() != Some(&Overlay::Cards) {
@@ -825,11 +904,7 @@ impl Render for Shell {
         let overlay = match self.session.overlay() {
             Some(Overlay::Search) => Some(search_panel::view(self, cx)),
             Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,
-            Some(Overlay::Cards) => Some(cards::stack(
-                self,
-                f32::from(window.viewport_size().width),
-                cx,
-            )),
+            Some(Overlay::Cards) => Some(cards::stack(self, window.viewport_size(), cx)),
             Some(Overlay::TaskDetail(key)) => Some(cards::detail(self, &key.clone(), cx)),
             Some(Overlay::Settings) | None => None,
         };
@@ -890,14 +965,21 @@ impl Render for Shell {
                 shell.turn_card(1, window, cx);
             }))
             .on_action(cx.listener(|shell, _: &PutAside, window, cx| shell.put_aside(window, cx)))
-            .on_action(cx.listener(|shell, _: &ListView, _, cx| {
-                shell.show_cards_as(CardView::List, cx);
+            .on_action(cx.listener(|shell, _: &PutAllAside, window, cx| {
+                shell.put_all_aside(window, cx);
             }))
-            .on_action(cx.listener(|shell, _: &StackView, _, cx| {
-                shell.show_cards_as(CardView::Stack, cx);
+            .on_action(cx.listener(|shell, _: &Maximize, _, cx| {
+                shell.deck.toggle_maximized();
+                cx.notify();
             }))
-            .on_action(cx.listener(|shell, _: &ConversationView, _, cx| {
-                shell.show_cards_as(CardView::Conversation, cx);
+            .on_action(cx.listener(|shell, _: &ListView, window, cx| {
+                shell.show_cards_as(CardView::List, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &StackView, window, cx| {
+                shell.show_cards_as(CardView::Stack, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &ConversationView, window, cx| {
+                shell.show_cards_as(CardView::Conversation, window, cx);
             }))
             .on_key_down(cx.listener(Shell::key_down))
             .on_action(cx.listener(|shell, _: &PreviousChoice, _, cx| shell.move_result(-1, cx)))
@@ -905,6 +987,10 @@ impl Render for Shell {
             .on_modifiers_changed(cx.listener(Shell::modifiers_changed))
             .child(body)
             .children(overlay)
+            .children(match self.session.stage() {
+                Stage::Viewer(index) => Some(stages::viewer(self, *index, cx)),
+                _ => None,
+            })
             .children(views::notices(self))
     }
 }

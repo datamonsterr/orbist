@@ -376,12 +376,14 @@ pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .flex()
                 .child(left_rail(shell, cx))
                 .children(
-                    shell
-                        .session
-                        .panel()
-                        .map(|panel| views::panel(shell, panel, cx)),
+                    (shell.session.panel() == Some(Panel::Activity))
+                        .then(|| views::panel(shell, Panel::Activity, cx)),
                 )
                 .child(center(shell, cx))
+                .children(
+                    (shell.session.panel() == Some(Panel::Tasks))
+                        .then(|| views::panel(shell, Panel::Tasks, cx)),
+                )
                 .child(right_rail(shell, cx)),
         )
         .child(status_bar(shell))

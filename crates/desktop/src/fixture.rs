@@ -1,9 +1,11 @@
 use crate::card::Card;
 use crate::cases::crew_card;
+use crate::fixture_settings::FixtureSettings;
 use crate::model::{
     CrewState, Crewmate, FirstMate, PodSize, Provider, Quota, Speaker, Turn, Workspace,
 };
 use crate::settings::{Control, SettingsRow, SettingsSection};
+use crate::sources::SettingsSources;
 
 pub struct FixtureWorkspace {
     first_mates: Vec<FirstMate>,
@@ -11,6 +13,7 @@ pub struct FixtureWorkspace {
     settings: Vec<SettingsSection>,
     needs_first_run: bool,
     deck: Option<Vec<Card>>,
+    pub settings_data: FixtureSettings,
 }
 
 struct Sample {
@@ -392,6 +395,7 @@ impl FixtureWorkspace {
             settings: general(),
             needs_first_run: false,
             deck: None,
+            settings_data: FixtureSettings::default(),
         }
     }
 
@@ -461,6 +465,10 @@ impl Workspace for FixtureWorkspace {
 
     fn general_settings(&self) -> &[SettingsSection] {
         &self.settings
+    }
+
+    fn sources(&self) -> &dyn SettingsSources {
+        &self.settings_data
     }
 
     fn deck(&self, id: &str) -> Vec<Card> {

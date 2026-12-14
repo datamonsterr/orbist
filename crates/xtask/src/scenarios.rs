@@ -1,53 +1,107 @@
+use std::collections::{BTreeMap, BTreeSet};
 use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use ra_ap_rustc_lexer::TokenKind;
+use syn::{Attribute, Expr, Lit, Meta};
 
-use super::{is_comment, read_text, rust_tokens};
+use super::read_text;
 
-pub(super) fn check(root: &Path, require_all: bool) -> Result<bool, String> {
+#[derive(Default)]
+struct Counts {
+    active: usize,
+    pending: usize,
+    gated: usize,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Row<'a> {
+    line: usize,
+    id: &'a str,
+    layer: &'a str,
+    test: &'a str,
+}
+
+impl Row<'_> {
+    fn required(&self) -> bool {
+        matches!(self.layer, "scenario" | "tailnet")
+    }
+}
+
+pub(super) fn check(root: &Path, require_all: bool, no_pending: bool) -> Result<bool, String> {
     let acceptance = read_text(&root.join("docs/acceptance.md"))?;
-    let cases: Vec<_> = acceptance.lines().filter_map(case_id).collect();
+    let mut cases: BTreeMap<_, _> = acceptance
+        .lines()
+        .filter_map(case_id)
+        .map(|id| (id.to_ascii_uppercase(), Counts::default()))
+        .collect();
     if cases.is_empty() {
         return Err("docs/acceptance.md: no acceptance case rows found".to_owned());
     }
 
-    let scenarios_dir = root.join("crates/sim/tests");
-    let scenario_files = files_with_extension(&scenarios_dir, "rs")?;
     let mut complete = true;
-    for case in cases {
-        let case = case.to_ascii_uppercase();
-        let prefix = format!("{}_", case.to_ascii_lowercase());
-        let matching_file = scenario_files.iter().find(|path| {
-            path.file_name()
-                .is_some_and(|name| name.as_encoded_bytes().starts_with(prefix.as_bytes()))
-        });
-        if let Some(file) = matching_file {
-            println!("{case}: found {}", relative_path(root, file).display());
-        } else {
-            println!("{case}: missing crates/sim/tests/{prefix}*.rs");
-            complete = false;
-        }
-    }
-
+    let mut tests = BTreeMap::new();
+    let mut references = BTreeSet::new();
+    let mut optional_missing = 0;
     for document in files_with_extension(&root.join("docs/edge-cases"), "md")? {
         let source = read_text(&document)?;
-        let document_path = relative_path(root, &document).display();
-        for (line, cell) in test_cells(&source) {
-            match verify_test(root, &document, cell) {
-                Ok(test) => println!("{document_path}:{line}: found {test}"),
+        for row in test_cells(&source) {
+            let location = format!("{}:{}", relative_path(root, &document).display(), row.line);
+            let result = verify_test(root, &document, &row, &mut tests);
+            if !row.required() {
+                if let Err(error) = result {
+                    optional_missing += 1;
+                    if require_all {
+                        eprintln!("{location}: {error}");
+                        complete = false;
+                    }
+                }
+                continue;
+            }
+            let case = row.id.split('-').next().unwrap_or_default();
+            let counts = cases
+                .get_mut(case)
+                .ok_or_else(|| format!("{location}: unknown case {}", row.id))?;
+            match result {
                 Err(error) => {
-                    println!("{document_path}:{line}: {error}");
+                    eprintln!("{location}: {error}");
                     complete = false;
+                }
+                Ok(status) => {
+                    if !references.insert(row.test.to_owned()) {
+                        eprintln!("{location}: duplicate test reference {}", row.test);
+                        complete = false;
+                    }
+                    match status {
+                        Status::Active if row.layer == "tailnet" => counts.gated += 1,
+                        Status::Active => counts.active += 1,
+                        Status::Ignored(_) => counts.pending += 1,
+                    }
                 }
             }
         }
     }
-    Ok(complete || !require_all)
+    println!(
+        "Scenario coverage (passing-active counts enabled scenarios, verified separately by cargo test)"
+    );
+    for (case, counts) in cases {
+        let written = counts.active + counts.pending + counts.gated;
+        println!(
+            "{case}: written={written} passing-active={} pending-ignored={} tailnet-gated={}",
+            counts.active, counts.pending, counts.gated
+        );
+        if counts.active + counts.pending == 0 {
+            eprintln!("{case}: missing scenario test");
+            complete = false;
+        }
+    }
+    println!("Other layers: {optional_missing} missing test references");
+    if no_pending {
+        complete &= check_pending(&root.join("crates"))?;
+    }
+    Ok(complete)
 }
-
 fn relative_path<'a>(root: &Path, path: &'a Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
 }
@@ -112,28 +166,38 @@ fn case_id(line: &str) -> Option<&str> {
     .then_some(id)
 }
 
-fn test_cells(source: &str) -> impl Iterator<Item = (usize, &str)> {
-    let mut header_column = None;
-    let mut test_column = None;
+fn test_cells(source: &str) -> impl Iterator<Item = Row<'_>> {
+    let mut header = None;
+    let mut columns = None;
     source.lines().enumerate().filter_map(move |(index, line)| {
         let Some(cells) = table_cells(line) else {
-            header_column = None;
-            test_column = None;
+            header = None;
+            columns = None;
             return None;
         };
-        if let Some(column) = test_column {
-            let test = cells.get(column).copied().unwrap_or_default();
-            return Some((index + 1, test));
+        if let Some((id, layer, test)) = columns {
+            let value = |column: usize| cells.get(column).copied().unwrap_or_default();
+            return Some(Row {
+                line: index + 1,
+                id: value(id),
+                layer: value(layer),
+                test: value(test),
+            });
         }
         if cells
             .iter()
             .all(|cell| cell.contains('-') && cell.bytes().all(|byte| matches!(byte, b':' | b'-')))
         {
-            test_column = header_column.take();
+            columns = header.take();
         } else {
-            header_column = cells
-                .iter()
-                .position(|cell| cell.eq_ignore_ascii_case("Test"));
+            let column = |key: &str| cells.iter().position(|cell| cell.eq_ignore_ascii_case(key));
+            header = column("test").map(|test| {
+                (
+                    column("id").unwrap_or(usize::MAX),
+                    column("layer").unwrap_or(usize::MAX),
+                    test,
+                )
+            });
         }
         None
     })
@@ -155,9 +219,63 @@ fn test_reference(cell: &str) -> Option<(&str, &str)> {
         .then_some((path, name))
 }
 
-fn verify_test(root: &Path, document: &Path, cell: &str) -> Result<String, String> {
-    let (file, name) = test_reference(cell).ok_or_else(|| {
-        format!("missing test reference in {cell:?} (expected path.rs::test_name)")
+#[derive(Debug, PartialEq, Eq, Clone)]
+enum Status {
+    Active,
+    Ignored(String),
+}
+
+fn ignore_reason(attr: &Attribute) -> Option<String> {
+    if !attr.path().is_ident("ignore") {
+        return None;
+    }
+    if let Meta::NameValue(value) = &attr.meta
+        && let Expr::Lit(literal) = &value.value
+        && let Lit::Str(reason) = &literal.lit
+    {
+        return Some(reason.value());
+    }
+    Some(String::new())
+}
+
+type Tests = BTreeMap<String, Status>;
+
+fn parse_tests(source: &str) -> Result<Tests, String> {
+    let file = syn::parse_file(source).map_err(|error| error.to_string())?;
+    let mut tests = Tests::new();
+    for item in file.items {
+        let syn::Item::Fn(function) = item else {
+            continue;
+        };
+        if !function.attrs.iter().any(|attr| {
+            attr.path()
+                .segments
+                .last()
+                .is_some_and(|part| part.ident == "test")
+        }) {
+            continue;
+        }
+        let status = function
+            .attrs
+            .iter()
+            .find_map(ignore_reason)
+            .map_or(Status::Active, Status::Ignored);
+        tests.insert(function.sig.ident.to_string(), status);
+    }
+    Ok(tests)
+}
+
+fn verify_test(
+    root: &Path,
+    document: &Path,
+    row: &Row<'_>,
+    cache: &mut BTreeMap<PathBuf, Tests>,
+) -> Result<Status, String> {
+    let (file, name) = test_reference(row.test).ok_or_else(|| {
+        format!(
+            "missing test reference in {:?} (expected path.rs::test_name)",
+            row.test
+        )
     })?;
     let path = document
         .with_file_name(file)
@@ -167,28 +285,122 @@ fn verify_test(root: &Path, document: &Path, cell: &str) -> Result<String, Strin
     if !path.starts_with(root) {
         return Err(format!("test file escapes the repository: {file}"));
     }
-    if !has_function(&read_text(&path)?, name) {
-        return Err(format!("missing fn {name} in {file}"));
+    if row.required() && path.parent() != Some(root.join("crates/sim/tests").as_path()) {
+        return Err(format!("scenario outside crates/sim/tests: {file}"));
     }
-    Ok(format!("{file}::{name}"))
+    let tests = match cache.entry(path) {
+        std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
+        std::collections::btree_map::Entry::Vacant(entry) => {
+            let parsed = parse_tests(&read_text(entry.key())?)
+                .map_err(|error| format!("{file}: {error}"))?;
+            entry.insert(parsed)
+        }
+    };
+    let status = tests
+        .get(name)
+        .ok_or_else(|| format!("missing test fn {name} in {file}"))?;
+    if row.required()
+        && let Status::Ignored(reason) = status
+        && (row.layer == "tailnet" || *reason != format!("pending {}", row.id))
+    {
+        return Err(format!("invalid ignore for {}: {reason:?}", row.id));
+    }
+    Ok(status.clone())
 }
 
-fn has_function(source: &str, expected: &str) -> bool {
-    let tokens: Vec<_> = rust_tokens(source)
-        .filter(|(kind, _)| *kind != TokenKind::Whitespace && !is_comment(*kind))
-        .collect();
-    tokens.windows(3).any(|tokens| {
-        matches!(
-            tokens,
-            [(TokenKind::Ident, "fn"), (TokenKind::Ident | TokenKind::RawIdent, name), (TokenKind::OpenParen | TokenKind::Lt, _)]
-                if *name == expected
-        )
-    })
+#[derive(Default)]
+struct Pending(Vec<String>);
+
+impl<'ast> syn::visit::Visit<'ast> for Pending {
+    fn visit_attribute(&mut self, attr: &'ast Attribute) {
+        if let Some(reason) = ignore_reason(attr)
+            && reason.split_whitespace().next() == Some("pending")
+        {
+            self.0.push(reason);
+        }
+    }
+}
+
+fn check_pending(dir: &Path) -> Result<bool, String> {
+    use syn::visit::Visit;
+    let mut clean = true;
+    for entry in fs::read_dir(dir).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        let path = entry.path();
+        let kind = entry.file_type().map_err(|error| error.to_string())?;
+        if kind.is_dir() {
+            clean &= check_pending(&path)?;
+        } else if kind.is_file() && path.extension() == Some(OsStr::new("rs")) {
+            let source = read_text(&path)?;
+            if !source.contains("ignore") {
+                continue;
+            }
+            let file =
+                syn::parse_file(&source).map_err(|error| format!("{}: {error}", path.display()))?;
+            let mut pending = Pending::default();
+            pending.visit_file(&file);
+            if !pending.0.is_empty() {
+                eprintln!("{}: {} pending ignores", path.display(), pending.0.len());
+                clean = false;
+            }
+        }
+    }
+    Ok(clean)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn gates_only_required_layers_and_rejects_unlisted_pending_tests_in_strict_mode()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = std::env::temp_dir().join(format!("orbist-gate-{}", std::process::id()));
+        fs::create_dir(&root)?;
+        let root = root.canonicalize()?;
+        let edges = root.join("docs/edge-cases");
+        let tests = root.join("crates/sim/tests");
+        fs::create_dir_all(&edges)?;
+        fs::create_dir_all(&tests)?;
+        fs::write(root.join("docs/acceptance.md"), "| I01 | journey |")?;
+        let file = tests.join("i01_case.rs");
+        let source = "#[tokio::test] async fn run() {}\n#[test] fn live() {}";
+        fs::write(&file, source)?;
+        let table = "| ID | Layer | Test |\n| --- | --- | --- |\n\
+            | I01-E01 | scenario | crates/sim/tests/i01_case.rs::run |\n\
+            | I01-E02 | tailnet | crates/sim/tests/i01_case.rs::live |\n\
+            | I01-E03 | visual | missing.rs::view |";
+        let document = edges.join("i01.md");
+        fs::write(&document, table)?;
+        assert!(check(&root, false, true)?);
+        assert!(!check(&root, true, false)?);
+        for broken in [
+            table.replace("::live", "::gone"),
+            table.replace("i01_case.rs::run", "missing.rs::run"),
+            table.replace("::run", "::ru"),
+        ] {
+            fs::write(&document, broken)?;
+            assert!(!check(&root, false, false)?);
+        }
+        fs::write(&document, table)?;
+        for ignored in [
+            source.replace("#[test]", "#[ignore] #[test]"),
+            format!("#[ignore = \"pending I01-E09\"] {source}"),
+        ] {
+            fs::write(&file, ignored)?;
+            assert!(!check(&root, false, false)?);
+        }
+        for pending in [
+            format!("#[ignore = \"pending I01-E01\"] {source}"),
+            format!("{source}\n#[test] #[ignore = \"pending future\"] fn extra() {{}}"),
+        ] {
+            fs::write(&file, pending)?;
+            assert!(check(&root, false, false)?);
+            assert!(!check(&root, false, true)?);
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 
     #[test]
     fn reads_acceptance_rows_in_order() {
@@ -211,7 +423,7 @@ mod tests {
             Notes | Test\n\
             --- | ---\n\
             Without borders | `second.rs::another`";
-        let cells: Vec<_> = test_cells(docs).collect();
+        let cells: Vec<_> = test_cells(docs).map(|row| (row.line, row.test)).collect();
         assert_eq!(
             cells,
             [
@@ -240,16 +452,60 @@ mod tests {
     }
 
     #[test]
-    fn matches_exact_function_tokens() {
-        let source = r#"
-            const EXAMPLE: &str = "fn example() {}";
-            /* fn commented_out() {} */
-            pub fn
-                resume<T>() {}
-        "#;
-        assert!(has_function(source, "resume"));
-        for name in ["example", "commented_out", "res"] {
-            assert!(!has_function(source, name));
-        }
+    fn reads_layer_and_id_even_when_the_test_cell_is_empty() {
+        let doc = "| Layer | ID | Test |\n| --- | --- | --- |\n| scenario | I01-E01 | |\n| tailnet | I01-E02 | run.rs::pair |\n| visual | I01-E03 | missing |";
+        let rows: Vec<_> = test_cells(doc).collect();
+        assert_eq!(
+            rows[0],
+            Row {
+                line: 3,
+                id: "I01-E01",
+                layer: "scenario",
+                test: ""
+            }
+        );
+        assert!(rows[0].required());
+        assert!(rows[1].required());
+        assert!(!rows[2].required());
+    }
+
+    #[test]
+    fn binds_ignores_to_exact_test_functions() -> Result<(), String> {
+        let source = r##"
+            const EXAMPLE: &str = "#[test] fn fake() {}";
+            fn helper() {}
+            #[ignore = "pending I01-E01"]
+            #[tokio::test(start_paused = true)]
+            async fn resume() {}
+            #[test] fn resume_active() {}
+            #[test] #[ignore] fn unrelated() {}
+        "##;
+        let tests = parse_tests(source)?;
+        assert_eq!(tests.len(), 3);
+        assert_eq!(
+            tests.get("resume"),
+            Some(&Status::Ignored("pending I01-E01".into()))
+        );
+        assert_eq!(tests.get("resume_active"), Some(&Status::Active));
+        assert_eq!(
+            tests.get("unrelated"),
+            Some(&Status::Ignored(String::new()))
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn pending_scan_includes_unlisted_nested_tests_only_with_pending_reason()
+    -> Result<(), syn::Error> {
+        use syn::visit::Visit;
+        let source = r#"mod cases {
+            #[test] #[ignore = "pending N05-E09"] fn election() {}
+            #[test] #[ignore = "manual"] fn other() {}
+            const TEXT:&str="pending N06-E01";
+        }"#;
+        let mut pending = Pending::default();
+        pending.visit_file(&syn::parse_file(source)?);
+        assert_eq!(pending.0, ["pending N05-E09"]);
+        Ok(())
     }
 }

@@ -258,7 +258,9 @@ impl LiveWorkspace {
                 .into_iter()
                 .next();
             let run = runs.iter().find(|run| run.task == key);
-            let state = runs::state_of(question.is_some(), finished.contains(&key), run);
+            let approval = self.home.approval(&key);
+            let asking = question.is_some() || approval.is_some();
+            let state = runs::state_of(asking, finished.contains(&key), run);
             let title = task.input.lines().next().unwrap_or_default().to_owned();
             let mate = Crewmate {
                 key: key.clone(),
@@ -268,6 +270,7 @@ impl LiveWorkspace {
                 size: PodSize::Small,
                 note: question
                     .clone()
+                    .or_else(|| approval.as_ref().map(|approval| approval.summary.clone()))
                     .unwrap_or_else(|| runs::note_of(state, run)),
                 machine: self.home.computer.clone(),
                 elapsed: run.map_or_else(String::new, runs::elapsed_of),
@@ -295,6 +298,13 @@ impl LiveWorkspace {
                     .action(secondary("Not now", Hotkey::Primary("shift-m")));
                 cards.push(card);
                 self.updates.insert(key.clone(), question.clone());
+            } else if let Some(approval) = approval {
+                let byline = format!("{key} · {}", mate.machine);
+                let card = Card::new(&approval.id, Chip::RequiredAction, &mate.title, &byline)
+                    .lead(&approval.summary)
+                    .action(primary("Allow once"))
+                    .action(secondary("Deny", Hotkey::Primary("shift-m")));
+                cards.push(card);
             } else {
                 if matches!(state, CrewState::Landed | CrewState::Failed) {
                     cards.push(crew_card(&mate));
@@ -453,6 +463,9 @@ impl Workspace for LiveWorkspace {
         if card.chip == Chip::Attention && answer == "Retry" {
             self.home.start(&card.id);
             return Ok(());
+        }
+        if card.chip == Chip::RequiredAction {
+            return self.home.decide_approval(&card.id, answer == "Allow once");
         }
         let seen = self.updates.get(&card.id).cloned().unwrap_or_default();
         let question = self.updates.get(&card.id).filter(|_| replies);

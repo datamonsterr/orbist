@@ -12,11 +12,13 @@ use std::time::{Duration, Instant};
 use gpui::TestAppContext;
 
 use orbist_desktop::live::{Home, LiveWorkspace};
+use orbist_desktop::card::Chip;
 use orbist_desktop::model::{CrewState, Crewmate, Provider, Workspace};
 use orbist_desktop::session::Stage;
 use orbist_engine::desktop;
 use orbist_engine::execution::{
-    Authentication, Harness, Host, Method, Probe, Programs, Scrubber, Toolset, connect, set_toolset,
+    Authentication, Harness, Host, Method, Probe, Programs, Scrubber, Toolset, agent_session,
+    connect, set_toolset,
 };
 
 struct SignedIn;
@@ -210,4 +212,114 @@ fn a_run_cut_off_by_a_restart_resumes() {
     agent(folder.path(), ANSWERS);
     let home = open(folder.path());
     assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
+}
+
+const ASKS: &str = r#"
+read line
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"cargo publish"}}}'
+read answer
+echo "$answer" >> "${0%/*}/answers"
+echo '{"type":"result","is_error":false,"session_id":"s1","result":"finished","usage":{"input_tokens":1200,"output_tokens":34}}'
+"#;
+
+const STALLS: &str = r#"
+read line
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+exec sleep 5
+"#;
+
+const RECORDS: &str = r#"
+read line
+echo "$@" > "${0%/*}/arguments"
+echo "$line" > "${0%/*}/asked"
+echo '{"type":"result","is_error":false,"session_id":"s1","result":"finished"}'
+"#;
+
+fn pumped<T>(home: &Rc<Home>, mut ready: impl FnMut(&LiveWorkspace) -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        LiveWorkspace::new(Rc::clone(home)).pump();
+        if let Some(found) = ready(&LiveWorkspace::new(Rc::clone(home))) {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "the run never got there");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn a_permission_request_waits_on_a_card_and_the_answer_reaches_the_agent() {
+    for (choice, behavior) in [("Allow once", "allow"), ("Deny", "deny")] {
+        let folder = tempfile::tempdir().expect("a temporary folder");
+        agent(folder.path(), ASKS);
+        let home = open(folder.path());
+        assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish"));
+
+        let (workspace, card) = pumped(&home, |workspace| {
+            let card = workspace
+                .deck("global")
+                .into_iter()
+                .find(|card| card.chip == Chip::RequiredAction)?;
+            Some((LiveWorkspace::new(Rc::clone(&home)), card))
+        });
+        assert_eq!(card.lead, "Bash: cargo publish");
+        assert_eq!(crew(&workspace).state, CrewState::Asking);
+        workspace
+            .decide(&card, choice, false)
+            .expect("the answer is taken");
+
+        let landed = settled(&home);
+        assert!(
+            landed
+                .deck("global")
+                .iter()
+                .all(|card| card.chip != Chip::RequiredAction)
+        );
+        let sent = fs::read_to_string(folder.path().join("bin/answers")).expect("an answer");
+        assert!(
+            sent.contains(&format!("\"behavior\":\"{behavior}\"")),
+            "{sent}"
+        );
+    }
+}
+
+#[test]
+fn a_restart_resumes_the_provider_session_without_repeating_the_prompt() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    agent(folder.path(), STALLS);
+    let home = open(folder.path());
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    pumped(&home, |_| {
+        let mut coordinator = home.coordinator();
+        agent_session(&desktop::Journal(&mut coordinator), "t1")
+            .ok()
+            .flatten()?
+            .confirmed
+    });
+    drop(home);
+
+    agent(folder.path(), RECORDS);
+    let home = open(folder.path());
+    assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
+    let arguments = fs::read_to_string(folder.path().join("bin/arguments")).expect("arguments");
+    assert!(arguments.contains("--resume s1"), "{arguments}");
+    let asked = fs::read_to_string(folder.path().join("bin/asked")).expect("a prompt");
+    assert!(!asked.contains("write the notes"), "{asked}");
+    assert!(asked.contains("where you stopped"), "{asked}");
+}
+
+#[test]
+fn tokens_from_a_turn_reach_the_usage_record() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    agent(
+        folder.path(),
+        "read line\necho '{\"type\":\"result\",\"is_error\":false,\"session_id\":\"s\",\"result\":\"ok\",\"usage\":{\"input_tokens\":1200,\"output_tokens\":34}}'\n",
+    );
+    let home = open(folder.path());
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "count"));
+    settled(&home);
+    let coordinator = home.coordinator();
+    let turns = desktop::turns(&coordinator, "t1").expect("turns");
+    assert_eq!(turns.iter().map(|turn| turn.tokens).sum::<u64>(), 1234);
 }

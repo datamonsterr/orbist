@@ -10,14 +10,16 @@ use serde::{Deserialize, Serialize};
 use super::{Journal, Turn as Observed, accounts, projects, record_turn, records::commit};
 use crate::{
     execution::{
-        self, AgentError, DriveError, Harness, NativeLaunch, Opening, Process, Programs, Scrubber,
-        SwitchError, Turn, converse, native_launch,
+        self, AgentError, Client, DriveError, Harness, NativeLaunch, Opening, Process, Programs,
+        Scrubber, SwitchError, Turn, converse, native_launch,
     },
     journal, work,
 };
 
 const RUNS: &str = "desktop/run/";
 const MAX_RUNS: usize = 4;
+const CONTINUE: &str =
+    "Continue the task where you stopped. Do not repeat work that is already done.";
 const NATIVE: [(Harness, &str); 3] = [
     (Harness::Claude, "claude"),
     (Harness::Codex, "codex"),
@@ -104,7 +106,7 @@ pub fn runs(home: &Coordinator) -> Result<Vec<Run>, ReplicaError> {
     journal::list(home, RUNS)
 }
 
-fn run_of(home: &Coordinator, task: &str) -> Result<Option<Run>, ReplicaError> {
+pub(super) fn run_of(home: &Coordinator, task: &str) -> Result<Option<Run>, ReplicaError> {
     journal::get(home, &format!("{RUNS}{task}"))
 }
 
@@ -220,7 +222,7 @@ fn workspace(
     Ok(kept.ok_or_else(|| failed.unwrap_or_default()))
 }
 
-fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, ReplicaError> {
+pub(super) fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, ReplicaError> {
     let targets = std::iter::once(NavigationTarget::Global).chain(
         projects(home)?
             .into_iter()
@@ -250,7 +252,7 @@ fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaE
     )
 }
 
-fn scrubbed(text: &str) -> String {
+pub(super) fn scrubbed(text: &str) -> String {
     Scrubber::new(Vec::new())
         .ok()
         .and_then(|scrubber| scrubber.text(text).value().as_str().map(str::to_owned))
@@ -334,11 +336,13 @@ fn prepare(
     if let Some(instructions) = &launch.instructions {
         native = native.instructed(harness, instructions);
     }
-    let resume =
-        execution::agent_session(&Journal(home), &run.task)?.and_then(|session| session.confirmed);
+    let resume = execution::agent_session(&Journal(home), &run.task)?
+        .filter(|held| held.account == run.account)
+        .and_then(|held| held.confirmed.filter(|known| *known == held.session));
     if let Some(session) = &resume {
         native = native.resuming(harness, session);
     }
+    let resumed = resume.is_some();
     execution::start_attempt(&mut Journal(home), &run.task)?;
     save(
         home,
@@ -356,18 +360,44 @@ fn prepare(
         directory,
         instructions: launch.instructions,
         resume,
-        prompt: task.input,
+        prompt: if resumed {
+            CONTINUE.to_owned()
+        } else {
+            task.input
+        },
     }))
 }
 
-pub fn drive(order: &Order) -> Result<Turn, DriveError> {
+pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
     let mut process = Process::spawn(&order.launch, &order.programs, &order.directory)?;
     let opening = Opening {
         resume: order.resume.as_deref(),
         instructions: order.instructions.as_deref(),
+        client: Some(client),
         ..Opening::in_directory(&order.directory)
     };
     converse(order.harness, &mut process, &opening, &order.prompt)
+}
+
+pub fn note_session(home: &mut Coordinator, task: &str, session: &str) -> Result<(), ReplicaError> {
+    let Some(run) = run_of(home, task)? else {
+        return Ok(());
+    };
+    let Some(mut held) = execution::agent_session(&Journal(home), task)? else {
+        return Ok(());
+    };
+    held.account = run.account;
+    session.clone_into(&mut held.session);
+    held.confirmed = Some(session.to_owned());
+    execution::keep_session(&mut Journal(home), task, &held)
+}
+
+fn forget_session(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    let Some(mut held) = execution::agent_session(&Journal(home), task)? else {
+        return Ok(());
+    };
+    held.confirmed = None;
+    execution::keep_session(&mut Journal(home), task, &held)
 }
 
 pub fn settle_run(
@@ -382,18 +412,21 @@ pub fn settle_run(
     release(home, setup, task)?;
     let turn = match outcome {
         Ok(turn) => turn,
-        Err(reason) => return refuse(home, run, &reason),
+        Err(reason) => {
+            forget_session(home, task)?;
+            return refuse(home, run, &reason);
+        }
     };
     execution::finish_attempt(&mut Journal(home), task)?;
-    if let Some(mut session) = execution::agent_session(&Journal(home), task)? {
-        session.session.clone_from(&turn.session);
-        session.confirmed = Some(turn.session);
-        execution::keep_session(&mut Journal(home), task, &session)?;
+    note_session(home, task, &turn.session)?;
+    if turn.tokens > 0 {
+        let charge = format!("{task}/{}", run.started);
+        execution::spend(&mut Journal(home), &run.account, &charge, turn.tokens)?;
     }
     let reply = scrubbed(&turn.reply);
     let observed = Observed {
         message: reply.clone(),
-        tokens: 0,
+        tokens: turn.tokens,
         calls: Vec::new(),
     };
     record_turn(home, task, &observed)?;

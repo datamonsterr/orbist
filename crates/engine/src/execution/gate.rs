@@ -35,6 +35,29 @@ impl Default for Ruling {
     }
 }
 
+pub trait Authority {
+    fn identity(&self) -> &PeerIdentity;
+
+    #[allow(clippy::missing_errors_doc)]
+    fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal>;
+
+    fn now(&self) -> Timestamp;
+}
+
+impl Authority for Coordinator {
+    fn identity(&self) -> &PeerIdentity {
+        self.identity()
+    }
+
+    fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal> {
+        self.confirms(peer)
+    }
+
+    fn now(&self) -> Timestamp {
+        self.now()
+    }
+}
+
 struct Cleared {
     scope: String,
     now: u64,
@@ -194,7 +217,7 @@ pub fn held_reason(journal: &impl Durable, task: &str) -> Result<Option<String>,
 
 fn cleared(
     journal: &impl Durable,
-    home: &Coordinator,
+    home: &impl Authority,
     request: &Request<'_>,
     executes: bool,
 ) -> Result<Cleared, Refused> {
@@ -238,8 +261,9 @@ fn turn(journal: &impl Durable, id: &str) -> Result<u64, ReplicaError> {
 }
 
 fn next_turn(journal: &impl Durable) -> Result<u64, ReplicaError> {
-    let taken: Vec<u64> = journal::scan(journal, &turn_key(""))?;
-    Ok(taken.into_iter().max().unwrap_or_default() + 1)
+    let taken: Vec<serde_json::Value> = journal::scan(journal, &turn_key(""))?;
+    let highest = taken.iter().filter_map(serde_json::Value::as_u64).max();
+    Ok(highest.unwrap_or_default() + 1)
 }
 
 pub fn queue(journal: &mut impl Durable, id: &str) -> Result<(), ReplicaError> {
@@ -283,7 +307,7 @@ pub fn queued(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
 
 pub fn commit(
     journal: &mut impl Durable,
-    home: &Coordinator,
+    home: &impl Authority,
     request: &Request<'_>,
 ) -> Result<Admission, Refused> {
     let recorded = effect(journal, request.effect)?;
@@ -330,7 +354,7 @@ impl<F: FnOnce() -> String> ExternalService for Once<F> {
 
 pub fn perform(
     journal: &mut impl Durable,
-    home: &Coordinator,
+    home: &impl Authority,
     request: &Request<'_>,
     action: impl FnOnce() -> String,
 ) -> Result<String, Refused> {

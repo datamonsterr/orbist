@@ -73,6 +73,7 @@ pub use integrations::{
     Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,
     enable_integration, integration_actions, integration_health, invoke_integration,
 };
+pub use integrations::{IntegrationStatus, integration_statuses, probe_integrations};
 pub use memory::{
     MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
     save_runbook, shared_context, teach,

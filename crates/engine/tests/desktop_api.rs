@@ -454,3 +454,35 @@ fn approved_rules_run_on_time_and_on_events_once() {
         ]
     );
 }
+
+#[test]
+fn probing_records_the_status_of_each_configured_integration() {
+    let path = scratch("desktop-probe");
+    let mut engine = home(&path);
+    for name in ["github", "mail", "off"] {
+        let integration = Integration {
+            name: name.into(),
+            external: true,
+            actions: Vec::new(),
+        };
+        work::configure_integration(&mut engine, &integration).unwrap();
+    }
+    work::enable_integration(&mut engine, "off", false).unwrap();
+    work::probe_integrations(&mut engine, &|name: &str| name == "github", 7).unwrap();
+    drop(engine);
+
+    let engine = home(&path);
+    let seen: Vec<_> = work::integration_statuses(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|status| (status.name, status.health, status.at))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("github".to_owned(), work::Health::Ready, 7),
+            ("mail".to_owned(), work::Health::Unreachable, 7),
+            ("off".to_owned(), work::Health::Disabled, 7),
+        ]
+    );
+}

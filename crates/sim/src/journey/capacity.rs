@@ -127,7 +127,6 @@ impl Sim {
             Action::Prepare(task) if self.world.faults.contains_key(device) => {
                 self.fail_preparation(device, task)?;
             }
-            Action::Release(_, task) if self.held(task)? => {}
             Action::Flood(name) => self.flood(name)?,
             Action::Apply(_) => {
                 self.world.faults.remove(device);
@@ -427,7 +426,7 @@ impl Sim {
             .map_err(|_| FAILED)
     }
 
-    fn held(&self, task: &str) -> Result<bool, Unsupported> {
+    pub(super) fn held(&self, task: &str) -> Result<bool, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
         Ok(held_reason(&journal, task).map_err(|_| FAILED)?.is_some())
     }

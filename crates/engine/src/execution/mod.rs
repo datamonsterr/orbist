@@ -7,6 +7,7 @@ mod effects;
 mod endpoints;
 mod forge;
 mod gate;
+mod holds;
 mod hooks;
 mod judgment;
 mod models;
@@ -47,6 +48,7 @@ pub use gate::{
     Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
     policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
 };
+pub use holds::{GrantError, grant_holds, require_grant};
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};

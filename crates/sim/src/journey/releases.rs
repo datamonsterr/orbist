@@ -1,13 +1,14 @@
 use std::collections::BTreeMap;
 
-use orbist_domain::recovery::EffectOutcome;
+use orbist_domain::{recovery::EffectOutcome, tasks::TaskId};
 use orbist_engine::execution::{
     self, Authentication, ExternalService, ForgeError, ForgeHost, ForgeMethod, Request, Scrubber,
     connect_forge, forge_identity, publish,
 };
+use orbist_engine::work;
 use orbist_policy::{Operation, Permission};
 
-use super::{Action, Unsupported, execution::Service, operations};
+use super::{Action, Record, Unsupported, execution::Service, operations};
 use crate::{Sim, world::FAILED};
 
 const FORGE: &str = "forge";
@@ -55,6 +56,7 @@ impl Sim {
         action: Action<'_>,
     ) -> Result<bool, Unsupported> {
         let (step, revision) = match action {
+            Action::Release(_, task) if self.held(task)? => return Ok(true),
             Action::Release(step @ ("pr" | "merge" | "deploy" | "notify"), revision) => {
                 self.world
                     .releases
@@ -62,6 +64,7 @@ impl Sim {
                 (step.to_owned(), revision.to_owned())
             }
             Action::Replay(step) | Action::Reconcile(step) => {
+                let step = step.split_once(':').map_or(step, |(step, _)| step);
                 let Some((_, revision)) = self.world.releases.get(step) else {
                     return Ok(false);
                 };
@@ -71,6 +74,52 @@ impl Sim {
         };
         self.ship(device, &step, &revision)?;
         Ok(true)
+    }
+
+    fn tracked(&self, revision: &str) -> Option<TaskId> {
+        self.world.changes.get(revision).cloned().map(TaskId)
+    }
+
+    pub(super) fn change(&mut self, device: &str, action: Action<'_>) -> Result<bool, Unsupported> {
+        match action {
+            Action::Edit(name, revision)
+                if self.assigned_task(device).is_none()
+                    && !work::grants(&self.coordinator, name)
+                        .map_err(|_| FAILED)?
+                        .is_empty() =>
+            {
+                let task = TaskId(name.to_owned());
+                work::propose_head(&mut self.coordinator, &task, device, revision)
+                    .map_err(|_| FAILED)?;
+                self.world
+                    .changes
+                    .insert(revision.to_owned(), name.to_owned());
+            }
+            Action::Check(revision, outcome) => {
+                let Some(task) = self.tracked(revision) else {
+                    return Ok(false);
+                };
+                let passed = outcome == "passed";
+                work::record_verification(&mut self.coordinator, &task, revision, passed)
+                    .map_err(|_| FAILED)?;
+            }
+            Action::Review(revision, verdict) => {
+                let task = self.tracked(revision).ok_or(Unsupported("review"))?;
+                let approved = verdict == "approved";
+                work::record_review(&mut self.coordinator, &task, device, revision, approved)
+                    .map_err(|_| FAILED)?;
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn delivered(&self, record: Record<'_>) -> Option<Result<Vec<String>, Unsupported>> {
+        let Record::Evidence(revision) = record else {
+            return None;
+        };
+        let task = self.tracked(revision)?;
+        Some(work::delivery_evidence(&self.coordinator, &task, revision).map_err(|_| FAILED))
     }
 
     fn ship(&mut self, device: &str, step: &str, revision: &str) -> Result<(), Unsupported> {
@@ -117,12 +166,11 @@ impl Sim {
             reachable,
         };
         match publish(&mut journal, &self.coordinator, &mut forge, &request) {
-            Ok(_) | Err(ForgeError::Held) => Ok(()),
+            Ok(_) | Err(ForgeError::Held | ForgeError::Ungranted | ForgeError::Unready) => Ok(()),
             Err(
                 error @ (ForgeError::WrongPin
                 | ForgeError::ForeignTailnet
-                | ForgeError::Unidentified
-                | ForgeError::Ungranted),
+                | ForgeError::Unidentified),
             ) => self.world.refuse(device, &error.to_string()),
             Err(ForgeError::Refused(_) | ForgeError::Journal(_)) => Err(FAILED),
         }

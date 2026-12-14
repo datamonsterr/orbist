@@ -1,19 +1,19 @@
 use std::collections::BTreeMap;
 
 use orbist_domain::tasks::TaskId;
-use orbist_engine::execution::{CustodyError, Handle};
+use orbist_engine::execution::{CustodyError, GrantError, Handle, grant_holds, require_grant};
 use orbist_engine::execution::{
     Refused, Request, Scrubber, held_reason, payload, policy_revision, redeem, setting,
 };
 use orbist_engine::work::Attached;
-use orbist_fleet::CONSENT_GATE;
+use orbist_fleet::{CONSENT_GATE, Coordinator};
 use orbist_net::Transport;
 use orbist_protocol::{NodeKey, TailnetId, Timestamp};
 use secrecy::SecretString;
 
 use crate::{
     Sim,
-    world::{FAILED, SECRET},
+    world::{FAILED, SECRET, World},
 };
 
 mod adapter;
@@ -455,6 +455,7 @@ impl Sim {
         self.identify();
         if self.recover_launch(action)?
             || self.release_step(device, action)?
+            || self.change(device, action)?
             || self.allocate(device, action)?
             || self.control_browser(device, action)?
             || self.artifact(device, action)?
@@ -500,6 +501,11 @@ impl Sim {
                 world.service.crash_at(device, point);
                 Ok(())
             }
+            Action::Invoke(task, effect)
+                if !granted(world, &self.coordinator, device, task, effect)? =>
+            {
+                Ok(())
+            }
             Action::Invoke(task, effect) => {
                 let journal = world.journal(&world.home)?;
                 let payload =
@@ -530,7 +536,10 @@ impl Sim {
     }
 
     pub fn history(&self, device: &str, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
-        if let Some(found) = self.allocated(device, record) {
+        if let Some(found) = self
+            .delivered(record)
+            .or_else(|| self.allocated(device, record))
+        {
             return found;
         }
         let world = &self.world;
@@ -585,7 +594,7 @@ impl Sim {
             Record::Resumes(task) => self.resumed(task),
             Record::Version => Ok(world.version(device)),
             Record::Blocked(task) => self.blocked(task),
-            Record::Notice => self.noticed(device),
+            Record::Notice | Record::Unread => self.noticed(device),
             Record::Grants(subject) if world.order(device, subject).is_some() => Ok(world
                 .order(device, subject)
                 .map_or_else(Vec::new, |order| order.grants.clone())),
@@ -614,7 +623,7 @@ impl Sim {
             Record::Replicated => world.replicated(device),
             Record::Grants(approval) => world.grants(device, approval),
             Record::Consumed => world.consumed(device),
-            Record::Held => world.held(device),
+            Record::Held => held_effects(world, device),
             Record::Journal(effect) => world.trail(device, effect),
             Record::Queue => self.queued_work(device),
             Record::Disclosures => self.disclosures(device),
@@ -624,4 +633,30 @@ impl Sim {
             _ => Err(Unsupported("history")),
         }
     }
+}
+
+fn granted(
+    world: &mut World,
+    home: &Coordinator,
+    device: &str,
+    task: &str,
+    effect: &str,
+) -> Result<bool, Unsupported> {
+    let mut journal = world.journal(&world.home)?;
+    match require_grant(&mut journal, home, task, effect) {
+        Ok(()) => Ok(true),
+        Err(missing @ GrantError::Missing) => {
+            world.prompts.push(effect.to_owned());
+            world.refuse(device, &missing.to_string())?;
+            Ok(false)
+        }
+        Err(GrantError::Journal(_)) => Err(FAILED),
+    }
+}
+
+fn held_effects(world: &World, device: &str) -> Result<Vec<String>, Unsupported> {
+    let mut held = world.held(device)?;
+    let journal = world.journal(&world.home)?;
+    held.extend(grant_holds(&journal).map_err(|_| FAILED)?);
+    Ok(held)
 }

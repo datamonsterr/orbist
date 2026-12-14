@@ -45,8 +45,8 @@ pub use crew::{
     revise_plan, run_plan,
 };
 pub use delivery::{
-    DeliveryError, Waiting, mergeable, propose_head, record_review, record_verification,
-    request_review,
+    DeliveryError, Waiting, delivery_evidence, head, mergeable, propose_head, record_review,
+    record_verification, request_review,
 };
 pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
@@ -76,8 +76,8 @@ pub use notifications::{
 };
 pub use preferences::{Reach, approve_preference, preferences, undo_preference};
 pub use projects::{
-    Brief, Dispatch, Dispatched, Hold, assign_placed, brief, create_project, dispatch_task, grant,
-    grants, last_brief, restrict_project, retarget_project, revoke_grants, start_task,
+    Brief, Dispatch, Dispatched, Hold, allows, assign_placed, brief, create_project, dispatch_task,
+    grant, grants, last_brief, restrict_project, retarget_project, revoke_grants, start_task,
     task_summary,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};

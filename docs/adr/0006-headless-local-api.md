@@ -9,3 +9,5 @@ The service handles device sessions, local requests and agent reports on one tas
 Pending approvals are stored with the home. A restarted agent that asks for the same thing gets the same approval, and a decision made while no agent waits applies once to the next matching ask.
 
 The Unix socket limits the service to Linux and macOS. Windows would need a named pipe.
+
+`orbist-headless mcp --agent <task>` serves the Orbist actions over stdio with the official [`rmcp`](https://crates.io/crates/rmcp) SDK (Apache-2.0). It is a client of the local API, because only one process can open the home. The service, not the MCP process, decides which tools an agent is offered and refuses the rest.

@@ -22,7 +22,7 @@ pub use catalog::{
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub use host::{
     Order, Run, RunState, Setup, choose_login, drive, login_mode, note_session, prepare_runs,
-    queue_run, recover_runs, runs, settle_run, system_logins,
+    queue_run, recover_runs, runs, publish_report, settle_run, system_logins,
 };
 pub use journal::Journal;
 pub use projects::{AssignError, Project, Settings, assign, projects, save_project};

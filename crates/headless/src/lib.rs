@@ -1,9 +1,11 @@
 mod args;
 mod local;
 mod loopback;
+mod mcp;
 mod run;
 mod service;
 mod state;
+mod tools;
 mod update;
 mod view;
 

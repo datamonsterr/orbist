@@ -413,6 +413,19 @@ fn forget_session(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError
     execution::keep_session(&mut Journal(home), task, &held)
 }
 
+pub fn publish_report(
+    home: &mut Coordinator,
+    task: &str,
+    body: &str,
+) -> Result<(), ReplicaError> {
+    let observed = Observed {
+        message: scrubbed(body),
+        tokens: 0,
+        calls: Vec::new(),
+    };
+    record_turn(home, task, &observed)
+}
+
 pub fn settle_run(
     home: &mut Coordinator,
     setup: Setup<'_>,

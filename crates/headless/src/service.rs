@@ -12,9 +12,13 @@ use orbist_engine::{
 };
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{Command, LocalReply, LocalRequest, LocalView};
-use tokio::sync::{mpsc, watch};
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot, watch};
 
-use crate::view::{self, PRINCIPAL};
+use crate::{
+    tools,
+    view::{self, PRINCIPAL},
+};
 
 pub(crate) enum Report {
     Session(String, String),
@@ -42,11 +46,13 @@ impl Client for Reporter {
     }
 }
 
+type Waiter = Box<dyn FnOnce(bool)>;
+
 pub(crate) struct Service {
     data: PathBuf,
     programs: Programs,
     reports: mpsc::UnboundedSender<Report>,
-    waiting: HashMap<String, Vec<Sender<bool>>>,
+    waiting: HashMap<String, Vec<Waiter>>,
     views: watch::Sender<LocalView>,
 }
 
@@ -133,7 +139,12 @@ impl Service {
             Report::Ask(task, ask, answer) => {
                 desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
                     Ruled::Waiting(approval) => {
-                        self.waiting.entry(approval.id).or_default().push(answer);
+                        self.waiting
+                            .entry(approval.id)
+                            .or_default()
+                            .push(Box::new(move |allowed| {
+                                answer.send(allowed).ok();
+                            }));
                     }
                     ruled => {
                         answer.send(matches!(ruled, Ruled::Allowed)).ok();
@@ -151,8 +162,74 @@ impl Service {
         }
     }
 
-    pub(crate) fn handle(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+    pub(crate) fn handle(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        reply: oneshot::Sender<LocalReply>,
+    ) {
+        let answered = match request {
+            LocalRequest::Tool {
+                agent,
+                name,
+                arguments,
+            } => match tools::offered(home, &agent) {
+                Ok(offered) if !offered.contains(&name) => {
+                    refused(&format!("{name} is not offered to {agent}"))
+                }
+                Ok(_) if name == tools::APPROVAL => {
+                    return self.request(home, &agent, &arguments, reply);
+                }
+                Ok(_) => tools::act(home, &agent, &name, arguments)
+                    .map_or_else(|error| refused(&error), LocalReply::Output),
+                Err(error) => refused(&error),
+            },
+            request => self.answer(home, request),
+        };
+        self.advance(home);
+        reply.send(answered).ok();
+    }
+
+    fn request(
+        &mut self,
+        home: &mut Coordinator,
+        agent: &str,
+        arguments: &Value,
+        reply: oneshot::Sender<LocalReply>,
+    ) {
+        let decided = |allowed: bool| LocalReply::Output(json!({ "allowed": allowed }));
+        let Some(summary) = arguments["summary"].as_str() else {
+            reply.send(refused(&"summary is missing")).ok();
+            return;
+        };
+        let ask = Ask {
+            tool: tools::APPROVAL.to_owned(),
+            detail: summary.to_owned(),
+        };
+        match desktop::request_approval(home, agent, &ask) {
+            Ok(Ruled::Waiting(approval)) => {
+                self.waiting
+                    .entry(approval.id)
+                    .or_default()
+                    .push(Box::new(move |allowed| {
+                        reply.send(decided(allowed)).ok();
+                    }));
+                self.advance(home);
+            }
+            Ok(ruled) => {
+                reply.send(decided(matches!(ruled, Ruled::Allowed))).ok();
+            }
+            Err(error) => {
+                reply.send(refused(&error)).ok();
+            }
+        }
+    }
+
+    fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
         match request {
+            LocalRequest::Tools { agent } => tools::offered(home, &agent)
+                .map_or_else(|error| refused(&error), LocalReply::Tools),
+            LocalRequest::Tool { name, .. } => refused(&format!("{name} was not routed")),
             LocalRequest::Submit(command) => submit(home, &command),
             LocalRequest::Select { target } => done(work::select(home, PRINCIPAL, target)),
             LocalRequest::Answer {
@@ -191,7 +268,7 @@ impl Service {
             Some(waiters) => done(
                 desktop::decide_approval(home, &approval, allow).map(|allowed| {
                     for waiter in waiters {
-                        waiter.send(allowed).ok();
+                        waiter(allowed);
                     }
                 }),
             ),

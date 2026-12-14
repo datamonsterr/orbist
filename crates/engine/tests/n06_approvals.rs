@@ -49,11 +49,14 @@ fn a_pending_approval_survives_a_restart() {
     drop(first);
 
     let mut reopened = home(&path);
-    assert_eq!(pending_approvals(&reopened).unwrap(), [asked.clone()]);
+    assert_eq!(
+        pending_approvals(&reopened).unwrap(),
+        std::slice::from_ref(&asked)
+    );
     assert_eq!(waiting(&mut reopened, &task, "git push"), asked);
 
     assert!(decide_waiting(&mut reopened, &asked, true).unwrap());
-    assert!(pending_approvals(&reopened).unwrap().is_empty());
+    assert_eq!(pending_approvals(&reopened).unwrap(), []);
     let ask = Ask {
         tool: "shell".into(),
         detail: "git push".into(),
@@ -73,6 +76,6 @@ fn a_decision_delivered_to_a_live_agent_is_not_kept() {
 
     assert!(decide_approval(&mut home, &asked, true).unwrap());
 
-    assert!(pending_approvals(&home).unwrap().is_empty());
+    assert_eq!(pending_approvals(&home).unwrap(), []);
     assert_ne!(waiting(&mut home, &task, "git push").id, asked.id);
 }

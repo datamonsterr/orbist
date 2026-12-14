@@ -15,6 +15,7 @@ orbist-fleet = { path = "../fleet" }
 orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }
 orbist-store = { path = "../store" }
+rmcp = { version = "3.14", default-features = false, features = ["server", "transport-io"] }
 serde = "1"
 thiserror = "2"
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }

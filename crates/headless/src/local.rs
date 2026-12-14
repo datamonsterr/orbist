@@ -38,6 +38,12 @@ async fn read<T: serde::de::DeserializeOwned>(stream: &mut UnixStream) -> io::Re
     Ok(serde_json::from_slice(&frame)?)
 }
 
+pub(crate) async fn call(directory: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
+    let mut stream = UnixStream::connect(socket(directory)).await?;
+    write(&mut stream, request).await?;
+    read(&mut stream).await
+}
+
 pub(crate) fn listen(
     directory: &Path,
     views: watch::Receiver<LocalView>,

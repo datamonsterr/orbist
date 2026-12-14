@@ -1,5 +1,6 @@
 use orbist_domain::projects::NavigationTarget;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::Command;
 
@@ -31,6 +32,14 @@ pub enum LocalRequest {
         agent: String,
         mode: String,
     },
+    Tools {
+        agent: String,
+    },
+    Tool {
+        agent: String,
+        name: String,
+        arguments: Value,
+    },
     View,
     Watch,
 }
@@ -41,6 +50,8 @@ pub enum LocalReply {
     Done,
     Accepted { task: String },
     View(Box<LocalView>),
+    Tools(Vec<String>),
+    Output(Value),
     Refused { reason: String },
 }
 

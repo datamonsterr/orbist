@@ -22,6 +22,12 @@ pub(crate) enum Command {
         #[arg(long, value_name = "NAME=ADDRESS")]
         witness: Option<Peer>,
     },
+    Mcp {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(long, value_name = "TASK")]
+        agent: String,
+    },
     Standby(FollowerArgs),
     Witness(FollowerArgs),
     ServiceUnit {

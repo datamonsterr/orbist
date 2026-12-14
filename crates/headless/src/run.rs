@@ -19,7 +19,7 @@ use orbist_store::{Store, StoreError};
 
 use crate::{
     args::{Cli, Command, NodeArgs, NodeKind, Offer, Peer, ServicePlatform},
-    local,
+    local, mcp,
     loopback::LoopbackNode,
     service::Service,
     state::{self, StateError},
@@ -99,6 +99,10 @@ pub(crate) async fn run(
                 .chain(arguments)
                 .collect();
             return print_unit(platform, &command);
+        }
+        Command::Mcp { state, agent } => {
+            let directory = state::directory(state, "coordinator")?;
+            return Ok(mcp::serve(directory, agent).await?);
         }
         Command::Coordinator {
             node,
@@ -409,9 +413,7 @@ async fn coordinate<T: Transport>(
                 }
             }
             Some((request, reply)) = calls.recv() => {
-                let answered = service.handle(&mut coordinator, request);
-                service.advance(&mut coordinator);
-                reply.send(answered).ok();
+                service.handle(&mut coordinator, request, reply);
                 continue;
             }
             Some(report) = reports.recv() => service.take(&mut coordinator, report),

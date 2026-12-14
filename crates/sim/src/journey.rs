@@ -17,6 +17,7 @@ pub enum Action<'a> {
     Browse(&'a str, &'a str),
     Check(&'a str, &'a str),
     Claim(&'a str),
+    ConfirmReset(&'a str),
     Copy(&'a str, &'a str),
     CrashAt(&'a str),
     Deliver(&'a str),

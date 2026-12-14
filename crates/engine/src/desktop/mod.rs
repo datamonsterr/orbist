@@ -4,7 +4,9 @@ mod decisions;
 mod journal;
 mod projects;
 
-pub use activity::{Member, Spend, Trace, jobs, members, remove_job, spends, traces};
+pub use activity::{
+    DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces, usage_by_day,
+};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, remove_integration, remove_rule, remove_secret, rules, runbooks, save_rule,

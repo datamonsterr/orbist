@@ -58,10 +58,11 @@ pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
+pub(crate) use quota::Stamp;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
-    charges, record_usage, refresh_quota, report_quota, spend, standing, take_reading,
-    unresolved_usage,
+    charges, record_usage, refresh_quota, report_quota, set_price, spend, spend_at, standing,
+    take_reading, unresolved_usage,
 };
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,

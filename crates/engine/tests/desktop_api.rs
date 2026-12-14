@@ -10,11 +10,11 @@ use orbist_engine::desktop::{
     AccountChange, Journal, Rule, Secret, Settings, accounts, answer, assign, change_account,
     decisions, integrations, jobs, members, projects, record_decision, remove_integration,
     remove_job, remove_rule, remove_secret, rules, runbooks, save_project, save_rule, save_secret,
-    secrets, slots, spends, traces,
+    secrets, slots, spends, traces, usage_by_day,
 };
 use orbist_engine::execution::{
     Authentication, Harness, Host, Method, Model, Probe, Scrubber, connect, held_reason,
-    refresh_models, select_model, spend,
+    refresh_models, select_model, set_price, spend, spend_at,
 };
 use orbist_engine::work::{self, Integration};
 use orbist_fleet::{Device, Identity, Job, SessionError, exchange, register_job};
@@ -341,4 +341,44 @@ fn secrets_are_references_and_rules_survive_a_restart() {
     remove_rule(&mut engine, saved).unwrap();
     assert_eq!(secrets(&engine).unwrap(), []);
     assert_eq!(rules(&engine).unwrap(), []);
+}
+
+#[test]
+fn usage_carries_time_and_price_by_day_and_task() {
+    let path = scratch("desktop-priced-usage");
+    let mut engine = home(&path);
+    let day = 86_400_000;
+    set_price(&mut Journal(&mut engine), "pro", 4_000_000).unwrap();
+    spend_at(&mut Journal(&mut engine), "pro", "t1", 500_000, 10).unwrap();
+    spend_at(&mut Journal(&mut engine), "pro", "t2", 250_000, day + 10).unwrap();
+    set_price(&mut Journal(&mut engine), "pro", 8_000_000).unwrap();
+    spend_at(&mut Journal(&mut engine), "free", "t1", 100, day + 20).unwrap();
+
+    let priced: Vec<_> = spends(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|spend| (spend.charge, spend.account, spend.at, spend.money))
+        .collect();
+    assert_eq!(
+        priced,
+        [
+            ("t1".to_owned(), "free".to_owned(), Some(day + 20), None),
+            ("t1".to_owned(), "pro".to_owned(), Some(10), Some(2_000_000)),
+            (
+                "t2".to_owned(),
+                "pro".to_owned(),
+                Some(day + 10),
+                Some(1_000_000)
+            ),
+        ]
+    );
+    let days: Vec<_> = usage_by_day(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|used| (used.day, used.tokens, used.money))
+        .collect();
+    assert_eq!(
+        days,
+        [(0, 500_000, Some(2_000_000)), (1, 250_100, Some(1_000_000))]
+    );
 }

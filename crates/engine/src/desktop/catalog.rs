@@ -177,6 +177,8 @@ pub(super) struct Ledger {
     pub(super) charges: Vec<String>,
     #[serde(default)]
     pub(super) costs: Vec<u64>,
+    #[serde(default)]
+    pub(super) stamps: std::collections::BTreeMap<String, execution::Stamp>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

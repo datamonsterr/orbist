@@ -1,4 +1,8 @@
-use std::{collections::BTreeSet, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    process::Command,
+    time::{SystemTime, UNIX_EPOCH},
+};
 
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::{PeerIdentity, QUOTA_READER, Refusal};
@@ -84,6 +88,36 @@ struct Ledger {
     costs: Vec<u64>,
     #[serde(default)]
     meter: Option<Meter>,
+    #[serde(default)]
+    price: Option<u64>,
+    #[serde(default)]
+    stamps: BTreeMap<String, Stamp>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+pub(crate) struct Stamp {
+    pub(crate) at: u64,
+    pub(crate) money: Option<u64>,
+}
+
+const PRICED_TOKENS: u64 = 1_000_000;
+
+fn wall_clock() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())
+        .unwrap_or_default()
+}
+
+pub fn set_price(
+    journal: &mut impl Durable,
+    account: &str,
+    micros_per_million_tokens: u64,
+) -> Result<(), ReplicaError> {
+    let mut ledger = ledger(journal, account)?;
+    ledger.price = Some(micros_per_million_tokens);
+    store(journal, account, &ledger)
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -233,12 +267,16 @@ pub fn report_quota(
     Ok(store(journal, account, &ledger)?)
 }
 
-fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64) -> bool {
+fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64, at: u64) -> bool {
     if ledger.charges.iter().any(|known| known == charge) {
         return false;
     }
     ledger.charges.push(charge.to_owned());
     ledger.costs.push(amount);
+    let money = ledger
+        .price
+        .map(|price| amount.saturating_mul(price) / PRICED_TOKENS);
+    ledger.stamps.insert(charge.to_owned(), Stamp { at, money });
     ledger.unresolved.remove(charge);
     if let Some(sample) = &mut ledger.sample {
         sample.remaining = sample.remaining.saturating_sub(amount);
@@ -252,8 +290,18 @@ pub fn spend(
     charge: &str,
     amount: u64,
 ) -> Result<(), ReplicaError> {
+    spend_at(journal, account, charge, amount, wall_clock())
+}
+
+pub fn spend_at(
+    journal: &mut impl Durable,
+    account: &str,
+    charge: &str,
+    amount: u64,
+    at: u64,
+) -> Result<(), ReplicaError> {
     let mut ledger = ledger(journal, account)?;
-    if charge_once(&mut ledger, charge, amount) {
+    if charge_once(&mut ledger, charge, amount, at) {
         store(journal, account, &ledger)?;
     }
     Ok(())
@@ -268,7 +316,7 @@ pub fn record_usage(
     let confirmed = effect(journal, id)?.is_some_and(|record| record.result.is_some());
     let mut ledger = ledger(journal, account)?;
     let changed = match cost {
-        Some(cost) if confirmed => charge_once(&mut ledger, id, cost),
+        Some(cost) if confirmed => charge_once(&mut ledger, id, cost, wall_clock()),
         _ if ledger.charges.iter().any(|known| known == id) => false,
         _ => ledger.unresolved.insert(id.to_owned()),
     };

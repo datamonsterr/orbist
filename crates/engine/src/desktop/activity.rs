@@ -3,6 +3,7 @@ use orbist_fleet::{Coordinator, Job, MemberStatus, ReplicaError};
 use orbist_protocol::NodeKey;
 use orbist_store::Scope;
 use serde::Deserialize;
+use std::collections::BTreeMap;
 
 use super::catalog::Ledger;
 use super::{Journal, projects};
@@ -52,6 +53,34 @@ pub struct Spend {
     pub account: String,
     pub charge: String,
     pub cost: u64,
+    pub at: Option<u64>,
+    pub money: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DailyUsage {
+    pub day: u64,
+    pub tokens: u64,
+    pub money: Option<u64>,
+}
+
+const DAY: u64 = 86_400_000;
+
+pub fn usage_by_day(home: &Coordinator) -> Result<Vec<DailyUsage>, ReplicaError> {
+    let mut days = BTreeMap::<u64, DailyUsage>::new();
+    for spend in spends(home)? {
+        let Some(at) = spend.at else { continue };
+        let used = days.entry(at / DAY).or_insert(DailyUsage {
+            day: at / DAY,
+            tokens: 0,
+            money: None,
+        });
+        used.tokens = used.tokens.saturating_add(spend.cost);
+        if let Some(money) = spend.money {
+            used.money = Some(used.money.unwrap_or_default().saturating_add(money));
+        }
+    }
+    Ok(days.into_values().collect())
 }
 
 pub fn spends(home: &Coordinator) -> Result<Vec<Spend>, ReplicaError> {
@@ -59,14 +88,20 @@ pub fn spends(home: &Coordinator) -> Result<Vec<Spend>, ReplicaError> {
         .into_iter()
         .flat_map(|(key, ledger)| {
             let account = key.trim_start_matches("quota/").to_owned();
+            let stamps = ledger.stamps;
             ledger
                 .charges
                 .into_iter()
                 .zip(ledger.costs)
-                .map(move |(charge, cost)| Spend {
-                    account: account.clone(),
-                    charge,
-                    cost,
+                .map(move |(charge, cost)| {
+                    let stamp = stamps.get(&charge);
+                    Spend {
+                        account: account.clone(),
+                        at: stamp.map(|stamp| stamp.at),
+                        money: stamp.and_then(|stamp| stamp.money),
+                        charge,
+                        cost,
+                    }
                 })
         })
         .collect())

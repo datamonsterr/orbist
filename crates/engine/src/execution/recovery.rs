@@ -122,3 +122,9 @@ pub fn resumed(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
         .map(Interrupted::resumed_from)
         .collect())
 }
+
+pub fn interrupted_point(journal: &impl Durable, task: &str) -> Result<String, ReplicaError> {
+    Ok(tracked(journal, task)?
+        .and_then(|known| known.point)
+        .unwrap_or_default())
+}

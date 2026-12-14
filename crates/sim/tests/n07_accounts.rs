@@ -19,7 +19,6 @@ async fn accounts(names: &[&str]) -> Result<Sim> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E28"]
 async fn isolate_pool_samples() -> Result {
     let mut sim = accounts(&["a", "b"]).await?;
     sim.act("home", Action::PoolWindow("a", "claude", "daily", 50, 90))?;
@@ -38,7 +37,6 @@ async fn isolate_pool_samples() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E29"]
 async fn retain_window_evidence() -> Result {
     let mut sim = accounts(&["a", "b"]).await?;
     for (account, pool) in [("a", "codex"), ("b", "claude")] {
@@ -56,11 +54,11 @@ async fn retain_window_evidence() -> Result {
     sim.restart("home");
     assert_eq!(
         sim.history("home", Record::PoolWindows("a", "codex"))?,
-        ["5h:70@18000", "weekly:30@604_800"]
+        ["5h:70@18000", "weekly:30@604800"]
     );
     assert_eq!(
         sim.history("home", Record::PoolWindows("b", "claude"))?,
-        ["5h:70@18000", "weekly:30@604_800", "extra:7@604_800"]
+        ["5h:70@18000", "weekly:30@604800", "extra:7@604800"]
     );
     sim.act("home", Action::RateHeader("a", "codex", 0, 900))?;
     sim.act("home", Action::SelectAccount("crew", "codex", "Auto"))?;

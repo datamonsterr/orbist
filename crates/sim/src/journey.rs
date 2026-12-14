@@ -32,6 +32,7 @@ mod notices;
 pub(crate) mod operations;
 mod outside;
 mod placement;
+mod pools;
 mod preferences;
 mod quota;
 pub(crate) mod recovery;
@@ -540,6 +541,7 @@ impl Sim {
             || self.relocate(device, action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
+            || self.pool(action)?
             || self.serve(device, action)?
             || self.run_native(device, action)?
             || self.allocate(device, action)?

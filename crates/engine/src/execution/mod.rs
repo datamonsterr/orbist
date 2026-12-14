@@ -17,6 +17,7 @@ mod models;
 mod native;
 mod pi;
 mod placement;
+mod pools;
 mod profile;
 mod provision;
 mod quota;
@@ -82,6 +83,10 @@ pub use native::{DriveError, NativeLaunch, Opening, Process, Turn, Wire, convers
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
+pub use pools::{
+    Assignment, PoolAccount, Window, assignment, cut_off, held_assignments, next_turn,
+    pool_account, record_pushed_limit, record_window, select_account, set_account_metric,
+};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
@@ -91,8 +96,8 @@ pub use quota::{
     take_reading, unresolved_usage,
 };
 pub use recovery::{
-    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, record_start, resumed,
-    save_point, service_starts, start_attempt,
+    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
+    record_start, resumed, save_point, service_starts, start_attempt,
 };
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,

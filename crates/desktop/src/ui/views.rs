@@ -258,7 +258,7 @@ fn crew_pod_dot(state: CrewState) -> AnyElement {
     mark(Cue::crew(state), state_color(state), 10.0)
 }
 
-pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement {
+pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
     let members = crew(shell);
     let (label, title, glyph) = match panel {
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
@@ -296,8 +296,8 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement
         );
     }
     let mut card = div()
-        .id("panel-card")
-        .max_h_full()
+        .id(("panel-card", panel as usize))
+        .min_h_0()
         .overflow_y_scroll()
         .rounded(px(14.0))
         .border_1()
@@ -325,20 +325,11 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement
                     .gap(px(8.0))
                     .text_size(size_of(12.5))
                     .child(dot(theme::accent(), 6.0))
-                    .child(div().flex_1().child(turn.text))
+                    .child(div().flex_1().min_w_0().truncate().child(turn.text))
             }));
         }
     }
-    div()
-        .w(px(300.0))
-        .flex_none()
-        .h_full()
-        .p(px(10.0))
-        .flex()
-        .flex_col()
-        .justify_end()
-        .child(card)
-        .into_any_element()
+    card
 }
 
 pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {

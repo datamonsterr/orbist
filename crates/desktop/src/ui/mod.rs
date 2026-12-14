@@ -191,6 +191,7 @@ pub struct Views {
     cards_only: bool,
     speed: usize,
     key_row: Command,
+    no_panel_slot: bool,
 }
 
 impl Default for Views {
@@ -198,6 +199,7 @@ impl Default for Views {
         Self {
             record_tab: 0,
             browser_control: false,
+            no_panel_slot: false,
             cards_only: false,
             speed: 2,
             key_row: Command::Search,

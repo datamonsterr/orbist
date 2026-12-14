@@ -1,7 +1,12 @@
 #![allow(clippy::unwrap_used)]
 
-use orbist_engine::execution::{Channel, Outbound, Reporter, Scrubbed, Scrubber, Settings, Usage};
+use orbist_engine::execution::{
+    Authentication, Channel, Harness, Host, Method, Outbound, Probe, Reporter, Scrubbed, Scrubber,
+    Settings, SignInError, Usage, connect, sign_ins,
+};
+use orbist_store::Store;
 use secrecy::SecretString;
+use tempfile::TempDir;
 
 const KEY: &str = "sk-raw-key-2718";
 
@@ -55,4 +60,90 @@ fn restrict_usage_reporting() {
     reporter.flush(&settings, &mut sent);
     assert_eq!(sent.0.len(), 1);
     assert!(!sent.0[0].contains(KEY));
+}
+
+struct RecordedHost {
+    probe: Option<Probe>,
+    outcome: Authentication,
+}
+
+impl Host for RecordedHost {
+    fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+        self.probe.clone()
+    }
+
+    fn authenticate(&mut self, _harness: Harness, _method: Method) -> Authentication {
+        self.outcome.clone()
+    }
+}
+
+fn host(methods: &[Method], outcome: Authentication) -> RecordedHost {
+    RecordedHost {
+        probe: Some(Probe {
+            version: "1.0".into(),
+            methods: methods.to_vec(),
+        }),
+        outcome,
+    }
+}
+
+#[test]
+fn supported_sign_ins() {
+    let directory = TempDir::new().unwrap();
+    let mut journal = Store::open(&directory.path().join("orbist.redb")).unwrap();
+    let identity = || Authentication::Identity("person".into());
+    let scrubber = Scrubber::new([SecretString::from(KEY.to_owned())]).unwrap();
+
+    for harness in Harness::ALL {
+        let mut missing = RecordedHost {
+            probe: None,
+            outcome: identity(),
+        };
+        assert!(matches!(
+            connect(&mut journal, &mut missing, &scrubber, harness, Method::Key),
+            Err(SignInError::Missing)
+        ));
+        let mut keyless = host(&[Method::Subscription], identity());
+        assert!(matches!(
+            connect(&mut journal, &mut keyless, &scrubber, harness, Method::Key),
+            Err(SignInError::Unsupported)
+        ));
+        let mut cancelled = host(&[Method::Key], Authentication::Cancelled);
+        assert!(matches!(
+            connect(
+                &mut journal,
+                &mut cancelled,
+                &scrubber,
+                harness,
+                Method::Key
+            ),
+            Err(SignInError::Cancelled)
+        ));
+        let mut failing = host(&[Method::Key], Authentication::Failed(format!("bad {KEY}")));
+        let Err(SignInError::Failed(reason)) =
+            connect(&mut journal, &mut failing, &scrubber, harness, Method::Key)
+        else {
+            unreachable!("a failed prompt connected");
+        };
+        assert!(!reason.value().to_string().contains(KEY));
+    }
+    assert_eq!(sign_ins(&journal).unwrap(), []);
+
+    for harness in Harness::ALL {
+        let mut supported = host(&[Method::Subscription], identity());
+        connect(
+            &mut journal,
+            &mut supported,
+            &scrubber,
+            harness,
+            Method::Subscription,
+        )
+        .unwrap();
+    }
+    let connected: Vec<_> = sign_ins(&journal)
+        .unwrap()
+        .into_iter()
+        .map(|sign_in| sign_in.harness)
+        .collect();
+    assert_eq!(connected, Harness::ALL);
 }

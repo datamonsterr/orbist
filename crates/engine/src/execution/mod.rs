@@ -1,3 +1,4 @@
+mod adapters;
 mod comparison;
 mod disclosure;
 mod gate;
@@ -11,6 +12,9 @@ mod usage;
 
 use orbist_protocol::Order;
 
+pub use adapters::{
+    Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
+};
 pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,

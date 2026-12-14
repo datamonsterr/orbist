@@ -7,6 +7,7 @@ mod projects;
 mod questions;
 mod registry;
 mod retention;
+mod spec;
 mod turns;
 
 pub use conversations::{
@@ -36,6 +37,10 @@ pub use registry::{
     removal_scope, remove_project, run_git, select_repository,
 };
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
+pub use spec::{
+    Layout, SpecError, layout, maintenance, private_instructions, record_outcome,
+    save_instructions, set_maintenance,
+};
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
     finish_turn, follow_worktree, turn_completed,

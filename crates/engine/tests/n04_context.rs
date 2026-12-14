@@ -4,9 +4,10 @@ mod support;
 
 use std::{fs, path::Path, process::Command};
 
-use orbist_domain::projects::RepositoryId;
+use orbist_domain::projects::{ProjectId, RepositoryId};
 use orbist_engine::work::{
-    RegistryError, git_target, register, removal_scope, remove_project, run_git, select_repository,
+    RegistryError, git_target, layout, maintenance, private_instructions, record_outcome, register,
+    removal_scope, remove_project, run_git, save_instructions, select_repository, set_maintenance,
 };
 use support::{home, scratch};
 
@@ -56,4 +57,94 @@ fn reject_wrong_repository() {
         run_git(&home, current, &["status"]),
         Err(RegistryError::UnknownProject)
     ));
+}
+
+fn project(folder: &str) -> ProjectId {
+    ProjectId(folder.len() as u64)
+}
+
+#[test]
+fn maintain_existing_spec() {
+    let path = scratch("layout");
+    let mut home = home(&path);
+    let existing = path.join("existing");
+    fs::create_dir_all(existing.join("docs")).unwrap();
+    fs::write(existing.join("docs/product.md"), "# Product\n").unwrap();
+    let empty = path.join("empty");
+    fs::create_dir_all(&empty).unwrap();
+
+    assert!(maintenance(&home, project("existing")).unwrap());
+    assert_eq!(layout(&existing).spec, existing.join("docs/product.md"));
+    let changed = record_outcome(&mut home, project("existing"), &existing, "search is fast");
+    assert_eq!(changed.unwrap(), [existing.join("docs/product.md")]);
+    assert_eq!(
+        fs::read_to_string(existing.join("docs/product.md")).unwrap(),
+        "# Product\nsearch is fast\n"
+    );
+    assert!(!existing.join("docs/spec.md").exists());
+
+    record_outcome(&mut home, project("empty"), &empty, "first criterion").unwrap();
+    assert_eq!(layout(&empty).spec, empty.join("docs/spec.md"));
+    assert_eq!(layout(&empty).criteria, empty.join("docs/acceptance.md"));
+    assert_eq!(
+        fs::read_to_string(empty.join("docs/spec.md")).unwrap(),
+        "first criterion\n"
+    );
+}
+
+#[test]
+fn honor_spec_opt_out() {
+    let path = scratch("optout");
+    let mut home = home(&path);
+    let folder = path.join("project");
+    fs::create_dir_all(&folder).unwrap();
+    set_maintenance(&mut home, project("project"), false).unwrap();
+
+    let changed = record_outcome(&mut home, project("project"), &folder, "change").unwrap();
+
+    assert_eq!(changed, Vec::<std::path::PathBuf>::new());
+    assert!(!folder.join("docs").exists());
+}
+
+#[test]
+fn separate_instructions() {
+    let path = scratch("instructions");
+    let mut home = home(&path);
+    let folder = path.join("project");
+    init(&folder);
+    fs::write(folder.join("AGENTS.md"), "# Human notes\n").unwrap();
+    let id = project("project");
+
+    for shared in ["use tabs", "run the checks"] {
+        save_instructions(&mut home, id, &folder, shared, "my token is hunter2").unwrap();
+    }
+
+    let written = fs::read_to_string(folder.join("AGENTS.md")).unwrap();
+    assert!(written.starts_with("# Human notes\n"));
+    assert!(written.contains("run the checks"));
+    assert!(!written.contains("use tabs"));
+    assert!(!written.contains("hunter2"));
+    assert_eq!(
+        private_instructions(&home, id).unwrap().unwrap(),
+        "my token is hunter2"
+    );
+    let git = |arguments: &[&str]| {
+        let output = Command::new("git")
+            .args([
+                "-c",
+                "user.name=test",
+                "-c",
+                "user.email=test@example.invalid",
+            ])
+            .arg("-C")
+            .arg(&folder)
+            .args(arguments)
+            .output()
+            .unwrap();
+        assert!(output.status.success());
+        String::from_utf8(output.stdout).unwrap()
+    };
+    git(&["add", "-A"]);
+    git(&["commit", "-qm", "instructions"]);
+    assert!(!git(&["log", "-p"]).contains("hunter2"));
 }

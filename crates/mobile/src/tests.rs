@@ -143,10 +143,12 @@ async fn native_roundtrip() -> Result<()> {
             .await?
             .starts_with("HTTP/1.1 201")
     );
-    assert!(
-        request(&host, Some(&stranger), "POST /pair", pair)
-            .await?
-            .starts_with("HTTP/1.1 403")
+    let replay = request(&host, Some(&stranger), "POST /pair", pair).await?;
+    assert!(replay.starts_with("HTTP/1.1 410 "));
+    let (_, data) = replay.split_once("\r\n\r\n").context("missing body")?;
+    assert_eq!(
+        serde_json::from_str::<Value>(data)?,
+        json!({"refused":"used"})
     );
     assert!(socket(&host, &stranger).await.is_err());
     let mut ws = socket(&host, &phone).await?;
@@ -220,10 +222,24 @@ async fn restart_and_refusals() -> Result<()> {
     let mut pair = json!({"code":code,"kind":"work","system":"ios","name":"Phone"});
     assert_eq!(host.pair("key".into(), pair.clone()).0, 400);
     pair["kind"] = json!("view");
-    host.lock()?.invite = Some((code.into(), Instant::now()));
-    assert_eq!(host.pair("key".into(), pair.clone()).0, 403);
+    host.lock()?.invite.as_mut().context("invite")?.1 = Instant::now();
+    let (status, body) = host.pair("key".into(), pair.clone());
+    assert_eq!(status, 410);
+    assert_eq!(body.0, json!({"refused":"expired"}));
+    pair["code"] = json!(token()?);
+    let (status, body) = host.pair("key".into(), pair.clone());
+    assert_eq!(status, 401);
+    assert_eq!(body.0, json!({"refused":"unknown"}));
     pair["code"] = json!(host.invite()?.split_once("&code=").context("code")?.1);
-    assert_eq!(host.pair("key".into(), pair).0, 201);
+    assert_eq!(host.pair("key".into(), pair.clone()).0, 201);
+    let next = host.invite()?;
+    let (status, body) = host.pair("key".into(), pair.clone());
+    assert_eq!(status, 410);
+    assert_eq!(body.0, json!({"refused":"used"}));
+    host.lock()?.used_invite.as_mut().context("used")?.1 = Instant::now();
+    assert_eq!(host.pair("key".into(), pair.clone()).0, 401);
+    pair["code"] = json!(next.split_once("&code=").context("code")?.1);
+    assert_eq!(host.pair("key".into(), pair).0, 409);
     let id = host.command("question Ship?")?["cardId"].clone();
     {
         let mut guard = host.lock()?;

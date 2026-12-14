@@ -136,7 +136,8 @@ impl Sim {
             claim(task, &routed).map_err(|_| FAILED)?,
         )
         .map_err(|_| FAILED)?;
-        self.world.orders.push((routed.machine, order));
+        self.world.orders.push((routed.machine.clone(), order));
+        self.note_peaks(&routed.machine)?;
         Ok(None)
     }
 

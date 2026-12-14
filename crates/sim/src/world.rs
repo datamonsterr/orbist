@@ -71,6 +71,7 @@ pub(crate) struct World {
     pub(crate) faults: BTreeMap<String, String>,
     pub(crate) custodian: Custodian,
     pub(crate) small: SmallModel,
+    pub(crate) peaks: BTreeMap<(String, String), u64>,
     pub(crate) readings: BTreeMap<String, Telemetry>,
     pub(crate) folders: BTreeMap<String, Scratch>,
     pub(crate) openers: BTreeSet<String>,

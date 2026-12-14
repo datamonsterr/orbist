@@ -14,7 +14,7 @@ use orbist_store::Change;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
-    gate::{policy_revision, queued_key},
+    gate::{policy_revision, queued_key, turn_key},
     judgment::{Judge, judge},
     models::{Model, SlotError, launch_model},
     placement::{Machine, Need, Unplaced, place},
@@ -370,6 +370,7 @@ pub fn claim(task: &str, routed: &Routed) -> Result<Vec<Change>, ReplicaError> {
     Ok(vec![
         journal::put(reservation_key(task), routed)?,
         journal::delete(queued_key(task)),
+        journal::delete(turn_key(task)),
     ])
 }
 

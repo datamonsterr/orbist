@@ -21,7 +21,6 @@ async fn pause_during_admission() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E05"]
 async fn reserve_build_and_agent() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Limit("worker", "agents", "1"))?;
@@ -190,7 +189,6 @@ async fn reject_untrusted_capacity() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E21"]
 async fn observe_actual_limits() -> Result<(), Box<dyn std::error::Error>> {
     for resource in ["ram", "cpu", "disk", "network", "gpu"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

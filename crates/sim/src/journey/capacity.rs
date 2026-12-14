@@ -56,6 +56,7 @@ impl Sim {
             Record::Model(task) => self.chosen(task, "model"),
             Record::Reused(task) => self.chosen(task, "session"),
             Record::Reserved(resource) => self.reserved(device, resource),
+            Record::Peak(resource) => Ok(self.peak(device, resource)),
             Record::Judgments => Ok(vec![world.small.asked.to_string()]),
             Record::Pending => world.pending_settings(),
             Record::File(task) if world.openers.contains(device) => Ok(world
@@ -254,6 +255,35 @@ impl Sim {
         Ok(peer)
     }
 
+    pub(super) fn note_peaks(&mut self, machine: &str) -> Result<(), Unsupported> {
+        for resource in ["agents", "builds", "cpu", "ram", "disk", "network", "gpu"] {
+            let held = self
+                .reserved(machine, resource)?
+                .first()
+                .and_then(|total| total.parse::<u64>().ok())
+                .unwrap_or_default();
+            let peak = self
+                .world
+                .peaks
+                .entry((machine.to_owned(), resource.to_owned()))
+                .or_default();
+            *peak = held.max(*peak);
+        }
+        Ok(())
+    }
+
+    fn peak(&self, device: &str, resource: &str) -> Vec<String> {
+        let key = (device.to_owned(), resource.to_owned());
+        vec![
+            self.world
+                .peaks
+                .get(&key)
+                .copied()
+                .unwrap_or_default()
+                .to_string(),
+        ]
+    }
+
     pub(super) fn reserved(
         &self,
         device: &str,
@@ -275,13 +305,14 @@ impl Sim {
 
     pub(super) fn batch(&mut self, tasks: &str) -> Result<(), Unsupported> {
         for task in tasks.split(',') {
-            if task.starts_with("build") {
-                let mut journal = self.world.journal(&self.world.home)?;
-                let mut known = demand(&journal, task).map_err(|_| FAILED)?;
+            let mut journal = self.world.journal(&self.world.home)?;
+            let template = task.trim_end_matches(|last: char| last.is_ascii_digit());
+            let mut known = demand(&journal, template).map_err(|_| FAILED)?;
+            if template == "build" {
                 known.kind = WorkKind::Build;
                 known.priority = Priority::Interactive;
-                set_demand(&mut journal, task, &known).map_err(|_| FAILED)?;
             }
+            set_demand(&mut journal, task, &known).map_err(|_| FAILED)?;
             self.launch(task, None)?;
         }
         Ok(())

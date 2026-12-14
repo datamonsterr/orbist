@@ -29,14 +29,17 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         .map_err(|error| format!("Cannot resolve the workspace root: {error}"))?;
     match args {
         [command] if command == "no-comments" => no_comments(&root),
-        [command] if command == "scenarios" => scenarios::check(&root, false),
+        [command] if command == "scenarios" => scenarios::check(&root, false, false),
         [command, flag] if command == "scenarios" && flag == "--require-all" => {
-            scenarios::check(&root, true)
+            scenarios::check(&root, true, false)
+        }
+        [command, flag] if command == "scenarios" && flag == "--no-pending" => {
+            scenarios::check(&root, false, true)
         }
         [command] if command == "snapshot" => snapshot::capture(&root),
-        [command] if command == "verdicts" => verdicts::check(&root),
+[command] if command == "verdicts" => verdicts::check(&root),
         _ => Err(
-            "Usage: cargo xtask no-comments | scenarios [--require-all] | snapshot | verdicts"
+            "Usage: cargo xtask no-comments | scenarios [--require-all | --no-pending] | snapshot | verdicts"
                 .to_owned(),
         ),
     }

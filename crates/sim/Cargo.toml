@@ -12,6 +12,7 @@ orbist-domain = { path = "../domain" }
 orbist-fleet = { path = "../fleet" }
 orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }
+orbist-store = { path = "../store" }
 thiserror = "2"
 
 [dev-dependencies]

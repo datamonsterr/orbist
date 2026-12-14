@@ -8,6 +8,7 @@ publish.workspace = true
 ra-ap-rustc_lexer = "0.189.0"
 serde = { version = "1", features = ["derive"] }
 toml = "0.9"
+syn = { version = "2", features = ["full", "visit"] }
 
 [lints]
 workspace = true

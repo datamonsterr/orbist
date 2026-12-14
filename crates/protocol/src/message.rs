@@ -1,7 +1,9 @@
 use orbist_domain::tasks::AttemptRef;
 use serde::{Deserialize, Serialize};
 
-use crate::{Access, Advertisement, IdentityProof, ProtocolError, ProtocolVersion, Refusal, Role};
+use crate::{
+    Access, Advertisement, HomePin, IdentityProof, ProtocolError, ProtocolVersion, Refusal, Role,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
@@ -73,6 +75,8 @@ pub enum Message {
     Welcome {
         advertisement: Advertisement,
         role: Role,
+        generation: u64,
+        standbys: Vec<HomePin>,
     },
     Refused {
         reason: Refusal,

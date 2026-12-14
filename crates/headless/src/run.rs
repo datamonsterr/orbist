@@ -4,7 +4,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use orbist_fleet::{Coordinator, CoordinatorError, Device, SessionError, serve};
+use orbist_fleet::{Coordinator, CoordinatorError, Device, ReplicaError, SessionError, serve};
 use orbist_net::{
     Connection, EmbeddedConfig, EmbeddedNode, LocalApi, NetError, SystemNode, TailnetNode,
     TailscaleTransport, Transport,
@@ -37,6 +37,8 @@ pub(crate) enum RunError {
     Protocol(#[from] ProtocolError),
     #[error(transparent)]
     Session(#[from] SessionError),
+    #[error(transparent)]
+    Durability(#[from] ReplicaError),
 }
 
 enum Task {
@@ -149,7 +151,8 @@ async fn work<T: Transport>(
     offer: PairingOffer,
     once: bool,
 ) -> Result<(), RunError> {
-    let mut device = Device::new(state::device_key(directory)?, offer.role);
+    let ledger = Store::open(&directory.join("ledger.redb"))?;
+    let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
     device.accept_offer(offer);
     let mut enrolled = false;
     loop {

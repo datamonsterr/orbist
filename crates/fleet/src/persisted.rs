@@ -2,11 +2,11 @@ use std::collections::BTreeMap;
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_protocol::{NodeKey, Role, Timestamp};
-use orbist_store::{Change, Record, Scope, Store, StoreError};
+use orbist_store::{Change, Record, Scope, StoreError};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use sha2::{Digest, Sha256};
 
-use crate::Assignment;
+use crate::{Assignment, Durable, ReplicaError};
 
 #[derive(Clone, Serialize, Deserialize)]
 pub(crate) struct OfferRecord {
@@ -73,7 +73,7 @@ fn put<K: Serialize, V: Serialize>(
     }))
 }
 
-fn load<K, V>(store: &Store, scope: Scope) -> Result<BTreeMap<K, V>, StoreError>
+fn load<K, V>(store: &impl Durable, scope: Scope) -> Result<BTreeMap<K, V>, ReplicaError>
 where
     K: DeserializeOwned + Ord,
     V: DeserializeOwned,
@@ -84,19 +84,23 @@ where
         .map(|record| {
             serde_json::from_value::<Keyed<K, V>>(record.value)
                 .map(|keyed| (keyed.id, keyed.value))
-                .map_err(|error| StoreError::Damaged(error.to_string()))
+                .map_err(ReplicaError::from)
         })
         .collect()
 }
 
-pub(crate) fn offers(store: &Store) -> Result<BTreeMap<[u8; 32], OfferRecord>, StoreError> {
+pub(crate) fn offers(
+    store: &impl Durable,
+) -> Result<BTreeMap<[u8; 32], OfferRecord>, ReplicaError> {
     load(store, Scope::Credentials)
 }
 
-pub(crate) fn members(store: &Store) -> Result<BTreeMap<NodeKey, Member>, StoreError> {
+pub(crate) fn members(store: &impl Durable) -> Result<BTreeMap<NodeKey, Member>, ReplicaError> {
     load(store, Scope::Devices)
 }
 
-pub(crate) fn assignments(store: &Store) -> Result<BTreeMap<AttemptRef, Assignment>, StoreError> {
+pub(crate) fn assignments(
+    store: &impl Durable,
+) -> Result<BTreeMap<AttemptRef, Assignment>, ReplicaError> {
     load(store, Scope::Attempts)
 }

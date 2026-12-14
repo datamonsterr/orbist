@@ -43,4 +43,6 @@ pub enum Refusal {
     AttemptAlreadyAssigned,
     #[error("the home could not record the change")]
     StorageUnavailable,
+    #[error("the home holds an older authority generation")]
+    StaleGeneration,
 }

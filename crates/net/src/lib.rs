@@ -1,3 +1,4 @@
+mod address;
 mod embedded;
 mod local_api;
 mod memory;
@@ -5,6 +6,7 @@ mod tailscale;
 
 use std::{future::Future, io, net::SocketAddr};
 
+pub use address::{AddressBook, PathKind};
 pub use embedded::{EmbeddedConfig, EmbeddedNode};
 pub use local_api::{LocalApi, LocalApiError, LocalStatus};
 pub use memory::{MemoryConnection, MemoryNetwork, MemoryTransport};
@@ -43,6 +45,10 @@ pub enum NetError {
     UnknownPeer(SocketAddr),
     #[error("built-in Tailscale failed: {0}")]
     Embedded(String),
+    #[error("the {0:?} path is not allowed")]
+    PathNotAllowed(PathKind),
+    #[error(transparent)]
+    Entropy(#[from] orbist_protocol::ProtocolError),
 }
 
 #[must_use]

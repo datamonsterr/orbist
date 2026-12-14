@@ -5322,9 +5322,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbist-engine"
+version = "0.1.0"
+dependencies = [
+ "orbist-fleet",
+]
+
+[[package]]
 name = "orbist-fleet"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "orbist-domain",
  "orbist-net",
  "orbist-protocol",
@@ -5396,6 +5404,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-net",
  "orbist-protocol",
+ "orbist-store",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -10008,6 +10017,7 @@ version = "0.1.0"
 dependencies = [
  "ra-ap-rustc_lexer",
  "serde",
+ "syn 2.0.119",
  "toml 0.9.12+spec-1.1.0",
 ]
 

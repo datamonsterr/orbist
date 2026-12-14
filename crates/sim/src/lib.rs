@@ -24,6 +24,8 @@ pub enum SimError {
     Refused(#[from] Refusal),
     #[error(transparent)]
     Coordinator(#[from] CoordinatorError),
+    #[error(transparent)]
+    Journey(#[from] journey::Unsupported),
 }
 
 #[must_use]
@@ -45,6 +47,7 @@ pub struct Sim {
     home: String,
     nodes: BTreeMap<String, Node>,
     now: u64,
+    world: world::World,
 }
 
 fn identity(name: &str, tailnet: &str) -> PeerIdentity {
@@ -76,6 +79,7 @@ impl Sim {
             home: home.to_owned(),
             nodes: BTreeMap::from([(home.to_owned(), node)]),
             now: 0,
+            world: world::World::new(home),
         }
     }
 
@@ -103,7 +107,11 @@ impl Sim {
     pub async fn pair(&mut self, name: &str) -> Result<(), SimError> {
         let role = self.device_mut(name)?.role();
         let offer = self.offer(name, role)?;
-        self.enroll(name, &offer).await
+        self.enroll(name, &offer).await?;
+        if role == Role::Standby {
+            self.world.enlist_standby(name)?;
+        }
+        Ok(())
     }
 
     pub async fn sync(&mut self, name: &str) -> Result<(), SimError> {
@@ -146,24 +154,28 @@ impl Sim {
     }
 
     pub fn partition(&mut self, first: &str, second: &str) {
+        self.world.set_connected(first, second, false);
         if let (Some(first), Some(second)) = (self.key(first), self.key(second)) {
             self.network.partition(&first, &second);
         }
     }
 
     pub fn heal(&mut self, first: &str, second: &str) {
+        self.world.set_connected(first, second, true);
         if let (Some(first), Some(second)) = (self.key(first), self.key(second)) {
             self.network.heal(&first, &second);
         }
     }
 
     pub fn kill(&mut self, name: &str) {
+        self.world.set_running(name, false);
         if let Some(key) = self.key(name) {
             self.network.set_running(&key, false);
         }
     }
 
     pub fn restart(&mut self, name: &str) {
+        self.world.set_running(name, true);
         if let Some(node) = self.nodes.get_mut(name) {
             let identity = node.transport.local_identity().clone();
             self.network.set_running(&identity.node_key, true);
@@ -288,3 +300,7 @@ impl Sim {
             .ok_or_else(|| SimError::UnknownDevice(name.to_owned()))
     }
 }
+
+pub mod journey;
+mod persisted;
+mod world;

@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pairing_scan_once">Отсканируйте QR-код один раз и подтвердите выбор компьютера.</string>
+    <string name="pairing_command">На компьютере введите pair в запущенной программе-компаньоне Orbist, чтобы увидеть QR-код.</string>
+    <string name="pairing_nearby">Поблизости нет компьютеров. Вы всё равно можете отсканировать QR-код.</string>
+    <string name="pairing_paste">Не получается отсканировать? Вставьте одноразовую ссылку для подключения с компьютера.</string>
+    <string name="pairing_guide">Как подключить компьютер</string>
 </resources>

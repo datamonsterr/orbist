@@ -76,6 +76,310 @@
           }
         }
       }
+    },
+    "pairingCommand": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "On your computer, type pair in the running Orbist companion to show the QR code."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "على الكمبيوتر، اكتب ⁦pair⁩ في برنامج Orbist المرافق أثناء تشغيله لعرض رمز QR."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No computador, digite pair no aplicativo auxiliar do Orbist em execução para ver o código QR."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "컴퓨터에서 실행 중인 Orbist 도우미에 pair를 입력하면 QR 코드가 표시됩니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在电脑上运行的 Orbist 助手中输入 pair 即可显示二维码。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "En el ordenador, escribe pair en el asistente de Orbist en ejecución para ver el código QR."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Sur votre ordinateur, tapez pair dans l’assistant Orbist en cours d’exécution pour afficher le code QR."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Trên máy tính, nhập pair vào ứng dụng đồng hành Orbist đang chạy để hiện mã QR."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピュータで実行中の Orbist コンパニオンに pair と入力すると、QR コードが表示されます。"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Gib im laufenden Orbist-Begleitprogramm auf deinem Computer pair ein, um den QR-Code anzuzeigen."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "На компьютере введите pair в запущенной программе-компаньоне Orbist, чтобы увидеть QR-код."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "在電腦上執行中的 Orbist 小幫手輸入 pair 即可顯示 QR 碼。"
+          }
+        }
+      }
+    },
+    "pairingNearby": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No computers found nearby. You can still scan the QR code."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "لم يتم العثور على كمبيوتر قريب. لا يزال بإمكانك مسح رمز QR."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Nenhum computador por perto. Você ainda pode escanear o código QR."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "주변에 컴퓨터가 없습니다. QR 코드는 스캔할 수 있습니다."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "未找到附近的电脑。你仍可扫描二维码。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "No se encontraron ordenadores cercanos. Puedes escanear el código QR de todos modos."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Aucun ordinateur à proximité. Vous pouvez quand même scanner le code QR."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không tìm thấy máy tính ở gần. Bạn vẫn có thể quét mã QR."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "近くにコンピュータが見つかりません。QR コードはスキャンできます。"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Kein Computer in der Nähe gefunden. Du kannst den QR-Code trotzdem scannen."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Поблизости нет компьютеров. Вы всё равно можете отсканировать QR-код."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "找不到附近的電腦。你仍可掃描 QR 碼。"
+          }
+        }
+      }
+    },
+    "pairingPaste": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Can’t scan? Paste the one-use join link from your computer."
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "تعذّر المسح؟ الصق رابط الانضمام من الكمبيوتر صالح الاستخدام مرة واحدة."
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Não consegue escanear? Cole o link de acesso de uso único do computador."
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "스캔할 수 없나요? 컴퓨터의 일회용 참여 링크를 붙여넣으세요."
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "无法扫码？请粘贴电脑上的一次性加入链接。"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "¿No puedes escanear? Pega el enlace de acceso de un solo uso del ordenador."
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Impossible de scanner ? Collez le lien de connexion à usage unique de votre ordinateur."
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Không quét được? Dán liên kết tham gia dùng một lần từ máy tính."
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "スキャンできない場合は、コンピュータの使い捨て参加リンクを貼り付けてください。"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Scannen klappt nicht? Füge den einmaligen Beitrittslink von deinem Computer ein."
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Не получается отсканировать? Вставьте одноразовую ссылку для подключения с компьютера."
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "無法掃描？請貼上電腦上的一次性加入連結。"
+          }
+        }
+      }
+    },
+    "pairingGuide": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "How to pair with a computer"
+          }
+        },
+        "ar": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "كيفية الاقتران بكمبيوتر"
+          }
+        },
+        "pt-BR": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Como parear com um computador"
+          }
+        },
+        "ko": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "컴퓨터와 페어링하는 방법"
+          }
+        },
+        "zh-Hans": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如何与电脑配对"
+          }
+        },
+        "es": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cómo vincular un ordenador"
+          }
+        },
+        "fr": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Comment jumeler un ordinateur"
+          }
+        },
+        "vi": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Cách ghép đôi với máy tính"
+          }
+        },
+        "ja": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "コンピュータとのペアリング方法"
+          }
+        },
+        "de": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "So koppelst du einen Computer"
+          }
+        },
+        "ru": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Как подключить компьютер"
+          }
+        },
+        "zh-Hant": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "如何與電腦配對"
+          }
+        }
+      }
     }
   },
   "version": "1.0"

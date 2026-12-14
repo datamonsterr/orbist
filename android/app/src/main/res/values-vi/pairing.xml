@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pairing_scan_once">Quét mã QR một lần, rồi xác nhận máy tính của bạn.</string>
+    <string name="pairing_command">Trên máy tính, nhập pair vào ứng dụng đồng hành Orbist đang chạy để hiện mã QR.</string>
+    <string name="pairing_nearby">Không tìm thấy máy tính ở gần. Bạn vẫn có thể quét mã QR.</string>
+    <string name="pairing_paste">Không quét được? Dán liên kết tham gia dùng một lần từ máy tính.</string>
+    <string name="pairing_guide">Cách ghép đôi với máy tính</string>
 </resources>

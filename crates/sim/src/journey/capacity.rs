@@ -89,6 +89,16 @@ impl Sim {
             Record::ServiceStarts | Record::ResumedFrom | Record::ActiveAttempts => {
                 self.service_record(record)
             }
+            Record::SharedState(_) | Record::LastConfirmed => self.session_record(record),
+            Record::LoginMode(agent)
+            | Record::Session(agent)
+            | Record::Draft(agent)
+            | Record::AgentBinding(agent)
+            | Record::Resumes(agent)
+                if self.holds_session(agent) =>
+            {
+                self.session_record(record)
+            }
             Record::DiscoveredDrivers => self.discovered_drivers(),
             Record::RoleBinding(role) => self.role_bound(role),
             Record::AvailableModels(account) => self.available_models(account),

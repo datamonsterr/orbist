@@ -27,6 +27,7 @@ mod scrub;
 mod settings;
 mod shared_state;
 mod steering;
+mod switching;
 mod system;
 mod tools;
 mod units;
@@ -112,6 +113,9 @@ pub use settings::{
 };
 pub use shared_state::{share_state, shared_state};
 pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
+pub use switching::{
+    AgentSession, SwitchError, agent_session, keep_session, resolve_mode, switch_login,
+};
 pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use units::{Platform, Unit, service_unit};

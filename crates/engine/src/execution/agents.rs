@@ -3,7 +3,9 @@ use std::path::Path;
 use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 
-use super::{Harness, driver_name, native_launch};
+use super::{
+    AgentSession, Harness, agent_session, driver_name, keep_session, native_launch, resolve_mode,
+};
 use crate::journal;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,13 +159,21 @@ fn command_for(provider: &str, root: &Path) -> Vec<String> {
     command
 }
 
+fn mode_of(account: &str) -> String {
+    if account == "Auto" {
+        account.to_owned()
+    } else {
+        format!("Pinned:{account}")
+    }
+}
+
 pub fn launch_agent(
     journal: &mut impl Durable,
     roots: &Path,
     agent: &str,
     account: &str,
 ) -> Result<AgentLaunch, AgentError> {
-    let login = login(journal, account)?.ok_or(AgentError::NoLogin)?;
+    let login = resolve_mode(journal, &mode_of(account)).map_err(|_| AgentError::NoLogin)?;
     let Toolset { tools, limit } = toolset(journal, agent)?;
     let held = format!("{HELD}{agent}");
     if tools.len() > limit {
@@ -175,8 +185,8 @@ pub fn launch_agent(
     }
     let launch = AgentLaunch {
         agent: agent.to_owned(),
-        account: account.to_owned(),
-        command: command_for(&login.provider, &roots.join(account)),
+        account: login.account.clone(),
+        command: command_for(&login.provider, &roots.join(&login.account)),
         instructions: journal::read(journal, &format!("instructions/{agent}"))?,
         tools,
     };
@@ -184,6 +194,15 @@ pub fn launch_agent(
         journal::put(format!("{AGENTS}{agent}"), &launch)?,
         journal::delete(held),
     ])?;
+    if agent_session(journal, agent)?.is_none() {
+        let session = AgentSession {
+            account: login.account,
+            mode: mode_of(account),
+            session: format!("session-{agent}"),
+            ..AgentSession::default()
+        };
+        keep_session(journal, agent, &session)?;
+    }
     Ok(launch)
 }
 

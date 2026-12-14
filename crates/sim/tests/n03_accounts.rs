@@ -139,7 +139,6 @@ async fn steer_active_acp() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E26"]
 async fn switch_in_place() -> Result {
     for agent in AGENTS {
         for surface in ["status bar", "composer", "cli"] {
@@ -168,7 +167,6 @@ async fn switch_in_place() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E27"]
 async fn share_non_secret_state() -> Result {
     for (provider, allowed) in [
         (
@@ -210,7 +208,6 @@ async fn share_non_secret_state() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E28"]
 async fn require_confirmed_handoff() -> Result {
     for (from, to) in [
         ("antigravity", "antigravity"),
@@ -451,7 +448,6 @@ async fn keep_bound_on_origin() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E37"]
 async fn reject_unavailable_pin() -> Result {
     for mode in ["Pinned:system", "Pinned:missing"] {
         let mut sim = support::fleet(&[]).await?;

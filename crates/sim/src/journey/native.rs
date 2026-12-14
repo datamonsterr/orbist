@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use orbist_engine::execution::{
-    AgentError, Harness, Installed, Lease, LeaseError, ORBIST_ACTIONS, RoleBinding, Selection,
-    Toolset, account_models, agent_launches, authorize_epoch, bar_device, begin_refresh, bind_role,
-    discovered, driver_name, finish_agent, finish_refresh, held_agents, import_login, launch_agent,
-    lease, list_account_models, logins, prompt_turn, record_discovery, role_binding, selection,
-    set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting,
-    steer_turn, store_lease, toolset, transcript, transfer_lease,
+    AgentError, AgentSession, Harness, Installed, Lease, LeaseError, ORBIST_ACTIONS, RoleBinding,
+    Selection, SwitchError, Toolset, account_models, agent_launches, agent_session,
+    authorize_epoch, bar_device, begin_refresh, bind_role, discovered, driver_name, finish_agent,
+    finish_refresh, harness_for, held_agents, import_login, keep_session, launch_agent, lease,
+    list_account_models, login, logins, prompt_turn, record_discovery, record_login, role_binding,
+    selection, set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting,
+    shared_state, steer_turn, store_lease, switch_login, toolset, transcript, transfer_lease,
 };
 
 use super::{Action, Record, Unsupported};
@@ -23,6 +24,201 @@ impl Sim {
     pub(super) fn native_driver(&self) -> Result<Option<String>, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
         Ok(setting(&journal, "driver").map_err(|_| FAILED)?.value)
+    }
+
+    fn session_of(&self, agent: &str) -> Result<Option<AgentSession>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        agent_session(&journal, agent).map_err(|_| FAILED)
+    }
+
+    fn open_session(&mut self, agent: &str) -> Result<Option<AgentSession>, Unsupported> {
+        if let Some(held) = self.session_of(agent)? {
+            return Ok(Some(held));
+        }
+        let mut journal = self.world.journal(&self.world.home)?;
+        let Some(chosen) = selection(&journal, agent).map_err(|_| FAILED)? else {
+            return Ok(None);
+        };
+        let held = AgentSession {
+            account: chosen.account.clone(),
+            mode: format!("Pinned:{}", chosen.account),
+            session: format!("session-{agent}"),
+            ..AgentSession::default()
+        };
+        keep_session(&mut journal, agent, &held).map_err(|_| FAILED)?;
+        Ok(Some(held))
+    }
+
+    fn switch(&mut self, agent: &str, mode: &str) -> Result<(), Unsupported> {
+        let Some(before) = self.open_session(agent)? else {
+            return Err(Unsupported("no session"));
+        };
+        self.register_signed_in()?;
+        let mut journal = self.world.journal(&self.world.home)?;
+        let next = match switch_login(&mut journal, agent, mode) {
+            Ok(next) => next,
+            Err(SwitchError::Journal(_)) => return Err(FAILED),
+            Err(refusal) => {
+                let home = self.home.clone();
+                self.world
+                    .refusals
+                    .entry(home)
+                    .or_default()
+                    .push(refusal.to_string());
+                return Ok(());
+            }
+        };
+        self.share(&before.account, &next.account)?;
+        let journal = self.world.journal(&self.world.home)?;
+        if let Some(chosen) = selection(&journal, agent).map_err(|_| FAILED)? {
+            let model = chosen.model.clone();
+            self.tune(&format!("model:{}", next.account), &model)?;
+            let mut journal = self.world.journal(&self.world.home)?;
+            let chosen = Selection {
+                account: next.account,
+                ..chosen
+            };
+            set_selection(&mut journal, agent, &chosen).map_err(|_| FAILED)?;
+        }
+        Ok(())
+    }
+
+    fn register_signed_in(&mut self) -> Result<(), Unsupported> {
+        if self.native_driver()?.as_deref() != Some("codex app-server") {
+            return Ok(());
+        }
+        let mut journal = self.world.journal(&self.world.home)?;
+        for (_, account) in &self.world.signed_in {
+            if login(&journal, account).map_err(|_| FAILED)?.is_none() {
+                record_login(&mut journal, account, "codex").map_err(|_| FAILED)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn share(&mut self, from: &str, to: &str) -> Result<(), Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        let provider = |account: &str| {
+            login(&journal, account)
+                .ok()
+                .flatten()
+                .map(|login| harness_for(&login.provider))
+        };
+        let (Some(source), Some(target)) = (provider(from), provider(to)) else {
+            return Ok(());
+        };
+        if from == to || source != target {
+            return Ok(());
+        }
+        let shared = shared_state(source)
+            .iter()
+            .map(|&(label, _)| label)
+            .filter(|label| {
+                self.world
+                    .fixtures
+                    .contains(&(from.to_owned(), (*label).to_owned()))
+            })
+            .map(str::to_owned)
+            .collect();
+        self.world.shared.insert(to.to_owned(), shared);
+        Ok(())
+    }
+
+    fn checkpoint_agent(&mut self, agent: &str) -> Result<(), Unsupported> {
+        let Some(held) = self.session_of(agent)? else {
+            return Err(Unsupported("no session"));
+        };
+        let checkpoint = format!("checkpoint-{agent}");
+        let delayed = self
+            .world
+            .faults
+            .contains_key("delay checkpoint confirmation");
+        let held = AgentSession {
+            confirmed: (!delayed).then(|| checkpoint.clone()),
+            checkpoint: Some(checkpoint),
+            ..held
+        };
+        let mut journal = self.world.journal(&self.world.home)?;
+        keep_session(&mut journal, agent, &held).map_err(|_| FAILED)
+    }
+
+    fn confirm_checkpoints(&mut self) -> Result<(), Unsupported> {
+        self.world.faults.remove("delay checkpoint confirmation");
+        let mut journal = self.world.journal(&self.world.home)?;
+        for launch in agent_launches(&journal).map_err(|_| FAILED)? {
+            let held = agent_session(&journal, &launch.agent).map_err(|_| FAILED)?;
+            if let Some(held) = held {
+                let held = AgentSession {
+                    confirmed: held.checkpoint.clone(),
+                    ..held
+                };
+                keep_session(&mut journal, &launch.agent, &held).map_err(|_| FAILED)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn run_session(&mut self, action: Action<'_>) -> Result<bool, Unsupported> {
+        match action {
+            Action::CodexHome(..) => {}
+            Action::SwitchLogin(agent, _, mode) => self.switch(agent, mode)?,
+            Action::Draft(agent, draft) if self.open_session(agent)?.is_some() => {
+                let held = self.open_session(agent)?.ok_or(FAILED)?;
+                let held = AgentSession {
+                    draft: draft.to_owned(),
+                    ..held
+                };
+                let mut journal = self.world.journal(&self.world.home)?;
+                keep_session(&mut journal, agent, &held).map_err(|_| FAILED)?;
+            }
+            Action::Checkpoint(agent) if self.launched(agent)? => self.checkpoint_agent(agent)?,
+            Action::Deliver("checkpoint confirmation") => self.confirm_checkpoints()?,
+            Action::Turn(agent, text) if self.session_of(agent)?.is_some() => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                prompt_turn(&mut journal, agent, text).map_err(|_| FAILED)?;
+                if selection(&journal, agent).map_err(|_| FAILED)?.is_some() {
+                    self.release(agent)?;
+                    self.launch(agent, None)?;
+                }
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    pub(super) fn session_record(&self, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
+        Ok(match record {
+            Record::SharedState(account) => {
+                self.world.shared.get(account).cloned().unwrap_or_default()
+            }
+            Record::LoginMode(agent) => self.field(agent, |held| vec![held.mode])?,
+            Record::Session(agent) => self.field(agent, |held| vec![held.session])?,
+            Record::Draft(agent) => self.field(agent, |held| vec![held.draft])?,
+            Record::AgentBinding(agent) => self.field(agent, |held| vec![held.account])?,
+            Record::Resumes(agent) => self.field(agent, |held| held.resumes)?,
+            Record::LastConfirmed => {
+                let journal = self.world.journal(&self.world.home)?;
+                let mut confirmed = Vec::new();
+                for launch in agent_launches(&journal).map_err(|_| FAILED)? {
+                    let held = agent_session(&journal, &launch.agent).map_err(|_| FAILED)?;
+                    confirmed.extend(held.and_then(|held| held.confirmed));
+                }
+                confirmed
+            }
+            _ => return Err(Unsupported("record")),
+        })
+    }
+
+    fn field(
+        &self,
+        agent: &str,
+        read: impl FnOnce(AgentSession) -> Vec<String>,
+    ) -> Result<Vec<String>, Unsupported> {
+        Ok(self.session_of(agent)?.map_or_else(Vec::new, read))
+    }
+
+    pub(super) fn holds_session(&self, agent: &str) -> bool {
+        self.session_of(agent).is_ok_and(|held| held.is_some())
     }
 
     fn run_login(&mut self, device: &str, action: Action<'_>) -> Result<bool, Unsupported> {
@@ -44,7 +240,11 @@ impl Sim {
                 }
                 self.refused(device, outcome)?;
             }
-            Action::LoginFixture(..) => {}
+            Action::LoginFixture(account, file, _) => {
+                self.world
+                    .fixtures
+                    .insert((account.to_owned(), file.to_owned()));
+            }
             Action::LoginLease(account, holder, epoch) => {
                 let mut journal = self.world.journal(&self.world.home)?;
                 let imported = import_login(&mut journal, account, "codex", holder, "local")
@@ -92,7 +292,7 @@ impl Sim {
         device: &str,
         action: Action<'_>,
     ) -> Result<bool, Unsupported> {
-        if self.run_login(device, action)? {
+        if self.run_session(action)? || self.run_login(device, action)? {
             return Ok(true);
         }
         match action {
@@ -182,7 +382,8 @@ impl Sim {
             Action::Fault(fault)
                 if fault.contains("concurrent")
                     || fault == "lose steering acknowledgement"
-                    || fault == "delay refresh response" =>
+                    || fault == "delay refresh response"
+                    || fault == "delay checkpoint confirmation" =>
             {
                 self.world.faults.insert(fault.to_owned(), fault.to_owned());
             }

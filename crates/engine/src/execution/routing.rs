@@ -442,7 +442,10 @@ pub fn withdraw_account(
     store(journal, withdrawal_key(account), &withdrawal)
 }
 
-fn withdrawn(journal: &impl Durable, account: &str) -> Result<Option<Withdrawal>, ReplicaError> {
+pub(super) fn withdrawn(
+    journal: &impl Durable,
+    account: &str,
+) -> Result<Option<Withdrawal>, ReplicaError> {
     journal::read(journal, &withdrawal_key(account))
 }
 

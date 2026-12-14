@@ -41,7 +41,25 @@ impl NativeLaunch {
         );
         command
     }
+
+    #[must_use]
+    pub fn resuming(mut self, harness: Harness, session: &str) -> Self {
+        if harness == Harness::Claude {
+            self.arguments
+                .extend(["--resume".to_owned(), session.to_owned()]);
+        }
+        self
+    }
 }
+
+const CLAUDE_STREAM: [&str; 6] = [
+    "-p",
+    "--input-format",
+    "stream-json",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+];
 
 #[must_use]
 pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
@@ -49,12 +67,19 @@ pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
     let root = root.display().to_string();
     let environment = match harness {
         Harness::Codex => vec![("CODEX_HOME", root)],
+        Harness::Claude => vec![("CLAUDE_CONFIG_DIR", root)],
         _ => return None,
+    };
+    let protocol: &[&str] = if harness == Harness::Claude {
+        &CLAUDE_STREAM
+    } else {
+        &[]
     };
     Some(NativeLaunch {
         program,
         arguments: arguments
             .iter()
+            .chain(protocol)
             .map(|&argument| argument.to_owned())
             .collect(),
         environment,
@@ -96,6 +121,7 @@ pub fn converse(
 ) -> Result<Turn, DriveError> {
     match harness {
         Harness::Codex => codex(wire, directory, resume, text),
+        Harness::Claude => claude(wire, text),
         _ => Err(DriveError::Unsupported),
     }
 }
@@ -189,6 +215,31 @@ fn codex(
             }
             _ => {}
         }
+    }
+}
+
+fn claude(wire: &mut impl Wire, text: &str) -> Result<Turn, DriveError> {
+    wire.send(&json!({
+        "type": "user",
+        "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
+    }))?;
+    loop {
+        let message = next(wire)?;
+        if message["type"] != "result" {
+            continue;
+        }
+        let reply = text_of(&message["result"])?;
+        if message["is_error"] == true {
+            return Err(if reply.contains("/login") {
+                DriveError::SignedOut
+            } else {
+                DriveError::Refused(reply)
+            });
+        }
+        return Ok(Turn {
+            session: text_of(&message["session_id"])?,
+            reply,
+        });
     }
 }
 

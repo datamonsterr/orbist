@@ -33,6 +33,8 @@ impl Wire for Recorded {
 }
 
 const CODEX: &str = include_str!("fixtures/native/codex.jsonl");
+const CLAUDE: &str = include_str!("fixtures/native/claude.jsonl");
+const CLAUDE_SIGNED_OUT: &str = include_str!("fixtures/native/claude_signed_out.jsonl");
 
 #[test]
 fn launch_codex_in_its_own_home() {
@@ -79,6 +81,46 @@ fn drive_recorded_codex_turn() -> Result<(), DriveError> {
     Ok(())
 }
 
+#[test]
+fn launch_claude_in_its_own_config_dir() {
+    let launch = native_launch(Harness::Claude, Path::new("/roots/b"))
+        .map(|launch| launch.resuming(Harness::Claude, "earlier"));
+    let launch = launch.as_ref();
+    assert_eq!(launch.map(|launch| launch.program), Some("claude"));
+    assert_eq!(
+        launch.map(|launch| launch.environment.clone()),
+        Some(vec![("CLAUDE_CONFIG_DIR", "/roots/b".to_owned())])
+    );
+    assert!(launch.is_some_and(|launch| {
+        launch
+            .arguments
+            .ends_with(&["--resume".to_owned(), "earlier".to_owned()])
+    }));
+}
+
+#[test]
+fn drive_recorded_claude_turn() -> Result<(), DriveError> {
+    let work = Path::new("/fixture/work");
+    let turn = converse(
+        Harness::Claude,
+        &mut Recorded::new(CLAUDE),
+        work,
+        None,
+        "hi",
+    )?;
+    assert_eq!(turn.session, "session-recorded");
+    assert_eq!(turn.reply, "Hello there");
+    let refused = converse(
+        Harness::Claude,
+        &mut Recorded::new(CLAUDE_SIGNED_OUT),
+        work,
+        None,
+        "hi",
+    );
+    assert!(matches!(refused, Err(DriveError::SignedOut)));
+    Ok(())
+}
+
 fn live(harness: Harness) -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::var("ORBIST_LIVE_ACCOUNT_ROOT")?;
     let launch = native_launch(harness, Path::new(&root)).ok_or(DriveError::Unsupported)?;
@@ -100,4 +142,10 @@ fn live(harness: Harness) -> Result<(), Box<dyn std::error::Error>> {
 #[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
 fn drive_live_codex_turn() -> Result<(), Box<dyn std::error::Error>> {
     live(Harness::Codex)
+}
+
+#[test]
+#[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
+fn drive_live_claude_turn() -> Result<(), Box<dyn std::error::Error>> {
+    live(Harness::Claude)
 }

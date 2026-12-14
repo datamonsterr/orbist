@@ -35,6 +35,7 @@ pub enum PlanError {
 struct Node {
     step: Step,
     state: StepState,
+    changed_at: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,6 +65,11 @@ impl Plan {
     #[must_use]
     pub fn tags(&self, id: &TaskId) -> Option<&BTreeSet<String>> {
         self.nodes.get(id).map(|node| &node.step.tags)
+    }
+
+    #[must_use]
+    pub fn changed_at(&self, id: &TaskId) -> Option<u64> {
+        self.nodes.get(id).map(|node| node.changed_at)
     }
 
     #[must_use]
@@ -119,12 +125,13 @@ impl Plan {
                     && old.state != StepState::Blocked
                 {
                     node.state = old.state;
+                    node.changed_at = old.changed_at;
                 }
             }
         }
-        invalidate_descendants(&self.nodes, &mut nodes);
-        self.nodes = nodes;
         self.revision += 1;
+        invalidate_descendants(&self.nodes, &mut nodes, self.revision);
+        self.nodes = nodes;
         self.block_descendants();
         Ok(self.release())
     }
@@ -169,7 +176,11 @@ impl Plan {
     }
 }
 
-fn invalidate_descendants(old: &BTreeMap<TaskId, Node>, new: &mut BTreeMap<TaskId, Node>) {
+fn invalidate_descendants(
+    old: &BTreeMap<TaskId, Node>,
+    new: &mut BTreeMap<TaskId, Node>,
+    revision: u64,
+) {
     let mut stale: BTreeSet<TaskId> = new
         .iter()
         .filter(|(id, node)| {
@@ -200,6 +211,9 @@ fn invalidate_descendants(old: &BTreeMap<TaskId, Node>, new: &mut BTreeMap<TaskI
     for (id, node) in new {
         if stale.contains(id) {
             node.state = StepState::Waiting;
+            node.changed_at = revision;
+        } else if let Some(before) = old.get(id) {
+            node.changed_at = before.changed_at;
         }
     }
 }
@@ -211,6 +225,7 @@ fn checked(steps: impl IntoIterator<Item = Step>) -> Result<BTreeMap<TaskId, Nod
         let node = Node {
             step,
             state: StepState::Waiting,
+            changed_at: 1,
         };
         if nodes.insert(id.clone(), node).is_some() {
             return Err(PlanError::Duplicate(id));

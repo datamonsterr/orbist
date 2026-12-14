@@ -1,5 +1,6 @@
 mod scenarios;
 mod snapshot;
+mod verdicts;
 
 use std::env;
 use std::ffi::OsString;
@@ -33,9 +34,11 @@ fn run(args: &[OsString]) -> Result<bool, String> {
             scenarios::check(&root, true)
         }
         [command] if command == "snapshot" => snapshot::capture(&root),
-        _ => {
-            Err("Usage: cargo xtask no-comments | scenarios [--require-all] | snapshot".to_owned())
-        }
+        [command] if command == "verdicts" => verdicts::check(&root),
+        _ => Err(
+            "Usage: cargo xtask no-comments | scenarios [--require-all] | snapshot | verdicts"
+                .to_owned(),
+        ),
     }
 }
 

@@ -1,0 +1,102 @@
+#!/usr/bin/env python3
+"""Offline checks for the two native clients. Run from the repository root."""
+
+import os
+import plistlib
+import re
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+
+IOS = Path("ios/Infinitary")
+APP = IOS / "InfinitaryApp"
+SWIFT = IOS / "InfinitaryKit/Sources/InfinitaryKit"
+MAIN = Path("android/app/src/main")
+KOTLIN = Path("android/kit/src/main/kotlin/com/orbist/kit")
+ASSETS = MAIN / "assets"
+
+
+class Mobile(unittest.TestCase):
+    def test_contract(self):
+        inventory = Path("docs/infinitary-coverage.md").read_text()
+        pin = re.search(r"Protocol `(\d+\.\d+\.\d+)`, view floor `(\d+)`", inventory)
+        self.assertIsNotNone(pin, "Missing protocol and view floor in inventory")
+        expected = dict(version=f'"{pin[1]}"', viewFloor=pin[2],
+                        cards='"inf:cards:list"', feed='"inf:feed:recent"')
+        contracts = []
+        for path in (SWIFT / "PhoneContract.generated.swift", KOTLIN / "PhoneContract.generated.kt"):
+            text = path.read_text()
+            # Later declarations include an unrelated SSH helper version.
+            fields = dict(re.findall(r"(?:let|val) (\w+) = (.+)", text.split("\n}", 1)[0]))
+            for key, value in expected.items():
+                self.assertEqual(fields.get(key), value, f"{path} {key}")
+            contracts.append((fields, set(re.findall(r'"(inf:[^"]+)"', text))))
+        (swift, ios_methods), (kotlin, android_methods) = contracts
+        for key in "pairPath connectionPath maxFrameBytes frameParts cardAnnotations phonePush secretsAsk secretsBring".split():
+            self.assertIn(key, swift, f"Missing Swift {key}")
+            self.assertEqual(swift[key], kotlin.get(key), key)
+        self.assertEqual(ios_methods, android_methods, "Wire methods differ")
+
+    def test_bundles(self):
+        for name in ("CardHost.generated.js", "PanelHost.generated.js", "SettingsWords.generated.js"):
+            ios, android = (APP, ASSETS) if name.startswith("Settings") else (APP / "CardAssets", ASSETS / "cards")
+            content = (ios / name).read_bytes()
+            self.assertTrue(content and content == (android / name).read_bytes(), f"Check both copies of {name}")
+        for name in ("infinitary-MIT.txt", "infinitary-NOTICE.txt"):
+            original = (Path("notices") / name).read_bytes()
+            for folder in (APP / "Notices", ASSETS / "licenses"):
+                self.assertTrue(original and original == (folder / name).read_bytes(), str(folder / name))
+
+    def test_fixtures(self):
+        scene = "CinchTraces CrewGroups FixedStars FocusLight LargeFleet MeteorsTraces OrbitSeats SceneTraces SupernovaTraces"
+        kit = "CardDeparture Conversation LinkedWords PanelOrder PanelProjects ProjectFocus RowMoves TaskFacts TaskList TaskRecord"
+        for folder, names in (
+            (IOS / "InfinitaryTests", scene),
+            (IOS / "InfinitaryKit/Tests/InfinitaryKitTests/Fixtures", kit + " Words"),
+            (Path("android/app/src/test/resources/fixtures"), scene + " Words ReplyReading"),
+            (Path("android/kit/src/test/resources/fixtures"), kit),
+        ):
+            for name in names.split():
+                path = folder / f"Phone{name}.generated.json"
+                self.assertGreater(path.stat().st_size, 0, str(path))
+
+    def test_identity(self):
+        info = plistlib.loads((IOS / "Info.plist").read_bytes())
+        self.assertEqual(info["CFBundleDisplayName"], "Orbist")
+        self.assertIn("orbist", info["CFBundleURLTypes"][0]["CFBundleURLSchemes"])
+        self.assertIn("_orbist._tcp", info["NSBonjourServices"])
+        project = (IOS / "Infinitary.xcodeproj/project.pbxproj").read_text()
+        self.assertEqual(project.count("PRODUCT_BUNDLE_IDENTIFIER = com.orbist.app;"), 2, "Debug and Release bundle IDs")
+        gradle = Path("android/app/build.gradle.kts").read_text()
+        self.assertTrue('applicationId = "com.orbist.app"' in gradle, "Android applicationId")
+        app = ET.parse(MAIN / "AndroidManifest.xml").find("application")
+        ns = "{http://schemas.android.com/apk/res/android}"
+        self.assertEqual(app.get(ns + "label"), "Orbist")
+        self.assertIn(("orbist", "join"), [(d.get(ns + "scheme"), d.get(ns + "host")) for d in app.iter("data")])
+        for path in (SWIFT / "JoinLink.swift", KOTLIN / "JoinLink.kt"):
+            self.assertTrue('"orbist"' in path.read_text(), f"Check join scheme in {path}")
+        for path in (APP / "NearbyMacs.swift", MAIN / "kotlin/com/orbist/app/NearbyComputers.kt"):
+            self.assertTrue('"_orbist._tcp.' in path.read_text(), f"Check discovery in {path}")
+
+    def test_services(self):
+        shipped = (APP, SWIFT.parent, IOS / "InfinitaryWidget", IOS / "InfinitaryNotifications",
+                   IOS / "CardRuntime", IOS / "SettingsRuntime", MAIN, Path("android/kit/src/main"))
+        upstream = (b"getinfinitary.com", b"6838484382", b"play.google.com/store/apps/details?id=com.getinfinitary")
+        for folder in (Path("ios"), Path("android")):
+            for root, dirs, files in os.walk(folder):
+                dirs[:] = [d for d in dirs if d not in (".build", ".gradle", "build", "DerivedData")]
+                for name in files:
+                    path = Path(root) / name
+                    if name in ("google-services.json", "GoogleService-Info.plist") or path.suffix in (
+                        ".keystore", ".jks", ".p8", ".p12", ".mobileprovision", ".pem", ".key"
+                    ):
+                        self.fail(f"Remove credential file {path}")
+                    if path.suffix not in (".swift", ".kt", ".js", ".xml", ".plist", ".strings", ".json", ".entitlements"):
+                        continue
+                    if IOS == path.parent or any(source in path.parents for source in shipped):
+                        data = path.read_bytes().lower()
+                        self.assertFalse(any(token in data for token in upstream), f"Upstream service in {path}")
+
+
+if __name__ == "__main__":
+    unittest.main()

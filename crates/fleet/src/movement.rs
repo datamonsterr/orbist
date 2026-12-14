@@ -103,10 +103,15 @@ impl HomeMove {
         target: &str,
     ) -> Result<Self, MoveError> {
         for record in log.records(Scope::Moves)? {
-            let other: Self = serde_json::from_value(record.value).map_err(ReplicaError::from)?;
-            if other.status == MoveStatus::Active {
+            let mut other: Self =
+                serde_json::from_value(record.value).map_err(ReplicaError::from)?;
+            if other.status != MoveStatus::Active {
+                continue;
+            }
+            if other.source == source {
                 return Err(MoveError::Busy);
             }
+            other.cancel(log)?;
         }
         let moving = Self {
             id: id.to_owned(),

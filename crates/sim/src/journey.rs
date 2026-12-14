@@ -43,6 +43,11 @@ pub struct Unsupported(pub &'static str);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action<'a> {
+    SaveProgress(&'a str, &'a str),
+    Reboot,
+    CloseWindow,
+    OpenWindow,
+    InterruptSave(&'a str, &'a str, &'a str),
     Account(&'a str, &'a str),
     AdvanceMove(&'a str),
     AdvanceTask(&'a str, &'a str),
@@ -147,6 +152,9 @@ pub enum Action<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Record<'a> {
+    ServiceStarts,
+    ResumedFrom,
+    ActiveAttempts,
     Account(&'a str),
     Accounts,
     Acknowledged,

@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N01-E04"]
 async fn replace_internal_sessions() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     for tab in ["global", "A", "B"] {
@@ -16,6 +15,7 @@ async fn replace_internal_sessions() -> Result<(), Box<dyn std::error::Error>> {
     sim.restart("home");
     sim.act("home", Action::ReplaceSession("A"))?;
     sim.sync("view").await?;
+    assert_eq!(sim.history("view", Record::Focus)?, ["B"]);
     let mut ids = std::collections::BTreeSet::new();
     for tab in ["global", "A", "B"] {
         sim.act("view", Action::Select(tab))?;

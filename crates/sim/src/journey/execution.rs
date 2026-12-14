@@ -1,7 +1,11 @@
 use std::collections::BTreeMap;
 
 use orbist_domain::recovery::EffectOutcome;
-use orbist_fleet::{EffectError, ExternalService, effect, perform, reconcile};
+use orbist_engine::execution::{self, Refused, Request};
+use orbist_fleet::{
+    Admission, EffectError, ExternalService, OrderError, approvals, effect, expire, reconcile,
+};
+use orbist_policy::Permission;
 
 use super::Unsupported;
 use crate::world::{FAILED, World};
@@ -21,10 +25,16 @@ impl Service {
         self.crashes.remove(device);
     }
 
-    pub(crate) fn effects(&self, viewer: &str) -> Vec<String> {
+    pub(crate) fn crashed_at(&self, devices: [&str; 2], point: &str) -> bool {
+        devices
+            .iter()
+            .any(|device| self.crashes.get(*device).is_some_and(|at| at == point))
+    }
+
+    pub(crate) fn effects(&self, viewer: &str, home: &str) -> Vec<String> {
         self.applied
             .iter()
-            .filter(|(caller, _)| viewer == "service" || caller == viewer)
+            .filter(|(caller, _)| viewer == "service" || viewer == home || caller == viewer)
             .map(|(_, effect)| effect.clone())
             .collect()
     }
@@ -33,19 +43,20 @@ impl Service {
 struct Caller<'a> {
     service: &'a mut Service,
     device: &'a str,
+    writer: &'a str,
     reachable: bool,
 }
 
 impl ExternalService for Caller<'_> {
     fn invoke(&mut self, effect: &str, _operation: &str) -> Option<String> {
-        let crash = self.service.crashes.get(self.device).cloned();
-        if !self.reachable || crash.as_deref() == Some("before effect") {
+        let devices = [self.device, self.writer];
+        if !self.reachable || self.service.crashed_at(devices, "before effect") {
             return None;
         }
         self.service
             .applied
             .push((self.device.to_owned(), effect.to_owned()));
-        (crash.as_deref() != Some("after effect")).then(|| "confirmed".to_owned())
+        (!self.service.crashed_at(devices, "after effect")).then(|| "confirmed".to_owned())
     }
 
     fn reconcile(&mut self, effect: &str) -> (EffectOutcome, Option<String>) {
@@ -62,33 +73,76 @@ impl ExternalService for Caller<'_> {
     }
 }
 
-fn caller<'a>(world: &'a mut World, device: &'a str) -> Caller<'a> {
+fn caller<'a>(world: &'a mut World, device: &'a str, writer: &'a str) -> Caller<'a> {
     let reachable = world.connected(device, "service") && world.running("service");
     Caller {
         service: &mut world.service,
         device,
+        writer,
         reachable,
     }
 }
 
 pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Unsupported> {
+    let writer = world.writer(device)?;
     let mut journal = world.journal(device)?;
-    let outcome = perform(&mut journal, &mut caller(world, device), id, id);
-    match outcome {
-        Ok(result) => {
-            if !world.service.crashes.contains_key(device) {
-                world.report(device, id, &result);
-            }
-            Ok(())
-        }
-        Err(EffectError::Held | EffectError::Journal(_)) => Ok(()),
-        Err(_) => Err(FAILED),
+    let _unavailable = execution::queue(&mut journal, id).is_err();
+    if !world.connected(device, &writer) {
+        return Ok(());
     }
+    let approved = approvals(&journal)
+        .map_err(|_| FAILED)?
+        .into_iter()
+        .find(|(approval, _)| approval == id)
+        .map(|(_, approval)| approval.scope);
+    let request = Request {
+        effect: id,
+        scope: approved.as_deref().unwrap_or(id),
+        permission: if world.gated.contains(id) {
+            Permission::Ask
+        } else {
+            Permission::Allow
+        },
+        now: world.now,
+        verified: !world.unverifiable.contains(id),
+    };
+    let result = match execution::commit(&mut journal, &request) {
+        Ok(Admission::Recorded(result)) => result,
+        Ok(Admission::Invoke(committed)) => {
+            if world
+                .service
+                .crashed_at([device, &writer], "after consumption")
+            {
+                return Ok(());
+            }
+            let mut service = caller(world, device, &writer);
+            match orbist_fleet::invoke(&mut journal, &mut service, committed) {
+                Ok(result) => result,
+                Err(EffectError::Held | EffectError::Journal(_)) => return Ok(()),
+                Err(_) => return Err(FAILED),
+            }
+        }
+        Err(Refused::Unverifiable) => return world.refuse(device, "unverifiable"),
+        Err(Refused::Order(refusal)) => {
+            return match refusal {
+                OrderError::Unknown => Ok(()),
+                refusal => world.settle_order(device, &Err(refusal)),
+            };
+        }
+        Err(Refused::Effect(EffectError::Held) | Refused::Journal(_)) => return Ok(()),
+        Err(_) => return Err(FAILED),
+    };
+    if !world.service.crashes.contains_key(device) {
+        world.report(device, id, &result);
+    }
+    Ok(())
 }
 
 pub(super) fn settle(world: &mut World, device: &str, id: &str) -> Result<(), Unsupported> {
+    let writer = world.writer(device)?;
     let mut journal = world.journal(device)?;
-    match reconcile(&mut journal, &mut caller(world, device), id) {
+    let mut service = caller(world, device, &writer);
+    match reconcile(&mut journal, &mut service, id) {
         Ok(()) | Err(EffectError::Held | EffectError::Journal(_)) => Ok(()),
         Err(_) => Err(FAILED),
     }
@@ -97,4 +151,28 @@ pub(super) fn settle(world: &mut World, device: &str, id: &str) -> Result<(), Un
 pub(super) fn journaled(world: &World, device: &str, id: &str) -> Result<bool, Unsupported> {
     let journal = world.journal(device)?;
     Ok(effect(&journal, id).map_err(|_| FAILED)?.is_some())
+}
+
+pub(super) fn queued(world: &World, device: &str) -> Result<Vec<String>, Unsupported> {
+    execution::queued(&world.journal(device)?).map_err(|_| FAILED)
+}
+
+pub(super) fn restrict(
+    world: &mut World,
+    device: &str,
+    id: &str,
+    change: &str,
+) -> Result<(), Unsupported> {
+    if !world.gated.contains(id) {
+        return Err(Unsupported("restriction"));
+    }
+    match change {
+        "revoked" => world.withdraw(device, id),
+        "expired" => expire(&mut world.journal(device)?, id, 0).map_err(|_| FAILED),
+        "unverifiable" => {
+            world.unverifiable.insert(id.to_owned());
+            Ok(())
+        }
+        _ => Err(Unsupported("restriction")),
+    }
 }

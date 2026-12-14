@@ -1,3 +1,7 @@
+mod operation;
+
+pub use operation::{Grant, Lifetime, Operation, Outdated, Review, decide};
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Capability<'a> {
     Tool(&'a str),
@@ -5,7 +9,18 @@ pub enum Capability<'a> {
     Mcp(&'a str),
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
+#[derive(
+    Clone,
+    Copy,
+    Debug,
+    Default,
+    Eq,
+    Ord,
+    PartialEq,
+    PartialOrd,
+    serde::Serialize,
+    serde::Deserialize,
+)]
 pub enum Permission {
     Allow,
     #[default]
@@ -33,7 +48,57 @@ pub struct Policy<'a> {
     pub agent: &'a [Rule<'a>],
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Ceilings<'a> {
+    pub managed: &'a [Rule<'a>],
+    pub platform: &'a [Rule<'a>],
+    pub harness: &'a [Rule<'a>],
+}
+
+impl Ceilings<'_> {
+    #[must_use]
+    pub fn limit(&self, capability: Capability<'_>) -> Permission {
+        [self.managed, self.platform, self.harness]
+            .into_iter()
+            .flatten()
+            .filter(|rule| rule.capability == capability)
+            .map(|rule| rule.permission)
+            .max()
+            .unwrap_or(Permission::Allow)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Preferences {
+    pub task: Option<Permission>,
+    pub project: Option<Permission>,
+    pub device: Option<Permission>,
+}
+
+impl Preferences {
+    #[must_use]
+    pub fn within(&self, limits: impl IntoIterator<Item = Permission>) -> Permission {
+        let chosen = self
+            .task
+            .or(self.project)
+            .or(self.device)
+            .unwrap_or_default();
+        limits.into_iter().fold(chosen, Permission::max)
+    }
+}
+
 impl Policy<'_> {
+    #[must_use]
+    pub fn resolve_within(
+        &self,
+        capability: Capability<'_>,
+        trust: ExecutionTrust,
+        ceilings: &Ceilings<'_>,
+    ) -> Permission {
+        self.resolve(capability, trust)
+            .max(ceilings.limit(capability))
+    }
+
     #[must_use]
     pub fn resolve(&self, capability: Capability<'_>, trust: ExecutionTrust) -> Permission {
         let trust_limit = match trust {

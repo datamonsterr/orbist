@@ -3,12 +3,13 @@
 mod support;
 
 use orbist_domain::{
+    plan::{Step, StepState},
     projects::NavigationTarget,
     tasks::{AttemptId, AttemptRef, TaskId},
 };
 use orbist_engine::{
     execution,
-    work::{self, SubmitError, Unusable},
+    work::{self, Outcome, Report, SubmitError, Unusable},
 };
 use orbist_protocol::{Capture, Command, Order, RequestId};
 use support::{home, scratch};
@@ -31,7 +32,7 @@ fn reject_empty_capture() {
         target: TARGET,
         text: "half written".into(),
     };
-    work::submit(&mut coordinator, save).unwrap();
+    work::submit(&mut coordinator, "view", &save).unwrap();
     for (capture, reason) in [
         (Capture::Typed(" \n".into()), Unusable::Empty),
         (Capture::Spoken(String::new()), Unusable::Empty),
@@ -44,7 +45,7 @@ fn reject_empty_capture() {
         ),
     ] {
         assert!(matches!(
-            work::submit(&mut coordinator, ask(capture)),
+            work::submit(&mut coordinator, "view", &ask(capture)),
             Err(SubmitError::Unusable(found)) if found == reason
         ));
         assert_eq!(
@@ -55,7 +56,7 @@ fn reject_empty_capture() {
     let partial = Capture::FailedTranscription {
         partial: "fix the".into(),
     };
-    work::submit(&mut coordinator, ask(partial)).unwrap_err();
+    work::submit(&mut coordinator, "view", &ask(partial)).unwrap_err();
     drop(coordinator);
 
     let mut coordinator = home(&path);
@@ -63,14 +64,14 @@ fn reject_empty_capture() {
         work::draft(&coordinator, TARGET).unwrap().as_deref(),
         Some("fix the")
     );
-    assert!(matches!(
-        work::submit(&mut coordinator, ask(Capture::Typed("fix it".into()))),
-        Err(SubmitError::Closed)
-    ));
-    assert_eq!(
-        work::draft(&coordinator, TARGET).unwrap().as_deref(),
-        Some("fix it")
-    );
+    assert_eq!(work::tasks(&coordinator, TARGET).unwrap(), []);
+    work::submit(
+        &mut coordinator,
+        "view",
+        &ask(Capture::Typed("fix it".into())),
+    )
+    .unwrap();
+    assert_eq!(work::draft(&coordinator, TARGET).unwrap(), None);
     assert_eq!(coordinator.assignments().count(), 0);
 }
 
@@ -85,4 +86,136 @@ fn execution_stays_closed() {
         generation: 1,
     };
     assert_eq!(execution::dispatch(&order), Err(execution::Closed));
+}
+
+fn step(name: &str, parents: &[&str]) -> Step {
+    Step {
+        id: TaskId(name.into()),
+        work: format!("run {name}"),
+        parents: parents
+            .iter()
+            .map(|&parent| TaskId(parent.into()))
+            .collect(),
+        tags: std::collections::BTreeSet::new(),
+    }
+}
+
+fn finished(name: &str, revision: u64, outcome: Outcome) -> Report {
+    Report {
+        step: TaskId(name.into()),
+        revision,
+        outcome,
+        outputs: vec![format!("{name}.patch")],
+        evidence: vec![format!("{name}.log")],
+    }
+}
+
+fn reviewed(coordinator: &orbist_fleet::Coordinator) -> Vec<String> {
+    work::reviews(coordinator, "crew")
+        .unwrap()
+        .into_iter()
+        .map(|report| report.step.0)
+        .collect()
+}
+
+#[test]
+fn order_reports_for_review() {
+    let path = scratch("reports");
+    let mut coordinator = home(&path);
+    let steps = [step("a", &[]), step("b", &[]), step("c", &["a", "b"])];
+    work::open_plan(&mut coordinator, "crew", steps.clone()).unwrap();
+    work::report(
+        &mut coordinator,
+        "crew",
+        finished("c", 1, Outcome::Succeeded),
+    )
+    .unwrap();
+    work::report(
+        &mut coordinator,
+        "crew",
+        finished("b", 1, Outcome::Succeeded),
+    )
+    .unwrap();
+    assert_eq!(reviewed(&coordinator), ["b"]);
+    drop(coordinator);
+
+    let mut coordinator = home(&path);
+    let mut revised = steps.clone();
+    revised[0].work = "run a again".into();
+    work::revise_plan(&mut coordinator, "crew", revised).unwrap();
+    assert!(matches!(
+        work::report(
+            &mut coordinator,
+            "crew",
+            finished("a", 1, Outcome::Succeeded)
+        ),
+        Err(work::CrewError::Outdated)
+    ));
+    work::report(
+        &mut coordinator,
+        "crew",
+        finished("a", 2, Outcome::Succeeded),
+    )
+    .unwrap();
+    assert_eq!(reviewed(&coordinator), ["b", "a"]);
+    work::report(
+        &mut coordinator,
+        "crew",
+        finished("c", 2, Outcome::Succeeded),
+    )
+    .unwrap();
+    assert_eq!(reviewed(&coordinator), ["b", "a", "c"]);
+    let handed = work::reviews(&coordinator, "crew").unwrap();
+    assert_eq!(handed[2], finished("c", 2, Outcome::Succeeded));
+}
+
+#[test]
+fn resume_program_step() {
+    let path = scratch("program");
+    let mut coordinator = home(&path);
+    let steps = [
+        step("build", &[]),
+        step("publish", &["build"]),
+        step("announce", &["publish"]),
+        step("tidy", &["build"]),
+    ];
+    work::open_plan(&mut coordinator, "crew", steps).unwrap();
+    let mut ran = Vec::new();
+    let progress = work::run_plan(&mut coordinator, "crew", |step| {
+        ran.push(step.id.0.clone());
+        (step.id.0 != "publish").then_some(Outcome::Succeeded)
+    })
+    .unwrap();
+    assert_eq!(progress, work::Progress::Held(TaskId("publish".into())));
+    drop(coordinator);
+
+    let mut coordinator = home(&path);
+    let mut resumed = Vec::new();
+    let mut execute = |step: &Step| {
+        resumed.push(step.id.0.clone());
+        Some(Outcome::Succeeded)
+    };
+    assert_eq!(
+        work::run_plan(&mut coordinator, "crew", &mut execute).unwrap(),
+        work::Progress::Held(TaskId("publish".into()))
+    );
+    work::resolve_step(
+        &mut coordinator,
+        "crew",
+        &TaskId("publish".into()),
+        Outcome::Failed,
+    )
+    .unwrap();
+    assert_eq!(
+        work::run_plan(&mut coordinator, "crew", &mut execute).unwrap(),
+        work::Progress::Settled
+    );
+    assert_eq!(ran, ["build", "publish"]);
+    assert_eq!(resumed, ["tidy"]);
+    let plan = work::plan(&coordinator, "crew").unwrap();
+    let state = |name: &str| plan.state(&TaskId(name.into())).unwrap();
+    assert_eq!(state("build"), StepState::Succeeded);
+    assert_eq!(state("publish"), StepState::Failed);
+    assert_eq!(state("announce"), StepState::Blocked);
+    assert_eq!(state("tidy"), StepState::Succeeded);
 }

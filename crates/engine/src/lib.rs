@@ -1,5 +1,6 @@
 mod context;
 pub mod execution;
+mod journal;
 pub mod work;
 
 pub use context::{Context, Provider, reconstruct};

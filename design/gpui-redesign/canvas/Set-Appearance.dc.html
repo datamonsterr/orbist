@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — Appearance</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.tab{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border:0;border-radius:6px;background:none;color:#7a86a0;font:500 13.5px 'Space Grotesk';cursor:pointer;text-align:start;width:100%}.tab:hover{color:#98a4bd;background:#0a0e18}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}.row+.row{border-top:1px solid rgba(150,180,255,.10)}
+.sw{width:34px;height:20px;border-radius:999px;border:1px solid;display:flex;align-items:center;padding:0 2px;cursor:pointer;flex:none}
+.seg{display:flex;padding:2px;border:1px solid rgba(150,180,255,.16);border-radius:8px;gap:2px}.seg button{height:26px;padding:0 10px;border:0;border-radius:6px;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px;cursor:pointer}.btn:hover{background:#161c30}
+.lnk{border:0;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:4px;padding:0}.lnk:hover{color:#e9eef8}
+.tab:focus-visible,.sw:focus-visible,.btn:focus-visible,.lnk:focus-visible,.seg button:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+.pill{height:24px;padding:0 10px;border-radius:999px;border:1px solid;background:none;font:500 11.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:6px;flex:none}
+.tile{border:1px solid rgba(150,180,255,.16);border-radius:12px;background:#0a0e18;cursor:pointer;color:#e9eef8;font:inherit;text-align:start;padding:0}.tile:hover{background:#0f1424}
+.pill:focus-visible,.tile:focus-visible,.cm:focus-visible,.fld:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+.fld{height:34px;border-radius:10px;border:1px solid rgba(150,180,255,.16);background:#05070d;color:#e9eef8;font:400 13px 'JetBrains Mono',monospace;padding:0 12px}
+.cm{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0 16px;border:0;background:none;color:#e9eef8;font:400 14px 'Space Grotesk';cursor:pointer;text-align:start}.cm:hover{background:#0f1424}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 1720px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <!-- top bar -->
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
+    <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
+    <span class="kc">Esc</span>
+    <div style="flex: 1"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; display: flex; gap: 40px; padding: 32px 48px 48px; justify-content: center">
+    <!-- tab column -->
+    <nav style="width: 208px; flex: none; display: flex; flex-direction: column; gap: 18px" aria-label="Settings tabs">
+      <button style="height: 34px; border-radius: 10px; border: 1px solid rgba(150,180,255,.16); background: #0a0e18; color: #7a86a0; font: 400 13px 'Space Grotesk'; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: text; text-align: start"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex: 1">Find a setting</span><span class="kc">/</span></button>
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span class="ml" style="padding: 0 10px 6px">{{g.name}}</span>
+          <sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3">
+            <button class="tab" style="color: {{t.fg}}; background: {{t.bg}}" aria-current="{{t.cur}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.ic}}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg><span style="flex: 1">{{t.name}}</span><sc-if value="{{t.badge}}" hint-placeholder-val="{{ false }}"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span></sc-if></button>
+          </sc-for>
+        </div>
+      </sc-for>
+    </nav>
+
+    <!-- section -->
+    <main style="width: 760px; display: flex; flex-direction: column; gap: 28px">
+      <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h1 style="margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -0.01em">{{title}}</h1>
+          <span style="font-size: 13px; color: #7a86a0">{{lede}}</span>
+        </div>
+        <sc-if value="{{hasAction}}" hint-placeholder-val="{{ true }}"><button class="btn" style="border-color: #7fdcff; background: rgba(127,220,255,.10)" onClick="{{action.go}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="{{action.d}}"></path></svg>{{action.label}}</button></sc-if>
+      </div>
+
+      <sc-for list="{{sections}}" as="s" hint-placeholder-count="4">
+        <section style="display: flex; flex-direction: column; gap: 10px">
+          <span class="ml" style="padding-inline-start: 4px">{{s.name}}</span>
+          <sc-if value="{{s.isRows}}" hint-placeholder-val="{{ true }}"><div class="box">
+            <sc-for list="{{s.rows}}" as="r" hint-placeholder-count="3">
+              <div class="row">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{r.ic}}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex: none" aria-hidden="true"><path d="{{r.d}}"></path></svg>
+                <div style="flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0">
+                  <span style="font-size: 14px; color: {{r.fg}}">{{r.label}}</span>
+                  <sc-if value="{{r.hint}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12.5px; color: #7a86a0">{{r.hint}}</span></sc-if>
+                </div>
+                <sc-if value="{{r.isVal}}" hint-placeholder-val="{{ false }}"><span style="font: 400 12px 'JetBrains Mono',monospace; color: #98a4bd">{{r.val}}</span></sc-if>
+                <sc-if value="{{r.isRange}}" hint-placeholder-val="{{ false }}"><div style="display: flex; gap: 3px"><sc-for list="{{r.steps}}" as="p" hint-placeholder-count="10"><button aria-label="{{p.lab}}" onClick="{{p.pick}}" style="width: 14px; height: 20px; border: 0; padding: 0; border-radius: 3px; background: {{p.bg}}; cursor: pointer"></button></sc-for></div></sc-if>
+                <sc-if value="{{r.isSeg}}" hint-placeholder-val="{{ false }}"><div class="seg"><sc-for list="{{r.opts}}" as="o" hint-placeholder-count="3"><button style="background: {{o.bg}}; color: {{o.fg}}" onClick="{{o.pick}}">{{o.name}}</button></sc-for></div></sc-if>
+                <sc-if value="{{r.isBtn}}" hint-placeholder-val="{{ false }}"><button class="btn" style="color: {{r.btnFg}}; border-color: {{r.btnBd}}">{{r.btn}}</button></sc-if>
+                <sc-if value="{{r.isLink}}" hint-placeholder-val="{{ false }}"><button class="lnk">{{r.link}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button></sc-if>
+                <sc-if value="{{r.isSw}}" hint-placeholder-val="{{ true }}"><button class="sw" role="switch" aria-checked="{{r.on}}" aria-label="{{r.label}}" onClick="{{r.flip}}" style="background: {{r.swBg}}; border-color: {{r.swBd}}; justify-content: {{r.swJ}}"><span style="width: 14px; height: 14px; border-radius: 50%; background: {{r.knob}}"></span></button></sc-if>
+              </div>
+            </sc-for>
+          </div></sc-if>
+          <sc-if value="{{s.isTheme}}" hint-placeholder-val="{{ false }}"><div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px">
+            <sc-for list="{{themes}}" as="t" hint-placeholder-count="6">
+              <button class="tile" aria-pressed="{{t.sel}}" onClick="{{t.pick}}" style="border-color: {{t.bd}}; box-shadow: {{t.glow}}; background: {{t.tbg}}; border-style: {{t.bs}}">
+                <div style="padding: 10px; display: flex; flex-direction: column; gap: 10px">
+                  <div style="height: 76px; border-radius: 8px; background: {{t.bg}}; border: 1px {{t.bs}} {{t.line}}; display: flex; overflow: hidden">
+                    <div style="width: 24%; background: {{t.rail}}"></div>
+                    <div style="flex: 1; padding: 9px; display: flex; flex-direction: column; gap: 5px"><span style="height: 6px; width: 60%; border-radius: 3px; background: {{t.fg}}"></span><span style="height: 5px; width: 85%; border-radius: 3px; background: {{t.dim}}"></span><span style="margin-top: auto; height: 8px; width: 34%; border-radius: 3px; background: {{t.ac}}"></span></div>
+                  </div>
+                  <div style="display: flex; align-items: center; justify-content: space-between; padding: 0 2px"><span style="font-size: 13px; color: {{t.nfg}}">{{t.name}}</span><sc-if value="{{t.sel}}" hint-placeholder-val="{{ false }}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7fdcff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12l5 5 9-10"></path></svg></sc-if></div>
+                </div>
+              </button>
+            </sc-for>
+          </div></sc-if>
+        </section>
+      </sc-for>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1720}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { on: {}, seg: {}, rng: {}, theme: "Dark" }; }
+  renderVals() {
+    const ACTIVE = 'Appearance';
+    const I = {
+      general: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4', appearance: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+      keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10', panels: 'M3 5h18v14H3zM9 5v14M15 5v14',
+      projects: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      intelligence: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
+      runbooks: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', automation: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5',
+      integrations: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4', secrets: 'M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l9-9M17 7l3 3',
+      devices: 'M2 5h14v10H2zM6 19h6M9 15v4M18 8h4v12h-4z', usage: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
+    };
+    const GROUPS = [
+      ['You', [['General', 'general'], ['Appearance', 'appearance'], ['Keyboard', 'keyboard'], ['Panels', 'panels']]],
+      ['Work', [['Projects', 'projects'], ['Intelligence', 'intelligence'], ['Runbooks', 'runbooks'], ['Automation', 'automation']]],
+      ['Connections', [['Integrations', 'integrations'], ['Secrets', 'secrets'], ['Devices', 'devices']]],
+      ['Records', [['Usage', 'usage']]]
+    ];
+    const BADGE = { Devices: true };
+    const groups = GROUPS.map(([name, tabs]) => ({ name, tabs: tabs.map(([n, k]) => {
+      const on = n === ACTIVE;
+      return { name: n, d: I[k], cur: on ? 'page' : 'false', fg: on ? '#e9eef8' : '#7a86a0', bg: on ? '#0f1424' : 'transparent', ic: on ? '#7fdcff' : '#7a86a0', badge: !!BADGE[n] };
+    }) }));
+    Object.assign(I, {});
+    const st = this.state;
+    const row = (r) => {
+      const id = r.label;
+      const o = { ...r, d: I[r.i] || r.i, ic: r.danger ? '#ff6b52' : '#7a86a0', fg: r.danger ? '#ff6b52' : '#e9eef8', hint: r.hint || '' };
+      o.isSw = r.t === 'sw'; o.isSeg = r.t === 'seg'; o.isBtn = r.t === 'btn'; o.isLink = r.t === 'link' || !!r.link; o.isRange = r.t === 'range'; o.isVal = r.t === 'val' || !!r.val || o.isRange; o.isKey = !!r.key;
+      if (o.isSw) {
+        const on = st.on[id] ?? r.on;
+        Object.assign(o, { on: on ? 'true' : 'false', swBg: on ? 'rgba(127,220,255,.22)' : '#161c30', swBd: on ? '#7fdcff' : 'rgba(150,180,255,.2)', swJ: on ? 'flex-end' : 'flex-start', knob: on ? '#7fdcff' : '#7a86a0', flip: () => this.setState({ on: { ...st.on, [id]: !on } }) });
+      }
+      if (o.isSeg) {
+        const cur = st.seg[id] ?? r.pick;
+        o.opts = r.opts.map((n) => ({ name: n, bg: n === cur ? '#161c30' : 'transparent', fg: n === cur ? '#e9eef8' : '#7a86a0', pick: () => this.setState({ seg: { ...st.seg, [id]: n } }) }));
+      }
+      if (o.isRange) {
+        const v = st.rng[id] ?? r.pct; o.val = v + '%';
+        o.steps = Array.from({ length: 10 }, (_, k) => ({ lab: id + ' ' + (k + 1) * 10 + '%', bg: (k + 1) * 10 <= v ? '#7fdcff' : '#161c30', pick: () => this.setState({ rng: { ...st.rng, [id]: (k + 1) * 10 } }) }));
+      }
+      if (o.isBtn) { o.btnFg = r.danger ? '#ff6b52' : '#e9eef8'; o.btnBd = r.danger ? 'rgba(255,107,82,.4)' : 'rgba(150,180,255,.2)'; }
+      return o;
+    };
+    const TH = [
+      ['Dark', '#05070d', '#0a0e18', '#98a4bd', '#5d6884', '#7fdcff', 'rgba(150,180,255,.2)'],
+      ['Light', '#f2f5fb', '#e1e8f4', '#3a4560', '#9aa6bd', '#2b8fc0', 'rgba(60,80,120,.2)'],
+      ['Tokyo Night', '#1a1b26', '#24283b', '#a9b1d6', '#565f89', '#7aa2f7', 'rgba(150,180,255,.2)'],
+      ['Dracula', '#282a36', '#343746', '#f8f8f2', '#6272a4', '#bd93f9', 'rgba(90,70,40,.2)'],
+      ['Catppuccin Mocha', '#1e1e2e', '#313244', '#cdd6f4', '#6c7086', '#89b4fa', 'rgba(150,180,255,.2)']
+    ];
+    const curT = st.theme || 'Dark';
+    const themes = TH.map(([name, bg, rail, fg, dim, ac, line]) => {
+      const sel = name === curT;
+      return { name, bg, rail, fg, dim, ac, line, sel, nfg: sel ? '#e9eef8' : '#98a4bd', bd: sel ? '#7fdcff' : 'rgba(150,180,255,.16)', bs: 'solid', tbg: sel ? 'rgba(127,220,255,.06)' : '#0a0e18', glow: sel ? '0 0 0 1px rgba(127,220,255,.35), 0 0 16px rgba(127,220,255,.25)' : 'none', pick: () => this.setState({ theme: name }) };
+    });
+    themes.push({ name: 'Make my own', bg: 'transparent', rail: 'transparent', fg: 'transparent', dim: 'transparent', ac: 'transparent', line: 'rgba(150,180,255,.2)', sel: false, nfg: '#98a4bd', bd: 'rgba(150,180,255,.16)', bs: 'dashed', tbg: 'transparent', glow: 'none', pick: () => {} });
+    Object.assign(I, { globe: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18', cpu: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', doc: 'M6 3h8l4 4v14H6zM14 3v4h4', size: 'M3 19l5-14 5 14M5 14h6M15 19l3-8 3 8M16 17h4', cards: 'M5 6h11v14H5zM8 3h11v14', max: 'M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5', cols: 'M3 4h18v16H3zM12 4v16', group: 'M4 8a2 2 0 0 1 2-2h4l2 2h6a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2z', drop: 'M12 3s6 6.5 6 11a6 6 0 0 1-12 0c0-4.5 6-11 6-11z', type: 'M4 6V4h16v2M12 4v16M9 20h6', book: 'M4 5a2 2 0 0 1 2-2h13v16H6a2 2 0 0 0-2 2zM4 19', code: 'M8 7l-5 5 5 5M16 7l5 5-5 5M14 4l-4 16', music: 'M9 18V5l11-2v13M9 18a3 3 0 1 1-6 0a3 3 0 0 1 6 0zM20 16a3 3 0 1 1-6 0a3 3 0 0 1 6 0z', vol: 'M4 9v6h4l5 4V5L8 9zM16.5 8.5a5 5 0 0 1 0 7', pause: 'M8 5v14M16 5v14', sparkle: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z'});
+    const SECTIONS = [
+      ['Language', [{ i: 'globe', label: 'Language', t: 'link', link: 'Change', val: 'English' }]],
+      ['Appearance', [
+        { i: 'size', label: 'Size', t: 'seg', opts: ['80%', '90%', '100%', '110%', '125%', '150%'], pick: '100%' },
+        { i: 'cards', label: 'Default card size', t: 'seg', opts: ['Usual', 'Wide', 'Full', 'Maximized'], pick: 'Usual' },
+        { i: 'max', label: 'Keep cards maximized', t: 'sw', on: false },
+        { i: 'cols', label: 'Show views side by side on wide windows', t: 'sw', on: true },
+        { i: 'cpu', label: 'Crew model names', t: 'sw', on: true },
+        { i: 'group', label: 'Group crew animation by project', t: 'sw', on: false },
+        { i: 'drop', label: 'Window wash', t: 'range', pct: 40 }
+      ]],
+      ['Theme', null],
+      ['Fonts', [
+        { i: 'type', label: 'App font', t: 'link', link: 'Change', val: 'Space Grotesk' },
+        { i: 'book', label: 'Reading font', t: 'link', link: 'Change', val: 'Same as the app font' },
+        { i: 'code', label: 'Code font', t: 'link', link: 'Change', val: 'JetBrains Mono' }
+      ]],
+      ['Ambient music', [
+        { i: 'music', label: 'Style', t: 'link', link: 'Change', val: 'Orbist' },
+        { i: 'sparkle', label: 'Yours', t: 'link', link: 'Show', val: '2 styles' },
+        { i: 'doc', label: 'Your own music', t: 'btn', btn: 'Describe your own' },
+        { i: 'vol', label: 'Volume', t: 'range', pct: 60 },
+        { i: 'pause', label: "Pause when you're away", t: 'sw', on: true }
+      ]]
+    ];
+    const sections = SECTIONS.map(([name, rows]) => ({ name, isRows: !!rows, isTheme: !rows, rows: rows ? rows.map(row) : [] }));
+    return { groups, sections, themes, title: 'Appearance', lede: 'Size, color, fonts and sound.', hasAction: false, action: { d: '', label: '', go: () => {} } };
+  }
+}
+</script>
+</body>
+</html>

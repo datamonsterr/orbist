@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — Usage</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}svg{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.mono{font-family:'JetBrains Mono',monospace}.sc{display:flex;flex-direction:column;gap:10px}.c2{flex:1;display:flex;flex-direction:column;gap:2px}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.tab{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border:0;border-radius:6px;background:none;color:#7a86a0;font:500 13.5px 'Space Grotesk';cursor:pointer;text-align:start;width:100%}.tab:hover{color:#98a4bd;background:#0a0e18}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}.row+.row{border-top:1px solid rgba(150,180,255,.10)}
+.sw{width:34px;height:20px;border-radius:999px;border:1px solid;display:flex;align-items:center;padding:0 2px;cursor:pointer;flex:none}
+.seg{display:flex;padding:2px;border:1px solid rgba(150,180,255,.16);border-radius:8px;gap:2px}.seg button{height:26px;padding:0 10px;border:0;border-radius:6px;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px;cursor:pointer}.btn:hover{background:#161c30}
+.lnk{border:0;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:4px;padding:0}.lnk:hover{color:#e9eef8}
+.chip{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border:1px solid rgba(150,180,255,.14);border-radius:10px;background:#0a0e18;color:#e9eef8;font:500 13px 'Space Grotesk';cursor:pointer;text-align:start}.chip:hover{background:#161c30}
+.tab:focus-visible,.sw:focus-visible,.btn:focus-visible,.lnk:focus-visible,.chip:focus-visible,.ib:focus-visible,.seg button:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 1560px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
+    <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
+    <span class="kc">Esc</span>
+    <div style="flex: 1"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; display: flex; gap: 40px; padding: 32px 48px 48px; justify-content: center">
+    <nav style="width: 208px; flex: none; display: flex; flex-direction: column; gap: 18px" aria-label="Settings tabs">
+      <button style="height: 34px; border-radius: 10px; border: 1px solid rgba(150,180,255,.16); background: #0a0e18; color: #7a86a0; font: 400 13px 'Space Grotesk'; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: text; text-align: start"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex: 1">Find a setting</span><span class="kc">/</span></button>
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span class="ml" style="padding: 0 10px 6px; color: {{g.nc}}">{{g.name}}</span>
+          <sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3">
+            <button class="tab" style="color: {{t.fg}}; background: {{t.bg}}" aria-current="{{t.cur}}"><svg width="16" height="16" viewBox="0 0 24 24" stroke="{{t.ic}}" stroke-width="1.5" aria-hidden="true"><path d="{{t.d}}"></path></svg><span style="flex: 1">{{t.name}}</span><sc-if value="{{t.badge}}" hint-placeholder-val="{{ true }}"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span></sc-if></button>
+          </sc-for>
+        </div>
+      </sc-for>
+    </nav>
+
+    <main style="width: 880px; display: flex; flex-direction: column; gap: 28px">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <h1 style="margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -0.01em">{{title}}</h1>
+        <span style="font-size: 13px; color: #7a86a0">{{lede}}</span>
+      </div>
+      <sc-if value="{{hasNotice}}" hint-placeholder-val="{{ true }}">
+        <button style="display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(150,180,255,.14); background: none; color: #98a4bd; font: 400 13px 'Space Grotesk'; cursor: pointer; text-align: start"><svg width="16" height="16" viewBox="0 0 24 24" stroke="{{notice.ic}}" stroke-width="1.5" aria-hidden="true"><path d="{{notice.d}}"></path></svg><span style="flex: 1">{{notice.text}}</span><span style="font: 400 11.5px 'JetBrains Mono',monospace; color: #7a86a0">{{notice.meta}}</span><svg width="12" height="12" viewBox="0 0 24 24" stroke="#7a86a0" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button>
+      </sc-if>
+      <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap">
+        <sc-for list="{{ctl}}" as="g" hint-placeholder-count="3"><span class="ml">{{g.k}}</span><div class="seg"><sc-for list="{{g.opts}}" as="o" hint-placeholder-count="3"><button style="background: {{o.bg}}; color: {{o.fg}}" onClick="{{o.pick}}">{{o.name}}</button></sc-for></div></sc-for>
+        <button class="btn">Work: All</button>
+        <span style="flex: 1"></span>
+        <button class="btn" style="border-color: #7fdcff; background: rgba(127,220,255,.10)"><svg width="14" height="14" viewBox="0 0 24 24" stroke="#7fdcff" stroke-width="1.5" aria-hidden="true" ><path d="M12 3l2.600 5.800L21 9.500l-4.500 4.300L17.700 20 12 17l-5.700 3 1.200-6.200L3 9.500l6.400-.7z"></path></svg>Wrapped</button>
+      </div>
+      <div class="box" style="flex-direction: row">
+        <sc-for list="{{reads}}" as="r" hint-placeholder-count="3">
+          <div style="flex: 1; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px"><span class="ml">{{r.k}}</span><span class="mono" style="font-size: 34px; font-weight: 300; letter-spacing: -0.02em">{{r.v}}</span></div>
+        </sc-for>
+      </div>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Daily usage</span>
+        <div class="box" style="padding: 16px 20px 12px; gap: 10px">
+          <div style="display: flex; justify-content: space-between; height: 18px"><span class="mono" style="font-size: 12px; color: #98a4bd">{{dayLabel}}</span><span class="mono" style="font-size: 12px">{{dayVal}}</span></div>
+          <div style="display: flex; align-items: flex-end; gap: 3px; height: 120px"><sc-for list="{{days}}" as="b" hint-placeholder-count="3"><button aria-label="{{b.label}}" onClick="{{b.pick}}" style="flex: 1; height: {{b.h}}; border: 0; padding: 0; border-radius: 2px; background: {{b.bg}}; cursor: pointer"></button></sc-for></div>
+        </div>
+      </section>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Where it went</span>
+        <div class="box" style="padding: 18px 20px; gap: 14px">
+          <div style="display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden"><sc-for list="{{parts}}" as="w" hint-placeholder-count="3"><span style="width: {{w.pct}}; background: {{w.bg}}"></span></sc-for></div>
+          <div style="display: flex; gap: 28px"><sc-for list="{{parts}}" as="w" hint-placeholder-count="3"><span style="display: flex; align-items: center; gap: 8px; font-size: 13px"><span style="width: 8px; height: 8px; border-radius: 2px; background: {{w.bg}}"></span>{{w.name}}<span class="mono" style="font-size: 12px; color: #7a86a0">{{w.pct}}</span></span></sc-for></div>
+        </div>
+      </section>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Tokens per model</span>
+        <div class="box">
+          <sc-for list="{{models}}" as="m" hint-placeholder-count="3">
+            <button class="row" onClick="{{m.pick}}" style="border: 0; background: none; color: #e9eef8; cursor: pointer; min-height: 44px; padding: 8px 16px">
+              <svg width="18" height="18" viewBox="0 0 24 24" stroke="#98a4bd" stroke-width="1.5" aria-hidden="true"><path d="{{m.md}}"></path><path d="{{m.mn}}" fill="#98a4bd" stroke="none"></path></svg>
+              <span class="mono" style="width: 150px; font-size: 12.5px">{{m.name}}</span>
+              <span style="flex: 1; height: 3px; border-radius: 2px; background: #161c30"><span style="display: block; height: 3px; border-radius: 2px; width: {{m.w}}; background: {{m.bar}}"></span></span>
+              <span class="mono" style="width: 64px; text-align: end; font-size: 12.5px; color: #98a4bd">{{m.val}}</span>
+            </button>
+          </sc-for>
+        </div>
+        <span class="ml" style="padding: 8px 0 0 4px">{{sel}} details</span>
+        <div class="box" style="flex-direction: row">
+          <sc-for list="{{cells}}" as="c" hint-placeholder-count="3">
+            <div style="flex: 1; padding: 14px 16px; display: flex; flex-direction: column; gap: 6px"><span class="ml">{{c.k}}</span><span class="mono" style="font-size: 20px; color: {{c.fg}}">{{c.v}}</span></div>
+          </sc-for>
+        </div>
+      </section>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Recent tasks</span>
+        <div style="display: flex; align-items: center; gap: 10px; margin: -4px 0 0 4px"><span class="ml">Sort</span><div class="seg"><sc-for list="{{sortO}}" as="s" hint-placeholder-count="3"><button style="background: {{s.bg}}; color: {{s.fg}}" onClick="{{s.pick}}">{{s.name}}</button></sc-for></div></div>
+        <div class="box">
+          <sc-for list="{{tasks}}" as="t" hint-placeholder-count="3">
+            <div class="row" style="min-height: 46px; padding: 8px 16px"><span style="width: 8px; height: 8px; border-radius: 50%; background: {{t.dc}}; flex: none"></span><span class="mono" style="width: 84px; font-size: 12px; color: #7a86a0">{{t.key}}</span><span style="flex: 1; font-size: 13.5px">{{t.title}}</span><span class="mono" style="font-size: 12px; color: #7a86a0">{{t.model}}</span><span class="mono" style="width: 64px; text-align: end; font-size: 12.5px">{{t.val}}</span></div>
+          </sc-for>
+          <button class="lnk row" style="justify-content: center">See more</button>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1560}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { mode: 'Tokens', per: '30 days', day: -1, model: 0, sort: 'Newest' }; }
+  renderVals() {
+    const ACTIVE = 'Usage';
+    const I = {
+      general: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4', appearance: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+      keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10', panels: 'M3 5h18v14H3zM9 5v14M15 5v14',
+      projects: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      intelligence: 'M12 3l2 6 6 3-6 3-2 6-2-6-6-3 6-3z',
+      runbooks: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', automation: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5',
+      integrations: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4', secrets: 'M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l9-9M17 7l3 3',
+      devices: 'M2 5h14v10H2zM6 19h6M9 15v4M18 8h4v12h-4z', usage: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
+      observe: 'M9 3h6M10 3v6L4 19a1.5 1.5 0 0 0 1.3 2h13.4a1.5 1.5 0 0 0 1.3-2L14 9V3',
+    };
+    const GROUPS = [
+      ['You', [['General', 'general'], ['Appearance', 'appearance'], ['Keyboard', 'keyboard'], ['Panels', 'panels']]],
+      ['Work', [['Projects', 'projects'], ['Intelligence', 'intelligence'], ['Runbooks', 'runbooks'], ['Automation', 'automation']]],
+      ['Connections', [['Integrations', 'integrations'], ['Secrets', 'secrets'], ['Devices', 'devices']]],
+      ['Records', [['Usage', 'usage']]],
+      ['Developer', [['Observe', 'observe']]]
+    ];
+    const groups = GROUPS.map(([name, tabs]) => ({ name, nc: name === 'Developer' ? '#5d6884' : '#7a86a0', tabs: tabs.map(([n, k]) => {
+      const on = n === ACTIVE, dim = name === 'Developer';
+      return { name: n, d: I[k], cur: on ? 'page' : 'false', fg: on ? '#e9eef8' : dim ? '#5d6884' : '#7a86a0', bg: on ? '#0f1424' : 'transparent', ic: on ? '#7fdcff' : dim ? '#5d6884' : '#7a86a0', badge: n === 'Devices' };
+    }) }));
+    const st = this.state;
+
+    const MK = { claude: ['M14.6 12H21.5M13.84 13.84L17.3 17.3M12 14.6V21.5M10.16 13.84L6.7 17.3M9.4 12H2.5M10.16 10.16L6.7 6.7M12 9.4V2.5M13.84 10.16L17.3 6.7', [[21.5, 12], [12, 21.5], [2.5, 12], [12, 2.5]]],
+      codex: ['M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5zM7 9.5l3 2.5-3 2.5M12.5 15h4.5', [[10, 12], [17, 15]]],
+      agy: ['M4 20C4 12.5 7.6 9 12 9s8 3.5 8 11M9 5.5l3-2.5 3 2.5', [[4, 20], [20, 20], [12, 3]]],
+      cursor: ['M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 12v9M12 12l7.8-4.5M12 12L4.2 7.5', [[12, 12], [12, 3], [19.8, 16.5], [4.2, 16.5]]] };
+    const mk = (a) => ({ md: MK[a][0], mn: MK[a][1].map(([x, y]) => 'M' + (x - 1.5) + ' ' + y + 'a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0').join('') });
+    const segO = (opts, cur, set) => opts.map((n) => ({ name: n, bg: n === cur ? '#161c30' : 'transparent', fg: n === cur ? '#e9eef8' : '#7a86a0', pick: () => set(n) }));
+    const per = st.per, mode = st.mode, days = { '7 days': 7, '30 days': 30, '90 days': 90 }[per];
+    const TOT = { 7: 4.2e6, 30: 18.4e6, 90: 51e6 }[days], TASKS = { 7: 21, 30: 84, 90: 230 }[days], RATE = 8.4e-6;
+    const fmt = (n) => mode === 'Tokens' ? (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : Math.round(n / 1e3) + 'k') : '$' + (n * RATE).toFixed(n * RATE < 10 ? 2 : 0);
+    const raw = Array.from({ length: days }, (_, i) => 0.3 + 0.7 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)));
+    const sum = raw.reduce((a, b) => a + b, 0), mx = Math.max(...raw);
+    const sel = st.day < 0 ? days - 1 : Math.min(st.day, days - 1);
+    const dayName = (i) => { const d = new Date(2026, 11, 14 - (days - 1 - i)); return d.toLocaleDateString('en', { month: 'short', day: 'numeric' }); };
+    const dayBars = raw.map((v, i) => ({ h: Math.round(v / mx * 100) + '%', bg: i === sel ? '#7fdcff' : '#98a4bd', label: dayName(i) + ' ' + fmt(v / sum * TOT), pick: () => this.setState({ day: i }) }));
+    const P = [['First mate', 0.34, '#98a4bd'], ['orbist', 0.38, '#7fdcff'], ['docs-site', 0.19, '#7a86a0'], ['Other work', 0.09, '#5d6884']];
+    const M = [['gpt-5.5-codex', 'codex', 0.38], ['claude-sonnet-5-5', 'claude', 0.31], ['gemini-3-pro', 'agy', 0.17], ['composer-2', 'cursor', 0.09]];
+    const mi = st.model;
+    const R = [['Input', 0.52], ['Output', 0.09], ['Cache read', 0.33], ['Cache write', 0.06]];
+    const T = [['FM3K-112', 'Fit routing on one row', 'codex', 0.20, '#98a4bd'], ['FM3K-108', 'Compact record routing', 'claude', 0.31, '#98a4bd'], ['FM3K-097', 'Fix session copy symlinks', 'cursor', 0.05, '#ff6b52'], ['FM3K-121', 'Codex output truncation', 'codex', 0.64, '#ffa257'], ['FM3K-104', 'Linked tool usage', 'claude', 0.12, '#98a4bd']];
+    const tasks = T.map(([key, title, a, f, dc]) => ({ key, title, model: a, dc, f, val: fmt(f * TOT / 12) })).sort((a, b) => st.sort === 'Newest' ? 0 : b.f - a.f);
+    const out = { hasNotice: false, notice: { d: '', ic: '', text: '', meta: '' },
+      ctl: [{ k: 'Show usage as', opts: segO(['Tokens', 'Estimated $'], mode, (n) => this.setState({ mode: n })) }, { k: 'Period', opts: segO(['7 days', '30 days', '90 days'], per, (n) => this.setState({ per: n, day: -1 })) }], sortO: segO(['Newest', 'Highest cost'], st.sort, (n) => this.setState({ sort: n })),
+      reads: [['Total', TOT], ['Per day', TOT / days], ['Per task', TOT / TASKS]].map(([k, v]) => ({ k, v: fmt(v) })),
+      days: dayBars, dayLabel: dayName(sel), dayVal: fmt(raw[sel] / sum * TOT),
+      parts: P.map(([name, f, bg]) => ({ name, pct: Math.round(f * 100) + '%', bg })),
+      models: M.map(([name, a, f], i) => ({ name, ...mk(a), w: Math.round(f / 0.38 * 100) + '%', val: fmt(f * TOT), bar: i === mi ? '#7fdcff' : '#98a4bd', pick: () => this.setState({ model: i }) })),
+      sel: M[mi][0], cells: R.map(([k, f], i) => ({ k, v: fmt(M[mi][2] * TOT * f), fg: i === 0 ? '#7fdcff' : '#e9eef8' })), tasks };
+    return { groups, title: 'Usage', lede: 'What the crew spent, by day, work and model.', ...out };
+  }
+}
+</script>
+</body>
+</html>

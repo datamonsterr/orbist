@@ -1,0 +1,492 @@
+{
+ "v": 3,
+ "createdOnFiles": {
+  "v": 1,
+  "at": "2026-12-14T09:15:30Z"
+ },
+ "title": "Orbist on GPUI — redesign",
+ "launch": {
+  "view": "canvas"
+ },
+ "pages": [
+  {
+   "id": "overview",
+   "name": "Overview"
+  },
+  {
+   "id": "settings",
+   "name": "Settings"
+  },
+  {
+   "id": "panels",
+   "name": "Panels"
+  },
+  {
+   "id": "stage",
+   "name": "Stage views"
+  },
+  {
+   "id": "cards",
+   "name": "Cards and notes"
+  }
+ ],
+ "boards": {
+  "Main.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Main screen — the orbit",
+   "is_interactive": true,
+   "page": "overview"
+  },
+  "States.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 960,
+   "h": 900,
+   "title": "State by motion, not words",
+   "page": "overview"
+  },
+  "Marks.dc.html": {
+   "x": 0,
+   "y": 1100,
+   "w": 1440,
+   "h": 760,
+   "title": "Agent marks and sizes",
+   "page": "overview"
+  },
+  "Notes.dc.html": {
+   "x": 1520,
+   "y": 1100,
+   "w": 960,
+   "h": 1040,
+   "title": "Output notes",
+   "is_interactive": true,
+   "page": "overview"
+  },
+  "Viz.dc.html": {
+   "x": 0,
+   "y": 2260,
+   "w": 1440,
+   "h": 800,
+   "title": "Visualizations for notes",
+   "page": "overview"
+  },
+  "Gpui.dc.html": {
+   "x": 1520,
+   "y": 2260,
+   "w": 960,
+   "h": 1000,
+   "title": "Built on GPUI",
+   "page": "overview"
+  },
+  "Set-General.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1280,
+   "h": 1560,
+   "title": "Settings — General",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Pan-Rails.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Panels — both rails open",
+   "page": "panels"
+  },
+  "Pan-Anatomy.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 1300,
+   "title": "Panel parts and collapsed lines",
+   "page": "panels"
+  },
+  "Pan-Details.dc.html": {
+   "x": 0,
+   "y": 1520,
+   "w": 1440,
+   "h": 1000,
+   "title": "Batches, Knowledge and Automation panels",
+   "page": "panels"
+  },
+  "Set-Appearance.dc.html": {
+   "x": 1360,
+   "y": 0,
+   "w": 1280,
+   "h": 1720,
+   "title": "Settings — Appearance",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Keyboard.dc.html": {
+   "x": 2720,
+   "y": 0,
+   "w": 1280,
+   "h": 1900,
+   "title": "Settings — Keyboard",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Panels.dc.html": {
+   "x": 4080,
+   "y": 0,
+   "w": 1280,
+   "h": 1040,
+   "title": "Settings — Panels",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Projects.dc.html": {
+   "x": 5440,
+   "y": 0,
+   "w": 1280,
+   "h": 1060,
+   "title": "Settings — Projects",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-ProjectPage.dc.html": {
+   "x": 0,
+   "y": 2120,
+   "w": 1280,
+   "h": 1900,
+   "title": "Settings — a project's page",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Intelligence.dc.html": {
+   "x": 1360,
+   "y": 2120,
+   "w": 1280,
+   "h": 1200,
+   "title": "Settings — Intelligence: accounts",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Models.dc.html": {
+   "x": 2720,
+   "y": 2120,
+   "w": 1280,
+   "h": 1660,
+   "title": "Settings — Intelligence: models and routing",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Runbooks.dc.html": {
+   "x": 4080,
+   "y": 2120,
+   "w": 1280,
+   "h": 1720,
+   "title": "Settings — Runbooks",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Automation.dc.html": {
+   "x": 5440,
+   "y": 2120,
+   "w": 1280,
+   "h": 880,
+   "title": "Settings — Automation",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-AutomationRule.dc.html": {
+   "x": 0,
+   "y": 4240,
+   "w": 1280,
+   "h": 940,
+   "title": "Settings — an automation rule",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Crd-Kinds.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 1850,
+   "title": "Card kinds",
+   "page": "cards",
+   "is_interactive": true
+  },
+  "Crd-Attention.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 1250,
+   "title": "Attention cards",
+   "page": "cards",
+   "is_interactive": true
+  },
+  "Crd-Merge.dc.html": {
+   "x": 0,
+   "y": 2070,
+   "w": 1440,
+   "h": 1400,
+   "title": "Merge, after-merge and plan cards",
+   "page": "cards",
+   "is_interactive": true
+  },
+  "Crd-Actions.dc.html": {
+   "x": 1520,
+   "y": 2070,
+   "w": 1440,
+   "h": 1500,
+   "title": "Required action, setup, secrets and consent",
+   "page": "cards",
+   "is_interactive": true
+  },
+  "Crd-Guides.dc.html": {
+   "x": 0,
+   "y": 3790,
+   "w": 1440,
+   "h": 1500,
+   "title": "Question stepper, welcome, what's new, panel card",
+   "page": "cards",
+   "is_interactive": true
+  },
+  "Stg-FirstRun.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "First run",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Greeting.dc.html": {
+   "x": 1520,
+   "y": 0,
+   "w": 1440,
+   "h": 900,
+   "title": "Stage greeting",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Input.dc.html": {
+   "x": 0,
+   "y": 1120,
+   "w": 1440,
+   "h": 1500,
+   "title": "The input, last turn and notices",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Search.dc.html": {
+   "x": 1520,
+   "y": 1120,
+   "w": 1440,
+   "h": 900,
+   "title": "Command search",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-TopBar.dc.html": {
+   "x": 0,
+   "y": 2840,
+   "w": 1440,
+   "h": 1010,
+   "title": "Top bar and its popovers",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Board.dc.html": {
+   "x": 1520,
+   "y": 2840,
+   "w": 1440,
+   "h": 900,
+   "title": "Task board",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Record.dc.html": {
+   "x": 0,
+   "y": 4070,
+   "w": 1440,
+   "h": 900,
+   "title": "Task record and its tabs",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Browser.dc.html": {
+   "x": 1520,
+   "y": 4070,
+   "w": 1440,
+   "h": 900,
+   "title": "Task browser",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Knowledge.dc.html": {
+   "x": 0,
+   "y": 5190,
+   "w": 1440,
+   "h": 900,
+   "title": "Knowledge browser",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Stack.dc.html": {
+   "x": 1520,
+   "y": 5190,
+   "w": 1440,
+   "h": 1080,
+   "title": "Stack, list and conversation",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Stg-Viewer.dc.html": {
+   "x": 0,
+   "y": 6490,
+   "w": 1440,
+   "h": 900,
+   "title": "File and picture viewer",
+   "page": "stage",
+   "is_interactive": true
+  },
+  "Set-Integrations.dc.html": {
+   "x": 1360,
+   "y": 4240,
+   "w": 1280,
+   "h": 1240,
+   "title": "Settings — Integrations",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Secrets.dc.html": {
+   "x": 2720,
+   "y": 4240,
+   "w": 1280,
+   "h": 1100,
+   "title": "Settings — Secrets",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Devices.dc.html": {
+   "x": 4080,
+   "y": 4240,
+   "w": 1280,
+   "h": 1580,
+   "title": "Settings — Devices",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Usage.dc.html": {
+   "x": 5440,
+   "y": 4240,
+   "w": 1280,
+   "h": 1560,
+   "title": "Settings — Usage",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Set-Observe.dc.html": {
+   "x": 0,
+   "y": 6040,
+   "w": 1280,
+   "h": 920,
+   "title": "Settings — Observe (development builds)",
+   "page": "settings",
+   "is_interactive": true
+  },
+  "Brand.dc.html": {
+   "x": 0,
+   "y": 3460,
+   "w": 1440,
+   "h": 700,
+   "title": "Orbist mark",
+   "page": "overview"
+  }
+ },
+ "order": [
+  "Main.dc.html",
+  "States.dc.html",
+  "Marks.dc.html",
+  "Notes.dc.html",
+  "Viz.dc.html",
+  "Gpui.dc.html",
+  "Set-General.dc.html",
+  "Pan-Rails.dc.html",
+  "Pan-Anatomy.dc.html",
+  "Pan-Details.dc.html",
+  "Set-Appearance.dc.html",
+  "Set-Keyboard.dc.html",
+  "Set-Panels.dc.html",
+  "Set-Projects.dc.html",
+  "Set-ProjectPage.dc.html",
+  "Set-Intelligence.dc.html",
+  "Set-Models.dc.html",
+  "Set-Runbooks.dc.html",
+  "Set-Automation.dc.html",
+  "Set-AutomationRule.dc.html",
+  "Crd-Kinds.dc.html",
+  "Crd-Attention.dc.html",
+  "Crd-Merge.dc.html",
+  "Crd-Actions.dc.html",
+  "Crd-Guides.dc.html",
+  "Stg-FirstRun.dc.html",
+  "Stg-Greeting.dc.html",
+  "Stg-Input.dc.html",
+  "Stg-Search.dc.html",
+  "Stg-TopBar.dc.html",
+  "Stg-Board.dc.html",
+  "Stg-Record.dc.html",
+  "Stg-Browser.dc.html",
+  "Stg-Knowledge.dc.html",
+  "Stg-Stack.dc.html",
+  "Stg-Viewer.dc.html",
+  "Set-Integrations.dc.html",
+  "Set-Secrets.dc.html",
+  "Set-Devices.dc.html",
+  "Set-Usage.dc.html",
+  "Set-Observe.dc.html",
+  "Brand.dc.html"
+ ],
+ "notes": {
+  "title": {
+   "x": 0,
+   "y": -300,
+   "text": "Orbist · GPUI redesign",
+   "kind": "title1",
+   "maxW": 2480,
+   "page": "overview"
+  },
+  "settitle": {
+   "x": 0,
+   "y": -300,
+   "text": "Settings, tab by tab",
+   "kind": "title1",
+   "maxW": 6720,
+   "page": "settings"
+  },
+  "pantitle": {
+   "x": 0,
+   "y": -300,
+   "text": "Panels",
+   "kind": "title1",
+   "maxW": 2960,
+   "page": "panels"
+  },
+  "cardtitle": {
+   "x": 0,
+   "y": -300,
+   "text": "Cards and notes",
+   "kind": "title1",
+   "maxW": 2960,
+   "page": "cards"
+  },
+  "stagetitle": {
+   "x": 0,
+   "y": -300,
+   "text": "Stage views and functions",
+   "kind": "title1",
+   "maxW": 2960,
+   "page": "stage"
+  }
+ },
+ "designSystems": []
+}

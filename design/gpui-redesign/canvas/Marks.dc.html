@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Agent marks and sizes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.pod{position:relative;display:block;border-radius:50%;flex:none}.pod>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.pod>svg.g{inset:20%;width:60%;height:60%}
+.sp{animation:sp 1.4s linear infinite}@keyframes sp{to{rotate:360deg}}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.chip{font:400 11px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.16);border-radius:6px;padding:4px 8px}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 760px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; padding: 48px; display: flex; flex-direction: column; gap: 32px">
+  <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="ml">Agent marks</span>
+      <h1 style="margin: 0; font-size: 32px; font-weight: 400; letter-spacing: -0.01em">Each agent's mark, redrawn as wireframe</h1>
+      <p style="margin: 0; font-size: 14px; color: #98a4bd; max-width: 640px; line-height: 1.5">Every mark shares the first mate's line art, so the crew looks like one family instead of a row of vendor logos.</p>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 520px">
+      <span class="chip">24-unit grid</span><span class="chip">1.5 px stroke</span><span class="chip">round caps</span><span class="chip">nodes at the tips</span><span class="chip">back plane 28% · +1.1</span><span class="chip">currentColor</span>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 12px">
+    <sc-for list="{{marks}}" as="k" hint-placeholder-count="6">
+      <div style="background: #0a0e18; border: 1px solid rgba(150,180,255,.14); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 14px">
+        <svg viewBox="-2 -2 28 28" width="100%" fill="none" stroke-linecap="round" stroke-linejoin="round" role="img" aria-label="{{k.name}} mark on its grid">
+          <path d="M0 0H24V24H0ZM0 6H24M0 12H24M0 18H24M6 0V24M12 0V24M18 0V24" stroke="rgba(150,180,255,.07)" stroke-width=".1"></path>
+          <circle cx="12" cy="12" r="10" stroke="rgba(150,180,255,.16)" stroke-width=".12" stroke-dasharray=".5 .5"></circle>
+          <path d="{{k.d}}" stroke="#2e6a8c" stroke-width=".55" transform="translate(1.1 1.1)"></path>
+          <path d="{{k.d}}" stroke="#7fdcff" stroke-width=".55"></path>
+          <path d="{{k.nd}}" fill="#e9f8ff"></path>
+        </svg>
+        <div style="display: flex; align-items: baseline; justify-content: space-between">
+          <span style="font-size: 15px; font-weight: 500">{{k.name}}</span>
+          <span style="font: 400 11px 'JetBrains Mono',monospace; color: #7a86a0">{{k.cli}}</span>
+        </div>
+        <div style="display: flex; align-items: center; gap: 12px; padding-top: 12px; border-top: 1px solid rgba(150,180,255,.10)">
+          <div class="pod" style="width: 32px; height: 32px; color: #7fdcff; opacity: .55" aria-label="{{k.name}} queued"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-dasharray="2 5" vector-effect="non-scaling-stroke"></circle></svg><svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{k.d}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg></div>
+          <div class="pod" style="width: 32px; height: 32px; color: #ffa257; filter: drop-shadow(0 0 6px rgba(255,148,66,.5))" aria-label="{{k.name}} working"><svg class="sp" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-opacity=".18" vector-effect="non-scaling-stroke"></circle><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="30 108" vector-effect="non-scaling-stroke"></circle></svg><svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{k.d}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg></div>
+          <div class="pod" style="width: 32px; height: 32px; color: #7fdcff; filter: drop-shadow(0 0 6px rgba(127,220,255,.5))" aria-label="{{k.name}} asking"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="rgba(127,220,255,.12)" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"></circle></svg><svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{k.d}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg></div>
+          <div class="pod" style="width: 32px; height: 32px; color: #ff6b52" aria-label="{{k.name}} failed"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-opacity=".7" stroke-dasharray="9 7" vector-effect="non-scaling-stroke"></circle></svg><svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{k.d}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg></div>
+        </div>
+      </div>
+    </sc-for>
+  </div>
+
+  <div style="display: flex; flex-direction: column; gap: 16px">
+    <div style="display: flex; align-items: baseline; gap: 16px">
+      <span class="ml">Size is complexity</span>
+      <span style="font-size: 13px; color: #98a4bd">Read from the crewmate's own plan; it grows over 360 ms when the plan grows.</span>
+    </div>
+    <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+      <sc-for list="{{sizes}}" as="s" hint-placeholder-count="4">
+        <div style="background: #0a0e18; border: 1px solid rgba(150,180,255,.14); border-radius: 16px; padding: 20px; display: flex; align-items: center; gap: 20px; min-height: 112px">
+          <div style="width: 64px; height: 64px; display: grid; place-items: center; flex: none">
+            <div class="pod" style="width: {{s.px}}px; height: {{s.px}}px; color: #ffa257; filter: drop-shadow(0 0 6px rgba(255,148,66,.45))"><svg class="sp" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-opacity=".18" vector-effect="non-scaling-stroke"></circle><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-dasharray="30 108" vector-effect="non-scaling-stroke"></circle></svg><svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{claude}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg></div>
+          </div>
+          <div style="display: flex; flex-direction: column; gap: 6px">
+            <span style="font: 500 13px 'JetBrains Mono',monospace; color: #e9eef8">{{s.k}} · {{s.px}} px</span>
+            <span style="font-size: 13px; color: #98a4bd; line-height: 1.4">{{s.what}}</span>
+          </div>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const M = [
+      { name: 'Claude', cli: 'claude', d: 'M14.6 12H21.5M13.84 13.84L17.3 17.3M12 14.6V21.5M10.16 13.84L6.7 17.3M9.4 12H2.5M10.16 10.16L6.7 6.7M12 9.4V2.5M13.84 10.16L17.3 6.7', n: [[21.5,12],[12,21.5],[2.5,12],[12,2.5]] },
+      { name: 'Codex', cli: 'codex', d: 'M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5zM7 9.5l3 2.5-3 2.5M12.5 15h4.5', n: [[10,12],[17,15]] },
+      { name: 'Antigravity', cli: 'agy', d: 'M4 20C4 12.5 7.6 9 12 9s8 3.5 8 11M9 5.5l3-2.5 3 2.5', n: [[4,20],[20,20],[12,3]] },
+      { name: 'Cursor', cli: 'cursor', d: 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 12v9M12 12l7.8-4.5M12 12L4.2 7.5', n: [[12,12],[12,3],[19.8,16.5],[4.2,16.5]] },
+      { name: 'Grok', cli: 'grok', d: 'M18.5 12a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0zM3.5 20.5L20.5 3.5', n: [[3.5,20.5],[20.5,3.5]] },
+      { name: 'Pi', cli: 'pi', d: 'M4 7.5h16M8.5 7.5v12M15.5 7.5v9.5a2.5 2.5 0 0 0 2.5 2.5', n: [[4,7.5],[20,7.5],[8.5,19.5]] }
+    ];
+    const nd = (n) => n.map(([x, y]) => 'M' + (x - 0.9) + ' ' + y + 'a.9 .9 0 1 0 1.8 0a.9 .9 0 1 0-1.8 0').join('');
+    const marks = M.map((k) => ({ ...k, nd: nd(k.n) }));
+    const sizes = [
+      { k: 'S', px: 24, what: 'One step, one file. A rename, a bump.' },
+      { k: 'M', px: 32, what: 'A few steps in one area of one repository.' },
+      { k: 'L', px: 44, what: 'Several steps across many files, with tests.' },
+      { k: 'XL', px: 58, what: 'A long plan across repositories or saved data.' }
+    ];
+    return { marks, sizes, claude: M[0].d };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Panels — both rails open</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ob{position:absolute;left:0;top:0;offset-path:path('M700 250A320 96 0 1 1 60 250A320 96 0 1 1 700 250');offset-rotate:0deg;animation:orb 64s linear infinite}
+@keyframes orb{0%{offset-distance:0%;scale:.96;z-index:3;opacity:1}25%{scale:1.06;opacity:1}49.9%{z-index:3}50%{scale:.96;z-index:1;opacity:.85}75%{scale:.8;opacity:.5}100%{offset-distance:100%;scale:.96;z-index:1;opacity:1}}
+.at{position:absolute;translate:-50% -50%}
+.pod{position:relative;display:block;border:0;padding:0;background:none;cursor:pointer;border-radius:50%}
+.pod>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.pod>svg.g{inset:20%;width:60%;height:60%}
+.pod:focus-visible,.ib:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+.w{color:#ffa257;filter:drop-shadow(0 0 6px rgba(255,148,66,.5))}.i{color:#7fdcff;opacity:.5}.a{color:#7fdcff;filter:drop-shadow(0 0 8px rgba(127,220,255,.55))}.f{color:#ff6b52}.d{color:#7fdcff}
+.sp{animation:sp 1.4s linear infinite}@keyframes sp{to{rotate:360deg}}
+.th{animation:th 1.1s ease-in-out infinite}@keyframes th{50%{scale:1.08}}
+.bc{opacity:.25;animation:bc 3.2s ease-in-out infinite}@keyframes bc{50%{opacity:.85;scale:1.06}}
+.fl{animation:fl 5s steps(1) infinite}@keyframes fl{0%,90%{opacity:1}92%{opacity:.35}94%{opacity:1}96%{opacity:.5}98%{opacity:1}}
+.dash{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-16}}
+.rA{transform-origin:100px 100px;animation:rg 90s linear infinite}.rB{transform-origin:100px 100px;animation:rg 54s linear infinite reverse}@keyframes rg{to{transform:rotate(360deg)}}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+.pod svg{fill:none;stroke:currentColor;stroke-linecap:round;stroke-linejoin:round}.pod circle,.pod path{vector-effect:non-scaling-stroke}
+.rw{display:flex;align-items:center;gap:8px;height:30px;padding:0 14px;border:0;background:none;color:#e9eef8;width:100%;text-align:start;cursor:pointer;font-family:'Space Grotesk',sans-serif;min-width:0}.rw:hover{background:#161c30}
+.tt{flex:1;min-width:0;font-size:12.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.pnl{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column;flex:none}.ph{display:flex;align-items:center;gap:6px;height:40px;padding:0 10px 0 6px}
+.chip{display:flex;align-items:center;gap:4px;font:500 11.5px 'JetBrains Mono',monospace}.slow{animation:sp 8s linear infinite}
+.mo{font:400 11px "JetBrains Mono",monospace;color:#5d6884;flex:none}.ell{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+</style>
+</helmet>
+<div style="width: 100%; height: 900px; display: flex; flex-direction: column; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; overflow: hidden; position: relative">
+  <!-- title bar (gpui_component::TitleBar) -->
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-bottom: 1px solid rgba(150,180,255,.12)">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7fdcff" stroke-width="1.6" aria-hidden="true"><path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"></path><path d="M12 7l4.3 2.5v5L12 17l-4.3-2.5v-5z" stroke="#38aae6"></path><circle cx="12" cy="12" r="1.3" fill="#7fdcff" stroke="none"></circle></svg>
+    <button class="ib" style="width: auto; padding: 0 8px; gap: 6px; display: flex; align-items: center; font: 500 12.5px 'Space Grotesk'; color: #e9eef8" aria-label="Project focus">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+      orbist
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+    </button>
+    <div style="flex: 1"></div>
+    <button class="ib" style="width: auto; padding: 0 8px; gap: 8px; display: flex; align-items: center" aria-label="Search tasks">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="kc">⌘K</span>
+    </button>
+    <button class="ib" aria-label="Open task board"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"></rect><rect x="10" y="4" width="5" height="10" rx="1.5"></rect><rect x="17" y="4" width="4" height="7" rx="1.5"></rect></svg></button>
+    <button class="ib" aria-label="Settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg></button>
+    <div style="width: 1px; height: 18px; background: rgba(150,180,255,.16); margin: 0 4px"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+  <div style="flex: 1; display: flex; min-height: 0">
+    <!-- left rail 300 -->
+    <div style="width: 300px; flex: none; border-inline-end: 1px solid rgba(150,180,255,.12); display: flex; flex-direction: column; justify-content: flex-end; gap: 12px; padding: 12px">
+      <div style="height: 88px; border: 1px dashed rgba(150,180,255,.28); border-radius: 16px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 16px; position: relative">
+        <span style="display:flex;align-items:center;gap:8px;font-size:13px;color:#e9eef8"><span style="color:#7fdcff"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14M5 12h14"></path></svg></span>Create your own panel</span>
+        <span style="font-size:12px;color:#7a86a0">Tell your first mate what this should show</span>
+        <button style="position:absolute;top:8px;inset-inline-end:10px;border:0;background:none;color:#5d6884;font:400 11.5px 'Space Grotesk';cursor:pointer">Hide</button>
+      </div>
+      <div style="background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column;flex:none">
+        <div class="ph"><button class="ib" style="width:24px;height:24px" onClick="{{toggleAc}}" aria-label="Show or hide Activity"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" style="rotate: {{acRot}}"><path d="M9 6l6 6-6 6"></path></svg></button><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 12h-4l-3 8L9 4l-3 8H2"></path></svg><span class="ml" style="color:#98a4bd">Activity</span><span style="flex:1"></span><span class="chip" aria-label="FM3K-120 is asking you, 2 minutes ago"><svg class="bc" width="14" height="14" viewBox="0 0 24 24" fill="rgba(127,220,255,.15)" stroke="#7fdcff" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z"></path><path d="M12 11v2"></path></svg><span style="color:#5d6884">2m</span></span></div>
+        <sc-if value="{{acOpen}}" hint-placeholder-val="{{ true }}"><div style="position:relative;flex:1;min-height:0;overflow:hidden;padding:4px 14px 12px 14px;display:flex;flex-direction:column;justify-content:flex-end">
+          <div style="position:absolute;top:0;bottom:12px;inset-inline-start:19px;width:1px;background:rgba(150,180,255,.16)"></div>
+          <sc-for list="{{events}}" as="e" hint-placeholder-count="10">
+            <div style="display:flex;align-items:center;gap:10px;height:30px;position:relative">
+              <span style="width:11px;height:11px;display:grid;place-items:center;background:#0a0e18;flex:none;position:relative;z-index:1"><span style="width:7px;height:7px;border-radius:50%;background:{{e.col}}"></span></span>
+              <span class="mo">{{e.key}}</span>
+              <span class="ell" style="font-size:12.5px;color:{{e.tc}}">{{e.text}}</span>
+              <span class="mo">{{e.age}}</span>
+            </div>
+          </sc-for>
+        </div></sc-if>
+      </div>
+    </div>
+
+    <!-- stage -->
+    <div style="flex: 1; display: flex; align-items: center; justify-content: center; position: relative; min-width: 0; overflow: hidden">
+      <div style="position: relative; width: 760px; height: 620px; flex: none; transform: scale(.9)">
+        <svg width="760" height="620" style="position: absolute; inset: 0; z-index: 0" fill="none" aria-hidden="true"><ellipse cx="380" cy="250" rx="320" ry="96" stroke="rgba(150,180,255,.12)"></ellipse></svg>
+        <div style="position: absolute; left: 215px; top: 85px; width: 330px; height: 330px; border-radius: 50%; background: radial-gradient(circle, rgba(127,220,255,.14), rgba(127,220,255,0) 62%); z-index: 2; pointer-events: none"></div>
+        <svg viewBox="0 0 200 200" style="position: absolute; left: 290px; top: 160px; width: 180px; height: 180px; z-index: 2; overflow: visible" fill="none" stroke="#7fdcff" stroke-linecap="round" role="img" aria-label="First mate">
+          <g class="rA"><path d="M38 38H162V162H38ZM100 10L190 100L100 190L10 100Z" stroke-width="1.1" opacity=".55"></path><path d="M38 38L100 10L162 38L190 100L162 162L100 190L38 162L10 100Z" stroke-width=".8" opacity=".3"></path></g>
+          <g class="rB"><path d="M70 70H130V130H70ZM100 54L146 100L100 146L54 100Z" stroke-width="1.3" opacity=".85"></path></g>
+          <circle cx="100" cy="100" r="11" stroke-width="1" opacity=".5"></circle><circle cx="100" cy="100" r="4.5" fill="#e9f8ff" stroke="none" style="filter: drop-shadow(0 0 6px #7fdcff)"></circle>
+        </svg>
+        <sc-for list="{{orbit}}" as="c" hint-placeholder-count="3">
+          <div class="ob" style="animation-delay: {{c.delay}}; offset-distance: {{c.dist}}">
+            <span class="pod {{c.cls}}" style="width: {{c.px}}px; height: {{c.px}}px; flex: none" aria-hidden="true"><sc-if value="{{c.isW}}" hint-placeholder-val="{{ true }}"><svg class="sp" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" stroke-opacity=".18"></circle><circle cx="24" cy="24" r="22" stroke-width="1.6" stroke-dasharray="30 108"></circle></svg></sc-if><svg class="g {{c.gcls}}" viewBox="0 0 24 24"><path d="{{c.d}}" stroke-width="1.5"></path><path d="{{c.nd}}" fill="currentColor" stroke="none"></path></svg></span>
+          </div>
+        </sc-for>
+        <div class="at" style="left: 300px; top: 418px; z-index: 4"><span class="pod {{ask.cls}}" style="width: {{ask.px}}px; height: {{ask.px}}px; flex: none" aria-hidden="true"><sc-if value="{{ask.isA}}" hint-placeholder-val="{{ false }}"><svg class="bc" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="rgba(127,220,255,.10)" stroke-width="1.5"></circle></svg></sc-if><svg class="g {{ask.gcls}}" viewBox="0 0 24 24"><path d="{{ask.d}}" stroke-width="1.5"></path><path d="{{ask.nd}}" fill="currentColor" stroke="none"></path></svg></span></div>
+        <svg width="760" height="620" style="position: absolute; inset: 0; z-index: 3; pointer-events: none" fill="none" aria-hidden="true"><path d="M700 250A320 96 0 0 1 60 250" stroke="rgba(150,180,255,.22)"></path></svg>
+      </div>
+      <span class="ml" style="position:absolute;bottom:16px">rows on both rails wear the same marks as the orbit</span>
+    </div>
+
+    <!-- right rail 300 -->
+    <div style="width: 300px; flex: none; border-inline-start: 1px solid rgba(150,180,255,.12); display: flex; flex-direction: column; justify-content: flex-end; gap: 10px; padding: 12px">
+      <div class="pnl">
+        <div class="ph"><button class="ib" style="width:24px;height:24px" onClick="{{toggleTasks}}" aria-expanded="{{tasksOpenS}}" aria-label="Show or hide Tasks"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" style="rotate: {{tasksRot}}"><path d="M9 6l6 6-6 6"></path></svg></button><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"></path></svg><span class="ml" style="color:#98a4bd">Tasks</span><span style="flex:1"></span><sc-for list="{{chips}}" as="c" hint-placeholder-count="4"><span class="chip" aria-label="{{c.label}}"><svg class="{{c.cls}}" width="14" height="14" viewBox="0 0 24 24" fill="{{c.fill}}" stroke="{{c.col}}" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.d}}" stroke-dasharray="{{c.dash}}"></path><path d="{{c.d2}}" stroke-opacity="{{c.op2}}"></path></svg><span style="color: {{c.fg}}">{{c.n}}</span></span></sc-for><sc-if value="{{tasksOpen}}" hint-placeholder-val="{{ true }}"><button class="ib" style="width:24px;height:24px" aria-label="Search tasks, ⇧⌘F"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg></button></sc-if></div>
+        <sc-if value="{{tasksOpen}}" hint-placeholder-val="{{ true }}">
+        <div style="display:flex;flex-direction:column;padding:2px 0 8px">
+        <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+          <div style="padding:8px 14px 2px"><span class="ml" style="color:{{g.col}}">{{g.name}}</span></div>
+          <sc-for list="{{g.rows}}" as="r" hint-placeholder-count="2">
+            <button class="rw" aria-label="{{r.key}} {{r.title}}">
+              <span class="pod {{r.cls}}" style="width: 18px; height: 18px; flex: none" aria-hidden="true"><sc-if value="{{r.isW}}" hint-placeholder-val="{{ true }}"><svg class="sp" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" stroke-opacity=".18"></circle><circle cx="24" cy="24" r="22" stroke-width="1.6" stroke-dasharray="30 108"></circle></svg></sc-if><sc-if value="{{r.isI}}" hint-placeholder-val="{{ false }}"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" stroke-dasharray="2 5"></circle></svg></sc-if><sc-if value="{{r.isA}}" hint-placeholder-val="{{ false }}"><svg class="bc" viewBox="0 0 48 48"><circle cx="24" cy="24" r="23" fill="rgba(127,220,255,.10)" stroke-width="1.5"></circle></svg></sc-if><sc-if value="{{r.isD}}" hint-placeholder-val="{{ false }}"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="rgba(127,220,255,.14)" stroke-opacity=".5"></circle></svg></sc-if><svg class="g {{r.gcls}}" viewBox="0 0 24 24"><path d="{{r.d}}" stroke-width="1.5"></path></svg></span>
+              <span class="mo" style="color:#7a86a0;flex:none">{{r.key}}</span>
+              <span class="tt">{{r.title}}</span>
+              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#5d6884" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" style="flex:none;opacity:{{r.tagOp}}" aria-label="{{r.word}}"><path d="{{r.tagD}}"></path></svg>
+            </button>
+          </sc-for>
+        </sc-for>
+        </div>
+        </sc-if>
+      </div>
+      <div class="pnl">
+        <div class="ph"><button class="ib" style="width:24px;height:24px" onClick="{{toggleKn}}" aria-label="Show or hide Knowledge"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" style="rotate: {{knRot}}"><path d="M9 6l6 6-6 6"></path></svg></button><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.5" aria-hidden="true"><circle cx="6" cy="6" r="2"></circle><circle cx="18" cy="8" r="2"></circle><circle cx="10" cy="18" r="2"></circle><path d="M7.8 6.7l8.3 1M17 9.8l-5.6 6.6M6.6 7.9l2.8 8.2"></path></svg><span class="ml" style="color:#98a4bd">Knowledge</span><span style="flex:1"></span><span class="chip" aria-label="12 directions"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M5 19L19 5M19 5h-7M19 5v7"></path></svg><span style="color:#98a4bd">12</span></span></div>
+        <sc-if value="{{knOpen}}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;padding:0 0 8px"><sc-for list="{{kn}}" as="k" hint-placeholder-count="3"><button class="rw"><span style="width:6px;height:6px;border-radius:50%;background:#7fdcff;flex:none;opacity:{{k.op}}"></span><span class="tt">{{k.t}}</span><span class="mo" style="color:#5d6884;flex:none">{{k.p}}</span></button></sc-for></div></sc-if>
+      </div>
+      <div class="pnl">
+        <div class="ph"><button class="ib" style="width:24px;height:24px" onClick="{{toggleAu}}" aria-label="Show or hide Automation"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" stroke-linecap="round" aria-hidden="true" style="rotate: {{auRot}}"><path d="M9 6l6 6-6 6"></path></svg></button><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"></path></svg><span class="ml" style="color:#98a4bd">Automation</span><span style="flex:1"></span><span class="chip" aria-label="1 active"><svg class="sp" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7fdcff" stroke-width="1.8" stroke-linecap="round" aria-hidden="true" style="animation-duration: 6s"><path d="M21 12a9 9 0 1 1-3-6.7M21 4v5h-5"></path></svg><span style="color:#e9eef8">1</span></span><span class="chip" aria-label="2 paused"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M9 6v12M15 6v12"></path></svg><span style="color:#98a4bd">2</span></span><span class="chip" aria-label="2 kept running"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="M4 7h16v12H4zM9 7V4h6v3"></path></svg><span style="color:#98a4bd">2</span></span></div>
+        <sc-if value="{{auOpen}}" hint-placeholder-val="{{ false }}"><div style="display:flex;flex-direction:column;padding:0 0 8px"><sc-for list="{{au}}" as="k" hint-placeholder-count="3"><button class="rw"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="{{k.c}}" stroke-width="1.6" stroke-linecap="round" style="flex:none" aria-hidden="true"><path d="{{k.d}}"></path></svg><span class="tt">{{k.t}}</span><span class="mo" style="color:#5d6884;flex:none">{{k.w}}</span></button></sc-for></div></sc-if>
+      </div>
+    </div>
+  </div>
+  <!-- status bar -->
+  <div style="height: 28px; display: flex; align-items: center; gap: 16px; padding: 0 14px; border-top: 1px solid rgba(150,180,255,.12); font: 400 11px 'JetBrains Mono',monospace; color: #7a86a0">
+    <span style="display: flex; align-items: center; gap: 6px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="7" r="2"></circle><path d="M6 7v10M18 9c0 5-12 3-12 8"></path></svg>main</span>
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 6px; height: 6px; border-radius: 50%; background: #7fdcff"></span>this computer</span>
+    <div style="flex: 1"></div>
+    <sc-for list="{{quota}}" as="q" hint-placeholder-count="3">
+      <span style="display: flex; align-items: center; gap: 6px" aria-label="{{q.label}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="{{q.d}}"></path></svg><span style="width: 40px; height: 3px; border-radius: 2px; background: #161c30; display: block; overflow: hidden"><span style="display: block; height: 3px; width: {{q.pct}}; background: {{q.col}}"></span></span></span>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { ac: true, tasks: true, kn: false, au: false }; }
+  renderVals() {
+    const M = {
+      claude: { d: 'M14.6 12H21.5M13.84 13.84L17.3 17.3M12 14.6V21.5M10.16 13.84L6.7 17.3M9.4 12H2.5M10.16 10.16L6.7 6.7M12 9.4V2.5M13.84 10.16L17.3 6.7', n: [[21.5,12],[12,21.5],[2.5,12],[12,2.5]] },
+      codex: { d: 'M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5zM7 9.5l3 2.5-3 2.5M12.5 15h4.5', n: [[10,12],[17,15]] },
+      agy: { d: 'M4 20C4 12.5 7.6 9 12 9s8 3.5 8 11M9 5.5l3-2.5 3 2.5', n: [[4,20],[20,20],[12,3]] },
+      cursor: { d: 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 12v9M12 12l7.8-4.5M12 12L4.2 7.5', n: [[12,12],[12,3],[19.8,16.5],[4.2,16.5]] },
+      grok: { d: 'M18.5 12a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0zM3.5 20.5L20.5 3.5', n: [[3.5,20.5],[20.5,3.5]] },
+      pi: { d: 'M4 7.5h16M8.5 7.5v12M15.5 7.5v9.5a2.5 2.5 0 0 0 2.5 2.5', n: [[4,7.5],[20,7.5],[8.5,19.5]] }
+    };
+    const nd = (n) => n.map(([x, y]) => 'M' + (x - 1.5) + ' ' + y + 'a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0').join('');
+    const mk = (k) => ({ d: M[k].d, nd: nd(M[k].n) });
+    const pod = (k, s) => ({ ...mk(k), cls: s, isW: s === 'w', isA: s === 'a', isD: s === 'd', isI: s === 'i', isF: s === 'f', gcls: s === 'w' ? 'th' : '' });
+
+    const TAG = { checks: 'M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3', held: 'M9 6v12M15 6v12' };
+    const rowOf = (k, s, key, title, word) => ({ ...pod(k, s), px: 18, key, title, word: word || 'none', tagD: TAG[word] || 'M0 0', tagOp: TAG[word] ? 1 : 0 });
+    const groups = [
+      { name: 'Waiting on you', col: '#7fdcff', n: 1, rows: [rowOf('agy', 'a', 'FM3K-120', 'Which drop motion for closed cards?', '')] },
+      { name: 'Working', col: '#ffa257', n: 3, rows: [rowOf('pi', 'w', 'FM3K-88', 'Move saved sessions to schema v3', ''), rowOf('claude', 'w', 'FM3K-112', 'Split taskDeliveries along its owners', ''), rowOf('codex', 'w', 'FM3K-115', 'Fix the iOS framework search path', 'checks')] },
+      { name: 'Queued', col: '#7a86a0', n: 1, rows: [rowOf('grok', 'i', 'FM3K-118', 'Refresh test-time weights', 'held')] },
+      { name: 'Done · 7d', col: '#7a86a0', n: 2, rows: [rowOf('codex', 'd', 'FM3K-101', 'Bump lucide to 0.6', ''), rowOf('claude', 'd', 'FM3K-104', 'Reword the Crew panel strings', '')] }
+    ];
+    const ev = (col, key, text, age, tc) => ({ col, key, text, age, tc: tc || '#98a4bd' });
+    const events = [
+      ev('#7fdcff', 'FM3K-101', 'landed, ready to review', '2h'),
+      ev('#b99aff', 'FM3K-104', 'you chose Wide', '1h'),
+      ev('#ffa257', 'FM3K-88', 'started step 5 of 9', '41m'),
+      ev('#ff6b52', 'FM3K-109', 'failed, checks', '24m'),
+      ev('#ffa257', 'FM3K-115', 'running checks', '14m'),
+      ev('#7fdcff', 'FM3K-112', 'asked a question', '9m'),
+      ev('#b99aff', 'FM3K-112', 'you replied', '8m'),
+      ev('#ffa257', 'FM3K-112', 'editing 6 files', '5m'),
+      ev('#7fdcff', 'FM3K-120', 'is asking you', '2m', '#e9eef8')
+    ];
+    const orbit = [['claude', 'w', 'L', 6], ['codex', 'w', 'M', 31], ['pi', 'w', 'XL', 80]].map(([k, s, z, d]) => ({ ...pod(k, s), px: { M: 32, L: 44, XL: 58 }[z], delay: (-d * 0.64) + 's', dist: d + '%' }));
+    const ask = { ...pod('agy', 'a'), px: 40 };
+    const quota = [{ d: M.claude.d, pct: '62%', col: '#7fdcff', label: 'Claude quota 62% used' }, { d: M.codex.d, pct: '35%', col: '#7fdcff', label: 'Codex quota 35% used' }, { d: M.agy.d, pct: '88%', col: '#ffa257', label: 'Antigravity quota 88% used' }];
+    const st = this.state || {};
+    const acOpen = st.ac ?? true, tasksOpen = st.tasks ?? true, knOpen = st.kn ?? false, auOpen = st.au ?? false;
+    const chips = [
+      { label: '1 waiting on you', n: 1, cls: 'bc', col: '#7fdcff', fg: '#7fdcff', fill: 'rgba(127,220,255,.15)', d: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', dash: 'none', d2: 'M12 11v2', op2: 1 },
+      { label: '3 working', n: 3, cls: 'sp', col: '#ffa257', fg: '#e9eef8', fill: 'none', d: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', dash: '12 40', d2: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', op2: 0.2 },
+      { label: '1 queued', n: 1, cls: 'slow', col: '#7a86a0', fg: '#98a4bd', fill: 'none', d: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', dash: '2 3.5', d2: 'M0 0', op2: 0 },
+      { label: '2 done', n: 2, cls: '', col: '#7fdcff', fg: '#98a4bd', fill: 'rgba(127,220,255,.15)', d: 'M12 4a8 8 0 1 0 0 16a8 8 0 1 0 0-16z', dash: 'none', d2: 'M8.5 12l2.5 2.5 4.5-5', op2: 1 }
+    ];
+    const kn = [{ t: 'Keep cards calm and keyboard-first', p: 'orbist', op: 1 }, { t: 'Phones mirror the desktop', p: 'ios', op: .6 }, { t: 'Delivery through batches', p: 'orbist', op: .6 }];
+    const au = [{ t: 'Morning triage', w: '08:30', c: '#7fdcff', d: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5' }, { t: 'Weekly dependency bump', w: 'Mon', c: '#7a86a0', d: 'M9 6v12M15 6v12' }, { t: 'Nightly checks watch', w: 'kept', c: '#7a86a0', d: 'M4 7h16v12H4zM9 7V4h6v3' }];
+    return {
+      groups, events, orbit, ask, quota, chips, kn, au,
+      acOpen, acRot: acOpen ? '90deg' : '0deg', toggleAc: () => this.setState({ ac: !acOpen }),
+      tasksOpen, tasksOpenS: tasksOpen ? 'true' : 'false', knOpen, auOpen,
+      tasksRot: tasksOpen ? '90deg' : '0deg', knRot: knOpen ? '90deg' : '0deg', auRot: auOpen ? '90deg' : '0deg',
+      toggleTasks: () => this.setState({ tasks: !tasksOpen }), toggleKn: () => this.setState({ kn: !knOpen }), toggleAu: () => this.setState({ au: !auOpen })
+    };
+  }
+}
+</script>
+</body>
+</html>

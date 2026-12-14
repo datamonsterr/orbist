@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Orbist mark</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.chip{font:400 11px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.16);border-radius:6px;padding:4px 8px}
+.tile{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column;gap:14px;padding:20px}
+.cap{font-size:12px;color:#7a86a0;line-height:1.45}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 700px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; padding: 48px; display: flex; flex-direction: column; gap: 32px">
+  <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 32px">
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <span class="ml">Brand</span>
+      <h1 style="margin: 0; font-size: 32px; font-weight: 400; letter-spacing: -0.01em">Orbist: the first mate in its orbit</h1>
+      <p style="margin: 0; font-size: 14px; color: #98a4bd; max-width: 660px; line-height: 1.5">The mark is the main screen drawn small: a lit core, one tilted orbit and a crewmate on it. It replaces the tesseract mark Orbist inherited from Infinitary; one accent, no gradient beyond the core's glow.</p>
+    </div>
+    <div style="display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; max-width: 520px">
+      <span class="chip">120-unit grid</span><span class="chip">orbit tilted −20°</span><span class="chip">front arc crosses the core</span><span class="chip">one crewmate</span><span class="chip">cyan only</span>
+    </div>
+  </div>
+
+  <div style="display: grid; grid-template-columns: 360px minmax(0, 1fr); gap: 24px; align-items: stretch">
+    <div class="tile" style="align-items: center; justify-content: center; gap: 18px">
+      <span class="ml" style="align-self: flex-start">App icon</span>
+      <svg width="260" height="260" viewBox="0 0 120 120" role="img" aria-label="Orbist app icon">
+        <defs>
+          <radialGradient id="bg" cx="50%" cy="42%" r="70%"><stop offset="0" stop-color="#161c30"></stop><stop offset="1" stop-color="#05070d"></stop></radialGradient>
+          <radialGradient id="glow" cx="50%" cy="50%" r="50%"><stop offset="0" stop-color="#7fdcff" stop-opacity=".55"></stop><stop offset="1" stop-color="#7fdcff" stop-opacity="0"></stop></radialGradient>
+        </defs>
+        <rect x="2" y="2" width="116" height="116" rx="27" fill="url(#bg)" stroke="rgba(150,180,255,.22)" stroke-width=".8"></rect>
+        <g transform="translate(12 12) scale(.8)">
+          <circle cx="60" cy="60" r="26" fill="url(#glow)"></circle>
+          <g transform="rotate(-20 60 60)">
+            <path d="M10 60 A50 20 0 0 1 110 60" fill="none" stroke="#7fdcff" stroke-opacity=".32" stroke-width="2.2"></path>
+          </g>
+          <circle cx="60" cy="60" r="15" fill="none" stroke="#7fdcff" stroke-opacity=".55" stroke-width="1.6"></circle>
+          <circle cx="60" cy="60" r="8.5" fill="#7fdcff"></circle>
+          <circle cx="60" cy="60" r="3.2" fill="#e9eef8"></circle>
+          <g transform="rotate(-20 60 60)">
+            <path d="M10 60 A50 20 0 0 0 110 60" fill="none" stroke="#7fdcff" stroke-width="2.6" stroke-linecap="round"></path>
+            <circle cx="103.3" cy="70" r="7" fill="#05070d" stroke="#7fdcff" stroke-width="2.4"></circle>
+            <circle cx="103.3" cy="70" r="2.4" fill="#7fdcff"></circle>
+          </g>
+        </g>
+      </svg>
+      <span class="cap" style="text-align: center">1024 px master; macOS rounds the square, Windows and Linux use it as drawn.</span>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 24px">
+      <div class="tile" style="flex-direction: row; align-items: center; gap: 28px; padding: 28px 32px">
+        <svg width="88" height="88" viewBox="0 0 120 120" aria-hidden="true">
+          <g transform="rotate(-20 60 60)"><path d="M10 60 A50 20 0 0 1 110 60" fill="none" stroke="#7fdcff" stroke-opacity=".32" stroke-width="3"></path></g>
+          <circle cx="60" cy="60" r="15" fill="none" stroke="#7fdcff" stroke-opacity=".55" stroke-width="2.4"></circle>
+          <circle cx="60" cy="60" r="8.5" fill="#7fdcff"></circle>
+          <g transform="rotate(-20 60 60)"><path d="M10 60 A50 20 0 0 0 110 60" fill="none" stroke="#7fdcff" stroke-width="3.4" stroke-linecap="round"></path><circle cx="103.3" cy="70" r="7.5" fill="#05070d" stroke="#7fdcff" stroke-width="3"></circle></g>
+        </svg>
+        <span style="font: 300 64px 'Space Grotesk', sans-serif; letter-spacing: -0.035em; line-height: 1">orbist</span>
+        <span style="flex: 1"></span>
+        <div style="display: flex; flex-direction: column; gap: 6px; align-items: flex-end">
+          <span class="ml">Lockup</span>
+          <span class="cap" style="text-align: end; max-width: 240px">Wordmark in Space Grotesk Light, lowercase, −3.5% tracking; the mark sits at 1.4× the x-height.</span>
+        </div>
+      </div>
+
+      <div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 24px">
+        <div class="tile">
+          <span class="ml">Sizes</span>
+          <div style="display: flex; align-items: flex-end; gap: 22px; height: 140px">
+            <sc-for list="{{sizes}}" as="s" hint-placeholder-count="4">
+              <div style="display: flex; flex-direction: column; align-items: center; gap: 8px">
+                <svg width="{{s.px}}" height="{{s.px}}" viewBox="0 0 120 120" aria-hidden="true">
+                  <rect x="2" y="2" width="116" height="116" rx="27" fill="#0f1424" stroke="rgba(150,180,255,.22)" stroke-width="1.2"></rect>
+                  <g transform="translate(12 12) scale(.8)">
+                    <g transform="rotate(-20 60 60)"><path d="M10 60 A50 20 0 0 1 110 60" fill="none" stroke="#7fdcff" stroke-opacity=".32" stroke-width="{{s.sw}}"></path></g>
+                    <circle cx="60" cy="60" r="10" fill="#7fdcff"></circle>
+                    <g transform="rotate(-20 60 60)"><path d="M10 60 A50 20 0 0 0 110 60" fill="none" stroke="#7fdcff" stroke-width="{{s.sw}}" stroke-linecap="round"></path><circle cx="103.3" cy="70" r="8" fill="#0f1424" stroke="#7fdcff" stroke-width="{{s.sw}}"></circle></g>
+                  </g>
+                </svg>
+                <span style="font: 400 11px 'JetBrains Mono', monospace; color: #5d6884">{{s.px}}</span>
+              </div>
+            </sc-for>
+          </div>
+          <span class="cap">Below 32 px the inner ring drops and the strokes thicken, so the orbit still reads.</span>
+        </div>
+
+        <div class="tile">
+          <span class="ml">Menu bar and tray</span>
+          <div style="display: flex; gap: 12px; height: 140px; align-items: center">
+            <div style="flex: 1; height: 44px; border-radius: 10px; background: #e9eef8; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 14px">
+              <svg width="20" height="20" viewBox="0 0 120 120" aria-hidden="true"><g transform="rotate(-20 60 60)"><path d="M6 60 A54 15 0 0 1 114 60" fill="none" stroke="#05070d" stroke-width="8" stroke-linecap="round"></path></g><circle cx="60" cy="60" r="19" fill="#05070d" stroke="#e9eef8" stroke-width="9"></circle><g transform="rotate(-20 60 60)"><path d="M6 60 A54 15 0 0 0 114 60" fill="none" stroke="#e9eef8" stroke-width="16" stroke-linecap="round"></path><path d="M6 60 A54 15 0 0 0 114 60" fill="none" stroke="#05070d" stroke-width="8" stroke-linecap="round"></path></g></svg>
+              <span style="font: 500 12px 'Space Grotesk'; color: #05070d">9:41</span>
+            </div>
+            <div style="flex: 1; height: 44px; border-radius: 10px; background: #161c30; display: flex; align-items: center; justify-content: flex-end; gap: 14px; padding: 0 14px">
+              <svg width="20" height="20" viewBox="0 0 120 120" aria-hidden="true"><g transform="rotate(-20 60 60)"><path d="M6 60 A54 15 0 0 1 114 60" fill="none" stroke="#e9eef8" stroke-width="8" stroke-linecap="round"></path></g><circle cx="60" cy="60" r="19" fill="#e9eef8" stroke="#161c30" stroke-width="9"></circle><g transform="rotate(-20 60 60)"><path d="M6 60 A54 15 0 0 0 114 60" fill="none" stroke="#161c30" stroke-width="16" stroke-linecap="round"></path><path d="M6 60 A54 15 0 0 0 114 60" fill="none" stroke="#e9eef8" stroke-width="8" stroke-linecap="round"></path></g></svg>
+              <span style="font: 500 12px 'Space Grotesk'; color: #e9eef8">9:41</span>
+            </div>
+          </div>
+          <span class="cap">One-colour template: the core and its orbit; the crewmate drops out at this size.</span>
+        </div>
+
+        <div class="tile">
+          <span class="ml">In motion</span>
+          <div style="height: 140px; display: grid; place-items: center">
+            <svg width="132" height="132" viewBox="0 0 120 120" aria-hidden="true">
+              <circle cx="60" cy="60" r="15" fill="none" stroke="#7fdcff" stroke-opacity=".55" stroke-width="1.6"></circle>
+              <circle cx="60" cy="60" r="8.5" fill="#7fdcff"></circle>
+              <g transform="rotate(-20 60 60)"><ellipse cx="60" cy="60" rx="50" ry="20" fill="none" stroke="#7fdcff" stroke-opacity=".5" stroke-width="2"></ellipse></g>
+              <g transform="rotate(-20 60 60)"><circle r="5" fill="#05070d" stroke="#7fdcff" stroke-width="2"><animateMotion dur="12s" repeatCount="indefinite" path="M110 60 A50 20 0 1 1 10 60 A50 20 0 1 1 110 60"></animateMotion></circle></g>
+            </svg>
+          </div>
+          <span class="cap">The launch and about screens let the crewmate circle once; reduced motion keeps it still.</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":700}}'>
+class Component extends DCLogic {
+  renderVals() {
+    return { sizes: [{ px: 64, sw: 2.6 }, { px: 32, sw: 4 }, { px: 24, sw: 5 }, { px: 16, sw: 7 }] };
+  }
+}
+</script>
+</body>
+</html>

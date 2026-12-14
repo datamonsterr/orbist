@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Stage — task browser</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}button{font-family:inherit}
+.pod{position:relative;display:block;border:0;padding:0;background:none;border-radius:50%;flex:none}
+.pod>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.pod>svg.g{inset:20%;width:60%;height:60%}
+.w{color:#ffa257;filter:drop-shadow(0 0 6px rgba(255,148,66,.5))}.i{color:#5d6884}.a{color:#7fdcff;filter:drop-shadow(0 0 8px rgba(127,220,255,.55))}.f{color:#ff6b52}.d{color:#7fdcff}
+.sp{animation:sp 1.4s linear infinite}@keyframes sp{to{rotate:360deg}}
+.th{animation:th 1.1s ease-in-out infinite}@keyframes th{50%{scale:1.08}}
+.bc{opacity:.5;animation:bc 3.2s ease-in-out infinite}@keyframes bc{50%{opacity:1;scale:1.06}}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.mono{font:400 11.5px 'JetBrains Mono',monospace}
+.btn{height:34px;padding:0 14px;border-radius:10px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 13px 'Space Grotesk';display:flex;align-items:center;gap:8px;cursor:pointer}.btn:hover{background:#161c30}
+.pri{border-color:#7fdcff;background:rgba(127,220,255,.10)}
+.chip{height:28px;padding:0 12px;border-radius:999px;border:1px solid rgba(150,180,255,.16);background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px;cursor:pointer}
+.tab{height:34px;padding:0 12px;border-radius:999px;border:1px solid transparent;background:none;color:#98a4bd;font:500 13px 'Space Grotesk';display:flex;align-items:center;gap:8px;cursor:pointer;white-space:nowrap}
+.s{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.fc{display:flex;align-items:center;gap:12px;padding:14px 16px;border-bottom:1px solid rgba(150,180,255,.10);border-inline-end:1px solid rgba(150,180,255,.10);min-width:0}
+.btn:focus-visible,.chip:focus-visible,.tab:focus-visible,.ib:focus-visible,.pod:focus-visible,.tl:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 100%; height: 900px; display: flex; flex-direction: column; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; overflow: hidden; position: relative">
+<div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
+<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7fdcff" stroke-width="1.6" aria-hidden="true"><path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"></path><path d="M12 7l4.3 2.5v5L12 17l-4.3-2.5v-5z" stroke="#38aae6"></path><circle cx="12" cy="12" r="1.3" fill="#7fdcff" stroke="none"></circle></svg>
+<button class="ib" style="width: auto; padding: 0 8px; gap: 6px; display: flex; align-items: center; font: 500 12.5px 'Space Grotesk'; color: #e9eef8" aria-label="Project focus"><svg class="s" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>orbist<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button>
+<div style="flex: 1"></div>
+<button class="ib" style="width: auto; padding: 0 8px; gap: 8px; display: flex; align-items: center" aria-label="Search tasks"><svg class="s" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM20 20l-3.5-3.5"></path></svg><span class="kc">⌘K</span></button>
+<button class="ib" aria-label="Open task board"><svg class="s" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h4v16H4zM10 4h4v10h-4zM16 4h4v7h-4z"></path></svg></button><button class="ib" aria-label="Settings"><svg class="s" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8M16 5a2 2 0 1 0 0 4 2 2 0 0 0 0-4zM10 15a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"></path></svg></button>
+<div style="width: 1px; height: 18px; background: rgba(150,180,255,.16); margin: 0 4px"></div>
+<button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"></path></svg></button><button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 7a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2z"></path></svg></button><button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div>
+<div style="flex: 1; display: flex; min-height: 0; position: relative">
+<div style="width: 52px; border-inline-end: 1px solid rgba(150,180,255,.12); display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 12px; flex: none"><button class="ib" aria-label="Activity"><svg class="s" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M22 12h-4l-3 8L9 4l-3 8H2"></path></svg></button><button class="ib" aria-label="Crew" style="color: #e9eef8; background: #0f1424"><svg class="s" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12a10 4 0 1 0 20 0 10 4 0 1 0-20 0M9.5 12a2.5 2.5 0 1 0 5 0 2.5 2.5 0 1 0-5 0"></path></svg></button><button class="ib" aria-label="Knowledge"><svg class="s" width="16" height="16" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 8a2 2 0 1 0 4 0 2 2 0 1 0-4 0M8 18a2 2 0 1 0 4 0 2 2 0 1 0-4 0M7.8 6.7l8.3 1M17 9.8l-5.6 6.6M6.6 7.9l2.8 8.2"></path></svg></button></div>
+<div style="flex: 1; display: flex; align-items: center; justify-content: center; position: relative; min-width: 0"><svg width="560" height="560" viewBox="0 0 200 200" style="position: absolute; left: 50%; top: 50%; translate: -50% -50%; opacity: .07; pointer-events: none" fill="none" stroke="#7fdcff" aria-hidden="true"><path d="M38 38H162V162H38ZM100 10L190 100L100 190L10 100Z"></path><path d="M70 70H130V130H70ZM100 54L146 100L100 146L54 100Z"></path><circle cx="100" cy="100" r="6" fill="#7fdcff"></circle></svg>
+
+<div style="position: relative; width: 1100px; height: 780px; background: #0f1424; border: 1px solid rgba(150,180,255,.2); border-radius: 16px; box-shadow: 0 18px 48px rgba(0,0,0,.5); display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; gap: 14px; padding: 16px 20px">
+<span style="width: 44px; display: grid; place-items: center; flex: none"><span class="pod {{hp.cls}}" style="width: {{hp.px}}px; height: {{hp.px}}px" aria-hidden="true"><svg class="{{hp.rc}}" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="{{hp.fl}}" stroke="currentColor" stroke-opacity="{{hp.so}}" stroke-dasharray="{{hp.da}}" vector-effect="non-scaling-stroke"></circle><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="30 108" opacity="{{hp.ao}}" vector-effect="non-scaling-stroke"></circle><path d="M37.5 41l2.5 2.5 4.5-5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" opacity="{{hp.tk}}" vector-effect="non-scaling-stroke"></path></svg><svg class="g {{hp.gc}}" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{hp.d}}" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><path d="{{hp.nd}}" fill="currentColor"></path></svg></span></span>
+<div style="display: flex; flex-direction: column; gap: 5px; flex: 1; min-width: 0"><span style="font-size: 17px; font-weight: 500">Split taskDeliveries along its owners</span><span class="mono" style="color: #7a86a0">FM3K-112 · claude · 12m</span></div>
+<span style="display: flex; align-items: center; gap: 8px; height: 28px; padding: 0 12px; border-radius: 999px; background: rgba(255,162,87,.12); color: #ffa257; font-size: 12.5px; font-weight: 500"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span>Held<span style="color: #98a4bd; font-weight: 400">you paused it after the plan</span></span>
+<button class="ib" aria-label="Maximize"><svg class="s" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"></path></svg></button><button class="ib" aria-label="Hide"><svg class="s" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+</div><div style="display: flex; align-items: center; gap: 2px; padding: 4px 16px; border-bottom: 1px solid rgba(150,180,255,.12); overflow: hidden" role="tablist">
+<sc-for list="{{tabs}}" as="t" hint-placeholder-count="7">
+<button class="tab" style="background: {{t.bg}}; color: {{t.fg}}; border-color: {{t.bc}}" onClick="{{t.pick}}" role="tab" aria-selected="{{t.on}}">{{t.name}}<span class="mono" style="color: #7a86a0">{{t.n}}</span><span class="kc">{{t.k}}</span></button>
+</sc-for>
+</div><div style="height: 12px"></div>
+<div style="display: flex; align-items: center; gap: 6px; padding: 0 20px 12px">
+<button class="ib" aria-label="Back"><svg class="s" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg></button><button class="ib" aria-label="Forward"><svg class="s" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button><button class="ib" aria-label="Reload"><svg class="s" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.500-5.800M20 4v5h-5"></path></svg></button>
+<div style="flex: 1; height: 34px; border: 1px solid rgba(150,180,255,.24); border-radius: 10px; background: #0a0e18; display: flex; align-items: center; gap: 10px; padding: 0 12px; margin: 0 6px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#ffa257" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4l9 16H3zM12 10v4M12 17v.01"></path></svg><span class="mono" style="font-size: 12.5px">localhost:5173/cards</span><span style="font-size: 11.5px; color: #ffa257">Not secure</span><div style="flex: 1"></div><span class="kc">⌘L</span></div>
+<button class="btn" onClick="{{toggleCtl}}"><svg class="s" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 3l14 8-6 2-2 6z"></path></svg>{{ctlLabel}}</button>
+<button class="btn" style="color: #ff6b52; border-color: rgba(255,107,82,.5)"><svg class="s" width="13" height="13" viewBox="0 0 24 24" aria-hidden="true"><path d="M7 7h10v10H7z"></path></svg>Stop browser</button>
+<div style="position: relative"><button class="ib" style="border: 1px solid rgba(150,180,255,.2); border-radius: 10px; height: 34px; width: 34px" onClick="{{toggleMenu}}" aria-label="More" aria-haspopup="menu" aria-expanded="{{menuOpen}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button>
+<sc-if value="{{menuOpen}}" hint-placeholder-val="{{ true }}"><div style="position: absolute; right: 0; top: 40px; width: 220px; background: #0f1424; border: 1px solid rgba(150,180,255,.24); border-radius: 12px; padding: 6px; box-shadow: 0 18px 48px rgba(0,0,0,.6); z-index: 5" role="menu">
+<sc-for list="{{items}}" as="m" hint-placeholder-count="3"><button class="tl" style="display: flex; align-items: center; gap: 10px; width: 100%; height: 36px; padding: 0 10px; border: 0; border-radius: 8px; background: none; color: inherit; font: 400 13px 'Space Grotesk'; cursor: pointer; text-align: start" onClick="{{m.pick}}" role="menuitem"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{m.d}}"></path></svg>{{m.t}}</button></sc-for></div></sc-if></div>
+</div><div style="position: relative; flex: 1; min-height: 0; margin: 0 20px; border-radius: 12px; border: 1px solid {{vb}}; background: #05070d; overflow: hidden; display: flex; flex-direction: column">
+<div style="height: 44px; border-bottom: 1px solid rgba(150,180,255,.12); display: flex; align-items: center; gap: 16px; padding: 0 20px"><span style="width: 22px; height: 22px; border-radius: 6px; background: #161c30"></span><span style="display: block; width: 90px; height: 8px; border-radius: 4px; background: #1d2540"></span><span style="display: block; width: 56px; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 56px; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 56px; height: 8px; border-radius: 4px; background: #161c30"></span><div style="flex: 1"></div><span style="width: 28px; height: 28px; border-radius: 50%; background: #161c30"></span></div>
+<div style="flex: 1; display: flex; min-height: 0">
+<div style="width: 170px; border-inline-end: 1px solid rgba(150,180,255,.12); padding: 18px 16px; display: flex; flex-direction: column; gap: 14px"><span style="display: block; width: 100px; height: 8px; border-radius: 4px; background: #1d2540"></span><span style="display: block; width: 80px; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 110px; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 70px; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 90px; height: 8px; border-radius: 4px; background: #161c30"></span></div>
+<div style="flex: 1; padding: 24px 28px; display: flex; flex-direction: column; gap: 20px; position: relative">
+<div style="display: flex; flex-direction: column; gap: 10px"><span style="display: block; width: 220px; height: 16px; border-radius: 4px; background: #1d2540"></span><span style="display: block; width: 360px; height: 8px; border-radius: 4px; background: #161c30"></span></div>
+<div style="display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 16px">
+<div style="height: 130px; border-radius: 12px; border: 1px solid rgba(150,180,255,.14); background: #0a0e18; padding: 16px; display: flex; flex-direction: column; gap: 10px"><span style="display: block; width: 50%; height: 10px; border-radius: 4px; background: #1d2540"></span><span style="display: block; width: 90%; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 70%; height: 8px; border-radius: 4px; background: #161c30"></span></div>
+<div style="height: 130px; border-radius: 12px; border: 1px solid #ffa257; background: rgba(255,162,87,.06); padding: 16px; display: flex; flex-direction: column; gap: 10px; box-shadow: 0 0 16px rgba(255,162,87,.18)"><span style="display: block; width: 60%; height: 10px; border-radius: 4px; background: #1d2540"></span><span style="display: block; width: 90%; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 40%; height: 8px; border-radius: 4px; background: #161c30"></span><span style="margin-top: auto; width: 72px; height: 24px; border-radius: 8px; border: 1px solid rgba(255,162,87,.6)"></span></div>
+<div style="height: 130px; border-radius: 12px; border: 1px solid rgba(150,180,255,.14); background: #0a0e18; padding: 16px; display: flex; flex-direction: column; gap: 10px"><span style="display: block; width: 40%; height: 10px; border-radius: 4px; background: #1d2540"></span><span style="display: block; width: 80%; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 60%; height: 8px; border-radius: 4px; background: #161c30"></span></div>
+</div>
+<div style="height: 120px; border-radius: 12px; border: 1px solid rgba(150,180,255,.14); background: #0a0e18; padding: 16px; display: flex; flex-direction: column; gap: 12px"><span style="display: block; width: 30%; height: 10px; border-radius: 4px; background: #1d2540"></span><span style="display: block; width: 96%; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 88%; height: 8px; border-radius: 4px; background: #161c30"></span><span style="display: block; width: 72%; height: 8px; border-radius: 4px; background: #161c30"></span></div>
+<sc-if value="{{agentOn}}" hint-placeholder-val="{{ true }}">
+<div style="position: absolute; left: 520px; top: 150px; display: flex; align-items: flex-start; gap: 4px; color: #ffa257; filter: drop-shadow(0 0 6px rgba(255,148,66,.5))">
+<svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-label="Claude's pointer"><path d="{{cl.d}}"></path><path d="{{cl.nd}}" fill="currentColor"></path></svg><span class="mono" style="margin-top: 22px; height: 22px; padding: 0 8px; display: flex; align-items: center; border-radius: 6px; background: rgba(255,162,87,.14); border: 1px solid rgba(255,162,87,.5); color: #ffa257">claude</span></div>
+</sc-if>
+</div></div>
+<sc-if value="{{youOn}}" hint-placeholder-val="{{ false }}"><span class="mono" style="position: absolute; top: 56px; right: 12px; height: 22px; padding: 0 8px; display: flex; align-items: center; border-radius: 6px; background: rgba(185,154,255,.14); border: 1px solid #b99aff; color: #b99aff">You are driving</span></sc-if>
+</div>
+<div style="display: flex; align-items: center; gap: 12px; padding: 12px 20px">
+<button class="btn"><svg class="s" width="14" height="14" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Back to the card<span class="kc">Esc</span></button>
+<div style="flex: 1"></div><span style="display: flex; align-items: center; gap: 8px; font-size: 12.5px; color: #98a4bd"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span>Claude is checking the card list</span>
+</div>
+</div>
+</div>
+</div>
+<div style="height: 28px; display: flex; align-items: center; gap: 16px; padding: 0 14px; border-top: 1px solid rgba(150,180,255,.12); font: 400 11px 'JetBrains Mono',monospace; color: #7a86a0; flex: none">
+<span style="display: flex; align-items: center; gap: 6px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 7v10M18 9c0 5-12 3-12 8M4 5a2 2 0 1 0 4 0 2 2 0 1 0-4 0M16 7a2 2 0 1 0 4 0 2 2 0 1 0-4 0M4 19a2 2 0 1 0 4 0 2 2 0 1 0-4 0"></path></svg>main</span>
+<span style="display: flex; align-items: center; gap: 6px"><span style="width: 6px; height: 6px; border-radius: 50%; background: #7fdcff"></span>this computer</span>
+<div style="flex: 1"></div>
+<span style="display: flex; align-items: center; gap: 6px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.6 12H21.5M12 14.6V21.5M9.4 12H2.5M12 9.4V2.5"></path></svg><span style="width: 40px; height: 3px; border-radius: 2px; background: #161c30; display: block; overflow: hidden"><span style="display: block; height: 3px; width: 62%; background: #7fdcff"></span></span></span><span style="display: flex; align-items: center; gap: 6px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4.5h14v15H5zM7 9.5l3 2.5-3 2.5"></path></svg><span style="width: 40px; height: 3px; border-radius: 2px; background: #161c30; display: block; overflow: hidden"><span style="display: block; height: 3px; width: 35%; background: #7fdcff"></span></span></span><span style="display: flex; align-items: center; gap: 6px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20C4 12.5 7.6 9 12 9s8 3.5 8 11M9 5.5l3-2.5 3 2.5"></path></svg><span style="width: 40px; height: 3px; border-radius: 2px; background: #161c30; display: block; overflow: hidden"><span style="display: block; height: 3px; width: 88%; background: #ffa257"></span></span></span>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+constructor(p) { super(p); this.state = { tab: 'Browser · localhost:5173', menu: false, ctl: false }; }
+renderVals() {
+const M = {
+claude: { d: 'M14.6 12H21.5M13.84 13.84L17.3 17.3M12 14.6V21.5M10.16 13.84L6.7 17.3M9.4 12H2.5M10.16 10.16L6.7 6.7M12 9.4V2.5M13.84 10.16L17.3 6.7', n: [[21.5,12],[12,21.5],[2.5,12],[12,2.5]] }
+};
+const nd = (n) => n.map(([x, y]) => 'M' + (x - 1.5) + ' ' + y + 'a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0').join('');
+const mk = (k) => ({ d: M[k].d, nd: nd(M[k].n) });
+const COL = { w: '#ffa257', a: '#7fdcff', f: '#ff6b52', d: '#7fdcff', i: '#5d6884' };
+const SZ = { S: 24, M: 32, L: 44, XL: 58 };
+const pod = (m, s, z) => ({ ...mk(m), px: SZ[z], col: COL[s], cls: s, gc: s === 'w' ? 'th' : '', rc: s === 'w' ? 'sp' : s === 'a' ? 'bc' : '', da: s === 'i' ? '2 5' : s === 'f' ? '9 7' : 'none', so: { w: '.18', i: '1', a: '1', f: '.8', d: '.5' }[s], ao: s === 'w' ? '1' : '0', fl: s === 'a' ? 'rgba(127,220,255,.10)' : s === 'd' ? 'rgba(127,220,255,.14)' : 'none', tk: s === 'd' ? '1' : '0' });
+const tabs = [['Info', '', '1'], ['Timeline', '', '2'], ['Cards', '3', '3'], ['Files', '6', '4'], ['Activity', '', '5'], ['Crewmate', '', '6'], ['Browser · localhost:5173', '', '7']].map((t) => {
+const on = this.state.tab === t[0];
+return { name: t[0], n: t[1], k: t[2], on: on, bg: on ? '#161c30' : 'transparent', fg: on ? '#e9eef8' : '#98a4bd', bc: on ? 'rgba(150,180,255,.24)' : 'transparent', pick: () => this.setState({ tab: t[0] }) };
+});
+const IT = [['Copy page address', 'M9 9h10v10H9zM5 15V5h10'], ['Report a problem', 'M5 21V4M5 4h12l-2 4 2 4H5'], ['Open over http', 'M14 4h6v6M20 4l-9 9M18 14v5H5V6h5']];
+const ctl = this.state.ctl;
+return { tabs, hp: pod('claude', 'w', 'L'), cl: mk('claude'), items: IT.map((m) => ({ t: m[0], d: m[1], pick: () => this.setState({ menu: false }) })),
+menuOpen: this.state.menu, toggleMenu: () => this.setState({ menu: !this.state.menu }),
+toggleCtl: () => this.setState({ ctl: !ctl }), ctlLabel: ctl ? 'Return control' : 'Take control', agentOn: !ctl, youOn: ctl, vb: ctl ? '#b99aff' : 'rgba(150,180,255,.16)' };
+}
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — General</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.tab{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border:0;border-radius:6px;background:none;color:#7a86a0;font:500 13.5px 'Space Grotesk';cursor:pointer;text-align:start;width:100%}.tab:hover{color:#98a4bd;background:#0a0e18}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}.row+.row{border-top:1px solid rgba(150,180,255,.10)}
+.sw{width:34px;height:20px;border-radius:999px;border:1px solid;display:flex;align-items:center;padding:0 2px;cursor:pointer;flex:none}
+.seg{display:flex;padding:2px;border:1px solid rgba(150,180,255,.16);border-radius:8px;gap:2px}.seg button{height:26px;padding:0 10px;border:0;border-radius:6px;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px;cursor:pointer}.btn:hover{background:#161c30}
+.lnk{border:0;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:4px;padding:0}.lnk:hover{color:#e9eef8}
+.tab:focus-visible,.sw:focus-visible,.btn:focus-visible,.lnk:focus-visible,.seg button:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 1560px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <!-- top bar -->
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
+    <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
+    <span class="kc">Esc</span>
+    <div style="flex: 1"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; display: flex; gap: 40px; padding: 32px 48px 48px; justify-content: center">
+    <!-- tab column -->
+    <nav style="width: 208px; flex: none; display: flex; flex-direction: column; gap: 18px" aria-label="Settings tabs">
+      <button style="height: 34px; border-radius: 10px; border: 1px solid rgba(150,180,255,.16); background: #0a0e18; color: #7a86a0; font: 400 13px 'Space Grotesk'; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: text; text-align: start"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex: 1">Find a setting</span><span class="kc">/</span></button>
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span class="ml" style="padding: 0 10px 6px">{{g.name}}</span>
+          <sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3">
+            <button class="tab" style="color: {{t.fg}}; background: {{t.bg}}" aria-current="{{t.cur}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.ic}}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg><span style="flex: 1">{{t.name}}</span><sc-if value="{{t.badge}}" hint-placeholder-val="{{ false }}"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span></sc-if></button>
+          </sc-for>
+        </div>
+      </sc-for>
+    </nav>
+
+    <!-- section -->
+    <main style="width: 760px; display: flex; flex-direction: column; gap: 28px">
+      <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h1 style="margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -0.01em">{{title}}</h1>
+          <span style="font-size: 13px; color: #7a86a0">{{lede}}</span>
+        </div>
+      </div>
+
+      <sc-if value="{{hasNotice}}" hint-placeholder-val="{{ true }}">
+        <button style="display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(150,180,255,.14); background: none; color: #98a4bd; font: 400 13px 'Space Grotesk'; cursor: pointer; text-align: start"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.5" aria-hidden="true"><path d="{{notice.d}}"></path></svg><span style="flex: 1">{{notice.text}}</span><span style="font: 400 11.5px 'JetBrains Mono',monospace; color: #7a86a0">{{notice.meta}}</span><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button>
+      </sc-if>
+
+      <sc-for list="{{sections}}" as="s" hint-placeholder-count="4">
+        <section style="display: flex; flex-direction: column; gap: 10px">
+          <span class="ml" style="padding-inline-start: 4px">{{s.name}}</span>
+          <div class="box">
+            <sc-for list="{{s.rows}}" as="r" hint-placeholder-count="3">
+              <div class="row">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{r.ic}}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex: none" aria-hidden="true"><path d="{{r.d}}"></path></svg>
+                <div style="flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0">
+                  <span style="font-size: 14px; color: {{r.fg}}">{{r.label}}</span>
+                  <sc-if value="{{r.hint}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12.5px; color: #7a86a0">{{r.hint}}</span></sc-if>
+                </div>
+                <sc-if value="{{r.isVal}}" hint-placeholder-val="{{ false }}"><span style="font: 400 12px 'JetBrains Mono',monospace; color: #98a4bd">{{r.val}}</span></sc-if>
+                <sc-if value="{{r.isKey}}" hint-placeholder-val="{{ false }}"><span class="kc" style="font-size: 11.5px; padding: 3px 8px">{{r.key}}</span></sc-if>
+                <sc-if value="{{r.isSeg}}" hint-placeholder-val="{{ false }}"><div class="seg"><sc-for list="{{r.opts}}" as="o" hint-placeholder-count="3"><button style="background: {{o.bg}}; color: {{o.fg}}" onClick="{{o.pick}}">{{o.name}}</button></sc-for></div></sc-if>
+                <sc-if value="{{r.isBtn}}" hint-placeholder-val="{{ false }}"><button class="btn" style="color: {{r.btnFg}}; border-color: {{r.btnBd}}">{{r.btn}}</button></sc-if>
+                <sc-if value="{{r.isLink}}" hint-placeholder-val="{{ false }}"><button class="lnk">{{r.link}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button></sc-if>
+                <sc-if value="{{r.isSw}}" hint-placeholder-val="{{ true }}"><button class="sw" role="switch" aria-checked="{{r.on}}" aria-label="{{r.label}}" onClick="{{r.flip}}" style="background: {{r.swBg}}; border-color: {{r.swBd}}; justify-content: {{r.swJ}}"><span style="width: 14px; height: 14px; border-radius: 50%; background: {{r.knob}}"></span></button></sc-if>
+              </div>
+            </sc-for>
+          </div>
+        </section>
+      </sc-for>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1560}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { on: {}, seg: {} }; }
+  renderVals() {
+    const ACTIVE = 'General';
+    const I = {
+      general: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4', appearance: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+      keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10', panels: 'M3 5h18v14H3zM9 5v14M15 5v14',
+      projects: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      intelligence: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
+      runbooks: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', automation: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5',
+      integrations: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4', secrets: 'M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l9-9M17 7l3 3',
+      devices: 'M2 5h14v10H2zM6 19h6M9 15v4M18 8h4v12h-4z', usage: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
+      power: 'M12 3v8M6.3 7a8 8 0 1 0 11.4 0', bell: 'M6 9a6 6 0 0 1 12 0c0 6 2.5 7.5 2.5 7.5h-17S6 15 6 9zM10 20a2 2 0 0 0 4 0',
+      mic: 'M9 6a3 3 0 0 1 6 0v5a3 3 0 0 1-6 0zM5 11a7 7 0 0 0 14 0M12 18v3', terminal: 'M4 17l6-5-6-5M12 19h8',
+      zap: 'M13 2L4 14h7l-1 8 9-12h-7z', hook: 'M7 4v9a5 5 0 0 0 10 0v-2M17 11l-2.5 2.5M17 11l2.5 2.5',
+      clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2', shield: 'M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6z',
+      pulse: 'M22 12h-4l-3 8L9 4l-3 12H2', heart: 'M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.6A4 4 0 0 1 19 10c0 5.6-7 10-7 10z',
+      globe: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM3 12h18M12 3c3 3.5 3 14.5 0 18M12 3c-3 3.5-3 14.5 0 18',
+      tag: 'M3 12V4h8l10 10-8 8z', refresh: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5', trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13',
+      building: 'M4 21V5l8-3v19M12 9h8v12M7 8h2M7 12h2M7 16h2M15 13h2M15 17h2', monitor: 'M3 4h18v12H3zM8 20h8M12 16v4',
+      cpu: 'M7 7h10v10H7zM10 3v4M14 3v4M10 17v4M14 17v4M3 10h4M3 14h4M17 10h4M17 14h4', doc: 'M6 3h8l4 4v14H6zM14 3v4h4',
+      claude: 'M14.6 12H21.5M13.84 13.84L17.3 17.3M12 14.6V21.5M10.16 13.84L6.7 17.3M9.4 12H2.5M10.16 10.16L6.7 6.7M12 9.4V2.5M13.84 10.16L17.3 6.7'
+    };
+    const GROUPS = [
+      ['You', [['General', 'general'], ['Appearance', 'appearance'], ['Keyboard', 'keyboard'], ['Panels', 'panels']]],
+      ['Work', [['Projects', 'projects'], ['Intelligence', 'intelligence'], ['Runbooks', 'runbooks'], ['Automation', 'automation']]],
+      ['Connections', [['Integrations', 'integrations'], ['Secrets', 'secrets'], ['Devices', 'devices']]],
+      ['Records', [['Usage', 'usage']]]
+    ];
+    const BADGE = { Devices: true };
+    const groups = GROUPS.map(([name, tabs]) => ({ name, tabs: tabs.map(([n, k]) => {
+      const on = n === ACTIVE;
+      return { name: n, d: I[k], cur: on ? 'page' : 'false', fg: on ? '#e9eef8' : '#7a86a0', bg: on ? '#0f1424' : 'transparent', ic: on ? '#7fdcff' : '#7a86a0', badge: !!BADGE[n] };
+    }) }));
+    const st = this.state;
+    const row = (r) => {
+      const id = r.label;
+      const o = { ...r, d: I[r.i] || r.i, ic: r.danger ? '#ff6b52' : '#7a86a0', fg: r.danger ? '#ff6b52' : '#e9eef8', hint: r.hint || '' };
+      o.isSw = r.t === 'sw'; o.isSeg = r.t === 'seg'; o.isBtn = r.t === 'btn'; o.isLink = r.t === 'link'; o.isVal = r.t === 'val' || !!r.val; o.isKey = !!r.key;
+      if (o.isSw) {
+        const on = st.on[id] ?? r.on;
+        Object.assign(o, { on: on ? 'true' : 'false', swBg: on ? 'rgba(127,220,255,.22)' : '#161c30', swBd: on ? '#7fdcff' : 'rgba(150,180,255,.2)', swJ: on ? 'flex-end' : 'flex-start', knob: on ? '#7fdcff' : '#7a86a0', flip: () => this.setState({ on: { ...st.on, [id]: !on } }) });
+      }
+      if (o.isSeg) {
+        const cur = st.seg[id] ?? r.pick;
+        o.opts = r.opts.map((n) => ({ name: n, bg: n === cur ? '#161c30' : 'transparent', fg: n === cur ? '#e9eef8' : '#7a86a0', pick: () => this.setState({ seg: { ...st.seg, [id]: n } }) }));
+      }
+      if (o.isBtn) { o.btnFg = r.danger ? '#ff6b52' : '#e9eef8'; o.btnBd = r.danger ? 'rgba(255,107,82,.4)' : 'rgba(150,180,255,.2)'; }
+      return o;
+    };
+    const SECTIONS = [
+      ['Everyday', [
+        { i: 'power', label: 'Start at login', t: 'sw', on: true },
+        { i: 'bell', label: 'Notify me when my first mate needs me', t: 'sw', on: true },
+        { i: 'mic', label: 'Dictation', hint: 'Hold the key to talk, press it to toggle', key: 'right ⌥', t: 'sw', on: true },
+        { i: 'monitor', label: 'Show in dock', hint: 'Mac only', t: 'sw', on: false }
+      ]],
+      ['Crew', [
+        { i: 'zap', label: 'Crew actions', t: 'link', link: 'Edit' },
+        { i: 'hook', label: 'Hooks', t: 'link', link: 'Edit' },
+        { i: 'terminal', label: 'Stop command', t: 'link', link: 'Set', val: 'none' },
+        { i: 'panels', label: 'Your panels', t: 'link', link: 'Panels' }
+      ]],
+      ['Working files', [
+        { i: 'projects', label: "Keep a closed task's working files", t: 'sw', on: true },
+        { i: 'clock', label: 'How long to keep working files', t: 'seg', opts: ['1 day', '7 days', '30 days'], pick: '7 days' }
+      ]],
+      ['Claude Code policy', [
+        { i: 'claude', label: 'Claude crewmates', hint: "Claude Code's reviewer checks each action", t: 'val', val: 'Auto mode' },
+        { i: 'claude', label: 'Claude first mate', hint: 'Its tools are refused; choose a model that is not Claude', t: 'val', val: 'Stopped' }
+      ]],
+      ['Sharing', [
+        { i: 'pulse', label: 'Diagnostics', hint: 'Crash and error reports, never your work', t: 'sw', on: true },
+        { i: 'heart', label: 'Contribution', t: 'sw', on: false },
+        { i: 'doc', label: 'What would leave this computer', t: 'link', link: 'Show', val: '3 sent' },
+        { i: 'globe', label: 'Website sign-ins', hint: 'Kept in Secrets', t: 'link', link: 'Secrets' }
+      ]],
+      ['Version', [
+        { i: 'tag', label: 'Orbist', t: 'link', link: 'Release notes', val: '0.8.19' },
+        { i: 'refresh', label: 'Update channel', t: 'seg', opts: ['Stable', 'Alpha'], pick: 'Alpha' }
+      ]],
+      ['Start over', [
+        { i: 'trash', label: 'Purge task data', t: 'btn', btn: 'Purge', danger: true },
+        { i: 'refresh', label: 'Reset Orbist', t: 'btn', btn: 'Reset', danger: true }
+      ]]
+    ];
+    const sections = SECTIONS.map(([name, rows]) => ({ name, rows: rows.map(row) }));
+    return {
+      groups, sections, title: 'General', lede: 'How Orbist starts, talks and keeps its files.',
+      hasNotice: true, notice: { d: I.building, text: 'Set by your organization', meta: '2 settings' }
+    };
+  }
+}
+</script>
+</body>
+</html>

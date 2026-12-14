@@ -1,0 +1,244 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Main screen — the orbit</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ob{position:absolute;left:0;top:0;offset-path:path('M700 250A320 96 0 1 1 60 250A320 96 0 1 1 700 250');offset-rotate:0deg;animation:orb 64s linear infinite}
+@keyframes orb{0%{offset-distance:0%;scale:.96;z-index:3;opacity:1}25%{scale:1.06;opacity:1}49.9%{z-index:3}50%{scale:.96;z-index:1;opacity:.85}75%{scale:.8;opacity:.5}100%{offset-distance:100%;scale:.96;z-index:1;opacity:1}}
+.at{position:absolute;translate:-50% -50%}
+.pod{position:relative;display:block;border:0;padding:0;background:none;cursor:pointer;border-radius:50%}
+.pod>svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}.pod>svg.g{inset:20%;width:60%;height:60%}
+.pod:focus-visible,.ib:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+.w{color:#ffa257;filter:drop-shadow(0 0 6px rgba(255,148,66,.5))}.i{color:#7fdcff;opacity:.5}.a{color:#7fdcff;filter:drop-shadow(0 0 8px rgba(127,220,255,.55))}.f{color:#ff6b52}.d{color:#7fdcff}
+.sp{animation:sp 1.4s linear infinite}@keyframes sp{to{rotate:360deg}}
+.th{animation:th 1.1s ease-in-out infinite}@keyframes th{50%{scale:1.08}}
+.bc{opacity:.25;animation:bc 3.2s ease-in-out infinite}@keyframes bc{50%{opacity:.85;scale:1.06}}
+.fl{animation:fl 5s steps(1) infinite}@keyframes fl{0%,90%{opacity:1}92%{opacity:.35}94%{opacity:1}96%{opacity:.5}98%{opacity:1}}
+.dash{animation:dash 1.4s linear infinite}@keyframes dash{to{stroke-dashoffset:-16}}
+.rA{transform-origin:100px 100px;animation:rg 90s linear infinite}.rB{transform-origin:100px 100px;animation:rg 54s linear infinite reverse}@keyframes rg{to{transform:rotate(360deg)}}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+@media (prefers-reduced-motion:reduce){*{animation:none!important}}
+</style>
+</helmet>
+<div style="width: 100%; height: 900px; display: flex; flex-direction: column; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; overflow: hidden; position: relative">
+
+  <!-- title bar (gpui_component::TitleBar) -->
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 14px; border-bottom: 1px solid rgba(150,180,255,.12)">
+    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#7fdcff" stroke-width="1.6" aria-hidden="true"><path d="M12 2.5l8.2 4.75v9.5L12 21.5l-8.2-4.75v-9.5z"></path><path d="M12 7l4.3 2.5v5L12 17l-4.3-2.5v-5z" stroke="#38aae6"></path><circle cx="12" cy="12" r="1.3" fill="#7fdcff" stroke="none"></circle></svg>
+    <button class="ib" style="width: auto; padding: 0 8px; gap: 6px; display: flex; align-items: center; font: 500 12.5px 'Space Grotesk'; color: #e9eef8" aria-label="Project focus">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"></path></svg>
+      orbist
+      <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg>
+    </button>
+    <div style="flex: 1"></div>
+    <button class="ib" style="width: auto; padding: 0 8px; gap: 8px; display: flex; align-items: center" aria-label="Search tasks">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span class="kc">⌘K</span>
+    </button>
+    <button class="ib" aria-label="Open task board"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="3" y="4" width="5" height="16" rx="1.5"></rect><rect x="10" y="4" width="5" height="10" rx="1.5"></rect><rect x="17" y="4" width="4" height="7" rx="1.5"></rect></svg></button>
+    <button class="ib" aria-label="Settings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M4 7h10M18 7h2M4 17h4M12 17h8"></path><circle cx="16" cy="7" r="2"></circle><circle cx="10" cy="17" r="2"></circle></svg></button>
+    <div style="width: 1px; height: 18px; background: rgba(150,180,255,.16); margin: 0 4px"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; display: flex; min-height: 0; position: relative">
+    <!-- left rail, collapsed -->
+    <div style="width: 52px; border-inline-end: 1px solid rgba(150,180,255,.12); display: flex; flex-direction: column; align-items: center; gap: 4px; padding-top: 12px">
+      <button class="ib" aria-label="Activity"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M22 12h-4l-3 8L9 4l-3 8H2"></path></svg></button>
+      <button class="ib" aria-label="Crew" style="color: #e9eef8; background: #0f1424"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><ellipse cx="12" cy="12" rx="10" ry="4"></ellipse><circle cx="12" cy="12" r="2.5"></circle><circle cx="20" cy="13.5" r="1.4" fill="currentColor"></circle></svg></button>
+      <button class="ib" aria-label="Knowledge"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><circle cx="6" cy="6" r="2"></circle><circle cx="18" cy="8" r="2"></circle><circle cx="10" cy="18" r="2"></circle><path d="M7.8 6.7l8.3 1M17 9.8l-5.6 6.6M6.6 7.9l2.8 8.2"></path></svg></button>
+    </div>
+
+    <!-- stage -->
+    <div style="flex: 1; display: flex; align-items: center; justify-content: center; position: relative; min-width: 0">
+      <div style="position: relative; width: 760px; height: 620px; flex: none">
+        <!-- back ring -->
+        <svg width="760" height="620" style="position: absolute; inset: 0; z-index: 0" fill="none" aria-hidden="true"><ellipse cx="380" cy="250" rx="320" ry="96" stroke="rgba(150,180,255,.12)"></ellipse><path d="M60 440Q110 410 160 440" stroke="rgba(150,180,255,.16)" stroke-dasharray="2 4"></path></svg>
+        <!-- first mate: tesseract (gpui canvas + PathBuilder) -->
+        <div style="position: absolute; left: 215px; top: 85px; width: 330px; height: 330px; border-radius: 50%; background: radial-gradient(circle, rgba(127,220,255,.14), rgba(127,220,255,0) 62%); z-index: 2; pointer-events: none"></div>
+        <svg viewBox="0 0 200 200" style="position: absolute; left: 290px; top: 160px; width: 180px; height: 180px; z-index: 2; overflow: visible" fill="none" stroke="#7fdcff" stroke-linecap="round" role="img" aria-label="First mate">
+          <g class="rA"><path d="M38 38H162V162H38ZM100 10L190 100L100 190L10 100Z" stroke-width="1.1" opacity=".55"></path><path d="M38 38L100 10L162 38L190 100L162 162L100 190L38 162L10 100Z" stroke-width=".8" opacity=".3"></path><g fill="#7fdcff" stroke="none"><circle cx="38" cy="38" r="2.4"></circle><circle cx="162" cy="38" r="2.4"></circle><circle cx="162" cy="162" r="2.4"></circle><circle cx="38" cy="162" r="2.4"></circle><circle cx="100" cy="10" r="2"></circle><circle cx="190" cy="100" r="2"></circle><circle cx="100" cy="190" r="2"></circle><circle cx="10" cy="100" r="2"></circle></g></g>
+          <g class="rB"><path d="M70 70H130V130H70ZM100 54L146 100L100 146L54 100Z" stroke-width="1.3" opacity=".85"></path><path d="M70 70L38 38M130 70L162 38M130 130L162 162M70 130L38 162" stroke-width=".8" opacity=".35"></path><g fill="#e9f8ff" stroke="none"><circle cx="70" cy="70" r="2"></circle><circle cx="130" cy="70" r="2"></circle><circle cx="130" cy="130" r="2"></circle><circle cx="70" cy="130" r="2"></circle></g></g>
+          <circle cx="100" cy="100" r="11" stroke-width="1" opacity=".5"></circle><circle cx="100" cy="100" r="4.5" fill="#e9f8ff" stroke="none" style="filter: drop-shadow(0 0 6px #7fdcff)"></circle>
+        </svg>
+
+        <!-- crew on the orbit -->
+        <sc-for list="{{orbit}}" as="c" hint-placeholder-count="4">
+          <div class="ob" style="animation-delay: {{c.delay}}; offset-distance: {{c.dist}}">
+            <button class="pod {{c.cls}}" style="width: {{c.px}}px; height: {{c.px}}px" onClick="{{c.pick}}" aria-label="{{c.label}}">
+              <sc-if value="{{c.isW}}" hint-placeholder-val="{{ true }}"><svg class="sp" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-opacity=".18" vector-effect="non-scaling-stroke"></circle><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-dasharray="30 108" vector-effect="non-scaling-stroke"></circle><circle cx="31.5" cy="44.7" r="2" fill="currentColor"></circle></svg></sc-if>
+              <sc-if value="{{c.isI}}" hint-placeholder-val="{{ false }}"><svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-dasharray="2 5" vector-effect="non-scaling-stroke"></circle></svg></sc-if>
+              <svg class="g {{c.gcls}}" viewBox="0 0 24 24" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.d}}" stroke="currentColor" stroke-width="1.5" opacity=".28" transform="translate(1.1 1.1)" vector-effect="non-scaling-stroke"></path><path d="{{c.d}}" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><path d="{{c.nd}}" fill="currentColor"></path></svg>
+            </button>
+          </div>
+        </sc-for>
+
+        <!-- asking: leaves the orbit, comes forward, beacon -->
+        <button class="pod at a" style="left: 300px; top: 418px; width: 40px; height: 40px; z-index: 4" onClick="{{pickAsk}}" aria-label="Antigravity is asking you">
+          <svg class="bc" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="23" fill="rgba(127,220,255,.10)" stroke="currentColor" stroke-width="1.5" vector-effect="non-scaling-stroke"></circle></svg>
+          <svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{agy.d}}" stroke-width="1.5" opacity=".28" transform="translate(1.1 1.1)" vector-effect="non-scaling-stroke"></path><path d="{{agy.d}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><path d="{{agy.nd}}" fill="currentColor" stroke="none"></path></svg>
+        </button>
+
+        <!-- failed: drops below the plane, fractures, stops -->
+        <button class="pod at f" style="left: 652px; top: 426px; width: 44px; height: 44px; z-index: 4" onClick="{{pickFail}}" aria-label="Cursor failed">
+          <svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" stroke="currentColor" stroke-opacity=".7" stroke-dasharray="9 7" vector-effect="non-scaling-stroke"></circle></svg>
+          <svg class="g fl" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><defs><clipPath id="fa"><path d="M-4 -4H28L-4 28Z"></path></clipPath><clipPath id="fb"><path d="M28 -4V28H-4Z"></path></clipPath></defs><g clip-path="url(#fa)"><g transform="translate(-1.5 -1.2)"><path d="{{cur.d}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><path d="{{cur.nd}}" fill="currentColor" stroke="none"></path></g></g><g clip-path="url(#fb)"><g transform="translate(1.5 1.2)"><path d="{{cur.d}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path><path d="{{cur.nd}}" fill="currentColor" stroke="none"></path></g></g></svg>
+        </button>
+
+        <!-- landed: done work rests on the shelf, waiting for review -->
+        <sc-for list="{{landed}}" as="c" hint-placeholder-count="2">
+          <button class="pod at d" style="left: {{c.x}}px; top: 420px; width: 26px; height: 26px; z-index: 4" onClick="{{c.pick}}" aria-label="{{c.label}}">
+            <svg viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="22" fill="rgba(127,220,255,.14)" stroke="currentColor" stroke-opacity=".5" vector-effect="non-scaling-stroke"></circle><circle cx="41" cy="41" r="8" fill="#05070d" stroke="currentColor" stroke-width="1.2" vector-effect="non-scaling-stroke"></circle><path d="M37.5 41l2.5 2.5 4.5-5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" vector-effect="non-scaling-stroke"></path></svg>
+            <svg class="g" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{c.d}}" stroke-width="1.5" vector-effect="non-scaling-stroke"></path></svg>
+          </button>
+        </sc-for>
+
+        <!-- front ring arc + tether to the input -->
+        <svg width="760" height="620" style="position: absolute; inset: 0; z-index: 3; pointer-events: none" fill="none" aria-hidden="true"><path d="M700 250A320 96 0 0 1 60 250" stroke="rgba(150,180,255,.22)"></path><path class="dash" d="M300 440C300 515 128 500 128 562" stroke="#7fdcff" stroke-width="1.2" stroke-dasharray="3 5" opacity=".8"></path></svg>
+
+        <!-- the input -->
+        <div style="position: absolute; left: 100px; top: 560px; width: 560px; height: 48px; border: 1px solid rgba(150,180,255,.24); border-radius: 999px; background: rgba(10,14,24,.7); display: flex; align-items: center; gap: 10px; padding: 0 8px 0 12px; z-index: 4">
+          <span style="width: 26px; height: 26px; border-radius: 50%; border: 1px solid #7fdcff; display: grid; place-items: center; color: #7fdcff; box-shadow: 0 0 10px rgba(127,220,255,.35); flex: none" aria-label="Replying to Antigravity"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="{{agy.d}}"></path></svg></span>
+          <span style="flex: 1; font-size: 13.5px; color: #7a86a0">give your first mate a task, or hold right ⌥ to talk</span>
+          <span class="kc">⌥</span>
+          <button class="ib" style="width: 32px; height: 32px; border-radius: 50%" aria-label="Talk"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><rect x="9" y="3" width="6" height="11" rx="3"></rect><path d="M5 11a7 7 0 0 0 14 0M12 18v3"></path></svg></button>
+        </div>
+      </div>
+
+      <!-- crew summary (gpui_component::HoverCard) -->
+      <sc-if value="{{hasSel}}" hint-placeholder-val="{{ true }}">
+        <div style="position: absolute; top: 28px; inset-inline-end: 24px; width: 288px; background: #0f1424; border: 1px solid rgba(150,180,255,.2); border-radius: 16px; padding: 16px; display: flex; flex-direction: column; gap: 14px; box-shadow: 0 18px 48px rgba(0,0,0,.5); z-index: 6">
+          <div style="display: flex; align-items: center; gap: 10px">
+            <span style="width: 32px; height: 32px; border-radius: 50%; border: 1px solid {{sel.col}}; color: {{sel.col}}; display: grid; place-items: center; flex: none"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{sel.d}}"></path><path d="{{sel.nd}}" fill="currentColor" stroke="none"></path></svg></span>
+            <div style="display: flex; flex-direction: column; gap: 3px; min-width: 0; flex: 1">
+              <span style="font-size: 14px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{sel.title}}</span>
+              <span style="font: 400 11px 'JetBrains Mono',monospace; color: #7a86a0">{{sel.key}} · {{sel.model}}</span>
+            </div>
+            <button class="ib" style="width: 24px; height: 24px" onClick="{{clearSel}}" aria-label="Close summary"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+          </div>
+          <div style="display: flex; gap: 3px" aria-label="{{sel.stepLabel}}">
+            <sc-for list="{{sel.steps}}" as="s" hint-placeholder-count="6"><span style="flex: 1; height: 4px; border-radius: 2px; background: {{s.bg}}"></span></sc-for>
+          </div>
+          <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; font: 400 12px 'JetBrains Mono',monospace; color: #98a4bd">
+            <span style="display: flex; align-items: center; gap: 5px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M12 7v5l3 2"></path></svg>{{sel.time}}</span>
+            <span style="display: flex; align-items: center; gap: 5px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" aria-hidden="true"><path d="M6 3h8l4 4v14H6z"></path></svg>{{sel.files}}</span>
+            <span style="display: flex; align-items: center; gap: 5px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" aria-hidden="true"><path d="M4 18l5-6 4 3 7-9"></path></svg>{{sel.tok}}</span>
+            <span style="display: flex; align-items: center; gap: 5px"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="{{sel.r}}"></circle></svg>{{sel.size}}</span>
+          </div>
+          <button style="height: 34px; border-radius: 10px; border: 1px solid {{sel.col}}; background: rgba(127,220,255,.06); color: #e9eef8; font: 500 13px 'Space Grotesk'; display: flex; align-items: center; justify-content: center; gap: 8px; cursor: pointer">{{sel.act}}<span class="kc">⏎</span></button>
+        </div>
+      </sc-if>
+
+      <!-- visual key -->
+      <sc-if value="{{showKey}}" hint-placeholder-val="{{ true }}">
+        <div style="position: absolute; bottom: 20px; inset-inline-start: 20px; width: 212px; background: rgba(15,20,36,.85); border: 1px solid rgba(150,180,255,.16); border-radius: 16px; padding: 14px; display: flex; flex-direction: column; gap: 10px; z-index: 5">
+          <span class="ml">Read the orbit</span>
+          <div style="display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #98a4bd"><svg width="22" height="22" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="20" stroke="#ffa257" stroke-opacity=".2" stroke-width="3"></circle><path d="M44 24A20 20 0 0 1 31 42.7" stroke="#ffa257" stroke-width="3.5" stroke-linecap="round"></path><circle cx="24" cy="24" r="5" fill="#ffa257"></circle></svg>spinning arc · working</div>
+          <div style="display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #98a4bd"><svg width="22" height="22" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="20" fill="rgba(127,220,255,.14)" stroke="#7fdcff" stroke-width="3"></circle><circle cx="24" cy="24" r="5" fill="#7fdcff"></circle></svg>steps out, glows · asking</div>
+          <div style="display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #98a4bd"><svg width="22" height="22" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="20" stroke="#ff6b52" stroke-width="3" stroke-dasharray="9 7"></circle><path d="M16 22l6-6M26 32l6-6" stroke="#ff6b52" stroke-width="3.5" stroke-linecap="round"></path></svg>cracked, fallen · failed</div>
+          <div style="display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #98a4bd"><svg width="22" height="22" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="20" fill="rgba(127,220,255,.14)" stroke="#7fdcff" stroke-opacity=".5" stroke-width="3"></circle><path d="M16 24l6 6 11-12" stroke="#7fdcff" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"></path></svg>on the shelf · landed</div>
+          <div style="display: flex; align-items: center; gap: 10px; font-size: 12.5px; color: #98a4bd"><svg width="22" height="22" viewBox="0 0 48 48" fill="none" aria-hidden="true"><circle cx="24" cy="24" r="20" stroke="#7fdcff" stroke-opacity=".5" stroke-width="3" stroke-dasharray="3 7"></circle></svg>dashed, slow · queued</div>
+          <div style="display: flex; align-items: flex-end; gap: 8px; padding-top: 8px; border-top: 1px solid rgba(150,180,255,.12)"><svg width="10" height="10" aria-hidden="true"><circle cx="5" cy="5" r="4.5" fill="none" stroke="#98a4bd"></circle></svg><svg width="14" height="14" aria-hidden="true"><circle cx="7" cy="7" r="6.5" fill="none" stroke="#98a4bd"></circle></svg><svg width="19" height="19" aria-hidden="true"><circle cx="9.5" cy="9.5" r="9" fill="none" stroke="#98a4bd"></circle></svg><svg width="25" height="25" aria-hidden="true"><circle cx="12.5" cy="12.5" r="12" fill="none" stroke="#98a4bd"></circle></svg><span style="font-size: 12.5px; color: #98a4bd; margin-inline-start: 4px">size · complexity</span></div>
+        </div>
+      </sc-if>
+    </div>
+
+    <!-- right rail: now, collapsed to marks -->
+    <div style="width: 56px; border-inline-start: 1px solid rgba(150,180,255,.12); display: flex; flex-direction: column; align-items: center; padding-top: 14px; gap: 14px">
+      <sc-for list="{{rail}}" as="g" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; align-items: center; gap: 7px; padding-bottom: 14px; border-bottom: 1px solid rgba(150,180,255,.10); width: 36px">
+          <span style="width: 8px; height: 8px; border-radius: 50%; background: {{g.dot}}; box-shadow: 0 0 8px {{g.dot}}" aria-label="{{g.label}}"></span>
+          <sc-for list="{{g.items}}" as="m" hint-placeholder-count="2">
+            <button class="ib" style="width: 28px; height: 28px; color: {{g.dot}}" onClick="{{m.pick}}" aria-label="{{m.label}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{m.d}}"></path></svg></button>
+          </sc-for>
+        </div>
+      </sc-for>
+    </div>
+  </div>
+
+  <!-- status bar -->
+  <div style="height: 28px; display: flex; align-items: center; gap: 16px; padding: 0 14px; border-top: 1px solid rgba(150,180,255,.12); font: 400 11px 'JetBrains Mono',monospace; color: #7a86a0">
+    <span style="display: flex; align-items: center; gap: 6px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="6" cy="5" r="2"></circle><circle cx="6" cy="19" r="2"></circle><circle cx="18" cy="7" r="2"></circle><path d="M6 7v10M18 9c0 5-12 3-12 8"></path></svg>main</span>
+    <span style="display: flex; align-items: center; gap: 6px"><span style="width: 6px; height: 6px; border-radius: 50%; background: #7fdcff"></span>this computer</span>
+    <div style="flex: 1"></div>
+    <sc-for list="{{quota}}" as="q" hint-placeholder-count="3">
+      <span style="display: flex; align-items: center; gap: 6px" aria-label="{{q.label}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="{{q.d}}"></path></svg><span style="width: 40px; height: 3px; border-radius: 2px; background: #161c30; display: block; overflow: hidden"><span style="display: block; height: 3px; width: {{q.pct}}; background: {{q.col}}"></span></span></span>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"showKey":{"editor":"boolean","default":true},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { sel: 'pi' }; }
+  renderVals() {
+    const M = {
+      claude: { d: 'M14.6 12H21.5M13.84 13.84L17.3 17.3M12 14.6V21.5M10.16 13.84L6.7 17.3M9.4 12H2.5M10.16 10.16L6.7 6.7M12 9.4V2.5M13.84 10.16L17.3 6.7', n: [[21.5,12],[12,21.5],[2.5,12],[12,2.5]] },
+      codex: { d: 'M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5zM7 9.5l3 2.5-3 2.5M12.5 15h4.5', n: [[10,12],[17,15]] },
+      agy: { d: 'M4 20C4 12.5 7.6 9 12 9s8 3.5 8 11M9 5.5l3-2.5 3 2.5', n: [[4,20],[20,20],[12,3]] },
+      cursor: { d: 'M12 3l7.8 4.5v9L12 21l-7.8-4.5v-9zM12 12v9M12 12l7.8-4.5M12 12L4.2 7.5', n: [[12,12],[12,3],[19.8,16.5],[4.2,16.5]] },
+      grok: { d: 'M18.5 12a6.5 6.5 0 1 1-13 0a6.5 6.5 0 1 1 13 0zM3.5 20.5L20.5 3.5', n: [[3.5,20.5],[20.5,3.5]] },
+      pi: { d: 'M4 7.5h16M8.5 7.5v12M15.5 7.5v9.5a2.5 2.5 0 0 0 2.5 2.5', n: [[4,7.5],[20,7.5],[8.5,19.5]] }
+    };
+    const nd = (n) => n.map(([x, y]) => 'M' + (x - 1.5) + ' ' + y + 'a1.5 1.5 0 1 0 3 0a1.5 1.5 0 1 0-3 0').join('');
+    const mk = (k) => ({ d: M[k].d, nd: nd(M[k].n) });
+    const COL = { w: '#ffa257', a: '#7fdcff', f: '#ff6b52', d: '#7fdcff', i: '#5d6884' };
+    const SZ = { S: 24, M: 32, L: 44, XL: 58 };
+    const R = { S: 4, M: 6, L: 8, XL: 10 };
+    const ACT = { w: 'Open card', a: 'Answer', f: 'Retry', d: 'Review', i: 'Open card' };
+    const T = {
+      claude: { m: 'claude', s: 'w', size: 'L', title: 'Split taskDeliveries along its owners', key: 'FM3K-112', model: 'opus-5.5', done: 4, total: 6, time: '12m', files: '6', tok: '88k', dist: 6 },
+      codex: { m: 'codex', s: 'w', size: 'M', title: 'Fix the iOS framework search path', key: 'FM3K-115', model: 'gpt-5.5-codex', done: 2, total: 4, time: '6m', files: '2', tok: '31k', dist: 31 },
+      grok: { m: 'grok', s: 'i', size: 'S', title: 'Refresh test-time weights', key: 'FM3K-118', model: 'grok-build', done: 0, total: 2, time: '—', files: '—', tok: '—', dist: 56 },
+      pi: { m: 'pi', s: 'w', size: 'XL', title: 'Move saved sessions to schema v3', key: 'FM3K-88', model: 'pi · kimi', done: 5, total: 9, time: '41m', files: '23', tok: '412k', dist: 80 },
+      agy: { m: 'agy', s: 'a', size: 'M', title: 'Which drop motion for closed cards?', key: 'FM3K-120', model: 'antigravity', done: 3, total: 5, time: '9m', files: '4', tok: '57k' },
+      cursor: { m: 'cursor', s: 'f', size: 'L', title: 'Release-contract checks', key: 'FM3K-109', model: 'cursor · grok', done: 3, total: 7, time: '14m', files: '9', tok: '120k' },
+      l1: { m: 'codex', s: 'd', size: 'S', title: 'Bump lucide to 0.6', key: 'FM3K-101', model: 'gpt-5.5-codex', done: 3, total: 3, time: '4m', files: '2', tok: '12k' },
+      l2: { m: 'claude', s: 'd', size: 'S', title: 'Reword the Crew panel strings', key: 'FM3K-104', model: 'sonnet-5.5', done: 3, total: 3, time: '7m', files: '5', tok: '26k' }
+    };
+    const pick = (id) => () => this.setState({ sel: id });
+    const orbit = ['claude', 'codex', 'grok', 'pi'].map((id) => {
+      const t = T[id];
+      return { ...mk(t.m), px: SZ[t.size], cls: t.s, gcls: t.s === 'w' ? 'th' : '', isW: t.s === 'w', isI: t.s === 'i', delay: (-t.dist * 0.64) + 's', dist: t.dist + '%', label: t.title, pick: pick(id) };
+    });
+    const landed = [{ id: 'l1', x: 88 }, { id: 'l2', x: 132 }].map((o) => ({ ...mk(T[o.id].m), x: o.x, label: T[o.id].title, pick: pick(o.id) }));
+    const id = this.state.sel;
+    let sel = null;
+    if (id && T[id]) {
+      const t = T[id];
+      const steps = Array.from({ length: t.total }, (_, i) => ({ bg: i < t.done ? '#7fdcff' : i === t.done && t.s !== 'd' ? COL[t.s] : '#161c30' }));
+      sel = { ...mk(t.m), ...t, col: COL[t.s], steps, stepLabel: t.done + ' of ' + t.total + ' steps', act: ACT[t.s], r: R[t.size] };
+    }
+    const ri = (id) => ({ d: M[T[id].m].d, label: T[id].title, pick: pick(id) });
+    const rail = [
+      { dot: '#7fdcff', label: 'Asking you', items: [ri('agy')] },
+      { dot: '#ff6b52', label: 'Failed', items: [ri('cursor')] },
+      { dot: '#ffa257', label: 'Working', items: [ri('pi'), ri('claude'), ri('codex')] },
+      { dot: '#98a4bd', label: 'Landed', items: [ri('l1'), ri('l2')] }
+    ];
+    const quota = [
+      { d: M.claude.d, pct: '62%', col: '#7fdcff', label: 'Claude quota 62% used' },
+      { d: M.codex.d, pct: '35%', col: '#7fdcff', label: 'Codex quota 35% used' },
+      { d: M.agy.d, pct: '88%', col: '#ffa257', label: 'Antigravity quota 88% used' }
+    ];
+    return {
+      orbit, landed, rail, quota, sel: sel || {}, hasSel: !!sel,
+      agy: mk('agy'), cur: mk('cursor'),
+      pickAsk: pick('agy'), pickFail: pick('cursor'), clearSel: () => this.setState({ sel: null }),
+      showKey: this.props.showKey ?? true
+    };
+  }
+}
+</script>
+</body>
+</html>

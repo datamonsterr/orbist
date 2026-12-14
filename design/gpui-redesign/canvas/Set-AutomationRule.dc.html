@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — Automation</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.tab{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border:0;border-radius:6px;background:none;color:#7a86a0;font:500 13.5px 'Space Grotesk';cursor:pointer;text-align:start;width:100%}.tab:hover{color:#98a4bd;background:#0a0e18}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}.row+.row{border-top:1px solid rgba(150,180,255,.10)}
+.sw{width:34px;height:20px;border-radius:999px;border:1px solid;display:flex;align-items:center;padding:0 2px;cursor:pointer;flex:none}
+.seg{display:flex;padding:2px;border:1px solid rgba(150,180,255,.16);border-radius:8px;gap:2px}.seg button{height:26px;padding:0 10px;border:0;border-radius:6px;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px;cursor:pointer}.btn:hover{background:#161c30}
+.lnk{border:0;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:4px;padding:0}.lnk:hover{color:#e9eef8}
+.pod{position:relative;display:block;border-radius:50%;flex:none}.pod>svg{position:absolute;inset:20%;width:60%;height:60%}
+.pri{border-color:#7fdcff;background:rgba(127,220,255,.10)}.fld{height:30px;display:flex;align-items:center;gap:6px;padding:0 10px;border:1px solid rgba(150,180,255,.2);border-radius:10px;background:#05070d;font:400 12.5px 'JetBrains Mono',monospace;color:#e9eef8}
+.tab:focus-visible,.sw:focus-visible,.btn:focus-visible,.lnk:focus-visible,.seg button:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 940px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <!-- top bar -->
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
+    <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
+    <span class="kc">Esc</span>
+    <div style="flex: 1"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; display: flex; gap: 40px; padding: 32px 48px 48px; justify-content: center">
+    <!-- tab column -->
+    <nav style="width: 208px; flex: none; display: flex; flex-direction: column; gap: 18px" aria-label="Settings tabs">
+      <button style="height: 34px; border-radius: 10px; border: 1px solid rgba(150,180,255,.16); background: #0a0e18; color: #7a86a0; font: 400 13px 'Space Grotesk'; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: text; text-align: start"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex: 1">Find a setting</span><span class="kc">/</span></button>
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span class="ml" style="padding: 0 10px 6px">{{g.name}}</span>
+          <sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3">
+            <button class="tab" style="color: {{t.fg}}; background: {{t.bg}}" aria-current="{{t.cur}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.ic}}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg><span style="flex: 1">{{t.name}}</span><sc-if value="{{t.badge}}" hint-placeholder-val="{{ false }}"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span></sc-if></button>
+          </sc-for>
+        </div>
+      </sc-for>
+    </nav>
+
+    <main style="width: 760px; display: flex; flex-direction: column; gap: 28px">
+      <div style="display: flex; flex-direction: column; gap: 14px">
+        <button class="lnk" style="font-size: 13px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Automation</button>
+        <div style="display: flex; align-items: center; gap: 14px"><h1 style="margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -0.01em">{{title}}</h1><span style="width: 8px; height: 8px; border-radius: 50%; border: 1px solid #7a86a0"></span><span style="font: 400 11.5px 'JetBrains Mono',monospace; color: #7a86a0; border: 1px solid rgba(150,180,255,.16); border-radius: 6px; padding: 3px 8px">orbist</span><span style="flex: 1"></span><span style="font-size: 13px; color: #7a86a0">Draft</span></div>
+        <div style="display: flex; gap: 22px; border-bottom: 1px solid rgba(150,180,255,.12)"><sc-for list="{{tabs}}" as="t" hint-placeholder-count="3"><button onClick="{{t.pick}}" style="height: 34px; border: 0; border-bottom: 1px solid {{t.bd}}; margin-bottom: -1px; background: none; color: {{t.fg}}; font: 500 13.5px 'Space Grotesk'; cursor: pointer; padding: 0 2px">{{t.name}}</button></sc-for></div>
+      </div>
+      <div class="box" style="padding: 20px 20px 22px; gap: 0">
+        <div style="display: flex; align-items: center; gap: 12px"><span class="ml" style="width: 104px; flex: none">When</span><button class="btn" style="height: 34px">Every day<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><span style="font-size: 13px; color: #7a86a0">at</span><label class="fld" style="height: 34px"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.5" stroke-linecap="round" aria-hidden="true"><path d="{{clock}}"></path></svg><input value="08:30" aria-label="Time of day" style="width: 48px; border: 0; outline: 0; background: none; color: #e9eef8; font: inherit"></label><button class="btn" style="height: 34px; font-family: 'JetBrains Mono',monospace; font-size: 12px">Europe/Berlin<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button></div>
+        <div style="margin-inline-start: 18px; width: 1px; height: 18px; background: rgba(150,180,255,.2)"></div>
+        <div style="display: flex; align-items: flex-start; gap: 12px"><span class="ml"  style="width: 104px; flex: none; padding-top: 10px">What happens</span><textarea aria-label="What happens" style="flex: 1; height: 84px; resize: none; padding: 10px 12px; border-radius: 10px; border: 1px solid rgba(150,180,255,.2); background: #05070d; color: #e9eef8; font: 400 14px 'Space Grotesk'; outline: 0">Look over what landed overnight, then tell me what needs me first.</textarea></div>
+        <div style="margin-inline-start: 18px; width: 1px; height: 18px; background: rgba(150,180,255,.2)"></div>
+        <div style="display: flex; align-items: center; gap: 12px"><span class="ml" style="width: 104px; flex: none">Only if</span><label class="fld" style="flex: 1; height: 34px"><input placeholder="Optional condition" aria-label="Only if" style="flex: 1; border: 0; outline: 0; background: none; color: #e9eef8; font: 400 13px 'Space Grotesk'"></label></div>
+        <div style="height: 1px; background: rgba(150,180,255,.10); margin: 20px 0"></div>
+        <div style="display: flex; align-items: center; gap: 12px"><span class="ml" style="width: 104px; flex: none">Project</span><button class="btn" style="height: 34px; font-family: 'JetBrains Mono',monospace; font-size: 12px">orbist<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 9l6 6 6-6"></path></svg></button><span style="flex: 1"></span><span class="ml">Minutes between runs</span><label class="fld" style="height: 34px; width: 80px"><input value="30" aria-label="Minutes between runs" style="width: 100%; border: 0; outline: 0; background: none; color: #e9eef8; font: inherit; text-align: end"></label></div>
+      </div>
+      <section style="display: flex; flex-direction: column; gap: 10px">
+        <span class="ml" style="padding-inline-start: 4px">Next 7 days</span>
+        <div class="box" style="flex-direction: row; padding: 14px 16px; gap: 10px">
+          <sc-for list="{{days}}" as="d" hint-placeholder-count="7">
+            <div style="flex: 1; display: flex; flex-direction: column; align-items: center; gap: 8px">
+              <span style="font: 500 10.5px 'Space Grotesk'; letter-spacing: .09em; text-transform: uppercase; color: {{d.fg}}">{{d.day}}</span>
+              <div style="position: relative; width: 100%; height: 56px; border-radius: 8px; background: #05070d; border: 1px solid {{d.bd}}"><span style="position: absolute; left: 8px; right: 8px; top: 31%; height: 1px; background: rgba(150,180,255,.14)"></span><span style="position: absolute; left: calc(50% - 4px); top: calc(35% - 4px); width: 8px; height: 8px; border-radius: 50%; background: {{d.dot}}"></span></div>
+              <span style="font: 400 11px 'JetBrains Mono',monospace; color: #7a86a0">{{d.t}}</span>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+      <div style="display: flex; align-items: center; gap: 10px">
+        <button class="btn" style="height: 34px">Preview</button><button class="btn" style="height: 34px">Save draft</button>
+        <button class="btn pri" style="height: 34px; padding: 0 16px">Turn on…<span class="kc">⌘↵</span></button>
+        <span style="flex: 1"></span>
+        <button class="btn" style="height: 34px; color: #ff6b52; border-color: rgba(255,107,82,.4)"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{trash}}"></path></svg>Delete</button>
+      </div>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":940}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { tab: 'Setup' }; }
+  renderVals() {
+    const ACTIVE = 'Automation';
+    const I = {
+      general: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4', appearance: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+      keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10', panels: 'M3 5h18v14H3zM9 5v14M15 5v14',
+      projects: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      intelligence: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
+      runbooks: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', automation: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5',
+      integrations: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4', secrets: 'M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l9-9M17 7l3 3',
+      devices: 'M2 5h14v10H2zM6 19h6M9 15v4M18 8h4v12h-4z', usage: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
+      clock: 'M12 3a9 9 0 1 0 0 18a9 9 0 1 0 0-18zM12 7v5l3 2', 
+    };
+    const GROUPS = [
+      ['You', [['General', 'general'], ['Appearance', 'appearance'], ['Keyboard', 'keyboard'], ['Panels', 'panels']]],
+      ['Work', [['Projects', 'projects'], ['Intelligence', 'intelligence'], ['Runbooks', 'runbooks'], ['Automation', 'automation']]],
+      ['Connections', [['Integrations', 'integrations'], ['Secrets', 'secrets'], ['Devices', 'devices']]],
+      ['Records', [['Usage', 'usage']]]
+    ];
+    const BADGE = { Devices: true };
+    const groups = GROUPS.map(([name, tabs]) => ({ name, tabs: tabs.map(([n, k]) => {
+      const on = n === ACTIVE;
+      return { name: n, d: I[k], cur: on ? 'page' : 'false', fg: on ? '#e9eef8' : '#7a86a0', bg: on ? '#0f1424' : 'transparent', ic: on ? '#7fdcff' : '#7a86a0', badge: !!BADGE[n] };
+    }) }));
+    const st = this.state;
+    const tabs = ['Setup', 'History', 'Notes'].map((n) => ({ name: n, fg: n === st.tab ? '#e9eef8' : '#7a86a0', bd: n === st.tab ? '#7fdcff' : 'transparent', pick: () => this.setState({ tab: n }) }));
+    const days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, i) => ({ day, t: '08:30', fg: i === 0 ? '#7fdcff' : '#7a86a0', bd: i === 0 ? 'rgba(127,220,255,.4)' : 'rgba(150,180,255,.12)', dot: i === 0 ? '#7fdcff' : '#98a4bd' }));
+    return { groups, tabs, days, clock: I.clock, trash: 'M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13', title: 'Morning review' };
+  }
+}
+</script>
+</body>
+</html>

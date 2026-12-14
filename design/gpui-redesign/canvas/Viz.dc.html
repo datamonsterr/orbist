@@ -1,0 +1,131 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Visualizations for notes</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.tile{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;padding:16px;display:flex;flex-direction:column;gap:12px}
+.fig{height:150px;border-radius:10px;background:#05070d;display:block;width:100%}
+.nm{font-size:15px;font-weight:500;color:#e9eef8}.for{font-size:12.5px;color:#7a86a0;display:flex;align-items:center;gap:6px}
+svg text{font-family:'JetBrains Mono',monospace}
+</style>
+</helmet>
+<div style="width: 1440px; min-height: 800px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; padding: 48px; display: flex; flex-direction: column; gap: 28px">
+  <div style="display: flex; flex-direction: column; gap: 8px">
+    <span class="ml">Note figures</span>
+    <h1 style="margin: 0; font-size: 32px; font-weight: 400; letter-spacing: -0.01em">One picture per kind of result</h1>
+    <p style="margin: 0; font-size: 14px; color: #98a4bd; max-width: 680px; line-height: 1.5">The crewmate picks the figure from what it made. Each lights at most one element in accent; ember and lava appear only when something needs you.</p>
+  </div>
+
+  <div style="display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px">
+    <!-- 1 diff map -->
+    <div class="tile">
+      <svg class="fig" viewBox="0 0 300 150" role="img" aria-label="Diff map: one bar per file, additions and removals">
+        <g fill="#5d6884"><rect x="20" y="24" width="150" height="8" rx="4" fill="#7fdcff"></rect><rect x="20" y="46" width="88" height="8" rx="4" fill="#98a4bd"></rect><rect x="108" y="46" width="18" height="8" rx="0"></rect><rect x="20" y="68" width="44" height="8" rx="4" fill="#98a4bd"></rect><rect x="64" y="68" width="10" height="8"></rect><rect x="20" y="90" width="20" height="8" rx="4" fill="#98a4bd"></rect><rect x="20" y="112" width="14" height="8" rx="4" fill="#98a4bd"></rect><rect x="34" y="112" width="10" height="8"></rect></g>
+        <g fill="#7a86a0" font-size="9"><text x="186" y="32">+61</text><text x="186" y="54">+38 −7</text><text x="186" y="76">+18 −4</text><text x="186" y="98">+5</text><text x="186" y="120">+8 −4</text></g>
+      </svg>
+      <span class="nm">Diff map</span>
+      <span class="for"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M8 6l-6 6 6 6M16 6l6 6-6 6"></path></svg>code changes · open a row for its diff</span>
+    </div>
+    <!-- 2 checks strip -->
+    <div class="tile">
+      <svg class="fig" viewBox="0 0 300 150" role="img" aria-label="Checks strip: one dot per check, one failed">
+        <g fill="#98a4bd"><circle cx="40" cy="62" r="7"></circle><circle cx="62" cy="62" r="7"></circle><circle cx="84" cy="62" r="7"></circle><circle cx="106" cy="62" r="7"></circle><circle cx="128" cy="62" r="7"></circle><circle cx="150" cy="62" r="7"></circle><circle cx="194" cy="62" r="7"></circle><circle cx="216" cy="62" r="7"></circle><circle cx="238" cy="62" r="7"></circle><circle cx="260" cy="62" r="7"></circle></g>
+        <circle cx="172" cy="62" r="7" fill="#ff6b52"></circle><circle cx="172" cy="62" r="12" fill="none" stroke="#ff6b52" stroke-opacity=".5"></circle>
+        <g fill="#7a86a0" font-size="9"><text x="40" y="104">unit</text><text x="128" y="104">journeys</text><text x="216" y="104">lint</text></g>
+        <path d="M33 86H113M121 86H201M209 86H267" stroke="rgba(150,180,255,.2)"></path>
+      </svg>
+      <span class="nm">Checks strip</span>
+      <span class="for"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="12" cy="12" r="9"></circle><path d="M8 12l3 3 5-6"></path></svg>tests and gates · the red dot opens its log</span>
+    </div>
+    <!-- 3 before / after -->
+    <div class="tile">
+      <svg class="fig" viewBox="0 0 300 150" role="img" aria-label="Before and after: one screen split by a handle">
+        <rect x="30" y="20" width="240" height="110" rx="6" fill="#0f1424" stroke="rgba(150,180,255,.2)"></rect>
+        <g fill="#161c30"><rect x="44" y="36" width="80" height="10" rx="3"></rect><rect x="44" y="56" width="100" height="6" rx="3"></rect><rect x="44" y="70" width="90" height="6" rx="3"></rect><rect x="44" y="96" width="50" height="18" rx="5"></rect></g>
+        <g fill="rgba(150,180,255,.25)"><rect x="166" y="36" width="70" height="10" rx="3"></rect><rect x="166" y="56" width="90" height="6" rx="3"></rect><rect x="200" y="96" width="56" height="18" rx="9" fill="none" stroke="#98a4bd"></rect></g>
+        <path d="M152 20V130" stroke="#7fdcff" stroke-width="1.5"></path><circle cx="152" cy="75" r="9" fill="#05070d" stroke="#7fdcff" stroke-width="1.5"></circle><path d="M149 72l-3 3 3 3M155 72l3 3-3 3" stroke="#7fdcff" stroke-width="1.2" fill="none"></path>
+      </svg>
+      <span class="nm">Before / after</span>
+      <span class="for"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"></rect><path d="M12 4v16"></path></svg>screens and pictures · drag or ← →</span>
+    </div>
+    <!-- 4 plan graph -->
+    <div class="tile">
+      <svg class="fig" viewBox="0 0 300 150" role="img" aria-label="Plan graph: steps with their order, two done and one current">
+        <g fill="none" stroke="rgba(150,180,255,.25)"><path d="M46 75H90M108 75C130 75 130 45 152 45M108 75C130 75 130 105 152 105M170 45C192 45 192 75 214 75M170 105C192 105 192 75 214 75M232 75H262"></path></g>
+        <circle cx="40" cy="75" r="7" fill="#98a4bd"></circle><circle cx="99" cy="75" r="7" fill="#98a4bd"></circle>
+        <circle cx="161" cy="45" r="7" fill="rgba(127,220,255,.15)" stroke="#7fdcff" stroke-width="1.5"></circle><circle cx="161" cy="45" r="12" fill="none" stroke="#7fdcff" stroke-opacity=".35"></circle>
+        <circle cx="161" cy="105" r="7" fill="none" stroke="#5d6884" stroke-width="1.5"></circle><circle cx="223" cy="75" r="7" fill="none" stroke="#5d6884" stroke-width="1.5"></circle><circle cx="268" cy="75" r="7" fill="none" stroke="#5d6884" stroke-width="1.5"></circle>
+      </svg>
+      <span class="nm">Plan graph</span>
+      <span class="for"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="5" cy="12" r="2"></circle><circle cx="19" cy="6" r="2"></circle><circle cx="19" cy="18" r="2"></circle><path d="M7 12h4l6-5M11 12l6 5"></path></svg>long work · rest on a step for its line</span>
+    </div>
+    <!-- 5 run timeline -->
+    <div class="tile">
+      <svg class="fig" viewBox="0 0 300 150" role="img" aria-label="Run timeline: steps on a line, broken at the failed step">
+        <path d="M30 75H150" stroke="#98a4bd" stroke-width="2"></path><path d="M166 75H270" stroke="rgba(150,180,255,.2)" stroke-width="2" stroke-dasharray="3 5"></path>
+        <g fill="#98a4bd"><circle cx="30" cy="75" r="6"></circle><circle cx="70" cy="75" r="6"></circle><circle cx="110" cy="75" r="6"></circle></g>
+        <path d="M150 63l6 8-6 4 6 4-6 8" stroke="#ff6b52" stroke-width="1.6" fill="none"></path><circle cx="158" cy="75" r="7" fill="rgba(255,107,82,.25)" stroke="#ff6b52" stroke-width="1.5"></circle>
+        <g fill="none" stroke="#5d6884" stroke-width="1.5"><circle cx="200" cy="75" r="6"></circle><circle cx="236" cy="75" r="6"></circle><circle cx="270" cy="75" r="6"></circle></g>
+        <rect x="112" y="96" width="92" height="30" rx="5" fill="#0f1424" stroke="rgba(255,107,82,.4)"></rect><g fill="#7a86a0" font-size="8"><text x="120" y="108">✕ signs helper</text><text x="120" y="120">no identity</text></g>
+      </svg>
+      <span class="nm">Run timeline</span>
+      <span class="for"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 12h18"></path><circle cx="7" cy="12" r="2"></circle><circle cx="17" cy="12" r="2"></circle></svg>failures · where it broke and why</span>
+    </div>
+    <!-- 6 metric delta -->
+    <div class="tile">
+      <svg class="fig" viewBox="0 0 300 150" role="img" aria-label="Metric delta: cold start fell 38 percent">
+        <text x="26" y="72" font-size="38" fill="#e9eef8" font-weight="300">−38%</text><text x="28" y="96" font-size="10" fill="#7a86a0">cold start · 1.9s → 1.2s</text>
+        <path d="M170 50L186 46L202 54L218 48L234 52L250 96L266 100L282 98" stroke="#98a4bd" stroke-width="1.5" fill="none"></path><circle cx="250" cy="96" r="4" fill="#7fdcff"></circle><path d="M250 30V120" stroke="rgba(150,180,255,.2)" stroke-dasharray="2 3"></path>
+      </svg>
+      <span class="nm">Metric delta</span>
+      <span class="for"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"></path></svg>speed, size, cost · rest for exact values</span>
+    </div>
+    <!-- 7 options compare -->
+    <div class="tile">
+      <svg class="fig" viewBox="0 0 300 150" role="img" aria-label="Options compare: three options with trade-off bars, the first recommended">
+        <g font-size="9" fill="#7a86a0"><text x="22" y="34">A</text><text x="22" y="74">B</text><text x="22" y="114">C</text></g>
+        <rect x="14" y="18" width="272" height="34" rx="6" fill="none" stroke="#7fdcff"></rect>
+        <g fill="#161c30"><rect x="40" y="28" width="230" height="3" rx="1.5"></rect><rect x="40" y="38" width="230" height="3" rx="1.5"></rect><rect x="40" y="68" width="230" height="3" rx="1.5"></rect><rect x="40" y="78" width="230" height="3" rx="1.5"></rect><rect x="40" y="108" width="230" height="3" rx="1.5"></rect><rect x="40" y="118" width="230" height="3" rx="1.5"></rect></g>
+        <g fill="#98a4bd"><rect x="40" y="28" width="200" height="3" rx="1.5"></rect><rect x="40" y="38" width="150" height="3" rx="1.5"></rect><rect x="40" y="68" width="120" height="3" rx="1.5"></rect><rect x="40" y="78" width="190" height="3" rx="1.5"></rect><rect x="40" y="108" width="160" height="3" rx="1.5"></rect><rect x="40" y="118" width="210" height="3" rx="1.5"></rect></g>
+      </svg>
+      <span class="nm">Options compare</span>
+      <span class="for"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><rect x="3" y="5" width="18" height="4" rx="1"></rect><rect x="3" y="15" width="12" height="4" rx="1"></rect></svg>decisions · 1 2 3 to pick, ⏎ to go</span>
+    </div>
+    <!-- 8 evidence map -->
+    <div class="tile">
+      <svg class="fig" viewBox="0 0 300 150" role="img" aria-label="Evidence map: findings ranked by confidence with their sources">
+        <g fill="#161c30"><rect x="20" y="26" width="170" height="6" rx="3"></rect><rect x="20" y="56" width="170" height="6" rx="3"></rect><rect x="20" y="86" width="170" height="6" rx="3"></rect><rect x="20" y="116" width="170" height="6" rx="3"></rect></g>
+        <rect x="20" y="26" width="150" height="6" rx="3" fill="#7fdcff"></rect><g fill="#98a4bd"><rect x="20" y="56" width="118" height="6" rx="3"></rect><rect x="20" y="86" width="80" height="6" rx="3"></rect><rect x="20" y="116" width="46" height="6" rx="3"></rect></g>
+        <g fill="#98a4bd"><circle cx="214" cy="29" r="4"></circle><circle cx="228" cy="29" r="4"></circle><circle cx="242" cy="29" r="4"></circle><circle cx="256" cy="29" r="4"></circle><circle cx="214" cy="59" r="4"></circle><circle cx="228" cy="59" r="4"></circle><circle cx="214" cy="89" r="4"></circle></g><g fill="none" stroke="#5d6884"><circle cx="214" cy="119" r="4"></circle></g>
+      </svg>
+      <span class="nm">Evidence map</span>
+      <span class="for"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-4-4"></path></svg>research · dots are sources, open one</span>
+    </div>
+  </div>
+
+  <div style="display: flex; align-items: center; gap: 12px; flex-wrap: wrap; padding-top: 4px">
+    <span class="ml" style="margin-inline-end: 8px">Every figure</span>
+    <span style="font-size: 13px; color: #98a4bd; border: 1px solid rgba(150,180,255,.14); border-radius: 999px; padding: 6px 12px">mono numbers</span>
+    <span style="font-size: 13px; color: #98a4bd; border: 1px solid rgba(150,180,255,.14); border-radius: 999px; padding: 6px 12px">one accent</span>
+    <span style="font-size: 13px; color: #98a4bd; border: 1px solid rgba(150,180,255,.14); border-radius: 999px; padding: 6px 12px">2–3 px bars</span>
+    <span style="font-size: 13px; color: #98a4bd; border: 1px solid rgba(150,180,255,.14); border-radius: 999px; padding: 6px 12px">reachable by Tab and arrows</span>
+    <span style="font-size: 13px; color: #98a4bd; border: 1px solid rgba(150,180,255,.14); border-radius: 999px; padding: 6px 12px">detail on rest or open, never by default</span>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":800}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

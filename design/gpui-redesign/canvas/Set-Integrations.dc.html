@@ -1,0 +1,182 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — Integrations</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}svg{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.mono{font-family:'JetBrains Mono',monospace}.sc{display:flex;flex-direction:column;gap:10px}.c2{flex:1;display:flex;flex-direction:column;gap:2px}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.tab{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border:0;border-radius:6px;background:none;color:#7a86a0;font:500 13.5px 'Space Grotesk';cursor:pointer;text-align:start;width:100%}.tab:hover{color:#98a4bd;background:#0a0e18}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}.row+.row{border-top:1px solid rgba(150,180,255,.10)}
+.sw{width:34px;height:20px;border-radius:999px;border:1px solid;display:flex;align-items:center;padding:0 2px;cursor:pointer;flex:none}
+.seg{display:flex;padding:2px;border:1px solid rgba(150,180,255,.16);border-radius:8px;gap:2px}.seg button{height:26px;padding:0 10px;border:0;border-radius:6px;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px;cursor:pointer}.btn:hover{background:#161c30}
+.lnk{border:0;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:4px;padding:0}.lnk:hover{color:#e9eef8}
+.chip{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border:1px solid rgba(150,180,255,.14);border-radius:10px;background:#0a0e18;color:#e9eef8;font:500 13px 'Space Grotesk';cursor:pointer;text-align:start}.chip:hover{background:#161c30}
+.tab:focus-visible,.sw:focus-visible,.btn:focus-visible,.lnk:focus-visible,.chip:focus-visible,.ib:focus-visible,.seg button:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 1240px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
+    <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
+    <span class="kc">Esc</span>
+    <div style="flex: 1"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; display: flex; gap: 40px; padding: 32px 48px 48px; justify-content: center">
+    <nav style="width: 208px; flex: none; display: flex; flex-direction: column; gap: 18px" aria-label="Settings tabs">
+      <button style="height: 34px; border-radius: 10px; border: 1px solid rgba(150,180,255,.16); background: #0a0e18; color: #7a86a0; font: 400 13px 'Space Grotesk'; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: text; text-align: start"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex: 1">Find a setting</span><span class="kc">/</span></button>
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span class="ml" style="padding: 0 10px 6px; color: {{g.nc}}">{{g.name}}</span>
+          <sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3">
+            <button class="tab" style="color: {{t.fg}}; background: {{t.bg}}" aria-current="{{t.cur}}"><svg width="16" height="16" viewBox="0 0 24 24" stroke="{{t.ic}}" stroke-width="1.5" aria-hidden="true"><path d="{{t.d}}"></path></svg><span style="flex: 1">{{t.name}}</span><sc-if value="{{t.badge}}" hint-placeholder-val="{{ true }}"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span></sc-if></button>
+          </sc-for>
+        </div>
+      </sc-for>
+    </nav>
+
+    <main style="width: 760px; display: flex; flex-direction: column; gap: 28px">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <h1 style="margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -0.01em">{{title}}</h1>
+        <span style="font-size: 13px; color: #7a86a0">{{lede}}</span>
+      </div>
+      <sc-if value="{{hasNotice}}" hint-placeholder-val="{{ true }}">
+        <button style="display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(150,180,255,.14); background: none; color: #98a4bd; font: 400 13px 'Space Grotesk'; cursor: pointer; text-align: start"><svg width="16" height="16" viewBox="0 0 24 24" stroke="{{notice.ic}}" stroke-width="1.5" aria-hidden="true"><path d="{{notice.d}}"></path></svg><span style="flex: 1">{{notice.text}}</span><span style="font: 400 11.5px 'JetBrains Mono',monospace; color: #7a86a0">{{notice.meta}}</span><svg width="12" height="12" viewBox="0 0 24 24" stroke="#7a86a0" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button>
+      </sc-if>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Connected</span>
+        <div class="box">
+          <sc-for list="{{conns}}" as="c" hint-placeholder-count="3">
+            <div style="border-top: {{c.bt}}">
+              <div class="row" style="padding: 10px 16px">
+                <span style="width: 34px; height: 34px; border-radius: 10px; border: 1px solid rgba(150,180,255,.14); display: grid; place-items: center; color: #98a4bd; flex: none"><svg width="18" height="18" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="{{c.d}}"></path></svg></span>
+                <span style="width: 8px; height: 8px; border-radius: 50%; background: {{c.hc}}; flex: none"></span>
+                <div style="flex: 1; display: flex; align-items: baseline; gap: 10px; min-width: 0"><span style="font-size: 14px">{{c.name}}</span><span class="mono" style="font-size: 12px; color: #7a86a0">{{c.as}}</span></div>
+                <span style="display: flex; gap: 4px" aria-hidden="true"><sc-for list="{{c.dots}}" as="k" hint-placeholder-count="3"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{k.bg}}"></span></sc-for></span>
+                <span class="mono" style="font-size: 11.5px; color: #7a86a0; width: 52px; text-align: end; white-space: nowrap">{{c.count}}</span>
+                <button class="ib" aria-label="More for {{c.name}}"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="{{moreD}}"></path></svg></button>
+                <button class="ib" aria-label="Actions of {{c.name}}" aria-expanded="{{c.ex}}" onClick="{{c.toggle}}"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true" style="transform: {{c.rot}}"><path d="M9 6l6 6-6 6"></path></svg></button>
+              </div>
+              <sc-if value="{{c.open}}" hint-placeholder-val="{{ true }}">
+                <div style="padding: 0 16px 12px 64px; display: flex; flex-direction: column">
+                  <sc-for list="{{c.acts}}" as="a" hint-placeholder-count="3">
+                    <div style="display: flex; align-items: center; gap: 14px; height: 40px; border-top: 1px solid rgba(150,180,255,.08)">
+                      <span style="flex: 1; font-size: 13.5px">{{a.name}}</span>
+                      <span style="font-size: 12px; color: {{a.rc}}; display: flex; align-items: center; gap: 6px">{{a.rule}}</span>
+                      <button class="sw" role="switch" aria-checked="{{a.on}}" aria-label="{{a.name}}" onClick="{{a.flip}}" style="background: {{a.swBg}}; border-color: {{a.swBd}}; justify-content: {{a.swJ}}"><span style="width: 14px; height: 14px; border-radius: 50%; background: {{a.knob}}"></span></button>
+                    </div>
+                  </sc-for>
+                  <div style="display: flex; gap: 18px; padding-top: 10px; border-top: 1px solid rgba(150,180,255,.08)"><button class="lnk">Check now</button><button class="lnk">Pause</button><button class="lnk">Edit command</button><span style="flex: 1"></span><button class="lnk" style="color: #ff6b52">Sign out and remove</button></div>
+                </div>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Connect</span>
+        <div style="display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 8px">
+          <sc-for list="{{chips}}" as="h" hint-placeholder-count="3">
+            <button class="chip"><svg width="16" height="16" viewBox="0 0 24 24" stroke="#98a4bd" stroke-width="1.5" aria-hidden="true"><path d="{{h.d}}"></path></svg><span style="flex: 1; white-space: nowrap">{{h.name}}</span></button>
+          </sc-for>
+        </div>
+      </section>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 28px">
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Commit identity</span>
+        <div class="box">
+          <div class="row"><svg width="18" height="18" viewBox="0 0 24 24" stroke="#7a86a0" stroke-width="1.5" aria-hidden="true" ><path d="M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8zM4 21a8 8 0 0 1 16 0"></path></svg><div class="c2"><span style="font-size: 14px">datamonsterr</span><span class="mono" style="font-size: 11.5px; color: #7a86a0">dat@example.com</span></div><button class="lnk">Edit</button></div>
+          <div class="row"><svg width="18" height="18" viewBox="0 0 24 24" stroke="#7a86a0" stroke-width="1.5" aria-hidden="true" ><path d="M3 4h18v12H3zM8 20h8M12 16v4"></path></svg><span style="flex: 1; font-size: 13.5px">GitHub sign-in on other computers</span><span class="mono" style="font-size: 12px; color: #98a4bd">2 of 3</span></div>
+        </div>
+      </section>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Orbist inbox</span>
+        <div class="box">
+          <div class="row" style="min-height: 71px"><svg width="18" height="18" viewBox="0 0 24 24" stroke="#7a86a0" stroke-width="1.5" aria-hidden="true" ><path d="M3 13l3-8h12l3 8v6H3zM3 13h5l1 3h6l1-3h5"></path></svg><div class="c2"><span style="font-size: 14px">Notes to yourself</span><span class="mono" style="font-size: 11.5px; color: #7a86a0">12 notes</span></div><button class="lnk">Open<svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button></div>
+        </div>
+      </section>
+      </div>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Data</span>
+        <div class="box">
+          <sc-for list="{{wipes}}" as="w" hint-placeholder-count="3">
+            <div class="row"><svg width="18" height="18" viewBox="0 0 24 24" stroke="#ff6b52" stroke-width="1.5" aria-hidden="true" ><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"></path></svg><span style="flex: 1; font-size: 14px">{{w.name}}</span><span class="mono" style="font-size: 12px; color: #7a86a0">{{w.n}}</span><button class="btn" style="color: #ff6b52; border-color: rgba(255,107,82,.4)">Delete</button></div>
+          </sc-for>
+        </div>
+      </section>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1240}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { open: 'GitHub', on: {} }; }
+  renderVals() {
+    const ACTIVE = 'Integrations';
+    const I = {
+      general: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4', appearance: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+      keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10', panels: 'M3 5h18v14H3zM9 5v14M15 5v14',
+      projects: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      intelligence: 'M12 3l2 6 6 3-6 3-2 6-2-6-6-3 6-3z',
+      runbooks: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', automation: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5',
+      integrations: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4', secrets: 'M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l9-9M17 7l3 3',
+      devices: 'M2 5h14v10H2zM6 19h6M9 15v4M18 8h4v12h-4z', usage: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
+      observe: 'M9 3h6M10 3v6L4 19a1.5 1.5 0 0 0 1.3 2h13.4a1.5 1.5 0 0 0 1.3-2L14 9V3',
+    };
+    const GROUPS = [
+      ['You', [['General', 'general'], ['Appearance', 'appearance'], ['Keyboard', 'keyboard'], ['Panels', 'panels']]],
+      ['Work', [['Projects', 'projects'], ['Intelligence', 'intelligence'], ['Runbooks', 'runbooks'], ['Automation', 'automation']]],
+      ['Connections', [['Integrations', 'integrations'], ['Secrets', 'secrets'], ['Devices', 'devices']]],
+      ['Records', [['Usage', 'usage']]],
+      ['Developer', [['Observe', 'observe']]]
+    ];
+    const groups = GROUPS.map(([name, tabs]) => ({ name, nc: name === 'Developer' ? '#5d6884' : '#7a86a0', tabs: tabs.map(([n, k]) => {
+      const on = n === ACTIVE, dim = name === 'Developer';
+      return { name: n, d: I[k], cur: on ? 'page' : 'false', fg: on ? '#e9eef8' : dim ? '#5d6884' : '#7a86a0', bg: on ? '#0f1424' : 'transparent', ic: on ? '#7fdcff' : dim ? '#5d6884' : '#7a86a0', badge: n === 'Devices' };
+    }) }));
+    const st = this.state;
+
+    const swp = (on, flip) => ({ on: on ? 'true' : 'false', swBg: on ? 'rgba(127,220,255,.22)' : '#161c30', swBd: on ? '#7fdcff' : 'rgba(150,180,255,.2)', swJ: on ? 'flex-end' : 'flex-start', knob: on ? '#7fdcff' : '#7a86a0', flip });
+    const D = {
+      branch: 'M6 3v12M18 9a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 21a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM18 9a9 9 0 0 1-9 9', gitlab: 'M12 21L3 13l2-8 3.5 6h7L19 5l2 8z',
+      bucket: 'M4 5h16l-2 14H6zM8.5 13h7', google: 'M20 12a8 8 0 1 1-2.5-5.8M12 12h8', slack: 'M9 4L7 20M17 4l-2 16M4 9h16M3 15h16',
+      notion: 'M5 4h11l3 3v13H5zM9 16V9l6 7V9', linear: 'M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM5 14l5 5M5 10l9 9M8 6l10 10', atl: 'M3 19L10 5l3.5 7M13.5 12L21 19H9'
+    };
+    const CONN = [
+      { id: 'GitHub', d: D.branch, name: 'GitHub', as: 'as datamonsterr', hc: '#7fdcff', acts: [['Read repositories', 'Always', 1], ['Open pull requests', 'Ask me', 1], ['Merge pull requests', 'Ask me', 1], ['Create issues', 'Ask me', 0], ['Delete branches', 'Ask me', 0]] },
+      { id: 'Google', d: D.google, name: 'Google', as: 'as dat@example.com', hc: '#7fdcff', acts: [['Read mail', 'Always', 1], ['Send mail', 'Ask me', 0], ['Read calendar', 'Always', 1], ['Add events', 'Ask me', 0]] },
+      { id: 'Slack', d: D.slack, name: 'Slack', as: 'as #crew', hc: '#ffa257', acts: [['Read channels', 'Always', 1], ['Post a message', 'Ask me', 0], ['React', 'Always', 1]] },
+      { id: 'MCP', d: I.integrations, name: 'MCP server', as: 'runs ./tools/mcp-files', hc: '#98a4bd', acts: [['List files', 'Always', 1], ['Write files', 'Ask me', 1]] }
+    ];
+    const open = st.open;
+    const conns = CONN.map((c, i) => {
+      const ons = c.acts.map(([n, r, v]) => st.on[c.id + n] ?? !!v);
+      const n = ons.filter(Boolean).length, isOpen = open === c.id;
+      return { ...c, bt: i ? '1px solid rgba(150,180,255,.10)' : 'none', open: isOpen, ex: isOpen ? 'true' : 'false', rot: isOpen ? 'rotate(90deg)' : 'none',
+        count: n + ' of ' + ons.length, toggle: () => this.setState({ open: isOpen ? '' : c.id }),
+        dots: ons.map((v) => ({ bg: v ? '#98a4bd' : '#2a3350' })),
+        acts: c.acts.map(([name, rule, v], j) => ({ name, rule, rc: rule === 'Always' ? '#98a4bd' : '#ffa257', ...swp(ons[j], () => this.setState({ on: { ...st.on, [c.id + name]: !ons[j] } })) })) };
+    });
+    const chips = [['GitHub', D.branch], ['GitLab', D.gitlab], ['GitHub Enterprise', D.branch], ['Bitbucket', D.bucket], ['Google', D.google], ['Slack', D.slack], ['MCP server', I.integrations], ['Notion', D.notion], ['Linear', D.linear], ['Atlassian', D.atl]].map(([name, d]) => ({ name, d }));
+    const out = { conns, chips, moreD: 'M5 12h.01M12 12h.01M19 12h.01', hasNotice: false, notice: { d: '', ic: '', text: '', meta: '' }, wipes: [{ name: 'Delete Google content', n: '1.2 GB' }, { name: 'Delete Orbist Inbox notes', n: '12 notes' }] };
+    return { groups, title: 'Integrations', lede: 'What Orbist can reach, and what it may do there.', ...out };
+  }
+}
+</script>
+</body>
+</html>

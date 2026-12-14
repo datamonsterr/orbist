@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — Projects</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.tab{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border:0;border-radius:6px;background:none;color:#7a86a0;font:500 13.5px 'Space Grotesk';cursor:pointer;text-align:start;width:100%}.tab:hover{color:#98a4bd;background:#0a0e18}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}.row+.row{border-top:1px solid rgba(150,180,255,.10)}
+.sw{width:34px;height:20px;border-radius:999px;border:1px solid;display:flex;align-items:center;padding:0 2px;cursor:pointer;flex:none}
+.seg{display:flex;padding:2px;border:1px solid rgba(150,180,255,.16);border-radius:8px;gap:2px}.seg button{height:26px;padding:0 10px;border:0;border-radius:6px;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px;cursor:pointer}.btn:hover{background:#161c30}
+.lnk{border:0;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:4px;padding:0}.lnk:hover{color:#e9eef8}
+.tab:focus-visible,.sw:focus-visible,.btn:focus-visible,.lnk:focus-visible,.seg button:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+.pill{height:24px;padding:0 10px;border-radius:999px;border:1px solid;background:none;font:500 11.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:6px;flex:none}
+.tile{border:1px solid rgba(150,180,255,.16);border-radius:12px;background:#0a0e18;cursor:pointer;color:#e9eef8;font:inherit;text-align:start;padding:0}.tile:hover{background:#0f1424}
+.pill:focus-visible,.tile:focus-visible,.cm:focus-visible,.fld:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+.fld{height:34px;border-radius:10px;border:1px solid rgba(150,180,255,.16);background:#05070d;color:#e9eef8;font:400 13px 'JetBrains Mono',monospace;padding:0 12px}
+.cm{display:flex;align-items:center;gap:12px;width:100%;min-height:44px;padding:0 16px;border:0;background:none;color:#e9eef8;font:400 14px 'Space Grotesk';cursor:pointer;text-align:start}.cm:hover{background:#0f1424}
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 1060px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <!-- top bar -->
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
+    <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
+    <span class="kc">Esc</span>
+    <div style="flex: 1"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; display: flex; gap: 40px; padding: 32px 48px 48px; justify-content: center">
+    <!-- tab column -->
+    <nav style="width: 208px; flex: none; display: flex; flex-direction: column; gap: 18px" aria-label="Settings tabs">
+      <button style="height: 34px; border-radius: 10px; border: 1px solid rgba(150,180,255,.16); background: #0a0e18; color: #7a86a0; font: 400 13px 'Space Grotesk'; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: text; text-align: start"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex: 1">Find a setting</span><span class="kc">/</span></button>
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="4">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span class="ml" style="padding: 0 10px 6px">{{g.name}}</span>
+          <sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3">
+            <button class="tab" style="color: {{t.fg}}; background: {{t.bg}}" aria-current="{{t.cur}}"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="{{t.ic}}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg><span style="flex: 1">{{t.name}}</span><sc-if value="{{t.badge}}" hint-placeholder-val="{{ false }}"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span></sc-if></button>
+          </sc-for>
+        </div>
+      </sc-for>
+    </nav>
+
+    <!-- section -->
+    <main style="width: 760px; display: flex; flex-direction: column; gap: 28px">
+      <div style="display: flex; align-items: flex-end; justify-content: space-between; gap: 16px">
+        <div style="display: flex; flex-direction: column; gap: 6px">
+          <h1 style="margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -0.01em">{{title}}</h1>
+          <span style="font-size: 13px; color: #7a86a0">{{lede}}</span>
+        </div>
+        <sc-if value="{{hasAction}}" hint-placeholder-val="{{ true }}"><button class="btn" style="border-color: #7fdcff; background: rgba(127,220,255,.10)" onClick="{{action.go}}"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="{{action.d}}"></path></svg>{{action.label}}</button></sc-if>
+      </div>
+
+      <section style="display: flex; flex-direction: column; gap: 10px">
+        <span class="ml" style="padding-inline-start: 4px">Your projects</span>
+        <div class="box">
+          <sc-for list="{{projects}}" as="p" hint-placeholder-count="4">
+            <button class="cm" style="min-height: 64px; padding: 0 16px; gap: 14px" aria-label="Open {{p.name}}">
+              <span style="width: 34px; height: 34px; border-radius: 10px; background: #0f1424; border: 1px solid rgba(150,180,255,.2); display: grid; place-items: center; font: 500 15px 'Space Grotesk'; color: #e9eef8; flex: none">{{p.mark}}</span>
+              <span style="flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px"><span style="font-size: 14px">{{p.name}}</span><span style="font: 400 11.5px 'JetBrains Mono',monospace; color: #7a86a0">{{p.path}}</span></span>
+              <span style="display: flex; align-items: center; gap: 5px; color: #7a86a0; font: 400 12px 'JetBrains Mono',monospace" title="Repositories"><svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 4h12a2 2 0 0 1 2 2v14H7a2 2 0 0 1-2-2zM9 8h6"></path></svg>{{p.repos}}</span>
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex: none" aria-label="{{p.dlabel}}"><path d="{{p.dd}}"></path></svg>
+              <span style="width: 74px; display: flex; align-items: center; justify-content: flex-end; gap: 10px; font: 400 12px 'JetBrains Mono',monospace">
+                <sc-if value="{{p.wait}}" hint-placeholder-val="{{ true }}"><span style="display: flex; align-items: center; gap: 5px; color: #7fdcff" title="Waiting on you"><span style="width: 7px; height: 7px; border-radius: 50%; background: #7fdcff; box-shadow: 0 0 8px rgba(127,220,255,.35)"></span>{{p.wait}}</span></sc-if>
+                <sc-if value="{{p.work}}" hint-placeholder-val="{{ true }}"><span style="display: flex; align-items: center; gap: 5px; color: #ffa257" title="Working"><span style="width: 7px; height: 7px; border-radius: 50%; background: #ffa257"></span>{{p.work}}</span></sc-if>
+              </span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#7a86a0" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg>
+            </button>
+          </sc-for>
+        </div>
+      </section>
+      <sc-if value="{{addOpen}}" hint-placeholder-val="{{ true }}"><section style="display: flex; flex-direction: column; gap: 10px">
+        <span class="ml" style="padding-inline-start: 4px">Add project</span>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
+          <sc-for list="{{tiles}}" as="t" hint-placeholder-count="5">
+            <button class="tile" style="display: flex; align-items: center; gap: 14px; padding: 16px; min-height: 84px; border-color: {{t.bd}}" onClick="{{t.pick}}">
+              <span style="width: 38px; height: 38px; border-radius: 10px; border: 1px solid rgba(150,180,255,.2); display: grid; place-items: center; color: {{t.ic}}; flex: none"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{t.d}}"></path></svg></span>
+              <span style="display: flex; flex-direction: column; gap: 3px; min-width: 0"><span style="font-size: 14px">{{t.name}}</span><span style="font-size: 12.5px; color: #7a86a0">{{t.sub}}</span></span>
+            </button>
+          </sc-for>
+          <div class="tile" style="display: flex; align-items: center; gap: 14px; padding: 16px; min-height: 84px; cursor: default">
+            <span style="width: 38px; height: 38px; border-radius: 10px; border: 1px solid rgba(150,180,255,.2); display: grid; place-items: center; color: #7a86a0; flex: none"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="{{keyIcon}}"></path></svg></span>
+            <label style="display: flex; flex-direction: column; gap: 6px; flex: 1"><span style="font-size: 14px">Task key</span><input class="fld" value="INF" aria-label="Task key" style="height: 30px; width: 100%"></label>
+          </div>
+        </div>
+      </section></sc-if>
+      <sc-for list="{{sections}}" as="s" hint-placeholder-count="4">
+        <section style="display: flex; flex-direction: column; gap: 10px">
+          <span class="ml" style="padding-inline-start: 4px">{{s.name}}</span>
+          <sc-if value="{{s.isRows}}" hint-placeholder-val="{{ true }}"><div class="box">
+            <sc-for list="{{s.rows}}" as="r" hint-placeholder-count="3">
+              <div class="row">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="{{r.ic}}" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" style="flex: none" aria-hidden="true"><path d="{{r.d}}"></path></svg>
+                <div style="flex: 1; display: flex; flex-direction: column; gap: 3px; min-width: 0">
+                  <span style="font-size: 14px; color: {{r.fg}}">{{r.label}}</span>
+                  <sc-if value="{{r.hint}}" hint-placeholder-val="{{ false }}"><span style="font-size: 12.5px; color: #7a86a0">{{r.hint}}</span></sc-if>
+                </div>
+                <sc-if value="{{r.isVal}}" hint-placeholder-val="{{ false }}"><span style="font: 400 12px 'JetBrains Mono',monospace; color: #98a4bd">{{r.val}}</span></sc-if>
+                <sc-if value="{{r.isBtn}}" hint-placeholder-val="{{ false }}"><button class="btn" style="color: {{r.btnFg}}; border-color: {{r.btnBd}}">{{r.btn}}</button></sc-if>
+                <sc-if value="{{r.isLink}}" hint-placeholder-val="{{ false }}"><button class="lnk">{{r.link}}<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button></sc-if>
+              </div>
+            </sc-for>
+          </div></sc-if>
+
+        </section>
+      </sc-for>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1060}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { on: {}, seg: {}, rng: {}, add: true, tile: "Find a repo" }; }
+  renderVals() {
+    const ACTIVE = 'Projects';
+    const I = {
+      general: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4', appearance: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+      keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10', panels: 'M3 5h18v14H3zM9 5v14M15 5v14',
+      projects: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      intelligence: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z',
+      runbooks: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', automation: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5',
+      integrations: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4', secrets: 'M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l9-9M17 7l3 3',
+      devices: 'M2 5h14v10H2zM6 19h6M9 15v4M18 8h4v12h-4z', usage: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
+    };
+    const GROUPS = [
+      ['You', [['General', 'general'], ['Appearance', 'appearance'], ['Keyboard', 'keyboard'], ['Panels', 'panels']]],
+      ['Work', [['Projects', 'projects'], ['Intelligence', 'intelligence'], ['Runbooks', 'runbooks'], ['Automation', 'automation']]],
+      ['Connections', [['Integrations', 'integrations'], ['Secrets', 'secrets'], ['Devices', 'devices']]],
+      ['Records', [['Usage', 'usage']]]
+    ];
+    const BADGE = { Devices: true };
+    const groups = GROUPS.map(([name, tabs]) => ({ name, tabs: tabs.map(([n, k]) => {
+      const on = n === ACTIVE;
+      return { name: n, d: I[k], cur: on ? 'page' : 'false', fg: on ? '#e9eef8' : '#7a86a0', bg: on ? '#0f1424' : 'transparent', ic: on ? '#7fdcff' : '#7a86a0', badge: !!BADGE[n] };
+    }) }));
+    Object.assign(I, {});
+    const st = this.state;
+    const row = (r) => {
+      const id = r.label;
+      const o = { ...r, d: I[r.i] || r.i, ic: r.danger ? '#ff6b52' : '#7a86a0', fg: r.danger ? '#ff6b52' : '#e9eef8', hint: r.hint || '' };
+      o.isSw = r.t === 'sw'; o.isSeg = r.t === 'seg'; o.isBtn = r.t === 'btn'; o.isLink = r.t === 'link' || !!r.link; o.isRange = r.t === 'range'; o.isVal = r.t === 'val' || !!r.val || o.isRange; o.isKey = !!r.key;
+      if (o.isBtn) { o.btnFg = r.danger ? '#ff6b52' : '#e9eef8'; o.btnBd = r.danger ? 'rgba(255,107,82,.4)' : 'rgba(150,180,255,.2)'; }
+      return o;
+    };
+    Object.assign(I, { plus: 'M12 5v14M5 12h14', search: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14zM20 20l-4-4', link: 'M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1', folderPlus: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2zM12 10v6M9 13h6', spark: 'M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8z', move: 'M4 12h14M13 6l6 6-6 6', pr: 'M6 3v12M6 18a2 2 0 1 0 0 .01M18 21V9a3 3 0 0 0-3-3h-3M15 3l-3 3 3 3', merge: 'M6 3v12M6 18a2 2 0 1 0 0 .01M18 8a2 2 0 1 0 0 .01M18 10c0 5-12 2-12 5', batch: 'M12 3l9 5-9 5-9-5zM3 13l9 5 9-5', hash: 'M5 9h14M5 15h14M10 4L8 20M16 4l-2 16', folder: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z' });
+    const DEL = { pr: ['As a pull request', I.pr], merge: ['Local merge', I.merge], batch: ['Batched pull request', I.batch] };
+    const PJ = [['orbist', '~/code/orbist', 3, 'batch', 2, 1], ['atlas-web', '~/code/atlas-web', 1, 'pr', 0, 2], ['notes-cli', '~/code/notes-cli', 1, 'merge', 0, 0], ['dotfiles', '~/dotfiles', 1, 'merge', 0, 0]];
+    const projects = PJ.map(([name, path, repos, dl, wait, work]) => ({ name, mark: name[0].toUpperCase(), path, repos, dd: DEL[dl][1], dlabel: DEL[dl][0], wait: wait || '', work: work || '' }));
+    const sel = st.tile;
+    const T = [['search', 'Find a repo', 'Look through your repos'], ['link', 'Paste a GitHub link', 'Clone it here'], ['folder', 'Folder on this computer', 'Use what is already there'], ['spark', 'New project', 'Start from nothing'], ['move', 'Migrate a kunchenguid/firstmate setup', 'Bring your projects over']];
+    const tiles = T.map(([ic, name, sub]) => ({ name, sub, d: I[ic], ic: sel === name ? '#7fdcff' : '#7a86a0', bd: sel === name ? '#7fdcff' : 'rgba(150,180,255,.16)', pick: () => this.setState({ tile: name }) }));
+    const SECTIONS = [['Where they live', [{ i: 'folder', label: 'New projects go in', hint: '', t: 'btn', btn: 'Choose folder', val: '~/code', link: 'Use default' }]]];
+    const sections = SECTIONS.map(([name, rows]) => ({ name, isRows: true, rows: rows.map(row) }));
+    return { groups, sections, projects, tiles, keyIcon: I.hash, addOpen: st.add, title: 'Projects', lede: 'One line each. Open a project for its settings.', hasAction: true, action: { d: st.add ? 'M6 6l12 12M18 6L6 18' : I.plus, label: st.add ? 'Close' : 'Add project', go: () => this.setState({ add: !st.add }) } };
+  }
+}
+</script>
+</body>
+</html>

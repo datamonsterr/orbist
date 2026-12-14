@@ -1,6 +1,9 @@
 use std::{collections::VecDeque, io, path::Path};
 
-use orbist_engine::execution::{DriveError, Harness, Process, Turn, Wire, converse, native_launch};
+use orbist_engine::execution::{
+    DriveError, Harness, Process, Turn, Wire, converse, native_launch, pi_launch, prepare_pi_home,
+};
+use secrecy::SecretString;
 use serde_json::{Value, json};
 
 #[derive(Default)]
@@ -34,6 +37,7 @@ impl Wire for Recorded {
 
 const AGY: &str = include_str!("fixtures/native/agy.jsonl");
 const AGY_SIGNED_OUT: &str = include_str!("fixtures/native/agy_signed_out.jsonl");
+const PI: &str = include_str!("fixtures/native/pi.jsonl");
 const CODEX: &str = include_str!("fixtures/native/codex.jsonl");
 const CLAUDE: &str = include_str!("fixtures/native/claude.jsonl");
 const CLAUDE_SIGNED_OUT: &str = include_str!("fixtures/native/claude_signed_out.jsonl");
@@ -162,6 +166,51 @@ fn drive_recorded_antigravity_turn() -> Result<(), DriveError> {
         "hi",
     );
     assert!(matches!(refused, Err(DriveError::SignedOut)));
+    Ok(())
+}
+
+#[test]
+fn keep_pi_keys_out_of_arguments_and_debug_output() {
+    let key = SecretString::from("sk-canary");
+    for (provider, id, variable) in [
+        ("Grok", "xai", "XAI_API_KEY"),
+        ("Kimi Code", "kimi-coding", "KIMI_API_KEY"),
+        ("Copilot", "github-copilot", "COPILOT_GITHUB_TOKEN"),
+        ("OpenCode Go", "opencode-go", "OPENCODE_API_KEY"),
+        ("OpenRouter", "openrouter", "OPENROUTER_API_KEY"),
+        (
+            "Amazon Bedrock",
+            "amazon-bedrock",
+            "AWS_BEARER_TOKEN_BEDROCK",
+        ),
+        ("https://example.test/api", "custom", "ORBIST_PI_API_KEY"),
+    ] {
+        let launch = pi_launch(provider, Path::new("/roots/d"), Some(key.clone()));
+        assert_eq!(launch.arguments, ["--mode", "rpc", "--provider", id]);
+        assert_eq!(
+            launch.secret.as_ref().map(|secret| secret.0),
+            Some(variable)
+        );
+        assert!(!format!("{launch:?}").contains("sk-canary"));
+    }
+}
+
+#[test]
+fn describe_custom_endpoints_to_pi_without_the_key() -> std::io::Result<()> {
+    let root = tempfile::tempdir()?;
+    prepare_pi_home("https://example.test/api", "model-x", root.path())?;
+    let models = std::fs::read_to_string(root.path().join("models.json"))?;
+    assert!(models.contains("https://example.test/api"));
+    assert!(models.contains("$ORBIST_PI_API_KEY"));
+    Ok(())
+}
+
+#[test]
+fn drive_recorded_pi_turn() -> Result<(), DriveError> {
+    let work = Path::new("/fixture/work");
+    let turn = converse(Harness::Pi, &mut Recorded::new(PI), work, None, "hi")?;
+    assert_eq!(turn.session, "session-recorded");
+    assert_eq!(turn.reply, "Hello there");
     Ok(())
 }
 

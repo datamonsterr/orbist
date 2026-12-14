@@ -42,7 +42,6 @@ async fn isolate_native_drivers() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E22"]
 async fn route_pi_providers() -> Result {
     for provider in [
         "Grok",

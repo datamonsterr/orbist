@@ -7,24 +7,32 @@ use std::{
     time::Duration,
 };
 
+use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
 use super::{Harness, driver_command};
 
-const INHERITED_CREDENTIALS: [&str; 6] = [
+const INHERITED_CREDENTIALS: [&str; 12] = [
     "ANTHROPIC_API_KEY",
     "ANTHROPIC_AUTH_TOKEN",
     "OPENAI_API_KEY",
     "CODEX_API_KEY",
     "GEMINI_API_KEY",
     "GOOGLE_API_KEY",
+    "XAI_API_KEY",
+    "KIMI_API_KEY",
+    "COPILOT_GITHUB_TOKEN",
+    "OPENCODE_API_KEY",
+    "OPENROUTER_API_KEY",
+    "AWS_BEARER_TOKEN_BEDROCK",
 ];
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone)]
 pub struct NativeLaunch {
     pub program: &'static str,
     pub arguments: Vec<String>,
     pub environment: Vec<(&'static str, String)>,
+    pub secret: Option<(&'static str, SecretString)>,
 }
 
 impl NativeLaunch {
@@ -39,15 +47,20 @@ impl NativeLaunch {
                 .iter()
                 .map(|(name, value)| (*name, value.as_str())),
         );
+        if let Some((name, secret)) = &self.secret {
+            command.env(name, secret.expose_secret());
+        }
         command
     }
 
     #[must_use]
     pub fn resuming(mut self, harness: Harness, session: &str) -> Self {
-        if harness == Harness::Claude {
-            self.arguments
-                .extend(["--resume".to_owned(), session.to_owned()]);
-        }
+        let flag = match harness {
+            Harness::Claude => "--resume",
+            Harness::Pi => "--session",
+            _ => return self,
+        };
+        self.arguments.extend([flag.to_owned(), session.to_owned()]);
         self
     }
 }
@@ -85,6 +98,7 @@ pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
             .chain(protocol)
             .collect(),
         environment,
+        secret: None,
     })
 }
 
@@ -125,6 +139,7 @@ pub fn converse(
         Harness::Codex => codex(wire, directory, resume, text),
         Harness::Claude => claude(wire, text),
         Harness::Antigravity => acp(wire, directory, resume, text),
+        Harness::Pi => pi(wire, text),
         _ => Err(DriveError::Unsupported),
     }
 }
@@ -291,6 +306,48 @@ fn acp(
                 None => Ok(Turn { session, reply }),
             };
         }
+    }
+}
+
+fn pi(wire: &mut impl Wire, text: &str) -> Result<Turn, DriveError> {
+    wire.send(&json!({ "id": "state", "type": "get_state" }))?;
+    let session = text_of(&response(wire, "state")?["sessionId"])?;
+    wire.send(&json!({ "id": "prompt", "type": "prompt", "message": text }))?;
+    response(wire, "prompt")?;
+    let mut reply = String::new();
+    loop {
+        let message = next(wire)?;
+        let update = &message["assistantMessageEvent"];
+        if update["type"] == "text_delta" {
+            reply.push_str(update["delta"].as_str().unwrap_or_default());
+        } else if update["type"] == "error" {
+            return Err(DriveError::Refused("the provider failed".to_owned()));
+        } else if message["type"] == "agent_settled" {
+            return if message["aborted"] == true {
+                Err(DriveError::Refused("aborted".to_owned()))
+            } else {
+                Ok(Turn { session, reply })
+            };
+        }
+    }
+}
+
+fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
+    loop {
+        let message = next(wire)?;
+        if message["type"] != "response" || message["id"] != id {
+            continue;
+        }
+        return if message["success"] == true {
+            Ok(message["data"].clone())
+        } else {
+            let reason = message["error"].as_str().unwrap_or("unknown error");
+            Err(if reason.to_ascii_lowercase().contains("api key") {
+                DriveError::SignedOut
+            } else {
+                DriveError::Refused(reason.to_owned())
+            })
+        };
     }
 }
 

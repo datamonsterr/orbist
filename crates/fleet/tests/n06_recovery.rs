@@ -201,3 +201,34 @@ fn a_repository_restores_uncommitted_edits_on_its_base() {
     );
     assert!(!recovered.join("gone.txt").exists());
 }
+
+#[test]
+fn a_restored_repository_keeps_the_staged_content() {
+    let work = scratch("staged");
+    git(&work, &["init", "-q"]);
+    write(&work, "base.txt", "base");
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-qm", "base"]);
+    write(&work, "base.txt", "staged");
+    git(&work, &["add", "base.txt"]);
+    write(&work, "base.txt", "edited again");
+
+    let mut target = store("staged-copy");
+    capture(&work, evidence(), &mut target, 1).unwrap();
+    let saved = Checkpoint::latest(&target, &AttemptId("1".into()))
+        .unwrap()
+        .unwrap();
+    let recovered = scratch("staged-restored");
+    restore(&target, &saved, &recovered).unwrap();
+    let indexed = std::process::Command::new("git")
+        .arg("-C")
+        .arg(&recovered)
+        .args(["show", ":base.txt"])
+        .output()
+        .unwrap();
+    assert_eq!(indexed.stdout, b"staged");
+    assert_eq!(
+        fs::read_to_string(recovered.join("base.txt")).unwrap(),
+        "edited again"
+    );
+}

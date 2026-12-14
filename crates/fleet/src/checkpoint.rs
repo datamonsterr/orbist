@@ -57,6 +57,8 @@ pub struct Checkpoint {
     pub base: Option<String>,
     pub files: BTreeMap<String, String>,
     pub deleted: Vec<String>,
+    pub staged: BTreeMap<String, String>,
+    pub staged_deletions: Vec<String>,
     pub captured_at: u64,
 }
 
@@ -132,11 +134,26 @@ pub fn capture(
         }
         files.insert(path, hash);
     }
+    let mut staged = BTreeMap::new();
+    let mut staged_deletions = Vec::new();
+    if base.is_some() {
+        staged_deletions = indexed(root, "D")?;
+        for path in indexed(root, "ACMT")? {
+            let content = git(root, &["cat-file", "blob", &format!(":{path}")])?;
+            let hash = hex(&Sha256::digest(&content));
+            if upload.add(&hash, &content)? && files.get(&path) != Some(&hash) {
+                upload.transferred.push(path.clone());
+            }
+            staged.insert(path, hash);
+        }
+    }
     let checkpoint = Checkpoint {
         evidence,
         base,
         files,
         deleted,
+        staged,
+        staged_deletions,
         captured_at: now,
     };
     upload.changes.push(put(
@@ -178,6 +195,14 @@ pub fn restore(
         git(destination, &["checkout", "-q", base])?;
         fs::remove_file(bundle)?;
     }
+    for (name, hash) in &checkpoint.staged {
+        write_inside(destination, name, &blob(hash)?)?;
+        git(destination, &["add", "-f", "--", name])?;
+    }
+    for name in &checkpoint.staged_deletions {
+        inside(destination, name)?;
+        git(destination, &["rm", "-q", "--cached", "--", name])?;
+    }
     for path in &checkpoint.deleted {
         let path = inside(destination, path)?;
         if path.symlink_metadata().is_ok() {
@@ -185,13 +210,40 @@ pub fn restore(
         }
     }
     for (name, hash) in &checkpoint.files {
-        let path = inside(destination, name)?;
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent)?;
-        }
-        fs::write(path, blob(hash)?)?;
+        write_inside(destination, name, &blob(hash)?)?;
     }
     Ok(())
+}
+
+fn write_inside(root: &Path, name: &str, content: &[u8]) -> Result<(), CheckpointError> {
+    let path = inside(root, name)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(fs::write(path, content)?)
+}
+
+fn indexed(root: &Path, filter: &str) -> Result<Vec<String>, CheckpointError> {
+    let filter = format!("--diff-filter={filter}");
+    git(
+        root,
+        &[
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            &filter,
+        ],
+    )?
+    .split(|byte| *byte == 0)
+    .filter(|name| !name.is_empty())
+    .map(|name| {
+        str::from_utf8(name)
+            .map(str::to_owned)
+            .map_err(|_| unreadable_name(Path::new(&*String::from_utf8_lossy(name))))
+    })
+    .collect()
 }
 
 fn inside(root: &Path, name: &str) -> Result<PathBuf, CheckpointError> {

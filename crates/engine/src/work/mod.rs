@@ -1,3 +1,4 @@
+mod advice;
 mod conversations;
 mod crew;
 mod drift;
@@ -13,6 +14,9 @@ mod retention;
 mod spec;
 mod turns;
 
+pub use advice::{
+    Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
+};
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
 };

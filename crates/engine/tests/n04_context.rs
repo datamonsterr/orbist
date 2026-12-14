@@ -4,11 +4,12 @@ mod support;
 
 use std::{fs, path::Path, process::Command};
 
-use orbist_domain::projects::{ProjectId, RepositoryId};
+use orbist_domain::projects::{NavigationTarget, ProjectId, RepositoryId};
 use orbist_engine::work::{
-    RegistryError, Sources, git_target, layout, maintenance, private_instructions, record_outcome,
-    register, removal_scope, remove_project, run_git, save_instructions, select_repository,
-    set_maintenance, spec_drift,
+    Advice, Interaction, RegistryError, Sources, applicable, correct, dismiss, git_target,
+    instructions, layout, maintenance, note_correction, note_failure, private_instructions,
+    record_outcome, register, removal_scope, remove_project, run_git, save_instructions,
+    select_repository, set_maintenance, spec_drift, suggestions,
 };
 use support::{home, scratch};
 
@@ -208,5 +209,75 @@ fn report_spec_drift() {
             ),
             ("page_size".to_owned(), "docs/spec.md:3=50".to_owned()),
         ]
+    );
+}
+
+#[test]
+fn apply_single_correction() {
+    let path = scratch("correction");
+    let mut home = home(&path);
+    let project = ProjectId(1);
+    let mut current = Interaction::default();
+
+    correct(&mut home, project, &mut current, "shorter", "answer-1").unwrap();
+    assert_eq!(current.corrections(), ["shorter"]);
+    assert_eq!(Interaction::default().corrections(), Vec::<String>::new());
+    assert_eq!(suggestions(&home, project).unwrap(), []);
+    assert_eq!(applicable(&home, project).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        instructions(&home, NavigationTarget::Project(project)).unwrap(),
+        Vec::<String>::new()
+    );
+}
+
+#[test]
+fn suppress_dismissed_advice() {
+    let path = scratch("advice");
+    let mut home = home(&path);
+    let project = ProjectId(1);
+    let cited = |home: &_| -> Vec<Vec<String>> {
+        suggestions(home, project)
+            .unwrap()
+            .into_iter()
+            .map(|suggestion| suggestion.evidence)
+            .collect()
+    };
+    for evidence in ["a", "a", "b"] {
+        note_correction(&mut home, project, "shorter", evidence).unwrap();
+    }
+    assert_eq!(cited(&home), [["a", "b"]]);
+    assert_eq!(suggestions(&home, ProjectId(2)).unwrap(), []);
+
+    dismiss(&mut home, project, Advice::Preference, "shorter").unwrap();
+    note_correction(&mut home, project, "shorter", "b").unwrap();
+    assert_eq!(cited(&home), Vec::<Vec<String>>::new());
+
+    note_correction(&mut home, project, "shorter", "c").unwrap();
+    assert_eq!(cited(&home), [["a", "b", "c"]]);
+}
+
+#[test]
+fn propose_verifiable_guard() {
+    let path = scratch("guard");
+    let mut home = home(&path);
+    let project = ProjectId(1);
+    for feedback in ["one", "two"] {
+        note_failure(&mut home, project, "feels slow", feedback, false).unwrap();
+    }
+    assert_eq!(suggestions(&home, project).unwrap(), []);
+
+    note_failure(&mut home, project, "index missing", "run-1", true).unwrap();
+    assert_eq!(suggestions(&home, project).unwrap(), []);
+    note_failure(&mut home, project, "index missing", "run-2", true).unwrap();
+
+    let proposed = suggestions(&home, project).unwrap();
+    assert_eq!(proposed.len(), 1);
+    assert_eq!(proposed[0].kind, Advice::Guard);
+    assert_eq!(proposed[0].subject, "index missing");
+    assert_eq!(proposed[0].evidence, ["run-1", "run-2"]);
+    assert_eq!(applicable(&home, project).unwrap(), Vec::<String>::new());
+    assert_eq!(
+        instructions(&home, NavigationTarget::Project(project)).unwrap(),
+        Vec::<String>::new()
     );
 }

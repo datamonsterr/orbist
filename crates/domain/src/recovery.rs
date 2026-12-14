@@ -20,7 +20,7 @@ pub struct PromotionEvidence<'a> {
     pub authorization: PromotionAuthorization<'a>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromotionBlock {
     InvalidTopology,
     IneligibleCandidate,
@@ -57,7 +57,9 @@ pub fn admit_promotion(
         }
     }
     let candidate = evidence.candidate;
-    if !evidence.eligible || candidate == topology.leader || !data.contains(&candidate) {
+    let restores_itself =
+        candidate == topology.leader && !matches!(evidence.authorization, VerifiedVotes(_));
+    if !evidence.eligible || restores_itself || !data.contains(&candidate) {
         return Err(IneligibleCandidate);
     }
     if evidence.epoch <= topology.epoch {

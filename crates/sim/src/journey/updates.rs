@@ -1,9 +1,9 @@
 use std::collections::BTreeSet;
 
 use orbist_engine::execution::{
-    self, Attestation, Blocker, Drain, InstallError, InstallOwner, InstallStep, Installation,
-    Peers, Proposal, ProposalRefusal, ReleaseChannel, UpdateConsent, UpdateError, UpdateHost,
-    save_point, start_attempt,
+    self, Attestation, Blocker, Census, Drain, InstallError, InstallOwner, InstallStep,
+    Installation, Peers, Proposal, ProposalRefusal, ReleaseChannel, UpdateConsent, UpdateError,
+    UpdateHost, save_point, start_attempt,
 };
 use orbist_fleet::{Durable, hex};
 use orbist_store::Store;
@@ -209,7 +209,29 @@ impl Peers for Crew<'_> {
             .any(|peer| peer != member && self.world.connected(&self.world.home, peer))
     }
 
-    fn propose(&mut self, member: &str, proposal: &Proposal) -> Result<(), ProposalRefusal> {
+    fn census(&mut self, restarting: &str) -> Census {
+        let home = &self.world.home;
+        let cut = self
+            .world
+            .rigs
+            .keys()
+            .filter(|peer| {
+                *peer != restarting && *peer != home && !self.world.connected(home, peer)
+            })
+            .count();
+        let dropped = self
+            .world
+            .rigs
+            .get(restarting)
+            .is_some_and(|rig| rig.has("peer drops during restart"));
+        Census {
+            offline: 1 + cut + usize::from(dropped),
+            quorum: !dropped && self.quorum_without(restarting),
+        }
+    }
+
+    fn propose(&mut self, member: &str, proposal: &Proposal) -> Result<Census, ProposalRefusal> {
+        let census = self.census(member);
         let (Some(rig), Some(disk)) = (
             self.world.rigs.get_mut(member),
             self.world.disks.get_mut(member),
@@ -228,6 +250,7 @@ impl Peers for Crew<'_> {
         let seen = proposal.epoch + u64::from(rig.has("stale coordinator epoch"));
         execution::accept_proposal(&mut disk.store, member, proposal, consent, seen, rig)
             .unwrap_or(Err(ProposalRefusal::Incomplete))
+            .map(|()| census)
     }
 
     fn attest(&mut self, member: &str) -> Option<Attestation> {

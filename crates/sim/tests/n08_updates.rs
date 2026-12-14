@@ -552,3 +552,21 @@ async fn summarize_without_highlights() -> Result {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn measure_fleet_outage() -> Result {
+    let mut sim = offered().await?;
+    sim.act("worker", Action::UpdateFault("peer drops during restart"))?;
+    sim.act("home", Action::Updater("update fleet"))?;
+    assert_eq!(
+        sim.history("home", Record::UpdateRollout)?,
+        [
+            "v1.10.0",
+            "stable",
+            "peak offline 2",
+            "quorum lost",
+            "authority home"
+        ]
+    );
+    Ok(())
+}

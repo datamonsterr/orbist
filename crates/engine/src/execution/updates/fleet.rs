@@ -2,8 +2,8 @@ use orbist_fleet::Durable;
 use thiserror::Error;
 
 use super::{
-    Rejection, ReleaseChannel, UpdateError, UpdateHost, load, manifest::release_version,
-    offer_release, save, update_now, verify::verify,
+    Drain, InstallError, InstallStep, Rejection, ReleaseChannel, UpdateError, UpdateHost, load,
+    manifest::release_version, offer_release, save, update_now, verify::verify,
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -49,10 +49,76 @@ pub struct Attestation {
     pub authentic: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Census {
+    pub offline: usize,
+    pub quorum: bool,
+}
+
+impl Census {
+    fn worst(self, other: Self) -> Self {
+        Self {
+            offline: self.offline.max(other.offline),
+            quorum: self.quorum && other.quorum,
+        }
+    }
+}
+
+struct Watched<'a, H, P> {
+    host: &'a mut H,
+    peers: &'a mut P,
+    home: &'a str,
+    seen: Census,
+}
+
+impl<H: UpdateHost, P: Peers> UpdateHost for Watched<'_, H, P> {
+    fn drain(&mut self) -> Drain {
+        self.host.drain()
+    }
+
+    fn target(&self) -> (String, String) {
+        self.host.target()
+    }
+
+    fn download(&mut self, url: &str) -> Option<Vec<u8>> {
+        self.host.download(url)
+    }
+
+    fn metadata_signed(&self, manifest: &str) -> bool {
+        self.host.metadata_signed(manifest)
+    }
+
+    fn platform_signed(&self, payload: &[u8]) -> bool {
+        self.host.platform_signed(payload)
+    }
+
+    fn free_bytes(&self) -> u64 {
+        self.host.free_bytes()
+    }
+
+    fn reads_current_data(&self, version: &str) -> bool {
+        self.host.reads_current_data(version)
+    }
+
+    fn restore(&mut self, version: &str) -> bool {
+        self.host.restore(version)
+    }
+
+    fn apply(&mut self, version: &str, step: InstallStep<'_>) -> Result<(), InstallError> {
+        let swapping = matches!(step, InstallStep::Swap);
+        let applied = self.host.apply(version, step);
+        if swapping {
+            self.seen = self.seen.worst(self.peers.census(self.home));
+        }
+        applied
+    }
+}
+
 pub trait Peers {
     fn reachable(&mut self, member: &str) -> bool;
     fn quorum_without(&mut self, member: &str) -> bool;
-    fn propose(&mut self, member: &str, proposal: &Proposal) -> Result<(), ProposalRefusal>;
+    fn census(&mut self, restarting: &str) -> Census;
+    fn propose(&mut self, member: &str, proposal: &Proposal) -> Result<Census, ProposalRefusal>;
     fn attest(&mut self, member: &str) -> Option<Attestation>;
 }
 
@@ -111,6 +177,10 @@ pub fn roll_fleet(
     };
     let mut problems = Vec::new();
     let mut absent = Vec::new();
+    let mut seen = Census {
+        offline: 0,
+        quorum: true,
+    };
     for member in members.iter().filter(|member| *member != home) {
         if !peers.reachable(member) {
             absent.push(member.clone());
@@ -123,19 +193,29 @@ pub fn roll_fleet(
         } else {
             Err("lost quorum".to_owned())
         };
-        if let Err(reason) = outcome {
-            problems.extend([member.clone(), reason, "manual upgrade".to_owned()]);
+        match outcome {
+            Ok(census) => seen = seen.worst(census),
+            Err(reason) => {
+                problems.extend([member.clone(), reason, "manual upgrade".to_owned()]);
+            }
         }
     }
-    update_now(journal, home, host)?;
+    let mut watched = Watched {
+        host,
+        peers,
+        home,
+        seen,
+    };
+    update_now(journal, home, &mut watched)?;
+    let seen = watched.seen;
     let mut machine = load(journal, home)?;
     machine.absent = absent;
     machine.rollout = if problems.is_empty() {
         vec![
             proposal.version,
             proposal.channel.name().to_owned(),
-            "peak offline 1".to_owned(),
-            "quorum retained".to_owned(),
+            format!("peak offline {}", seen.offline),
+            format!("quorum {}", if seen.quorum { "retained" } else { "lost" }),
             format!("authority {home}"),
         ]
     } else {

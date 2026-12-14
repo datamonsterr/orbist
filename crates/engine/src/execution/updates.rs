@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 pub use fleet::{
-    Attestation, Peers, Proposal, ProposalRefusal, UpdateConsent, accept_proposal, await_returning,
-    recheck_fleet, roll_fleet,
+    Attestation, Census, Peers, Proposal, ProposalRefusal, UpdateConsent, accept_proposal,
+    await_returning, recheck_fleet, roll_fleet,
 };
 pub use host::{HostError, ReleaseHost};
 pub use install::{

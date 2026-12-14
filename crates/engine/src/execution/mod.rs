@@ -137,7 +137,7 @@ pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use units::{Platform, Unit, service_unit};
 pub use updates::{
-    Artifact, Attestation, Blocker, Change, Drain, HostError, InstallError, InstallOwner,
+    Artifact, Attestation, Blocker, Census, Change, Drain, HostError, InstallError, InstallOwner,
     InstallStep, Installation, Peers, Phase, Proposal, ProposalRefusal, Rejection, ReleaseChannel,
     ReleaseHost, ReleaseManifest, UpdateConsent, UpdateError, UpdateHost, UpdateState, Upgrade,
     accept_proposal, advance as advance_update, await_returning, cancel as cancel_update,

@@ -1,4 +1,4 @@
-mod boards;
+pub(crate) mod boards;
 mod card_figures;
 mod card_parts;
 mod cards;
@@ -187,7 +187,7 @@ pub struct TaskRequest {
     query: String,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Views {
     record_tab: usize,
     browser_control: bool,
@@ -195,6 +195,22 @@ pub struct Views {
     speed: usize,
     key_row: Command,
     no_panel_slot: bool,
+    board: BoardFilter,
+    frame: Frame,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Frame {
+    #[default]
+    Fitted,
+    Expanded,
+}
+
+#[derive(Clone, Debug, Default)]
+struct BoardFilter {
+    view: usize,
+    all: bool,
+    tag: Option<String>,
 }
 
 impl Default for Views {
@@ -203,6 +219,8 @@ impl Default for Views {
             record_tab: 0,
             browser_control: false,
             no_panel_slot: false,
+            board: BoardFilter::default(),
+            frame: Frame::default(),
             cards_only: false,
             speed: 2,
             key_row: Command::Search,
@@ -256,6 +274,10 @@ fn restored(
     session
 }
 
+fn hinted(text: &'static str, window: &mut Window, cx: &mut Context<Shell>) -> Entity<InputState> {
+    cx.new(|cx| InputState::new(window, cx).placeholder(text))
+}
+
 impl Shell {
     pub fn new(
         workspace: Rc<dyn Workspace>,
@@ -271,11 +293,10 @@ impl Shell {
         let query = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("Search commands, cards and settings"))
         });
-        let reply = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Your own answer")));
-        let new_folder = cx.new(|cx| InputState::new(window, cx).placeholder("~/work/project"));
-        let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("What it is for")));
-        let wording = cx
-            .new(|cx| InputState::new(window, cx).placeholder(tr!("Reword it before you approve")));
+        let reply = hinted(tr!("Reply to your first mate…"), window, cx);
+        let new_folder = hinted("~/work/project", window, cx);
+        let new_goal = hinted(tr!("What it is for"), window, cx);
+        let wording = hinted(tr!("Reword it before you approve"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
         subscriptions.extend([
@@ -436,6 +457,10 @@ impl Shell {
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.recording = None;
+        if self.pages.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
         self.session.dismiss();
         self.session.repair_focus(self.workspace.as_ref());
         self.sync_focus(window, cx);
@@ -711,6 +736,30 @@ impl Shell {
     pub fn current_card(&self) -> Option<Card> {
         let cards = self.cards();
         self.deck.current(&cards).cloned()
+    }
+
+    #[must_use]
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    pub fn save_viewed(&mut self, cx: &mut Context<Self>) {
+        let Stage::Viewer(index) = *self.session.stage() else {
+            return;
+        };
+        let Some(name) = self
+            .current_card()
+            .and_then(|card| card.evidence.get(index).cloned())
+        else {
+            return;
+        };
+        self.notice = Some(
+            match self.workspace.save_artifact(self.session.active(), &name) {
+                Ok(path) => tr!("Saved to {path}", path = path.display()),
+                Err(error) => error,
+            },
+        );
+        cx.notify();
     }
 
     #[must_use]
@@ -1167,6 +1216,10 @@ impl Shell {
             return;
         }
         if matches!(self.session.stage(), Stage::Viewer(_)) {
+            if spelled(keystroke) == primary_keystroke("s") {
+                self.save_viewed(cx);
+                return;
+            }
             match keystroke.key.as_str() {
                 "+" | "=" => self.zoom = (self.zoom + 25).min(400),
                 "-" => self.zoom = self.zoom.saturating_sub(25).max(25),
@@ -1179,6 +1232,12 @@ impl Shell {
         if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
                 self.show_record_tab(number - 1, window, cx);
+            }
+            return;
+        }
+        if matches!(self.session.stage(), Stage::Board) && self.session.overlay().is_none() {
+            if keystroke.key == "w" {
+                self.open_overlay(Overlay::Cards, window, cx);
             }
             return;
         }
@@ -1261,6 +1320,18 @@ fn wrap(index: usize, delta: isize, length: usize) -> usize {
     (index + delta.rem_euclid(length.cast_signed()).cast_unsigned()) % length
 }
 
+impl Shell {
+    fn main_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.session.stage(), Stage::Browser) {
+            let address = stages::BROWSER_ADDRESS;
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
+            self.set_notice(Some(tr!("Copied {command}", command = address)), cx);
+            return;
+        }
+        self.composer.focus_handle(cx).focus(window, cx);
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = if self.session.in_first_run() {
@@ -1325,7 +1396,7 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|shell, _: &MainMessage, window, cx| {
-                shell.composer.focus_handle(cx).focus(window, cx);
+                shell.main_message(window, cx);
             }))
             .on_action(cx.listener(|shell, _: &PreviousCard, window, cx| {
                 shell.turn_card(-1, window, cx);

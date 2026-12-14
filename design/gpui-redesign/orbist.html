@@ -85,6 +85,7 @@
   .statusbar .i { width: 13px; height: 13px; }
   .statusbar .row { gap: 6px; }
   .statusbar .grow { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .statusbar .quota-switch { gap: 6px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
   .statusbar .quota { width: 34px; height: 4px; border-radius: 6px; background: var(--raised); overflow: hidden; }
   .statusbar .quota::after { content: ""; display: block; width: var(--quota); height: 100%; background: var(--cyan); opacity: .62; }
   .rail { width: 51px; flex: 0 0 auto; background: #070a12; padding: 13px 0; display: flex; flex-direction: column; align-items: center; gap: 8px; border-right: 1px solid var(--line); }
@@ -181,8 +182,8 @@
   .settings { flex: 1; display: grid; grid-template-columns: 207px minmax(0, 1fr); min-width: 0; }
   body:has(#settings:not([hidden])) .shell > header { position: sticky; top: 0; z-index: 3; }
   .settings-nav { padding: 23px 13px; border-inline-end: 1px solid var(--line); background: var(--chrome); }
-  .settings-nav .eyebrow { padding: 0 9px 8px; }
-  .settings-nav a { justify-content: flex-start; width: 100%; }
+  .settings-nav .eyebrow { padding: 12px 9px 8px; }
+  .settings-nav button { justify-content: flex-start; width: 100%; }
   .settings-nav [aria-current="location"] { color: var(--cyan); background: #7fdcff0d; }
   .settings-main { width: min(100%, 1170px); margin-inline: auto; padding: 31px clamp(18px, 4vw, 64px) 48px; }
   .settings-main h1 { margin: 5px 0 7px; }
@@ -246,7 +247,7 @@
     .stage-tools .plain { min-height: 36px; }
     .settings { grid-template-columns: minmax(0, 1fr); }
     .settings-nav { display: flex; flex-wrap: wrap; padding: 7px 9px; border-inline-end: 0; border-bottom: 1px solid var(--line); }
-    .settings-nav a { width: auto; font-size: 12px; }
+    .settings-nav button { width: auto; font-size: 12px; }
     .settings-nav .eyebrow { display: none; }
     .settings-main { padding-top: 22px; }
     .device-layout { grid-template-columns: minmax(0, 1fr); }
@@ -497,17 +498,16 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <nav class="settings-nav" aria-label="Settings sections">
       <p class="eyebrow">Settings</p>
       <button class="plain" type="button" id="back-stage"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>First mate</button>
-      <a class="plain" href="#fleet" aria-current="location"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg>Devices</a>
-      <a class="plain" href="#phone"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg>Phone</a>
-      <a class="plain" href="#forecast"><svg class="i" aria-hidden="true"><use href="#i-pulse"/></svg>Forecast</a>
-      <a class="plain" href="#failover"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>Recovery</a>
+      <div id="settings-pages"></div>
     </nav>
     <div class="settings-main">
       <header>
-        <p class="eyebrow">Settings / Connections</p>
-        <h1 id="settings-title" tabindex="-1">Devices</h1>
-        <p class="muted">One coordinator and a crew that can work across your tailnet.</p>
+        <p class="eyebrow" id="settings-eyebrow">Settings</p>
+        <h1 id="settings-title" tabindex="-1">General</h1>
+        <p class="muted" id="settings-lede"></p>
       </header>
+      <div id="settings-page"></div>
+      <div id="devices-page" hidden>
       <section class="settings-section" id="fleet" aria-labelledby="fleet-title">
         <header class="section-head row spread wrap">
           <h2 id="fleet-title">Fleet topology</h2>
@@ -590,14 +590,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <div class="scenario" id="scenario-result" aria-live="polite"></div>
         </div>
       </section>
+      </div>
     </div>
   </main>
 
   <footer class="statusbar row mono" aria-label="Workspace status">
     <span class="row grow" id="footer-scope"></span>
     <span class="row"><span class="dot cyan" id="footer-dot" aria-hidden="true"></span><span id="footer-device"></span></span>
-    <span class="status-quotas"><span class="row">Codex <span class="quota" style="--quota:72%" role="img" aria-label="72% of Codex allowance used"></span></span></span>
-    <span class="status-quotas"><span class="row">Claude <span class="quota" style="--quota:38%" role="img" aria-label="38% of Claude allowance used"></span></span></span>
+    <span class="status-quotas"><button type="button" class="row quota-switch" data-provider="Codex" aria-label="Codex quota 72% used">Codex <span class="quota" style="--quota:72%" aria-hidden="true"></span></button></span>
+    <span class="status-quotas"><button type="button" class="row quota-switch" data-provider="Claude" aria-label="Claude quota 38% used">Claude <span class="quota" style="--quota:38%" aria-hidden="true"></span></button></span>
     <span class="view-label">Local simulation</span>
   </footer>
 </div>
@@ -753,13 +754,66 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     window.scrollTo(0, 0);
     (previousSettingsFocus || $("tab-" + state.active)).focus();
   }
-  function showSettings(opener) {
+  const settingsPages = [
+    ["You", "general", "General", "settings", "How Orbist starts, talks and keeps its files.", [
+      ["Everyday", [["Start at login", "", "On"], ["Notify me when my first mate needs me", "", "On"], ["Dictation", "Hold the key to talk, press it to toggle", "right ⌥"], ["Show in dock", "Mac only", "Off"]]],
+      ["Crew", [["Crew actions", "", "Edit"], ["Hooks", "", "Edit"], ["Stop command", "", "none"], ["Your panels", "", "Panels"]]],
+      ["Working files", [["Keep a closed task’s working files", "", "On"], ["How long to keep working files", "", "7 days"]]],
+      ["Claude Code policy", [["Claude crewmates", "Claude Code’s reviewer checks each action", "Auto mode"], ["Claude first mate", "Its tools are refused; choose a model that is not Claude", "Stopped"]]],
+      ["Sharing", [["Diagnostics", "Crash and error reports, never your work", "On"], ["Contribution", "", "Off"], ["What would leave this computer", "", "3 sent"], ["Website sign-ins", "Kept in Secrets", "Secrets"]]],
+      ["Version", [["Orbist", "", "0.8.19"], ["Update channel", "", "Alpha"]]],
+      ["Start over", [["Purge task data", "", "Purge"], ["Delete all local data", "", "Delete"]]]]],
+    ["You", "appearance", "Appearance", "orbit", "Size, color, fonts and sound.", [
+      ["Appearance", [["Interface size", "", "100%"], ["Window wash", "", "40%"]]],
+      ["Theme", [["Theme", "Dark, Light, Tokyo Night, Dracula, Catppuccin or your own", "Dark"], ["Follow the system theme", "", "Off"]]],
+      ["Fonts", [["Interface", "", "Space Grotesk"], ["Code", "", "JetBrains Mono"]]]]],
+    ["You", "keyboard", "Keyboard", "task", "Pick a preset, then change any key. Click a row to edit it.", []],
+    ["You", "panels", "Panels", "board", "Drag a panel to move it. Click its state to show, collapse or hide it.", [
+      ["Left rail", [["Activity", "", "Shown"]]], ["Right rail", [["Tasks", "", "Shown"], ["Knowledge", "", "Collapsed"], ["Automation", "", "Collapsed"]]], ["Start over", [["Reset to defaults", "", "Reset"]]]]],
+    ["Work", "projects", "Projects", "folder", "One line each. Open a project for its settings.", [
+      ["Your projects", [["orbist", "~/work/orbist · 1 repo", "Pull request"], ["fieldnotes", "~/notes · no repo", "Folder"]]], ["Add project", [["Find a repo, clone a URL or pick a folder", "", "Add"]]]]],
+    ["Work", "intelligence", "Intelligence", "pulse", "Your AI subscriptions, by computer.", [
+      ["First mate", [["Model", "Which model does what, and when to ask you", "Claude"]]], ["Limits", [["Spend limit", "", "None"]]]]],
+    ["Work", "runbooks", "Runbooks", "history", "Written guidance your first mate follows. Turn off what you do not want.", [
+      ["Runbooks", [["Review before merge", "", "On"], ["Release notes", "", "Off"]]]]],
+    ["Work", "automation", "Automation", "pulse", "Work your first mate starts on its own.", [
+      ["Automations", [["Nightly dependency check", "Every night", "Active"], ["Weekly summary", "Every Monday", "Paused"]]]]],
+    ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
+      ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["Linear", "Orbist inbox", "Connect"]]]]],
+    ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
+      ["Data", [["Website sign-ins", "Lent for one task", "Keyring"]]]]],
+    ["Connections", "devices", "Devices", "devices", "Where your first mates live and which devices reach them.", null],
+    ["Records", "usage", "Usage", "pulse", "What the crew spent, by day, work and model.", [
+      ["Tokens per model", [["gpt-5.5-codex", "", "7.0M"], ["claude-sonnet-5-5", "", "5.7M"]]], ["Recent tasks", [["Fit routing on one row", "FM3K-112 · codex", "307k"]]]]]
+  ];
+  let settingsPage = "general";
+
+  function renderSettings() {
+    const [group, id, title, , lede, sections] = settingsPages.find(page => page[1] === settingsPage);
+    $("settings-pages").innerHTML = settingsPages.map(([name, key, label, glyph], index) =>
+      (name !== settingsPages[index - 1]?.[0] ? `<p class="eyebrow">${name}</p>` : "") +
+      `<button class="plain" type="button" data-settings-page="${key}"${key === settingsPage ? ' aria-current="location"' : ""}>${icon(glyph)}${label}</button>`).join("");
+    $("settings-eyebrow").textContent = "Settings / " + group;
+    $("settings-title").textContent = title;
+    $("settings-lede").textContent = lede;
+    $("devices-page").hidden = id !== "devices";
+    const panel = (heading, rows) => `<section class="settings-section"><header class="section-head"><h2>${heading}</h2></header><div class="panel list">${rows}</div></section>`;
+    const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;
+    let html = (sections || []).map(([heading, rows]) => panel(heading, rows.map(row).join(""))).join("");
+    if (id === "appearance") html += panel("Motion", `<label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow">Reduce motion<br><span class="small quiet">Keep orbit state cues still</span></span></label>`);
+    if (id === "keyboard") html = panel("Keys", shortcuts.map(([keys, name]) => `<div class="list-row"><span class="grow">${name}</span><kbd>${keyPrefix}${keys}</kbd></div>`).join(""));
+    $("settings-page").innerHTML = html;
+  }
+
+  function showSettings(opener, page = "devices") {
+    settingsPage = page;
     if (!inSettings) previousSettingsFocus = opener || document.activeElement;
     inSettings = true;
     $("settings").hidden = false;
     $("workspace").hidden = true;
     $("projectbar").hidden = true;
-    $("open-devices").setAttribute("aria-current", "page");
+    $("open-devices").toggleAttribute("aria-current", page === "devices");
+    renderSettings();
     renderDevices();
     renderRecovery();
     $("settings-title").focus();
@@ -850,6 +904,18 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const items = orderedCrew();
     modal("Crew board", items.length ? '<div class="list">' + items.map(taskRow).join("") + "</div>" : '<p class="muted">No work queued. Send a request to give this first mate a task.</p>', { label: project().name, wide: true });
   }
+  const accounts = { Claude: ["Personal", "Team seat"], Codex: ["Work", "Studio"] };
+  function openAccounts(provider) {
+    const chosen = (state.accounts || {})[provider] || accounts[provider][0];
+    modal(provider + " account", '<div class="list">' + accounts[provider].map(name => `<button class="list-row" type="button" data-account="${name}" aria-pressed="${name === chosen}"><span class="grow">${name}</span></button>`).join("") + "</div>", { label: "Status bar" });
+    $("overlay-content").querySelectorAll("[data-account]").forEach(button => button.addEventListener("click", () => {
+      state.accounts = { ...state.accounts, [provider]: button.dataset.account };
+      save();
+      $("overlay").close();
+      announce(provider + " account: " + button.dataset.account + ".");
+    }));
+  }
+  document.querySelectorAll(".quota-switch").forEach(button => button.addEventListener("click", () => openAccounts(button.dataset.provider)));
   function openCards() {
     const items = openCardKeys();
     modal("Cards", items.length ? '<div class="list">' + items.map(taskRow).join("") + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });
@@ -1141,11 +1207,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("scenario-result").innerHTML = `<div class="row spread wrap"><strong class="${fault ? "ember" : "cyan"}">${entry.title}</strong><span class="badge ${fault ? "warn" : "ok"}">Generation ${entry.generation}</span></div>
       <p class="muted small">${entry.note}</p><p class="mono quiet">${entry.votes} · ${entry.coordinator ? `Writer: ${devices[entry.coordinator].name}` : "No eligible writer"}</p>`;
   }
-  function openSettingsMenu() {
-    modal("Settings", `<div class="list">
-      <button class="list-row" type="button" data-action="devices">${icon("devices")}<span class="grow"><strong>Devices</strong><br><span class="small quiet">Worker configuration, capacity and recovery</span></span>${icon("arrow")}</button>
-      <label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow"><strong>Reduce motion</strong><br><span class="small quiet">Keep orbit state cues still</span></span></label>
-    </div><h3>Keyboard</h3><div class="list">${shortcuts.map(([keys, name]) => `<div class="list-row"><span class="grow">${name}</span><kbd>${keyPrefix}${keys}</kbd></div>`).join("")}</div>`, { label: "Orbist" });
+  function openSettings() {
+    const opener = overlay.open ? returnFocus : document.activeElement;
+    showSettings(opener, "general");
+    if (overlay.open) focusAfterClose($("settings-title"));
   }
   function applyMotion() {
     document.documentElement.dataset.motion = state.motion ? "reduce" : "system";
@@ -1162,7 +1227,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   const actions = {
     close: () => overlay.close(),
-    add: openAdd, board: openBoard, history: openHistory, settings: openSettingsMenu,
+    add: openAdd, board: openBoard, history: openHistory, settings: openSettings,
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },
     switch: button => goToMate(button.dataset.id),
     compose: () => {
@@ -1287,7 +1352,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   $("open-switcher").addEventListener("click", openSwitcher);
   $("open-devices").addEventListener("click", event => showSettings(event.currentTarget));
   $("back-stage").addEventListener("click", showStage);
-  $("open-settings").addEventListener("click", openSettingsMenu);
+  $("open-settings").addEventListener("click", openSettings);
+  $("settings-pages").addEventListener("click", event => {
+    const page = event.target.closest("[data-settings-page]")?.dataset.settingsPage;
+    if (!page) return;
+    showSettings(previousSettingsFocus, page);
+  });
   $("open-search").addEventListener("click", openSearch);
   $("open-board").addEventListener("click", openBoard);
   $("rail-board").addEventListener("click", openBoard);
@@ -1363,7 +1433,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         if (inSettings) showStage();
         $("composer").focus();
       }
-      if (key === ",") openSettingsMenu();
+      if (key === ",") openSettings();
     }
   });
   document.addEventListener("keyup", event => {

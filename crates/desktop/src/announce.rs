@@ -15,14 +15,11 @@ fn posted(notice: &Notice, clicked: &Sender<String>) {
             .action("default", tr!("Open"))
             .show();
         match shown {
-            #[cfg(not(target_os = "macos"))]
             Ok(handle) => handle.wait_for_action(|action| {
                 if action == "default" {
                     let _closed = clicked.send(notice.id);
                 }
             }),
-            #[cfg(target_os = "macos")]
-            Ok(_) => drop(clicked),
             Err(error) => eprintln!("Cannot show the notification: {error}"),
         }
     });

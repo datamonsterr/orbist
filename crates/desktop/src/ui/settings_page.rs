@@ -344,10 +344,9 @@ fn organization() -> AnyElement {
     .into_any_element()
 }
 
-const KEY_GROUPS: [(&str, &str, &[Command]); 4] = [
+const KEY_GROUPS: [(&str, &[Command]); 4] = [
     (
         "Talking",
-        "mic",
         &[
             Command::Search,
             Command::MainMessage,
@@ -356,7 +355,6 @@ const KEY_GROUPS: [(&str, &str, &[Command]); 4] = [
     ),
     (
         "Cards",
-        "doc",
         &[
             Command::Cards,
             Command::PreviousCard,
@@ -371,7 +369,6 @@ const KEY_GROUPS: [(&str, &str, &[Command]); 4] = [
     ),
     (
         "Tasks",
-        "board",
         &[
             Command::Board,
             Command::FindTask,
@@ -379,8 +376,29 @@ const KEY_GROUPS: [(&str, &str, &[Command]); 4] = [
             Command::NextCrew,
         ],
     ),
-    ("Windows", "general", &[Command::Settings, Command::Dismiss]),
+    ("Windows", &[Command::Settings, Command::Dismiss]),
 ];
+
+pub(super) fn command_icon(command: Command) -> &'static str {
+    match command {
+        Command::Search | Command::FindTask => "search",
+        Command::MainMessage => "msg",
+        Command::SwitchFirstMate => "route",
+        Command::Cards => "cards",
+        Command::PreviousCard => "prev",
+        Command::NextCard | Command::NextCrew => "next",
+        Command::PutAside => "inbox",
+        Command::PutAllAside => "layers",
+        Command::Maximize => "max",
+        Command::FindInCard => "scope",
+        Command::PointAt => "pick",
+        Command::Open => "check",
+        Command::Board => "board",
+        Command::PreviousCrew => "back",
+        Command::Settings => "general",
+        Command::Dismiss => "close",
+    }
+}
 
 fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
     let act = |id: &'static str, name: &str| {
@@ -390,7 +408,6 @@ fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
             .border_1()
             .border_color(theme::hairline_strong())
             .text_size(size_of(12.0))
-            .child(name.to_owned())
     };
     let scope = |text: &str, current: bool| {
         div()
@@ -422,6 +439,9 @@ fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
         .child(
             act("record", tr!("Record"))
                 .border_color(theme::accent())
+                .bg(theme::accent().opacity(0.1))
+                .child(dot(theme::accent(), 5.0))
+                .child(tr!("Record").to_owned())
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.recording = Some(command);
                     shell.root_focus.focus(window, cx);
@@ -429,14 +449,18 @@ fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
                 })),
         )
         .child(
-            act("remove", tr!("Remove")).on_click(cx.listener(move |shell, _, window, cx| {
-                shell.remove_key(command, window, cx);
-            })),
+            act("remove", tr!("Remove"))
+                .child(tr!("Remove").to_owned())
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.remove_key(command, window, cx);
+                })),
         )
         .child(
-            act("reset", tr!("Reset")).on_click(cx.listener(move |shell, _, window, cx| {
-                let _always_resets = shell.reset_key(command, window, cx);
-            })),
+            act("reset", tr!("Reset"))
+                .child(tr!("Reset").to_owned())
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    let _always_resets = shell.reset_key(command, window, cx);
+                })),
         )
         .child(div().flex_1())
         .child(
@@ -452,7 +476,7 @@ fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
         )
 }
 
-fn key_row(shell: &Shell, command: Command, glyph: &str, cx: &mut Context<Shell>) -> gpui::Div {
+fn key_row(shell: &Shell, command: Command, cx: &mut Context<Shell>) -> gpui::Div {
     let chosen = shell.views.key_row == command;
     let cap = if shell.recording == Some(command) {
         tr!("press keys").to_owned()
@@ -470,7 +494,7 @@ fn key_row(shell: &Shell, command: Command, glyph: &str, cx: &mut Context<Shell>
     .h(px(34.0))
     .px(px(16.0))
     .cursor_pointer()
-    .child(icon(glyph, 14.0, theme::quiet()))
+    .child(icon(command_icon(command), 14.0, theme::quiet()))
     .child(
         div()
             .flex_1()
@@ -552,11 +576,11 @@ fn key_tools() -> gpui::Div {
 }
 
 fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let groups = KEY_GROUPS.map(|(name, glyph, commands)| {
+    let groups = KEY_GROUPS.map(|(name, commands)| {
         let shown = crate::locale::shown(name);
         let rows: Vec<_> = commands
             .iter()
-            .map(|command| key_row(shell, *command, glyph, cx))
+            .map(|command| key_row(shell, *command, cx))
             .collect();
         div()
             .flex()
@@ -580,6 +604,7 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(10.0))
+        .child(div().pl(px(4.0)).child(heading(tr!("Keys"))))
         .child(
             control("scope", Role::Label, crate::locale::shown(Keymap::SCOPE))
                 .text_size(size_of(13.0))
@@ -662,7 +687,8 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
             .child(icon("back", 12.0, theme::quiet()))
             .child(name)
     });
-    div()
+    let actions = head.actions;
+    let text = div()
         .flex()
         .flex_col()
         .gap(px(8.0))
@@ -677,16 +703,20 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
                         .text_size(size_of(28.0))
                         .child(head.title),
                 )
-                .children(head.beside)
-                .child(div().flex_1())
-                .children(head.actions),
+                .children(head.beside),
         )
         .children((!head.lede.is_empty()).then(|| {
             div()
                 .text_size(size_of(13.0))
                 .text_color(theme::quiet())
                 .child(head.lede)
-        }))
+        }));
+    div()
+        .flex()
+        .items_end()
+        .gap(px(12.0))
+        .child(text.flex_1().min_w_0())
+        .children(actions)
 }
 
 pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
@@ -696,7 +726,7 @@ pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEleme
         () if shell.pages.tab == SettingsTab::Keyboard => (
             Head::new(
                 tr!("Keyboard"),
-                tr!("Change, remove or reset any shortcut."),
+                tr!("Pick a preset, then change any key. Click a row to edit it."),
             ),
             vec![keyboard(shell, cx)],
         ),

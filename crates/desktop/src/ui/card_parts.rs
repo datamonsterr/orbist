@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, px, relative,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative, svg,
 };
 
 use super::Shell;
@@ -8,6 +8,7 @@ use super::common::{button, control, icon, keycap, mono, size_of};
 use super::figures::tone_color;
 use crate::card::{Card, Chip, Fact, Figure, Spot, Step, StepState, Tone, mask};
 use crate::deck::Answer;
+use crate::model::Provider;
 use crate::theme;
 
 fn label(id: impl Into<gpui::ElementId>, text: String) -> gpui::Stateful<gpui::Div> {
@@ -38,12 +39,18 @@ pub fn on_current_question(shell: &Shell, card: &Card) -> bool {
     }
 }
 
-pub fn question(shell: &Shell, card: &Card, steps: &[Step]) -> AnyElement {
+pub fn question(
+    shell: &Shell,
+    card: &Card,
+    steps: &[Step],
+    choices: Vec<AnyElement>,
+) -> AnyElement {
     let shown = shown_step(shell, card, steps);
     let answer = match shell.deck.answer(&card.id) {
         Some(Answer::Choice(index)) => card.choices.get(index).cloned(),
         _ => None,
     };
+    let mut choices = Some(choices);
     let rows = steps.iter().enumerate().map(|(index, step)| {
         let status = answer
             .clone()
@@ -54,9 +61,24 @@ pub fn question(shell: &Shell, card: &Card, steps: &[Step]) -> AnyElement {
         } else {
             theme::hairline()
         };
-        label(("question", index), step.spoken())
+        let answered = answer.is_some() && index == current_step(steps);
+        let state = div()
             .flex()
             .items_center()
+            .gap(px(6.0))
+            .child(div().size(px(6.0)).rounded_full().bg(if answered {
+                theme::accent()
+            } else {
+                theme::hairline_strong()
+            }))
+            .child(
+                label(("status", index), format!("{}: {status}", step.label))
+                    .text_size(size_of(11.5))
+                    .text_color(theme::muted())
+                    .child(status),
+            );
+        let row = label(("question", index), step.spoken())
+            .flex()
             .gap(px(10.0))
             .px(px(10.0))
             .py(px(7.0))
@@ -72,22 +94,23 @@ pub fn question(shell: &Shell, card: &Card, steps: &[Step]) -> AnyElement {
             .child(
                 div()
                     .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
                     .text_size(size_of(13.0))
-                    .child(step.label.clone()),
-            )
-            .child(div().size(px(6.0)).rounded_full().bg(
-                if answer.is_some() && index == current_step(steps) {
-                    theme::accent()
-                } else {
-                    theme::hairline_strong()
-                },
-            ))
-            .child(
-                label(("status", index), format!("{}: {status}", step.label))
-                    .text_size(size_of(11.5))
-                    .text_color(theme::muted())
-                    .child(status),
-            )
+                    .when(index != shown, |text| text.text_color(theme::quiet()))
+                    .child(step.label.clone())
+                    .child(state),
+            );
+        let under = (index == shown)
+            .then(|| choices.take())
+            .flatten()
+            .unwrap_or_default();
+        div().flex().flex_col().gap(px(4.0)).child(row).children(
+            under
+                .into_iter()
+                .map(|choice| div().pl(px(22.0)).child(choice)),
+        )
     });
     div()
         .flex()
@@ -191,7 +214,7 @@ pub fn tradeoff_map(card: &Card, x: &str, y: &str, options: &[Spot]) -> AnyEleme
                     .gap(px(5.0))
                     .child(
                         div()
-                            .size(px(if lit { 10.0 } else { 7.0 }))
+                            .size(px(if lit { 14.0 } else { 10.0 }))
                             .rounded_full()
                             .bg(color),
                     )
@@ -222,6 +245,24 @@ pub fn tradeoff_map(card: &Card, x: &str, y: &str, options: &[Spot]) -> AnyEleme
                 .border_l_1()
                 .border_b_1()
                 .border_color(theme::hairline_strong())
+                .children([0.25, 0.5, 0.75].into_iter().flat_map(|at| {
+                    [
+                        div()
+                            .absolute()
+                            .left(relative(at))
+                            .top_0()
+                            .bottom_0()
+                            .w(px(1.0))
+                            .bg(theme::hairline_faint()),
+                        div()
+                            .absolute()
+                            .top(relative(at))
+                            .left_0()
+                            .right_0()
+                            .h(px(1.0))
+                            .bg(theme::hairline_faint()),
+                    ]
+                }))
                 .children(spots),
         )
         .child(div().flex().justify_end().child(axis("axis-x", x, "→")))
@@ -246,8 +287,23 @@ pub fn allowance_bars(rows: &[Fact]) -> Vec<AnyElement> {
                 .gap(px(10.0))
                 .child(
                     div()
-                        .w(px(60.0))
+                        .w(px(80.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
                         .text_size(size_of(13.0))
+                        .children(
+                            Provider::ALL
+                                .into_iter()
+                                .find(|known| known.name() == fact.label)
+                                .map(|known| {
+                                    svg()
+                                        .path(known.mark_path())
+                                        .size(px(14.0))
+                                        .flex_none()
+                                        .text_color(theme::muted())
+                                }),
+                        )
                         .child(fact.label.clone()),
                 )
                 .child(
@@ -275,6 +331,11 @@ pub fn command_box(shell: &str, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.0))
+        .p(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::void())
         .child(mono("$".to_owned(), 12.5).text_color(theme::accent()))
         .child(
             label("command", shown.clone())
@@ -290,6 +351,7 @@ pub fn command_box(shell: &str, cx: &mut Context<Shell>) -> AnyElement {
                 .border_1()
                 .border_color(theme::hairline())
                 .text_size(size_of(12.0))
+                .child(icon("copy", 12.0, theme::muted()))
                 .child(tr!("Copy"))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
@@ -368,6 +430,19 @@ pub fn required_lead(card: &Card) -> AnyElement {
         .into_any_element()
 }
 
+fn ringed(glyph: &str, tone: gpui::Hsla) -> gpui::Div {
+    div()
+        .flex_none()
+        .size(px(22.0))
+        .rounded_full()
+        .border_1()
+        .border_color(tone.opacity(0.5))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon(glyph, 12.0, tone))
+}
+
 pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     card.details
         .iter()
@@ -410,9 +485,8 @@ pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                     .flex()
                     .items_center()
                     .gap(px(8.0))
-                    .child(icon(
+                    .child(ringed(
                         if command.is_some() { "terminal" } else { glyph },
-                        13.0,
                         tone,
                     ))
                     .child(

@@ -1,13 +1,12 @@
 # main-reduced-motion
 
 Verdict: pass
-Score: 84
+Score: 87
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Crew state language (design.md, States board): the still frame reads without motion. Working pod has a partial ember arc on the ring, asking pod sits off the ring with a dashed tether to the input, failed pod drops below the ring with a dashed ring and diagonal crack, landed pod sits on the shelf with a tick, queued pod has a dashed ring. Severity: none.
-2. Failed pod (States board: split cube, larger crack, dropped 60px): thin crack, readable by shape. Severity: minor.
-3. Asking pod (States board: larger ring with beacon, forward 6px): same size as the other pods, off the ring with tether. Severity: minor.
-4. Frame is a stable still: tesseract and pod positions differ slightly from main-rest (frozen at a different phase). Expected. Severity: none.
-5. Working pod lacks the "thrum" and wire flicker the board describes; only the arc remains, which is the intended still cue. Severity: minor.
-6. Tokens and layout as main-rest. Severity: none.
+1. Still frame (design.md crew state language, States board): working ember arc, asking pod off the ring with dashed tether, failed pod below the ring with dashed ring and diagonal crack, landed pod ticked on the shelf, queued dashed ring; all read from shape and place. Severity: none.
+2. Working pod (board: comet arc with head dot): partial arc, no head dot. Severity: minor.
+3. Right rail (design.md: marks grouped by state): warning, x, dot, dotted circle and tick glyphs separate the groups without colour. Severity: none.
+4. Chrome: tabs with keycaps, status meters, composer with option keycap and mic. Severity: none.
+5. Tokens: void, ice-cyan, ember, lava, hairlines, mono data, no emoji. Severity: none.

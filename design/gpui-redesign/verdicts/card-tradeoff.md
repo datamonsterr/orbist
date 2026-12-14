@@ -1,12 +1,14 @@
 # card-tradeoff
 
 Verdict: pass
-Score: 78
+Score: 85
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. Option map with labelled dots and axis names, SQLite lit with a larger filled dot and mono readout (readable without colour), three choices on Ctrl+1..3 with a trait each, Use SQLite on Enter.
-1. Figure (Viz option map): axes are bare lines with no ticks or grid; plot is mostly empty and dots are small. Severity: minor.
-2. Footer (board: Ask more beside the answer): Use SQLite alone. Severity: minor.
-3. "Your own answer" row extra on this kind; head has no model tag. Severity: minor.
-4. Chosen row marked by outline plus the filled dot; no colour-only state. No defect.
+1. Figure (Viz options compare, decision with option map): labelled dots on a grid with axis names, SQLite lit with larger accent dot and mono readout; readable without colour. Severity: none.
+2. Options (design.md: Ctrl+1..3 pick, Enter go): three rows with keycaps and a trait each, selected row outlined. Severity: none.
+3. Footer (board: Ask more beside the answer): Ask more Ctrl+4 left, Use SQLite with Enter right. Severity: none.
+4. Head (board: pod, title, task key, verdict chip): Claude mark, title, mono key, Decision chip. Severity: none.
+5. Stack depth: two stacked edges behind the card. Severity: none.
+6. Card tool row and size switch with Esc present; keycaps are long Ctrl+Shift forms versus short board keys. Severity: minor.
+7. Plot is sparse; dots small versus the board figure. Severity: minor.

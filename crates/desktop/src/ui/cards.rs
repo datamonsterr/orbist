@@ -38,7 +38,6 @@ pub fn takes_reply(card: &Card) -> bool {
 fn chip_color(chip: Chip) -> gpui::Hsla {
     match chip {
         Chip::Attention => theme::lava(),
-        Chip::RequiredAction => theme::ember(),
         Chip::Note | Chip::Ended | Chip::Past => theme::muted(),
         _ => theme::accent(),
     }
@@ -46,14 +45,15 @@ fn chip_color(chip: Chip) -> gpui::Hsla {
 
 fn kind_icon(chip: Chip) -> &'static str {
     match chip {
-        Chip::Attention | Chip::RequiredAction => "alert",
+        Chip::Attention => "alert",
+        Chip::RequiredAction => "terminal",
         Chip::Note => "doc",
         Chip::Merge => "branch",
         Chip::Secrets => "secrets",
         Chip::Setup => "sliders",
         Chip::Guide => "runbooks",
         Chip::Ended | Chip::Past => "clock",
-        Chip::Decision | Chip::QuickAnswer => "crew",
+        Chip::Decision | Chip::QuickAnswer => "hexagon",
     }
 }
 
@@ -227,13 +227,16 @@ fn figure(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Option<AnyElem
     if card.figure.holds_the_lead() {
         return Some(drawn(card));
     }
-    let captioned = !matches!(
-        card.figure,
-        Figure::Command { .. } | Figure::BeforeAfter { .. } | Figure::Tradeoff { .. }
-    );
+    let guide = card.chip == Chip::Guide && matches!(card.figure, Figure::Steps { .. });
+    let bare = guide || matches!(card.figure, Figure::Prototype { .. });
+    let captioned = !bare
+        && !matches!(
+            card.figure,
+            Figure::Command { .. } | Figure::BeforeAfter { .. } | Figure::Tradeoff { .. }
+        );
     let body = match &card.figure {
         Figure::Steps { steps, .. } if card.chip == Chip::Guide => {
-            vec![question(shell, card, steps)]
+            vec![question(shell, card, steps, choices(shell, card, cx))]
         }
         Figure::Tradeoff { x, y, options } => vec![tradeoff_map(card, x, y, options)],
         other => figure_body(shell, other, cx),
@@ -247,10 +250,13 @@ fn figure(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Option<AnyElem
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .p(px(10.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::hairline())
+        .when(!bare, |figure| {
+            figure
+                .p(px(10.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme::hairline())
+        })
         .children(captioned.then(|| line("caption", caption).text_color(theme::quiet())))
         .children(body)
         .into_any_element(),
@@ -304,7 +310,11 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
             div()
                 .flex()
                 .gap(px(6.0))
-                .child(icon("check", 12.0, theme::accent()))
+                .child(icon(
+                    if index == 1 { "shield" } else { "check" },
+                    12.0,
+                    theme::accent(),
+                ))
                 .child(
                     line(("why", index), mask(&sentence))
                         .flex_1()
@@ -337,15 +347,11 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
         )
 }
 
-fn choices(
-    shell: &Shell,
-    card: &Card,
-    chosen: Option<Answer>,
-    cx: &mut Context<Shell>,
-) -> Vec<AnyElement> {
+fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     if !card_parts::on_current_question(shell, card) {
         return Vec::new();
     }
+    let chosen = shell.deck.answer(&card.id);
     let recommended = card_parts::recommended(card);
     card.choices
         .iter()
@@ -488,6 +494,7 @@ fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> g
         (_, Chip::Merge) if actions.len() > 2 => Some(actions.remove(0)),
         (Figure::Command { done_when, .. }, _) => Some(
             line("done-when", done_when.clone())
+                .max_w(px(260.0))
                 .text_color(theme::quiet())
                 .into_any_element(),
         ),
@@ -501,7 +508,12 @@ fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> g
         }
         _ => None,
     };
-    let leading = if card.chip == Chip::Attention {
+    let spread = card.chip == Chip::Attention
+        || matches!(
+            card.figure,
+            Figure::Prototype { .. } | Figure::Tradeoff { .. }
+        );
+    let leading = if spread {
         let fix = actions.split_off(actions.len().saturating_sub(1));
         std::mem::replace(&mut actions, fix)
     } else {
@@ -619,6 +631,12 @@ fn segment(
         .aria_selected(current)
         .h(px(26.0))
         .px(px(10.0))
+        .border_1()
+        .border_color(if current {
+            theme::accent()
+        } else {
+            theme::clear()
+        })
         .bg(if current {
             theme::hover()
         } else {
@@ -680,28 +698,47 @@ fn body(
     });
     let required = card.chip == Chip::RequiredAction && !card.facts.is_empty();
     let spoken_by_figure = card.figure.holds_the_lead();
-    let lead = (!card.lead.is_empty() && !merge && !required && !spoken_by_figure).then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .children(matches!(card.figure, Figure::Prototype { .. }).then(|| {
-                control("revised", Role::Label, tr!("Revised"))
-                    .px(px(6.0))
-                    .rounded(px(4.0))
-                    .bg(theme::ember().opacity(0.14))
-                    .text_color(theme::ember())
-                    .child(mono(tr!("Revised"), 11.0))
-            }))
-            .child(said(card))
-    });
+    let bars_first = matches!(&card.figure, Figure::Rows { rows, .. } if rows.iter().all(|row| row.value.contains('%')));
+    let stepped = card.chip == Chip::Guide && matches!(card.figure, Figure::Steps { .. });
+    let previewed = matches!(card.figure, Figure::Prototype { .. });
+    let lead = (!card.lead.is_empty() && !merge && !required && !spoken_by_figure && !stepped)
+        .then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .children(matches!(card.figure, Figure::Prototype { .. }).then(|| {
+                    control("revised", Role::Label, tr!("Revised"))
+                        .px(px(6.0))
+                        .rounded(px(4.0))
+                        .bg(theme::ember().opacity(0.14))
+                        .text_color(theme::ember())
+                        .child(mono(tr!("Revised"), 11.0))
+                }))
+                .child(said(card))
+        });
     let middle = if merge {
         vec![merge_columns(shell, card, cx).into_any_element()]
     } else {
         figure(shell, card, cx).into_iter().collect()
     };
-    let choices = choices(shell, card, chosen, cx);
+    let (early, late) = if bars_first {
+        (None, lead)
+    } else {
+        (lead, None)
+    };
+    let choices = if stepped {
+        Vec::new()
+    } else {
+        choices(shell, card, cx)
+    };
     let details = details(shell, card, cx);
+    let (above, below) = if previewed {
+        (Vec::new(), details)
+    } else {
+        (details, Vec::new())
+    };
+    let answering = !inert && takes_reply(card);
     let footer = footer(shell, card, inert, cx);
     div()
         .id("card-body")
@@ -711,22 +748,25 @@ fn body(
         .max_h(px(height))
         .overflow_y_scroll()
         .child(head(card))
-        .children(lead)
+        .children(early)
         .children(required.then(|| required_lead(card)))
         .children(banded.then(|| figures::stats(card)))
         .children(
             (!banded && !required).then(|| div().flex().flex_wrap().gap(px(12.0)).children(facts)),
         )
         .children(middle)
+        .children(late)
         .children(choices)
-        .children((!inert && takes_reply(card)).then(|| reply(shell)))
-        .children(details)
+        .children((answering && !previewed).then(|| reply(shell)))
+        .children(above)
         .children(outcome.map(|text| line("outcome", text).text_color(theme::accent())))
         .children(inert.then(|| {
             line("inert", tr!("Nothing more to do on this card").to_owned())
                 .text_color(theme::quiet())
         }))
         .child(footer)
+        .children((answering && previewed).then(|| reply(shell)))
+        .children(below)
         .children(merge.then(|| strips(card, cx)).into_iter().flatten())
 }
 
@@ -792,7 +832,11 @@ fn pager(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Div {
         .justify_center()
         .gap(px(8.0))
         .children(many.then(|| turn("previous-card", tr!("Previous card"), "←", -1, cx)))
-        .children(many.then(|| line("count", count).font_family(theme::mono())))
+        .children(many.then(|| {
+            control("count", Role::Label, count)
+                .font_family(theme::mono())
+                .child(format!("{} / {total}", position + 1))
+        }))
         .children(many.then(|| turn("next-card", tr!("Next card"), "→", 1, cx)))
         .children((unseen > 0).then(|| {
             line("unseen", tr!("{unseen} new", unseen = unseen))
@@ -835,12 +879,9 @@ fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Statefu
         .enumerate()
         .map(|(index, card)| {
             let color = chip_color(card.chip);
-            let tag = card
-                .byline
-                .split(" · ")
-                .next()
-                .unwrap_or_default()
-                .to_owned();
+            let mut parts = card.byline.split(" · ");
+            let tag = parts.next().unwrap_or_default().to_owned();
+            let age = parts.nth(1).map(str::to_owned);
             button(("list-row", index), tr!("List row: {a0}", a0 = card.title))
                 .role(Role::ListBoxOption)
                 .aria_selected(index == position)
@@ -874,6 +915,13 @@ fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Statefu
                         .child(card.title.clone()),
                 )
                 .child(mono(tag, 11.0).text_color(theme::quiet()))
+                .children(age.map(|age| {
+                    control(("age", index), Role::Label, tr!("Age: {age}", age = age))
+                        .w(px(48.0))
+                        .flex()
+                        .justify_end()
+                        .child(mono(age, 11.0).text_color(theme::muted()))
+                }))
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.select_card(index, window, cx);
                 }))
@@ -892,13 +940,13 @@ fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Statefu
 fn replied(shell: &Shell, card: &Card) -> String {
     match shell.deck.answer(&card.id) {
         Some(Answer::Choice(index)) => card.choices.get(index).map_or_else(String::new, |choice| {
-            tr!("Chose '{choice}'", choice = choice)
+            tr!("Chose ‘{choice}’", choice = choice)
         }),
         Some(Answer::Action(index)) => card
             .actions
             .get(index)
-            .map_or_else(String::new, |action| tr!("Chose '{a0}'", a0 = action.label)),
-        Some(Answer::Free) => tr!("You replied '{a0}'", a0 = shell.deck.draft(&card.id)),
+            .map_or_else(String::new, |action| tr!("Chose ‘{a0}’", a0 = action.label)),
+        Some(Answer::Free) => tr!("You replied ‘{a0}’", a0 = shell.deck.draft(&card.id)),
         None => tr!("Waiting on you").to_owned(),
     }
 }
@@ -1051,7 +1099,7 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
                     .child(keycap(shell.keymap.keycap(Command::PutAllAside)))
                     .on_click(cx.listener(|shell, _, window, cx| shell.put_all_aside(window, cx)));
                 sheet(width)
-                    .child(div().flex().justify_between().child(close(cx)).child(every))
+                    .child(div().flex().justify_end().child(every))
                     .child(list(shell, &cards, cx))
                     .children(aside_row(shell, &cards, cx))
             }

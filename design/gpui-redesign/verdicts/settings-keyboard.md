@@ -1,13 +1,13 @@
 # settings-keyboard
 
 Verdict: pass
-Score: 74
+Score: 82
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. No colour-only state; selected nav and Record state use outline and labelled buttons.
-1. Icons (Set-Keyboard: per-command glyphs): "Search", "Main message" and "Switch first mate" all carry the mic icon; Cards rows share one page icon, Tasks rows one board icon. Severity: minor.
-2. Changed-key dot (board: cyan dot beside changed keys): absent. Severity: minor.
-3. Section label (board: spaced-caps "KEYS" and subtitle "Pick a preset, then change any key. Click a row to edit it."): subtitle reads "Change, remove or reset any shortcut." and a muted line "Everywhere in Orbist, also while typing" replaces the label. Severity: minor.
-4. Command list differs from the board (no "Talk to your first mate", "Press the recommended choice" and similar; different names); Linux key names instead of glyphs (acceptable). Severity: minor.
-5. Board shows Record/Remove/Reset and the Anywhere / When not typing segment on every row; capture opens them only on the selected row (design.md current interaction wins). Record lacks the leading dot. Severity: minor.
+No blockers or majors. Board shows Record/Remove/Reset on every row; design.md Settings says the chosen row opens them in place, and the capture follows that (Search row open with Record dot, Remove, Reset, Anywhere / When not typing).
+1. Command list (board: Talk to your first mate, Press the recommended choice, Make everything larger): different set, no push-to-talk row. Minor.
+2. Icons: Open and Point at a part share a check; Previous/Next crewmate reuse chevrons. Minor.
+3. Changed-key dot (board: cyan dot beside changed keys): absent. Minor.
+4. Extra "Everywhere in Orbist, also while typing" line under KEYS. Minor.
+5. Key names use Ctrl+ text (board: Mac glyphs); acceptable on Linux. Minor.

@@ -8,17 +8,17 @@ use orbist_fleet::Liveness;
 use secrecy::SecretString;
 
 use super::Home;
-use crate::card::Fact;
+use crate::card::{Fact, fact};
 use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Device,
-    DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
+    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
     IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend,
     ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings, ProjectSource,
     REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
-    SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, UsageBoard, UsageSource,
+    SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource,
     WorkShare, cycle_panel, default_panels, move_panel,
 };
 
@@ -149,7 +149,7 @@ impl Home {
         );
     }
 
-    fn accounts(&self) -> Vec<desktop::Account> {
+    pub(super) fn accounts(&self) -> Vec<desktop::Account> {
         report(desktop::accounts(&self.coordinator()), "list the accounts")
     }
 
@@ -180,6 +180,86 @@ impl Home {
             edit(&mut model);
             self.select(&chosen.name, chosen.harness, &model);
         }
+    }
+
+    fn proposed(&self) -> Option<desktop::Proposal> {
+        report(
+            desktop::pending_proposals(&self.coordinator()),
+            "list the proposals",
+        )
+        .into_iter()
+        .next()
+    }
+
+    pub(super) fn meter(&self, identity: &str) -> Meter {
+        let now = now_millis();
+        let standing =
+            execution::standing(&desktop::Journal(&mut self.coordinator()), identity, now);
+        let standing = match standing {
+            Ok(standing) => standing,
+            Err(error) => {
+                eprintln!("Cannot read the allowance: {error}");
+                return Meter::default();
+            }
+        };
+        Meter {
+            used: standing
+                .percent
+                .map(|left| 100_u8.saturating_sub(u8::try_from(left).unwrap_or(100))),
+            reset: standing
+                .resets_at
+                .and_then(|at| at.checked_sub(now))
+                .map(|left| {
+                    let minutes = left / 60_000;
+                    tr!("in {h}h {m}m", h = minutes / 60, m = minutes % 60)
+                }),
+        }
+    }
+
+    fn targets(&self) -> Vec<(String, NavigationTarget)> {
+        let mut targets = vec![(tr!("Global").to_owned(), NavigationTarget::Global)];
+        targets.extend(self.listed_projects().into_iter().map(|project| {
+            let target = NavigationTarget::Project(project.id);
+            (project.settings.name, target)
+        }));
+        targets
+    }
+
+    fn tasks(&self, targets: &[(String, NavigationTarget)]) -> Vec<(String, String, String)> {
+        targets
+            .iter()
+            .flat_map(|(name, target)| {
+                report(work::tasks(&self.coordinator(), *target), "list the tasks")
+                    .into_iter()
+                    .map(|task| (task.id.0, name.clone(), task.input))
+            })
+            .collect()
+    }
+
+    fn turns(&self, task: &str) -> Vec<Turn> {
+        let observed = report(
+            desktop::turns(&self.coordinator(), task),
+            "read the observed turns",
+        );
+        let total: u64 = observed.iter().map(|turn| turn.tokens).sum();
+        observed
+            .into_iter()
+            .map(|turn| Turn {
+                tokens: turn.tokens.to_string(),
+                share: share(turn.tokens, total),
+                message: turn.message,
+                calls: turn
+                    .calls
+                    .into_iter()
+                    .map(|call| Call {
+                        tool: call.tool,
+                        args: call.arguments,
+                        cost: String::new(),
+                        failed: call.failed,
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     fn integration(&self, name: &str) -> Option<desktop::Listed> {
@@ -412,11 +492,100 @@ impl ModelSource for Home {
     }
 }
 
-fn tokens(count: u64) -> Amount {
-    Amount {
-        tokens: count.to_string(),
-        cost: "—".to_owned(),
+const DAY: u64 = 86_400_000;
+
+#[derive(Clone, Copy, Default)]
+struct Used {
+    tokens: u64,
+    money: Option<u64>,
+}
+
+impl Used {
+    fn of<'a>(spends: impl IntoIterator<Item = &'a desktop::Spend>) -> Self {
+        spends
+            .into_iter()
+            .fold(Self::default(), |used, spend| Self {
+                tokens: used.tokens.saturating_add(spend.cost),
+                money: spend.money.map_or(used.money, |money| {
+                    Some(used.money.unwrap_or_default().saturating_add(money))
+                }),
+            })
     }
+
+    fn split(self, parts: u64) -> Self {
+        let parts = parts.max(1);
+        Self {
+            tokens: self.tokens / parts,
+            money: self.money.map(|money| money / parts),
+        }
+    }
+
+    fn amount(self) -> Amount {
+        Amount {
+            tokens: self.tokens.to_string(),
+            cost: self.money.map_or_else(
+                || "—".to_owned(),
+                |micros| format!("${}.{:02}", micros / 1_000_000, micros % 1_000_000 / 10_000),
+            ),
+        }
+    }
+}
+
+#[derive(Default)]
+pub(super) struct Meter {
+    pub(super) used: Option<u8>,
+    pub(super) reset: Option<String>,
+}
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+fn today() -> u64 {
+    now_millis() / DAY
+}
+
+fn date(day: u64) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let shifted = day + 719_468;
+    let of_era = shifted % 146_097;
+    let year = (of_era - of_era / 1_460 + of_era / 36_524 - of_era / 146_096) / 365;
+    let of_year = of_era - (365 * year + year / 4 - year / 100);
+    let march_month = (5 * of_year + 2) / 153;
+    let month = usize::try_from((march_month + 2) % 12).unwrap_or_default();
+    format!(
+        "{} {}",
+        MONTHS[month],
+        of_year - (153 * march_month + 2) / 5 + 1
+    )
+}
+
+fn daily(spends: &[desktop::Spend], days: u16) -> Vec<Day> {
+    let last = today();
+    let used: Vec<_> = (0..u64::from(days))
+        .rev()
+        .map(|ago| {
+            let day = last.saturating_sub(ago);
+            let on = spends
+                .iter()
+                .filter(|spend| spend.at.is_some_and(|at| at / DAY == day));
+            (day, Used::of(on))
+        })
+        .collect();
+    let most = used.iter().map(|(_, used)| used.tokens).max().unwrap_or(0);
+    used.into_iter()
+        .map(|(day, used)| Day {
+            date: date(day),
+            amount: used.amount(),
+            share: share(used.tokens, most),
+        })
+        .collect()
 }
 
 fn share(part: u64, whole: u64) -> u8 {
@@ -445,31 +614,23 @@ impl UsageSource for Home {
                 .map_or_else(String::new, |known| format!("{:?}", known.sign_in.harness))
         };
         let spends = report(desktop::spends(&self.coordinator()), "read the usage");
-        let mut targets = vec![(tr!("Global").to_owned(), NavigationTarget::Global)];
-        targets.extend(self.listed_projects().into_iter().map(|project| {
-            let target = NavigationTarget::Project(project.id);
-            (project.settings.name, target)
-        }));
-        let tasks: Vec<_> = targets
-            .iter()
-            .flat_map(|(name, target)| {
-                report(work::tasks(&self.coordinator(), *target), "list the tasks")
-                    .into_iter()
-                    .map(|task| (task.id.0, name.clone(), task.input))
-            })
-            .collect();
+        let targets = self.targets();
+        let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
         let chosen = work
             .checked_sub(1)
             .and_then(|index| targets.get(index))
             .map(|(name, _)| name);
+        let since = today().saturating_sub(u64::from(days.max(1)) - 1);
         let spends: Vec<_> = spends
             .into_iter()
+            .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
             .filter(|spend| {
                 chosen.is_none_or(|name| task(&spend.charge).is_some_and(|task| task.1 == *name))
             })
             .collect();
-        let total: u64 = spends.iter().map(|spend| spend.cost).sum();
+        let used = Used::of(&spends);
+        let total = used.tokens;
         let by = |key: &dyn Fn(&desktop::Spend) -> String| {
             grouped(
                 &spends
@@ -486,10 +647,10 @@ impl UsageSource for Home {
         let charged = by(&|spend| spend.charge.clone()).len();
         UsageBoard {
             days,
-            total: tokens(total),
-            per_day: tokens(total / u64::from(days.max(1))),
-            per_task: tokens(total / u64::try_from(charged.max(1)).unwrap_or(1)),
-            daily: Vec::new(),
+            total: used.amount(),
+            per_day: used.split(u64::from(days)).amount(),
+            per_task: used.split(u64::try_from(charged).unwrap_or(1)).amount(),
+            daily: daily(&spends, days),
             work: works
                 .into_iter()
                 .map(|(name, cost)| WorkShare {
@@ -501,8 +662,9 @@ impl UsageSource for Home {
                 .into_iter()
                 .map(|(account, cost)| ModelSpend {
                     provider: provider(&account),
+                    amount: Used::of(spends.iter().filter(|spend| spend.account == account))
+                        .amount(),
                     model: account,
-                    amount: tokens(cost),
                     share: share(cost, most),
                     parts: std::array::from_fn(|_| (String::new(), 0)),
                 })
@@ -516,7 +678,7 @@ impl UsageSource for Home {
                     title: task(&spend.charge)
                         .map_or_else(|| spend.charge.clone(), |task| task.2.clone()),
                     provider: provider(&spend.account),
-                    amount: tokens(spend.cost),
+                    amount: Used::of([spend]).amount(),
                     rank,
                     tone: Tone::Fine,
                 })
@@ -650,9 +812,15 @@ impl IntegrationSource for Home {
     }
 
     fn identity(&self) -> Identity {
+        let author = report(
+            desktop::identity_of(&self.coordinator()),
+            "read the commit identity",
+        );
+        let (name, email) =
+            author.map_or_else(Default::default, |author| (author.name, author.email));
         Identity {
-            name: String::new(),
-            email: String::new(),
+            name,
+            email,
             signed_in_on: (0, 0),
             notes: 0,
             google_content: String::new(),
@@ -666,7 +834,12 @@ impl IntelligenceSource for Home {
         let mate_account = accounts
             .iter()
             .find(|account| account.first_mate)
-            .map_or_else(String::new, |account| account.sign_in.identity.clone());
+            .map_or_else(String::new, |account| {
+                format!(
+                    "{:?} · {}",
+                    account.sign_in.harness, account.sign_in.identity
+                )
+            });
         let mate_model = self
             .slots()
             .into_iter()
@@ -675,20 +848,24 @@ impl IntelligenceSource for Home {
         IntelligenceBoard {
             accounts: accounts
                 .into_iter()
-                .map(|account| Account {
-                    provider: format!("{:?}", account.sign_in.harness),
-                    name: account.sign_in.identity,
-                    plan: match account.allowance {
-                        Allowance::Unknown => tr!("allowance unknown").to_owned(),
-                        Allowance::Fresh(left) => tr!("{left} left", left = left),
-                        Allowance::Stale(left) => tr!("{left} left, stale", left = left),
-                    },
-                    used: 0,
-                    expected: 0,
-                    reset: None,
-                    machines: vec![self.computer.clone()],
-                    active: !account.paused,
-                    paused: account.paused,
+                .map(|account| {
+                    let meter = self.meter(&account.sign_in.identity);
+                    let used = meter.used.unwrap_or_default();
+                    Account {
+                        provider: format!("{:?}", account.sign_in.harness),
+                        name: account.sign_in.identity,
+                        plan: match account.allowance {
+                            Allowance::Unknown => tr!("allowance unknown").to_owned(),
+                            Allowance::Fresh(left) => tr!("{left} left", left = left),
+                            Allowance::Stale(left) => tr!("{left} left, stale", left = left),
+                        },
+                        used,
+                        expected: used,
+                        reset: meter.reset,
+                        machines: vec![self.computer.clone()],
+                        active: !account.paused,
+                        paused: account.paused,
+                    }
                 })
                 .collect(),
             as_of: String::new(),
@@ -745,11 +922,37 @@ impl RunbookSource for Home {
     }
 
     fn proposal(&self) -> Option<Vec<Fact>> {
-        None
+        let proposed = self.proposed()?;
+        let project = self
+            .listed_projects()
+            .into_iter()
+            .find(|project| project.id == proposed.project)
+            .map_or_else(String::new, |project| project.settings.name);
+        Some(vec![
+            fact(tr!("Runbook"), &proposed.name),
+            fact(tr!("Steps"), &proposed.steps),
+            fact(tr!("Scope"), &project),
+            fact("Approval", tr!("needed before it applies")),
+        ])
     }
 
-    fn approve_proposal(&self, _wording: Option<&str>) {}
-    fn dismiss_proposal(&self) {}
+    fn approve_proposal(&self, wording: Option<&str>) {
+        if let Some(proposed) = self.proposed() {
+            report(
+                desktop::approve_proposal(&mut self.coordinator(), &proposed.name, wording),
+                "approve the runbook",
+            );
+        }
+    }
+
+    fn dismiss_proposal(&self) {
+        if let Some(proposed) = self.proposed() {
+            report(
+                desktop::dismiss_proposal(&mut self.coordinator(), &proposed.name),
+                "dismiss the proposal",
+            );
+        }
+    }
 }
 
 impl AutomationSource for Home {
@@ -887,6 +1090,7 @@ impl ObserveSource for Home {
         traced
             .into_iter()
             .map(|trace| {
+                let turns = self.turns(&trace.task.id.0);
                 let routed = trace.routed;
                 Trace {
                     key: trace.task.id.0,
@@ -900,7 +1104,7 @@ impl ObserveSource for Home {
                     duration: String::new(),
                     input: trace.task.input,
                     output: trace.evidence.join("\n"),
-                    turns: Vec::new(),
+                    turns,
                     done: trace.finished.then(|| tr!("Finished").to_owned()),
                 }
             })

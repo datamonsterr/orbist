@@ -78,7 +78,7 @@ pub fn radar(card: &Card) -> AnyElement {
     .absolute()
     .size_full();
     let labels = (0..5).zip(AXES).map(|(index, name)| {
-        let (x, y) = corner(index, 54.0);
+        let (x, y) = corner(index, 57.0);
         mono(crate::locale::shown(name), 9.0)
             .absolute()
             .left(px(x - match index {
@@ -121,6 +121,26 @@ fn meter(fact: &Fact) -> AnyElement {
                 } else {
                     theme::track()
                 })
+            }))
+            .into_any_element();
+    }
+    if let Some(level) = ["Low", "Medium", "High"]
+        .iter()
+        .position(|name| fact.label == "Risk" && fact.value == *name)
+    {
+        return div()
+            .flex()
+            .gap(px(3.0))
+            .children((0..3).map(|index| {
+                div()
+                    .flex_1()
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(if index <= level {
+                        tone_color(fact.tone)
+                    } else {
+                        theme::track()
+                    })
             }))
             .into_any_element();
     }
@@ -198,6 +218,18 @@ fn split_bar(added: f32, removed: f32, scale: f32, lit: bool) -> AnyElement {
         .into_any_element()
 }
 
+fn path(label: &str) -> gpui::Div {
+    let split = label.rfind('/').map_or(0, |at| at + 1);
+    let (folder, name) = label.split_at(split);
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .gap(px(4.0))
+        .child(mono(folder.to_string(), 11.5).text_color(theme::quiet()))
+        .child(mono(name.to_string(), 11.5).min_w_0().truncate())
+}
+
 pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
     let scale = rows
         .iter()
@@ -213,7 +245,7 @@ pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
                 .items_center()
                 .gap(px(10.0))
                 .h(px(20.0))
-                .child(mono(fact.label.clone(), 11.5).flex_1().min_w_0().truncate())
+                .child(path(&fact.label))
                 .child(div().w(px(56.0)).flex_none().child(split_bar(
                     added,
                     removed,
@@ -231,6 +263,24 @@ pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
                 .into_any_element()
         })
         .collect()
+}
+
+fn divider() -> gpui::Div {
+    let handle = div()
+        .absolute()
+        .left(px(-7.0))
+        .top(px(34.0))
+        .size(px(16.0))
+        .rounded_full()
+        .border_2()
+        .border_color(theme::accent())
+        .bg(theme::surface());
+    div()
+        .relative()
+        .w(px(2.0))
+        .h_full()
+        .bg(theme::accent())
+        .child(handle)
 }
 
 pub fn before_after() -> AnyElement {
@@ -269,7 +319,7 @@ pub fn before_after() -> AnyElement {
                 .border_color(theme::hairline())
                 .bg(theme::surface())
                 .child(half(false))
-                .child(div().w(px(2.0)).h_full().bg(theme::accent()))
+                .child(divider())
                 .child(half(true)),
         )
         .child(
@@ -322,6 +372,17 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
         .bg(theme::void())
         .border_1()
         .border_color(theme::hairline())
+        .child(
+            div()
+                .absolute()
+                .top(px(42.0))
+                .left(relative(0.39))
+                .w(relative(0.24))
+                .h(px(46.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::hairline_strong()),
+        )
         .child(falling(shell, millis, cx))
         .into_any_element();
     let stops = SPEEDS.iter().enumerate().map(|(index, speed)| {
@@ -351,17 +412,39 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
             .text_color(theme::quiet())
             .child(text.clone())
     };
+    let reached = f32::from(u8::try_from(chosen).unwrap_or(0)) * 0.2;
+    let track = |width: f32, color: gpui::Hsla| {
+        div()
+            .absolute()
+            .top(px(9.0))
+            .left(relative(0.1))
+            .w(relative(width))
+            .h(px(2.0))
+            .bg(color)
+    };
+    let stops = div()
+        .relative()
+        .flex()
+        .child(track(0.8, theme::hairline_strong()))
+        .child(track(reached, theme::accent()))
+        .children(stops)
+        .into_any_element();
     let value = tr!("Speed {a0}", a0 = speed_name(chosen));
     let scale = div()
         .flex()
-        .justify_between()
-        .children(controls.first().map(|text| end(0, text)))
+        .child(
+            div()
+                .flex_1()
+                .children(controls.first().map(|text| end(0, text))),
+        )
         .child(control("speed-value", Role::Label, value).child(mono(speed_name(chosen), 12.0)))
-        .children(controls.get(1).map(|text| end(1, text)))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_end()
+                .children(controls.get(1).map(|text| end(1, text))),
+        )
         .into_any_element();
-    vec![
-        stage,
-        div().flex().children(stops).into_any_element(),
-        scale,
-    ]
+    vec![stage, stops, scale]
 }

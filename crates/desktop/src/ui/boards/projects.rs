@@ -29,7 +29,7 @@ fn repositories(count: usize) -> String {
 fn square(child: impl IntoElement) -> gpui::Div {
     div()
         .flex_none()
-        .size(px(32.0))
+        .size(px(40.0))
         .flex()
         .items_center()
         .justify_center()
@@ -198,7 +198,7 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
                 .flex_col()
                 .gap(px(2.0))
                 .child(div().text_size(size_of(12.5)).child(tr!("Task key")))
-                .child(field(tr!("Task key"), &shell.forms.task_key)),
+                .child(field(tr!("Task key"), &shell.forms.task_key).font_family(theme::mono())),
         )
         .into_any_element();
     let open = state.menu.as_deref() == Some(FOLDER_FORM);
@@ -476,6 +476,19 @@ fn drawing(delivery: usize, color: Hsla) -> AnyElement {
             let base = Brush::solid(bounds.origin, 2.0, wire);
             base.polyline(&[(20.0, 58.0), (150.0, 58.0)], false, window);
             let line = Brush::solid(bounds.origin, 2.0, color);
+            if delivery == 2 {
+                line.polyline(&[(80.0, 22.0), (115.0, 22.0), (132.0, 58.0)], false, window);
+                line.disc((80.0, 22.0), 3.5, window);
+                for start in [36.0, 60.0, 84.0] {
+                    line.polyline(
+                        &[(start, 58.0), (start + 6.0, 40.0), (80.0, 22.0)],
+                        false,
+                        window,
+                    );
+                    line.disc((start + 6.0, 40.0), 3.5, window);
+                }
+                return;
+            }
             line.polyline(
                 &[(45.0, 58.0), (60.0, 22.0), (105.0, 22.0), (120.0, 58.0)],
                 false,
@@ -484,18 +497,12 @@ fn drawing(delivery: usize, color: Hsla) -> AnyElement {
             for spot in [(60.0, 22.0), (105.0, 22.0), (120.0, 58.0)] {
                 line.disc(spot, 3.5, window);
             }
-            match delivery {
-                1 => line.polyline(
+            if delivery == 1 {
+                line.polyline(
                     &[(130.0, 45.0), (136.0, 51.0), (148.0, 38.0)],
                     false,
                     window,
-                ),
-                2 => {
-                    for start in [60.0, 80.0] {
-                        line.polyline(&[(start, 58.0), (105.0, 22.0)], false, window);
-                    }
-                }
-                _ => {}
+                );
             }
         },
     )

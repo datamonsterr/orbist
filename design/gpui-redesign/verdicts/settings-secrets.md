@@ -1,14 +1,15 @@
 # settings-secrets
 
 Verdict: pass
-Score: 91
+Score: 90
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Unlocked hint (board: Mono system keyring): Space Grotesk. Minor.
-2. Task ids in use lines (board: Mono): Space Grotesk. Minor.
-3. Copy value and Check again icons trail the label; board leads with the icon. Minor.
-4. Add secret inputs placeholders in Space Grotesk; board Mono. Minor.
-5. History row (board: trailing refresh icon): absent. Minor.
-6. Fixture differences: use lines, Signed-in sites count 2 versus 3; last End access dimmed with the text not in use, a state cue beyond colour. Not defects.
-7. Matches: keyring banner with dot and Check again, Add secret with Save secret keycap, masked rows with crewmate use lines, Protected secrets and Signed-in sites, Move, reads bar figure with lava Delete history.
+1. Keyring banner subline "system keyring . 6 secrets" (board: Mono): Space Grotesk. Minor.
+2. Use lines (board: task id in Mono): whole line in Space Grotesk. Minor.
+3. Copy value, Check again, Export history (board: icon leads the label): icon trails. Minor.
+4. Add secret inputs (board: Mono placeholders): Space Grotesk "Value". Minor.
+5. Access, history and recovery row (board: trailing refresh icon after Delete history): absent. Minor.
+6. Move row icon is a plain arrow (board: arrow-to-bar). Minor.
+7. Sample data differs (site count 2 vs 3, use lines, last End access dimmed with "not in use" text). Not a defect.
+8. Matches: keyring banner with dot, Add secret with Save secret keycap, masked rows, Protected secrets and Signed-in sites, Move row, reads bar with lava Delete history, Esc keycap.

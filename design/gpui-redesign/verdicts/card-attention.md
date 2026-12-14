@@ -1,14 +1,12 @@
 # card-attention
 
 Verdict: pass
-Score: 86
+Score: 85
 Majors: 0
-Desktop tree: `808fe2a6d2a09a855867a07665b5e390c7ea9493`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Header: lava-ringed agent tile, title, mono subtitle with reset time, Attention chip with triangle. Matches the out-of-allowance board. Severity: none.
-2. Figure: allowance bars carry values as text ("100% · resets in 2h 10m", "38% · has room"), so lava and cyan fills are backed by text and length. Severity: none.
-3. Board puts the bars first with agent icons per row and the explanation below; app puts the sentence first, wraps the bars in an "Allowance" box and has plain names without icons. Severity: minor.
-4. Bar tracks differ in length between rows (value text widths differ), so 100% and 38% fills do not compare on one scale. Severity: minor.
-5. Footer: Open settings sits left with a Ctrl+, keycap but no gear icon; Make Codex active with Enter keycap right. Hairline band present. Severity: minor.
-6. Reply row copy ("Your own answer") and stack chrome (view tabs, card tools, pager, "1 new", size steps) differ from the board. Severity: minor.
-7. Tokens: lava chip and bar, cyan primary, mono data, Space Grotesk words, sentence case, no emoji. No defect.
+1. Head (lava ring tile, mono subtitle with reset, Attention chip) and the 100% / 38% bars match the out-of-allowance board (Crd-Attention). Severity: none.
+2. Bars sit in a bordered "Allowance" box with a title; board has bars bare. Values are coloured mono ("100% · resets in 2h 10m") where the board uses quiet grey, and the two tracks differ in length so they do not share a scale. Severity: minor.
+3. Lead-in "Codex has allowance now." is dropped; copy reads "Moved tasks start a new conversation on Codex." Severity: minor.
+4. Footer: Open settings carries a Ctrl+, keycap and sliders icon (board: gear, no keycap); Make Codex active on Enter matches. Severity: minor.
+5. Reply row and stack chrome as on the board for reply; stack chrome is extra. Severity: minor.

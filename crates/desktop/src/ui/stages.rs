@@ -2,23 +2,25 @@ use std::f32::consts::TAU;
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, canvas, div, px, relative,
+    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, relative,
 };
 
-use super::Shell;
 use super::common::mark;
-use super::common::{button, control, heading, icon, keycap, mono, size_of};
+use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::Brush;
 use super::stage::{crew_pod, state_color};
 use super::views::{crew, group_count};
+use super::{Frame, Shell};
 use crate::card::StepState;
 use crate::cues::Cue;
-use crate::keys::{Command, keycap_for, labelled};
+use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
 use crate::model::{CrewState, Crewmate};
-use crate::session::Stage;
+use crate::session::{Overlay, Stage};
+use crate::sources::RIGOR;
 use crate::theme;
 
 pub const BROWSER_TAB: usize = 6;
+pub const BROWSER_ADDRESS: &str = "localhost:5173/cards";
 const TABS: [&str; 7] = [
     "Info", "Timeline", "Cards", "Files", "Activity", "Crewmate", "Browser",
 ];
@@ -34,12 +36,16 @@ const STEPS: [&str; 6] = [
 fn close(cx: &mut Context<Shell>) -> AnyElement {
     button("close-stage", Command::Dismiss.accessible_label())
         .p(px(4.0))
-        .child(keycap(Command::Dismiss.keycap()))
+        .child(icon("close", 14.0, theme::muted()))
         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)))
         .into_any_element()
 }
 
 fn frame(children: Vec<AnyElement>) -> AnyElement {
+    sized_frame(false, children)
+}
+
+fn sized_frame(expanded: bool, children: Vec<AnyElement>) -> AnyElement {
     div()
         .size_full()
         .p(px(20.0))
@@ -48,7 +54,7 @@ fn frame(children: Vec<AnyElement>) -> AnyElement {
         .child(
             div()
                 .w_full()
-                .max_w(px(1000.0))
+                .when(!expanded, |frame| frame.max_w(px(1000.0)))
                 .h_full()
                 .flex()
                 .flex_col()
@@ -71,7 +77,16 @@ fn title(text: &str, label: &'static str) -> AnyElement {
 
 fn chip(id: impl Into<SharedString>, text: String, current: bool) -> gpui::Stateful<gpui::Div> {
     let id: SharedString = id.into();
-    button(id, text.clone())
+    chip_as(id, text.clone(), text, current)
+}
+
+fn chip_as(
+    id: SharedString,
+    label: String,
+    text: String,
+    current: bool,
+) -> gpui::Stateful<gpui::Div> {
+    button(id, label)
         .role(Role::Tab)
         .aria_selected(current)
         .h(px(26.0))
@@ -107,7 +122,7 @@ fn word(state: CrewState) -> &'static str {
     }
 }
 
-fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+fn tile(crew: &Crewmate, height: f32, cx: &mut Context<Shell>) -> AnyElement {
     let key = crew.key.clone();
     button(
         SharedString::from(format!("board-{}", crew.key)),
@@ -115,7 +130,7 @@ fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
     )
     .justify_start()
     .gap(px(10.0))
-    .min_h(px(62.0))
+    .min_h(px(height))
     .px(px(10.0))
     .border_1()
     .border_color(theme::hairline())
@@ -129,7 +144,7 @@ fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
             .child(crew_pod(
                 crew.provider,
                 crew.state,
-                crew.size.diameter().min(52.0),
+                crew.size.diameter().min(height - 10.0),
             )),
     )
     .child(
@@ -154,29 +169,154 @@ fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
             .child(word(crew.state)),
     )
     .on_click(cx.listener(move |shell, _, window, cx| {
+        let owner = shell
+            .workspace
+            .first_mates()
+            .iter()
+            .find(|mate| mate.crew.iter().any(|crew| crew.key == key))
+            .map(|mate| mate.id.clone());
+        if let Some(owner) = owner.filter(|owner| shell.session.active() != *owner) {
+            shell.activate(&owner, window, cx);
+        }
         shell.show_stage(Stage::Record(key.clone()), window, cx);
     }))
     .into_any_element()
 }
 
-fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElement {
+fn board_members(shell: &Shell) -> Vec<Crewmate> {
+    if shell.views.board.all {
+        shell
+            .workspace
+            .first_mates()
+            .iter()
+            .flat_map(|mate| mate.crew.clone())
+            .collect()
+    } else {
+        crew(shell)
+    }
+}
+
+fn board_filtered(shell: &Shell, members: &[Crewmate]) -> Vec<Crewmate> {
+    let Some(wanted) = &shell.views.board.tag else {
+        return members.to_vec();
+    };
+    members
+        .iter()
+        .filter(|crew| {
+            let tags = shell.workspace.task_tags(&crew.key);
+            if wanted.is_empty() {
+                tags.is_empty()
+            } else {
+                tags.contains(wanted)
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+fn tags_of(shell: &Shell, members: &[Crewmate]) -> Vec<String> {
+    let mut tags: Vec<String> = members
+        .iter()
+        .flat_map(|crew| shell.workspace.task_tags(&crew.key))
+        .collect();
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
+fn project_chips(shell: &Shell, cx: &mut Context<Shell>) -> Vec<gpui::Stateful<gpui::Div>> {
+    let all = chip_as(
+        "board-all".into(),
+        tr!("All projects").to_owned(),
+        tr!("All").to_owned(),
+        shell.views.board.all,
+    )
+    .on_click(cx.listener(|shell, _, _, cx| {
+        shell.views.board.all = true;
+        cx.notify();
+    }));
     let projects = shell.workspace.first_mates().iter().map(|mate| {
-        let current = shell.session.active() == mate.id;
+        let current = !shell.views.board.all && shell.session.active() == mate.id;
+        let id = mate.id.clone();
         chip(
             tr!("Project {a0}", a0 = mate.name),
             format!("{} {}", mate.name, mate.crew.len()),
             current,
         )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.views.board.all = false;
+            shell.activate(&id, window, cx);
+            shell.show_stage(Stage::Board, window, cx);
+        }))
     });
+    std::iter::once(all).chain(projects).collect()
+}
+
+fn tag_row(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    let choice = |label: String, text: String, wanted: Option<String>| {
+        let current = shell.views.board.tag == wanted;
+        chip_as(label.clone().into(), label, text, current).on_click(cx.listener(
+            move |shell, _, _, cx| {
+                shell.views.board.tag.clone_from(&wanted);
+                cx.notify();
+            },
+        ))
+    };
+    let mut chips = vec![choice(
+        tr!("All tags").to_owned(),
+        tr!("All tags").to_owned(),
+        None,
+    )];
+    chips.extend(
+        tags_of(shell, members)
+            .into_iter()
+            .map(|tag| choice(tr!("Tag {tag}", tag = tag), tag.clone(), Some(tag))),
+    );
+    chips.push(choice(
+        tr!("No tag").to_owned(),
+        tr!("No tag").to_owned(),
+        Some(String::new()),
+    ));
+    div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(6.0))
+        .child(heading(tr!("Tags")))
+        .children(chips)
+        .into_any_element()
+}
+
+fn view_tabs(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    let backlog = members
+        .iter()
+        .filter(|crew| shell.workspace.backlogged(&crew.key))
+        .count();
+    let done = members
+        .iter()
+        .filter(|crew| crew.state == CrewState::Landed)
+        .count();
     let views = [
-        tr!("Board"),
-        tr!("Backlog"),
-        tr!("Done · 7d"),
-        tr!("By tag"),
+        (tr!("Board"), Some(members.len())),
+        (tr!("Backlog"), Some(backlog)),
+        (tr!("Done · 7d"), Some(done)),
+        (tr!("By tag"), None),
     ]
     .into_iter()
     .enumerate()
-    .map(|(index, name)| chip(name, name.to_owned(), index == 0));
+    .map(|(index, (name, count))| {
+        chip(name, name.to_owned(), shell.views.board.view == index)
+            .children(count.map(|count| mono(count.to_string(), 10.5).text_color(theme::quiet())))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.views.board.view = index;
+                cx.notify();
+            }))
+    });
+    div().flex().gap(px(6.0)).children(views).into_any_element()
+}
+
+fn board_header(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    let total = members.len();
     div()
         .flex()
         .flex_col()
@@ -189,7 +329,7 @@ fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElem
                 .gap(px(10.0))
                 .child(title(tr!("Tasks"), tr!("Task board")))
                 .child(mono(tr!("{total} tasks", total = total), 11.5).text_color(theme::quiet()))
-                .children(projects)
+                .children(project_chips(shell, cx))
                 .child(div().flex_1())
                 .child(
                     control("board-find", Role::SearchInput, tr!("Find, /"))
@@ -214,7 +354,8 @@ fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElem
                 )
                 .child(close(cx)),
         )
-        .child(div().flex().gap(px(6.0)).children(views))
+        .child(tag_row(shell, members, cx))
+        .child(view_tabs(shell, members, cx))
         .into_any_element()
 }
 
@@ -225,10 +366,10 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
         .collect();
     div()
         .mx(px(16.0))
-        .p(px(12.0))
+        .p(px(10.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .rounded(px(12.0))
         .border_1()
         .border_color(theme::accent().opacity(0.35))
@@ -236,52 +377,130 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .flex()
+                .items_center()
                 .justify_between()
-                .child(group_count(
-                    "board",
-                    tr!("Waiting"),
-                    tr!("Waiting on you"),
-                    waiting.len(),
-                ))
                 .child(
-                    button("show-all", labelled(tr!("Show all"), tr!("W")))
-                        .px(px(8.0))
-                        .text_size(size_of(11.5))
-                        .child(tr!("Show all"))
-                        .child(keycap(tr!("W"))),
+                    control(
+                        "board-waiting",
+                        Role::Heading,
+                        format!("{}: {}", tr!("Waiting"), waiting.len()),
+                    )
+                    .flex()
+                    .gap(px(6.0))
+                    .text_size(size_of(10.5))
+                    .text_color(theme::accent())
+                    .child(tr!("Waiting on you").to_uppercase())
+                    .child(mono(waiting.len().to_string(), 10.5).text_color(theme::quiet())),
+                )
+                .child(
+                    chip_as(
+                        "show-all".into(),
+                        labelled(tr!("Show all"), tr!("W")),
+                        tr!("Show all").to_owned(),
+                        false,
+                    )
+                    .gap(px(6.0))
+                    .child(keycap(tr!("W")))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.open_overlay(Overlay::Cards, window, cx);
+                    })),
                 ),
         )
         .child(
             div().flex().gap(px(8.0)).children(
                 waiting
                     .iter()
-                    .map(|crew| div().flex_1().min_w_0().child(tile(crew, cx))),
+                    .map(|crew| div().flex_1().min_w_0().child(tile(crew, 52.0, cx))),
             ),
         )
         .into_any_element()
 }
 
-fn board_columns(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
-    let columns = [
-        (tr!("Queued"), tr!("Queued"), CrewState::Queued),
-        (tr!("Working"), tr!("Working"), CrewState::Working),
-        (tr!("Done"), tr!("Done · 7d"), CrewState::Landed),
-    ]
-    .map(|(name, shown, state)| {
-        let tiles: Vec<_> = members
-            .iter()
-            .filter(|crew| crew.state == state)
-            .map(|crew| tile(crew, cx))
-            .collect();
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(group_count("board", name, shown, tiles.len()))
-            .children(tiles)
-    });
+fn column(
+    name: &str,
+    shown: &str,
+    state: CrewState,
+    members: Vec<&Crewmate>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let count = members.len();
+    let tiles: Vec<_> = members
+        .into_iter()
+        .map(|crew| tile(crew, 62.0, cx))
+        .collect();
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(dot(state_color(state), 6.0))
+                .child(group_count("board", name, shown, count)),
+        )
+        .children(tiles)
+        .into_any_element()
+}
+
+fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    let backlogged = |crew: &&Crewmate| shell.workspace.backlogged(&crew.key);
+    let inside = |state: CrewState| members.iter().filter(move |crew| crew.state == state);
+    let backlog = || inside(CrewState::Queued).filter(backlogged).collect();
+    let columns: Vec<AnyElement> = match shell.views.board.view {
+        1 => vec![column(
+            tr!("Backlog"),
+            tr!("Backlog"),
+            CrewState::Queued,
+            backlog(),
+            cx,
+        )],
+        2 => vec![column(
+            tr!("Done"),
+            tr!("Done · 7d"),
+            CrewState::Landed,
+            inside(CrewState::Landed).collect(),
+            cx,
+        )],
+        3 => tags_of(shell, members)
+            .into_iter()
+            .map(|tag| {
+                let tagged = members
+                    .iter()
+                    .filter(|crew| shell.workspace.task_tags(&crew.key).contains(&tag))
+                    .collect();
+                column(&tag, &tag, CrewState::Queued, tagged, cx)
+            })
+            .collect(),
+        _ => vec![
+            column(
+                tr!("Backlog"),
+                tr!("Backlog"),
+                CrewState::Queued,
+                backlog(),
+                cx,
+            ),
+            column(
+                tr!("Queued"),
+                tr!("Queued"),
+                CrewState::Queued,
+                inside(CrewState::Queued)
+                    .filter(|crew| !backlogged(crew))
+                    .collect(),
+                cx,
+            ),
+            column(
+                tr!("Working"),
+                tr!("Working"),
+                CrewState::Working,
+                inside(CrewState::Working).collect(),
+                cx,
+            ),
+        ],
+    };
     div()
         .id("board-columns")
         .flex_1()
@@ -295,10 +514,11 @@ fn board_columns(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn board(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let members = crew(shell);
-    let header = board_header(shell, members.len(), cx);
+    let everyone = board_members(shell);
+    let members = board_filtered(shell, &everyone);
+    let header = board_header(shell, &everyone, cx);
     let band = waiting_band(&members, cx);
-    let body = board_columns(&members, cx);
+    let body = board_columns(shell, &members, cx);
     let footer = div()
         .flex()
         .justify_between()
@@ -306,15 +526,31 @@ pub fn board(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .py(px(10.0))
         .border_t_1()
         .border_color(theme::hairline())
-        .child(chip(tr!("Dropped"), tr!("Dropped · 0").to_owned(), false))
-        .child(mono(tr!("1-{a0} of {a0}", a0 = 0), 11.5).text_color(theme::quiet()))
+        .child(
+            chip(tr!("Dropped"), tr!("Dropped · 0").to_owned(), false).child(icon(
+                "trash",
+                12.0,
+                theme::muted(),
+            )),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(icon("prev", 13.0, theme::idle()))
+                .child(
+                    mono(tr!("1-{a0} of {a0}", a0 = members.len()), 11.5)
+                        .text_color(theme::quiet()),
+                )
+                .child(icon("next", 13.0, theme::idle())),
+        )
         .into_any_element();
     frame(vec![header, band, body, footer])
 }
 
 fn state_pill(crew: &Crewmate) -> AnyElement {
     let color = state_color(crew.state);
-    let text = format!("{}, {}", sentence(crew.state), crew.note);
     control(
         "state-pill",
         Role::Label,
@@ -330,8 +566,38 @@ fn state_pill(crew: &Crewmate) -> AnyElement {
     .bg(color.opacity(0.12))
     .text_size(size_of(12.0))
     .child(div().size(px(6.0)).flex_none().rounded_full().bg(color))
-    .child(div().truncate().text_color(theme::muted()).child(text))
+    .child(
+        div()
+            .flex_none()
+            .text_color(color)
+            .child(sentence(crew.state)),
+    )
+    .child(
+        div()
+            .truncate()
+            .text_color(theme::muted())
+            .child(crew.note.clone()),
+    )
     .into_any_element()
+}
+
+fn expand(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let name = if shell.views.frame == Frame::Expanded {
+        tr!("Shrink")
+    } else {
+        tr!("Expand")
+    };
+    button("expand-stage", name)
+        .size(px(28.0))
+        .child(icon("max", 14.0, theme::muted()))
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.views.frame = match shell.views.frame {
+                Frame::Fitted => Frame::Expanded,
+                Frame::Expanded => Frame::Fitted,
+            };
+            cx.notify();
+        }))
+        .into_any_element()
 }
 
 fn record_head(
@@ -365,33 +631,41 @@ fn record_head(
                 ),
         )
         .child(state_pill(crew))
+        .child(expand(shell, cx))
         .child(close(cx))
         .into_any_element();
     let key = crew.key.clone();
     let tabs = TABS.into_iter().enumerate().map(|(index, name)| {
         let number = (index + 1).to_string();
         let key = key.clone();
-        chip(
-            name,
-            crate::locale::shown(name).to_owned(),
-            index == selected,
-        )
-        .aria_label(labelled(name, &number))
-        .debug_selector({
-            let label = labelled(name, &number);
-            move || label
-        })
-        .child(keycap(number))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            if index == BROWSER_TAB {
-                shell.show_stage(Stage::Browser, window, cx);
-            } else {
-                shell.show_stage(Stage::Record(key.clone()), window, cx);
-                shell.views.record_tab = index;
-            }
-        }))
+        let text = if index == BROWSER_TAB {
+            tr!("{a0} · localhost:5173", a0 = crate::locale::shown(name))
+        } else {
+            crate::locale::shown(name).to_owned()
+        };
+        chip(name, text, index == selected)
+            .aria_label(labelled(name, &number))
+            .debug_selector({
+                let label = labelled(name, &number);
+                move || label
+            })
+            .children((name == "Files" && !crew.files.is_empty()).then(|| {
+                mono(
+                    crew.files.split(' ').next().unwrap_or_default().to_owned(),
+                    10.5,
+                )
+                .text_color(theme::quiet())
+            }))
+            .child(keycap(number))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if index == BROWSER_TAB {
+                    shell.show_stage(Stage::Browser, window, cx);
+                } else {
+                    shell.show_stage(Stage::Record(key.clone()), window, cx);
+                    shell.views.record_tab = index;
+                }
+            }))
     });
-    let _ = shell;
     vec![
         head,
         div()
@@ -406,6 +680,36 @@ fn record_head(
     ]
 }
 
+fn rigor_of(shell: &Shell) -> String {
+    let name = shell
+        .workspace
+        .first_mate(shell.session.active())
+        .map(|mate| mate.name.clone());
+    shell
+        .sources()
+        .projects()
+        .into_iter()
+        .find(|project| {
+            name.as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&project.project.name))
+        })
+        .and_then(|project| RIGOR.get(project.rigor).copied())
+        .map_or_else(
+            || "—".to_owned(),
+            |rigor| crate::locale::shown(rigor).to_owned(),
+        )
+}
+
+fn spend_of(shell: &Shell, key: &str) -> String {
+    shell
+        .sources()
+        .usage(30, 0)
+        .recent
+        .into_iter()
+        .find(|spend| spend.key == key)
+        .map_or_else(|| "—".to_owned(), |spend| spend.amount.tokens)
+}
+
 fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
     let target = shell
         .workspace
@@ -418,18 +722,28 @@ fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
             tr!("Model"),
             crew.provider.name().to_owned(),
         ),
-        ("usage", tr!("Size"), crew.size.letter().to_owned()),
+        ("usage", tr!("Spend"), spend_of(shell, &crew.key)),
+        ("shield", tr!("Rigor"), rigor_of(shell)),
+        (
+            "tag",
+            tr!("Tags"),
+            Some(shell.workspace.task_tags(&crew.key).join(", "))
+                .filter(|tags| !tags.is_empty())
+                .unwrap_or_else(|| tr!("none").to_owned()),
+        ),
+        (
+            "knowledge",
+            tr!("Knowledge used"),
+            tr!("{a0} notes", a0 = shell.workspace.knowledge_used(&crew.key)),
+        ),
         (
             "branch",
             tr!("Branch"),
             format!("{}-work", crew.key.to_lowercase()),
         ),
-        ("check", tr!("Status"), crew.state.spoken().to_owned()),
         ("projects", tr!("Delivery"), tr!("Pull request").to_owned()),
-        ("clock", tr!("Time"), crew.elapsed.clone()),
         ("monitor", tr!("Runs on"), crew.machine.clone()),
-        ("doc", tr!("Files"), crew.files.clone()),
-        ("knowledge", tr!("Goes into"), target),
+        ("branch", tr!("Goes into"), target),
     ]
     .map(|(glyph, name, value)| {
         control(name, Role::Label, format!("{name}: {value}"))
@@ -481,7 +795,15 @@ fn plan(crew: &Crewmate) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap(px(4.0))
-                    .child(mark(Cue::step(state), fill, 7.0))
+                    .child(mark(
+                        Cue::step(state),
+                        if state == StepState::Waiting {
+                            theme::quiet()
+                        } else {
+                            fill
+                        },
+                        7.0,
+                    ))
                     .child(
                         div()
                             .truncate()
@@ -581,6 +903,7 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             .flex()
             .items_center()
             .justify_between()
+            .gap(px(12.0))
             .px(px(16.0))
             .py(px(10.0))
             .border_t_1()
@@ -594,6 +917,21 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     .border_color(theme::hairline())
                     .child(icon("trash", 13.0, theme::muted()))
                     .child(tr!("Drop task")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_center()
+                    .text_size(size_of(12.5))
+                    .text_color(theme::muted())
+                    .child(tr!(
+                        "{a0}, step {a1} of {a2}",
+                        a0 = sentence(crew.state),
+                        a1 = (crew.steps_done + 1).min(crew.steps_total),
+                        a2 = crew.steps_total
+                    )),
             )
             .child(
                 button("record-action", labelled(action, &Command::Open.keycap()))
@@ -635,6 +973,7 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
             } else {
                 theme::hairline()
             })
+            .when(lit, |tile| tile.bg(theme::ember().opacity(0.06)))
             .child(skeleton(0.5))
             .child(skeleton(0.9))
             .child(skeleton(0.7))
@@ -647,6 +986,7 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
             .flex()
             .items_center()
             .gap(px(4.0))
+            .child(icon("pointer", 14.0, theme::ember()))
             .child(
                 gpui::svg()
                     .path(crew.provider.mark_path())
@@ -655,9 +995,33 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
             )
             .child(mono(crew.provider.name(), 10.5).text_color(theme::ember()))
     });
-    div()
+    let bar = div()
+        .flex()
+        .items_center()
+        .gap(px(14.0))
+        .px(px(16.0))
+        .h(px(36.0))
+        .flex_none()
+        .border_b_1()
+        .border_color(theme::hairline())
+        .child(div().size(px(18.0)).rounded(px(5.0)).bg(theme::hover()))
+        .child(div().w(px(80.0)).child(skeleton(1.0)))
+        .child(div().w(px(50.0)).child(skeleton(1.0)))
+        .child(div().w(px(50.0)).child(skeleton(1.0)));
+    let side = div()
+        .w(px(150.0))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .p(px(14.0))
+        .border_r_1()
+        .border_color(theme::hairline())
+        .children([0.9, 0.7, 1.0, 0.6, 0.8].map(skeleton));
+    let body = div()
         .relative()
-        .size_full()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(14.0))
@@ -674,10 +1038,25 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
         )
         .child(skeleton(0.95))
         .child(skeleton(0.8))
-        .children(mark)
+        .children(mark);
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(bar)
+        .child(div().flex_1().min_h_0().flex().child(side).child(body))
 }
 
-fn tool(label: &str, text: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
+fn nav(label: &str, glyph: &str) -> gpui::Stateful<gpui::Div> {
+    button(
+        SharedString::from(format!("browser-{label}")),
+        label.to_owned(),
+    )
+    .size(px(30.0))
+    .child(icon(glyph, 14.0, theme::muted()))
+}
+
+fn tool(label: &str, glyph: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
     button(
         SharedString::from(format!("browser-{label}")),
         label.to_owned(),
@@ -688,7 +1067,9 @@ fn tool(label: &str, text: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div>
     .border_color(color.opacity(0.4))
     .text_size(size_of(12.5))
     .text_color(color)
-    .child(text.to_owned())
+    .gap(px(6.0))
+    .child(icon(glyph, 13.0, color))
+    .child(label.to_owned())
 }
 
 fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
@@ -704,14 +1085,14 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(6.0))
         .px(px(16.0))
         .py(px(8.0))
-        .child(tool(tr!("Back"), "←", theme::muted()))
-        .child(tool(tr!("Forward"), "→", theme::muted()))
-        .child(tool(tr!("Reload"), "↻", theme::muted()))
+        .child(nav(tr!("Back"), "prev"))
+        .child(nav(tr!("Forward"), "next"))
+        .child(nav(tr!("Reload"), "refresh"))
         .child(
             control(
                 "address",
                 Role::Label,
-                tr!("Address: localhost:5173, not secure"),
+                tr!("Address: localhost:5173/cards, not secure"),
             )
             .flex_1()
             .h(px(30.0))
@@ -723,25 +1104,23 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
             .items_center()
             .gap(px(8.0))
             .child(icon("alert", 12.0, theme::ember()))
-            .child(mono("localhost:5173", 12.0))
+            .child(mono(BROWSER_ADDRESS, 12.0))
             .child(
                 div()
                     .text_size(size_of(11.5))
                     .text_color(theme::ember())
                     .child(tr!("Not secure")),
-            ),
+            )
+            .child(div().flex_1())
+            .child(keycap(keycap_for(&primary_keystroke("l")))),
         )
         .child(
-            tool(control_label, control_label, tint).on_click(cx.listener(|shell, _, _, cx| {
+            tool(control_label, "pointer", tint).on_click(cx.listener(|shell, _, _, cx| {
                 shell.views.browser_control = !shell.views.browser_control;
                 cx.notify();
             })),
         )
-        .child(tool(
-            tr!("Stop browser"),
-            tr!("Stop browser"),
-            theme::lava(),
-        ))
+        .child(tool(tr!("Stop browser"), "stop", theme::lava()))
         .into_any_element()
 }
 
@@ -799,19 +1178,25 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .text_size(size_of(12.5))
                 .border_1()
                 .border_color(theme::hairline())
+                .gap(px(6.0))
+                .child(icon("prev", 12.0, theme::muted()))
                 .child(tr!("Back to the card"))
                 .child(keycap(Command::Dismiss.keycap()))
                 .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             )
             .child(
                 control("browser-status", Role::Status, status.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(dot(theme::ember(), 6.0))
                     .text_size(size_of(12.0))
                     .text_color(theme::muted())
                     .child(status),
             )
             .into_any_element(),
     );
-    frame(parts)
+    sized_frame(shell.views.frame == Frame::Expanded, parts)
 }
 
 fn spot(index: usize, total: usize) -> (f32, f32) {
@@ -876,14 +1261,55 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
         .into_any_element()
 }
 
+fn inspector_tabs() -> gpui::Div {
+    div()
+        .flex()
+        .gap(px(14.0))
+        .border_b_1()
+        .border_color(theme::hairline())
+        .children(
+            [
+                tr!("Overview"),
+                tr!("Evidence"),
+                tr!("History"),
+                tr!("Used in"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                button(tab, tab)
+                    .role(Role::Tab)
+                    .aria_selected(index == 0)
+                    .pb(px(6.0))
+                    .rounded_none()
+                    .border_b_2()
+                    .border_color(if index == 0 {
+                        theme::accent()
+                    } else {
+                        theme::clear()
+                    })
+                    .text_size(size_of(12.0))
+                    .text_color(if index == 0 {
+                        theme::text()
+                    } else {
+                        theme::muted()
+                    })
+                    .child(tab)
+            }),
+        )
+}
+
 fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
     let numbers = [
-        (tr!("Sources"), members.len()),
+        (tr!("Sources"), members.len().to_string()),
         (
             tr!("Used"),
-            members.iter().filter(|crew| crew.steps_done > 0).count(),
+            format!(
+                "{}×",
+                members.iter().filter(|crew| crew.steps_done > 0).count()
+            ),
         ),
-        (tr!("Links"), members.len()),
+        (tr!("Links"), members.len().to_string()),
     ]
     .map(|(label, value)| {
         div()
@@ -896,7 +1322,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             .flex_col()
             .gap(px(3.0))
             .child(heading(label))
-            .child(mono(value.to_string(), 16.0))
+            .child(mono(value, 16.0))
     });
     control("inspector", Role::Group, tr!("Inspector"))
         .w(px(300.0))
@@ -908,7 +1334,12 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         .p(px(16.0))
         .border_l_1()
         .border_color(theme::hairline())
-        .child(heading(tr!("Direction")))
+        .child(
+            div()
+                .text_size(size_of(11.0))
+                .text_color(theme::accent())
+                .child(tr!("DIRECTION")),
+        )
         .child(
             control(
                 "direction",
@@ -925,19 +1356,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             )
             .text_color(theme::quiet()),
         )
-        .child(
-            div().flex().gap(px(4.0)).children(
-                [
-                    tr!("Overview"),
-                    tr!("Evidence"),
-                    tr!("History"),
-                    tr!("Used in"),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, tab)| chip(tab, tab.to_owned(), index == 0).px(px(5.0))),
-            ),
-        )
+        .child(inspector_tabs())
         .child(div().flex().gap(px(6.0)).children(numbers))
         .child(div().flex_1())
         .child(
@@ -981,6 +1400,7 @@ fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
                         .text_size(size_of(12.5))
                         .border_1()
                         .border_color(theme::hairline())
+                        .child(icon("refresh", 13.0, theme::muted()))
                         .child(tr!("Reset view"))
                         .child(keycap("0")),
                 )
@@ -1008,8 +1428,32 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     .into_iter()
     .enumerate()
     .map(|(index, tab)| {
-        chip(tab, tab.to_owned(), index == 1).child(keycap((index + 1).to_string()))
+        chip(tab, tab.to_owned(), index == 1)
+            .when(index != 1, |tab| tab.border_color(theme::clear()))
+            .child(keycap((index + 1).to_string()))
     });
+    let tabs = div()
+        .flex()
+        .gap(px(2.0))
+        .p(px(3.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline())
+        .children(tabs);
+    let find = button("knowledge-find", tr!("Find"))
+        .role(Role::SearchInput)
+        .justify_start()
+        .w(px(180.0))
+        .h(px(30.0))
+        .px(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .text_size(size_of(12.5))
+        .text_color(theme::quiet())
+        .child(icon("search", 13.0, theme::quiet()))
+        .child(div().flex_1().child(tr!("Find")))
+        .child(keycap("/"));
     let header = div()
         .flex()
         .items_center()
@@ -1023,9 +1467,13 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .text_color(theme::quiet()),
         )
         .child(div().flex_1())
-        .children(tabs)
-        .child(chip("knowledge-find", tr!("Find").to_owned(), false).child(keycap("/")))
-        .child(chip("knowledge-project", name.clone(), false))
+        .child(tabs)
+        .child(find)
+        .child(chip("knowledge-project", name.clone(), false).child(icon(
+            "folder",
+            13.0,
+            theme::muted(),
+        )))
         .child(close(cx))
         .into_any_element();
     let body = div()
@@ -1038,36 +1486,124 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     frame(vec![header, body])
 }
 
-fn picture(name: &str) -> gpui::Div {
+fn wire_bar(width: f32, height: f32) -> gpui::Div {
+    div()
+        .w(px(width))
+        .h(px(height))
+        .rounded_full()
+        .bg(theme::hairline())
+}
+
+fn wire_button(width: f32, edge: gpui::Hsla) -> gpui::Div {
+    div()
+        .w(px(width))
+        .h(px(30.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(edge)
+}
+
+fn wire_window() -> gpui::Div {
     let rows = [
-        tr!("Contract version matches"),
-        tr!("Notes list every change"),
-        tr!("Docs page named"),
+        (tr!("Contract version matches"), tr!("ok"), theme::accent()),
+        (tr!("Notes list every change"), tr!("ok"), theme::accent()),
+        (
+            tr!("Signing material untouched"),
+            tr!("ok"),
+            theme::accent(),
+        ),
+        (tr!("Docs page named"), tr!("1 left"), theme::ember()),
+        (tr!("Batch merge"), tr!("waiting"), theme::quiet()),
     ];
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(36.0))
+        .px(px(14.0))
+        .border_b_1()
+        .border_color(theme::hairline())
+        .child(
+            div()
+                .size(px(11.0))
+                .rounded(px(3.0))
+                .border_1()
+                .border_color(theme::accent()),
+        )
+        .child(wire_bar(70.0, 7.0))
+        .child(div().flex_1())
+        .child(wire_bar(40.0, 7.0));
     let card = div()
-        .w(relative(0.5))
+        .w(relative(0.68))
         .flex()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(18.0))
-        .rounded(px(12.0))
+        .gap(px(12.0))
+        .p(px(24.0))
+        .rounded(px(14.0))
         .border_1()
         .border_color(theme::hairline_strong())
         .bg(theme::raised())
-        .child(skeleton(0.6))
-        .children(rows.into_iter().map(|row| {
+        .child(
             div()
                 .flex()
                 .items_center()
+                .gap(px(14.0))
+                .child(
+                    div()
+                        .size(px(40.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme::accent())
+                        .bg(theme::accent().opacity(0.14)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(wire_bar(260.0, 12.0))
+                        .child(wire_bar(140.0, 7.0)),
+                ),
+        )
+        .children(rows.into_iter().map(|(row, value, color)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .bg(theme::surface())
+                .child(div().size(px(9.0)).rounded_full().bg(color))
+                .child(mono(row, 12.0).flex_1().text_color(theme::muted()))
+                .child(mono(value, 11.0).text_color(theme::quiet()))
+        }))
+        .child(
+            div()
+                .flex()
+                .justify_end()
                 .gap(px(8.0))
-                .child(div().size(px(7.0)).rounded_full().bg(theme::accent()))
-                .child(mono(row, 11.0).text_color(theme::muted()))
-        }));
+                .child(wire_button(90.0, theme::hairline_strong()))
+                .child(wire_button(110.0, theme::accent()).bg(theme::accent().opacity(0.14))),
+        );
+    div()
+        .w(relative(0.78))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::void())
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(div().flex().justify_center().py(px(40.0)).child(card))
+}
+
+fn picture(name: &str) -> gpui::Div {
     let body = if std::path::Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
     {
-        card
+        wire_window()
     } else {
         div()
             .w(relative(0.6))
@@ -1084,13 +1620,19 @@ fn picture(name: &str) -> gpui::Div {
         .child(body)
 }
 
-fn viewer_button(label: String, text: &str, cap: Option<&str>) -> gpui::Stateful<gpui::Div> {
+fn viewer_button(
+    label: String,
+    text: &str,
+    glyph: Option<&str>,
+    cap: Option<&str>,
+) -> gpui::Stateful<gpui::Div> {
     button(SharedString::from(format!("viewer-{text}")), label)
         .h(px(30.0))
         .px(px(10.0))
         .border_1()
-        .border_color(theme::hairline())
+        .border_color(theme::hairline_strong())
         .text_size(size_of(12.5))
+        .children(glyph.map(|glyph| icon(glyph, 13.0, theme::muted())))
         .child(text.to_owned())
         .children(cap.map(|cap| keycap(cap.to_owned())))
 }
@@ -1114,15 +1656,29 @@ fn viewer_top(
             cx.notify();
         })
     };
-    let zoom_out = viewer_button(tr!("Zoom out, -").to_owned(), "−", None).on_click(zoom_by(-25));
-    let zoom_in = viewer_button(tr!("Zoom in, +").to_owned(), "+", None).on_click(zoom_by(25));
-    let fit = viewer_button(labelled(tr!("Fit"), "0"), tr!("Fit"), Some("0")).on_click(zoom_by(0));
+    let zoom_out =
+        viewer_button(tr!("Zoom out, -").to_owned(), "−", None, None).on_click(zoom_by(-25));
+    let zoom_in =
+        viewer_button(tr!("Zoom in, +").to_owned(), "+", None, None).on_click(zoom_by(25));
+    let fit = viewer_button(
+        labelled(tr!("Fit"), "0"),
+        tr!("Fit"),
+        Some("max"),
+        Some("0"),
+    )
+    .on_click(zoom_by(0));
     let actual = viewer_button(
         labelled(tr!("Actual size"), "1"),
         tr!("Actual size"),
+        Some("actual"),
         Some("1"),
     )
     .on_click(zoom_by(0));
+    let zoom_toggle = viewer_button(tr!("Zoom").to_owned(), tr!("Zoom"), Some("zoom"), None)
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.zoom = if shell.zoom > 100 { 100 } else { 200 };
+            cx.notify();
+        }));
     div()
         .flex()
         .items_center()
@@ -1136,7 +1692,20 @@ fn viewer_top(
                 .text_size(size_of(14.0))
                 .child(name.to_owned()),
         )
-        .child(mono(format!("{} / {}", index + 1, total), 11.0).text_color(theme::quiet()))
+        .children(
+            shell
+                .workspace
+                .picture_details(name)
+                .map(|details| mono(details, 11.0).text_color(theme::quiet())),
+        )
+        .child(
+            mono(format!("{} / {}", index + 1, total), 11.0)
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_color(theme::muted()),
+        )
         .child(
             control(
                 "from-card",
@@ -1151,9 +1720,18 @@ fn viewer_top(
         .child(control("zoom", Role::Label, zoom).child(mono(format!("{}%", shell.zoom), 12.0)))
         .child(zoom_out)
         .child(zoom_in)
+        .child(zoom_toggle)
         .child(fit)
         .child(actual)
-        .child(viewer_button(tr!("Save").to_owned(), tr!("Save"), None))
+        .child(
+            viewer_button(
+                labelled(tr!("Save"), &keycap_for(&primary_keystroke("s"))),
+                tr!("Save"),
+                Some("download"),
+                Some(&keycap_for(&primary_keystroke("s"))),
+            )
+            .on_click(cx.listener(|shell, _, _, cx| shell.save_viewed(cx))),
+        )
         .child(close(cx))
         .into_any_element()
 }
@@ -1212,15 +1790,16 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
     let arrow = |id: &'static str, label: &'static str, glyph: &'static str, delta: isize| {
         button(id, label)
             .flex_none()
-            .size(px(36.0))
+            .size(px(40.0))
             .rounded_full()
             .border_1()
             .border_color(theme::hairline_strong())
-            .child(glyph)
+            .bg(theme::raised())
+            .child(icon(glyph, 16.0, theme::text()))
             .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
     };
-    let previous = arrow("previous-picture", tr!("Previous picture"), "←", -1);
-    let next = arrow("next-picture", tr!("Next picture"), "→", 1);
+    let previous = arrow("previous-picture", tr!("Previous picture"), "prev", -1);
+    let next = arrow("next-picture", tr!("Next picture"), "next", 1);
     let shown = if missing {
         div()
             .size_full()
@@ -1246,10 +1825,6 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
                 .flex_1()
                 .h_full()
                 .overflow_hidden()
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::hairline_strong())
-                .bg(theme::surface())
                 .child(shown),
         )
         .child(next);
@@ -1277,7 +1852,7 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         .occlude()
         .flex()
         .flex_col()
-        .bg(theme::void())
+        .bg(theme::void().opacity(0.96))
         .child(top)
         .child(stage)
         .child(div().flex().justify_center().gap(px(8.0)).children(strip))

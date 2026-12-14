@@ -3,11 +3,9 @@
 Verdict: pass
 Score: 80
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. Verdict line, four stat cells with bar and dots, diff-map rows with one lit, "No answer needed" with Got it on Enter.
-1. Head (Notes board: result title and "Ready to merge" tick chip): title is the figure name "Diff map", chip is the bare "Note". Severity: minor.
-2. Risk cell (board: "Low" over a segmented bar): cyan "Low", no bar. Severity: minor.
-3. File rows (board: muted directory prefix, chevron, one row expanded to a diff): bare mono names, no chevron or prefix; a "More" disclosure instead. Severity: minor.
-4. Claims row (board: three icon-led claims under the rows): one verdict line above the stats, no icon. Severity: minor.
-5. Footer (board merge buttons): a Note has the single Got it per design.md. No defect.
+1. Verdict line, four stat cells with bars, file list, "No answer needed" and a single Got it on Enter match design.md Notes (head, glance, figure, action bar). Severity: none.
+2. Head title is the figure name "Diff map" with a bare "Note" chip; board has a result title and a "Ready to merge" tick chip. Severity: minor.
+3. File rows lack the board's chevrons and expandable diff; only docs/ shows a muted prefix, and detail sits behind a separate "More". Severity: minor.
+4. Board's three icon-led claims row is absent. Severity: minor.

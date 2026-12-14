@@ -1,12 +1,13 @@
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, px,
+    AnyElement, Context, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, canvas, div, px,
 };
 use gpui_component::input::Input;
 
 use super::Shell;
 use super::common::mark;
-use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
+use super::common::{button, control, dot, heading, heading_in, icon, keycap, mono, size_of};
+use super::draw::tesseract;
 use super::stage::{crew_pod, glow, state_color};
 use super::stages;
 use crate::cues::Cue;
@@ -52,6 +53,7 @@ fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyEl
             .text_size(size_of(12.5))
             .child(crew.title.clone()),
     )
+    .children((crew.state == CrewState::Queued).then(|| icon("pause", 11.0, theme::quiet())))
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.show_stage(Stage::Record(key.clone()), window, cx);
     }))
@@ -66,7 +68,11 @@ pub fn group_count(id: &'static str, name: &str, shown: &str, count: usize) -> A
     )
     .flex()
     .gap(px(6.0))
-    .child(heading(shown))
+    .child(match (id, name) {
+        ("panel", "Waiting") => heading_in(shown, theme::accent()),
+        ("panel", "Working") => heading_in(shown, theme::ember()),
+        _ => heading(shown),
+    })
     .child(mono(count.to_string(), 10.5).text_color(theme::quiet()))
     .into_any_element()
 }
@@ -123,25 +129,81 @@ fn start_tile(
         ("start", index),
         labelled(crate::locale::shown(text), &number),
     )
+    .relative()
     .flex_col()
-    .gap(px(8.0))
+    .items_start()
+    .justify_between()
     .w(px(200.0))
-    .h(px(104.0))
-    .p(px(12.0))
+    .h(px(132.0))
+    .p(px(14.0))
     .rounded(px(14.0))
     .border_1()
-    .border_color(theme::hairline())
-    .child(icon(glyph, 22.0, theme::accent()))
+    .border_color(theme::hairline_strong())
+    .bg(theme::raised())
     .child(
         div()
-            .text_size(size_of(12.5))
-            .text_center()
+            .size(px(36.0))
+            .rounded(px(9.0))
+            .bg(theme::hover())
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(icon(glyph, 18.0, theme::muted())),
+    )
+    .child(
+        div()
+            .absolute()
+            .top(px(12.0))
+            .right(px(12.0))
+            .child(keycap(number)),
+    )
+    .child(
+        div()
+            .text_size(size_of(13.5))
             .child(crate::locale::shown(text)),
     )
-    .child(keycap(number))
     .on_click(cx.listener(move |shell, _, window, cx| {
         shell.start_with(text, window, cx);
     }))
+}
+
+fn hint(caps: &[&str], text: &str) -> gpui::Div {
+    div()
+        .flex()
+        .items_center()
+        .gap(px(5.0))
+        .text_size(size_of(11.5))
+        .text_color(theme::quiet())
+        .children(caps.iter().map(|cap| keycap((*cap).to_owned())))
+        .child(text.to_owned())
+}
+
+fn greeting_composer(shell: &Shell) -> AnyElement {
+    div()
+        .w(px(560.0))
+        .h(px(48.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::composer())
+        .px(px(16.0))
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .child(icon("brand", 18.0, theme::accent()))
+        .child(
+            div()
+                .flex_1()
+                .child(Input::new(&shell.composer).appearance(false)),
+        )
+        .child(keycap("⌥"))
+        .child(
+            button("talk", labelled(tr!("Talk"), tr!("right ⌥")))
+                .size(px(32.0))
+                .rounded_full()
+                .child(icon("mic", 16.0, theme::muted())),
+        )
+        .into_any_element()
 }
 
 pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
@@ -163,37 +225,21 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .on_click(cx.listener(|shell, _, window, cx| {
             shell.start_with(tr!("Move my projects over"), window, cx);
         }));
-    let composer = div()
-        .w(px(560.0))
-        .h(px(48.0))
-        .rounded_full()
-        .border_1()
-        .border_color(theme::hairline_strong())
-        .bg(theme::composer())
-        .px(px(16.0))
-        .flex()
-        .items_center()
-        .gap(px(10.0))
-        .child(icon("brand", 18.0, theme::accent()))
-        .child(
-            div()
-                .flex_1()
-                .child(Input::new(&shell.composer).appearance(false)),
-        );
     let hero = control("first-mate-hero", Role::Image, tr!("First mate"))
-        .size(px(88.0))
+        .size(px(150.0))
         .rounded_full()
-        .border_1()
-        .border_color(theme::accent().opacity(0.5))
-        .bg(theme::accent().opacity(0.08))
-        .shadow(glow(theme::accent_glow().opacity(0.35), 40.0))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(icon("brand", 44.0, theme::accent()));
-    div()
+        .shadow(glow(theme::accent_glow().opacity(0.3), 80.0))
+        .child(
+            canvas(
+                |_, _, _| (),
+                |bounds, (), window, _| tesseract(bounds.origin, 150.0, 0.0, window),
+            )
+            .size_full(),
+        );
+    let middle = div()
         .flex_1()
-        .h_full()
+        .min_h_0()
+        .w_full()
         .flex()
         .flex_col()
         .items_center()
@@ -206,7 +252,8 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 Role::Heading,
                 tr!("What should we work on first?"),
             )
-            .text_size(size_of(32.0))
+            .text_size(size_of(40.0))
+            .font_weight(FontWeight::LIGHT)
             .child(tr!("What should we work on first?")),
         )
         .child(
@@ -216,19 +263,30 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child(
             div()
+                .mt(px(10.0))
                 .text_size(size_of(11.0))
                 .text_color(theme::quiet())
                 .child(tr!("OR START WITH ONE:")),
         )
         .child(tiles)
-        .child(div().w(px(560.0)).h(px(1.0)).bg(theme::hairline()))
-        .child(migrate)
-        .child(composer)
+        .child(div().w(px(360.0)).h(px(1.0)).bg(theme::hairline()))
+        .child(migrate);
+    div()
+        .flex_1()
+        .h_full()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(8.0))
+        .pb(px(8.0))
+        .child(middle)
+        .child(greeting_composer(shell))
         .child(
             div()
-                .text_size(size_of(11.5))
-                .text_color(theme::quiet())
-                .child(tr!("1–3 pick a start")),
+                .flex()
+                .gap(px(14.0))
+                .child(hint(&["1", "3"], tr!("pick a start")))
+                .child(hint(&["⌥"], tr!("hold to talk"))),
         )
         .into_any_element()
 }

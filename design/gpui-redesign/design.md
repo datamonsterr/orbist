@@ -78,7 +78,7 @@ The stage holds the first mate, its ring of crew, the shelf of landed work and t
 Clicking a crewmate opens its summary (steps as a track, time, files, tokens, size) with its one main action on ⏎.
 
 Global keeps its own first mate. Antigravity is available for Global, each project’s first mate and crewmates. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
-In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus.
+In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus. The preview also answers the app's card, board, composer and put-aside keys and lists them under Settings. Its Settings pages mirror the live app’s page list, titles and main rows with static sample values; the boards in `canvas` show the full layouts.
 For a folder without a repository, hide branch, worktree and merge controls. If a project contains several repositories, name the target before a repository action.
 
 Boards: `Main`, `States`, `Marks`.

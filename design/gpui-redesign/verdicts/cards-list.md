@@ -1,15 +1,13 @@
 # cards-list
 
 Verdict: pass
-Score: 86
+Score: 83
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Tabs List, Stack, Conversation with Alt keycaps; List is selected by a fill. Severity: none.
-2. Rows (board: icon tile, title, mono id or age): app shows icon tile, title and id; the board shows ages ("now", "12m") on some rows. Severity: minor.
-3. Attention row: a lava triangle tile with outline, distinct in shape from the file tile on the other row. Reads without colour. Severity: none.
-4. Selected row: raised fill on the first row. Severity: none.
-5. "Put every card aside" with a Ctrl+Alt+X keycap on the top right as on the board (shift-X there). Severity: none.
-6. Put aside group: "Put aside · 1" with chevron under a hairline. Matches the board. Severity: none.
-7. An Esc keycap at the top left has no board counterpart. Severity: minor.
-8. Backdrop dimmed with the tabs above the card; board shows the card alone. Severity: minor.
+1. List (Stg-Stack list: five rows with icon tile, title, mono key, selected row highlighted, Put every card aside with key): two rows ORB-25 and ORB-22, first highlighted, Put every card aside with Ctrl+Alt+X keycap. Fewer rows is sample data. Severity: none.
+2. Put aside group (board: dashed rule, chevron, count): present as Put aside · 1. Severity: none.
+3. Row meta (board: mono age on some rows): keys only. Severity: minor.
+4. View switch (board: inside card): sits above the card as a separate row with Alt keycaps. Severity: minor.
+5. Icon tiles (board: attention triangle in lava, others neutral): matches; shape distinguishes. Severity: none.
+6. Card is short with void below; board card fills a panel. Severity: minor.

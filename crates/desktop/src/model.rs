@@ -241,6 +241,26 @@ pub trait Workspace {
 
     fn viewing(&self, _mate: &str, _recent: &[String]) {}
 
+    fn task_tags(&self, _key: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn knowledge_used(&self, _key: &str) -> usize {
+        0
+    }
+
+    fn backlogged(&self, _key: &str) -> bool {
+        false
+    }
+
+    fn save_artifact(&self, _mate: &str, _name: &str) -> Result<std::path::PathBuf, String> {
+        Err(tr!("This file is not on this computer").to_owned())
+    }
+
+    fn picture_details(&self, _name: &str) -> Option<String> {
+        None
+    }
+
     fn finish_first_run(&self) {}
 
     fn decide(&self, _card: &Card, _answer: &str, _replies: bool) -> Result<(), String> {

@@ -186,9 +186,9 @@ pub fn questions() -> Card {
     .steps(
         "Questions",
         vec![
-            step("Platforms", StepState::Current),
-            step("Release window", StepState::Waiting),
-            step("Signing", StepState::Waiting),
+            step("Which platforms matter first?", StepState::Current),
+            step("When should it release?", StepState::Waiting),
+            step("Who signs the builds?", StepState::Waiting),
         ],
     )
     .choices(&["Linux first", "macOS first", "Both together"])
@@ -325,6 +325,7 @@ pub fn tradeoff() -> Card {
     })
     .choices(&["In memory", "SQLite", "Remote queue"])
     .action(primary("Use SQLite"))
+    .action(secondary("Ask more", Hotkey::Primary("4")))
 }
 
 #[must_use]
@@ -355,8 +356,7 @@ pub fn prototype() -> Card {
         caption: "Working preview".to_owned(),
         controls: vec!["Calm".to_owned(), "Snappy".to_owned()],
     })
-    .detail("Checks", &["lint passed", "drop journey failed"])
-    .detail("Failed check log", &["expected 220 ms, measured 410 ms"])
+    .detail("Checks", &["lint passed", "drop journey passed"])
     .detail("Review evidence", &["drop.webm recorded on this computer"])
     .action(primary("Keep 1.8s").key(Hotkey::PrimaryEnter))
     .action(secondary("Ask more", Hotkey::Primary("2")))
@@ -411,7 +411,7 @@ pub fn notes() -> Vec<Card> {
             .action(primary("Got it"))
     };
     vec![
-        note("diff", "Diff map").rows(
+        note("diff", "Fix the iOS framework search path").rows(
             "Files changed",
             vec![
                 fact("queue.rs", "+90 -4").tone(Tone::Accent),

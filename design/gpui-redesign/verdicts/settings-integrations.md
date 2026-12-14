@@ -1,13 +1,14 @@
 # settings-integrations
 
 Verdict: pass
-Score: 90
+Score: 89
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Create issues and Delete branches (board: ember Ask me beside an off switch): capture shows Off. Copy nuance. Minor.
-2. Connected list (board: four services): capture lists five including mcp-files with Show command and extra rows; fixture data. Not a defect.
-3. Commit identity Edit (board: plain link): bordered button. Minor.
-4. Row titles bold in Data and Commit identity; board is regular. Minor.
-5. GitHub Enterprise tile: icon missing and label crowds the right edge. Minor.
-6. Slack health uses an ember X glyph, so the fault reads without colour. Matches: expanded GitHub with permissions and lava Sign out and remove, health dots, action-count dots, Connect grid, Commit identity and Orbist inbox, Data with lava Delete.
+1. Create issues and Delete branches show Off; board shows ember Ask me beside an off switch. Copy nuance. Severity: minor.
+2. Connected list has five services including mcp-files with Show command, Team search, Old computer tool; fixture data. Severity: none.
+3. Commit identity Edit is a bordered button; board is plain link. Severity: minor.
+4. Row titles bold in Data and Commit identity; board regular. Severity: minor.
+5. GitHub Enterprise tile has no icon and its label crowds the right edge. Severity: minor.
+6. Slack health uses an ember X glyph, readable without colour. Severity: none.
+7. Matches: expanded GitHub per-action rows, lava Sign out and remove, health dots, action-count dots, Connect grid, Commit identity, Orbist inbox, Data with lava Delete. Severity: none.

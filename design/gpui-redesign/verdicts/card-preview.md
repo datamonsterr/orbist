@@ -1,12 +1,11 @@
 # card-preview
 
 Verdict: pass
-Score: 78
+Score: 80
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. Pod mark, ember "Revised" tag with reason, live body box, five-step slider with filled vs open dots and "1.8s", Keep 1.8s on Ctrl+Enter, Ask more on Ctrl+2.
-1. Figure (Crd-Kinds working preview: stacked card body, dots joined by a track line): body is one plain rounded box with no stack offset; dots have no track line, so only filled vs open marks the step. Severity: minor.
-2. Disclosures "Checks", "Failed check log", "Review evidence" show on a preview with no failure (design.md: detail on rest or open, never by default). Severity: minor.
-3. Actions (board: Ask more left, Keep right in one bar): both sit right with the tool row below. Severity: minor.
-4. "Your own answer" row is not on the board for a preview; "1.8s" label sits off-centre from its dot. Severity: minor.
+1. Pod mark, ember "Revised" tag with reason, live body box with stacked back card, five-step slider with filled and open dots and "1.8s", Ask more on Ctrl+2 and Keep 1.8s on Ctrl+Enter: match the Crd-Kinds working preview. Severity: none.
+2. "Checks", "Failed check log", "Review evidence" disclosures show on a preview with no failure; design.md Notes keeps detail off by default and an empty failed log misleads. Collapsed, so not a blocker. Severity: minor.
+3. Reply row and three disclosures sit between slider and action bar; board puts the action bar directly under the slider. Severity: minor.
+4. Body box sits inside an extra "Working preview" frame with caption; "1.8s" label is centred under the middle dot rather than the thumb. Severity: minor.

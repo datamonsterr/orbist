@@ -57,10 +57,10 @@ fn broken(brush: Brush, middle: (f32, f32), radius: f32, diameter: f32, window: 
         ..brush
     }
     .circle(middle, radius, window);
-    let crack = [(0.68, 0.18), (0.5, 0.42), (0.58, 0.54), (0.32, 0.82)]
+    let crack = [(0.80, 0.08), (0.5, 0.42), (0.62, 0.54), (0.20, 0.92)]
         .map(|(x, y)| (x * diameter, y * diameter));
     Brush {
-        width: 1.4,
+        width: 2.2,
         ..brush
     }
     .polyline(&crack, false, window);
@@ -151,7 +151,12 @@ fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
                     }
                     .circle(
                         middle,
-                        radius * (1.0 + 0.06 * breath) + 1.0,
+                        radius * (1.0 + 0.06 * breath) + 4.0,
+                        window,
+                    );
+                    Brush::solid(bounds.origin, 1.0, color).disc(
+                        (middle.0, middle.1 - radius - 4.0),
+                        2.5,
                         window,
                     );
                 }

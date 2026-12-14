@@ -1,14 +1,15 @@
 # settings-automation-rule
 
 Verdict: pass
-Score: 90
+Score: 86
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. When row (board: Every day sentence case in Space Grotesk, time field with clock icon): capture uses lowercase Mono every day and no clock icon. Minor.
-2. What happens (board: multi-line textarea with connector ticks joining When, What happens and Only if): single-line field, no ticks, so the sentence flow is weaker. Minor.
-3. Minutes between runs (board: right-aligned at box edge): placed inline beside Project. Minor.
-4. Next 7 days tiles (board: taller with axis line through dot): shorter, centred dot. Minor.
-5. Exact text and State block is not on the board; kept for the exact-text rule. Minor.
-6. Turn on keycap reads Ctrl plus enter where board shows Command glyph; platform nuance. Minor.
-7. Matches: breadcrumb, title with state dot and project chip, Draft label (text cue), Setup, History, Notes tabs, Preview, Save draft, Turn on with keycap in accent, lava Delete.
+1. When row: lowercase mono every day, no clock icon in the time field; board has Every day in Space Grotesk. Severity: minor.
+2. What happens: single-line field and no connector ticks; board has a multi-line field with ticks. Severity: minor.
+3. Minutes between runs sits inline beside Project; board right-aligns it. Severity: minor.
+4. Next 7 days: shorter tiles, no axis line through the dot; Mon selected with outline and cyan label. Severity: minor.
+5. Draft label sits lower than the title line; board aligns it with the title. Severity: minor.
+6. Exact text and State block is not on the board; kept for the exact-text rule. Severity: none.
+7. Turn on keycap reads Ctrl plus enter; board shows Command glyph; platform nuance. Severity: minor.
+8. Matches: breadcrumb, title with dot and project chip, tabs, Preview, Save draft, Turn on in accent outline, lava Delete with icon. Severity: none.

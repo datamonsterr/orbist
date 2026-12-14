@@ -62,10 +62,14 @@ pub fn keycap(text: impl Into<SharedString>) -> AnyElement {
 }
 
 pub fn heading(text: &str) -> AnyElement {
+    heading_in(text, theme::quiet())
+}
+
+pub fn heading_in(text: &str, color: gpui::Hsla) -> AnyElement {
     div()
         .text_size(size_of(10.5))
         .font_weight(FontWeight::MEDIUM)
-        .text_color(theme::quiet())
+        .text_color(color)
         .child(SharedString::from(text.to_uppercase()))
         .into_any_element()
 }

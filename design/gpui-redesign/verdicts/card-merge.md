@@ -1,15 +1,12 @@
 # card-merge
 
 Verdict: pass
-Score: 84
+Score: 85
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. Title carries the answer, radar top-right beside the Decision chip, FILES / LINES / CHECKS / RISK cells with bar and dots, Why / What changed / Before-After columns, Merge when checks pass on Ctrl+Enter, three after-merge strips with the ember one first.
-1. Radar (board: small polygon, "Blast rad" clear of the shape): "Blast radius" label touches the polygon and the radar crowds the chip. Severity: minor.
-2. Before / After (board: round drag handle on the divider, buttons drawn in the frames): handle and the sample UI shapes missing. Severity: minor.
-3. "Review evidence" disclosure above the footer is not on the board. Severity: minor.
-4. Footer (board: Discard / Keep for later / Merge in one band): Discard left, Keep for later (Ctrl+Shift+M) and Merge right, in a band; matches. Strips sit below as on the board; no defect.
-5. Crew-starts rows (board: agent pods in rings): plain eye glyphs. Severity: minor.
-6. Why list (board: tick and shield): both rows use a tick. Risk reads "Low" in cyan with no bar; the word carries it. Severity: minor.
-7. Plan card on the board is not built; showcase. Severity: minor.
+1. Title carries the answer, radar by the Decision chip, FILES / LINES / CHECKS / RISK cells, Why / What changed / Before-After columns with a handle, Merge on Ctrl+Enter, and ember-first after-merge strips: match Crd-Merge and design.md. Severity: none.
+2. Radar labels ("Blast radius") touch the polygon and crowd the chip; board uses a smaller polygon. Severity: minor.
+3. Before / After frame has skeleton bars but the divider handle is the only state cue; board shows fuller UI shapes. Severity: minor.
+4. "Review evidence" disclosure is not on the board, collapsed by default. Severity: minor.
+5. Crew-start rows use an eye glyph for both rows; board uses agent marks. Severity: minor.

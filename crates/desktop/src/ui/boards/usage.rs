@@ -39,8 +39,8 @@ fn controls(
     let labelled = |name: &str, body: AnyElement| {
         div()
             .flex()
-            .flex_col()
-            .gap(px(6.0))
+            .items_center()
+            .gap(px(10.0))
             .child(heading(name))
             .child(body)
     };
@@ -93,7 +93,7 @@ fn controls(
     div()
         .flex()
         .flex_wrap()
-        .items_end()
+        .items_center()
         .gap(px(16.0))
         .child(labelled(tr!("Show usage as"), shown))
         .child(labelled(tr!("Period"), period))
@@ -165,7 +165,7 @@ fn chart(board: &UsageBoard, view: UsageView) -> AnyElement {
                     .bg(if index == last {
                         theme::accent()
                     } else {
-                        theme::idle()
+                        theme::muted()
                     }),
             )
     });
@@ -173,6 +173,13 @@ fn chart(board: &UsageBoard, view: UsageView) -> AnyElement {
     card()
         .p(px(16.0))
         .gap(px(8.0))
+        .children(ends.map(|(_, newest)| {
+            div()
+                .flex()
+                .justify_between()
+                .child(mono(newest.date.clone(), 11.0).text_color(theme::muted()))
+                .child(mono(newest.amount.shown(view.dollars).to_owned(), 11.0))
+        }))
         .child(
             div()
                 .flex()
@@ -181,27 +188,14 @@ fn chart(board: &UsageBoard, view: UsageView) -> AnyElement {
                 .h(px(130.0))
                 .children(bars),
         )
-        .children(ends.map(|(first, newest)| {
-            div()
-                .flex()
-                .justify_between()
-                .child(mono(first.date.clone(), 11.0).text_color(theme::quiet()))
-                .child(
-                    mono(
-                        format!("{} · {}", newest.date, newest.amount.shown(view.dollars)),
-                        11.0,
-                    )
-                    .text_color(theme::muted()),
-                )
-        }))
         .into_any_element()
 }
 
 fn shade(index: usize) -> gpui::Hsla {
     match index {
-        0 => theme::accent(),
-        1 => theme::accent().opacity(0.6),
-        2 => theme::violet(),
+        0 => theme::muted(),
+        1 => theme::accent(),
+        2 => theme::muted().opacity(0.7),
         _ => theme::idle(),
     }
 }
@@ -254,20 +248,26 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
             .h(px(44.0))
             .px(px(16.0))
             .child(agent(&model.provider))
-            .child(mono(model.model.clone(), 12.5).w(px(160.0)).flex_none())
+            .child(
+                mono(model.model.clone(), 12.5)
+                    .w(px(160.0))
+                    .flex_none()
+                    .flex()
+                    .justify_center(),
+            )
             .child(
                 div()
                     .flex_1()
                     .h(px(4.0))
                     .rounded_full()
                     .bg(theme::hover())
-                    .child(
-                        div()
-                            .h_full()
-                            .w(part(model.share))
-                            .rounded_full()
-                            .bg(theme::accent().opacity(0.7)),
-                    ),
+                    .child(div().h_full().w(part(model.share)).rounded_full().bg(
+                        if index == view.model {
+                            theme::accent()
+                        } else {
+                            theme::muted()
+                        },
+                    )),
             )
             .child(mono(value, 12.5).w(px(60.0)).flex_none())
             .into_any_element()
@@ -291,31 +291,28 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
         .into_iter()
         .zip(&model.parts)
         .enumerate()
-        .map(|(index, (name, (value, share)))| {
-            row(format!("{name}: {value}"))
-                .flex_nowrap()
-                .min_h(px(38.0))
-                .child(div().w(px(100.0)).text_size(size_of(13.0)).child(name))
-                .child(
-                    div()
-                        .flex_1()
-                        .h(px(4.0))
-                        .rounded_full()
-                        .bg(theme::track())
-                        .child(
-                            div()
-                                .h_full()
-                                .w(part(*share))
-                                .rounded_full()
-                                .bg(shade(if index == 0 { 0 } else { 3 })),
-                        ),
-                )
-                .child(mono(value.clone(), 12.0).w(px(60.0)))
-                .into_any_element()
+        .map(|(index, (name, (value, _)))| {
+            let spoken = format!("{name}: {value}");
+            control(SharedString::from(spoken.clone()), Role::Group, spoken)
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(6.0))
+                .child(heading(name))
+                .child(mono(value.clone(), 18.0).text_color(if index == 0 {
+                    theme::accent()
+                } else {
+                    theme::text()
+                }))
         });
         blocks.push(section(
             &tr!("{a0} details", a0 = model.model),
-            divided(details),
+            card()
+                .flex_row()
+                .p(px(16.0))
+                .gap(px(16.0))
+                .children(details)
+                .into_any_element(),
         ));
     }
     blocks
@@ -348,8 +345,12 @@ fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
                 .text_size(size_of(13.5))
                 .child(task.title.clone()),
         )
-        .child(agent(&task.provider))
-        .child(mono(value.to_owned(), 12.5).w(px(56.0)).text_color(color))
+        .child(
+            mono(task.provider.to_lowercase(), 11.5)
+                .w(px(70.0))
+                .text_color(theme::quiet()),
+        )
+        .child(mono(value.to_owned(), 12.5).w(px(56.0)))
         .into_any_element()
 }
 
@@ -382,14 +383,26 @@ fn recent(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> AnyEl
         .flex()
         .flex_col()
         .gap(px(10.0))
-        .child(div().flex().justify_end().child(sort))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(heading(tr!("Sort")))
+                .child(sort),
+        )
         .child(divided(
             tasks
                 .into_iter()
                 .take(shown)
-                .map(|task| task_row(task, view)),
+                .map(|task| task_row(task, view))
+                .chain([div()
+                    .flex()
+                    .justify_center()
+                    .py(px(10.0))
+                    .child(more)
+                    .into_any_element()]),
         ))
-        .child(div().flex().justify_center().child(more))
         .into_any_element()
 }
 

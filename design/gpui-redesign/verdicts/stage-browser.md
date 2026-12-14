@@ -1,13 +1,13 @@
 # stage-browser
 
 Verdict: pass
-Score: 82
+Score: 80
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. No state is distinguished by colour alone: the working state is a pill with a dot plus the words "Working, Replaying...", Not secure carries a warning glyph and words, Stop browser has a word label.
-1. Chrome row (Stg-Browser: icons on Take control and Stop browser, Cmd+L keycap in the address, overflow button, path in the address): text-only buttons, no keycap, no overflow, host only. Severity: minor.
-2. Tab (board: "Browser . localhost:5173"): reads "Browser 7". Severity: minor.
-3. Page body (board: app frame with top bar and sidebar, button in the glowing card, pointer glyph on the chip): simpler skeleton with three cards, no sidebar or top bar; Codex chip has mark but no pointer glyph and no ember wash on the highlighted card. Severity: minor.
-4. Footer (board: back chevron and ember dot before the status): both absent; "Back to the card" has its Esc keycap. Severity: minor.
-5. Header (board: Held pill, expand and close icons): Esc keycap replaces the close icon, no expand icon. Severity: minor.
+1. Tab label (board: "Browser . localhost:5173"): "Browser" only. Minor.
+2. Chrome row (board: /cards path with Ctrl+L keycap in the URL field, pointer icon on Take control, more button, expand icon in header): no keycap in field, Take control carries a tick, no more button, no expand icon. Minor.
+3. Crewmate pointer (board: mark with name chip at pointer position, a button shape in the lit card): "Codex" chip with tick sits in the card corner as a label, no button shape. Minor.
+4. Page picture (board: avatar circle, title block, wider bottom text card): simpler skeleton, large empty lower area. Minor.
+5. Header: Working pill with dot and word (truncated text), close only. Minor.
+6. Matches: Back to the card with Esc keycap, status sentence with dot, Not secure with warning glyph and words, Stop browser lava with square mark, tabs with number keys.

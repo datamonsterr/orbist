@@ -1,13 +1,11 @@
 # card-guide
 
 Verdict: pass
-Score: 82
+Score: 76
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. Numbered stepper with a status word per row, the current row filled and outlined (readable without colour), "Question 1 of 3" with prev/next, Send answers on Ctrl+Enter.
-1. Chip (board stepper: "Decision"): reads "Guide". Severity: minor.
-2. Option rows with Ctrl+1..3 plus the stepper both show; the board shows the stepper alone. Severity: minor.
-3. Stepper inside an extra bordered "Questions" box; board rows sit directly in the card. Severity: minor.
-4. Rows all read "Not answered" with a grey dot; text carries the state. Sample difference. Severity: minor.
-5. Welcome, What's new and Panel variants are not rendered; showcase. Severity: minor.
+1. Chip reads "Guide"; design.md Cards and notes lists derived chips as Decision, Note, Attention, Ended, Task, Past, and Crd-Guides shows "Decision" for the stepper. Severity: minor (copy).
+2. Stepper rows show short titles ("Platforms") rather than the question text with its answer; the board reads as the questions themselves. Severity: minor.
+3. Option rows (Ctrl+1..3) form a second list under the stepper; board shows the stepper alone. Rows have no hint line, and non-current rows are not dimmed (board keeps one lit and the rest quiet). Severity: minor.
+4. Footer: Question 1 of 3 with chevrons and Send answers on Ctrl+Enter, matching; chevrons are smaller and unframed. Severity: minor.

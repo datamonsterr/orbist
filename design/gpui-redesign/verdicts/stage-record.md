@@ -1,14 +1,13 @@
 # stage-record
 
 Verdict: pass
-Score: 80
+Score: 82
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. Seven numbered tabs with counts, 3x3 icon fact grid, pod header with state pill, labelled plan track, Open card on Enter, Drop task. Plan steps now carry marks (tick for done, ember dot for active, faint dot for pending), so state reads without colour; the earlier plan-track mismatch is fixed.
-1. Header pill (board: ember "Held" plus short reason, expand and close icons): "Working, Replaying acknowledged requests and..." is truncated with a stray comma; Esc keycap in place of the icons. Severity: minor.
-2. Footer (board: status line between Drop task and the action): absent. Severity: minor.
-3. Facts (board: model chevron, spend, rigor, tags, knowledge): sample-driven; Model has no chevron. Severity: minor.
-4. Tabs (board: counts shown as a plain number before the key): counts absent on Cards and Files. Severity: minor.
-5. Pending step "Hand over" mark is very faint. Severity: minor.
-6. Large empty area below the one-sentence summary. Severity: minor.
+1. Facts grid (board Stg-Record: Model with chevron, Spend, Rigor, Tags, Knowledge used): capture shows Model, Size, Branch, Status, Delivery, Time, Runs on, Files, Goes into; no spend, rigor, tags or knowledge cells, no model chevron. Same 3x3 icon grid. Minor.
+2. Header (board: expand and close icons, "Held" pill with reason): close only; pill truncated. Minor.
+3. Tabs (board: Browser tab shows host): "Browser" only; counts and number keys match. Minor.
+4. Plan track (board: filled dots, ember ring, dashed pending): ticks, ember dot and open ring; state readable without colour. Minor.
+5. Footer: Drop task, "Working, step 5 of 6", Open card with Enter keycap. Matches.
+6. Large empty area below the summary sentence. Minor.

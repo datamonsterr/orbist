@@ -1,14 +1,13 @@
 # search-open
 
 Verdict: pass
-Score: 86
+Score: 88
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Panel (board: narrower panel, input, grouped list, footer): app panel is wider, with Esc keycap in the input; caret at the left of the input. Severity: minor.
-2. Groups (design.md: commands, cards, settings, tasks) are all present with section labels in sentence-style caps and mono ids or group names on the right. Severity: none.
-3. Row icons: generic by group (bolt, file, sliders, board); board uses a distinct icon per command and the agent mark for cards and tasks. Severity: minor.
-4. Keycaps: Ctrl+J, Ctrl+comma, Ctrl+Tab on commands. Board shows split keycaps for the command key; app shows one joined keycap. Severity: minor.
-5. Selected row: raised fill on the first row. Reads as a fill and position, not colour. Severity: none.
-6. Footer: up/down move, Enter open, Esc close, "Click a row to select it". Present. Severity: none.
-7. Stop all crewmates is shown enabled with no reason although the fixture has a running pod; the refused case is judged in search-refused. Severity: minor.
+1. Panel (Stg-Search): input with Esc keycap, grouped Commands, Cards, Settings, Tasks, footer keys all present; panel slightly narrower than the board and sits a little higher. Severity: minor.
+2. Commands list (board: Open task board, Open knowledge, Move my projects over): app lists Open cards, Settings, Switch first mate; Open knowledge and Move my projects over absent. Fixture or command-set nuance. Severity: minor.
+3. Stop all crewmates (board: refused with reason): enabled with no reason because the fixture has running pods; refused case is search-refused. Severity: minor.
+4. Selected row, split keycaps, mono group ids, sentence case: match; selection readable without colour. Severity: none.
+5. Tasks repeat cards (Choose pairing scope, Release-contract checks twice); sample data. Severity: minor.
+6. Window chrome shows tabs, rails and keycaps; design.md main screen. Severity: none.

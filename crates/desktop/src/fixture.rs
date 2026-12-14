@@ -321,13 +321,13 @@ fn general() -> Vec<SettingsSection> {
             "Claude Code policy",
             vec![
                 hinted(
-                    "intelligence",
+                    "claude",
                     "Claude crewmates",
                     "Claude Code's reviewer checks each action",
                     value("Auto mode"),
                 ),
                 hinted(
-                    "intelligence",
+                    "claude",
                     "Claude first mate",
                     "Its tools are refused; choose a model that is not Claude",
                     value("Stopped"),
@@ -447,6 +447,29 @@ impl FixtureWorkspace {
 }
 
 impl Workspace for FixtureWorkspace {
+    fn knowledge_used(&self, _key: &str) -> usize {
+        2
+    }
+
+    fn save_artifact(&self, _mate: &str, name: &str) -> Result<std::path::PathBuf, String> {
+        Ok(std::path::Path::new("Downloads").join(name))
+    }
+
+    fn task_tags(&self, key: &str) -> Vec<String> {
+        let tag = match key {
+            "ORB-24" | "FLD-10" => "ui",
+            "ORB-26" | "FLD-12" => "infra",
+            "ORB-27" => "ios",
+            "ORB-22" => "release",
+            _ => return Vec::new(),
+        };
+        vec![tag.to_owned()]
+    }
+
+    fn picture_details(&self, name: &str) -> Option<String> {
+        (name == "widget.png").then(|| "1600 × 1000 · 184 KB".to_owned())
+    }
+
     fn first_mates(&self) -> &[FirstMate] {
         &self.first_mates
     }

@@ -3,10 +3,8 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `808fe2a6d2a09a855867a07665b5e390c7ea9493`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Previous majors fixed: dark mono log box with "$ turn 14 · provider reply", lava "x 503 service unavailable" and the grey follow-up line; shield line "Nothing was lost. The task keeps its place." sits under the log; footer has Discard with trash icon left and Retry with icon and Enter keycap right. Severity: none.
-2. Retry icon is a circular refresh arrow; board uses a back-turn arrow. Severity: minor.
-3. Reply row copy: "Your own answer" versus "Reply to your first mate...". Severity: minor.
-4. Stack chrome wraps the card; board shows the card alone. Severity: minor.
-5. State cues: the "x" mark and the words carry the failure, not colour alone. No defect.
+1. Dashed lava tile, title, "FM3K-118 · codex · 6m", Attention chip, log well ("$ turn 14", lava "x 503 service unavailable", muted reason), shield reassurance line, reply row, Discard and Retry on Enter: all match the Crd-Attention error card. Severity: none.
+2. Retry icon is a circular-refresh glyph; board uses an undo arrow. Severity: minor.
+3. Discard has no keycap, as on the board. Stack chrome wraps the card. Severity: minor.

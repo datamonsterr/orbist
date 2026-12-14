@@ -78,12 +78,19 @@ fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), Run
     Ok(())
 }
 
-pub(crate) async fn run(cli: Cli) -> Result<(), RunError> {
+pub(crate) async fn run(cli: Cli, service_prefix: &[&str]) -> Result<(), RunError> {
     let (node, task) = match cli.command {
         Command::ServiceUnit {
             platform,
             arguments,
-        } => return print_unit(platform, &arguments),
+        } => {
+            let command: Vec<String> = service_prefix
+                .iter()
+                .map(ToString::to_string)
+                .chain(arguments)
+                .collect();
+            return print_unit(platform, &command);
+        }
         Command::Coordinator {
             node,
             offers,

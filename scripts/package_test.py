@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+import hashlib
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+SCRIPTS = Path(__file__).resolve().parent
+ROOT = SCRIPTS.parent
+TARGETS = [(system, arch) for system in ("linux", "macos", "windows") for arch in ("x86_64", "arm64")]
+FAKE_SIGNER = "#!/bin/sh\nprintf ' signed-with-a-fake-key' >> \"$1\"\n"
+
+
+def run(*arguments, env=None):
+    return subprocess.run(
+        [sys.executable, str(SCRIPTS / "package.py"), *map(str, arguments)],
+        env={"PATH": os.environ["PATH"], **(env or {})},
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+
+
+class PackageTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.binary = self.root / "built"
+        self.binary.write_bytes(b"#!/bin/sh\necho orbist\n")
+
+    def archive(self, system, arch, version="v1.2.3", out="dist"):
+        result = run(
+            "archive", "--os", system, "--arch", arch, "--version", version,
+            "--binary", self.binary, "--out", self.root / out,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        return Path(result.stdout.strip())
+
+    def test_an_archive_holds_one_executable_and_is_reproducible(self):
+        first = self.archive("linux", "x86_64")
+        os.utime(self.binary, (1, 1))
+        second = self.archive("linux", "x86_64", out="again")
+        self.assertEqual(first.name, "orbist-v1.2.3-linux-x86_64.tar.gz")
+        self.assertEqual(first.read_bytes(), second.read_bytes())
+        with tarfile.open(first) as made:
+            entry, = made.getmembers()
+            self.assertEqual((entry.name, entry.mode, entry.isfile()), ("orbist", 0o755, True))
+        with zipfile.ZipFile(self.archive("windows", "arm64")) as made:
+            self.assertEqual(made.namelist(), ["orbist.exe"])
+
+    def test_signing_without_the_secrets_names_every_missing_one(self):
+        for system, names in (
+            ("macos", ["MACOS_SIGN_IDENTITY", "APPLE_API_KEY_PATH", "APPLE_API_KEY_ID", "APPLE_API_ISSUER_ID"]),
+            ("windows", ["WINDOWS_CERTIFICATE_PATH", "WINDOWS_CERTIFICATE_PASSWORD"]),
+        ):
+            result = run("sign", "--os", system, "--version", "v1.2.3", "--binary", self.binary)
+            self.assertNotEqual(result.returncode, 0)
+            for name in names:
+                self.assertIn(name, result.stderr)
+        self.assertEqual(run("sign", "--os", "linux", "--version", "v1.2.3", "--binary", self.binary).returncode, 0)
+
+    @unittest.skipUnless(os.name == "posix", "fake signer is a shell script")
+    def test_the_fake_signer_only_signs_the_preview_version(self):
+        signer = self.root / "signer"
+        signer.write_text(FAKE_SIGNER)
+        signer.chmod(0o755)
+        real = run("sign", "--os", "macos", "--version", "v1.2.3", "--binary", self.binary, "--test-signer", signer)
+        self.assertNotEqual(real.returncode, 0)
+        self.assertNotIn(b"fake", self.binary.read_bytes())
+        preview = run("sign", "--os", "macos", "--version", "v0.0.0", "--binary", self.binary, "--test-signer", signer)
+        self.assertEqual(preview.returncode, 0, preview.stderr)
+        self.assertTrue(self.binary.read_bytes().endswith(b"signed-with-a-fake-key"))
+
+    def test_digests_cover_every_target_and_feed_the_manifest(self):
+        base = "https://example.com/releases/download/v1.2.3"
+        artifacts = self.root / "artifacts.json"
+        self.archive("linux", "x86_64")
+        partial = run("artifacts", "--dir", self.root / "dist", "--version", "v1.2.3", "--base-url", base, "--out", artifacts)
+        self.assertNotEqual(partial.returncode, 0)
+        self.assertIn("windows", partial.stderr)
+        for system, arch in TARGETS:
+            self.archive(system, arch)
+        done = run("artifacts", "--dir", self.root / "dist", "--version", "v1.2.3", "--base-url", base, "--out", artifacts)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        listed = json.loads(artifacts.read_text())
+        self.assertEqual({(item["os"], item["arch"]) for item in listed}, set(TARGETS))
+        for item in listed:
+            made = self.root / "dist" / item["url"].removeprefix(base + "/")
+            self.assertEqual(item["sha256"], hashlib.sha256(made.read_bytes()).hexdigest())
+        manifest = subprocess.run(
+            [sys.executable, str(SCRIPTS / "release-notes.py"), "manifest", "--version", "v1.2.3",
+             "--channel", "stable", "--artifacts-json", str(artifacts)],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(manifest.returncode, 0, manifest.stderr)
+
+    @unittest.skipUnless(platform.system() in ("Linux", "Darwin"), "shell installer")
+    def test_the_installer_installs_a_packaged_archive(self):
+        system = {"Linux": "linux", "Darwin": "macos"}[platform.system()]
+        arch = {"x86_64": "x86_64", "amd64": "x86_64"}.get(platform.machine().lower(), "arm64")
+        made = self.archive(system, arch)
+        manifest = self.root / "update-manifest.json"
+        manifest.write_text(json.dumps({
+            "schemaVersion": 1, "channel": "stable", "version": "v1.2.3",
+            "artifacts": [{"os": system, "arch": arch, "url": made.as_uri(),
+                           "sha256": hashlib.sha256(made.read_bytes()).hexdigest()}],
+        }))
+        installed = subprocess.run(
+            ["sh", str(ROOT / "packaging/install/install.sh"), "--prefix", str(self.root / "prefix"), "--yes"],
+            env={**os.environ, "ORBIST_MANIFEST_URL": manifest.as_uri()},
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(installed.returncode, 0, installed.stderr)
+        self.assertEqual((self.root / "prefix/bin/orbist").read_bytes(), self.binary.read_bytes())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -6,6 +6,7 @@ use gpui_component::TitleBar;
 use gpui_component::status_bar::StatusBar;
 
 use super::Shell;
+use super::boards::{act, floating, item};
 use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::stage::{self, state_color};
@@ -13,8 +14,10 @@ use super::views;
 use crate::cues::Cue;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Provider};
+use crate::pages::Intent;
 use crate::pages::SettingsTab;
 use crate::session::{Overlay, Panel, Stage};
+use crate::sources::AccountChange;
 use crate::sources::Visibility;
 use crate::theme;
 
@@ -144,13 +147,14 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let current = shell.session.panel();
+    let stage = shell.session.stage().clone();
     let entries = shell.sources().panel_entries();
     let buttons = |bottom: bool, cx: &mut Context<Shell>| {
         entries
             .iter()
             .filter(|panel| !panel.right && panel.bottom == bottom)
             .filter(|panel| panel.visibility != Visibility::Hidden)
-            .filter_map(|panel| rail_button(&panel.name, current, cx))
+            .filter_map(|panel| rail_button(&panel.name, current, &stage, cx))
             .collect::<Vec<_>>()
     };
     let top = buttons(false, cx);
@@ -172,14 +176,23 @@ fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn rail_button(name: &str, current: Option<Panel>, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn rail_button(
+    name: &str,
+    current: Option<Panel>,
+    stage: &Stage,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     let (id, label, panel) = match name {
         "Activity" => ("activity", tr!("Activity"), Some(Panel::Activity)),
         "Tasks" => ("crew", tr!("Crew"), Some(Panel::Tasks)),
         "Knowledge" => ("knowledge", tr!("Knowledge"), None),
         _ => return None,
     };
-    let chosen = panel.is_some() && current == panel;
+    let chosen = match panel {
+        Some(Panel::Tasks) => current == panel || (current.is_none() && *stage == Stage::Orbit),
+        Some(_) => current == panel,
+        None => *stage == Stage::Knowledge,
+    };
     Some(
         button(id, label)
             .size(px(32.0))
@@ -282,22 +295,51 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     rail.into_any_element()
 }
 
-pub fn status_bar(shell: &Shell) -> AnyElement {
+fn account_menu(shell: &Shell, provider: Provider, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let name = format!("meter-{}", provider.name());
+    if shell.pages.menu.as_deref() != Some(name.as_str()) {
+        return None;
+    }
+    let board = shell.sources().intelligence();
+    let choices: Vec<_> = board
+        .accounts
+        .iter()
+        .filter(|account| account.provider == provider.name())
+        .map(|account| {
+            let glyph = if account.id() == board.mate_account {
+                "check"
+            } else {
+                "dots"
+            };
+            item(
+                tr!("Use {account}", account = account.id()),
+                glyph,
+                account.name.clone(),
+                Intent::Account(account.id(), AccountChange::FirstMate),
+                cx,
+            )
+            .into_any_element()
+        })
+        .collect();
+    Some(floating(true, choices))
+}
+
+pub fn status_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let branch = shell
         .workspace
         .first_mate(shell.session.active())
         .and_then(|mate| mate.branch.clone());
-    let meter = |provider: Provider, used: u8| {
+    let meter = |provider: Provider, used: u8, cx: &mut Context<Shell>| {
         let label = tr!("{a0} quota {used}% used", a0 = provider.name(), used = used);
         let color = if used >= 80 {
             theme::ember()
         } else {
             theme::accent()
         };
-        control(
-            gpui::SharedString::from(format!("quota-{}", provider.name())),
-            Role::Meter,
+        let button = act(
             label,
+            Intent::Menu(format!("meter-{}", provider.name())),
+            cx,
         )
         .flex()
         .items_center()
@@ -321,7 +363,12 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
                         .w(px(0.4 * f32::from(used)))
                         .bg(color),
                 ),
-        )
+        );
+        div()
+            .relative()
+            .flex_none()
+            .child(button)
+            .children(account_menu(shell, provider, cx))
     };
     let mut left = div().flex().items_center().gap(px(16.0));
     if let Some(branch) = branch {
@@ -355,7 +402,8 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
             .workspace
             .quotas()
             .iter()
-            .map(|quota| meter(quota.provider, quota.used_percent)),
+            .map(|quota| meter(quota.provider, quota.used_percent, cx))
+            .collect::<Vec<_>>(),
     );
     StatusBar::new()
         .left(left)
@@ -470,22 +518,31 @@ fn docked_left(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let tasks = offers(shell, "Tasks").then(|| views::panel(shell, Panel::Tasks, cx));
     let knowledge = offers(shell, "Knowledge").then(|| {
-        headed("open-knowledge", "knowledge", tr!("Knowledge"), None).on_click(cx.listener(
+        let items = views::crew(shell).len() + 1;
+        headed("open-knowledge", "knowledge", tr!("Knowledge"), Some(items)).on_click(cx.listener(
             |shell, _, window, cx| {
                 shell.show_stage(Stage::Knowledge, window, cx);
             },
         ))
     });
-    let rules = shell.sources().rules().len();
-    let automation = headed(
-        "open-automation",
-        "automation",
-        tr!("Automation"),
-        Some(rules),
-    )
-    .on_click(cx.listener(|shell, _, window, cx| {
-        shell.show_settings(SettingsTab::Automation, window, cx);
-    }));
+    let rules = shell.sources().rules();
+    let paused = rules.iter().filter(|rule| rule.paused).count();
+    let marks = [("refresh", rules.len() - paused), ("pause", paused)]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(glyph, count)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(icon(glyph, 11.0, theme::muted()))
+                .child(mono(count.to_string(), 11.0))
+        });
+    let automation = headed("open-automation", "automation", tr!("Automation"), None)
+        .children(marks)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.show_settings(SettingsTab::Automation, window, cx);
+        }));
     column()
         .border_l_1()
         .children(tasks)
@@ -518,6 +575,6 @@ pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyE
                     right_rail(shell, cx)
                 }),
         )
-        .child(status_bar(shell))
+        .child(status_bar(shell, cx))
         .into_any_element()
 }

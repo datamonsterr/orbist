@@ -45,7 +45,7 @@ fn conversation_shows_compact_rows(cx: &mut TestAppContext) {
         &[
             "Everything",
             "Cards only",
-            "A few questions before the plan, Chose 'Linux first'",
+            "A few questions before the plan, Chose ‘Linux first’",
         ],
     );
     assert!(!seen(cx, "Figure: steps"));
@@ -231,7 +231,15 @@ fn merge_card_splits_the_steps_after_merging(cx: &mut TestAppContext) {
 #[gpui::test]
 fn guide_questions_step_back_and_forth(cx: &mut TestAppContext) {
     let (_, cx) = open_cards(cx, vec![cases::questions()]);
-    assert_seen(cx, &["Question 1 of 3", "Platforms: Not answered"]);
+    assert_seen(
+        cx,
+        &[
+            "Decision, A few questions before the plan",
+            "Question 1 of 3",
+            "Which platforms matter first?: Not answered",
+        ],
+    );
+    assert!(!seen(cx, "Question 1 of 3: which platforms matter first?"));
     common::click(cx, "Next question");
     assert_seen(cx, &["Question 2 of 3"]);
     assert!(!seen(cx, "Linux first, Ctrl+1"));

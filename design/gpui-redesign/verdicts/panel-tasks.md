@@ -1,14 +1,15 @@
 # panel-tasks
 
 Verdict: pass
-Score: 80
+Score: 82
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-No blockers or majors. State marks differ by shape (triangle, ember disc, dashed ring, tick) and by group heading words, so no colour-only state. Prior capture gaps (Activity and Knowledge as bare icons, no Automation, no Create your own panel slot) are resolved.
-1. Left rail (Pan-Rails: Activity rows with key, verb and age on a hairline rail with a header time chip): Activity shows two plain rows with cyan dots, no keys or ages, no header meta. Severity: minor.
-2. Right rail (board: Tasks, Knowledge with count and arrow, Automation with count marks): Tasks expanded, Knowledge collapsed with no count, Automation shows a single "5". Severity: minor.
-3. Row shape (design.md Panels: 18 px mark, mono key, ellipsis, held or flask icon): marks and Mono keys correct; no held or flask icon (fixture has none). Severity: minor.
-4. Header (board: list icon, state counts, search icon): counts and search present; the tasks glyph is the board icon. Count marks are thin rings. Severity: minor.
-5. Orbit caption "Rows on both rails wear the same marks as the orbit" absent. Severity: minor.
-6. Matches: Create your own panel dashed slot with Hide, group headings in spaced caps, tokens, state colours, no emoji.
+1. Tasks panel (Pan-Rails, design.md Panels: header with icon, state counts, search; groups Waiting on you, Working, Queued, Done 7d; rows with 18 px mark, mono key, title): all present and grouped; counts sit beside state marks. Severity: none.
+2. Row marks: asking, failed, working, queued and landed marks differ by shape (ring dot, crack, arc, dashed ring, tick). Severity: none.
+3. Header icon (board: list icon, ring marks for counts): board glyph and warning, disc, dotted circle, tick counts. Severity: minor.
+4. Row trailing icons (board: flask for held or checking, pause for queued): none; fixture has none. Severity: minor.
+5. Left rail Activity (board: keys, verbs and ages on a hairline rail, header time chip): two plain rows with cyan dots, no keys, verbs or ages. Severity: minor.
+6. Knowledge and Automation headers (board: count with arrow; three count marks): Knowledge shows 6, Automation two counts. Severity: minor.
+7. Create your own panel dashed slot with Hide present. Orbit caption Rows on both rails wear the same marks as the orbit absent. Severity: minor.
+8. Tokens: void, hairlines, cyan, ember, lava, Space Grotesk with mono keys, no emoji. Severity: none.

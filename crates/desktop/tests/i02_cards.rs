@@ -5,7 +5,7 @@ use common::{
     primary_key, seen, type_into,
 };
 use gpui::{TestAppContext, VisualTestContext};
-use orbist_desktop::card::{Chip, MASK};
+use orbist_desktop::card::{Card, Chip, MASK};
 use orbist_desktop::cases;
 use orbist_desktop::deck::{Answer, CardView};
 use orbist_desktop::fixture::FixtureWorkspace;
@@ -127,7 +127,14 @@ fn switch_card_views(cx: &mut TestAppContext) {
 fn choose_card_action(cx: &mut TestAppContext) {
     let (shell, cx) = open_cards(cx, vec![cases::questions(), cases::plan(), cases::merge()]);
     let one = format!("Linux first, {}", keycap("1"));
-    assert_seen(cx, &["Platforms, now", &one, "Your own answer"]);
+    assert_seen(
+        cx,
+        &[
+            "Which platforms matter first?, now",
+            &one,
+            "Your own answer",
+        ],
+    );
     press(cx, &primary_key("2"));
     assert_eq!(answer(&shell, cx, "questions"), Some(Answer::Choice(1)));
     assert_seen(cx, &["Chosen: macOS first"]);
@@ -420,4 +427,129 @@ fn appearance_page_changes_size_and_motion(cx: &mut TestAppContext) {
     assert!(cx.update(|_, cx| cx.reduce_motion()));
     click(cx, "Window wash: More");
     assert_seen(cx, &["Window wash: 50%"]);
+}
+
+#[gpui::test]
+fn the_board_filters_by_tag_view_and_project(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    press(cx, &primary_key("b"));
+    assert_seen(
+        cx,
+        &["All tags", "Tag ui", "No tag", "Working: 1", "Queued: 1"],
+    );
+    assert_seen(cx, &["Backlog: 0", "Waiting: 1"]);
+    click(cx, "Tag ui");
+    assert_seen(cx, &["Waiting: 1", "Working: 0", "Queued: 0"]);
+    click(cx, "All tags");
+    assert_seen(cx, &["Working: 1"]);
+    click(cx, "Done · 7d");
+    assert_seen(cx, &["Done: 1", "Open task ORB-22 Restore tab history"]);
+    assert!(!seen(cx, "Open task ORB-26 Verify checkpoint replay"));
+    click(cx, "By tag");
+    assert_seen(cx, &["infra: 1", "ios: 1"]);
+    click(cx, "Board");
+    click(cx, "All projects");
+    assert_seen(cx, &["Working: 2", "Waiting: 2"]);
+    click(cx, "Open task FLD-12 Index field notes");
+    assert_eq!(stage(&shell, cx), Stage::Record("FLD-12".to_owned()));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().active().to_owned()),
+        "fieldnotes"
+    );
+}
+
+#[gpui::test]
+fn the_viewer_saves_the_picture_by_button_or_key(cx: &mut TestAppContext) {
+    let card = Card::new("shot", Chip::Note, "A picture", "fixture").evidence(&["widget.png"]);
+    let (shell, cx) = open_cards(cx, vec![card]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Viewer(0), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    press(cx, &primary_key("s"));
+    assert!(
+        shell
+            .read_with(cx, |shell, _| shell.notice().map(str::to_owned))
+            .is_some_and(|notice| notice.starts_with("Saved to Downloads"))
+    );
+    assert_seen(cx, &[&format!("Save, {}", keycap("s"))]);
+}
+
+#[gpui::test]
+fn a_status_bar_meter_switches_the_account_in_place(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    let chosen = |cx: &mut VisualTestContext| {
+        shell.read_with(cx, |shell, _| shell.sources().intelligence().mate_account)
+    };
+    let meter = "Claude quota 62% used";
+    click(cx, meter);
+    let other = shell.read_with(cx, |shell, _| {
+        let board = shell.sources().intelligence();
+        board
+            .accounts
+            .iter()
+            .map(orbist_desktop::sources::Account::id)
+            .find(|id| id.starts_with("Claude") && *id != board.mate_account)
+            .expect("a second Claude account")
+    });
+    click(cx, &format!("Use {other}"));
+    assert_eq!(chosen(cx), other);
+    assert!(!seen(cx, &format!("Use {other}")));
+    click(cx, meter);
+    press(cx, "escape");
+    assert!(!seen(cx, &format!("Use {other}")));
+}
+
+#[gpui::test]
+fn the_task_record_shows_spend_rigor_tags_and_knowledge(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record("ORB-26".to_owned()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    assert_seen(
+        cx,
+        &[
+            "Spend: —",
+            "Rigor: Default",
+            "Tags: infra",
+            "Knowledge used: 2 notes",
+        ],
+    );
+}
+
+#[gpui::test]
+fn the_browser_names_its_address_copies_it_and_expands(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.show_stage(Stage::Browser, window, cx));
+    });
+    cx.run_until_parked();
+    assert_seen(cx, &["Address: localhost:5173/cards, not secure"]);
+    press(cx, &primary_key("l"));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.notice().map(str::to_owned)),
+        Some("Copied localhost:5173/cards".to_owned())
+    );
+    click(cx, "Expand");
+    assert_seen(cx, &["Shrink"]);
+}
+
+#[gpui::test]
+fn the_card_list_shows_each_row_age(cx: &mut TestAppContext) {
+    let card = Card::new("row", Chip::Note, "A result", "ORB-1 · codex · 11 min");
+    let (_, cx) = open_cards(cx, vec![card]);
+    click(cx, "List view");
+    assert_seen(cx, &["Age: 11 min"]);
+}
+
+#[gpui::test]
+fn first_run_hides_the_tabs_and_the_status_bar(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, FixtureWorkspace::first_run());
+    assert!(!seen(cx, "Add project"));
+    assert!(!seen(cx, "Computer this computer"));
 }

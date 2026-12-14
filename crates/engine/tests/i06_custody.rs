@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use std::{collections::BTreeMap, net::SocketAddr};
+use std::{collections::BTreeMap, net::SocketAddr, sync::Arc};
 
 use orbist_engine::execution::{
-    Custodian, CustodyError, Disclosure, Handle, Refused, Request, permit, policy_revision, redeem,
+    Custodian, CustodyError, Disclosure, Handle, Refused, Request, Vault, VaultError, permit,
+    policy_revision, redeem,
 };
 use orbist_fleet::{CONSENT_GATE, Coordinator, Device, SessionError, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
@@ -195,4 +196,82 @@ async fn bind_secret_custodian() {
             scope: "push alpha".into(),
         }]
     );
+}
+
+#[derive(Debug, Default)]
+struct MemoryVault(std::sync::Mutex<BTreeMap<String, String>>);
+
+impl Vault for MemoryVault {
+    fn store(&self, name: &str, secret: &SecretString) -> Result<(), VaultError> {
+        self.0
+            .lock()
+            .unwrap()
+            .insert(name.to_owned(), secret.expose_secret().to_owned());
+        Ok(())
+    }
+
+    fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
+        Ok(self
+            .0
+            .lock()
+            .unwrap()
+            .get(name)
+            .cloned()
+            .map(SecretString::from))
+    }
+
+    fn remove(&self, name: &str) -> Result<(), VaultError> {
+        self.0.lock().unwrap().remove(name);
+        Ok(())
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn redeem_vault_secrets_after_restart() {
+    let mut rig = Rig::new();
+    let worker = rig.worker("worker", 2).await;
+    let scratch = tempfile::tempdir().unwrap();
+    let mut journal = Store::open(&scratch.path().join("orbist.redb")).unwrap();
+    permit(&mut journal, ACTION, Permission::Allow).unwrap();
+    let operation = push(&worker.key(), policy_revision(&journal, ACTION).unwrap());
+    let vault = Arc::new(MemoryVault::default());
+    Custodian::backed_by(vault.clone())
+        .keep("forge-token", SecretString::from("canary".to_owned()))
+        .unwrap();
+    let handle = Handle {
+        secret: "forge-token".into(),
+        recipient: worker.key(),
+        scope: "push alpha".into(),
+        expires_at: Timestamp(10),
+    };
+    let peer = worker.transport.local_identity().clone();
+    let request = Request {
+        effect: "push",
+        operation: &operation,
+        peer: &peer,
+        now: 0,
+    };
+    let mut restarted = Custodian::backed_by(vault.clone());
+    let secret = redeem(
+        &journal,
+        &request,
+        &mut restarted,
+        &rig.coordinator,
+        "push alpha",
+        &handle,
+    )
+    .unwrap();
+    assert_eq!(secret.expose_secret(), "canary");
+    restarted.forget("forge-token").unwrap();
+    assert!(matches!(
+        redeem(
+            &journal,
+            &request,
+            &mut Custodian::backed_by(vault),
+            &rig.coordinator,
+            "push alpha",
+            &handle,
+        ),
+        Err(Refused::Custody(CustodyError::Unknown))
+    ));
 }

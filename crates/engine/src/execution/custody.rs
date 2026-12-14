@@ -1,8 +1,10 @@
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 use orbist_fleet::{CONSENT_GATE, Coordinator};
 use orbist_protocol::{NodeKey, PeerIdentity, Refusal, Timestamp};
 use secrecy::SecretString;
+
+use super::{Vault, VaultError};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Handle {
@@ -39,9 +41,34 @@ pub enum CustodyError {
 pub struct Custodian {
     secrets: BTreeMap<String, SecretString>,
     history: Vec<Disclosure>,
+    vault: Option<Arc<dyn Vault>>,
 }
 
 impl Custodian {
+    #[must_use]
+    pub fn backed_by(vault: Arc<dyn Vault>) -> Self {
+        Self {
+            vault: Some(vault),
+            ..Self::default()
+        }
+    }
+
+    pub fn keep(&mut self, name: &str, secret: SecretString) -> Result<(), VaultError> {
+        if let Some(vault) = &self.vault {
+            vault.store(name, &secret)?;
+        }
+        self.hold(name, secret);
+        Ok(())
+    }
+
+    pub fn forget(&mut self, name: &str) -> Result<(), VaultError> {
+        if let Some(vault) = &self.vault {
+            vault.remove(name)?;
+        }
+        self.secrets.remove(name);
+        Ok(())
+    }
+
     pub fn hold(&mut self, name: &str, secret: SecretString) {
         self.secrets.insert(name.to_owned(), secret);
     }
@@ -69,6 +96,12 @@ impl Custodian {
         }
         if now >= handle.expires_at {
             return Err(CustodyError::Expired);
+        }
+        if !self.secrets.contains_key(&handle.secret)
+            && let Some(vault) = &self.vault
+            && let Ok(Some(stored)) = vault.load(&handle.secret)
+        {
+            self.secrets.insert(handle.secret.clone(), stored);
         }
         let secret = self
             .secrets

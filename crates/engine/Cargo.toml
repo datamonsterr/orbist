@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 aho-corasick = "1"
+keyring = "4"
 orbist-domain = { path = "../domain" }
 orbist-fleet = { path = "../fleet" }
 orbist-policy = { path = "../policy" }

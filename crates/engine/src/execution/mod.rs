@@ -21,6 +21,7 @@ mod settings;
 mod system;
 mod tools;
 mod usage;
+mod vault;
 
 use orbist_protocol::Order;
 
@@ -85,3 +86,4 @@ pub struct Closed;
 pub fn dispatch(_order: &Order) -> Result<(), Closed> {
     Err(Closed)
 }
+pub use vault::{Keyring, Vault, VaultError};

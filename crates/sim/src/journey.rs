@@ -15,6 +15,7 @@ use crate::{
 };
 
 mod briefs;
+mod context;
 pub(crate) mod execution;
 pub(crate) mod fixes;
 mod notices;
@@ -314,6 +315,13 @@ impl Sim {
         Ok(redeemed.chain(payload.cloned()).collect())
     }
 
+    fn is_task(&self, subject: &str) -> bool {
+        self.world
+            .orders
+            .iter()
+            .any(|(_, order)| order.attempt.task_id.0 == subject)
+    }
+
     fn coordinate(&mut self, device: &str, action: Action<'_>) -> Result<bool, Unsupported> {
         match action {
             Action::Invoke(task, effect)
@@ -340,7 +348,16 @@ impl Sim {
             Action::Steer(task, text) => self.steer(device, task, text)?,
             Action::Deliver(task) => self.deliver_steering(task)?,
             Action::SwitchModel(task, _) => self.switch_model(task)?,
-            Action::OpenHistory(_) => self.open_history(device)?,
+            Action::OpenHistory(name) => self.open_history(device, name)?,
+            Action::Check(subject, outcome)
+                if !self.world.orders.is_empty() && !self.is_task(subject) =>
+            {
+                self.remember(subject, outcome)?;
+            }
+            Action::Resolve(task, decision) if self.is_task(task) => {
+                self.remember(decision, "decision")?;
+            }
+            Action::Replay(correction) if self.send_correction(device, correction)? => {}
             Action::Replay(_) if self.resend(device)? => {}
             Action::Restrict(subject, reason) if self.nodes.contains_key(subject) => {
                 self.restrict_device(subject, reason)?;
@@ -481,6 +498,7 @@ impl Sim {
                 Ok(completed)
             }
             Record::Evidence(task) => self.evidence(task),
+            Record::Recall(name) => self.recalled(name),
             Record::ChangedFiles => Ok(world.fixes.changed.clone()),
             Record::File(name) if self.source(device, name).is_some() => {
                 Ok(self.source(device, name).unwrap_or_default())

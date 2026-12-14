@@ -4,6 +4,7 @@ mod drift;
 mod evidence;
 mod inbox;
 mod intake;
+mod memory;
 mod notifications;
 mod projects;
 mod questions;
@@ -28,6 +29,10 @@ pub use inbox::{
 };
 pub use intake::{
     Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, submit, tasks,
+};
+pub use memory::{
+    MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
+    save_runbook, shared_context, teach,
 };
 pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,

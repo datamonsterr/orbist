@@ -20,7 +20,6 @@ async fn trace_verified_outcome() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N04-E09"]
 async fn restore_project_memory() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.act("home", Action::Dispatch("app", "t"))?;
@@ -90,7 +89,6 @@ async fn complete_quiet_fix() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N04-E19"]
 async fn guard_context_sync() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["unsupported", "revoked", "wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

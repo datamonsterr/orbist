@@ -4,7 +4,7 @@ mod support;
 
 use orbist_domain::{
     plan::{Step, StepState},
-    projects::NavigationTarget,
+    projects::{NavigationTarget, ProjectId},
     tasks::{AttemptId, AttemptRef, TaskId},
 };
 use orbist_engine::{
@@ -301,4 +301,34 @@ fn warm_attach_requires_the_checkpointed_identity() {
     );
     work::finish_turn(&mut journal, &task).unwrap();
     assert!(work::turn_completed(&journal, &task).unwrap());
+}
+
+#[test]
+fn teach_and_recall() {
+    let path = scratch("teach");
+    let mut home = home(&path);
+    let (alpha, beta) = (ProjectId(1), ProjectId(2));
+    work::teach(&mut home, alpha, "index before search").unwrap();
+    work::save_runbook(&mut home, alpha, "release", "tag then publish").unwrap();
+
+    assert_eq!(
+        work::applicable(&home, alpha).unwrap(),
+        ["index before search", "release: tag then publish"]
+    );
+    assert_eq!(work::applicable(&home, beta).unwrap(), Vec::<String>::new());
+
+    work::copy_runbook(&mut home, alpha, "release", beta).unwrap();
+    work::enable_runbook(&mut home, alpha, "release", false).unwrap();
+    assert_eq!(
+        work::applicable(&home, alpha).unwrap(),
+        ["index before search"]
+    );
+    assert_eq!(
+        work::applicable(&home, beta).unwrap(),
+        ["release: tag then publish"]
+    );
+    assert!(matches!(
+        work::copy_runbook(&mut home, alpha, "absent", beta),
+        Err(work::MemoryError::Unknown)
+    ));
 }

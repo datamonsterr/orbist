@@ -248,6 +248,8 @@ impl Sim {
         };
         match record {
             Record::Draft(tab) => work::draft(world, &self.coordinator, tab),
+            Record::Tasks(tab) => work::tasks(world, &self.coordinator, tab),
+            Record::Conversation(tab) => work::conversation(world, &self.coordinator, tab),
             Record::File(name) => world.checkpoints.file(device, name),
             Record::Staged => world.checkpoints.staged(device),
             Record::Transfer => Ok(world.checkpoints.transfers()),

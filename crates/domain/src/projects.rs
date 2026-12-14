@@ -17,6 +17,20 @@ pub enum NavigationTarget {
     Project(ProjectId),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ConversationId(pub String);
+
+impl NavigationTarget {
+    #[must_use]
+    pub fn conversation(self) -> ConversationId {
+        ConversationId(match self {
+            Self::Global => "global".to_owned(),
+            Self::Project(project) => format!("project/{}", project.0),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotificationTarget(pub NavigationTarget);
 

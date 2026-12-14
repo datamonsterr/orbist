@@ -4,7 +4,6 @@ use orbist_protocol::{Capture, Command, Refusal, RequestId};
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
-use super::target_key;
 use crate::journal;
 
 const SEQUENCE: &str = "sequence/task";
@@ -140,13 +139,13 @@ fn accept(
         command: command.clone(),
         receipt: receipt.clone(),
     };
-    let target = target_key(ask.target);
+    let conversation = ask.target.conversation().0;
     home.commit_with(
         None,
         &[
             journal::put(SEQUENCE.to_owned(), &number)?,
             journal::put(format!("task/{number:020}"), &task)?,
-            journal::put(format!("turn/{target}/{number:020}"), &turn)?,
+            journal::put(format!("turn/{conversation}/{number:020}"), &turn)?,
             journal::put(receipt_key, &accepted)?,
             journal::delete(draft_key(ask.target)),
         ],
@@ -165,7 +164,7 @@ pub fn tasks(home: &Coordinator, target: NavigationTarget) -> Result<Vec<Task>, 
 }
 
 pub fn history(home: &Coordinator, target: NavigationTarget) -> Result<Vec<Turn>, ReplicaError> {
-    journal::list(home, &format!("turn/{}/", target_key(target)))
+    journal::list(home, &format!("turn/{}/", target.conversation().0))
 }
 
 fn save_draft(
@@ -178,5 +177,5 @@ fn save_draft(
 }
 
 fn draft_key(target: NavigationTarget) -> String {
-    format!("draft/{}", target_key(target))
+    format!("draft/{}", target.conversation().0)
 }

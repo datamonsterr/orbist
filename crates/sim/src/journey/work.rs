@@ -1,4 +1,4 @@
-use orbist_engine::work;
+use orbist_engine::work::{self, TurnKind};
 use orbist_fleet::Coordinator;
 use orbist_protocol::{Capture, Command, RequestId};
 
@@ -52,5 +52,35 @@ pub(super) fn draft(
     Ok(work::draft(home, target)
         .map_err(|_| FAILED)?
         .into_iter()
+        .collect())
+}
+
+pub(super) fn tasks(
+    world: &World,
+    home: &Coordinator,
+    tab: &str,
+) -> Result<Vec<String>, Unsupported> {
+    Ok(work::tasks(home, world.target(tab))
+        .map_err(|_| FAILED)?
+        .into_iter()
+        .map(|task| task.id.0)
+        .collect())
+}
+
+pub(super) fn conversation(
+    world: &World,
+    home: &Coordinator,
+    tab: &str,
+) -> Result<Vec<String>, Unsupported> {
+    Ok(work::history(home, world.target(tab))
+        .map_err(|_| FAILED)?
+        .into_iter()
+        .flat_map(|turn| {
+            let kind = match turn.kind {
+                TurnKind::Typed => "typed",
+                TurnKind::Recorded => "recorded",
+            };
+            [kind.to_owned(), turn.text]
+        })
         .collect())
 }

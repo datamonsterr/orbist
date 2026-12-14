@@ -31,7 +31,6 @@ async fn bind_adapter_selection() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E05"]
 async fn reject_rerouting_race() -> Result<(), Box<dyn std::error::Error>> {
     for change in ["revoked", "capacity exhausted"] {
         let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;

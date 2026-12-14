@@ -1,8 +1,9 @@
 use orbist_engine::execution::{
-    self, Blocked, Context, Gauge, Harness, Model, Preset, Priority, TELEMETRY_FRESH_SECS,
-    TELEMETRY_PROTOCOL, TelemetryReport, Urgency, WorkKind, acknowledge_setting, backlog, capacity,
-    context, demand, held_reason, pending_setting, refresh_models, report_telemetry, reservations,
-    routed, select_model, set_backlog, set_capacity, set_context, set_demand, set_terms, terms,
+    self, Blocked, Context, Gauge, Harness, Model, Preset, Priority, Selection,
+    TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, TelemetryReport, Urgency, Withdrawal, WorkKind,
+    acknowledge_setting, backlog, capacity, context, demand, held_reason, pending_setting,
+    refresh_models, report_telemetry, reservations, routed, select_model, set_backlog,
+    set_capacity, set_context, set_demand, set_selection, set_terms, terms, withdraw_account,
 };
 
 use orbist_domain::tasks::TaskId;
@@ -85,6 +86,13 @@ impl Sim {
         action: Action<'_>,
     ) -> Result<bool, Unsupported> {
         match action {
+            Action::Account(account, machine) => self.sign_in(machine, account),
+            Action::Pin(task, machine, account, model) => {
+                self.pin(task, machine, account, model)?;
+            }
+            Action::Restrict(subject, change) if self.withdraws(subject, change) => {
+                self.withdraw(subject, change)?;
+            }
             Action::Launch("low") => {
                 let mut journal = self.world.journal(&self.world.home)?;
                 let mut known = demand(&journal, "low").map_err(|_| FAILED)?;
@@ -95,7 +103,7 @@ impl Sim {
             Action::Launch(task) if self.may_launch()? || self.needs_access(task) => {
                 self.launch(task, None)?;
             }
-            Action::Launch(_) => {}
+            Action::Launch(_) | Action::Discover(_) => {}
             Action::Place(task, machine) => self.launch(task, Some(machine))?,
             Action::Batch(tasks) => self.batch(tasks)?,
             Action::Slots(machine, value) => self.slots(machine, value)?,
@@ -340,6 +348,55 @@ impl Sim {
             }
         };
         Ok(vec![total.to_string()])
+    }
+
+    fn pin(
+        &mut self,
+        task: &str,
+        machine: &str,
+        account: &str,
+        model: &str,
+    ) -> Result<(), Unsupported> {
+        self.sign_in(machine, account);
+        self.tune(&format!("model:{account}"), model)?;
+        let mut journal = self.world.journal(&self.world.home)?;
+        let chosen = Selection {
+            machine: machine.to_owned(),
+            account: account.to_owned(),
+            model: model.to_owned(),
+        };
+        set_selection(&mut journal, task, &chosen).map_err(|_| FAILED)
+    }
+
+    fn withdraws(&self, subject: &str, change: &str) -> bool {
+        match change {
+            "disabled" | "removed" => self
+                .world
+                .signed_in
+                .iter()
+                .any(|(_, account)| account == subject),
+            "revoked" | "capacity exhausted" => self.nodes.contains_key(subject),
+            _ => false,
+        }
+    }
+
+    fn withdraw(&mut self, subject: &str, change: &str) -> Result<(), Unsupported> {
+        let mut journal = self.world.journal(&self.world.home)?;
+        match change {
+            "revoked" => {
+                let key = self.node_key(subject)?;
+                self.coordinator.revoke(&key).map(drop).map_err(|_| FAILED)
+            }
+            "capacity exhausted" => {
+                let mut known = capacity(&journal, subject).map_err(|_| FAILED)?;
+                known.agents = 0;
+                set_capacity(&mut journal, subject, &known).map_err(|_| FAILED)
+            }
+            "removed" => {
+                withdraw_account(&mut journal, subject, Withdrawal::Removed).map_err(|_| FAILED)
+            }
+            _ => withdraw_account(&mut journal, subject, Withdrawal::Disabled).map_err(|_| FAILED),
+        }
     }
 
     fn fail_preparation(&mut self, device: &str, task: &str) -> Result<(), Unsupported> {

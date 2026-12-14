@@ -102,6 +102,29 @@ impl Default for Capacity {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Selection {
+    pub machine: String,
+    pub account: String,
+    pub model: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Withdrawal {
+    Disabled,
+    Removed,
+}
+
+impl Withdrawal {
+    #[must_use]
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Disabled => "disabled",
+            Self::Removed => "removed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct Telemetry {
     pub used: Resources,
@@ -202,6 +225,14 @@ pub enum Blocked {
     Distrusted(Doubt),
     #[error("waiting for higher priority")]
     Yielding,
+    #[error("{}", .0.reason())]
+    Withdrawn(Withdrawal),
+    #[error("machine unavailable")]
+    MachineGone,
+    #[error("model unavailable")]
+    ModelGone,
+    #[error("capacity exhausted")]
+    Exhausted,
     #[error("over budget")]
     OverBudget,
     #[error("quota shortfall")]
@@ -375,6 +406,59 @@ fn since_key(task: &str) -> String {
     format!("since/{task}")
 }
 
+fn selection_key(task: &str) -> String {
+    format!("selection/{task}")
+}
+
+fn withdrawal_key(account: &str) -> String {
+    format!("withdrawn/{account}")
+}
+
+pub fn selection(journal: &impl Durable, task: &str) -> Result<Option<Selection>, ReplicaError> {
+    journal::read(journal, &selection_key(task))
+}
+
+pub fn set_selection(
+    journal: &mut impl Durable,
+    task: &str,
+    selection: &Selection,
+) -> Result<(), ReplicaError> {
+    store(journal, selection_key(task), selection)
+}
+
+pub fn withdraw_account(
+    journal: &mut impl Durable,
+    account: &str,
+    withdrawal: Withdrawal,
+) -> Result<(), ReplicaError> {
+    store(journal, withdrawal_key(account), &withdrawal)
+}
+
+fn withdrawn(journal: &impl Durable, account: &str) -> Result<Option<Withdrawal>, ReplicaError> {
+    journal::read(journal, &withdrawal_key(account))
+}
+
+fn available(
+    journal: &impl Durable,
+    selection: &Selection,
+    stations: &[Station<'_>],
+) -> Result<(), Blocked> {
+    if !stations
+        .iter()
+        .any(|station| station.machine.id == selection.machine)
+    {
+        return Err(Blocked::MachineGone);
+    }
+    if let Some(withdrawal) = withdrawn(journal, &selection.account)? {
+        return Err(Blocked::Withdrawn(withdrawal));
+    }
+    match launch_model(journal, &selection.account) {
+        Ok(model) if model.name == selection.model => Ok(()),
+        Ok(_) | Err(SlotError::Unselected | SlotError::Vanished(_)) => Err(Blocked::ModelGone),
+        Err(error) => Err(error.into()),
+    }
+}
+
 pub fn backlog(journal: &impl Durable) -> Result<bool, ReplicaError> {
     stored(journal, BACKLOG)
 }
@@ -527,6 +611,10 @@ fn account(
     let mut fitting = Vec::new();
     let mut refusal = Blocked::Shortage;
     for &name in candidates {
+        if let Some(withdrawal) = withdrawn(journal, name)? {
+            refusal = Blocked::Withdrawn(withdrawal);
+            continue;
+        }
         let terms = terms(journal, name)?;
         let spent = costs(journal, name)?;
         let needed = if tokens > 0 {
@@ -700,6 +788,30 @@ pub fn route(
     if routed(journal, launch.task)?.is_some_and(|held| !held.released) {
         return Err(Blocked::Running);
     }
+    let Some(chosen) = selection(journal, launch.task)? else {
+        return decide(journal, home, launch, stations, small);
+    };
+    available(journal, &chosen, stations)?;
+    let mut needs = launch.needs.to_vec();
+    needs.push(Need::Account(chosen.account.clone()));
+    let exact = Launch {
+        needs: &needs,
+        pinned: Some(&chosen.machine),
+        ..*launch
+    };
+    decide(journal, home, &exact, stations, small).map_err(|blocked| match blocked {
+        Blocked::Held(HoldReason::AtCapacity) => Blocked::Exhausted,
+        other => other,
+    })
+}
+
+fn decide(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    launch: &Launch<'_>,
+    stations: &[Station<'_>],
+    small: &mut dyn Judge,
+) -> Result<Routed, Blocked> {
     let mut demand = demand(journal, launch.task)?;
     let background = matches!(demand.priority, Priority::Background { .. });
     if background {

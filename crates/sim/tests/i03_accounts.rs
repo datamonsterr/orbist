@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E03"]
 async fn restrict_account_hosts() -> Result<(), Box<dyn std::error::Error>> {
     for change in ["disabled", "removed"] {
         let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;

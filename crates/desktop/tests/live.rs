@@ -14,15 +14,17 @@ use orbist_desktop::live::{Home, LiveWorkspace};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{
-    AutomationSource, IntegrationSource, ModelSource, ObserveSource, ProjectSource, RunbookSource,
-    SecretSource, UsageSource,
+    AutomationSource, IntegrationSource, IntelligenceSource, ModelSource, ObserveSource,
+    ProjectSource, RunbookSource, SecretSource, UsageSource,
 };
 use orbist_desktop::ui::Shell;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::{
-    Harness, Model, refresh_models, select_model, set_price, spend, spend_at,
+    Authentication, CommandReader, Harness, Host, Method, Model, Probe, Scrubber, connect,
+    refresh_models, select_model, set_price, spend, spend_at, take_reading,
 };
 use orbist_engine::{desktop, work};
+use secrecy::SecretString;
 
 fn home(folder: &Path) -> Rc<Home> {
     Home::open(&folder.join("home")).expect("a home in a temporary folder")
@@ -496,4 +498,73 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
     assert_ne!(board.daily[6].date, board.daily[5].date);
     assert_eq!(board.recent.len(), 2);
     assert_eq!(first.usage(90, 0).total.tokens, "1650000");
+}
+
+struct Installed;
+
+impl Host for Installed {
+    fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+        Some(Probe {
+            version: "2".into(),
+            methods: vec![Method::Subscription],
+        })
+    }
+
+    fn authenticate(&mut self, harness: Harness, _method: Method) -> Authentication {
+        Authentication::Identity(format!("{harness:?}-team"))
+    }
+}
+
+#[cfg(unix)]
+fn signed_in(first: &Home, harnesses: &[Harness]) {
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).expect("one");
+    let mut engine = first.coordinator();
+    let journal = &mut desktop::Journal(&mut engine);
+    for harness in harnesses {
+        connect(
+            journal,
+            &mut Installed,
+            &scrubber,
+            *harness,
+            Method::Subscription,
+        )
+        .expect("a sign-in");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_millis();
+    let resets = now + 2 * 3_600_000 + 10 * 60_000 + 30_000;
+    let reader = CommandReader {
+        program: "sh".into(),
+        arguments: vec![
+            "-c".into(),
+            format!(
+                "printf '%s' '{{\"window\":1,\"remaining\":250,\"limit\":1000,\"resets_at\":{resets}}}'"
+            ),
+        ],
+    };
+    take_reading(
+        journal,
+        &reader,
+        "Claude-team",
+        u64::try_from(now).expect("a time"),
+    )
+    .expect("a reading");
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    let accounts = first.intelligence().accounts;
+    let claude = &accounts[0];
+    assert_eq!((claude.used, claude.expected), (75, 75));
+    assert_eq!(claude.reset.as_deref(), Some("in 2h 10m"));
+    assert_eq!((accounts[1].used, accounts[1].reset.as_deref()), (0, None));
+    let (_shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    assert_seen(cx, &["Claude quota 75% used"]);
 }

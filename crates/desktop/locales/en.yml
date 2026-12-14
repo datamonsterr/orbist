@@ -744,6 +744,7 @@ _version: 1
 "healthy": "healthy"
 "hide": "hide"
 "hold to talk": "hold to talk"
+"in {h}h {m}m": "in {h}h {m}m"
 "landed": "landed"
 "last activity": "last activity"
 "left rail": "left rail"

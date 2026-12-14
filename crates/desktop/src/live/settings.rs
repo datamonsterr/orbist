@@ -149,7 +149,7 @@ impl Home {
         );
     }
 
-    fn accounts(&self) -> Vec<desktop::Account> {
+    pub(super) fn accounts(&self) -> Vec<desktop::Account> {
         report(desktop::accounts(&self.coordinator()), "list the accounts")
     }
 
@@ -189,6 +189,31 @@ impl Home {
         )
         .into_iter()
         .next()
+    }
+
+    pub(super) fn meter(&self, identity: &str) -> Meter {
+        let now = now_millis();
+        let standing =
+            execution::standing(&desktop::Journal(&mut self.coordinator()), identity, now);
+        let standing = match standing {
+            Ok(standing) => standing,
+            Err(error) => {
+                eprintln!("Cannot read the allowance: {error}");
+                return Meter::default();
+            }
+        };
+        Meter {
+            used: standing
+                .percent
+                .map(|left| 100_u8.saturating_sub(u8::try_from(left).unwrap_or(100))),
+            reset: standing
+                .resets_at
+                .and_then(|at| at.checked_sub(now))
+                .map(|left| {
+                    let minutes = left / 60_000;
+                    tr!("in {h}h {m}m", h = minutes / 60, m = minutes % 60)
+                }),
+        }
     }
 
     fn turns(&self, task: &str) -> Vec<Turn> {
@@ -486,10 +511,22 @@ impl Used {
     }
 }
 
-fn today() -> u64 {
+#[derive(Default)]
+pub(super) struct Meter {
+    pub(super) used: Option<u8>,
+    pub(super) reset: Option<String>,
+}
+
+fn now_millis() -> u64 {
     std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_secs() / 86_400)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
+}
+
+fn today() -> u64 {
+    now_millis() / DAY
 }
 
 fn date(day: u64) -> String {
@@ -797,20 +834,24 @@ impl IntelligenceSource for Home {
         IntelligenceBoard {
             accounts: accounts
                 .into_iter()
-                .map(|account| Account {
-                    provider: format!("{:?}", account.sign_in.harness),
-                    name: account.sign_in.identity,
-                    plan: match account.allowance {
-                        Allowance::Unknown => tr!("allowance unknown").to_owned(),
-                        Allowance::Fresh(left) => tr!("{left} left", left = left),
-                        Allowance::Stale(left) => tr!("{left} left, stale", left = left),
-                    },
-                    used: 0,
-                    expected: 0,
-                    reset: None,
-                    machines: vec![self.computer.clone()],
-                    active: !account.paused,
-                    paused: account.paused,
+                .map(|account| {
+                    let meter = self.meter(&account.sign_in.identity);
+                    let used = meter.used.unwrap_or_default();
+                    Account {
+                        provider: format!("{:?}", account.sign_in.harness),
+                        name: account.sign_in.identity,
+                        plan: match account.allowance {
+                            Allowance::Unknown => tr!("allowance unknown").to_owned(),
+                            Allowance::Fresh(left) => tr!("{left} left", left = left),
+                            Allowance::Stale(left) => tr!("{left} left, stale", left = left),
+                        },
+                        used,
+                        expected: used,
+                        reset: meter.reset,
+                        machines: vec![self.computer.clone()],
+                        active: !account.paused,
+                        paused: account.paused,
+                    }
                 })
                 .collect(),
             as_of: String::new(),

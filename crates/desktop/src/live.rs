@@ -8,7 +8,7 @@ use std::rc::Rc;
 use anyhow::Context as _;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::desktop::{self, Decision};
-use orbist_engine::execution::Custodian;
+use orbist_engine::execution::{Custodian, Harness};
 use orbist_engine::work;
 use orbist_fleet::Coordinator;
 use orbist_protocol::{Capture, Command, NodeKey, PeerIdentity, RequestId, TailnetId};
@@ -124,6 +124,17 @@ impl Home {
     }
 }
 
+const fn provider(harness: Harness) -> Provider {
+    match harness {
+        Harness::Claude => Provider::Claude,
+        Harness::Codex => Provider::Codex,
+        Harness::Antigravity => Provider::Antigravity,
+        Harness::Cursor => Provider::Cursor,
+        Harness::Grok => Provider::Grok,
+        Harness::Pi => Provider::Pi,
+    }
+}
+
 fn target(mate: &str) -> Option<NavigationTarget> {
     if mate == GLOBAL {
         return Some(NavigationTarget::Global);
@@ -138,6 +149,7 @@ pub struct LiveWorkspace {
     cards: HashMap<String, Vec<Card>>,
     updates: HashMap<String, String>,
     notices: Vec<(Notice, String, String)>,
+    quotas: Vec<Quota>,
 }
 
 impl LiveWorkspace {
@@ -149,12 +161,26 @@ impl LiveWorkspace {
             cards: HashMap::new(),
             updates: HashMap::new(),
             notices: Vec::new(),
+            quotas: Vec::new(),
         };
         workspace.read();
         workspace
     }
 
     fn read(&mut self) {
+        let mut accounts = self.home.accounts();
+        accounts.retain(|account| !account.paused);
+        accounts.sort_by_key(|account| (account.sign_in.harness, !account.first_mate));
+        accounts.dedup_by_key(|account| account.sign_in.harness);
+        self.quotas = accounts
+            .into_iter()
+            .filter_map(|account| {
+                Some(Quota {
+                    provider: provider(account.sign_in.harness),
+                    used_percent: self.home.meter(&account.sign_in.identity).used?,
+                })
+            })
+            .collect();
         let projects = desktop::projects(&self.home.coordinator()).unwrap_or_default();
         self.add_mate(NavigationTarget::Global, None);
         for project in &projects {
@@ -259,7 +285,7 @@ impl Workspace for LiveWorkspace {
     }
 
     fn quotas(&self) -> &[Quota] {
-        &[]
+        &self.quotas
     }
 
     fn computer(&self) -> &str {

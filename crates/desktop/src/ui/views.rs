@@ -5,9 +5,11 @@ use gpui::{
 use gpui_component::input::Input;
 
 use super::Shell;
+use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::stage::{crew_pod, glow, state_color};
 use super::stages;
+use crate::cues::Cue;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Crewmate};
 use crate::session::{Overlay, Panel, Stage};
@@ -253,21 +255,10 @@ fn marks(members: &[Crewmate]) -> impl Iterator<Item = AnyElement> {
 }
 
 fn crew_pod_dot(state: CrewState) -> AnyElement {
-    let color = state_color(state);
-    let ring = div()
-        .size(px(10.0))
-        .rounded_full()
-        .border_1()
-        .border_color(color);
-    match state {
-        CrewState::Queued => ring.border_dashed(),
-        CrewState::Landed => ring.bg(color.opacity(0.4)),
-        _ => ring,
-    }
-    .into_any_element()
+    mark(Cue::crew(state), state_color(state), 10.0)
 }
 
-pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement {
+pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
     let members = crew(shell);
     let (label, title, glyph) = match panel {
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
@@ -305,8 +296,8 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement
         );
     }
     let mut card = div()
-        .id("panel-card")
-        .max_h_full()
+        .id(("panel-card", panel as usize))
+        .min_h_0()
         .overflow_y_scroll()
         .rounded(px(14.0))
         .border_1()
@@ -334,23 +325,14 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement
                     .gap(px(8.0))
                     .text_size(size_of(12.5))
                     .child(dot(theme::accent(), 6.0))
-                    .child(div().flex_1().child(turn.text))
+                    .child(div().flex_1().min_w_0().truncate().child(turn.text))
             }));
         }
     }
-    div()
-        .w(px(300.0))
-        .flex_none()
-        .h_full()
-        .p(px(10.0))
-        .flex()
-        .flex_col()
-        .justify_end()
-        .child(card)
-        .into_any_element()
+    card
 }
 
-pub fn notices(shell: &Shell) -> Option<AnyElement> {
+pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let mut lines: Vec<(String, gpui::Hsla)> = shell
         .inbox
         .urgent
@@ -364,9 +346,20 @@ pub fn notices(shell: &Shell) -> Option<AnyElement> {
         lines.push((shell.inbox.announcement(), theme::muted()));
     }
     lines.extend(shell.notice.clone().map(|text| (text, theme::ember())));
-    if lines.is_empty() {
+    let waiting = shell.workspace.notices();
+    if lines.is_empty() && waiting.is_empty() {
         return None;
     }
+    let followable = waiting.into_iter().enumerate().map(|(index, notice)| {
+        let id = notice.id;
+        button(("notice-link", index), notice.text.clone())
+            .text_size(size_of(12.5))
+            .text_color(theme::ember())
+            .child(notice.text)
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.follow_notice(&id, window, cx);
+            }))
+    });
     let rows = lines.into_iter().enumerate().map(|(index, (text, color))| {
         control(("notice", index), Role::Alert, text.clone())
             .text_size(size_of(12.5))
@@ -387,6 +380,7 @@ pub fn notices(shell: &Shell) -> Option<AnyElement> {
             .flex_col()
             .gap(px(6.0))
             .children(rows)
+            .children(followable)
             .into_any_element(),
     )
 }

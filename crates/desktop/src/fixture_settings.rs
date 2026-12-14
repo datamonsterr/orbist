@@ -12,7 +12,7 @@ use crate::sources::{
     ModelSpend, ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings,
     ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
     SecretBoard, SecretSource, Server, Shortage, Standby, TaskRoute, TaskSpend, Tone, Trace, Turn,
-    UsageBoard, UsageSource, Visibility, WorkShare,
+    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -167,6 +167,7 @@ fn integration(
         name: name.to_owned(),
         signed_in: signed_in.map(str::to_owned),
         healthy: true,
+        checked: true,
         paused: false,
         server,
         actions: actions
@@ -235,41 +236,6 @@ fn integrations() -> Vec<Integration> {
             &[("Search", false, true)],
         ),
         integration("Old computer tool", None, Server::Unknown, &[]),
-    ]
-}
-
-fn panel(name: &str, right: bool, visibility: Visibility, note: Option<&str>) -> PanelEntry {
-    PanelEntry {
-        name: name.to_owned(),
-        right,
-        bottom: false,
-        only: None,
-        visibility,
-        empty_note: note.map(str::to_owned),
-    }
-}
-
-fn panels() -> Vec<PanelEntry> {
-    vec![
-        panel("Activity", false, Visibility::Collapsed, None),
-        panel("Tasks", false, Visibility::Collapsed, None),
-        panel(
-            "Knowledge",
-            false,
-            Visibility::Collapsed,
-            Some("Shows once there is knowledge"),
-        ),
-        panel("Crew", true, Visibility::Shown, None),
-        PanelEntry {
-            bottom: true,
-            only: Some("2 projects".to_owned()),
-            ..panel(
-                "Standup notes",
-                true,
-                Visibility::Hidden,
-                Some("Nothing to show right now"),
-            )
-        },
     ]
 }
 
@@ -613,7 +579,7 @@ impl Default for FixtureSettings {
                 reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
             }),
             integrations: RefCell::new(integrations()),
-            panels: RefCell::new(panels()),
+            panels: RefCell::new(default_panels()),
             runbooks: RefCell::new(runbooks()),
             rules: RefCell::new(rules()),
             processes: RefCell::new(processes()),
@@ -1237,27 +1203,16 @@ impl PanelSource for FixtureSettings {
         self.panels.borrow().clone()
     }
     fn cycle_panel(&self, name: &str) {
-        for panel in self.panels.borrow_mut().iter_mut() {
-            if panel.name == name {
-                panel.visibility = panel.visibility.next();
-            }
-        }
+        cycle_panel(&mut self.panels.borrow_mut(), name);
     }
     fn move_panel(&self, name: &str, right: bool, bottom: bool) {
-        let mut panels = self.panels.borrow_mut();
-        let Some(at) = panels.iter().position(|panel| panel.name == name) else {
-            return;
-        };
-        let mut moved = panels.remove(at);
-        moved.right = right;
-        moved.bottom = bottom;
-        panels.push(moved);
+        move_panel(&mut self.panels.borrow_mut(), name, right, bottom);
     }
     fn remove_panel(&self, name: &str) {
         self.panels.borrow_mut().retain(|panel| panel.name != name);
     }
     fn reset_panels(&self) {
-        *self.panels.borrow_mut() = panels();
+        *self.panels.borrow_mut() = default_panels();
     }
 }
 

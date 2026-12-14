@@ -4,27 +4,24 @@ use gpui::{
 };
 
 use super::super::Shell;
+use super::super::common::mark;
 use super::super::common::{control, dot, heading, icon, keycap, mono, size_of};
 use super::{
     Head, act, card, divided, dropdown, field, label, outline, row, section, switch, tile, titled,
 };
+use crate::cues::{Cue, RuleState};
 use crate::pages::{Intent, PageState, SettingsTab};
 use crate::sources::{FREQUENCIES, Rule, ZONES};
 use crate::theme;
 
 fn state_dot(rule: &Rule) -> AnyElement {
-    match rule.state() {
-        "On" => dot(theme::accent(), 8.0),
-        "Draft" => div()
-            .size(px(8.0))
-            .flex_none()
-            .rounded_full()
-            .border_1()
-            .border_color(theme::quiet())
-            .into_any_element(),
-        "Paused" => dot(theme::idle(), 8.0),
-        _ => dot(theme::ember(), 8.0),
-    }
+    let (state, color) = match rule.state() {
+        "On" => (RuleState::On, theme::accent()),
+        "Draft" => (RuleState::Draft, theme::quiet()),
+        "Paused" => (RuleState::Paused, theme::idle()),
+        _ => (RuleState::Changed, theme::ember()),
+    };
+    mark(Cue::rule(state), color, 8.0)
 }
 
 fn pill(text: &str) -> AnyElement {

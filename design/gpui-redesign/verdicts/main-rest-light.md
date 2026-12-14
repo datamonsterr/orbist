@@ -3,9 +3,10 @@
 Verdict: pass
 Score: 82
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-1. Whole frame (no light board exists; judged against design tokens): light ground with cyan darkened to teal, ember to burnt orange, lava to red; hairlines, orbit and tether keep their weights and every state keeps its place and shape. Severity: minor (no reference to compare).
-2. Queued pod and dim right-rail rows (top-left of orbit, right rail Claude row): pale blue on pale ground, low contrast. Severity: minor.
-3. Active tab (Orbist): white fill reads clearly, keycaps keep outline. Same top bar and rails as dark. Severity: none.
-4. Main reference is the dark Main board; the layout differences listed for main-rest (tabs, rail selection, fixture) apply here too. Severity: minor.
+1. Whole frame (no light board exists; judged against design.md tokens): light ground, cyan darkened to teal, ember to burnt orange, lava to red. Hairlines, orbit and tether keep their weights. Severity: minor (no reference).
+2. State cues without colour: same shapes as the dark frame (dashed queued ring, partial working arc, tethered asking pod, cracked dropped failed pod, ticked landed pod, distinct rail glyphs). Orange and red are never the only cue. Severity: none.
+3. Queued pod and the dotted-circle rail row: pale blue on pale ground, low contrast. Severity: minor.
+4. Active tab "Orbist": white fill reads clearly; keycaps keep their outline. Severity: none.
+5. Composer and status bar keep the same layout and keycaps as the dark frame. Severity: none.

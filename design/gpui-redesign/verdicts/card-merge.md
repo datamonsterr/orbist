@@ -1,14 +1,15 @@
 # card-merge
 
 Verdict: pass
-Score: 82
+Score: 84
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-No blockers or majors. Title carries the answer, radar top-right with Decision chip, four stat cells, Why / What changed / Before-After columns, Merge when checks pass on Ctrl+Enter, three after-merge strips with ember first.
-1. Radar (board: "Blast rad" label clear of the polygon): "Blast radius" label touches the polygon edge and the radar crowds the head. Severity: minor.
-2. Before / After (board: round drag handle on the divider): handle missing. Severity: minor.
-3. Footer (board: Discard / Keep for later / Merge as the card's bottom band, strips below): "Review evidence" disclosure sits above it and is not on the board. Severity: minor.
-4. Crew-starts rows (board: agent pods in rings): plain eye glyphs. Severity: minor.
-5. Why list (board: shield icon on "Signing untouched"): both rows use a tick. Severity: minor.
-6. Chip reads "Decision" and the plan card beside it is not built; showcase, not a defect. Severity: minor.
+No blockers or majors. Title carries the answer, radar top-right beside the Decision chip, FILES / LINES / CHECKS / RISK cells with bar and dots, Why / What changed / Before-After columns, Merge when checks pass on Ctrl+Enter, three after-merge strips with the ember one first.
+1. Radar (board: small polygon, "Blast rad" clear of the shape): "Blast radius" label touches the polygon and the radar crowds the chip. Severity: minor.
+2. Before / After (board: round drag handle on the divider, buttons drawn in the frames): handle and the sample UI shapes missing. Severity: minor.
+3. "Review evidence" disclosure above the footer is not on the board. Severity: minor.
+4. Footer (board: Discard / Keep for later / Merge in one band): Discard left, Keep for later (Ctrl+Shift+M) and Merge right, in a band; matches. Strips sit below as on the board; no defect.
+5. Crew-starts rows (board: agent pods in rings): plain eye glyphs. Severity: minor.
+6. Why list (board: tick and shield): both rows use a tick. Risk reads "Low" in cyan with no bar; the word carries it. Severity: minor.
+7. Plan card on the board is not built; showcase. Severity: minor.

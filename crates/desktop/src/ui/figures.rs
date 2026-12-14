@@ -119,7 +119,7 @@ fn meter(fact: &Fact) -> AnyElement {
                 div().size(px(6.0)).rounded_full().bg(if index < done {
                     theme::accent()
                 } else {
-                    theme::hover()
+                    theme::track()
                 })
             }))
             .into_any_element();
@@ -182,7 +182,7 @@ fn split_bar(added: f32, removed: f32, scale: f32, lit: bool) -> AnyElement {
         .w_full()
         .h(px(5.0))
         .rounded(px(3.0))
-        .bg(theme::hover())
+        .bg(theme::track())
         .child(
             div()
                 .h_full()

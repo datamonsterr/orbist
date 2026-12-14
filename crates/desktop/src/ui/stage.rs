@@ -32,7 +32,7 @@ struct Scene {
 
 pub fn state_color(state: CrewState) -> Hsla {
     match state {
-        CrewState::Queued => theme::accent().opacity(0.5),
+        CrewState::Queued => theme::queued(),
         CrewState::Working => theme::ember(),
         CrewState::Asking | CrewState::Landed => theme::accent(),
         CrewState::Failed => theme::lava(),
@@ -510,7 +510,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
         } else if step == crew.steps_done && crew.state != CrewState::Landed {
             color
         } else {
-            theme::hover()
+            theme::track()
         };
         div().flex_1().h(px(4.0)).rounded(px(2.0)).bg(fill)
     });

@@ -1,16 +1,19 @@
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, StatefulInteractiveElement,
-    Styled, Window, div, px,
+    AnyElement, Context, Div, FontWeight, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, Window, div, px,
 };
 use gpui_component::TitleBar;
 use gpui_component::status_bar::StatusBar;
 
 use super::Shell;
-use super::common::{button, control, dot, icon, keycap, mono, size_of};
+use super::common::mark;
+use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::stage::{self, state_color};
 use super::views;
+use crate::cues::Cue;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Provider};
+use crate::pages::SettingsTab;
 use crate::session::{Overlay, Panel, Stage};
 use crate::sources::Visibility;
 use crate::theme;
@@ -271,7 +274,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         Role::Label,
                         format!("{label}: {count}"),
                     )
-                    .child(dot(color, 8.0)),
+                    .child(mark(Cue::crew(state), color, 8.0)),
                 )
                 .children(marks),
         );
@@ -381,7 +384,118 @@ fn center(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     }
 }
 
+fn column() -> Div {
+    div()
+        .w(px(300.0))
+        .flex_none()
+        .h_full()
+        .p(px(10.0))
+        .flex()
+        .flex_col()
+        .justify_end()
+        .gap(px(10.0))
+        .border_color(theme::hairline())
+}
+
+fn offers(shell: &Shell, name: &str) -> bool {
+    shell.sources().panel_visibility(name) != Visibility::Hidden
+}
+
+fn create_panel_slot(cx: &mut Context<Shell>) -> AnyElement {
+    let ask = button("create-panel", tr!("Create your own panel"))
+        .justify_start()
+        .gap(px(8.0))
+        .child(icon("plus", 14.0, theme::accent()))
+        .child(
+            div()
+                .text_size(size_of(13.0))
+                .child(tr!("Create your own panel")),
+        )
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.start_with(tr!("Create a panel that shows "), window, cx);
+        }));
+    let hide = button("hide-create-panel", tr!("Hide the new panel slot"))
+        .text_size(size_of(12.0))
+        .text_color(theme::quiet())
+        .child(tr!("Hide"))
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.views.no_panel_slot = true;
+            cx.notify();
+        }));
+    div()
+        .p(px(14.0))
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .rounded(px(14.0))
+        .border_1()
+        .border_dashed()
+        .border_color(theme::hairline_strong())
+        .child(div().flex().justify_between().child(ask).child(hide))
+        .child(
+            div()
+                .text_size(size_of(12.0))
+                .text_color(theme::quiet())
+                .child(tr!("Tell your first mate what this should show")),
+        )
+        .into_any_element()
+}
+
+fn headed(id: &'static str, glyph: &str, title: &str, count: Option<usize>) -> gpui::Stateful<Div> {
+    button(id, title.to_owned())
+        .h(px(44.0))
+        .px(px(12.0))
+        .gap(px(8.0))
+        .justify_start()
+        .rounded(px(14.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+        .child(icon("chevron", 10.0, theme::quiet()))
+        .child(icon(glyph, 13.0, theme::muted()))
+        .child(div().flex_1().child(heading(title)))
+        .children(count.map(|count| mono(count.to_string(), 11.0)))
+}
+
+fn docked_left(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let slot = (!shell.views.no_panel_slot).then(|| create_panel_slot(cx));
+    let activity = offers(shell, "Activity").then(|| views::panel(shell, Panel::Activity, cx));
+    column()
+        .border_r_1()
+        .children(slot)
+        .children(activity)
+        .into_any_element()
+}
+
+fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let tasks = offers(shell, "Tasks").then(|| views::panel(shell, Panel::Tasks, cx));
+    let knowledge = offers(shell, "Knowledge").then(|| {
+        headed("open-knowledge", "knowledge", tr!("Knowledge"), None).on_click(cx.listener(
+            |shell, _, window, cx| {
+                shell.show_stage(Stage::Knowledge, window, cx);
+            },
+        ))
+    });
+    let rules = shell.sources().rules().len();
+    let automation = headed(
+        "open-automation",
+        "automation",
+        tr!("Automation"),
+        Some(rules),
+    )
+    .on_click(cx.listener(|shell, _, window, cx| {
+        shell.show_settings(SettingsTab::Automation, window, cx);
+    }));
+    column()
+        .border_l_1()
+        .children(tasks)
+        .children(knowledge)
+        .child(automation)
+        .into_any_element()
+}
+
 pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
+    let docked = shell.session.panel().is_some();
     div()
         .size_full()
         .flex()
@@ -392,17 +506,17 @@ pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(left_rail(shell, cx))
-                .children(
-                    (shell.session.panel() == Some(Panel::Activity))
-                        .then(|| views::panel(shell, Panel::Activity, cx)),
-                )
+                .child(if docked {
+                    docked_left(shell, cx)
+                } else {
+                    left_rail(shell, cx)
+                })
                 .child(center(shell, cx))
-                .children(
-                    (shell.session.panel() == Some(Panel::Tasks))
-                        .then(|| views::panel(shell, Panel::Tasks, cx)),
-                )
-                .child(right_rail(shell, cx)),
+                .child(if docked {
+                    docked_right(shell, cx)
+                } else {
+                    right_rail(shell, cx)
+                }),
         )
         .child(status_bar(shell))
         .into_any_element()

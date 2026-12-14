@@ -5,11 +5,14 @@ use std::sync::Arc;
 use anyhow::Context as _;
 use gpui::{AppContext, Bounds, Global, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
+use orbist_desktop::announce;
 use orbist_desktop::assets::{Assets, load_fonts};
 use orbist_desktop::brand;
-use orbist_desktop::fixture::FixtureWorkspace;
+use orbist_desktop::live::{self, Home, LiveWorkspace};
 use orbist_desktop::os_motion::reduced_motion;
+use orbist_desktop::tray::TrayAction;
 use orbist_desktop::ui::{self, Motion, Shell};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 struct Tray {
@@ -18,11 +21,26 @@ struct Tray {
 
 impl Global for Tray {}
 
+fn menu() -> anyhow::Result<Menu> {
+    let menu = Menu::new();
+    for action in TrayAction::ALL {
+        menu.append(&MenuItem::with_id(action.id(), action.label(), true, None))?;
+    }
+    Ok(menu)
+}
+
+fn chosen() -> Option<TrayAction> {
+    let event = MenuEvent::receiver().try_recv().ok()?;
+    TrayAction::from_id(&event.id.0)
+}
+
 fn tray() -> anyhow::Result<TrayIcon> {
     let template = brand::tray_icon(32, [233, 238, 248]).context("cannot draw the icon")?;
     let (width, height) = template.dimensions();
     let icon = Icon::from_rgba(template.into_raw(), width, height)?;
-    let builder = TrayIconBuilder::new().with_tooltip("Orbist");
+    let builder = TrayIconBuilder::new()
+        .with_tooltip("Orbist")
+        .with_menu(Box::new(menu()?));
     #[cfg(target_os = "macos")]
     let builder = builder.with_icon_templated(icon);
     #[cfg(not(target_os = "macos"))]
@@ -30,7 +48,7 @@ fn tray() -> anyhow::Result<TrayIcon> {
     Ok(builder.build()?)
 }
 
-fn run_window() {
+fn run_window(home: Rc<Home>) {
     gpui_platform::application().with_assets(Assets).run(|cx| {
         if let Err(error) = load_fonts(cx) {
             eprintln!("Cannot load the embedded fonts: {error}");
@@ -47,15 +65,14 @@ fn run_window() {
             ..Default::default()
         };
         let opened = cx.open_window(options, |window, cx| {
-            let shell = cx.new(|cx| {
-                Shell::new(
-                    Rc::new(FixtureWorkspace::sample()),
-                    Motion::Live,
-                    window,
-                    cx,
-                )
+            let shell = cx
+                .new(|cx| Shell::new(Rc::new(LiveWorkspace::new(home)), Motion::Live, window, cx));
+            shell.update(cx, |shell, cx| {
+                shell.sync_focus(window, cx);
+                shell.watch_tray(chosen, window, cx);
+                let (post, clicked) = announce::notifier();
+                shell.watch_notices(post, clicked, window, cx);
             });
-            shell.update(cx, |shell, cx| shell.sync_focus(window, cx));
             cx.new(|cx| Root::new(shell, window, cx))
         });
         match tray() {
@@ -82,10 +99,16 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
-        [] => {
-            run_window();
-            ExitCode::SUCCESS
-        }
+        [] => match live::data_dir().and_then(|folder| Home::open(&folder)) {
+            Ok(home) => {
+                run_window(home);
+                ExitCode::SUCCESS
+            }
+            Err(error) => {
+                eprintln!("Cannot open the Orbist home: {error:#}");
+                ExitCode::FAILURE
+            }
+        },
         #[cfg(feature = "snapshot")]
         ["--snapshot", state, output, width, height] => snapshot(state, output, width, height),
         _ => {

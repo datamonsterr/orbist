@@ -1,3 +1,5 @@
+use std::rc::Rc;
+
 use crate::card::Card;
 use crate::cases::crew_card;
 use crate::settings::SettingsSection;
@@ -206,6 +208,19 @@ pub struct Quota {
     pub used_percent: u8,
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resume {
+    pub active: String,
+    pub recent: Vec<String>,
+    pub drafts: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub id: String,
+    pub text: String,
+}
+
 pub trait Workspace {
     fn first_mates(&self) -> &[FirstMate];
     fn quotas(&self) -> &[Quota];
@@ -213,6 +228,36 @@ pub trait Workspace {
     fn needs_first_run(&self) -> bool;
     fn general_settings(&self) -> &[SettingsSection];
     fn sources(&self) -> &dyn SettingsSources;
+
+    fn resume(&self) -> Option<Resume> {
+        None
+    }
+
+    fn ask(&self, _mate: &str, _text: &str) -> bool {
+        false
+    }
+
+    fn save_draft(&self, _mate: &str, _text: &str) {}
+
+    fn viewing(&self, _mate: &str, _recent: &[String]) {}
+
+    fn finish_first_run(&self) {}
+
+    fn decide(&self, _card: &Card, _answer: &str, _replies: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        Vec::new()
+    }
+
+    fn follow(&self, _notice: &str) -> Option<(String, String)> {
+        None
+    }
+
+    fn refreshed(&self) -> Option<Rc<dyn Workspace>> {
+        None
+    }
 
     fn legacy_installs(&self) -> Vec<String> {
         Vec::new()

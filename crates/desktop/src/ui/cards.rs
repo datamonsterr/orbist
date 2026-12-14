@@ -1,10 +1,12 @@
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Pixels, Role,
-    SharedString, Size, StatefulInteractiveElement, Styled, div, px, relative,
+    SharedString, Size, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+    relative,
 };
 use gpui_component::input::Input;
 
 use super::Shell;
+use super::card_figures;
 use super::card_parts::{
     self, allowance_bars, command_box, question, required_lead, strips, tradeoff_map,
 };
@@ -12,7 +14,7 @@ use super::common::{button, control, icon, keycap, mono, size_of};
 use super::figures::{self, tone_color};
 use super::search_panel::scrim;
 use super::stage::state_color;
-use crate::card::{Action, Card, Chip, Figure, Hotkey, StepState, mask};
+use crate::card::{Action, Card, Chip, Figure, Hotkey, StepState, glyph, mask};
 use crate::deck::{Answer, CardSize, CardView};
 use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
 use crate::model::{Provider, Speaker};
@@ -86,6 +88,10 @@ fn pod(card: &Card) -> AnyElement {
         .size(px(36.0))
         .rounded_full()
         .border_1()
+        .when(
+            matches!(card.figure, Figure::Log { .. } | Figure::Timeline { .. }),
+            Styled::border_dashed,
+        )
         .border_color(color.opacity(0.6))
         .bg(color.opacity(0.1))
         .flex()
@@ -160,7 +166,11 @@ fn figure_body(shell: &Shell, figure: &Figure, cx: &mut Context<Shell>) -> Vec<A
         }
     };
     match figure {
-        Figure::None | Figure::Tradeoff { .. } => Vec::new(),
+        Figure::None
+        | Figure::Tradeoff { .. }
+        | Figure::SignIn { .. }
+        | Figure::Log { .. }
+        | Figure::Timeline { .. } => Vec::new(),
         Figure::Rows { rows, .. } if rows.iter().all(|row| row.value.starts_with('+')) => {
             figures::diff_map(rows)
         }
@@ -214,6 +224,9 @@ fn figure(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Option<AnyElem
         return None;
     }
     let caption = card.figure.spoken().into_iter().next().unwrap_or_default();
+    if card.figure.holds_the_lead() {
+        return Some(drawn(card));
+    }
     let captioned = !matches!(
         card.figure,
         Figure::Command { .. } | Figure::BeforeAfter { .. } | Figure::Tradeoff { .. }
@@ -242,6 +255,28 @@ fn figure(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Option<AnyElem
         .children(body)
         .into_any_element(),
     )
+}
+
+fn said(card: &Card) -> gpui::Stateful<gpui::Div> {
+    line("lead", mask(&card.lead))
+        .font_family(theme::reading())
+        .text_color(theme::muted())
+}
+
+fn drawn(card: &Card) -> AnyElement {
+    let body = match &card.figure {
+        Figure::SignIn { wait } => card_figures::sign_in(agent(card), said(card), wait),
+        Figure::Log { lines } => card_figures::log(lines, said(card)),
+        Figure::Timeline { stuck } => card_figures::timeline(&card.lead, stuck),
+        _ => div(),
+    };
+    control(
+        "figure",
+        Role::Figure,
+        tr!("Figure: {a0}", a0 = card.figure.kind()),
+    )
+    .child(body)
+    .into_any_element()
 }
 
 fn column(title: &str) -> gpui::Div {
@@ -426,7 +461,7 @@ fn action_button(
         })
         .text_color(if inert { theme::quiet() } else { theme::text() })
         .text_size(size_of(13.0))
-        .children((name == "Run in Terminal").then(|| icon("terminal", 14.0, theme::text())))
+        .children(glyph(&name).map(|glyph| icon(glyph, 14.0, theme::text())))
         .child(name)
         .children(cap.map(keycap))
         .on_click(cx.listener(move |shell, _, window, cx| shell.act(index, window, cx)))
@@ -466,7 +501,16 @@ fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> g
         }
         _ => None,
     };
-    row.children(left).child(div().flex_1()).children(actions)
+    let leading = if card.chip == Chip::Attention {
+        let fix = actions.split_off(actions.len().saturating_sub(1));
+        std::mem::replace(&mut actions, fix)
+    } else {
+        Vec::new()
+    };
+    row.children(left)
+        .children(leading)
+        .child(div().flex_1())
+        .children(actions)
 }
 
 fn tool(
@@ -635,7 +679,8 @@ fn body(
             )
     });
     let required = card.chip == Chip::RequiredAction && !card.facts.is_empty();
-    let lead = (!card.lead.is_empty() && !merge && !required).then(|| {
+    let spoken_by_figure = card.figure.holds_the_lead();
+    let lead = (!card.lead.is_empty() && !merge && !required && !spoken_by_figure).then(|| {
         div()
             .flex()
             .items_center()
@@ -648,7 +693,7 @@ fn body(
                     .text_color(theme::ember())
                     .child(mono(tr!("Revised"), 11.0))
             }))
-            .child(line("lead", mask(&card.lead)).text_color(theme::muted()))
+            .child(said(card))
     });
     let middle = if merge {
         vec![merge_columns(shell, card, cx).into_any_element()]
@@ -747,7 +792,7 @@ fn pager(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Div {
         .justify_center()
         .gap(px(8.0))
         .children(many.then(|| turn("previous-card", tr!("Previous card"), "←", -1, cx)))
-        .children(many.then(|| line("count", count).font_family(theme::MONO)))
+        .children(many.then(|| line("count", count).font_family(theme::mono())))
         .children(many.then(|| turn("next-card", tr!("Next card"), "→", 1, cx)))
         .children((unseen > 0).then(|| {
             line("unseen", tr!("{unseen} new", unseen = unseen))
@@ -868,7 +913,7 @@ fn talk(shell: &Shell, only_cards: bool) -> Vec<gpui::Div> {
         .into_iter()
         .enumerate()
         .map(|(index, turn)| {
-            let text = line(("turn", index), turn.text);
+            let text = line(("turn", index), turn.text).font_family(theme::reading());
             match turn.speaker {
                 Speaker::Captain => div().flex().justify_end().child(
                     text.max_w(relative(0.8))
@@ -1059,7 +1104,7 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     .bg(if step < crew.steps_done {
                         theme::accent()
                     } else {
-                        theme::hover()
+                        theme::track()
                     })
             });
             let color = state_color(crew.state);

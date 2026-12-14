@@ -1,12 +1,12 @@
 # settings-runbooks
 
 Verdict: pass
-Score: 92
+Score: 93
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-1. Tile icons for Common workflows, Moving from kunchenguid/firstmate, Advanced architecture and Lessons differ from the board. Minor.
-2. Card text wrap and title widths differ slightly (e.g. Moving from kunchenguid/ firstmate breaks at the slash). Minor.
-3. Header (board: subtitle directly under title, count line at subtitle height): capture puts the count line beside the title and a larger gap before the subtitle. Minor.
-4. Extra Remember this? proposal block below Folder (not on board, allowed by the repeated-feedback suggestion rule in design.md Cards and notes). Not a defect.
-5. Matches: 3-column tile grid with a switch each, View links, experimental tags in ember Mono, Yours tiles with dashed Make your own, Folder row with Open folder.
+1. Title block (board: Runbooks count line level with subtitle): count sits on the title line. Minor.
+2. Moving from kunchenguid/firstmate icon (board: arrow): chevron. Lessons, Programs, Common workflows, Advanced architecture icons differ. Minor.
+3. Make your own tile (board: label in quiet grey): brighter label. Minor.
+4. Capture continues below the folder row with a Remember this section not on the board. Not a defect.
+5. Matches: tile grid with switch per tile, off tiles visibly dimmed with a grey off knob (readable by position), experimental tags in ember with text, View links, dashed Make your own tile, Yours group, Folder row.

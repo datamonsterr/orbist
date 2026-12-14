@@ -3,6 +3,7 @@ mod automation;
 mod devices;
 mod integrations;
 mod intelligence;
+#[cfg(debug_assertions)]
 mod observe;
 mod panels;
 mod projects;
@@ -63,6 +64,7 @@ pub fn view(
         SettingsTab::Projects => Some(projects::list(shell, state, cx)),
         SettingsTab::ProjectPage(index) => projects::page(shell, index, state, cx),
         SettingsTab::Panels => Some(panels::view(shell, cx)),
+        #[cfg(debug_assertions)]
         SettingsTab::Observe => observe::view(shell, state, cx),
         _ => None,
     }
@@ -127,11 +129,7 @@ pub fn switch(label: &str, on: bool, intent: Intent, cx: &mut Context<Shell>) ->
         .h(px(20.0))
         .rounded_full()
         .border_1()
-        .border_color(if on {
-            theme::accent()
-        } else {
-            theme::hairline_strong()
-        })
+        .border_color(if on { theme::accent() } else { theme::edge() })
         .bg(if on {
             theme::accent_fill()
         } else {
@@ -351,7 +349,7 @@ pub fn dropdown(
             .rounded(px(8.0))
             .border_1()
             .border_color(theme::hairline_strong())
-            .font_family(theme::MONO)
+            .font_family(theme::mono())
             .text_size(size_of(12.5))
             .child(current.to_owned())
             .child(icon("down", 12.0, theme::quiet())),

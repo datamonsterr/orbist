@@ -1,14 +1,14 @@
 # settings-usage
 
 Verdict: pass
-Score: 88
+Score: 86
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-1. Where it went bar (board: first mate in neutral grey, orbist in ice-cyan highlight): capture highlights First mate in cyan and orbist in muted teal. Minor.
-2. Model details block (board: GPT-5.5-codex details as four readouts Input, Output, Cache read, Cache write in a row, Input in cyan): capture draws four horizontal bar rows. Same data, different form from board and from design.md readout language. Minor.
-3. Filters (board: SHOW USAGE AS, PERIOD and Work inline on one row with Work: All chip): capture stacks small labels above controls and uses an All dropdown. Minor.
-4. Daily usage (board: Dec 14 and 394k label inside card top, lighter blue-grey bars): capture puts Nov 15 and Dec 14 · 394k under the bars and bars are darker. Minor.
-5. Recent tasks (board: agent names codex, claude, cursor in Mono, white tokens, See more inside box): capture shows agent marks, cyan token values and See more outside the box; sort control sits above right without a SORT label. Minor.
-6. Tokens per model (board: names centred in a column): capture left-aligns names after icons. Minor.
-7. Matches: three readouts, Wrapped button, ember/lava failure dots, Mono data, sentence case.
+1. GPT-5.5-codex details (board and design.md: four readouts Input, Output, Cache read, Cache write in a row, Input in cyan): capture draws four horizontal bar rows. Same data, different figure form. Minor, borderline.
+2. Where it went bar (board: First mate neutral, orbist in cyan): capture highlights First mate in cyan, orbist in muted teal. Minor.
+3. Filters (board: inline on one row, Work: All chip): capture stacks labels above controls and uses an All dropdown. Minor.
+4. Daily usage (board: Dec 14 and 394k inside card top, lighter bars): capture puts labels under the bars and bars are darker. Minor.
+5. Recent tasks (board: agent names in Mono, See more inside box, SORT label): capture shows agent marks, cyan token values, See more outside the box, no SORT label. Failure and warning rows use X and triangle shapes, so state is not colour alone. Minor.
+6. Tokens per model (board: centred names): left-aligned after icons. Minor.
+7. Matches: three readouts, Wrapped button, daily bars with accent latest bar, Mono data, sentence case.

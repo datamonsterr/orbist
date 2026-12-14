@@ -1,12 +1,13 @@
 # settings-project-page
 
 Verdict: pass
-Score: 88
+Score: 78
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-1. Row icons (Set-ProjectPage: Where it lives and Runs on have no icon): capture adds a globe and a monitor icon. Severity: minor.
-2. Where changes go (board: three tiles with line illustrations; Batched shows stacked mini-trapezoids): capture has the three tiles, selected one with cyan outline, glow and tick; the Batched drawing uses diagonals instead of stacked shapes. Severity: minor.
+No blockers or majors. Selected delivery tile has outline, glow and tick; segmented controls show selection by fill and weight, not colour alone.
+1. Details (board: icon on every row): "Where it lives" has an icon in capture, as the board lacks one; Mono values match. Severity: none.
+2. Where changes go (board: three tiles with figures, ticked first): present; the Batched figure is simpler (fan of lines). Severity: minor.
 3. Extra section "How the crew works" (Autonomy, Instructions, Specification, Priority) beyond the board: not a defect.
-4. Remove (board: lava Remove orbist row with trash icon, hint and Remove button): present with lava title and Remove button; the hint line is cut by the capture edge. Severity: minor.
-5. Back link "< Projects", title, subtitle, Details, Repositories with Move and Add, Tags, Rigor, Runs on with Accounts and Cost limit all present; Mono values, tokens, sentence case, no emoji. Fixture values differ (apps versus orbist).
+4. Remove (board: lava Remove row with trash icon, hint and Remove button): lava title and Remove button present; the hint line is cut by the capture edge. Severity: minor.
+5. Back link "< Projects", title, subtitle, Details, Repositories with Move and Add, Tags, Rigor, Runs on with Accounts and Cost limit all present; Mono values, tokens, sentence case, no emoji. Fixture values differ (apps versus orbist). Header text sits slightly lower than the board. Severity: minor.

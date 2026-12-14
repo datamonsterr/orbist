@@ -81,6 +81,9 @@ fn card_state(name: &str) -> Option<State> {
             ..open(Overlay::Cards)
         },
         "card-attention" => cards(vec![cases::allowance(), cases::sign_in()], None),
+        "card-attention-sign-in" => cards(vec![cases::sign_in()], None),
+        "card-attention-error" => cards(vec![cases::turn_failed()], None),
+        "card-attention-stalled" => cards(vec![cases::stalled()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
         "card-merge" => cards(vec![cases::merge()], None),
         "card-guide" => cards(vec![cases::questions()], None),
@@ -146,6 +149,11 @@ fn state(name: &str) -> anyhow::Result<State> {
             ..main_state()
         },
         "search-open" => open(Overlay::Search),
+        "search-refused" => State {
+            workspace: FixtureWorkspace::greeting(),
+            prepare: Some(|shell, window, cx| shell.search_for("stop", window, cx)),
+            ..open(Overlay::Search)
+        },
         "first-run" => State {
             workspace: FixtureWorkspace::first_run(),
             ..main_state()

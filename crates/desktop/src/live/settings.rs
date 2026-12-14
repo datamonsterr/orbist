@@ -1,0 +1,909 @@
+use std::path::PathBuf;
+
+use orbist_domain::projects::{NavigationTarget, ProjectId};
+use orbist_engine::desktop::{self, AccountChange as EngineAccountChange};
+use orbist_engine::execution::{self, Allowance, Harness, Model};
+use orbist_engine::work;
+use orbist_fleet::Liveness;
+use secrecy::SecretString;
+
+use super::Home;
+use crate::card::Fact;
+use crate::flows::{
+    Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
+};
+use crate::sources::{
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Device,
+    DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend,
+    ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings, ProjectSource,
+    REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
+    SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, UsageBoard, UsageSource,
+    WorkShare, cycle_panel, default_panels, move_panel,
+};
+
+const MATE_SLOT: &str = "mate";
+
+fn report<T: Default, E: std::fmt::Display>(outcome: Result<T, E>, doing: &str) -> T {
+    outcome.unwrap_or_else(|error| {
+        eprintln!("Cannot {doing}: {error}");
+        T::default()
+    })
+}
+
+impl AppearanceSource for Home {
+    fn appearance(&self) -> Appearance {
+        self.prefs.borrow().appearance.clone()
+    }
+
+    fn set_appearance(&self, appearance: Appearance) {
+        self.change(|prefs| prefs.appearance = appearance);
+    }
+
+    fn voice(&self) -> Voice {
+        let prefs = self.prefs.borrow();
+        Voice {
+            download: Download::Ready,
+            muted: prefs.muted,
+            music: prefs.music,
+            volume: prefs.volume,
+        }
+    }
+
+    fn set_voice(&self, voice: Voice) {
+        self.change(|prefs| {
+            prefs.muted = voice.muted;
+            prefs.music = voice.music;
+            prefs.volume = voice.volume;
+        });
+    }
+}
+
+fn expand(folder: &str) -> PathBuf {
+    match (folder.strip_prefix("~/"), std::env::var_os("HOME")) {
+        (Some(rest), Some(home)) => PathBuf::from(home).join(rest),
+        _ => PathBuf::from(folder),
+    }
+}
+
+impl Home {
+    fn listed_projects(&self) -> Vec<desktop::Project> {
+        report(desktop::projects(&self.coordinator()), "list the projects")
+    }
+
+    fn settings_of(&self, saved: &desktop::Project) -> ProjectSettings {
+        let folder = saved.folder.to_string_lossy().into_owned();
+        let present = |name: &str| {
+            if saved.folder.join(name).is_file() {
+                name.to_owned()
+            } else {
+                String::new()
+            }
+        };
+        let repositories: &[&str] = if saved.folder.join(".git").exists() {
+            &[folder.as_str()]
+        } else {
+            &[]
+        };
+        let settings = &saved.settings;
+        let mut project = Project::new(&folder, &settings.goal, repositories);
+        project.rename(&settings.name);
+        for tag in &settings.tags {
+            project.tag(tag);
+        }
+        let target = NavigationTarget::Project(saved.id);
+        let waiting = work::tasks(&self.coordinator(), target).map_or(0, |tasks| tasks.len());
+        ProjectSettings {
+            project,
+            instructions: present("AGENTS.md"),
+            spec: present("docs/product.md"),
+            delivery: settings.delivery,
+            autonomy: settings.autonomy,
+            priority: String::new(),
+            waiting: u8::try_from(waiting).unwrap_or(u8::MAX),
+            working: 0,
+            rigor: settings.rigor,
+            cost_limit: settings.cost_limit,
+            runs_on: self.computer.clone(),
+            accounts: u8::try_from(self.accounts().len()).unwrap_or(u8::MAX),
+            remote: String::new(),
+            working_branch: String::new(),
+            default_branch: String::new(),
+            tag_notes: Vec::new(),
+        }
+    }
+
+    fn register(&self, folder: &str, goal: &str) -> anyhow::Result<()> {
+        let path = expand(folder).canonicalize()?;
+        anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display());
+        let repositories: Vec<PathBuf> = path
+            .join(".git")
+            .exists()
+            .then(|| path.clone())
+            .into_iter()
+            .collect();
+        let mut home = self.coordinator();
+        let id = work::register(&mut home, &path, &repositories)?;
+        work::finish_setup(&mut home, id)?;
+        work::create_project(&mut home, id, goal).map_err(|refusal| anyhow::anyhow!("{refusal:?}"))
+    }
+
+    fn forget(&self, index: usize) -> anyhow::Result<()> {
+        let Some(id) = self.listed_projects().get(index).map(|project| project.id) else {
+            return Ok(());
+        };
+        let mut home = self.coordinator();
+        let shown = work::removal_scope(&home, id)?;
+        work::remove_project(&mut home, id, &shown)?;
+        Ok(())
+    }
+
+    fn edit_project(&self, index: usize, edit: impl FnOnce(&mut desktop::Settings)) {
+        let Some(mut saved) = self.listed_projects().into_iter().nth(index) else {
+            return;
+        };
+        edit(&mut saved.settings);
+        report(
+            desktop::save_project(&mut self.coordinator(), saved.id, &saved.settings),
+            "save the project",
+        );
+    }
+
+    fn accounts(&self) -> Vec<desktop::Account> {
+        report(desktop::accounts(&self.coordinator()), "list the accounts")
+    }
+
+    fn slots(&self) -> Vec<desktop::Slot> {
+        report(desktop::slots(&self.coordinator()), "list the models")
+    }
+
+    fn select(&self, name: &str, harness: Harness, model: &Model) {
+        let mut home = self.coordinator();
+        report(
+            execution::select_model(&mut desktop::Journal(&mut home), name, harness, model),
+            "choose the model",
+        );
+    }
+
+    fn reslot(&self, slot: ModelSlot, edit: impl FnOnce(&mut Model)) {
+        let slots = self.slots();
+        let chosen = match slot {
+            ModelSlot::Level(index) => slots
+                .iter()
+                .filter(|slot| slot.name != MATE_SLOT)
+                .nth(index),
+            ModelSlot::Mate => slots.iter().find(|slot| slot.name == MATE_SLOT),
+            ModelSlot::Task(_) | ModelSlot::Decisions | ModelSlot::Image => None,
+        };
+        if let Some(chosen) = chosen {
+            let mut model = chosen.model.clone();
+            edit(&mut model);
+            self.select(&chosen.name, chosen.harness, &model);
+        }
+    }
+
+    fn integration(&self, name: &str) -> Option<desktop::Listed> {
+        report(
+            desktop::integrations(&self.coordinator()),
+            "list the integrations",
+        )
+        .into_iter()
+        .find(|listed| listed.integration.name == name)
+    }
+
+    fn kept_rules(&self) -> Vec<desktop::Rule> {
+        report(desktop::rules(&self.coordinator()), "list the rules")
+    }
+
+    fn edit_kept(&self, index: usize, edit: impl FnOnce(&mut desktop::Rule)) {
+        let Some(mut rule) = self.kept_rules().into_iter().nth(index) else {
+            return;
+        };
+        edit(&mut rule);
+        if let Err(error) = desktop::save_rule(&mut self.coordinator(), &rule) {
+            eprintln!("Cannot save the rule: {error}");
+        }
+    }
+}
+
+impl ProjectSource for Home {
+    fn projects(&self) -> Vec<ProjectSettings> {
+        self.listed_projects()
+            .iter()
+            .map(|saved| self.settings_of(saved))
+            .collect()
+    }
+
+    fn add_project(&self, folder: &str, goal: &str) {
+        report(self.register(folder, goal), "add the project");
+    }
+
+    fn set_delivery(&self, project: usize, delivery: usize) {
+        self.edit_project(project, |settings| settings.delivery = delivery);
+    }
+
+    fn set_autonomy(&self, project: usize, autonomy: usize) {
+        self.edit_project(project, |settings| settings.autonomy = autonomy);
+    }
+
+    fn change_project(&self, project: usize, change: &ProjectChange) {
+        match change {
+            ProjectChange::Rename(name) => {
+                self.edit_project(project, |settings| name.clone_into(&mut settings.name));
+            }
+            ProjectChange::Tag(tag) => self.edit_project(project, |settings| {
+                if !settings.tags.contains(tag) {
+                    settings.tags.push(tag.clone());
+                }
+            }),
+            ProjectChange::Rigor(rigor) => {
+                self.edit_project(project, |settings| settings.rigor = *rigor);
+            }
+            ProjectChange::CostLimit(limit) => {
+                self.edit_project(project, |settings| settings.cost_limit = *limit);
+            }
+            ProjectChange::Remove => report(self.forget(project), "remove the project"),
+        }
+    }
+
+    fn projects_home(&self) -> String {
+        "~".to_owned()
+    }
+
+    fn task_key(&self) -> String {
+        self.prefs.borrow().task_key.clone()
+    }
+
+    fn set_task_key(&self, key: &str) {
+        self.change(|prefs| key.clone_into(&mut prefs.task_key));
+    }
+}
+
+impl PanelSource for Home {
+    fn panel_entries(&self) -> Vec<PanelEntry> {
+        self.prefs.borrow().panels.clone()
+    }
+
+    fn cycle_panel(&self, name: &str) {
+        self.change(|prefs| cycle_panel(&mut prefs.panels, name));
+    }
+
+    fn move_panel(&self, name: &str, right: bool, bottom: bool) {
+        self.change(|prefs| move_panel(&mut prefs.panels, name, right, bottom));
+    }
+
+    fn remove_panel(&self, name: &str) {
+        self.change(|prefs| prefs.panels.retain(|panel| panel.name != name));
+    }
+
+    fn reset_panels(&self) {
+        self.change(|prefs| prefs.panels = default_panels());
+    }
+}
+
+fn device(name: String, role: String, status: &str) -> Device {
+    Device {
+        name,
+        role,
+        address: String::new(),
+        status: status.to_owned(),
+        accounts: Vec::new(),
+        phone: false,
+        restricted: false,
+        progress: None,
+    }
+}
+
+impl DeviceSource for Home {
+    fn devices(&self) -> DeviceBoard {
+        let members = report(desktop::members(&self.coordinator()), "list the computers");
+        let mut devices = vec![device(
+            self.computer.clone(),
+            tr!("Home").to_owned(),
+            tr!("online"),
+        )];
+        devices.extend(members.into_iter().map(|member| {
+            let status = if member.status.liveness == Liveness::Online {
+                tr!("online")
+            } else {
+                tr!("offline")
+            };
+            Device {
+                phone: member.status.role == orbist_protocol::Role::Phone,
+                ..device(member.node.0, format!("{:?}", member.status.role), status)
+            }
+        }));
+        DeviceBoard {
+            devices,
+            standby: Standby {
+                active: self.computer.clone(),
+                checkpoint: String::new(),
+                gap: None,
+                witness: None,
+                election: None,
+                remedy: None,
+            },
+            placement: Placement {
+                recommended: Workload::Balanced,
+                chosen: None,
+            },
+            configuration: Configuration::machine_default(&self.computer),
+            enrollment: None,
+            moving: None,
+            refusals: Vec::new(),
+            mates: Vec::new(),
+            update: None,
+            connections: Vec::new(),
+            tailscale: None,
+            phone_link: String::new(),
+        }
+    }
+
+    fn set_preset(&self, _preset: Workload) {}
+    fn set_enrollment(&self, _enrollment: Option<Enrollment>) {}
+    fn retry_move(&self) {}
+
+    fn device_action(&self, name: &str, action: DeviceAction) {
+        if action == DeviceAction::Remove {
+            let node = orbist_protocol::NodeKey(name.to_owned());
+            if let Err(refusal) = self.coordinator().revoke(&node) {
+                eprintln!("Cannot remove the computer: {refusal:?}");
+            }
+        }
+    }
+
+    fn end_connection(&self, _address: &str) {}
+}
+
+impl ModelSource for Home {
+    fn models(&self) -> ModelBoard {
+        let prefs = self.prefs.borrow();
+        let (routing_mode, summarize, reporting) =
+            (prefs.routing_mode, prefs.summarize, prefs.reporting);
+        drop(prefs);
+        let levels = self
+            .slots()
+            .into_iter()
+            .filter(|slot| slot.name != MATE_SLOT)
+            .map(|slot| Level {
+                name: slot.name,
+                preferred: slot.model.name,
+                fallback: String::new(),
+                reasoning: slot.model.reasoning.unwrap_or_default(),
+            })
+            .collect();
+        ModelBoard {
+            levels,
+            decisions: String::new(),
+            decisions_uses: String::new(),
+            web_search: String::new(),
+            image: String::new(),
+            routing_mode,
+            compare: String::new(),
+            tasks: Vec::new(),
+            ask_above: String::new(),
+            summarize,
+            reporting,
+            skills: String::new(),
+            route: Vec::new(),
+        }
+    }
+
+    fn set_routing_mode(&self, mode: usize) {
+        self.change(|prefs| prefs.routing_mode = mode);
+    }
+
+    fn set_model(&self, slot: ModelSlot, model: &str) {
+        self.reslot(slot, |chosen| model.clone_into(&mut chosen.name));
+    }
+
+    fn set_reasoning(&self, slot: ModelSlot, reasoning: usize) {
+        self.reslot(slot, |chosen| {
+            chosen.reasoning = REASONING.get(reasoning).map(|level| level.to_lowercase());
+        });
+    }
+
+    fn set_summarize(&self, choice: usize) {
+        self.change(|prefs| prefs.summarize = choice);
+    }
+
+    fn set_reporting(&self, on: bool) {
+        self.change(|prefs| prefs.reporting = on);
+    }
+}
+
+fn tokens(count: u64) -> Amount {
+    Amount {
+        tokens: count.to_string(),
+        cost: "—".to_owned(),
+    }
+}
+
+fn share(part: u64, whole: u64) -> u8 {
+    u8::try_from(part.saturating_mul(100) / whole.max(1)).unwrap_or(100)
+}
+
+fn grouped(spends: &[(String, u64)]) -> Vec<(String, u64)> {
+    let mut totals: Vec<(String, u64)> = Vec::new();
+    for (name, cost) in spends {
+        match totals.iter_mut().find(|(known, _)| known == name) {
+            Some((_, total)) => *total += cost,
+            None => totals.push((name.clone(), *cost)),
+        }
+    }
+    totals.sort_by_key(|total| std::cmp::Reverse(total.1));
+    totals
+}
+
+impl UsageSource for Home {
+    fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        let providers = self.accounts();
+        let provider = |account: &str| {
+            providers
+                .iter()
+                .find(|known| known.sign_in.identity == account)
+                .map_or_else(String::new, |known| format!("{:?}", known.sign_in.harness))
+        };
+        let spends = report(desktop::spends(&self.coordinator()), "read the usage");
+        let mut targets = vec![(tr!("Global").to_owned(), NavigationTarget::Global)];
+        targets.extend(self.listed_projects().into_iter().map(|project| {
+            let target = NavigationTarget::Project(project.id);
+            (project.settings.name, target)
+        }));
+        let tasks: Vec<_> = targets
+            .iter()
+            .flat_map(|(name, target)| {
+                report(work::tasks(&self.coordinator(), *target), "list the tasks")
+                    .into_iter()
+                    .map(|task| (task.id.0, name.clone(), task.input))
+            })
+            .collect();
+        let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
+        let chosen = work
+            .checked_sub(1)
+            .and_then(|index| targets.get(index))
+            .map(|(name, _)| name);
+        let spends: Vec<_> = spends
+            .into_iter()
+            .filter(|spend| {
+                chosen.is_none_or(|name| task(&spend.charge).is_some_and(|task| task.1 == *name))
+            })
+            .collect();
+        let total: u64 = spends.iter().map(|spend| spend.cost).sum();
+        let by = |key: &dyn Fn(&desktop::Spend) -> String| {
+            grouped(
+                &spends
+                    .iter()
+                    .map(|spend| (key(spend), spend.cost))
+                    .collect::<Vec<_>>(),
+            )
+        };
+        let works = by(&|spend| {
+            task(&spend.charge).map_or_else(|| tr!("Other work").to_owned(), |task| task.1.clone())
+        });
+        let accounts = by(&|spend| spend.account.clone());
+        let most = accounts.first().map_or(0, |(_, cost)| *cost);
+        let charged = by(&|spend| spend.charge.clone()).len();
+        UsageBoard {
+            days,
+            total: tokens(total),
+            per_day: tokens(total / u64::from(days.max(1))),
+            per_task: tokens(total / u64::try_from(charged.max(1)).unwrap_or(1)),
+            daily: Vec::new(),
+            work: works
+                .into_iter()
+                .map(|(name, cost)| WorkShare {
+                    name,
+                    share: share(cost, total),
+                })
+                .collect(),
+            models: accounts
+                .into_iter()
+                .map(|(account, cost)| ModelSpend {
+                    provider: provider(&account),
+                    model: account,
+                    amount: tokens(cost),
+                    share: share(cost, most),
+                    parts: std::array::from_fn(|_| (String::new(), 0)),
+                })
+                .collect(),
+            recent: spends
+                .iter()
+                .rev()
+                .zip(1..)
+                .map(|(spend, rank)| TaskSpend {
+                    key: spend.charge.clone(),
+                    title: task(&spend.charge)
+                        .map_or_else(|| spend.charge.clone(), |task| task.2.clone()),
+                    provider: provider(&spend.account),
+                    amount: tokens(spend.cost),
+                    rank,
+                    tone: Tone::Fine,
+                })
+                .collect(),
+            shortages: providers
+                .iter()
+                .filter(|account| {
+                    matches!(account.allowance, Allowance::Fresh(0) | Allowance::Stale(0))
+                })
+                .map(|account| Shortage {
+                    affected: account.sign_in.identity.clone(),
+                    shortfall: tr!("No allowance left").to_owned(),
+                    resets: None,
+                    remedy: tr!("Choose another account").to_owned(),
+                })
+                .collect(),
+        }
+    }
+
+    fn works(&self) -> Vec<String> {
+        let mut works = vec![tr!("All").to_owned(), tr!("Global").to_owned()];
+        works.extend(
+            self.listed_projects()
+                .into_iter()
+                .map(|project| project.settings.name),
+        );
+        works
+    }
+}
+
+impl SecretSource for Home {
+    fn secrets(&self) -> SecretBoard {
+        let secrets = report(desktop::secrets(&self.coordinator()), "list the secrets");
+        SecretBoard {
+            keyring: tr!("Memory, until Orbist closes").to_owned(),
+            unlocked: true,
+            secrets: secrets
+                .into_iter()
+                .map(|secret| Secret {
+                    name: secret.name,
+                    use_note: secret.use_note,
+                    protected: secret.protected,
+                })
+                .collect(),
+            sites: Vec::new(),
+            reads: Vec::new(),
+        }
+    }
+
+    fn end_access(&self, name: &str) {
+        report(
+            desktop::remove_secret(&mut self.coordinator(), name),
+            "remove the secret",
+        );
+    }
+
+    fn add_secret(&self, name: &str, value: &str) {
+        self.custodian
+            .borrow_mut()
+            .hold(name, SecretString::from(value.to_owned()));
+        let reference = desktop::Secret {
+            name: name.to_owned(),
+            use_note: "not in use".to_owned(),
+            protected: true,
+        };
+        report(
+            desktop::save_secret(&mut self.coordinator(), &reference),
+            "keep the secret",
+        );
+    }
+
+    fn secret_value(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    fn check_keyring(&self) {}
+    fn delete_history(&self) {}
+}
+
+impl IntegrationSource for Home {
+    fn integrations(&self) -> Vec<Integration> {
+        report(
+            desktop::integrations(&self.coordinator()),
+            "list the integrations",
+        )
+        .into_iter()
+        .map(|listed| Integration {
+            signed_in: None,
+            healthy: false,
+            checked: false,
+            paused: !listed.enabled,
+            server: Server::Unknown,
+            actions: listed
+                .integration
+                .actions
+                .iter()
+                .map(|action| Action {
+                    name: action.clone(),
+                    ask: listed.integration.external,
+                    on: !listed.disabled_actions.contains(action),
+                })
+                .collect(),
+            name: listed.integration.name,
+        })
+        .collect()
+    }
+
+    fn set_paused(&self, name: &str, paused: bool) {
+        report(
+            work::enable_integration(&mut self.coordinator(), name, !paused),
+            "pause the integration",
+        );
+    }
+
+    fn set_action(&self, name: &str, action: &str, on: bool) {
+        if self.integration(name).is_some() {
+            report(
+                work::enable_action(&mut self.coordinator(), name, action, on),
+                "change the action",
+            );
+        }
+    }
+
+    fn check_integration(&self, _name: &str) {}
+
+    fn remove_integration(&self, name: &str) {
+        report(
+            desktop::remove_integration(&mut self.coordinator(), name),
+            "remove the integration",
+        );
+    }
+
+    fn identity(&self) -> Identity {
+        Identity {
+            name: String::new(),
+            email: String::new(),
+            signed_in_on: (0, 0),
+            notes: 0,
+            google_content: String::new(),
+        }
+    }
+}
+
+impl IntelligenceSource for Home {
+    fn intelligence(&self) -> IntelligenceBoard {
+        let accounts = self.accounts();
+        let mate_account = accounts
+            .iter()
+            .find(|account| account.first_mate)
+            .map_or_else(String::new, |account| account.sign_in.identity.clone());
+        let mate_model = self
+            .slots()
+            .into_iter()
+            .find(|slot| slot.name == MATE_SLOT)
+            .map_or_else(String::new, |slot| slot.model.name);
+        IntelligenceBoard {
+            accounts: accounts
+                .into_iter()
+                .map(|account| Account {
+                    provider: format!("{:?}", account.sign_in.harness),
+                    name: account.sign_in.identity,
+                    plan: match account.allowance {
+                        Allowance::Unknown => tr!("allowance unknown").to_owned(),
+                        Allowance::Fresh(left) => tr!("{left} left", left = left),
+                        Allowance::Stale(left) => tr!("{left} left, stale", left = left),
+                    },
+                    used: 0,
+                    expected: 0,
+                    reset: None,
+                    machines: vec![self.computer.clone()],
+                    active: !account.paused,
+                    paused: account.paused,
+                })
+                .collect(),
+            as_of: String::new(),
+            mate_model,
+            mate_account,
+        }
+    }
+
+    fn refresh_accounts(&self) {}
+
+    fn change_account(&self, id: &str, change: AccountChange) {
+        let identity = id.split_once(" · ").map_or(id, |(_, identity)| identity);
+        let change = match change {
+            AccountChange::Activate => EngineAccountChange::Activate,
+            AccountChange::Pause => EngineAccountChange::Pause,
+            AccountChange::Disconnect => EngineAccountChange::Disconnect,
+            AccountChange::FirstMate => EngineAccountChange::FirstMate,
+        };
+        report(
+            desktop::change_account(&mut self.coordinator(), identity, change),
+            "change the account",
+        );
+    }
+}
+
+impl RunbookSource for Home {
+    fn runbooks(&self) -> Vec<Runbook> {
+        report(desktop::runbooks(&self.coordinator()), "list the runbooks")
+            .into_iter()
+            .map(|book| Runbook {
+                name: book.name,
+                hint: book.steps,
+                on: book.enabled,
+                yours: true,
+                icon: "runbooks",
+                experimental: false,
+            })
+            .collect()
+    }
+
+    fn toggle_runbook(&self, name: &str) {
+        let books = report(desktop::runbooks(&self.coordinator()), "list the runbooks");
+        for book in books.into_iter().filter(|book| book.name == name) {
+            report(
+                work::enable_runbook(
+                    &mut self.coordinator(),
+                    ProjectId(book.project.0),
+                    name,
+                    !book.enabled,
+                ),
+                "change the runbook",
+            );
+        }
+    }
+
+    fn proposal(&self) -> Option<Vec<Fact>> {
+        None
+    }
+
+    fn approve_proposal(&self, _wording: Option<&str>) {}
+    fn dismiss_proposal(&self) {}
+}
+
+impl AutomationSource for Home {
+    fn rules(&self) -> Vec<Rule> {
+        let projects = self.listed_projects();
+        let paused = self.prefs.borrow().paused;
+        self.kept_rules()
+            .into_iter()
+            .map(|rule| Rule {
+                project: rule
+                    .project
+                    .and_then(|id| projects.iter().find(|known| known.id.0 == id))
+                    .map_or_else(String::new, |known| known.settings.name.clone()),
+                name: rule.name,
+                when: rule.when,
+                what: rule.what,
+                only_if: rule.only_if,
+                next_run: String::new(),
+                approved: rule.approved,
+                paused,
+                icon: "clock",
+                minutes: rule.minutes,
+                zone: rule.zone,
+            })
+            .collect()
+    }
+
+    fn pause_all(&self) {
+        self.change(|prefs| prefs.paused = true);
+    }
+
+    fn resume_all(&self) {
+        self.change(|prefs| prefs.paused = false);
+    }
+
+    fn approve(&self, rule: usize, declared: &str) -> bool {
+        let matches = self
+            .rules()
+            .get(rule)
+            .is_some_and(|shown| shown.declared() == declared);
+        if matches {
+            self.edit_kept(rule, |kept| kept.approved = Some(declared.to_owned()));
+        }
+        matches
+    }
+
+    fn edit_rule(&self, rule: usize, what: &str) {
+        self.edit_kept(rule, |kept| what.clone_into(&mut kept.what));
+    }
+
+    fn save_rule(&self, rule: usize, draft: &RuleDraft) {
+        self.edit_kept(rule, |kept| {
+            kept.when.clone_from(&draft.when);
+            kept.what.clone_from(&draft.what);
+            kept.only_if.clone_from(&draft.only_if);
+            kept.minutes = draft.minutes;
+        });
+    }
+
+    fn choose_rule(&self, rule: usize, choice: &RuleChoice) {
+        let projects = self.listed_projects();
+        self.edit_kept(rule, |kept| match choice {
+            RuleChoice::Frequency(frequency) => {
+                kept.when = match kept.when.split_once(" at ") {
+                    Some((_, time)) => format!("{frequency} at {time}"),
+                    None => frequency.clone(),
+                };
+            }
+            RuleChoice::Zone(zone) => zone.clone_into(&mut kept.zone),
+            RuleChoice::Project(name) => {
+                kept.project = projects
+                    .iter()
+                    .find(|known| known.settings.name == *name)
+                    .map(|known| known.id.0);
+            }
+        });
+    }
+
+    fn delete_rule(&self, rule: usize) {
+        if let Some(kept) = self.kept_rules().get(rule) {
+            report(
+                desktop::remove_rule(&mut self.coordinator(), kept.id),
+                "delete the rule",
+            );
+        }
+    }
+
+    fn history(&self, _rule: usize) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    fn notes(&self, _rule: usize) -> String {
+        String::new()
+    }
+
+    fn processes(&self) -> Vec<Process> {
+        report(desktop::jobs(&self.coordinator()), "list the processes")
+            .into_iter()
+            .map(|job| Process {
+                name: job.identity.command,
+                checked: String::new(),
+                computer: self.computer.clone(),
+            })
+            .collect()
+    }
+
+    fn check_process(&self, _name: &str) {}
+
+    fn remove_process(&self, name: &str) {
+        let jobs = report(desktop::jobs(&self.coordinator()), "list the processes");
+        for job in jobs.into_iter().filter(|job| job.identity.command == name) {
+            report(
+                desktop::remove_job(&mut self.coordinator(), &job.scope, job.pid),
+                "remove the process",
+            );
+        }
+    }
+}
+
+impl ObserveSource for Home {
+    fn build(&self) -> Build {
+        if cfg!(debug_assertions) {
+            Build::Development
+        } else {
+            Build::Normal
+        }
+    }
+
+    fn observe_preference(&self) -> bool {
+        false
+    }
+
+    fn traces(&self) -> Vec<Trace> {
+        let traced = report(desktop::traces(&mut self.coordinator()), "read the traces");
+        traced
+            .into_iter()
+            .map(|trace| {
+                let routed = trace.routed;
+                Trace {
+                    key: trace.task.id.0,
+                    provider: routed
+                        .as_ref()
+                        .and_then(|routed| routed.account.clone())
+                        .unwrap_or_default(),
+                    model: routed
+                        .and_then(|routed| routed.model)
+                        .map_or_else(String::new, |model| model.name),
+                    duration: String::new(),
+                    input: trace.task.input,
+                    output: trace.evidence.join("\n"),
+                    turns: Vec::new(),
+                    done: trace.finished.then(|| tr!("Finished").to_owned()),
+                }
+            })
+            .collect()
+    }
+}

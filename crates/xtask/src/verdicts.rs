@@ -41,6 +41,9 @@ fn parse(source: &str) -> Result<Verdict, String> {
         .ok_or("no \"Majors:\" line")?
         .parse()
         .map_err(|error| format!("unreadable Majors count: {error}"))?;
+    if passed != (majors == 0) {
+        return Err(format!("the verdict contradicts Majors: {majors}"));
+    }
     let tree = field(source, "Desktop tree").map(|value| value.trim_matches('`').to_owned());
     Ok(Verdict {
         passed,
@@ -86,10 +89,7 @@ fn judge(source: Option<&str>, tree: Option<&str>) -> (bool, String) {
                 0 => String::new(),
                 count => format!(", {count} majors"),
             };
-            (
-                verdict.passed && verdict.majors == 0,
-                format!("{result}{majors}{note}"),
-            )
+            (verdict.passed, format!("{result}{majors}{note}"))
         }
     }
 }
@@ -140,6 +140,8 @@ mod tests {
         assert!(parse("Verdict: maybe\nMajors: 0").is_err());
         assert!(parse("Verdict: pass").is_err());
         assert!(parse("Verdict: pass\nMajors: none").is_err());
+        assert!(parse("Verdict: fail\nMajors: 0").is_err());
+        assert!(parse("Verdict: pass\nMajors: 2").is_err());
     }
 
     #[test]
@@ -148,7 +150,7 @@ mod tests {
             judge(None, Some("a")),
             (false, "missing verdict".to_owned())
         );
-        assert!(!judge(Some("Verdict: fail\nMajors: 0\nDesktop tree: a"), Some("a")).0);
+        assert!(!judge(Some("Verdict: fail\nMajors: 1\nDesktop tree: a"), Some("a")).0);
         assert_eq!(
             judge(Some("Verdict: pass\nMajors: 0\nDesktop tree: a"), Some("a")),
             (true, "pass".to_owned())
@@ -160,10 +162,6 @@ mod tests {
         assert_eq!(
             judge(Some("Verdict: pass\nMajors: 0"), None),
             (true, "pass, stale".to_owned())
-        );
-        assert_eq!(
-            judge(Some("Verdict: pass\nMajors: 2\nDesktop tree: a"), Some("a")),
-            (false, "pass, 2 majors".to_owned())
         );
         assert!(!judge(Some("Verdict: pass\nDesktop tree: a"), Some("a")).0);
     }

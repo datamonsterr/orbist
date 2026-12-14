@@ -1,9 +1,10 @@
 #![allow(clippy::unwrap_used)]
 
 use orbist_engine::execution::{
-    Authentication, Channel, Endpoint, EndpointError, EndpointProfile, Harness, Host, Method,
-    Model, Outbound, Probe, Reporter, Scrubbed, Scrubber, Settings, SignInError, SlotError, Usage,
-    connect, launch_model, open_reviewed, refresh_models, select_model, sign_ins,
+    Allowance, Authentication, Channel, Endpoint, EndpointError, EndpointProfile, Harness, Host,
+    Method, Model, Outbound, Probe, QuotaReader, Reporter, Sample, Scrubbed, Scrubber, Settings,
+    SignInError, SlotError, Usage, allowance, charges, connect, launch_model, open_reviewed,
+    refresh_models, refresh_quota, select_model, sign_ins, spend,
 };
 use orbist_store::Store;
 use secrecy::{ExposeSecret, SecretString};
@@ -246,4 +247,42 @@ fn refresh_model_slots() {
         launch_model(&journal, "empty"),
         Err(SlotError::Unselected)
     ));
+}
+
+struct Reading(Option<Sample>);
+
+impl QuotaReader for Reading {
+    fn read(&self, _account: &str) -> Option<Sample> {
+        self.0
+    }
+}
+
+fn reading(window: u64, remaining: u64) -> Reading {
+    Reading(Some(Sample { window, remaining }))
+}
+
+#[test]
+fn refresh_unknown_quota() {
+    let directory = TempDir::new().unwrap();
+    let mut journal = Store::open(&directory.path().join("journal.redb")).unwrap();
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Unknown);
+
+    refresh_quota(&mut journal, &reading(1, 0), "empty").unwrap();
+    refresh_quota(&mut journal, &reading(1, 30), "a").unwrap();
+    assert_eq!(allowance(&journal, "empty").unwrap(), Allowance::Fresh(0));
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Fresh(30));
+
+    refresh_quota(&mut journal, &Reading(None), "a").unwrap();
+    refresh_quota(&mut journal, &Reading(None), "b").unwrap();
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Stale(30));
+    assert_eq!(allowance(&journal, "b").unwrap(), Allowance::Unknown);
+    spend(&mut journal, "a", "first", 10).unwrap();
+    spend(&mut journal, "a", "first", 10).unwrap();
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Stale(20));
+
+    refresh_quota(&mut journal, &reading(2, 100), "a").unwrap();
+    refresh_quota(&mut journal, &reading(1, 500), "a").unwrap();
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Fresh(100));
+    assert_eq!(allowance(&journal, "empty").unwrap(), Allowance::Fresh(0));
+    assert_eq!(charges(&journal, "a").unwrap(), ["first"]);
 }

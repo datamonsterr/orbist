@@ -20,6 +20,7 @@ pub(crate) mod execution;
 pub(crate) mod fixes;
 mod notices;
 pub(crate) mod operations;
+mod quota;
 pub(crate) mod recovery;
 pub(crate) mod settings;
 pub(crate) mod steering;
@@ -357,6 +358,13 @@ impl Sim {
             Action::Resolve(task, decision) if self.is_task(task) => {
                 self.remember(decision, "decision")?;
             }
+            Action::Hold(task, _) => self.hold_task(task)?,
+            Action::Launch(_) if !self.may_launch()? => {}
+            Action::Quota(account, window, remaining) => {
+                self.report_allowance(device, account, window, remaining)?;
+            }
+            Action::Spend(account, charge, amount) => self.charge(account, charge, amount)?,
+            Action::Replay(charge) if self.recharge(charge)? => {}
             Action::Replay(correction) if self.send_correction(device, correction)? => {}
             Action::Replay(_) if self.resend(device)? => {}
             Action::Restrict(subject, reason) if self.nodes.contains_key(subject) => {
@@ -499,6 +507,8 @@ impl Sim {
             }
             Record::Evidence(task) => self.evidence(task),
             Record::Recall(name) => self.recalled(name),
+            Record::Remaining(account) => self.remaining(account),
+            Record::Charges(account) => self.charged(account),
             Record::ChangedFiles => Ok(world.fixes.changed.clone()),
             Record::File(name) if self.source(device, name).is_some() => {
                 Ok(self.source(device, name).unwrap_or_default())

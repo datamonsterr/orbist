@@ -7,6 +7,7 @@ mod hooks;
 mod models;
 mod profile;
 mod provision;
+mod quota;
 mod scrub;
 mod settings;
 mod system;
@@ -31,6 +32,10 @@ pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
+pub use quota::{
+    Allowance, QuotaError, QuotaReader, Sample, allowance, charges, refresh_quota, report_quota,
+    spend,
+};
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
     Setting, SettingError, acknowledge_setting, edit_setting, pending_setting, resolve_setting,

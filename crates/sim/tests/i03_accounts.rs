@@ -48,7 +48,6 @@ async fn race_spent_answer() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E10"]
 async fn order_quota_resets() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Quota("pro", "old", "30"))?;
@@ -65,7 +64,6 @@ async fn order_quota_resets() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E14"]
 async fn reject_foreign_reader() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["wrong pin", "foreign tailnet", "incompatible reader"] {
         let mut sim = support::fleet(&[("reader", Role::Worker), ("worker", Role::Worker)]).await?;

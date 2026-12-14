@@ -43,4 +43,5 @@ const CAPABILITIES: &[&str] = &[
     orbist_protocol::PROJECT_GRANTS,
     CONSENT_GATE,
     orbist_protocol::STEERING,
+    orbist_protocol::QUOTA_READER,
 ];

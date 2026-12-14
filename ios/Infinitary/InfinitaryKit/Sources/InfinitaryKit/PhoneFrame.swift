@@ -51,7 +51,7 @@ struct PhoneFrame: Sendable {
         case "result":
             guard object["ok"] as? Bool == true, let id = object["id"] as? Int, let value = object["value"] else { break }
             let answer = try? JSONSerialization.data(withJSONObject: value, options: .fragmentsAllowed)
-            let payload = reads[id].flatMap { payload($0, value: value, pushed: false, home: home) }
+            let payload = reads[id].flatMap { Self.payload($0, value: value, pushed: false, home: home) }
             return PhoneFrame(object: object, payload: payload, answer: answer)
         default: break
         }

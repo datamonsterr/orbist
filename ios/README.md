@@ -1,6 +1,6 @@
 # Orbist for iOS
 
-Use Xcode 26.4 on macOS with an iOS 18+ simulator. The package uses Swift tools 6.1 and targets macOS 15+ for host tests. The project, scheme and Swift modules keep their original names. Run from the repository root in Bash.
+Use Xcode 27.1 on macOS 27 with an iOS 18+ simulator. The package uses Swift tools 6.1 and targets macOS 15+ for host tests. The project, scheme and Swift modules keep their original names. Run from the repository root in Bash.
 
 ```bash
 swift test --package-path ios/Infinitary/InfinitaryKit

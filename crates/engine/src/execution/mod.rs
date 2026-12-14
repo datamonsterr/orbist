@@ -1,15 +1,20 @@
 mod adapters;
+mod binding;
 mod comparison;
+mod custody;
 mod disclosure;
 mod effects;
 mod endpoints;
+mod forge;
 mod gate;
 mod hooks;
+mod judgment;
 mod models;
 mod placement;
 mod profile;
 mod provision;
 mod quota;
+mod routing;
 mod scrub;
 mod settings;
 mod system;
@@ -20,7 +25,12 @@ use orbist_protocol::Order;
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };
+pub use binding::{
+    Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,
+    start, unreconciled,
+};
 pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
+pub use custody::{Custodian, CustodyError, Disclosure, Handle};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
@@ -30,12 +40,17 @@ pub use effects::{
     reconcile,
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
+pub use forge::{
+    ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
+};
 pub use gate::{
     Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
     policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
 };
 pub use hooks::{Hook, HookError, bracket, post_failures};
+pub use judgment::{Judge, judge};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
@@ -43,10 +58,17 @@ pub use quota::{
     Allowance, QuotaError, QuotaReader, Sample, allowance, charges, record_usage, refresh_quota,
     report_quota, spend, unresolved_usage,
 };
+pub use routing::{
+    AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
+    Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency,
+    Withdrawal, backlog, capacity, claim, context, demand, release, report_telemetry, reservations,
+    route, routed, selection, set_backlog, set_capacity, set_context, set_demand, set_selection,
+    set_terms, telemetry, terms, withdraw_account,
+};
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
-    Setting, SettingError, acknowledge_setting, edit_setting, pending_setting, resolve_setting,
-    setting,
+    Compatibility, Setting, SettingError, acknowledge_setting, compatibility, edit_setting,
+    pending_setting, record_applied, record_unsupported, resolve_setting, setting,
 };
 pub use system::SystemInstall;
 pub use usage::{Reporter, Usage};

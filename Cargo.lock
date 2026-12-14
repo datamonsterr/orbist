@@ -5458,8 +5458,10 @@ dependencies = [
  "aho-corasick",
  "orbist-domain",
  "orbist-fleet",
+ "orbist-net",
  "orbist-policy",
  "orbist-protocol",
+ "orbist-routing",
  "orbist-store",
  "rustix",
  "secrecy",
@@ -5468,6 +5470,7 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
+ "tokio",
  "trybuild",
 ]
 
@@ -5480,7 +5483,6 @@ dependencies = [
  "orbist-net",
  "orbist-protocol",
  "orbist-store",
- "secrecy",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -5543,6 +5545,9 @@ dependencies = [
 [[package]]
 name = "orbist-routing"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "orbist-sim"

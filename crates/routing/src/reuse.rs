@@ -28,21 +28,33 @@ pub struct Pick<'a> {
     pub reuse_session: bool,
 }
 
+fn rank(offer: &Offer<'_>) -> (Reverse<u32>, u32, Reverse<(bool, bool)>, u64) {
+    (
+        Reverse(offer.quality),
+        offer.expected_retries,
+        Reverse((offer.reusable(), offer.local_files)),
+        offer.cost,
+    )
+}
+
 #[must_use]
-pub fn prefer<'a>(offers: &[Offer<'a>]) -> Option<Pick<'a>> {
-    offers
+pub fn leaders<'a>(offers: &[Offer<'a>]) -> Vec<Pick<'a>> {
+    let Some(best) = offers.iter().map(rank).min() else {
+        return Vec::new();
+    };
+    let mut leading: Vec<Pick<'a>> = offers
         .iter()
-        .min_by_key(|offer| {
-            (
-                Reverse(offer.quality),
-                offer.expected_retries,
-                Reverse((offer.reusable(), offer.local_files)),
-                offer.cost,
-                offer.id,
-            )
-        })
+        .filter(|offer| rank(offer) == best)
         .map(|offer| Pick {
             id: offer.id,
             reuse_session: offer.reusable(),
         })
+        .collect();
+    leading.sort_by_key(|pick| pick.id);
+    leading
+}
+
+#[must_use]
+pub fn prefer<'a>(offers: &[Offer<'a>]) -> Option<Pick<'a>> {
+    leaders(offers).into_iter().next()
 }

@@ -1,11 +1,10 @@
 use orbist_domain::recovery::EffectOutcome;
-use orbist_fleet::{
-    Coordinator, Custodian, CustodyError, Durable, Handle, OrderError, ReplicaError, spending,
-    standing,
-};
+use orbist_fleet::{Coordinator, Durable, OrderError, ReplicaError, spending, standing};
 use orbist_policy::{Grant, Lifetime, Operation, Permission};
 use orbist_protocol::{PeerIdentity, Refusal, Timestamp};
 use secrecy::SecretString;
+
+use super::custody::{Custodian, CustodyError, Handle};
 use serde::{Deserialize, Serialize};
 
 use super::effects::{
@@ -138,6 +137,7 @@ pub fn approve(
     };
     orbist_fleet::approve(journal, &approval, &scope)?;
     let mut changes = vec![journal::delete(consent_key(effect))];
+    let mut turn = next_turn(journal)?;
     for (task, waiting) in journal::entries_in::<(String, String)>(journal, WAITING)? {
         let (held_effect, held_scope) = waiting;
         let covered = grant.lifetime() == Lifetime::Always || held_effect == effect;
@@ -147,6 +147,8 @@ pub fn approve(
             changes.push(journal::delete(waiting_key(task)));
             changes.push(journal::delete(consent_key(&held_effect)));
             changes.push(journal::put(queued_key(&held_effect), &held_effect)?);
+            changes.push(journal::put(turn_key(&held_effect), &turn)?);
+            turn += 1;
         }
     }
     journal.record(&changes)
@@ -223,19 +225,57 @@ fn cleared(
     })
 }
 
-fn queued_key(id: &str) -> String {
+pub(super) fn queued_key(id: &str) -> String {
     format!("queued/{id}")
 }
 
+pub(super) fn turn_key(id: &str) -> String {
+    format!("turn/{id}")
+}
+
+fn turn(journal: &impl Durable, id: &str) -> Result<u64, ReplicaError> {
+    Ok(journal::read(journal, &turn_key(id))?.unwrap_or_default())
+}
+
+fn next_turn(journal: &impl Durable) -> Result<u64, ReplicaError> {
+    let taken: Vec<u64> = journal::scan(journal, &turn_key(""))?;
+    Ok(taken.into_iter().max().unwrap_or_default() + 1)
+}
+
 pub fn queue(journal: &mut impl Durable, id: &str) -> Result<(), ReplicaError> {
-    if effect(journal, id)?.is_some() {
+    if effect(journal, id)?.is_some()
+        || journal::read::<String>(journal, &queued_key(id))?.is_some()
+    {
         return Ok(());
     }
-    journal.record(&[journal::put(queued_key(id), &id)?])
+    await_reconciliation(journal, id)
+}
+
+pub(super) fn await_reconciliation(
+    journal: &mut impl Durable,
+    id: &str,
+) -> Result<(), ReplicaError> {
+    let turn = next_turn(journal)?;
+    journal.record(&[
+        journal::put(queued_key(id), &id)?,
+        journal::put(turn_key(id), &turn)?,
+    ])
+}
+
+pub(super) fn settled(journal: &mut impl Durable, id: &str) -> Result<(), ReplicaError> {
+    journal.record(&[
+        journal::delete(queued_key(id)),
+        journal::delete(turn_key(id)),
+    ])
 }
 
 pub fn queued(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
-    let mut queued: Vec<String> = journal::scan(journal, "queued/")?;
+    let mut ordered = journal::scan::<String>(journal, "queued/")?
+        .into_iter()
+        .map(|id| Ok((turn(journal, &id)?, id)))
+        .collect::<Result<Vec<_>, ReplicaError>>()?;
+    ordered.sort();
+    let mut queued: Vec<String> = ordered.into_iter().map(|(_, id)| id).collect();
     let held: Vec<(String, String)> = journal::scan(journal, "held/")?;
     queued.extend(held.into_iter().map(|(subject, _)| subject));
     Ok(queued)

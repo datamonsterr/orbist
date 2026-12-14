@@ -55,7 +55,6 @@ async fn converge_resolved_revision() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E05"]
 async fn wait_for_required_revision() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.partition("home", "worker");
@@ -73,7 +72,6 @@ async fn wait_for_required_revision() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E07"]
 async fn reject_incompatible_settings() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("left", Action::Fault("unsupported tool"))?;

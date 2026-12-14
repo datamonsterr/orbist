@@ -40,10 +40,16 @@ impl Service {
             .any(|device| self.crashes.get(*device).is_some_and(|at| at == point))
     }
 
+    pub(super) fn done(&self, effect: &str) -> bool {
+        self.applied.iter().any(|(_, done)| done == effect)
+    }
+
     pub(crate) fn effects(&self, viewer: &str, home: &str) -> Vec<String> {
         self.applied
             .iter()
-            .filter(|(caller, _)| viewer == "service" || viewer == home || caller == viewer)
+            .filter(|(caller, _)| {
+                viewer == "service" || viewer == "forge" || viewer == home || caller == viewer
+            })
             .map(|(_, effect)| effect.clone())
             .collect()
     }

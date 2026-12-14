@@ -1,7 +1,6 @@
 mod checkpoint;
 pub mod consensus;
 mod coordinator;
-mod custody;
 mod device;
 mod durable;
 mod installs;
@@ -17,7 +16,7 @@ pub use checkpoint::{
 };
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};
-pub use custody::{CONSENT_GATE, Custodian, CustodyError, Disclosure, Handle};
+pub const CONSENT_GATE: &str = "consent-gate";
 pub use device::Device;
 pub use durable::{Durable, Replicated};
 pub use installs::{Applied, ApplyError, Installer, applied_settings, apply_setting};

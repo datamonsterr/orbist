@@ -156,6 +156,7 @@ impl Sim {
         }
         if result.is_ok() {
             self.world.apply_settings(name)?;
+            self.drain()?;
         }
         result
     }
@@ -302,7 +303,13 @@ impl Sim {
 
     #[must_use]
     pub fn executions(&self, name: &str) -> u32 {
-        self.device(name).map_or(0, Device::executions)
+        let adapted = self
+            .world
+            .adapter_launches
+            .iter()
+            .filter(|binding| binding.machine == name)
+            .fold(0, |count, _| count + 1);
+        self.device(name).map_or(0, Device::executions) + adapted
     }
 
     fn device(&self, name: &str) -> Option<&Device> {

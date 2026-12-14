@@ -13,7 +13,6 @@ orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }
 base64 = "0.22"
 orbist-store = { path = "../store" }
-secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"

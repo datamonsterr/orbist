@@ -1,7 +1,10 @@
 mod advice;
+mod artifacts;
 mod browsers;
 mod conversations;
+mod copies;
 mod crew;
+mod delivery;
 mod drift;
 mod evidence;
 mod heavy;
@@ -24,20 +27,31 @@ mod turns;
 pub use advice::{
     Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
 };
+pub use artifacts::{
+    ArtifactError, Installed, Manifest, install_artifact, read_confined, release_artifact,
+    share_artifact, snapshot, stage_chunk,
+};
 pub use browsers::{
-    Browser, BrowserError, BrowserState, Page, browse, browser_state, complete_sign_in, grant_site,
-    revoke_site,
+    Browser, BrowserError, BrowserState, Page, browse, browser_holder, browser_state,
+    complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,
+    take_control,
 };
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
 };
+pub use copies::{Unprepared, isolate_copy, prepare_copy};
 pub use crew::{
     CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, reviews,
     revise_plan, run_plan,
 };
+pub use delivery::{
+    DeliveryError, Waiting, mergeable, propose_head, record_review, record_verification,
+    request_review,
+};
 pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
-    Resume, evidence, finish_task, finished_tasks, intend_edit, record_check, require, resume_point,
+    Resume, evidence, finish_task, finish_verified, finished_tasks, intend_edit, record_check,
+    require, resume_point,
 };
 pub use heavy::{
     HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,

@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E02"]
 async fn pause_during_admission() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Configure("worker", "Balanced"))?;
@@ -21,7 +20,6 @@ async fn pause_during_admission() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E05"]
 async fn reserve_build_and_agent() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Limit("worker", "agents", "1"))?;
@@ -42,7 +40,6 @@ async fn reserve_build_and_agent() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E10"]
 async fn admit_small_server_work() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("small", Role::Worker), ("large", Role::Worker)]).await?;
     sim.act("home", Action::Limit("small", "ram", "4"))?;
@@ -57,7 +54,6 @@ async fn admit_small_server_work() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E11"]
 async fn prefer_powered_worker() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("laptop", Role::Worker), ("worker", Role::Worker)]).await?;
     sim.act("laptop", Action::Measure("power", "battery"))?;
@@ -74,7 +70,6 @@ async fn prefer_powered_worker() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E12"]
 async fn preserve_interactive_reserve() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Configure("reserve", "1"))?;
@@ -119,7 +114,6 @@ async fn rebalance_without_alert() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E18"]
 async fn require_backlog_opt_in() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Slots("worker", "2"))?;
@@ -144,7 +138,6 @@ async fn require_backlog_opt_in() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E19"]
 async fn restore_reservations() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["before admission", "after admission", "lost receipt"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -164,7 +157,6 @@ async fn restore_reservations() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E20"]
 async fn reject_untrusted_capacity() -> Result<(), Box<dyn std::error::Error>> {
     for fault in [
         "stale",
@@ -193,7 +185,6 @@ async fn reject_untrusted_capacity() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E21"]
 async fn observe_actual_limits() -> Result<(), Box<dyn std::error::Error>> {
     for resource in ["ram", "cpu", "disk", "network", "gpu"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -209,5 +200,96 @@ async fn observe_actual_limits() -> Result<(), Box<dyn std::error::Error>> {
         assert_eq!(sim.history("worker", Record::Peak(resource))?, ["100"]);
         assert_eq!(sim.history("home", Record::Queue)?, ["next"]);
     }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn spend_within_budget() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    for account in ["alpha", "beta"] {
+        sim.act("worker", Action::SignIn(account, "accept"))?;
+        sim.act("home", Action::Quota(account, "now", "100"))?;
+        sim.act("home", Action::Limit(account, "budget", "50"))?;
+    }
+    sim.act("home", Action::Spend("alpha", "earlier", "40"))?;
+    for task in ["first", "second"] {
+        sim.act("home", Action::Demand(task, "tokens", "20"))?;
+    }
+    sim.act("home", Action::Launch("first"))?;
+    assert_eq!(sim.history("home", Record::Account("first"))?, ["beta"]);
+    sim.act("home", Action::Spend("beta", "later", "40"))?;
+    sim.act("home", Action::Launch("second"))?;
+    assert_eq!(sim.history("home", Record::Queue)?, ["second"]);
+    assert_eq!(sim.history("home", Record::Refusals)?, ["over budget"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn forecast_the_account_before_launch() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    for (account, left, resets, model) in [
+        ("alpha", "10", "1", "small"),
+        ("beta", "100", "9", "medium"),
+        ("gamma", "100", "5", "large"),
+    ] {
+        sim.act("worker", Action::SignIn(account, "accept"))?;
+        sim.act("home", Action::Quota(account, "now", left))?;
+        sim.act("home", Action::Limit(account, "reset", resets))?;
+        sim.act(
+            "home",
+            Action::Configure(&format!("model:{account}"), model),
+        )?;
+    }
+    sim.act("home", Action::Demand("t", "tokens", "50"))?;
+    sim.act("home", Action::Launch("t"))?;
+    assert_eq!(sim.history("home", Record::Account("t"))?, ["gamma"]);
+    assert_eq!(sim.history("home", Record::Model("t"))?, ["large"]);
+    sim.act("home", Action::Demand("big", "tokens", "500"))?;
+    sim.act("home", Action::Launch("big"))?;
+    assert_eq!(sim.history("home", Record::Queue)?, ["big"]);
+    assert_eq!(sim.history("home", Record::Refusals)?, ["quota shortfall"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn presets_move_and_stop_work() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
+    for machine in ["left", "right"] {
+        sim.act("home", Action::Limit(machine, "ram", "8"))?;
+    }
+    sim.act("home", Action::Configure("left", "Background"))?;
+    sim.act("home", Action::Demand("t", "ram", "6"))?;
+    sim.act("home", Action::Launch("t"))?;
+    assert_eq!(sim.history("home", Record::Owner("t"))?, ["right"]);
+    for machine in ["left", "right"] {
+        sim.act("home", Action::Configure(machine, "Paused"))?;
+    }
+    sim.act("home", Action::Launch("next"))?;
+    assert_eq!(sim.history("home", Record::Queue)?, ["next"]);
+    assert_eq!(sim.history("home", Record::Refusals)?, ["paused"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn reuse_the_warm_machine() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
+    sim.act("right", Action::Measure("session", "t"))?;
+    sim.act("home", Action::Launch("t"))?;
+    assert_eq!(sim.history("home", Record::Owner("t"))?, ["right"]);
+    assert_eq!(sim.history("home", Record::Reused("t"))?, ["true"]);
+    assert_eq!(sim.history("home", Record::Judgments)?, ["0"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn judge_only_a_genuine_tie() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
+    sim.act("home", Action::Configure("judge", "right"))?;
+    sim.act("home", Action::Launch("t"))?;
+    assert_eq!(sim.history("home", Record::Owner("t"))?, ["right"]);
+    assert_eq!(sim.history("home", Record::Judgments)?, ["1"]);
+    sim.act("home", Action::Launch("u"))?;
+    assert_eq!(sim.history("home", Record::Owner("u"))?, ["left"]);
+    assert_eq!(sim.history("home", Record::Judgments)?, ["1"]);
     Ok(())
 }

@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use orbist_domain::tasks::TaskId;
+use orbist_engine::execution::{CustodyError, Handle};
 use orbist_engine::execution::{
     Refused, Request, Scrubber, held_reason, payload, policy_revision, redeem, setting,
 };
 use orbist_engine::work::Attached;
-use orbist_fleet::{CONSENT_GATE, CustodyError, Handle};
+use orbist_fleet::CONSENT_GATE;
 use orbist_net::Transport;
 use orbist_protocol::{NodeKey, TailnetId, Timestamp};
 use secrecy::SecretString;
@@ -15,8 +16,11 @@ use crate::{
     world::{FAILED, SECRET},
 };
 
+mod adapter;
+mod artifacts;
 mod briefs;
 mod browsers;
+mod capacity;
 mod context;
 pub(crate) mod execution;
 pub(crate) mod fixes;
@@ -26,6 +30,7 @@ mod placement;
 mod preferences;
 mod quota;
 pub(crate) mod recovery;
+mod releases;
 pub(crate) mod settings;
 mod spent;
 pub(crate) mod steering;
@@ -142,6 +147,7 @@ pub enum Action<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Record<'a> {
+    Account(&'a str),
     Accounts,
     Acknowledged,
     Applied(&'a str),
@@ -171,12 +177,14 @@ pub enum Record<'a> {
     Held,
     Inbox(&'a str),
     Inputs(&'a str),
+    Judgments,
     Instructions(&'a str),
     Journal(&'a str),
     LastConfirmed,
     LastContact,
     Launches,
     Logs,
+    Model(&'a str),
     MoveStage,
     Nearby,
     Notice,
@@ -197,6 +205,7 @@ pub enum Record<'a> {
     Remaining(&'a str),
     Replicated,
     Requests,
+    Reused(&'a str),
     Reserved(&'a str),
     Results,
     Resumes(&'a str),
@@ -346,7 +355,10 @@ impl Sim {
             {
                 self.check_task(device, task, result)?;
             }
-            Action::Finish(task) => self.finish(device, task)?,
+            Action::Finish(task) => {
+                self.finish(device, task)?;
+                self.release(task)?;
+            }
             Action::Reconcile(task) if self.resume_fix(task)? => {}
             Action::Edit(name, content) if self.assigned_task(device).is_some() => {
                 let task = self.assigned_task(device).ok_or(FAILED)?;
@@ -377,8 +389,6 @@ impl Sim {
             }
             Action::Browse(task, site) => self.browse(device, task, site)?,
             Action::SignIn(account, "accept") => self.sign_in(device, account),
-            Action::Launch(task) if self.needs_access(task) => self.launch(task, None)?,
-            Action::Place(task, machine) => self.launch(task, Some(machine))?,
             Action::Revoke(machine) if self.nodes.contains_key(machine) => {
                 orbist_engine::work::revoke_grants(&mut self.coordinator, machine)
                     .map_err(|_| FAILED)?;
@@ -390,7 +400,6 @@ impl Sim {
             Action::RaceAnswers(task, first, second) => self.race_answers(task, first, second)?,
             Action::Replay(task) if self.answer_again(device, task)? => {}
             Action::Hold(task, _) => self.hold_task(task)?,
-            Action::Launch(_) if !self.may_launch()? => {}
             Action::Quota(account, window, remaining) => {
                 self.report_allowance(device, account, window, remaining)?;
             }
@@ -444,7 +453,13 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
-        if self.coordinate(device, action)? {
+        if self.recover_launch(action)?
+            || self.release_step(device, action)?
+            || self.allocate(device, action)?
+            || self.control_browser(device, action)?
+            || self.artifact(device, action)?
+            || self.coordinate(device, action)?
+        {
             return Ok(());
         }
         let world = &mut self.world;
@@ -515,6 +530,9 @@ impl Sim {
     }
 
     pub fn history(&self, device: &str, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
+        if let Some(found) = self.allocated(device, record) {
+            return found;
+        }
         let world = &self.world;
         let listed = |values: &BTreeMap<String, Vec<String>>| {
             Ok(values.get(device).cloned().unwrap_or_default())
@@ -539,7 +557,6 @@ impl Sim {
             Record::Evidence(task) => self.evidence(task),
             Record::Cookies(task) => self.browser_record(device, task, true),
             Record::Frames(task) => self.browser_record(device, task, false),
-            Record::Owner(task) => Ok(self.owners(task)),
             Record::Running => Ok(self.running_on(device)),
             Record::Decisions => {
                 orbist_engine::work::spent_decisions(&self.coordinator).map_err(|_| FAILED)

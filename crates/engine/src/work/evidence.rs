@@ -72,6 +72,20 @@ pub fn finish_task(
     })
 }
 
+pub fn finish_verified(home: &mut Coordinator, tasks: &[TaskId]) -> Result<Vec<TaskId>, Refusal> {
+    let mut verified = Vec::new();
+    for task in tasks {
+        let checks = trail(home, task)
+            .map_err(|_| Refusal::StorageUnavailable)?
+            .checks;
+        if checks.last().is_some_and(|result| result == "passed") {
+            finish_task(home, task, None)?;
+            verified.push(task.clone());
+        }
+    }
+    Ok(verified)
+}
+
 pub fn evidence(home: &Coordinator, task: &TaskId) -> Result<Vec<String>, ReplicaError> {
     let trail = trail(home, task)?;
     Ok(trail

@@ -2,7 +2,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbist_domain::tasks::TaskId;
 use orbist_engine::{
-    execution::{self, Machine, Need, place},
+    execution::{self, Blocked, Launch, Machine, Need, Station, claim, route},
     work,
 };
 
@@ -17,10 +17,14 @@ impl Sim {
     }
 
     pub(super) fn require_access(&mut self, task: &str, need: &str) -> bool {
-        let need = match need.strip_prefix("account:") {
-            Some(account) => Need::Account(account.to_owned()),
+        let need = match need.split_once(':') {
+            Some(("account", account)) => Need::Account(account.to_owned()),
+            Some((name, value)) if self.world.configured(name) => Need::Setting {
+                name: name.to_owned(),
+                value: value.to_owned(),
+            },
             None if need == "secret" => Need::Capability(need.to_owned()),
-            None => return false,
+            _ => return false,
         };
         self.world
             .needs
@@ -35,8 +39,46 @@ impl Sim {
     }
 
     pub(super) fn launch(&mut self, task: &str, pinned: Option<&str>) -> Result<(), Unsupported> {
+        if self.interrupted(task, &["before order", "before admission"]) {
+            return self.wait_to_launch(task, pinned);
+        }
+        let Some(refusal) = self.attempt_launch(task, pinned)? else {
+            return Ok(());
+        };
+        self.wait_to_launch(task, pinned)?;
+        self.world.refuse(&self.home, &refusal)
+    }
+
+    fn wait_to_launch(&mut self, task: &str, pinned: Option<&str>) -> Result<(), Unsupported> {
+        let mut journal = self.world.journal(&self.world.home)?;
+        execution::queue(&mut journal, task).map_err(|_| FAILED)?;
+        if !self.world.waiting.iter().any(|(known, _)| known == task) {
+            self.world
+                .waiting
+                .push((task.to_owned(), pinned.map(str::to_owned)));
+        }
+        Ok(())
+    }
+
+    pub(crate) fn drain(&mut self) -> Result<(), Unsupported> {
+        for (task, pinned) in self.world.waiting.clone() {
+            if self.attempt_launch(&task, pinned.as_deref())?.is_none() {
+                self.world.waiting.retain(|(known, _)| *known != task);
+            }
+        }
+        Ok(())
+    }
+
+    fn attempt_launch(
+        &mut self,
+        task: &str,
+        pinned: Option<&str>,
+    ) -> Result<Option<String>, Unsupported> {
+        if let Some(refused) = self.incompatible_target(task, pinned)? {
+            return Ok(Some(refused));
+        }
         let needs = self.world.needs.get(task).cloned().unwrap_or_default();
-        let journal = self.world.journal(&self.world.home)?;
+        let mut journal = self.world.journal(&self.world.home)?;
         let mut portable = BTreeSet::new();
         for need in &needs {
             if let Need::Account(account) = need {
@@ -47,8 +89,9 @@ impl Sim {
             }
         }
         let names: Vec<String> = self.nodes.keys().cloned().collect();
-        let mut machines = BTreeMap::new();
-        for name in names.iter().filter(|name| **name != self.home) {
+        let mut fleet = Vec::new();
+        let home = self.home.clone();
+        for name in names.iter().filter(|name| **name != home) {
             let grants = work::grants(&self.coordinator, name).map_err(|_| FAILED)?;
             let machine = Machine {
                 id: name.as_str(),
@@ -60,27 +103,66 @@ impl Sim {
                     .filter(|(device, _)| device == name)
                     .map(|(_, account)| account.clone())
                     .collect(),
+                applied: BTreeMap::new(),
+                unsupported: BTreeSet::new(),
             };
-            machines.insert(name.as_str(), machine);
+            let peer = self.claimed(name)?;
+            let online = self.world.running(name) && self.world.connected(name, &self.home);
+            fleet.push((machine, peer, online));
         }
-        let placed = match place(task, &needs, &portable, &machines, pinned) {
-            Ok(placed) => placed,
-            Err(reason) => {
-                let mut journal = self.world.journal(&self.world.home)?;
-                execution::queue(&mut journal, task).map_err(|_| FAILED)?;
-                return self.world.refuse(&self.home, &reason.to_string());
+        let stations: Vec<Station<'_>> = fleet
+            .iter()
+            .map(|(machine, peer, online)| Station {
+                machine: machine.clone(),
+                peer,
+                online: *online,
+            })
+            .collect();
+        let request = Launch {
+            task,
+            needs: &needs,
+            portable: &portable,
+            pinned,
+            now: self.now,
+        };
+        let routed = match route(
+            &mut journal,
+            &self.coordinator,
+            &request,
+            &stations,
+            &mut self.world.small,
+        ) {
+            Ok(routed) => routed,
+            Err(Blocked::Running) => return Ok(None),
+            Err(Blocked::Journal(_)) => return Err(FAILED),
+            Err(blocked) => {
+                return Ok(Some(blocked.to_string()));
             }
         };
-        let key = self.node_key(placed.id)?;
+        let key = self.node_key(&routed.machine)?;
+        let mut claimed = claim(task, &routed).map_err(|_| FAILED)?;
+        match self.binding_changes(task, &routed)? {
+            Ok(changes) => claimed.extend(changes),
+            Err(refused) => return Ok(Some(refused)),
+        }
         let order = work::assign_placed(
             &mut self.coordinator,
             &TaskId(task.to_owned()),
             &key,
-            placed.borrowed,
+            routed.borrowed.clone(),
+            claimed,
         )
         .map_err(|_| FAILED)?;
-        self.world.orders.push((placed.id.to_owned(), order));
-        Ok(())
+        self.world.orders.push((routed.machine.clone(), order));
+        self.note_peaks(&routed.machine)?;
+        if self.interrupted(task, &["after admission", "lost receipt"]) {
+            return Ok(None);
+        }
+        if self.interrupted(task, &["after launch"]) {
+            self.start_bound(task, &routed.machine)?;
+            return Ok(None);
+        }
+        self.start_bound(task, &routed.machine)
     }
 
     pub(super) fn owners(&self, task: &str) -> Vec<String> {
@@ -93,11 +175,18 @@ impl Sim {
     }
 
     pub(super) fn running_on(&self, device: &str) -> Vec<String> {
-        self.world
-            .orders
-            .iter()
-            .filter(|(worker, _)| worker == device)
-            .map(|(_, order)| order.attempt.task_id.0.clone())
-            .collect()
+        let journal = self.world.journal(&self.world.home);
+        let mut running: Vec<String> = Vec::new();
+        for (worker, order) in &self.world.orders {
+            let task = &order.attempt.task_id.0;
+            let released = journal.as_ref().is_ok_and(|journal| {
+                execution::routed(journal, task)
+                    .is_ok_and(|held| held.is_some_and(|held| held.released))
+            });
+            if (device == self.home || worker == device) && !released && !running.contains(task) {
+                running.push(task.clone());
+            }
+        }
+        running
     }
 }

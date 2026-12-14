@@ -25,7 +25,6 @@ async fn retain_both_asks() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I01-E06"]
 async fn isolate_parallel_edits() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Slots("left", "1"))?;

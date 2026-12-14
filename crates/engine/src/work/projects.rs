@@ -128,6 +128,7 @@ pub fn assign_placed(
     task: &TaskId,
     worker: &NodeKey,
     grants: Vec<String>,
+    claimed: Vec<Change>,
 ) -> Result<TaskOrder, ReplicaError> {
     let attempt = AttemptRef {
         task_id: task.clone(),
@@ -141,6 +142,7 @@ pub fn assign_placed(
     };
     let mut changes = intake::queued_task(home, task, order.target, "")?;
     changes.push(journal::put(format!("order/{}", task.0), &order)?);
+    changes.extend(claimed);
     home.commit_with(Some((worker, attempt)), &changes)
         .map_err(|_| ReplicaError::Unreplicated)?;
     Ok(order)

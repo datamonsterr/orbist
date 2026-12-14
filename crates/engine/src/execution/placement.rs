@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, BTreeSet};
 pub enum Need {
     Account(String),
     Capability(String),
+    Setting { name: String, value: String },
 }
 
 #[derive(Debug, Clone)]
@@ -11,6 +12,8 @@ pub struct Machine<'a> {
     pub id: &'a str,
     pub grants: BTreeSet<String>,
     pub signed_in: BTreeSet<String>,
+    pub applied: BTreeMap<String, String>,
+    pub unsupported: BTreeSet<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +22,7 @@ pub struct Placed<'a> {
     pub borrowed: Vec<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, thiserror::Error)]
 pub enum Unplaced {
     #[error("no machine")]
     NoMachine,
@@ -27,6 +30,10 @@ pub enum Unplaced {
     MissingGrant,
     #[error("device bound")]
     DeviceBound,
+    #[error("pending revision")]
+    PendingRevision,
+    #[error("unsupported {0}")]
+    Unsupported(String),
 }
 
 fn borrows(
@@ -45,6 +52,13 @@ fn borrows(
                 machine.grants.contains(&format!("{task}:{account}"))
             }
             Need::Account(_) => return Err(Unplaced::DeviceBound),
+            Need::Setting { name, .. } if machine.unsupported.contains(name) => {
+                return Err(Unplaced::Unsupported(name.clone()));
+            }
+            Need::Setting { name, value } if machine.applied.get(name) != Some(value) => {
+                return Err(Unplaced::PendingRevision);
+            }
+            Need::Setting { .. } => true,
         };
         if !granted {
             return Err(Unplaced::MissingGrant);

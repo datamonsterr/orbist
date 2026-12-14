@@ -83,13 +83,32 @@ impl World {
             else {
                 continue;
             };
+            let fault = self.faults.get(device).map(String::as_str);
+            if fault == Some("delay apply") || fault.is_some_and(|known| known.ends_with(&name)) {
+                continue;
+            }
             let worker = self.settings.worker(device)?;
             let receipt = apply_setting(&mut worker.store, &mut worker.machine, &wanted)
                 .map_err(|_| FAILED)?;
             execution::acknowledge_setting(&mut journal, &receipt).map_err(|_| FAILED)?;
+            execution::record_applied(&mut journal, device, &receipt).map_err(|_| FAILED)?;
             self.settings.receipts.push(receipt);
         }
         Ok(())
+    }
+
+    pub(crate) fn configured(&self, name: &str) -> bool {
+        self.settings.names.contains(name)
+    }
+
+    pub(super) fn pending_settings(&self) -> Result<Vec<String>, Unsupported> {
+        let journal = self.journal(&self.home)?;
+        let mut pending = Vec::new();
+        for name in &self.settings.names {
+            let due = execution::pending_setting(&journal, name).map_err(|_| FAILED)?;
+            pending.extend(due.map(|wanted| format!("{name}:{}", wanted.value)));
+        }
+        Ok(pending)
     }
 
     pub(super) fn replay_receipt(&mut self, value: &str) -> Result<(), Unsupported> {

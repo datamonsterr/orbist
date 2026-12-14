@@ -1,3 +1,5 @@
+use std::collections::{BTreeMap, BTreeSet};
+
 use orbist_fleet::{Applied, Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 
@@ -95,4 +97,49 @@ pub fn acknowledge_setting(
     }
     current.applied = Some(receipt.clone());
     save(journal, &receipt.name, &current)
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Compatibility {
+    pub applied: BTreeMap<String, String>,
+    pub unsupported: BTreeSet<String>,
+}
+
+fn applied_key(machine: &str, name: &str) -> String {
+    format!("applied/{machine}/{name}")
+}
+
+fn unsupported_key(machine: &str, name: &str) -> String {
+    format!("unsupported/{machine}/{name}")
+}
+
+pub fn record_applied(
+    journal: &mut impl Durable,
+    machine: &str,
+    receipt: &Applied,
+) -> Result<(), ReplicaError> {
+    journal.record(&[
+        journal::put(applied_key(machine, &receipt.name), receipt)?,
+        journal::delete(unsupported_key(machine, &receipt.name)),
+    ])
+}
+
+pub fn record_unsupported(
+    journal: &mut impl Durable,
+    machine: &str,
+    name: &str,
+) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(unsupported_key(machine, name), &name)?])
+}
+
+pub fn compatibility(journal: &impl Durable, machine: &str) -> Result<Compatibility, ReplicaError> {
+    let applied: Vec<Applied> = journal::scan(journal, &applied_key(machine, ""))?;
+    let unsupported: Vec<String> = journal::scan(journal, &unsupported_key(machine, ""))?;
+    Ok(Compatibility {
+        applied: applied
+            .into_iter()
+            .map(|receipt| (receipt.name, receipt.value))
+            .collect(),
+        unsupported: unsupported.into_iter().collect(),
+    })
 }

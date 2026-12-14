@@ -25,6 +25,9 @@ impl Sim {
 
     pub(super) fn may_launch(&self) -> Result<bool, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
+        if self.world.accounts.is_empty() {
+            return Ok(true);
+        }
         for account in &self.world.accounts {
             if let Allowance::Fresh(1..) = allowance(&journal, account).map_err(|_| FAILED)? {
                 return Ok(true);

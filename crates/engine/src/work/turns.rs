@@ -101,7 +101,7 @@ pub fn attach(
 
 const MARKER: &str = "orbist-binding";
 
-fn git(directory: &Path, arguments: &[&str]) -> io::Result<String> {
+pub(super) fn git(directory: &Path, arguments: &[&str]) -> io::Result<String> {
     let output = Command::new("git")
         .arg("-C")
         .arg(directory)
@@ -110,7 +110,9 @@ fn git(directory: &Path, arguments: &[&str]) -> io::Result<String> {
     if output.status.success() {
         Ok(String::from_utf8_lossy(&output.stdout).into_owned())
     } else {
-        Err(io::Error::other("git failed"))
+        Err(io::Error::other(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ))
     }
 }
 

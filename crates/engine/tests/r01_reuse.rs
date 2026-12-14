@@ -1,10 +1,21 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use std::{path::Path, process::Command};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::Path,
+    process::Command,
+};
 
 use orbist_domain::{split_task_key, tasks::TaskId};
-use orbist_engine::execution::{Candidate, Journey, RecordingError, compare, recorded};
+use orbist_engine::execution::{
+    Adapter, BindError, Binding as LaunchBinding, Blocked, Candidate, Found, Harness, Journey,
+    Judge, Launch, Machine, Model, Offer, Receipt, RecordingError, Selection, Station, Withdrawal,
+    compare, intend, recorded, refresh_models, route, routed, select_model, set_selection, start,
+    unreconciled, withdraw_account,
+};
 use orbist_engine::work::{Attached, Binding, bind_worktree, checkpoint_turn, follow_worktree};
+use orbist_fleet::Coordinator;
+use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use orbist_store::Store;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -182,4 +193,153 @@ fn compare_orca_sessions() {
         follow_worktree(&mut journal, &task, &repository).unwrap(),
         gap("worktree removed")
     );
+}
+
+struct FirstChoice;
+
+impl Judge for FirstChoice {
+    fn choose(&mut self, _subject: &str, choices: &[&str]) -> Option<String> {
+        choices.first().map(|choice| (*choice).to_owned())
+    }
+}
+
+#[test]
+fn refuse_unavailable_tuple() {
+    let folder = TempDir::new().unwrap();
+    let home = Coordinator::new(
+        PeerIdentity {
+            node_key: NodeKey("node-home".into()),
+            tailnet_id: TailnetId("team".into()),
+            device_name: "home".into(),
+        },
+        ([100, 64, 0, 1], 4100).into(),
+    );
+    let mut journal = Store::open(&folder.path().join("orbist.redb")).unwrap();
+    let large = Model {
+        name: "large".into(),
+        reasoning: None,
+        speed: None,
+    };
+    refresh_models(&mut journal, Harness::Claude, std::slice::from_ref(&large)).unwrap();
+    select_model(&mut journal, "pro", Harness::Claude, &large).unwrap();
+    let chosen = Selection {
+        machine: "left".into(),
+        account: "pro".into(),
+        model: "large".into(),
+    };
+    set_selection(&mut journal, "t", &chosen).unwrap();
+    let peer = home.identity().clone();
+    let station = |id: &'static str| Station {
+        machine: Machine {
+            id,
+            grants: BTreeSet::new(),
+            signed_in: BTreeSet::from(["pro".to_owned(), "spare".to_owned()]),
+            applied: BTreeMap::new(),
+            unsupported: BTreeSet::new(),
+        },
+        peer: &peer,
+        online: true,
+    };
+    let portable = BTreeSet::new();
+    let launch = Launch {
+        task: "t",
+        needs: &[],
+        portable: &portable,
+        pinned: None,
+        now: 0,
+    };
+    let attempt = |journal: &mut Store, stations: &[Station<'_>]| {
+        route(journal, &home, &launch, stations, &mut FirstChoice)
+    };
+    let both = [station("left"), station("right")];
+    assert_eq!(attempt(&mut journal, &both).unwrap().machine, "left");
+    assert!(matches!(
+        attempt(&mut journal, &[station("right")]),
+        Err(Blocked::MachineGone)
+    ));
+    refresh_models(&mut journal, Harness::Claude, &[]).unwrap();
+    assert!(matches!(
+        attempt(&mut journal, &both),
+        Err(Blocked::ModelGone)
+    ));
+    refresh_models(&mut journal, Harness::Claude, std::slice::from_ref(&large)).unwrap();
+    select_model(&mut journal, "pro", Harness::Claude, &large).unwrap();
+    withdraw_account(&mut journal, "pro", Withdrawal::Removed).unwrap();
+    assert!(matches!(
+        attempt(&mut journal, &both),
+        Err(Blocked::Withdrawn(Withdrawal::Removed))
+    ));
+    assert!(routed(&journal, "t").unwrap().is_none());
+}
+
+struct Lossy {
+    peer: PeerIdentity,
+    launched: u32,
+    reachable: bool,
+}
+
+impl Adapter for Lossy {
+    fn offer(&mut self, _: &str) -> Option<Offer> {
+        None
+    }
+
+    fn launch(&mut self, _: &LaunchBinding) -> Option<Receipt> {
+        self.launched += 1;
+        None
+    }
+
+    fn find(&mut self, binding: &LaunchBinding) -> Found {
+        match (self.reachable, self.launched) {
+            (false, _) => Found::Unknown,
+            (true, 0) => Found::Absent,
+            (true, _) => Found::Launched(Receipt {
+                binding: binding.clone(),
+                peer: self.peer.clone(),
+            }),
+        }
+    }
+}
+
+#[test]
+fn reconcile_lost_receipt() {
+    let folder = TempDir::new().unwrap();
+    let home = Coordinator::new(
+        PeerIdentity {
+            node_key: NodeKey("node-home".into()),
+            tailnet_id: TailnetId("team".into()),
+            device_name: "home".into(),
+        },
+        ([100, 64, 0, 1], 4100).into(),
+    );
+    let mut journal = Store::open(&folder.path().join("journal.redb")).unwrap();
+    let binding = LaunchBinding {
+        task: "t".to_owned(),
+        attempt: "1".to_owned(),
+        machine: "worker".to_owned(),
+        account: "pro".to_owned(),
+        model: "large".to_owned(),
+    };
+    let changes = intend(&journal, &binding, 0).unwrap();
+    journal.apply(&changes).unwrap();
+    let mut adapter = Lossy {
+        peer: home.identity().clone(),
+        launched: 0,
+        reachable: true,
+    };
+
+    let launch = |journal: &mut Store, adapter: &mut Lossy| start(journal, &home, adapter, "t");
+    assert!(matches!(
+        launch(&mut journal, &mut adapter),
+        Err(BindError::Uncertain)
+    ));
+    adapter.reachable = false;
+    assert!(matches!(
+        launch(&mut journal, &mut adapter),
+        Err(BindError::Uncertain)
+    ));
+    assert!(unreconciled(&journal, "t").unwrap());
+    adapter.reachable = true;
+    launch(&mut journal, &mut adapter).unwrap();
+    assert!(!unreconciled(&journal, "t").unwrap());
+    assert_eq!(adapter.launched, 1);
 }

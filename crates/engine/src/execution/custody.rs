@@ -1,11 +1,8 @@
 use std::collections::BTreeMap;
 
+use orbist_fleet::{CONSENT_GATE, Coordinator};
 use orbist_protocol::{NodeKey, PeerIdentity, Refusal, Timestamp};
 use secrecy::SecretString;
-
-use crate::Coordinator;
-
-pub const CONSENT_GATE: &str = "consent-gate";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Handle {
@@ -49,7 +46,7 @@ impl Custodian {
         self.secrets.insert(name.to_owned(), secret);
     }
 
-    pub fn redeem(
+    pub(super) fn redeem(
         &mut self,
         home: &Coordinator,
         peer: &PeerIdentity,

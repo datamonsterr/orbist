@@ -8,7 +8,8 @@ use std::{
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::Need;
-use orbist_fleet::{Custodian, Fence, Link, Replica, Replicated, Topology};
+use orbist_engine::execution::{Custodian, Judge, Telemetry};
+use orbist_fleet::{Fence, Link, Replica, Replicated, Topology};
 use orbist_protocol::{PeerIdentity, Role, TaskOrder};
 use orbist_store::Store;
 use secrecy::SecretString;
@@ -69,6 +70,19 @@ pub(crate) struct World {
     pub(crate) unverifiable: BTreeSet<String>,
     pub(crate) faults: BTreeMap<String, String>,
     pub(crate) custodian: Custodian,
+    pub(crate) small: SmallModel,
+    pub(crate) peaks: BTreeMap<(String, String), u64>,
+    pub(crate) readings: BTreeMap<String, Telemetry>,
+    pub(crate) folders: BTreeMap<String, Scratch>,
+    pub(crate) openers: BTreeSet<String>,
+    pub(crate) transfers: BTreeMap<String, (String, String)>,
+    pub(crate) viewed: BTreeMap<(String, String), String>,
+    pub(crate) batch: Vec<String>,
+    pub(crate) releases: std::collections::BTreeMap<String, (String, String)>,
+    pub(crate) adapter_launches: Vec<orbist_engine::execution::Binding>,
+    pub(crate) interrupted: std::collections::BTreeSet<String>,
+    pub(crate) waiting: Vec<(String, Option<String>)>,
+    pub(crate) typed: BTreeMap<String, Vec<String>>,
     pub(crate) now: u64,
     pub(crate) settings: Settings,
     pub(crate) orders: Vec<(String, TaskOrder)>,
@@ -95,6 +109,21 @@ pub(crate) struct World {
     pub(crate) fence: Option<Fence>,
     pub(crate) promotion: Vec<String>,
     pub(crate) peak_writers: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct SmallModel {
+    pub(crate) preference: Option<String>,
+    pub(crate) asked: u32,
+}
+
+impl Judge for SmallModel {
+    fn choose(&mut self, _subject: &str, choices: &[&str]) -> Option<String> {
+        self.asked += 1;
+        self.preference
+            .clone()
+            .or_else(|| choices.first().map(|choice| (*choice).to_owned()))
+    }
 }
 
 fn pair(first: &str, second: &str) -> (String, String) {

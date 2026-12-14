@@ -2,14 +2,17 @@
 
 mod support;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs,
+};
 
 use orbist_domain::{projects::ProjectId, recovery::EffectOutcome, tasks::TaskId};
 use orbist_engine::{
     execution::{self, ExternalService, Hook, Request, Scrubber},
     work::{
-        self, Browser, BrowserError, Entry, Health, Integration, IntegrationError, Kind, Load,
-        LoadProbe, LocalShell, Page, Platform, Reachable, Skill, Source,
+        self, ArtifactError, Browser, BrowserError, Entry, Health, Integration, IntegrationError,
+        Kind, Load, LoadProbe, LocalShell, Page, Platform, Reachable, Skill, Source,
     },
 };
 use orbist_fleet::Coordinator;
@@ -580,4 +583,59 @@ fn revoke_browser_sign_in() {
     let shown = format!("{state:?}");
     assert!(!shown.contains("hunter2"), "{shown}");
     assert!(!shown.contains("private mail"), "{shown}");
+}
+
+#[test]
+fn input_queued_before_a_takeover_is_never_typed() {
+    let mut home = home(&scratch("takeover"));
+    let person = home.identity().clone();
+    let task = TaskId("a".to_owned());
+    work::queue_input(&mut home, &task, "agent").unwrap();
+    work::take_control(&mut home, &task, &person).unwrap();
+    work::queue_input(&mut home, &task, "during").unwrap();
+    work::return_control(&mut home, &task, &person).unwrap();
+    assert_eq!(
+        work::deliver_input(&mut home, &task).unwrap(),
+        Vec::<String>::new()
+    );
+    assert!(matches!(
+        work::return_control(&mut home, &task, &person),
+        Err(BrowserError::Refused(_))
+    ));
+    work::queue_input(&mut home, &task, "resumed").unwrap();
+    assert_eq!(work::deliver_input(&mut home, &task).unwrap(), ["resumed"]);
+}
+
+#[test]
+fn constrain_file_reads() {
+    let folder = scratch("confined");
+    let root = folder.join("workspace");
+    fs::create_dir_all(&root).unwrap();
+    fs::write(root.join("allowed"), "content").unwrap();
+    fs::write(folder.join("outside"), "secret").unwrap();
+    assert_eq!(work::read_confined(&root, "allowed").unwrap(), b"content");
+    let absolute = folder.join("outside").display().to_string();
+    for escape in ["../outside", &absolute] {
+        assert!(matches!(
+            work::read_confined(&root, escape),
+            Err(ArtifactError::Escaped)
+        ));
+    }
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink("../outside", root.join("link")).unwrap();
+        assert!(matches!(
+            work::read_confined(&root, "link"),
+            Err(ArtifactError::Escaped)
+        ));
+    }
+    let mut home = home(&scratch("confined-home"));
+    let task = TaskId("a".to_owned());
+    let viewer = home.identity().clone();
+    work::share_artifact(&mut home, &task, &root, "allowed").unwrap();
+    fs::write(root.join("allowed"), "changed").unwrap();
+    assert!(matches!(
+        work::release_artifact(&home, &viewer, &task),
+        Err(ArtifactError::Integrity)
+    ));
 }

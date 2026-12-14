@@ -1,5 +1,6 @@
 mod appearance;
 mod intelligence;
+mod runbooks;
 mod usage;
 
 use gpui::{
@@ -11,6 +12,8 @@ use super::Shell;
 use super::common::{button, control, heading, icon, size_of};
 use crate::pages::{Intent, PageState, SettingsTab};
 use crate::theme;
+use gpui::Entity;
+use gpui_component::input::{Input, InputState};
 
 pub struct Head {
     pub title: String,
@@ -42,6 +45,7 @@ pub fn view(
         | SettingsTab::Routing
         | SettingsTab::Limits => Some(intelligence::view(shell, state, cx)),
         SettingsTab::Usage => Some(usage::view(shell, state, cx)),
+        SettingsTab::Runbooks => Some(runbooks::view(shell, cx)),
         _ => None,
     }
 }
@@ -161,6 +165,10 @@ pub fn segmented(
         .border_color(theme::hairline())
         .children(parts)
         .into_any_element()
+}
+
+pub fn field(label: &'static str, state: &Entity<InputState>) -> Stateful<Div> {
+    control(label, Role::Group, label).child(Input::new(state))
 }
 
 pub fn said(id: impl Into<SharedString>, spoken: impl Into<SharedString>) -> Stateful<Div> {

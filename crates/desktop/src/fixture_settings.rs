@@ -178,53 +178,166 @@ fn panels() -> Vec<PanelEntry> {
     ]
 }
 
+const BUILT_IN: [(&str, &str, &str, bool, bool); 18] = [
+    (
+        "Rigor levels",
+        "shield",
+        "What Quick, Default and Careful ask of a change",
+        true,
+        false,
+    ),
+    (
+        "Delivery judgment",
+        "send",
+        "How crewmates judge checks and readiness to merge",
+        true,
+        false,
+    ),
+    (
+        "Batched pull requests",
+        "layers",
+        "Merge approved changes as one batch",
+        false,
+        false,
+    ),
+    (
+        "Pull request comments",
+        "msg",
+        "A crewmate answers comments until it merges",
+        true,
+        false,
+    ),
+    (
+        "Testing rules",
+        "check-circle",
+        "Testing guidance for plans and code changes",
+        true,
+        false,
+    ),
+    (
+        "Commit and PR naming",
+        "tag",
+        "Conventional names for commits and branches",
+        true,
+        false,
+    ),
+    (
+        "Common workflows",
+        "bars",
+        "How to plan, build, fix and research",
+        true,
+        false,
+    ),
+    (
+        "Casual projects",
+        "heart",
+        "Setting up small projects for fun",
+        true,
+        false,
+    ),
+    (
+        "Heartbeat",
+        "pulse",
+        "A look over work that waits after 55 quiet minutes",
+        true,
+        false,
+    ),
+    (
+        "Programs",
+        "terminal",
+        "Work a script can decide becomes a program",
+        true,
+        false,
+    ),
+    (
+        "Computer cleanup",
+        "trash",
+        "Choose which leftovers to stop or delete",
+        true,
+        false,
+    ),
+    (
+        "Outside work items",
+        "link",
+        "Tell the ticket how the work ended",
+        true,
+        false,
+    ),
+    (
+        "Moving secrets in",
+        "secrets",
+        "Move secrets into Secrets, no agent sees a value",
+        true,
+        false,
+    ),
+    (
+        "Moving from kunchenguid/firstmate",
+        "next",
+        "Bring projects and standing preferences over",
+        true,
+        false,
+    ),
+    (
+        "Feedback",
+        "chat",
+        "Turns /feedback into an issue you review",
+        true,
+        false,
+    ),
+    (
+        "Lessons",
+        "book",
+        "Guidance for learning and practising",
+        true,
+        false,
+    ),
+    (
+        "Advanced architecture",
+        "cpu",
+        "Map a project and see what a change moves",
+        false,
+        true,
+    ),
+    (
+        "Formal verification",
+        "check",
+        "Check each rule across many cases",
+        false,
+        true,
+    ),
+];
+
+const YOURS: [(&str, &str, &str, bool, bool); 2] = [
+    (
+        "Release checklist",
+        "bars",
+        "Steps before every release of the app",
+        true,
+        false,
+    ),
+    (
+        "Weekly tidy",
+        "trash",
+        "Close stale branches and old drafts",
+        false,
+        false,
+    ),
+];
+
 fn runbooks() -> Vec<Runbook> {
-    [
-        (
-            "Rigor levels",
-            "What Quick, Default and Careful ask of a change",
-            true,
-            false,
-        ),
-        (
-            "Testing rules",
-            "Testing guidance for plans and code changes",
-            true,
-            false,
-        ),
-        (
-            "Commit and PR naming",
-            "Conventional names for commits and branches",
-            true,
-            false,
-        ),
-        (
-            "Casual projects",
-            "Setting up small projects for fun",
-            false,
-            false,
-        ),
-        (
-            "Release checklist",
-            "Steps before every release of the app",
-            true,
-            true,
-        ),
-        (
-            "Weekly tidy",
-            "Close stale branches and old drafts",
-            false,
-            true,
-        ),
-    ]
-    .into_iter()
-    .map(|(name, hint, on, yours)| Runbook {
-        name: name.to_owned(),
-        hint: hint.to_owned(),
-        on,
-        yours,
-    })
-    .collect()
+    BUILT_IN
+        .iter()
+        .map(|entry| (entry, false))
+        .chain(YOURS.iter().map(|entry| (entry, true)))
+        .map(|(&(name, icon, hint, on, experimental), yours)| Runbook {
+            name: name.to_owned(),
+            hint: hint.to_owned(),
+            on,
+            yours,
+            icon,
+            experimental,
+        })
+        .collect()
 }
 
 fn rule(name: &str, when: &str, what: &str, next_run: &str) -> Rule {
@@ -877,7 +990,7 @@ impl RunbookSource for FixtureSettings {
     fn proposal(&self) -> Option<Vec<Fact>> {
         self.feedback.borrow().proposal()
     }
-    fn approve_proposal(&self) {
+    fn approve_proposal(&self, wording: Option<&str>) {
         let rule = self
             .feedback
             .borrow()
@@ -885,10 +998,12 @@ impl RunbookSource for FixtureSettings {
             .and_then(|rows| rows.into_iter().next());
         if let Some(rule) = rule {
             self.runbooks.borrow_mut().push(Runbook {
-                name: rule.value,
+                name: wording.map_or(rule.value, str::to_owned),
                 hint: "Added from your corrections".to_owned(),
                 on: true,
                 yours: true,
+                icon: "book",
+                experimental: false,
             });
             self.feedback.borrow_mut().dismissed = true;
         }

@@ -101,6 +101,7 @@ pub enum Intent {
     ResetPanels,
     ToggleRunbook(String),
     ApproveProposal,
+    ApproveWording(String),
     DismissProposal,
     PauseAll,
     Approve(usize, String),
@@ -428,7 +429,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::CyclePanel(name) => sources.cycle_panel(name),
         Intent::ResetPanels => sources.reset_panels(),
         Intent::ToggleRunbook(name) => sources.toggle_runbook(name),
-        Intent::ApproveProposal => sources.approve_proposal(),
+        Intent::ApproveProposal => sources.approve_proposal(None),
+        Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
         Intent::DismissProposal => sources.dismiss_proposal(),
         Intent::PauseAll => sources.pause_all(),
         Intent::Approve(rule, declared) => {
@@ -451,11 +453,11 @@ pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
         | SettingsTab::Models
         | SettingsTab::Routing
         | SettingsTab::Limits
-        | SettingsTab::Usage => return None,
+        | SettingsTab::Usage
+        | SettingsTab::Runbooks => return None,
         SettingsTab::Panels => panels(sources),
         SettingsTab::Projects => projects(sources),
         SettingsTab::ProjectPage(index) => project_page(sources, index)?,
-        SettingsTab::Runbooks => runbooks(sources),
         SettingsTab::Automation => automation(sources),
         SettingsTab::AutomationRule(index) => rule(sources, index)?,
         SettingsTab::Integrations => integrations(sources, state),
@@ -624,45 +626,6 @@ fn project_page(sources: &dyn SettingsSources, index: usize) -> Option<Page> {
             ),
         ],
     ))
-}
-
-fn runbooks(sources: &dyn SettingsSources) -> Page {
-    let shelf = |yours: bool| {
-        sources
-            .runbooks()
-            .into_iter()
-            .filter(|runbook| runbook.yours == yours)
-            .map(|runbook| {
-                Row::new("doc", &runbook.name, "")
-                    .hint(&runbook.hint)
-                    .control(Control::Switch(
-                        runbook.on,
-                        Intent::ToggleRunbook(runbook.name.clone()),
-                    ))
-            })
-            .collect()
-    };
-    let mut proposal = facts("intelligence", sources.proposal().unwrap_or_default());
-    if let Some(row) = proposal.iter_mut().find(|row| row.label == "Approval") {
-        *row = row
-            .clone()
-            .button("Approve", Intent::ApproveProposal)
-            .button("Dismiss", Intent::DismissProposal);
-    }
-    let mut yours: Vec<Row> = shelf(true);
-    let mut own =
-        Row::new("plus", "Make your own", "").hint("Tell the first mate what to remember");
-    own.dashed = true;
-    yours.push(own);
-    page(
-        "Runbooks",
-        "Plain instructions the crew follows.",
-        vec![
-            list("Remember this?", proposal),
-            tiles("Built in", shelf(false)),
-            tiles("Yours", yours),
-        ],
-    )
 }
 
 fn automation(sources: &dyn SettingsSources) -> Page {

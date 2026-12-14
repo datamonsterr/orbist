@@ -1,6 +1,6 @@
 mod common;
 
-use common::{assert_seen, click, open_settings, seen};
+use common::{assert_seen, click, open_settings, seen, type_into};
 use gpui::TestAppContext;
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::pages::SettingsTab;
@@ -128,4 +128,30 @@ fn usage_has_the_boards_sections(cx: &mut TestAppContext) {
     click(cx, "Work: All");
     click(cx, "Work option: orbist");
     assert!(!seen(cx, "First mate: 34%"));
+}
+
+#[gpui::test]
+fn runbooks_show_the_whole_shelf(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Runbooks);
+    assert_seen(
+        cx,
+        &[
+            "18 built in · 2 yours",
+            "Delivery judgment: View",
+            "Formal verification: experimental",
+            "Weekly tidy, off",
+            "Make your own",
+            "Your runbooks folder: ~/Orbist/runbooks",
+            "Open folder",
+        ],
+    );
+    click(cx, "Weekly tidy, off");
+    assert_seen(cx, &["Weekly tidy, on"]);
+    click(cx, "Rule wording");
+    type_into(cx, "Headings use sentence case");
+    click(cx, "Approval: Approve");
+    assert_seen(
+        cx,
+        &["Headings use sentence case, on", "18 built in · 3 yours"],
+    );
 }

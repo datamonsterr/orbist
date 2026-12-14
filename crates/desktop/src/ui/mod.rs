@@ -218,6 +218,7 @@ pub struct Shell {
     pages: PageState,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
+    wording: Entity<InputState>,
     recording: Option<Command>,
     collision: Option<String>,
     scale: Scale,
@@ -248,6 +249,8 @@ impl Shell {
         let reply = cx.new(|cx| InputState::new(window, cx).placeholder("Your own answer"));
         let new_folder = cx.new(|cx| InputState::new(window, cx).placeholder("~/work/project"));
         let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder("What it is for"));
+        let wording =
+            cx.new(|cx| InputState::new(window, cx).placeholder("Reword it before you approve"));
         let subscriptions = vec![
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(
@@ -312,6 +315,7 @@ impl Shell {
             pages: PageState::default(),
             new_folder,
             new_goal,
+            wording,
             recording: None,
             collision: None,
             scale: Scale::Percent(100),
@@ -867,6 +871,8 @@ impl Shell {
                 }
             }
         }
+        let reworded = self.reworded(intent, window, cx);
+        let intent = reworded.as_ref().unwrap_or(intent);
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
@@ -882,6 +888,24 @@ impl Shell {
             self.apply_theme(window, cx);
         }
         cx.notify();
+    }
+
+    fn reworded(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Intent> {
+        if *intent != Intent::ApproveProposal {
+            return None;
+        }
+        let wording = self.wording.read(cx).value().trim().to_owned();
+        if wording.is_empty() {
+            return None;
+        }
+        self.wording
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        Some(Intent::ApproveWording(wording))
     }
 
     pub fn show_keyboard_page(&mut self, cx: &mut Context<Self>) {

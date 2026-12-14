@@ -387,13 +387,17 @@ pub struct Runbook {
     pub hint: String,
     pub on: bool,
     pub yours: bool,
+    pub icon: &'static str,
+    pub experimental: bool,
 }
+
+pub const RUNBOOK_FOLDER: &str = "~/Orbist/runbooks";
 
 pub trait RunbookSource {
     fn runbooks(&self) -> Vec<Runbook>;
     fn toggle_runbook(&self, name: &str);
     fn proposal(&self) -> Option<Vec<Fact>>;
-    fn approve_proposal(&self);
+    fn approve_proposal(&self, wording: Option<&str>);
     fn dismiss_proposal(&self);
 }
 

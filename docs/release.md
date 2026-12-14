@@ -4,6 +4,8 @@
 
 Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins, staged store testing, crew drain and channel protections. Orbist uses one Python 3 standard-library generator for every audience. One Astro site serves the landing page and docs. Verified installers cover desktop and headless machines. Automatic installation requires a separate opt-in.
 
+Track [N08 edge cases](edge-cases/n08.md) against [lane C](engine-plan.md#lane-c--native-execution-recovery-and-distribution). E01–E04 use the [release CLI tests](../scripts/release_notes_test.py). E05–E17 and E34 require platform evidence. E18–E33 are [pending updater journeys](../crates/sim/tests/n08_updates.rs) for consent, verification, crew drain, restart, rollback, fleet placement and notices.
+
 ## Release a source snapshot
 
 1. Add user-visible changes and reasoned exclusions to [the ledger](../release-notes/changes/). Follow the [pinning rules](../release-notes/releases/README.md) and commit the tag's immutable entry list. Regenerate `CHANGELOG.md` and review the store preview.

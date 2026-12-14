@@ -2,8 +2,8 @@
 
 use orbist_engine::execution::{
     Authentication, Channel, Endpoint, EndpointError, EndpointProfile, Harness, Host, Method,
-    Outbound, Probe, Reporter, Scrubbed, Scrubber, Settings, SignInError, Usage, connect,
-    open_reviewed, sign_ins,
+    Model, Outbound, Probe, Reporter, Scrubbed, Scrubber, Settings, SignInError, SlotError, Usage,
+    connect, launch_model, open_reviewed, refresh_models, select_model, sign_ins,
 };
 use orbist_store::Store;
 use secrecy::{ExposeSecret, SecretString};
@@ -199,4 +199,51 @@ fn review_custom_endpoint() {
     let shown = reason.value().to_string();
     assert!(shown.contains("refused"));
     assert!(!shown.contains(KEY));
+}
+
+#[test]
+fn refresh_model_slots() {
+    let directory = TempDir::new().unwrap();
+    let mut journal = Store::open(&directory.path().join("orbist.redb")).unwrap();
+    let model = |name: &str, reasoning: Option<&str>, speed: Option<&str>| Model {
+        name: name.into(),
+        reasoning: reasoning.map(str::to_owned),
+        speed: speed.map(str::to_owned),
+    };
+    let listing = [
+        model("large", Some("high"), None),
+        model("large", None, Some("fast")),
+        model("small", None, None),
+    ];
+    for harness in Harness::ALL {
+        refresh_models(&mut journal, harness, &listing).unwrap();
+        assert!(matches!(
+            select_model(
+                &mut journal,
+                "planner",
+                harness,
+                &model("ghost", None, None)
+            ),
+            Err(SlotError::Unlisted)
+        ));
+        select_model(&mut journal, "planner", harness, &listing[0]).unwrap();
+        select_model(&mut journal, "quick", harness, &listing[1]).unwrap();
+        assert_eq!(launch_model(&journal, "planner").unwrap(), listing[0]);
+
+        refresh_models(&mut journal, harness, &listing[2..]).unwrap();
+        for (slot, lost) in [("planner", "large high"), ("quick", "large fast")] {
+            let refusal = launch_model(&journal, slot).unwrap_err();
+            assert!(matches!(refusal, SlotError::Vanished(_)));
+            assert!(refusal.to_string().contains(lost), "{refusal}");
+        }
+        refresh_models(&mut journal, harness, &listing).unwrap();
+        assert!(launch_model(&journal, "planner").is_err());
+
+        select_model(&mut journal, "planner", harness, &listing[2]).unwrap();
+        assert_eq!(launch_model(&journal, "planner").unwrap(), listing[2]);
+    }
+    assert!(matches!(
+        launch_model(&journal, "empty"),
+        Err(SlotError::Unselected)
+    ));
 }

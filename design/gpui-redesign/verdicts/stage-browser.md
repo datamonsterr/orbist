@@ -1,13 +1,12 @@
 # stage-browser
 
 Verdict: pass
-Score: 84
+Score: 88
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
 
-1. Header (board: Held pill with reason, expand, close): Working pill with truncated sentence, expand and close present. Minor.
-2. Chrome row: back, forward, reload, URL with warning glyph, Not secure, Ctrl+L keycap, Take control, lava Stop browser, more button all present. Matches.
-3. Crewmate pointer (board: mark with name chip at pointer, button shape in lit card): "Codex" label with pointer sits inside the lit card; no button skeleton. Minor.
-4. Page picture (board: avatar circle, filled title block, wide bottom card): simpler skeleton, no avatar, no bottom card, large empty lower area. Minor.
-5. Lit card uses ember outline rather than glow. Minor.
-6. Matches: Back to the card with Esc keycap, status sentence with dot, tabs with number keys, Browser tab with host.
+1. Top bar (board: orbist project control, no tabs/keycaps): capture shows Global/Orbist/Fieldnotes project tabs with Ctrl+ keycaps and right rail; design.md main-shell chrome, not a stage defect. Minor.
+2. Header (board: Held pill with reason): Working pill with truncated sentence; sample data. Minor.
+3. Card position/width slightly narrower than the board due to the side rails. Minor.
+4. Page picture: skeleton with avatar circle, ember-glow lit card, crewmate mark with name chip, wide bottom card all present now; lower empty area is larger than the board. Minor.
+5. Matches: Back to the card with Esc keycap, status sentence with dot, tabs with number keys, Browser tab with host, chrome row with Not secure, Ctrl+L keycap, Take control, lava Stop browser, more button.

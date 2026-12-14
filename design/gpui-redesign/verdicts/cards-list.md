@@ -3,11 +3,11 @@
 Verdict: pass
 Score: 83
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
 
-1. List (Stg-Stack list: icon tile, title, mono key, selected row highlighted, Put every card aside with key): two rows ORB-25 and ORB-22, first highlighted, Put every card aside with Ctrl+Alt+X keycap. Fewer rows is sample data. Severity: none.
-2. Put aside group (board: dashed rule, chevron, count): present as "Put aside · 1". Severity: none.
-3. Row meta (board: key and age): key plus mono age shown on both rows. Severity: none.
-4. View switch (board: inside card): sits above the card as a separate row with Alt keycaps. Severity: minor.
-5. Icon tiles (board: attention triangle in lava, others neutral): matches; shape distinguishes without colour. Severity: none.
-6. Card is short with void below; board card fills a panel. Severity: minor.
+1. List rows (Stg-Stack list: icon tile, title, mono key, selected row highlighted): two rows ORB-25 and ORB-22, first highlighted, attention triangle in lava, other neutral; shapes distinguish without colour. Fewer rows is sample data. None.
+2. Header (board: view switch and Put every card aside with key): present with Ctrl+Alt+X keycap and Esc. None.
+3. Put aside group (board: dashed rule, chevron, count): present as "Put aside · 1". None.
+4. Row meta (board: key and age): mono key plus age on both rows; board shows one or the other. Minor.
+5. Card is short and content-height; board card fills a fixed panel. Minor.
+6. Tokens: void, hairlines, Space Grotesk, mono data, no emoji. None.

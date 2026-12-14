@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
 
 1. Details (board: Where it lives has no icon): capture adds one. Minor.
 2. Runs on row (board: no icon): capture has one. Minor.

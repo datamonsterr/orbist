@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
 
 1. Panel (Stg-Search, design.md Command search): input with Esc keycap, grouped Commands, Cards, Settings, Tasks, footer keys all present; panel a little narrower than the board and sits higher. Severity: minor.
 2. Commands (board: Open task board, Open knowledge, Move my projects over): app lists Open cards, Settings, Switch first mate; fixture or command-set nuance. Severity: minor.

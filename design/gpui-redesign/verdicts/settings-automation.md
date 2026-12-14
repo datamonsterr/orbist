@@ -3,10 +3,11 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
 
-1. Rule list (Set-Automation, design.md Automation): trigger icon tile, name, project chip, next run, state dot and chevron per row; Pause all switch at top right; Kept running list with Check and lava Remove. Matches. Severity: none.
-2. Search field lacks the search icon and the "/" keycap shown on the board. Severity: minor.
-3. Morning review shows a hollow ring and dim row where the board shows an active dot; Release day check shows a pause glyph. State is readable without colour. Severity: minor.
-4. Title block sits lower; row meta values are left-aligned rather than right-aligned before the dot. Severity: minor.
-5. Kept running meta ("checked 2m ago") is Space Grotesk; board uses mono for the value. Severity: minor.
+1. Search field (Set-Automation board: search icon and "/" keycap): capture has neither. Minor.
+2. Row state cues (board: cyan dot and cyan-lit trigger tile on active rows): Morning review shows a hollow ring and unlit tile (draft sample state), Release day check a pause glyph; state is readable by shape. Minor.
+3. Title block sits lower than the board and the Pause all switch sits level with the title, not the subtitle. Minor.
+4. Row meta (board: right-aligned time before the dot): left-aligned in capture. Minor.
+5. Kept running meta "checked 2m ago" is Space Grotesk; board sets it in mono. Minor.
+6. Matches: Pause all switch, New automation with N keycap in cyan outline, trigger icon tiles, project chips in mono, chevrons, Check and lava Remove, sentence-case copy.

@@ -1,11 +1,11 @@
 # card-action
 
 Verdict: pass
-Score: 89
+Score: 90
 Majors: 0
-Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
+Desktop tree: `c3c26be7cfbb0ee89275efc71af3edb0f9b3cd67`
 
-1. Head tile, ice "Required action" chip, warning consequence line, WHY YOU / TARGET rows, command well with "$" and Copy, "Done when the command exits with status 0.", I ran it (Ctrl+.) and Run in Terminal (Ctrl+R) filled: match Crd-Actions and design.md required action. Severity: none.
-2. Keycaps read Ctrl where the board shows the Cmd glyph; platform difference. Severity: minor.
-3. Reply row sits above the footer; board has none on a required action. Command well is nested in an extra bordered box. Severity: minor.
-4. Stack chrome wraps the card; board shows the card alone. Severity: minor.
+1. Whole card, Crd-Actions required action and design.md required action: head tile, ice Required action chip, warning consequence line, WHY YOU / TARGET rows, command well with $ and Copy, done-when text, I ran it (Ctrl+.) and Run in Terminal (Ctrl+R) bottom-right on keys, reply row. Matches board. Severity: none.
+2. Reply row, Find / Point at / Maximize / Put aside chips and the 1/2 pager sit inside the card; board has none (stack chrome, design.md Cards). Severity: minor.
+3. Stack chrome (List / Stack / Conversation tabs, Esc) wraps the card; board shows the bare card. Severity: minor.
+4. Footer text wraps to two lines ("Done when the command exits with / status 0.") and the command well sits in an extra outer frame; board keeps one tidy well. Severity: minor.

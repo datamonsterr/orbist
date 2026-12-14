@@ -412,6 +412,15 @@ pub fn notes() -> Vec<Card> {
     };
     vec![
         note("diff", "Fix the iOS framework search path")
+            .verdict("Ready to merge")
+            .patch(
+                "queue.rs",
+                &[
+                    "- let retries = 1;",
+                    "+ let retries = policy.retries();",
+                    "+ queue.hold_until(retries);",
+                ],
+            )
             .claims(&[
                 "App and widget open before iOS 26",
                 "Signing untouched",

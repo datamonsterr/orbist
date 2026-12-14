@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use super::Shell;
-use super::common::{button, control, icon, keycap, mono, size_of};
+use super::common::{button, control, icon, mono, size_of};
 use super::figures::tone_color;
 use crate::card::{Card, Chip, Fact, Figure, Spot, Step, StepState, Tone, mask};
 use crate::deck::Answer;
@@ -127,8 +127,13 @@ pub fn stepper(shell: &Shell, card: &Card, steps: &[Step], cx: &mut Context<Shel
         |id: &'static str, name: &'static str, glyph: &str, to: usize, cx: &mut Context<Shell>| {
             let card = card.id.clone();
             button(id, name)
-                .p(px(4.0))
-                .child(keycap(glyph.to_owned()))
+                .size(px(24.0))
+                .justify_center()
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_size(size_of(14.0))
+                .child(glyph.to_owned())
                 .on_click(cx.listener(move |shell, _, _, cx| {
                     shell.deck.set_step(&card, to);
                     cx.notify();

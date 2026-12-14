@@ -1,9 +1,11 @@
+mod command;
 mod error;
 mod identity;
 mod message;
 mod pairing;
 mod version;
 
+pub use command::{Capture, Command, Order, RequestId};
 pub use error::{ProtocolError, Refusal};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
 pub use message::{

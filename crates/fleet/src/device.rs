@@ -10,7 +10,10 @@ use orbist_protocol::{
 use orbist_store::{Scope, Store};
 use serde::{Deserialize, Serialize};
 
-use crate::{CAPABILITIES, PROGRESS_STEPS, ReplicaError, SessionError, durable::put};
+use crate::{
+    CAPABILITIES, PROGRESS_STEPS, ReplicaError, SessionError, consensus::admits_generation,
+    durable::put,
+};
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -226,7 +229,7 @@ impl Device {
                 generation,
                 standbys,
             } => {
-                if generation < self.generation {
+                if !admits_generation(self.generation, generation) {
                     return Err(SessionError::Refused(Refusal::StaleGeneration));
                 }
                 self.generation = generation;

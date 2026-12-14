@@ -8,4 +8,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+orbist-domain = { path = "../domain" }
 orbist-fleet = { path = "../fleet" }
+orbist-protocol = { path = "../protocol" }
+orbist-store = { path = "../store" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

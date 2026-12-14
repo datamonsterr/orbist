@@ -145,3 +145,34 @@ async fn a_promoted_standby_keeps_trust_and_workers_refuse_the_old_home() {
     old.assign(&transport.local_identity().node_key, attempt())
         .unwrap_err();
 }
+
+#[tokio::test]
+async fn a_sleeping_standby_does_not_refuse_worker_heartbeats() {
+    let voters = topology(&["a", "b"], None);
+    let [a, b] = ["a", "b"].map(|id| Link::new(replica(id, &voters)));
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let transport = network.bind(identity("box"), address(2));
+    let mut coordinator = Coordinator::restore(
+        identity("home"),
+        address(1),
+        Replicated::new(a.clone(), links(&[&b])),
+    )
+    .unwrap();
+    let mut device = worker(&scratch("asleep").join("ledger.redb"));
+    device.accept_offer(
+        coordinator
+            .issue_offer("box", Role::Worker, Timestamp(1000))
+            .unwrap(),
+    );
+    sync(&mut coordinator, &home, &mut device, &transport)
+        .await
+        .unwrap();
+    b.sever();
+    sync(&mut coordinator, &home, &mut device, &transport)
+        .await
+        .unwrap();
+    coordinator
+        .assign(&transport.local_identity().node_key, attempt())
+        .unwrap_err();
+}

@@ -42,3 +42,23 @@ fn evidence<'a>(candidate: &'a str, votes: &'a [&'a str]) -> PromotionEvidence<'
         authorization: PromotionAuthorization::VerifiedVotes(votes),
     }
 }
+
+#[test]
+fn a_majority_may_restore_the_deposed_leader_but_an_operator_may_not() {
+    let topology = CommittedTopology {
+        data_voters: &["a", "b", "c"],
+        witness: None,
+        leader: "a",
+        epoch: 1,
+    };
+    assert_eq!(
+        admit_promotion(&topology, &evidence("a", &["a", "b"])),
+        Ok(())
+    );
+    let mut handoff = evidence("a", &[]);
+    handoff.authorization = PromotionAuthorization::PlannedHandoff;
+    assert_eq!(
+        admit_promotion(&topology, &handoff),
+        Err(PromotionBlock::IneligibleCandidate)
+    );
+}

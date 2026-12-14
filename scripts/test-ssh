@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+import json
+import os
+from pathlib import Path
+import re
+import shlex
+import subprocess
+import sys
+import tarfile
+import tempfile
+
+
+RUN_TESTS = r'''
+set -eu
+if [ "$(uname -sm)" != "Linux x86_64" ]; then
+    echo 'test-ssh: remote host must be Linux x86_64' >&2
+    exit 1
+fi
+umask 077
+dir=$(mktemp -d /tmp/orbist-tests.XXXXXXXXXX)
+trap 'rm -rf -- "$dir"' EXIT
+trap 'exit 1' HUP INT TERM
+cd "$dir"
+export HOME="$dir"
+tar -xf -
+status=0
+for test in ./test-*; do
+    "$test" --quiet </dev/null || status=$?
+done
+exit "$status"
+'''
+
+REMOTE = "sh -c " + shlex.quote(f'''
+set -eu
+export PATH=/usr/bin:/bin
+set -- env -i PATH=/usr/bin:/bin sh -c {shlex.quote(RUN_TESTS)}
+uid=$(id -u)
+if [ "$uid" = 0 ]; then
+    gid=$(id -g nobody)
+    set -- setpriv --reuid=nobody --regid="$gid" --clear-groups --no-new-privs "$@"
+fi
+exec "$@"
+''')
+
+
+def build_tests():
+    repo = Path(__file__).resolve().parent.parent
+    executables = set()
+    with subprocess.Popen(
+        ["cargo", "test", "--locked", "--workspace", "--no-run", "--message-format=json"],
+        cwd=repo, stdout=subprocess.PIPE, text=True,
+    ) as cargo:
+        for line in cargo.stdout:
+            try:
+                message = json.loads(line)
+            except json.JSONDecodeError:
+                sys.stderr.write(line)
+                continue
+            if not isinstance(message, dict):
+                continue
+            if message.get("reason") == "compiler-message":
+                sys.stderr.write(message["message"].get("rendered") or "")
+            if (message.get("reason") == "compiler-artifact" and message.get("executable")
+                    and (message["profile"]["test"] or "test" in message["target"]["kind"])):
+                executables.add(repo / message["executable"])
+    if cargo.returncode:
+        sys.exit(cargo.returncode)
+    if not executables:
+        sys.exit("test-ssh: Cargo produced no test executables")
+    return sorted(executables)
+
+
+def main(hosts):
+    if not hosts or any(not re.fullmatch(r"(?:\w[\w.-]*@)?[\w:][\w.:-]*", host, re.ASCII)
+                        for host in hosts):
+        sys.exit("usage: scripts/test-ssh [user@]host [[user@]host ...]")
+
+    executables = build_tests()
+    status = 0
+    with tempfile.TemporaryFile() as bundle:
+        with tarfile.open(fileobj=bundle, mode="w") as archive:
+            for number, executable in enumerate(executables, 1):
+                with executable.open("rb") as binary:
+                    entry = tarfile.TarInfo(f"test-{number}")
+                    entry.size = os.fstat(binary.fileno()).st_size
+                    entry.mode = 0o700
+                    archive.addfile(entry, binary)
+        for host in hosts:
+            print(f"Running tests on {host}", flush=True)
+            bundle.seek(0)
+            result = subprocess.run(
+                ["ssh", "-T", "-a", "-x", "-o", "ClearAllForwardings=yes",
+                 "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes", "--", host, REMOTE],
+                stdin=bundle,
+            )
+            if result.returncode:
+                print(f"test-ssh: {host} failed (exit {result.returncode})", file=sys.stderr)
+                status = result.returncode
+    return status
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main(sys.argv[1:]))
+    except OSError as error:
+        sys.exit(f"test-ssh: {error}")

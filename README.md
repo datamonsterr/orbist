@@ -8,7 +8,7 @@ Use Global for a briefing across projects. Switch tabs to continue a project’s
 
 ## Develop
 
-Open `design/gpui-redesign/orbist.html` in a browser for the standalone design preview with sample data. The [acceptance map](docs/acceptance.md) separates implemented rules from the journeys still needed.
+See [development setup](docs/development.md). Open `design/gpui-redesign/orbist.html` in a browser for the standalone design preview with sample data. The [acceptance map](docs/acceptance.md) separates implemented rules from the journeys still needed.
 
 Install Rust with rustfmt and Clippy. Run from a Git checkout with Bash and Python 3.
 

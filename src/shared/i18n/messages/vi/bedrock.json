@@ -1,0 +1,22 @@
+{
+  "bedrockAddressInvalid": "Không thể dùng địa chỉ đó: hãy nhập đầy đủ, bắt đầu bằng https://, không có thông tin đăng nhập, chuỗi truy vấn hay dấu #.",
+  "bedrockAddressMoved": "{host} hiện trỏ đến một nơi khác với lúc bạn phê duyệt. Hãy đăng nhập lại vào Amazon Bedrock để phê duyệt.",
+  "bedrockAddressNotFound": "Không tìm thấy {host}.",
+  "bedrockAddressPlainHttp": "http thường chỉ dùng cho địa chỉ trên máy tính này: hãy dùng địa chỉ https của tổ chức bạn.",
+  "bedrockAddressRefused": "{host} trỏ đến một nơi mà Orbist không kết nối tới.",
+  "bedrockSecureConnectionFailed": "Không thể thiết lập kết nối bảo mật đến {host}. Hãy kiểm tra xem máy tính này có tin cậy chứng chỉ của máy chủ đó không.",
+  "bedrockSignInAddress": "Nhập địa chỉ Amazon Bedrock của tổ chức bạn.",
+  "bedrockSignInApproveLocal": "Các yêu cầu sẽ đi đến {host}, trên máy tính này.",
+  "bedrockSignInApprovePrivate": "Các yêu cầu sẽ đi đến {host}, trong mạng của tổ chức bạn.",
+  "bedrockSignInApprovePublic": "Các yêu cầu sẽ đi đến {host}, trên internet công cộng.",
+  "bedrockSignInChooseWhere": "Chọn nơi gửi các yêu cầu Amazon Bedrock.",
+  "bedrockSignInFromClaudeSettings": "Đã điền sẵn từ cài đặt Claude Code của bạn.",
+  "bedrockSignInFromOrganization": "Đã điền sẵn từ cài đặt Claude Code của tổ chức bạn.",
+  "bedrockSignInNoKey": "Không cần khóa: địa chỉ của tổ chức tôi sẽ ký các yêu cầu",
+  "bedrockSignInOrganization": "Địa chỉ của tổ chức tôi",
+  "bedrockSignInSend": "Gửi yêu cầu đến đó",
+  "bedrockSignInSettingsNoKey": "Cài đặt Claude Code này gửi các yêu cầu Amazon Bedrock mà không cần khóa.",
+  "bedrockSignInStraightToAws": "Trực tiếp đến AWS",
+  "bedrockSignInWhere": "Nên gửi các yêu cầu Amazon Bedrock đến đâu?",
+  "bedrockUnreachable": "Không thể liên lạc với {host}. Hãy kiểm tra mạng và địa chỉ của bạn."
+}

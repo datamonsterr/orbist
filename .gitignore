@@ -1,3 +1,20 @@
 /target/
 /.env
 /.env.worktree-*
+
+# Local Xcode, SwiftPM and iOS signing files
+/ios/**/xcuserdata/
+/ios/**/DerivedData/
+/ios/**/build/
+/ios/**/.build/
+/ios/**/.swiftpm/
+/ios/**/*.xcresult/
+/ios/**/*.xcarchive/
+/ios/**/*.ipa
+/ios/**/*.mobileprovision
+/ios/**/*.p12
+/ios/**/*.p8
+
+# ios/README.md archive and Tailscale library
+/Orbist.xcarchive/
+/ts/

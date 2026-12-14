@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- INF-4794: the notification part reads the app's push key from the push group, never the app's own keychain group. -->
+<!-- INF-7419: the glance group second is where it writes the widget's push slot from each push (docs/ios.md, "The Home Screen widget"). -->
+<key>keychain-access-groups</key><array><string>$(AppIdentifierPrefix)dev.orbist.ios.push</string><string>$(AppIdentifierPrefix)dev.orbist.ios.glance</string></array>
+</dict></plist>

@@ -1,0 +1,29 @@
+{
+  "entries": [
+    {
+      "id": "mobile-companion",
+      "kind": "feature",
+      "area": "mobile",
+      "title": "Pair your phone with a Unix computer",
+      "body": "Scan the one-time pairing code and confirm the computer. Exchange messages with a person at the terminal, answer questions and annotate notes. Revoke access from the terminal.",
+      "docsPages": []
+    },
+    {
+      "id": "mobile-connected-alerts",
+      "kind": "feature",
+      "area": "mobile",
+      "title": "Get new-card alerts while connected",
+      "body": "Opt in on iOS or Android for alerts that keep card contents private. Background push is unavailable.",
+      "docsPages": []
+    },
+    {
+      "id": "mobile-compact-layouts",
+      "kind": "improvement",
+      "area": "mobile",
+      "title": "Read and reply on smaller screens",
+      "body": "The composer, cards and note controls adapt to narrow screens and landscape on iOS and Android.",
+      "docsPages": []
+    }
+  ],
+  "exclusions": []
+}

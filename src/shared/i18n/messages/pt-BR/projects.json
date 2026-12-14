@@ -1,0 +1,114 @@
+{
+  "projectsAddressDiffers": "O app encontrou na pasta deste projeto um endereço diferente do que tinha salvo.",
+  "projectsAddressKept": "Até você aplicar a mudança, o projeto mantém o endereço salvo.",
+  "projectsContributionBuildLocally": {
+    "plural": "count",
+    "one": "{count} tarefa em {project} agora é feita localmente, sem solicitação de pull.",
+    "many": "{count} tarefas em {project} agora são feitas localmente, sem solicitação de pull.",
+    "other": "{count} tarefas em {project} agora são feitas localmente, sem solicitação de pull."
+  },
+  "projectsHost": "o host do projeto",
+  "projectsMoveAfterNew": "Um projeto próprio ({key})",
+  "projectsMoveAfterRevive": "Seu próprio projeto de novo ({key})",
+  "projectsMoveApply": "Aplicar mudança",
+  "projectsMoveAsks": {
+    "plural": "count",
+    "one": "Seu imediato pede para mover este repositório. Nada muda até você clicar em “Aplicar mudança”.",
+    "many": "Seu imediato pede para mover estes repositórios. Nada muda até você clicar em “Aplicar mudança”.",
+    "other": "Seu imediato pede para mover estes repositórios. Nada muda até você clicar em “Aplicar mudança”."
+  },
+  "projectsMoveAutomations": {
+    "plural": "count",
+    "one": "{count} automação sobre os projetos que saem da lista passa a ser sobre {project}.",
+    "many": "{count} automações sobre os projetos que saem da lista passam a ser sobre {project}.",
+    "other": "{count} automações sobre os projetos que saem da lista passam a ser sobre {project}."
+  },
+  "projectsMoveColumnAfter": "Depois do seu clique",
+  "projectsMoveColumnNow": "Projeto agora",
+  "projectsMoveColumnRepository": "Repositório",
+  "projectsMoveDirections": "As diretrizes salvas para qualquer repositório de {project} passam a valer para todos eles, inclusive estes.",
+  "projectsMoveFileRules": {
+    "plural": "count",
+    "one": "{count} automação dos arquivos dos repositórios movidos vai para {project} desligada; ligue-a de novo lá.",
+    "many": "{count} automações dos arquivos dos repositórios movidos vão para {project} desligadas; ligue cada uma de novo lá.",
+    "other": "{count} automações dos arquivos dos repositórios movidos vão para {project} desligadas; ligue cada uma de novo lá."
+  },
+  "projectsMoveFinishedTasks": {
+    "plural": "count",
+    "one": "{count} tarefa concluída vai junto, com a chave mantida.",
+    "many": "{count} tarefas concluídas vão junto, com as chaves mantidas.",
+    "other": "{count} tarefas concluídas vão junto, com as chaves mantidas."
+  },
+  "projectsMoveKeeps": "Cada um mantém nome, pasta e ajustes.",
+  "projectsMoveLeaves": {
+    "plural": "count",
+    "one": "Este projeto sai da lista de projetos, e ninguém poderá usar a chave dele de novo:",
+    "many": "Estes {count} de projetos saem da lista de projetos, e ninguém poderá usar as chaves deles de novo:",
+    "other": "Estes {count} projetos saem da lista de projetos, e ninguém poderá usar as chaves deles de novo:"
+  },
+  "projectsMoveListMore": {
+    "plural": "count",
+    "one": "{first} e mais {count}",
+    "many": "{first} e mais {count}",
+    "other": "{first} e mais {count}"
+  },
+  "projectsMoveListTwo": "{first} e {second}",
+  "projectsMoveNoOpenTask": "Nenhuma tarefa aberta é movida.",
+  "projectsMoveNoTask": "Nenhuma tarefa é movida.",
+  "projectsMoveNotNow": "Agora não",
+  "projectsMoveOpenTasks": {
+    "plural": "count",
+    "one": "{count} tarefa aberta entra em {project}, com a chave mantida:",
+    "many": "{count} tarefas abertas entram em {project}, com as chaves mantidas:",
+    "other": "{count} tarefas abertas entram em {project}, com as chaves mantidas:"
+  },
+  "projectsMoveTitleInto": "Mover {repositories} para {project}?",
+  "projectsMoveTitleOwn": "Mover {repositories} para um projeto próprio?",
+  "projectsPickerAll": "Todos os projetos",
+  "projectsPickerCancel": "Cancelar",
+  "projectsPickerClear": "Limpar",
+  "projectsPickerCount": {
+    "plural": "count",
+    "one": "{count} de {total} escolhido",
+    "many": "{count} de {total} escolhidos",
+    "other": "{count} de {total} escolhidos"
+  },
+  "projectsPickerList": "Projetos",
+  "projectsPickerNoMatch": "Nenhum projeto corresponde",
+  "projectsPickerNone": "Escolha pelo menos um projeto",
+  "projectsPickerSave": "Salvar",
+  "projectsPickerSearch": "Buscar por nome ou chave",
+  "projectsPickerSelectShown": "Escolher todos os mostrados",
+  "projectsPickerSelected": "Projetos escolhidos",
+  "projectsSetupBatchAdd": "Adicionar projetos",
+  "projectsSetupBatchLead": "Seu imediato pede para adicionar estes projetos. Desmarque os que quiser pular ou abra uma linha para mudar as configurações. Nada muda até você clicar em “Adicionar projetos”.",
+  "projectsSetupBatchListLegend": "Projetos para adicionar",
+  "projectsSetupBatchSuggested": "Sugerido",
+  "projectsSetupBatchTitle": {
+    "plural": "count",
+    "one": "Adicionar {count} projeto?",
+    "many": "Adicionar {count} projetos?",
+    "other": "Adicionar {count} projetos?"
+  },
+  "projectsSetupBatchWork": "Assim que forem adicionados, seu imediato inicia este trabalho: {work}",
+  "projectsSetupDeliveryDirectPr": "Solicitações de pull",
+  "projectsSetupDeliveryLocalOnly": "Mesclagem local",
+  "projectsSetupDeliveryQueuePr": "Solicitações de pull em lote",
+  "projectsSetupLeftFolder": "A pasta dele ainda está na sua pasta de projetos, então adicioná-lo vincula essa pasta em vez de clonar o projeto de novo.",
+  "projectsSetupWorkLead": "“Iniciar” adiciona {name} aos seus projetos e um tripulante começa o trabalho. Nada muda até você clicar em “Iniciar”.",
+  "projectsSetupWorkLeadInto": "“Iniciar” adiciona o repositório {name} a {project} (chave {key}) e um tripulante começa o trabalho. Nada muda até você clicar em “Iniciar”.",
+  "projectsSetupWorkStart": "Iniciar",
+  "projectsSetupWorkSuggested": "Configurações sugeridas · {delivery} · {autonomy} · {care}",
+  "projectsSetupWorkTitleClone": "{work} em um clone de {name}?",
+  "projectsSetupWorkTitleFolder": "{work} em {name}?",
+  "projectsSetupWorkTitleNew": "{work} em um novo projeto?",
+  "projectsTagCount": {
+    "plural": "count",
+    "one": "{count} projeto",
+    "many": "{count} de projetos",
+    "other": "{count} projetos"
+  },
+  "projectsTagTitle": "Mostrado só em {projects}",
+  "projectsWorkingBranchMissing": "{branch} não é um branch onde este projeto vive, então o trabalho não pode começar dele.",
+  "projectsWorkingBranchUpdate": "{name} precisa ser atualizado antes que o trabalho novo possa começar de {branch}."
+}

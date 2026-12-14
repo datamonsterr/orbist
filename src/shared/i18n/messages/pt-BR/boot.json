@@ -1,0 +1,5 @@
+{
+  "bootOffRunAgain": "Execute isto de novo para pará-la.",
+  "bootOffStopRefusedLinux": "O Orbist não inicia mais ao ligar como {user}, mas o systemd não parou a execução em andamento: {reason}",
+  "bootOffStopRefusedMac": "O launchd não parou a execução do Orbist, então ele ainda inicia ao ligar como {user}: {reason}"
+}

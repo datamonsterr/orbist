@@ -1,0 +1,69 @@
+@import '@fontsource-variable/space-grotesk';
+@import '@fontsource-variable/jetbrains-mono';
+
+:root {
+  --void: #05070d;
+  --chrome: #080b13;
+  --surface: #0a0e18;
+  --raised: #0f1424;
+  --ink: #e9eef8;
+  --secondary: #98a4bd;
+  --muted: #67748f;
+  --line: rgba(150, 180, 255, 0.14);
+  --cyan: #7fdcff;
+  --ember: #ffa257;
+  --lava: #ff7967;
+  --sl-font: 'Space Grotesk Variable', sans-serif;
+  --sl-font-mono: 'JetBrains Mono Variable', monospace;
+  --sl-color-black: var(--void);
+  --sl-color-white: var(--ink);
+  --sl-color-gray-1: var(--ink);
+  --sl-color-gray-2: #c4cde0;
+  --sl-color-gray-3: var(--secondary);
+  --sl-color-gray-4: var(--muted);
+  --sl-color-gray-5: var(--raised);
+  --sl-color-gray-6: var(--surface);
+  --sl-color-bg-nav: var(--chrome);
+  --sl-color-bg-sidebar: var(--chrome);
+  --sl-color-hairline: var(--line);
+  --sl-color-hairline-light: var(--line);
+  --sl-color-hairline-shade: var(--line);
+  --sl-color-accent-low: #112937;
+  --sl-color-accent: var(--cyan);
+  --sl-color-accent-high: var(--cyan);
+  --sl-sidebar-width: 17rem;
+}
+
+:root[data-theme='light'] {
+  --sl-color-black: #fff;
+  --sl-color-white: #101728;
+  --sl-color-gray-1: #192337;
+  --sl-color-gray-2: #28374d;
+  --sl-color-gray-3: #44546c;
+  --sl-color-gray-4: #596780;
+  --sl-color-gray-5: #dfe7ef;
+  --sl-color-gray-6: #edf2f8;
+  --sl-color-bg-nav: #f6f9fc;
+  --sl-color-bg-sidebar: #f6f9fc;
+  --line: #d6dfe9;
+  --sl-color-accent-low: #d6f3ff;
+  --sl-color-accent: #005e80;
+  --sl-color-accent-high: #004961;
+}
+
+.site-title {
+  font-size: 24px;
+  font-weight: 300;
+  letter-spacing: -.035em;
+  color: var(--sl-color-white);
+  gap: 4px;
+}
+.site-title img { border-radius: 8px; }
+.sl-container :is(h1,h2,h3,h4,strong), .sidebar-content :is(summary,.large) { font-weight: 500; }
+h1 { letter-spacing: -.035em; }
+.sidebar-content a { padding-block: 4px; min-height: 32px; }
+.sidebar-content a[aria-current='page'] {
+  background: var(--sl-color-accent-low);
+  color: var(--sl-color-accent-high);
+  font-weight: 500;
+}

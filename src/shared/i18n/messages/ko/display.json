@@ -1,0 +1,7 @@
+{
+  "displayXvfbFailed": "이 컴퓨터에 Xvfb가 설치되어 있지만 시작되지 않았어요. Orbist를 화면 없이 실행하려면 Xvfb가 필요해요.",
+  "displayXvfbFix": "Xvfb가 시작되지 않는 원인을 해결한 다음 이 명령을 다시 실행하세요.",
+  "displayXvfbSaid": "Xvfb 메시지: {said}",
+  "displayXvfbSilent": "Xvfb가 이유를 알리지 않고 멈췄어요.",
+  "displayXvfbSlow": "Orbist가 기다리기를 멈췄을 때 Xvfb는 아직 시작 중이었어요."
+}

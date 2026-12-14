@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">QR コードを一度スキャンし、接続先のコンピューターを確認してください。</string>
+    <string name="pairing_command">コンピュータで実行中の Orbist コンパニオンに pair と入力すると、QR コードが表示されます。</string>
+    <string name="pairing_nearby">近くにコンピュータが見つかりません。QR コードはスキャンできます。</string>
+    <string name="pairing_paste">スキャンできない場合は、コンピュータの使い捨て参加リンクを貼り付けてください。</string>
+    <string name="pairing_guide">コンピュータとのペアリング方法</string>
+    <string name="live_alerts_description">このコンピュータにフルアクセス権で接続中のみ、新しいカードの通知を受け取ります。アプリの一時停止中はプッシュ通知が届きません。</string>
+    <string name="live_alerts_enable">リアルタイム通知をオンにする</string>
+    <string name="live_alerts_disable">リアルタイム通知をオフにする</string>
+    <string name="live_alerts_system">アプリ内通知とシステム通知</string>
+    <string name="live_alerts_in_app">アプリ内のみ</string>
+</resources>

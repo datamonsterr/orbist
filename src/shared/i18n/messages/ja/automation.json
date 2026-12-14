@@ -1,0 +1,36 @@
+{
+  "automationEventsSkipped": "スキップしたイベント",
+  "automationKeptOffer": "自動化はこれから、「{offer}」にカードなしで「{choice}」と答えます - {rule}",
+  "automationLooksFailing": "{since} から新しいイベントの確認がすべて失敗しているため、一等航海士には何も届いていません。確認が成功すると自動的に再開します。",
+  "automationLooksFailingAnswer": "最新の応答: {reason}",
+  "automationNotesCarried": "自動化「{rule}」のメモは、このタスクに渡されたあとで変わりました。このタスクが加えた行のうち新しいメモにないものは、この自動化の次のタスクに渡されます",
+  "automationPanelActiveCount": {
+    "plural": "count",
+    "other": "{count}件が有効"
+  },
+  "automationPanelEmpty": "自動化はまだありません",
+  "automationPanelKeptCount": {
+    "plural": "count",
+    "other": "{count}件が継続中"
+  },
+  "automationPanelKeptHeading": "継続中のジョブ",
+  "automationPanelKeptRow": "{label} · {computer} · 設定で開く",
+  "automationPanelListLabel": "自動化",
+  "automationPanelPausedCount": {
+    "plural": "count",
+    "other": "{count}件が一時停止中"
+  },
+  "automationPanelUnreadableSummary": "読み取れません",
+  "automationRunAlsoSkipped": "{count}件スキップ",
+  "automationRunFound": "見つかったこと: {words}",
+  "automationRunSkipped": {
+    "plural": "count",
+    "other": "{count}件のイベント、{date}"
+  },
+  "automationRunSkippedState": "スキップ",
+  "automationScreenedNote": "一等航海士には送っていません。判断モデルが、これらのイベントはこの自動化の条件に明らかに当てはまらないと判断しました。",
+  "automationStateFailing": "失敗中",
+  "automationWaitsFor": "条件",
+  "automationWaitsForNote": "一等航海士はこの条件に当てはまるイベントにだけ対応します。設定でイベントの選別がオンのあいだ、この条件に明らかに当てはまらないイベントは一等航海士に届かず、この自動化の履歴には残ります。",
+  "automationWaitsForPlaceholder": "すべてのイベント"
+}

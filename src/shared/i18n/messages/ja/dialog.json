@@ -1,0 +1,13 @@
+{
+  "dialogAdd": "追加",
+  "dialogAttach": "添付",
+  "dialogCancel": "キャンセル",
+  "dialogChoose": "選択",
+  "dialogExport": "書き出す",
+  "dialogLeaveIt": "そのままにする",
+  "dialogOnceClosedDetail": "そのウインドウを使ってください。ウインドウが前面に出てこない場合は、まだ作業を終えている途中かもしれません。閉じたあとに、ここで Orbist を開けます。",
+  "dialogOpenInDock": "Orbist はすでに開いています。",
+  "dialogOpenInDockDetail": "Dock の Orbist をクリックすると、ウインドウが表示されます。",
+  "dialogOpenOnceClosed": "閉じたらここで開く",
+  "dialogSandboxOffPackageDetail": "サンドボックスは、Web ページとカードをコンピューターのほかの部分から切り離します。このシステムでは、コンテナーの中のように Orbist がサンドボックスを作れないため、Orbist はサンドボックスなしで動きます。"
+}

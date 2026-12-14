@@ -1,0 +1,14 @@
+{
+  "pastEndingAnOption": "uma opção",
+  "pastEndingAuthorWithdrawal": "Retirado pelo autor",
+  "pastEndingChosenAutomatically": "Decidido automaticamente: {label}",
+  "pastEndingCrewmateChose": "O tripulante dela escolheu {label}",
+  "pastEndingDismissed": "Fechado sem escolha",
+  "pastEndingDuplicate": "Fechado como duplicado",
+  "pastEndingFirstmateChose": "Seu imediato escolheu {label}",
+  "pastEndingHostWithdrawal": "Removido pelo app",
+  "pastEndingSettledByReply": "Resolvido pela sua resposta",
+  "pastEndingTaskRetired": "Removido quando a tarefa terminou",
+  "pastEndingUnknown": "Fechado",
+  "pastEndingYouChose": "Você escolheu {label}"
+}

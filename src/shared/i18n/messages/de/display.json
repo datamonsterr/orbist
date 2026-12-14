@@ -1,0 +1,7 @@
+{
+  "displayXvfbFailed": "Xvfb ist auf diesem Computer installiert, ließ sich aber nicht starten, und Orbist braucht es, um ohne Bildschirm zu laufen.",
+  "displayXvfbFix": "Behebe, was Xvfb am Starten hindert, und führ diesen Befehl dann erneut aus.",
+  "displayXvfbSaid": "Xvfb meldete: {said}",
+  "displayXvfbSilent": "Xvfb hat sich beendet, ohne einen Grund zu nennen.",
+  "displayXvfbSlow": "Xvfb startete noch, als Orbist aufhörte, darauf zu warten."
+}

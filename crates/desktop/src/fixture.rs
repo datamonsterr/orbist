@@ -2,7 +2,7 @@ use crate::card::Card;
 use crate::cases::crew_card;
 use crate::fixture_settings::FixtureSettings;
 use crate::model::{
-    CrewState, Crewmate, FirstMate, PodSize, Provider, Quota, Speaker, Turn, Workspace,
+    CrewState, Crewmate, Event, FirstMate, PodSize, Provider, Quota, Speaker, Turn, Workspace,
 };
 use crate::settings::{Control, SettingsRow, SettingsSection};
 use crate::sources::SettingsSources;
@@ -453,6 +453,24 @@ impl Workspace for FixtureWorkspace {
 
     fn save_artifact(&self, _mate: &str, name: &str) -> Result<std::path::PathBuf, String> {
         Ok(std::path::Path::new("Downloads").join(name))
+    }
+
+    fn activity(&self, mate: &str) -> Vec<Event> {
+        if mate != "orbist" {
+            return Vec::new();
+        }
+        [
+            ("ORB-22", "landed, ready to review", "2h", CrewState::Landed),
+            ("ORB-26", "started step 5 of 9", "41m", CrewState::Working),
+            ("ORB-24", "asked a question", "9m", CrewState::Asking),
+        ]
+        .map(|(key, text, age, state)| Event {
+            key: key.to_owned(),
+            text: text.to_owned(),
+            age: age.to_owned(),
+            state,
+        })
+        .to_vec()
     }
 
     fn task_tags(&self, key: &str) -> Vec<String> {

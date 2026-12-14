@@ -89,6 +89,10 @@ pub enum Intent {
     Reporting(bool),
     Refresh,
     Account(String, AccountChange),
+    Login {
+        mode: String,
+        account: Option<String>,
+    },
     Period(u16),
     ShowCost(bool),
     UsageWork(usize),
@@ -337,7 +341,7 @@ fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
     Effect::None
 }
 
-pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
+fn toggle_menu(intent: &Intent, state: &mut PageState) {
     state.menu = match intent {
         Intent::Menu(name) => state
             .menu
@@ -346,6 +350,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             .map_or_else(|| Some(name.clone()), |_| None),
         _ => None,
     };
+}
+
+pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
+    toggle_menu(intent, state);
     match intent {
         Intent::Open(tab) => {
             state.tab = *tab;
@@ -426,6 +434,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
         Intent::Menu(_)
+        | Intent::Login { .. }
         | Intent::AddProject
         | Intent::Close
         | Intent::RenameProject(_)

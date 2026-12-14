@@ -759,6 +759,7 @@ fn body(
         .children(choices)
         .children((answering && !previewed).then(|| reply(shell)))
         .children(above)
+        .children(claims(card))
         .children(outcome.map(|text| line("outcome", text).text_color(theme::accent())))
         .children(inert.then(|| {
             line("inert", tr!("Nothing more to do on this card").to_owned())
@@ -768,6 +769,19 @@ fn body(
         .children((answering && previewed).then(|| reply(shell)))
         .children(below)
         .children(merge.then(|| strips(card, cx)).into_iter().flatten())
+}
+
+fn claims(card: &Card) -> Option<gpui::Div> {
+    let rows = card.claims.iter().enumerate().map(|(index, claim)| {
+        control(("claim", index), Role::Label, claim.clone())
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .text_size(size_of(12.5))
+            .child(icon("check", 12.0, theme::accent()))
+            .child(claim.clone())
+    });
+    (!card.claims.is_empty()).then(|| div().flex().flex_col().gap(px(4.0)).children(rows))
 }
 
 fn reply(shell: &Shell) -> gpui::Stateful<gpui::Div> {
@@ -806,7 +820,7 @@ fn sheet(width: f32) -> gpui::Div {
 fn close(cx: &mut Context<Shell>) -> AnyElement {
     button("close-card", Command::Dismiss.accessible_label())
         .p(px(4.0))
-        .child(keycap(Command::Dismiss.keycap()))
+        .child(icon("x", 14.0, theme::muted()))
         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)))
         .into_any_element()
 }

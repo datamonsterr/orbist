@@ -5,6 +5,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, relative,
 };
 
+use super::boards::popup;
 use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::Brush;
@@ -15,6 +16,7 @@ use crate::card::StepState;
 use crate::cues::Cue;
 use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
 use crate::model::{CrewState, Crewmate};
+use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Stage};
 use crate::sources::RIGOR;
 use crate::theme;
@@ -710,7 +712,32 @@ fn spend_of(shell: &Shell, key: &str) -> String {
         .map_or_else(|| "—".to_owned(), |spend| spend.amount.tokens)
 }
 
-fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
+fn budget_of(shell: &Shell, key: &str) -> Option<String> {
+    let (tools, limit, held) = shell.workspace.tool_budget(key)?;
+    Some(if held {
+        tr!(
+            "{tools} of {limit}, held, {excess} over",
+            tools = tools,
+            limit = limit,
+            excess = tools.saturating_sub(limit)
+        )
+    } else {
+        tr!("{tools} of {limit}", tools = tools, limit = limit)
+    })
+}
+
+fn model_switch(cx: &mut Context<Shell>) -> impl IntoElement {
+    button("change-model", tr!("Change the model"))
+        .ml_auto()
+        .size(px(24.0))
+        .child(icon("down", 12.0, theme::quiet()))
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.open_overlay(Overlay::Settings, window, cx);
+            shell.run_setting(&Intent::Open(SettingsTab::Models), window, cx);
+        }))
+}
+
+fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
     let target = shell
         .workspace
         .first_mate(shell.session.active())
@@ -745,6 +772,8 @@ fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
         ("monitor", tr!("Runs on"), crew.machine.clone()),
         ("branch", tr!("Goes into"), target),
     ]
+    .into_iter()
+    .chain(budget_of(shell, &crew.key).map(|value| ("intelligence", tr!("Tools"), value)))
     .map(|(glyph, name, value)| {
         control(name, Role::Label, format!("{name}: {value}"))
             .flex()
@@ -765,7 +794,9 @@ fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
                     .child(heading(name))
                     .child(mono(value, 12.0).truncate()),
             )
-    });
+            .children((name == tr!("Model")).then(|| model_switch(cx)))
+    })
+    .collect::<Vec<_>>();
     div()
         .flex()
         .flex_wrap()
@@ -833,10 +864,15 @@ fn plan(crew: &Crewmate) -> AnyElement {
         .into_any_element()
 }
 
-fn tab_body(shell: &Shell, crew: &Crewmate, tab: usize) -> Vec<AnyElement> {
+fn tab_body(
+    shell: &Shell,
+    crew: &Crewmate,
+    tab: usize,
+    cx: &mut Context<Shell>,
+) -> Vec<AnyElement> {
     if tab == 0 {
         return vec![
-            facts(shell, crew),
+            facts(shell, crew, cx),
             plan(crew),
             div()
                 .text_size(size_of(13.0))
@@ -894,7 +930,7 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             .flex_col()
             .gap(px(18.0))
             .p(px(16.0))
-            .children(tab_body(shell, &crew, tab))
+            .children(tab_body(shell, &crew, tab, cx))
             .into_any_element(),
     );
     let action = crew.state.primary_action();
@@ -1072,7 +1108,68 @@ fn tool(label: &str, glyph: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div
     .child(label.to_owned())
 }
 
-fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
+const MORE: &str = "browser-more";
+
+fn more(open: bool, cx: &mut Context<Shell>) -> AnyElement {
+    let items = [
+        (tr!("Copy page address"), "copy", None),
+        (
+            tr!("Report a problem"),
+            "alert",
+            Some("https://github.com/datamonsterr/orbist/issues/new"),
+        ),
+        (
+            tr!("Open over http"),
+            "link",
+            Some("http://localhost:5173/cards"),
+        ),
+    ];
+    let list = open.then(|| {
+        popup(
+            items
+                .into_iter()
+                .enumerate()
+                .map(|(index, (name, glyph, url))| {
+                    button(("browser-item", index), name)
+                        .justify_start()
+                        .h(px(36.0))
+                        .px(px(10.0))
+                        .gap(px(10.0))
+                        .child(icon(glyph, 14.0, theme::muted()))
+                        .child(name)
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            shell.pages.menu = None;
+                            match url {
+                                Some(url) => cx.open_url(url),
+                                None => cx.write_to_clipboard(gpui::ClipboardItem::new_string(
+                                    BROWSER_ADDRESS.to_owned(),
+                                )),
+                            }
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }),
+        )
+    });
+    div()
+        .relative()
+        .child(
+            button("browser-more-toggle", tr!("More"))
+                .size(px(30.0))
+                .child(icon("dots", 14.0, theme::muted()))
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.pages.menu = match shell.pages.menu.take() {
+                        Some(name) if name == MORE => None,
+                        _ => Some(MORE.to_owned()),
+                    };
+                    cx.notify();
+                })),
+        )
+        .children(list)
+        .into_any_element()
+}
+
+fn browser_chrome(held: bool, menu: bool, cx: &mut Context<Shell>) -> AnyElement {
     let control_label = if held {
         tr!("Return control")
     } else {
@@ -1121,6 +1218,7 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
             })),
         )
         .child(tool(tr!("Stop browser"), "stop", theme::lava()))
+        .child(more(menu, cx))
         .into_any_element()
 }
 
@@ -1135,7 +1233,11 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         None => vec![title(tr!("Browser"), tr!("Built-in browser")), close(cx)],
     };
     let held = shell.views.browser_control;
-    parts.push(browser_chrome(held, cx));
+    parts.push(browser_chrome(
+        held,
+        shell.pages.menu.as_deref() == Some(MORE),
+        cx,
+    ));
     parts.push(
         div()
             .flex_1()

@@ -27,7 +27,8 @@ use orbist_engine::{desktop, work};
 use secrecy::SecretString;
 
 fn home(folder: &Path) -> Rc<Home> {
-    Home::open(&folder.join("home")).expect("a home in a temporary folder")
+    Home::open_with(&folder.join("home"), std::ffi::OsString::new())
+        .expect("a home in a temporary folder")
 }
 
 fn window<'a>(
@@ -567,6 +568,26 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
     let (_shell, cx) = window(cx, &first);
     press(cx, "enter");
     assert_seen(cx, &["Claude quota 75% used"]);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn the_meter_pins_a_login_or_leaves_the_choice_to_orbist(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude]);
+    let workspace = LiveWorkspace::new(Rc::clone(&first));
+    let (_shell, cx) = window(cx, &first);
+    press(cx, "enter");
+
+    click(cx, "Claude quota 75% used");
+    assert_seen(cx, &["Auto", "Use the system login"]);
+    click(cx, "Use Claude · Claude-team");
+    assert_eq!(workspace.login_mode("global"), "Pinned:Claude-team");
+
+    click(cx, "Claude quota 75% used");
+    click(cx, "Auto");
+    assert_eq!(workspace.login_mode("global"), "Auto");
 }
 
 #[test]

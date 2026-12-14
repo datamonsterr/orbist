@@ -13,11 +13,10 @@ use super::stage::{self, state_color};
 use super::views;
 use crate::cues::Cue;
 use crate::keys::{Command, labelled};
-use crate::model::{CrewState, Provider};
+use crate::model::{CrewState, Provider, pinned};
 use crate::pages::Intent;
 use crate::pages::SettingsTab;
 use crate::session::{Overlay, Panel, Stage};
-use crate::sources::AccountChange;
 use crate::sources::Visibility;
 use crate::theme;
 
@@ -295,32 +294,50 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     rail.into_any_element()
 }
 
+const fn system_login(provider: Provider) -> Option<&'static str> {
+    match provider {
+        Provider::Claude => Some("system-claude"),
+        Provider::Codex => Some("system-codex"),
+        _ => None,
+    }
+}
+
 fn account_menu(shell: &Shell, provider: Provider, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let name = format!("meter-{}", provider.name());
     if shell.pages.menu.as_deref() != Some(name.as_str()) {
         return None;
     }
-    let board = shell.sources().intelligence();
-    let choices: Vec<_> = board
-        .accounts
-        .iter()
-        .filter(|account| account.provider == provider.name())
-        .map(|account| {
-            let glyph = if account.id() == board.mate_account {
-                "check"
-            } else {
-                "dots"
-            };
-            item(
-                tr!("Use {account}", account = account.id()),
-                glyph,
+    let mode = shell.workspace.login_mode(shell.session.active());
+    let choice = |label: &str, text: String, chosen: String, account, cx: &mut Context<Shell>| {
+        let glyph = if chosen == mode { "check" } else { "dots" };
+        let intent = Intent::Login {
+            mode: chosen,
+            account,
+        };
+        item(label.to_owned(), glyph, text, intent, cx).into_any_element()
+    };
+    let auto = tr!("Auto");
+    let mut choices = vec![choice(auto, auto.to_owned(), "Auto".to_owned(), None, cx)];
+    for account in shell.sources().intelligence().accounts {
+        if account.provider == provider.name() {
+            choices.push(choice(
+                &tr!("Use {account}", account = account.id()),
                 account.name.clone(),
-                Intent::Account(account.id(), AccountChange::FirstMate),
+                pinned(&account.name),
+                Some(account.id()),
                 cx,
-            )
-            .into_any_element()
-        })
-        .collect();
+            ));
+        }
+    }
+    if let Some(system) = system_login(provider) {
+        choices.push(choice(
+            tr!("Use the system login"),
+            tr!("System login").to_owned(),
+            pinned(system),
+            None,
+            cx,
+        ));
+    }
     Some(floating(true, choices))
 }
 

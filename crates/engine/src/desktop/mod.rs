@@ -1,6 +1,7 @@
 mod activity;
 mod catalog;
 mod decisions;
+mod host;
 mod journal;
 mod projects;
 mod records;
@@ -15,6 +16,10 @@ pub use catalog::{
     save_secret, secrets, slots,
 };
 pub use decisions::{Decision, answer, decisions, record_decision};
+pub use host::{
+    Order, Run, RunState, Setup, choose_login, drive, login_mode, prepare_runs, queue_run,
+    recover_runs, runs, settle_run,
+};
 pub use journal::Journal;
 pub use projects::{AssignError, Project, Settings, assign, projects, save_project};
 pub use records::{

@@ -185,6 +185,19 @@ pub enum Speaker {
     FirstMate,
 }
 
+#[must_use]
+pub fn pinned(account: &str) -> String {
+    format!("Pinned:{account}")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub key: String,
+    pub text: String,
+    pub age: String,
+    pub state: CrewState,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
     pub speaker: Speaker,
@@ -272,6 +285,26 @@ pub trait Workspace {
     }
 
     fn follow(&self, _notice: &str) -> Option<(String, String)> {
+        None
+    }
+
+    fn activity(&self, _mate: &str) -> Vec<Event> {
+        Vec::new()
+    }
+
+    fn pump(&self) -> bool {
+        false
+    }
+
+    fn login_mode(&self, _mate: &str) -> String {
+        "Auto".to_owned()
+    }
+
+    fn choose_login(&self, _mate: &str, _mode: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn tool_budget(&self, _key: &str) -> Option<(usize, usize, bool)> {
         None
     }
 

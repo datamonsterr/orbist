@@ -553,3 +553,50 @@ fn first_run_hides_the_tabs_and_the_status_bar(cx: &mut TestAppContext) {
     assert!(!seen(cx, "Add project"));
     assert!(!seen(cx, "Computer this computer"));
 }
+
+#[gpui::test]
+fn the_browser_more_menu_copies_the_address(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.show_stage(Stage::Browser, window, cx));
+    });
+    cx.run_until_parked();
+    click(cx, "More");
+    assert_seen(cx, &["Open over http", "Report a problem"]);
+    click(cx, "Copy page address");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("localhost:5173/cards"));
+}
+
+#[gpui::test]
+fn the_record_model_cell_opens_the_model_settings(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Record("ORB-26".to_owned()), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    click(cx, "Change the model");
+    assert_eq!(overlay(&shell, cx), Some(Overlay::Settings));
+}
+
+#[gpui::test]
+fn the_activity_panel_names_the_task_what_happened_and_how_long_ago(cx: &mut TestAppContext) {
+    let (_, cx) = open(cx, FixtureWorkspace::sample());
+    click(cx, "Activity");
+    assert_seen(cx, &["ORB-24, asked a question, 9m"]);
+}
+
+#[gpui::test]
+fn a_result_note_states_its_claims(cx: &mut TestAppContext) {
+    let (_, cx) = open_cards(cx, cases::notes());
+    assert_seen(
+        cx,
+        &[
+            "App and widget open before iOS 26",
+            "Signing untouched",
+            "New test covers both bundles",
+        ],
+    );
+}

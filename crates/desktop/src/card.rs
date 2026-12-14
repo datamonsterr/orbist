@@ -345,6 +345,7 @@ pub struct Card {
     pub actions: Vec<Action>,
     pub details: Vec<Detail>,
     pub evidence: Vec<String>,
+    pub claims: Vec<String>,
 }
 
 impl Card {
@@ -362,6 +363,7 @@ impl Card {
             actions: Vec::new(),
             details: Vec::new(),
             evidence: Vec::new(),
+            claims: Vec::new(),
         }
     }
 
@@ -393,6 +395,12 @@ impl Card {
     pub fn steps(self, caption: &str, steps: Vec<Step>) -> Self {
         let caption = caption.to_owned();
         self.figure(Figure::Steps { caption, steps })
+    }
+
+    #[must_use]
+    pub fn claims(mut self, claims: &[&str]) -> Self {
+        self.claims = claims.iter().map(|claim| (*claim).to_owned()).collect();
+        self
     }
 
     #[must_use]

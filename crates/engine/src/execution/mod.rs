@@ -1,4 +1,5 @@
 mod adapters;
+mod agents;
 mod binding;
 mod comparison;
 mod custody;
@@ -29,6 +30,9 @@ use orbist_protocol::Order;
 
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
+};
+pub use agents::{
+    AgentError, AgentLaunch, Login, agent_launches, harness_for, launch_agent, login, record_login,
 };
 pub use binding::{
     Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,

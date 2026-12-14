@@ -1,5 +1,8 @@
+use std::path::Path;
+
 use orbist_engine::execution::{
-    Harness, Installed, discovered, driver_name, record_discovery, setting,
+    Harness, Installed, agent_launches, discovered, driver_name, launch_agent, record_discovery,
+    record_login, setting,
 };
 
 use super::{Action, Unsupported};
@@ -37,6 +40,14 @@ impl Sim {
                 record_discovery(&mut journal, &self.coordinator, &peer, machine, &found)
                     .map_err(|_| FAILED)?;
             }
+            Action::ImportLogin(provider, account, _) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                record_login(&mut journal, account, provider).map_err(|_| FAILED)?;
+            }
+            Action::LaunchAgent(agent, account) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                launch_agent(&mut journal, Path::new(""), agent, account).map_err(|_| FAILED)?;
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -59,6 +70,24 @@ impl Sim {
         }
         listed.sort();
         Ok(listed)
+    }
+
+    pub(super) fn driver_command_of(&self, agent: &str) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        Ok(agent_launches(&journal)
+            .map_err(|_| FAILED)?
+            .into_iter()
+            .find(|launched| launched.agent == agent)
+            .map_or_else(Vec::new, |launched| launched.command))
+    }
+
+    pub(super) fn running(&self, device: &str) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        let launched = agent_launches(&journal).map_err(|_| FAILED)?;
+        if launched.is_empty() {
+            return Ok(self.running_on(device));
+        }
+        Ok(launched.into_iter().map(|launch| launch.agent).collect())
     }
 
     pub(super) fn external_processes(&self, device: &str) -> Result<Vec<String>, Unsupported> {

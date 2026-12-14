@@ -652,7 +652,7 @@ impl Sim {
             Record::Evidence(task) => self.evidence(task),
             Record::Cookies(task) => self.browser_record(device, task, true),
             Record::Frames(task) => self.browser_record(device, task, false),
-            Record::Running => Ok(self.running_on(device)),
+            Record::Running => self.running(device),
             Record::Decisions => {
                 orbist_engine::work::spent_decisions(&self.coordinator).map_err(|_| FAILED)
             }

@@ -32,6 +32,8 @@ impl Wire for Recorded {
     }
 }
 
+const AGY: &str = include_str!("fixtures/native/agy.jsonl");
+const AGY_SIGNED_OUT: &str = include_str!("fixtures/native/agy_signed_out.jsonl");
 const CODEX: &str = include_str!("fixtures/native/codex.jsonl");
 const CLAUDE: &str = include_str!("fixtures/native/claude.jsonl");
 const CLAUDE_SIGNED_OUT: &str = include_str!("fixtures/native/claude_signed_out.jsonl");
@@ -121,6 +123,48 @@ fn drive_recorded_claude_turn() -> Result<(), DriveError> {
     Ok(())
 }
 
+#[test]
+fn launch_antigravity_with_private_file_storage() {
+    let launch = native_launch(Harness::Antigravity, Path::new("/roots/c"));
+    let launch = launch.as_ref();
+    assert_eq!(launch.map(|launch| launch.program), Some("agy"));
+    assert_eq!(
+        launch.map(|launch| launch.arguments.clone()),
+        Some(
+            ["acp", "--gemini_dir", "/roots/c/.gemini"]
+                .map(str::to_owned)
+                .to_vec()
+        )
+    );
+    assert_eq!(
+        launch.map(|launch| launch.environment.clone()),
+        Some(vec![("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".to_owned())])
+    );
+}
+
+#[test]
+fn drive_recorded_antigravity_turn() -> Result<(), DriveError> {
+    let work = Path::new("/fixture/work");
+    let turn = converse(
+        Harness::Antigravity,
+        &mut Recorded::new(AGY),
+        work,
+        None,
+        "hi",
+    )?;
+    assert_eq!(turn.session, "session-recorded");
+    assert_eq!(turn.reply, "Hello there");
+    let refused = converse(
+        Harness::Antigravity,
+        &mut Recorded::new(AGY_SIGNED_OUT),
+        work,
+        None,
+        "hi",
+    );
+    assert!(matches!(refused, Err(DriveError::SignedOut)));
+    Ok(())
+}
+
 fn live(harness: Harness) -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::var("ORBIST_LIVE_ACCOUNT_ROOT")?;
     let launch = native_launch(harness, Path::new(&root)).ok_or(DriveError::Unsupported)?;
@@ -148,4 +192,10 @@ fn drive_live_codex_turn() -> Result<(), Box<dyn std::error::Error>> {
 #[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
 fn drive_live_claude_turn() -> Result<(), Box<dyn std::error::Error>> {
     live(Harness::Claude)
+}
+
+#[test]
+#[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
+fn drive_live_antigravity_turn() -> Result<(), Box<dyn std::error::Error>> {
+    live(Harness::Antigravity)
 }

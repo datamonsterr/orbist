@@ -64,23 +64,25 @@ const CLAUDE_STREAM: [&str; 6] = [
 #[must_use]
 pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
     let (program, arguments) = driver_command(harness)?;
+    let gemini_directory = root.join(".gemini").display().to_string();
     let root = root.display().to_string();
     let environment = match harness {
         Harness::Codex => vec![("CODEX_HOME", root)],
         Harness::Claude => vec![("CLAUDE_CONFIG_DIR", root)],
+        Harness::Antigravity => vec![("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".to_owned())],
         _ => return None,
     };
-    let protocol: &[&str] = if harness == Harness::Claude {
-        &CLAUDE_STREAM
-    } else {
-        &[]
+    let protocol: Vec<String> = match harness {
+        Harness::Claude => CLAUDE_STREAM.map(str::to_owned).to_vec(),
+        Harness::Antigravity => vec!["--gemini_dir".to_owned(), gemini_directory],
+        _ => Vec::new(),
     };
     Some(NativeLaunch {
         program,
         arguments: arguments
             .iter()
-            .chain(protocol)
             .map(|&argument| argument.to_owned())
+            .chain(protocol)
             .collect(),
         environment,
     })
@@ -122,6 +124,7 @@ pub fn converse(
     match harness {
         Harness::Codex => codex(wire, directory, resume, text),
         Harness::Claude => claude(wire, text),
+        Harness::Antigravity => acp(wire, directory, resume, text),
         _ => Err(DriveError::Unsupported),
     }
 }
@@ -135,6 +138,7 @@ fn refuse_request(wire: &mut impl Wire, message: &Value) -> Result<bool, DriveEr
         return Ok(false);
     }
     wire.send(&json!({
+        "jsonrpc": "2.0",
         "id": message["id"],
         "error": { "code": -32601, "message": "refused without an Orbist approval" },
     }))?;
@@ -240,6 +244,53 @@ fn claude(wire: &mut impl Wire, text: &str) -> Result<Turn, DriveError> {
             session: text_of(&message["session_id"])?,
             reply,
         });
+    }
+}
+
+fn call(wire: &mut impl Wire, id: u64, method: &str, params: &Value) -> Result<(), DriveError> {
+    Ok(wire.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?)
+}
+
+fn acp(
+    wire: &mut impl Wire,
+    directory: &Path,
+    resume: Option<&str>,
+    text: &str,
+) -> Result<Turn, DriveError> {
+    call(
+        wire,
+        1,
+        "initialize",
+        &json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+    )?;
+    answer(wire, 1)?;
+    let session = if let Some(session) = resume {
+        let params = json!({ "sessionId": session, "cwd": directory, "mcpServers": [] });
+        call(wire, 2, "session/load", &params)?;
+        answer(wire, 2)?;
+        session.to_owned()
+    } else {
+        let params = json!({ "cwd": directory, "mcpServers": [] });
+        call(wire, 2, "session/new", &params)?;
+        text_of(&answer(wire, 2)?["sessionId"])?
+    };
+    let params = json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] });
+    call(wire, 3, "session/prompt", &params)?;
+    let mut reply = String::new();
+    loop {
+        let message = next(wire)?;
+        if refuse_request(wire, &message)? {
+            continue;
+        }
+        let update = &message["params"]["update"];
+        if update["sessionUpdate"] == "agent_message_chunk" {
+            reply.push_str(update["content"]["text"].as_str().unwrap_or_default());
+        } else if message["id"] == 3 {
+            return match message.get("error") {
+                Some(error) => Err(failure(error)),
+                None => Ok(Turn { session, reply }),
+            };
+        }
     }
 }
 

@@ -7,7 +7,6 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 const AGENTS: [&str; 4] = ["global", "project:A", "interactive", "crew"];
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E21"]
 async fn isolate_native_drivers() -> Result {
     for (provider, command, root, storage) in [
         ("codex", "codex app-server", "CODEX_HOME", "codex sign-in"),

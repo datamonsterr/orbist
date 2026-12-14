@@ -21,6 +21,7 @@ pub(crate) mod execution;
 pub(crate) mod fixes;
 mod notices;
 pub(crate) mod operations;
+mod placement;
 mod preferences;
 mod quota;
 pub(crate) mod recovery;
@@ -333,6 +334,7 @@ impl Sim {
                 if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? => {}
             Action::CreateProject(name, summary) => self.create_project(name, summary)?,
             Action::Turn(task, text) => self.turn(device, task, text)?,
+            Action::Require(task, need) if self.require_access(task, need) => {}
             Action::Require(task, criterion) => self.require(task, criterion)?,
             Action::Check(task, result)
                 if self
@@ -368,6 +370,13 @@ impl Sim {
             }
             Action::Approve(preference, "personal") => {
                 self.promote_personal(device, preference)?;
+            }
+            Action::SignIn(account, "accept") => self.sign_in(device, account),
+            Action::Launch(task) if self.needs_access(task) => self.launch(task, None)?,
+            Action::Place(task, machine) => self.launch(task, Some(machine))?,
+            Action::Revoke(machine) if self.nodes.contains_key(machine) => {
+                orbist_engine::work::revoke_grants(&mut self.coordinator, machine)
+                    .map_err(|_| FAILED)?;
             }
             Action::Hold(task, "spent") => {
                 orbist_engine::work::hold_spent(&mut self.coordinator, &TaskId(task.to_owned()))
@@ -523,6 +532,8 @@ impl Sim {
                 Ok(completed)
             }
             Record::Evidence(task) => self.evidence(task),
+            Record::Owner(task) => Ok(self.owners(task)),
+            Record::Running => Ok(self.running_on(device)),
             Record::Decisions => {
                 orbist_engine::work::spent_decisions(&self.coordinator).map_err(|_| FAILED)
             }

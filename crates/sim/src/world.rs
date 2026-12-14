@@ -7,6 +7,7 @@ use std::{
 };
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
+use orbist_engine::execution::Need;
 use orbist_fleet::{Custodian, Fence, Link, Replica, Replicated, Topology};
 use orbist_protocol::{PeerIdentity, Role, TaskOrder};
 use orbist_store::Store;
@@ -72,6 +73,8 @@ pub(crate) struct World {
     pub(crate) settings: Settings,
     pub(crate) orders: Vec<(String, TaskOrder)>,
     pub(crate) fixes: Fixes,
+    pub(crate) needs: BTreeMap<String, Vec<Need>>,
+    pub(crate) signed_in: BTreeSet<(String, String)>,
     pub(crate) answers: BTreeMap<(String, String), String>,
     pub(crate) accounts: BTreeSet<String>,
     pub(crate) charged: BTreeMap<String, (String, String)>,

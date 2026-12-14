@@ -6,7 +6,9 @@ use orbist_routing::{
     Admission, Connection, HoldReason, Priority, Resources, Slots, Task, WorkKind, Worker,
     forecast::{Quota, Shortage, Subscription, estimate, plan},
     presets::{Dimension, Limits, Preset, Reading, admission},
-    rank, select_machine,
+    rank,
+    reuse::{Offer, Session, prefer},
+    select_machine,
 };
 
 const TASK: Task<'static> = Task {
@@ -259,4 +261,49 @@ fn require_local_samples() {
     assert_eq!(demand(5), 51);
     assert_eq!(plan(demand(5), &plans), Ok("large"));
     assert_eq!(estimate(&[], 0, 10), 10);
+}
+
+fn offer(id: &str, quality: u32, expected_retries: u32, cost: u64) -> Offer<'_> {
+    Offer {
+        id,
+        quality,
+        expected_retries,
+        cost,
+        warm: None,
+        local_files: false,
+    }
+}
+
+#[test]
+fn reuse_compatible_context() {
+    let cold = offer("cold", 5, 1, 1);
+    let warm = Offer {
+        warm: Some(Session::Authorized),
+        local_files: true,
+        ..offer("warm", 5, 1, 9)
+    };
+    let pick = |offers: &[Offer<'static>]| prefer(offers).map(|pick| (pick.id, pick.reuse_session));
+    assert_eq!(pick(&[cold, warm]), Some(("warm", true)));
+
+    let foreign = Offer {
+        warm: Some(Session::Unauthorized),
+        ..offer("foreign", 5, 1, 9)
+    };
+    assert_eq!(pick(&[cold, foreign]), Some(("cold", false)));
+    assert_eq!(pick(&[foreign]), Some(("foreign", false)));
+
+    let local = Offer {
+        local_files: true,
+        ..offer("local", 5, 1, 9)
+    };
+    assert_eq!(pick(&[cold, local]), Some(("local", false)));
+    assert_eq!(
+        pick(&[warm, offer("steady", 5, 0, 9)]),
+        Some(("steady", false))
+    );
+    assert_eq!(
+        pick(&[warm, offer("better", 6, 4, 9)]),
+        Some(("better", false))
+    );
+    assert_eq!(pick(&[]), None);
 }

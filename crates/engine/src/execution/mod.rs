@@ -6,6 +6,7 @@ mod endpoints;
 mod gate;
 mod hooks;
 mod models;
+mod placement;
 mod profile;
 mod provision;
 mod quota;
@@ -35,6 +36,7 @@ pub use gate::{
 };
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub use quota::{

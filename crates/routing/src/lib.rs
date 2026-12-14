@@ -1,6 +1,7 @@
 pub mod budget;
 pub mod forecast;
 pub mod presets;
+pub mod reuse;
 pub mod routes;
 
 use std::{cmp::Ordering, collections::BTreeMap};

@@ -3,12 +3,11 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
 1. Details (board: Where it lives has no icon): capture adds one. Minor.
-2. Where changes go (board: three tiles with figures, ticked first): present; Batched figure simpler. Minor.
-3. Extra section "How the crew works" (Autonomy, Instructions, Specification, Priority) beyond the board; design.md A project's page lists these, so not a defect.
-4. Scope row (board: Mono value then Edit): present. Header text sits slightly lower than board. Minor.
-5. Runs on row (board: no icon): capture has an icon. Minor.
-6. Remove (board: lava title, trash, hint, Remove button): all present, including hint. Matches.
-7. Fixture values differ (apps versus orbist). Not a defect.
+2. Runs on row (board: no icon): capture has one. Minor.
+3. Where changes go (board: three tiles with figures, first ticked and glowing): present; Batched figure simpler and glow weaker. Minor.
+4. Extra "How the crew works" section (Autonomy, Instructions, Specification, Priority): listed in design.md A project's page. Not a defect.
+5. Header text sits slightly lower than board. Minor.
+6. Matches: Scope Mono value then Edit, Repositories with Move, Tags, Rigor segmented, Cost limit segmented, lava Remove with trash, hint and button.

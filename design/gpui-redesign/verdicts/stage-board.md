@@ -1,14 +1,14 @@
 # stage-board
 
-Verdict: fail
-Score: 74
-Majors: 1
-Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
+Verdict: pass
+Score: 90
+Majors: 0
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Header, tag filter row (board Stg-Board: TAGS label with All tags, ui, release, ios, infra, No tag chips): row absent; tagging is reachable only through the By tag tab. Board filter affordance missing. Major.
-2. Columns (board: Backlog, Queued, Working): capture shows Queued, Working, Done . 7d; no Backlog column on the Board view. Minor.
-3. Header (board: segmented switch in a pill, close X, project chips All / names): switch is separate chips; project chips are Global 0 / Orbist 5 / Fieldnotes 3 with no All chip. Minor.
-4. Waiting band (board: cyan heading, compact one-line tiles, Show all as a pill): heading cyan matches; tiles taller, Show all is plain text with W keycap. Minor.
-5. Tiles (board: key and title, state word): key, title and one word present; the pod ring (solid versus cracked dashed) separates asking and failed, not colour alone. Matches.
-6. Frame: large empty area under three tiles; sample-data effect. Minor.
-7. Footer: Dropped . 0 with bin icon, pager with arrows. Matches the board.
+1. Header tag filter row (board: TAGS label with All tags and tag chips): now present, with All tags selected and No tag. Fixed.
+2. Project chips: All, Global 0, Orbist 5, Fieldnotes 3 now present. Fixed. Segmented Board, Backlog, Done, By tag are separate chips, not one pill. Minor.
+3. Columns: Backlog 0, Queued, Working headers present; empty Backlog shows no empty hint. Minor.
+4. Waiting band: cyan heading, compact one-line tiles, Show all pill with W keycap. Matches. Tiles show key above title with word at right; board has key beside title. Minor.
+5. Tiles: pod rings separate asking and failed by shape (cracked dashed), plus word; not colour alone. Matches.
+6. Large empty area under the tiles; sample data. Minor.
+7. Footer: Dropped with bin icon, pager. Matches.

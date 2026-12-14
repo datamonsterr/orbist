@@ -1,13 +1,12 @@
 # card-merge
 
 Verdict: pass
-Score: 84
+Score: 85
 Majors: 0
-Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
+Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
 
-1. Title carries the answer, radar top-right beside the Decision chip, FILES / LINES / CHECKS / RISK cells with bar, dots and a Low segmented bar, Why / What changed / Before-After columns with a round divider handle, Merge on Ctrl+Enter, and three after-merge strips with the ember one first. Matches Crd-Merge. Severity: none.
-2. Radar: "Blast radius" label touches the polygon and the radar crowds the Decision chip; the board uses a smaller polygon with clear labels. Severity: minor.
-3. Before / After frame draws divider and handle but not the board's skeleton UI shapes in each half. Severity: minor.
-4. "Review evidence" disclosure above the footer is not on the board (kept for existing tests). Collapsed, so detail is not shown by default. Severity: minor.
-5. After-merge strips: crew-start row icons are an eye glyph for both rows; board uses agent marks. Severity: minor.
-6. Footer band: Discard left, Keep for later (Ctrl+Shift+M) and Merge right; the board has no key on Keep for later. Severity: minor.
+1. Title carries the answer, radar by the Decision chip, FILES / LINES / CHECKS / RISK cells, Why / What changed / Before-After columns with a handle, Merge on Ctrl+Enter, and ember-first after-merge strips: match Crd-Merge and design.md. Severity: none.
+2. Radar labels ("Blast radius") touch the polygon and crowd the chip; board uses a smaller polygon. Severity: minor.
+3. Before / After frame has skeleton bars but the divider handle is the only state cue; board shows fuller UI shapes. Severity: minor.
+4. "Review evidence" disclosure is not on the board, collapsed by default. Severity: minor.
+5. Crew-start rows use an eye glyph for both rows; board uses agent marks. Severity: minor.

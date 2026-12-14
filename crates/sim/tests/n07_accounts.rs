@@ -195,7 +195,6 @@ async fn active_turn(mode: &str) -> Result<Sim> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E34"]
 async fn fail_over_next_turn() -> Result {
     for mode in ["Auto", "Pinned:a:failover"] {
         for cause in ["quota", "rate-limit", "auth"] {

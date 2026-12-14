@@ -9,7 +9,7 @@ use orbist_engine::{
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView, LocalView, LoginView,
-    MateView, NoticeView, RunView, TurnView,
+    MachineView, MateView, NoticeView, RunView, TurnView,
 };
 
 pub(crate) const PRINCIPAL: &str = "local";
@@ -61,6 +61,16 @@ pub(crate) fn read(home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
             })
             .collect(),
         logins: logins(home)?,
+        machines: execution::discoveries(home)?
+            .into_iter()
+            .map(|(name, found)| MachineView {
+                name,
+                drivers: execution::reports(&found)
+                    .into_iter()
+                    .map(|report| format!("{} {}", report.command, report.version))
+                    .collect(),
+            })
+            .collect(),
     };
     let projects = desktop::projects(home)?;
     mate(

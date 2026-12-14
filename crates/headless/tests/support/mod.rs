@@ -41,7 +41,7 @@ pub fn agent(dir: &Path, body: &str) -> PathBuf {
     bin
 }
 
-pub fn coordinator(state: &Path, programs: &Path, extra: &[&str]) -> (Running, String) {
+pub fn coordinator(state: &Path, programs: &Path, extra: &[&str]) -> (Running, Vec<String>) {
     let mut child = Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
         .args(["coordinator", "--node", "loopback", "--name", "desk"])
         .args(["--tailnet", "acme", "--port", "0", "--state"])
@@ -60,12 +60,27 @@ pub fn coordinator(state: &Path, programs: &Path, extra: &[&str]) -> (Running, S
             sender.send(line).ok();
         }
     });
+    let mut printed = Vec::new();
     loop {
         let line = lines.recv_timeout(PATIENCE).unwrap();
-        if let Some(address) = line.strip_prefix("listening ") {
-            return (running, address.to_owned());
+        if line.starts_with("listening ") {
+            return (running, printed);
         }
+        printed.push(line);
     }
+}
+
+pub fn worker(state: &Path, programs: &Path, name: &str, token: &str) -> Running {
+    let child = Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
+        .args(["worker", "--node", "loopback", "--name", name])
+        .args(["--tailnet", "acme", "--join", token, "--state"])
+        .arg(state)
+        .arg("--confine-programs")
+        .arg(programs)
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    Running(child)
 }
 
 pub struct Client(UnixStream);

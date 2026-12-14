@@ -1,7 +1,7 @@
 use std::{path::Path, process::Command};
 
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
-use orbist_protocol::PeerIdentity;
+use orbist_protocol::{DriverReport, PeerIdentity};
 use serde::{Deserialize, Serialize};
 
 use super::{
@@ -68,8 +68,58 @@ fn version_of(program: &Path) -> Option<String> {
         .map(|line| line.trim().to_owned())
 }
 
+const DRIVERS: &str = "drivers/";
+
 fn key(machine: &str) -> String {
-    format!("drivers/{machine}")
+    format!("{DRIVERS}{machine}")
+}
+
+#[must_use]
+pub fn reports(found: &[Installed]) -> Vec<DriverReport> {
+    found
+        .iter()
+        .filter_map(|installed| {
+            let (command, _) = driver_command(installed.harness)?;
+            Some(DriverReport {
+                command: command.to_owned(),
+                version: installed.version.clone(),
+            })
+        })
+        .collect()
+}
+
+fn known(report: &DriverReport) -> Option<Installed> {
+    let harness = Harness::ALL.into_iter().find(|harness| {
+        driver_command(*harness).is_some_and(|(command, _)| command == report.command)
+    })?;
+    Some(Installed {
+        harness,
+        version: report.version.clone(),
+    })
+}
+
+pub fn record_reported(home: &mut Coordinator) -> Result<(), ReplicaError> {
+    let reported: Vec<(PeerIdentity, Vec<Installed>)> = home
+        .driver_reports()
+        .map(|(peer, reports)| (peer.clone(), reports.iter().filter_map(known).collect()))
+        .collect();
+    for (peer, found) in reported {
+        let machine = key(&peer.device_name);
+        let held: Option<Vec<Installed>> = journal::get(home, &machine)?;
+        if identified(home, &peer).is_ok() && held.as_ref() != Some(&found) {
+            let change = journal::put(machine, &found)?;
+            home.commit_with(None, &[change])
+                .map_err(|_| ReplicaError::Unreplicated)?;
+        }
+    }
+    Ok(())
+}
+
+pub fn discoveries(home: &Coordinator) -> Result<Vec<(String, Vec<Installed>)>, ReplicaError> {
+    Ok(journal::entries::<Vec<Installed>>(home, DRIVERS)?
+        .into_iter()
+        .map(|(key, found)| (key[DRIVERS.len()..].to_owned(), found))
+        .collect())
 }
 
 pub fn record_discovery(

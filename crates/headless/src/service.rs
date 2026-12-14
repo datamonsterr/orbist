@@ -139,12 +139,11 @@ impl Service {
             Report::Ask(task, ask, answer) => {
                 desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
                     Ruled::Waiting(approval) => {
-                        self.waiting
-                            .entry(approval.id)
-                            .or_default()
-                            .push(Box::new(move |allowed| {
+                        self.waiting.entry(approval.id).or_default().push(Box::new(
+                            move |allowed| {
                                 answer.send(allowed).ok();
-                            }));
+                            },
+                        ));
                     }
                     ruled => {
                         answer.send(matches!(ruled, Ruled::Allowed)).ok();
@@ -227,8 +226,9 @@ impl Service {
 
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
         match request {
-            LocalRequest::Tools { agent } => tools::offered(home, &agent)
-                .map_or_else(|error| refused(&error), LocalReply::Tools),
+            LocalRequest::Tools { agent } => {
+                tools::offered(home, &agent).map_or_else(|error| refused(&error), LocalReply::Tools)
+            }
             LocalRequest::Tool { name, .. } => refused(&format!("{name} was not routed")),
             LocalRequest::Submit(command) => submit(home, &command),
             LocalRequest::Select { target } => done(work::select(home, PRINCIPAL, target)),
@@ -247,12 +247,10 @@ impl Service {
             LocalRequest::ChooseLogin { agent, mode } => {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
-            LocalRequest::View | LocalRequest::Watch => {
-                view::read(home).map_or_else(
-                    |error| refused(&error),
-                    |view| LocalReply::View(Box::new(view)),
-                )
-            }
+            LocalRequest::View | LocalRequest::Watch => view::read(home).map_or_else(
+                |error| refused(&error),
+                |view| LocalReply::View(Box::new(view)),
+            ),
         }
     }
 
@@ -265,13 +263,13 @@ impl Service {
             Err(error) => return refused(&error),
         };
         match self.waiting.remove(id) {
-            Some(waiters) => done(
-                desktop::decide_approval(home, &approval, allow).map(|allowed| {
+            Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
+                |allowed| {
                     for waiter in waiters {
                         waiter(allowed);
                     }
-                }),
-            ),
+                },
+            )),
             None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
         }
     }
@@ -291,10 +289,7 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
             desktop::queue_run(home, &task)
         }
     });
-    queued.map_or_else(
-        |error| refused(&error),
-        |()| LocalReply::Accepted { task },
-    )
+    queued.map_or_else(|error| refused(&error), |()| LocalReply::Accepted { task })
 }
 
 fn retry(home: &mut Coordinator, task: &str) -> LocalReply {

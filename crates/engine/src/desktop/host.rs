@@ -413,11 +413,7 @@ fn forget_session(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError
     execution::keep_session(&mut Journal(home), task, &held)
 }
 
-pub fn publish_report(
-    home: &mut Coordinator,
-    task: &str,
-    body: &str,
-) -> Result<(), ReplicaError> {
+pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<(), ReplicaError> {
     let observed = Observed {
         message: scrubbed(body),
         tokens: 0,

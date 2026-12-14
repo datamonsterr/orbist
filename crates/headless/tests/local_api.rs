@@ -9,7 +9,7 @@ use orbist_domain::projects::NavigationTarget;
 use orbist_protocol::{
     Capture, CardKind, Command, CrewStatus, LocalReply, LocalRequest, RequestId,
 };
-use support::{Client, agent, coordinator, scratch};
+use support::{Client, agent, coordinator, scratch, worker};
 
 const ASKS: &str = r#"
 read line
@@ -71,8 +71,23 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
     assert_eq!(finished.approvals, []);
     assert_eq!(finished.mates[0].history, ["publish it"]);
     assert!(finished.logins.iter().any(|login| login.system));
-    assert!(matches!(
-        client.call(&approve),
-        LocalReply::Refused { .. }
-    ));
+    assert!(matches!(client.call(&approve), LocalReply::Refused { .. }));
+}
+
+#[test]
+fn a_worker_reports_its_installed_agents_to_the_home() {
+    let dir = scratch("discovery");
+    let bin = agent(&dir, ASKS);
+    let state = dir.join("home");
+    let (_home, printed) = coordinator(&state, &bin, &["--offer", "box=worker"]);
+    let token = printed
+        .iter()
+        .find_map(|line| line.strip_prefix("offer box "))
+        .unwrap();
+    let mut client = Client::connect(&state);
+    let _worker = worker(&dir.join("box"), &bin, "box", token);
+
+    let view = client.until(|view| !view.machines.is_empty());
+    assert_eq!(view.machines[0].name, "box");
+    assert_eq!(view.machines[0].drivers, ["claude 9.9"]);
 }

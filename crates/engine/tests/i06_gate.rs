@@ -10,9 +10,9 @@ use orbist_engine::execution::{
     Refused, Request, Scrubber, SystemInstall, approve, bracket, commit, effect, held_reason, hold,
     invoke, permit, queue, queued, reconcile, redeem, revise_policy, revoke_always, withhold,
 };
+use orbist_engine::{desktop::Journal, work};
 use orbist_fleet::{Coordinator, Installer, OrderError, expire, revoke};
 use orbist_policy::{Lifetime, Operation, Permission, Review};
-use orbist_engine::{desktop::Journal, work};
 use orbist_protocol::{Capture, Command, NodeKey, PeerIdentity, RequestId, TailnetId, Timestamp};
 use orbist_store::Store;
 use secrecy::SecretString;
@@ -385,10 +385,7 @@ fn queued_effects_stay_out_of_task_history() {
         target: NavigationTarget::Global,
         capture: Capture::Typed("fix".into()),
     };
-    let task = work::submit(&mut home, "view", &ask)
-        .unwrap()
-        .unwrap()
-        .task;
+    let task = work::submit(&mut home, "view", &ask).unwrap().unwrap().task;
     work::close_task(&mut home, &task, 1).unwrap();
     queue(&mut Journal(&mut home), "install").unwrap();
 

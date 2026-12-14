@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use orbist_engine::execution::{Platform, Programs, service_unit};
+use orbist_engine::execution::{self, Platform, Programs, service_unit};
 use orbist_fleet::{
     Coordinator, CoordinatorError, Device, Durable, Link, Relay, Remote, Replica, ReplicaError,
     Replicated, SessionError, Tick, Topology, Watchdog, route, serve, serve_replica,
@@ -14,13 +14,16 @@ use orbist_net::{
     Connection, EmbeddedConfig, EmbeddedNode, LocalApi, NetError, SystemNode, TailnetNode,
     TailscaleTransport, Transport,
 };
-use orbist_protocol::{HomePin, NodeKey, PairingOffer, PeerIdentity, ProtocolError, TailnetId, Timestamp};
+use orbist_protocol::{
+    HomePin, NodeKey, PairingOffer, PeerIdentity, ProtocolError, TailnetId, Timestamp,
+};
 use orbist_store::{Store, StoreError};
 
 use crate::{
     args::{Cli, Command, NodeArgs, NodeKind, Offer, Peer, ServicePlatform},
-    local, mcp,
+    local,
     loopback::LoopbackNode,
+    mcp,
     service::Service,
     state::{self, StateError},
     update::{self, Restart},
@@ -135,10 +138,12 @@ pub(crate) async fn run(
     };
     let directory = state::directory(node.state.clone(), role)?;
     update::schedule(node.update.clone(), &directory, restart)?;
-    let programs = node.confine_programs.as_ref().map_or_else(
-        Programs::installed,
-        |root| Programs::confined(root.as_os_str(), root),
-    );
+    let programs = node
+        .confine_programs
+        .as_ref()
+        .map_or_else(Programs::installed, |root| {
+            Programs::confined(root.as_os_str(), root)
+        });
     let port = node.port.unwrap_or(default_port);
     match node.kind {
         NodeKind::System => {
@@ -153,11 +158,23 @@ pub(crate) async fn run(
                 port: if port == 0 { DEFAULT_PORT } else { port },
             })
             .await?;
-            perform(TailscaleTransport::new(embedded), &directory, programs, task).await
+            perform(
+                TailscaleTransport::new(embedded),
+                &directory,
+                programs,
+                task,
+            )
+            .await
         }
         NodeKind::Loopback => {
             let loopback = LoopbackNode::bind(loopback_identity(&node), port).await?;
-            perform(TailscaleTransport::new(loopback), &directory, programs, task).await
+            perform(
+                TailscaleTransport::new(loopback),
+                &directory,
+                programs,
+                task,
+            )
+            .await
         }
     }
 }
@@ -202,10 +219,10 @@ where
                 replicate(transport, directory, programs, offers, standbys, witness).await
             }
         }
-        Task::Follow { home, peers } => {
-            follow(transport, directory, programs, home, peers).await
+        Task::Follow { home, peers } => follow(transport, directory, programs, home, peers).await,
+        Task::Work { offer, once } => {
+            work(transport.as_ref(), directory, &programs, *offer, once).await
         }
-        Task::Work { offer, once } => work(transport.as_ref(), directory, *offer, once).await,
     }
 }
 
@@ -375,8 +392,7 @@ where
     tokio::spawn(beat(replica.clone(), peers, Vec::new(), None));
     let admits = admitted(&others);
     loop {
-        let replication =
-            serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
+        let replication = serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
         let term = tokio::select! {
             () = replication => return Ok(()),
             term = elected(&replica) => term,
@@ -430,12 +446,16 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
     let mut missing = Vec::new();
     for peer in unpinned.drain(..) {
         let dialed = tokio::time::timeout(PIN_TIMEOUT, transport.dial_unverified(peer.address));
-        let found = dialed.await.ok().and_then(Result::ok).and_then(|connection| {
-            let identity = connection.peer();
-            (identity.device_name == peer.name
-                && identity.tailnet_id == transport.local_identity().tailnet_id)
-                .then(|| identity.clone())
-        });
+        let found = dialed
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .and_then(|connection| {
+                let identity = connection.peer();
+                (identity.device_name == peer.name
+                    && identity.tailnet_id == transport.local_identity().tailnet_id)
+                    .then(|| identity.clone())
+            });
         match found {
             Some(identity) => pins.push(HomePin {
                 identity,
@@ -488,7 +508,12 @@ async fn coordinate<T: Transport>(
             accepted = &mut accepting => {
                 accepting.set(transport.accept());
                 match accepted {
-                    Ok(connection) => session(&mut coordinator, connection, replica).await?,
+                    Ok(connection) => {
+                        session(&mut coordinator, connection, replica).await?;
+                        if let Err(error) = execution::record_reported(&mut coordinator) {
+                            eprintln!("cannot record what a device found: {error}");
+                        }
+                    }
                     Err(error) => eprintln!("{error}"),
                 }
             }
@@ -539,12 +564,14 @@ async fn session<C: Connection>(
 async fn work<T: Transport>(
     transport: &T,
     directory: &Path,
+    programs: &Programs,
     offer: PairingOffer,
     once: bool,
 ) -> Result<(), RunError> {
     let ledger = Store::open(&directory.join("ledger.redb"))?;
     let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
     device.accept_offer(offer);
+    device.set_drivers(execution::reports(&execution::discover(programs)));
     let mut enrolled = false;
     loop {
         match device.sync(transport).await {

@@ -199,7 +199,13 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
         "--offer".to_owned(),
         "box=worker".to_owned(),
     ];
-    let home = member("coordinator", &dir.join("desk"), "desk", &port(&desk), &flags);
+    let home = member(
+        "coordinator",
+        &dir.join("desk"),
+        "desk",
+        &port(&desk),
+        &flags,
+    );
     let token = home.line_starting("offer box ");
     home.line_starting("listening ");
     let mut worker = headless();

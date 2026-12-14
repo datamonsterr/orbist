@@ -15,11 +15,11 @@ pub use error::{ProtocolError, Refusal};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
 pub use local::{
     ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView, LocalReply, LocalRequest,
-    LocalView, LoginView, MateView, NoticeView, RunView, TurnView,
+    LocalView, LoginView, MachineView, MateView, NoticeView, RunView, TurnView,
 };
 pub use message::{
-    AttemptReport, AttemptState, Envelope, Heartbeat, Message, PairingAccept, Progress,
-    ProgressStep, Timestamp,
+    AttemptReport, AttemptState, DriverReport, Envelope, Heartbeat, Message, PairingAccept,
+    Progress, ProgressStep, Timestamp,
 };
 pub use order::{PROJECT_GRANTS, TaskOrder};
 pub use pairing::{HomePin, PairingOffer};

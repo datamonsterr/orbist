@@ -39,7 +39,9 @@ pub use session::{SessionError, exchange, serve};
 
 const PROGRESS_STEPS: &str = "progress-steps";
 const ATTEMPT_WITHDRAWAL: &str = "attempt-withdrawal";
+const DRIVER_DISCOVERY: &str = "driver-discovery";
 const CAPABILITIES: &[&str] = &[
+    DRIVER_DISCOVERY,
     "assignment",
     "heartbeat",
     "reconcile",

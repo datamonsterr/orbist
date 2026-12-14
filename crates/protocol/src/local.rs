@@ -66,6 +66,13 @@ pub struct LocalView {
     pub turns: Vec<TurnView>,
     pub decisions: Vec<DecisionView>,
     pub logins: Vec<LoginView>,
+    pub machines: Vec<MachineView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineView {
+    pub name: String,
+    pub drivers: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -61,8 +61,8 @@ pub use disclosure::{
     Withheld, deliver, prepare, preview, submit,
 };
 pub use drivers::{
-    DiscoveryError, Installed, discover, discovered, driver_command, driver_name, native_offer,
-    record_discovery,
+    DiscoveryError, Installed, discover, discovered, discoveries, driver_command, driver_name,
+    native_offer, record_discovery, record_reported, reports,
 };
 pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,

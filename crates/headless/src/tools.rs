@@ -223,9 +223,7 @@ fn runbook(home: &mut Coordinator, agent: &str, name: &str) -> Result<Value, Str
         .map_err(text)?
         .into_iter()
         .find(|book| {
-            book.enabled
-                && book.name == name
-                && target == NavigationTarget::Project(book.project)
+            book.enabled && book.name == name && target == NavigationTarget::Project(book.project)
         })
         .map(|book| json!({ "name": book.name, "steps": book.steps }))
         .ok_or_else(|| format!("no enabled runbook {name} in your project"))

@@ -3,17 +3,17 @@ use std::{collections::BTreeMap, time::Duration};
 use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{
-    Advertisement, AttemptReport, AttemptState, ControlOrder, DeviceKey, Envelope, Heartbeat,
-    HomePin, Message, PairingAccept, PairingOffer, Progress, ProtocolVersion, Refusal, Role,
-    Transcript,
+    Advertisement, AttemptReport, AttemptState, ControlOrder, DeviceKey, DriverReport, Envelope,
+    Heartbeat, HomePin, Message, PairingAccept, PairingOffer, Progress, ProtocolVersion, Refusal,
+    Role, Transcript,
 };
 
 use orbist_store::{Scope, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    CAPABILITIES, PROGRESS_STEPS, ReplicaError, SessionError, consensus::admits_generation,
-    durable::put,
+    CAPABILITIES, DRIVER_DISCOVERY, PROGRESS_STEPS, ReplicaError, SessionError,
+    consensus::admits_generation, durable::put,
 };
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -47,6 +47,8 @@ pub struct Device {
     control: Option<ControlOrder>,
     control_report: Option<(u64, Option<String>)>,
     progress: Option<Progress>,
+    drivers: Vec<DriverReport>,
+    drivers_known_by: Option<HomePin>,
 }
 
 impl Device {
@@ -61,6 +63,8 @@ impl Device {
             generation: 0,
             ledger: None,
             credential: None,
+            drivers: Vec::new(),
+            drivers_known_by: None,
             attempts: BTreeMap::new(),
             executions: 0,
             free_slots: 1,
@@ -227,7 +231,7 @@ impl Device {
             },
         };
         self.send(&mut connection, greeting).await?;
-        let steps = match self.receive(&mut connection).await? {
+        let (steps, discovery) = match self.receive(&mut connection).await? {
             Message::Welcome {
                 advertisement,
                 role,
@@ -244,7 +248,10 @@ impl Device {
                 self.remember_homes()?;
                 self.credential = None;
                 self.role = role;
-                advertisement.capabilities.contains(PROGRESS_STEPS)
+                (
+                    advertisement.capabilities.contains(PROGRESS_STEPS),
+                    advertisement.capabilities.contains(DRIVER_DISCOVERY),
+                )
             }
             other => return Err(SessionError::from_reply(other)),
         };
@@ -261,11 +268,20 @@ impl Device {
         });
         self.send(&mut connection, heartbeat).await?;
         let mut reported = self.control_report.take();
+        let mut found = (discovery && self.drivers_known_by.as_ref() != Some(home))
+            .then(|| self.drivers.clone())
+            .filter(|drivers| !drivers.is_empty());
         loop {
             let reply = match self.receive(&mut connection).await? {
                 Message::Idle => match reported.take() {
                     Some((id, failure)) => Message::ControlReport { id, failure },
-                    None => break,
+                    None => match found.take() {
+                        Some(drivers) => {
+                            self.drivers_known_by = Some(home.clone());
+                            Message::DriversFound { drivers }
+                        }
+                        None => break,
+                    },
                 },
                 Message::AssignmentOffer { attempt } => self.start(attempt)?,
                 Message::AssignmentWithdrawn { attempt } => self.withdraw(attempt)?,
@@ -287,6 +303,11 @@ impl Device {
             }
         }
         Ok(())
+    }
+
+    pub fn set_drivers(&mut self, drivers: Vec<DriverReport>) {
+        self.drivers = drivers;
+        self.drivers_known_by = None;
     }
 
     pub fn take_control(&mut self) -> Option<ControlOrder> {

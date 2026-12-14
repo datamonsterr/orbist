@@ -62,6 +62,12 @@ pub struct Progress {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DriverReport {
+    pub command: String,
+    pub version: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum Message {
     Challenge {
@@ -83,6 +89,9 @@ pub enum Message {
         reason: Refusal,
     },
     Heartbeat(Heartbeat),
+    DriversFound {
+        drivers: Vec<DriverReport>,
+    },
     AssignmentWithdrawn {
         attempt: AttemptRef,
     },

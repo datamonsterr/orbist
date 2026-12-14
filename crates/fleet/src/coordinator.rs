@@ -6,9 +6,9 @@ use std::{
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_protocol::{
-    Advertisement, AttemptReport, AttemptState, DEVICE_CONTROL, Heartbeat, HomePin, IdentityProof,
-    Message, NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress, ProtocolError,
-    ProtocolVersion, Refusal, Role, Timestamp, Transcript, negotiate, nonce,
+    Advertisement, AttemptReport, AttemptState, DEVICE_CONTROL, DriverReport, Heartbeat, HomePin,
+    IdentityProof, Message, NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress,
+    ProtocolError, ProtocolVersion, Refusal, Role, Timestamp, Transcript, negotiate, nonce,
 };
 use orbist_store::{Change, Record, Scope, StoreError};
 use serde::{Deserialize, Serialize};
@@ -73,6 +73,7 @@ pub struct Coordinator {
     store: Option<Box<dyn Durable>>,
     standbys: Vec<HomePin>,
     clock: Timestamp,
+    drivers: BTreeMap<NodeKey, (PeerIdentity, Vec<DriverReport>)>,
 }
 
 impl Coordinator {
@@ -87,6 +88,7 @@ impl Coordinator {
             store: None,
             standbys: Vec::new(),
             clock: Timestamp(0),
+            drivers: BTreeMap::new(),
         }
     }
 
@@ -203,6 +205,12 @@ impl Coordinator {
                     .map_err(unavailable)?;
                 Ok(self.next_for(session))
             }
+            Message::DriversFound { drivers } => {
+                self.check_session(session)?;
+                let reported = (session.peer.clone(), drivers);
+                self.drivers.insert(session.peer.node_key.clone(), reported);
+                Ok(self.next_for(session))
+            }
             Message::ProgressReport { .. }
             | Message::Control(_)
             | Message::Challenge { .. }
@@ -213,6 +221,12 @@ impl Coordinator {
             | Message::ReconcileRequest { .. }
             | Message::Idle => Err(Refusal::Unauthenticated),
         }
+    }
+
+    pub fn driver_reports(&self) -> impl Iterator<Item = (&PeerIdentity, &[DriverReport])> {
+        self.drivers
+            .values()
+            .map(|(peer, drivers)| (peer, drivers.as_slice()))
     }
 
     pub fn assign(&mut self, node: &NodeKey, attempt: AttemptRef) -> Result<(), Refusal> {

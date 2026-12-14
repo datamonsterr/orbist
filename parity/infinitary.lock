@@ -1,4 +1,4 @@
 repo=https://github.com/datamonsterr/infinitary-apps.git
-commit=edd2b8ef1cca6c205abfb184a39ae252257ea579
+commit=9a264649d50f83aa83a28be23c86149672cfe161
 node=24.23.0
 rust_anything=5.3.1

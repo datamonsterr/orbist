@@ -10,7 +10,7 @@ import subprocess
 from textwrap import wrap
 
 
-BASELINE = "edd2b8ef1cca6c205abfb184a39ae252257ea579"
+BASELINE = "9a264649d50f83aa83a28be23c86149672cfe161"
 ORIGIN = "https://github.com/datamonsterr/infinitary-apps"
 DESTINATION = Path(__file__).with_name("infinitary-coverage.md")
 CHANGES = "src/shared/contract-changes"

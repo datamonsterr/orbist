@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, process::Command};
 
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::{PeerIdentity, QUOTA_READER, Refusal};
@@ -24,6 +24,55 @@ pub trait QuotaReader {
     fn read(&self, account: &str) -> Option<Sample>;
 }
 
+const STALE_AFTER: u64 = 900_000;
+const HOUR: u64 = 3_600_000;
+
+#[derive(Debug, Clone, Copy, Deserialize)]
+pub struct Reading {
+    pub window: u64,
+    pub remaining: u64,
+    pub limit: Option<u64>,
+    pub resets_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CommandReader {
+    pub program: String,
+    pub arguments: Vec<String>,
+}
+
+impl CommandReader {
+    fn read_account(&self, account: &str) -> Option<Reading> {
+        let output = Command::new(&self.program)
+            .args(&self.arguments)
+            .arg(account)
+            .output()
+            .ok()?;
+        output
+            .status
+            .success()
+            .then(|| serde_json::from_slice(&output.stdout).ok())
+            .flatten()
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Standing {
+    pub allowance: Allowance,
+    pub percent: Option<u64>,
+    pub pace_per_hour: Option<u64>,
+    pub resets_at: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Meter {
+    limit: Option<u64>,
+    resets_at: Option<u64>,
+    read_at: u64,
+    first_at: u64,
+    first_remaining: u64,
+}
+
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Ledger {
     sample: Option<Sample>,
@@ -33,6 +82,8 @@ struct Ledger {
     unresolved: BTreeSet<String>,
     #[serde(default)]
     costs: Vec<u64>,
+    #[serde(default)]
+    meter: Option<Meter>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -78,6 +129,72 @@ pub fn allowance(journal: &impl Durable, account: &str) -> Result<Allowance, Rep
         None => Allowance::Unknown,
         Some(sample) if ledger.fresh => Allowance::Fresh(sample.remaining),
         Some(sample) => Allowance::Stale(sample.remaining),
+    })
+}
+
+pub fn take_reading(
+    journal: &mut impl Durable,
+    reader: &CommandReader,
+    account: &str,
+    now: u64,
+) -> Result<(), ReplicaError> {
+    let mut ledger = ledger(journal, account)?;
+    let Some(reading) = reader.read_account(account) else {
+        ledger.fresh = false;
+        return store(journal, account, &ledger);
+    };
+    let same_window = ledger
+        .sample
+        .is_some_and(|known| known.window == reading.window);
+    let (first_at, first_remaining) = ledger
+        .meter
+        .filter(|_| same_window)
+        .map_or((now, reading.remaining), |meter| {
+            (meter.first_at, meter.first_remaining)
+        });
+    ledger.meter = Some(Meter {
+        limit: reading.limit,
+        resets_at: reading.resets_at,
+        read_at: now,
+        first_at,
+        first_remaining,
+    });
+    accept(
+        &mut ledger,
+        Sample {
+            window: reading.window,
+            remaining: reading.remaining,
+        },
+    );
+    store(journal, account, &ledger)
+}
+
+pub fn standing(journal: &impl Durable, account: &str, now: u64) -> Result<Standing, ReplicaError> {
+    let ledger = ledger(journal, account)?;
+    let meter = ledger.meter;
+    let resets_at = meter.and_then(|meter| meter.resets_at);
+    let sample = ledger
+        .sample
+        .filter(|_| resets_at.is_none_or(|reset| now < reset));
+    let current = meter.is_none_or(|meter| now.saturating_sub(meter.read_at) <= STALE_AFTER);
+    let allowance = match sample {
+        None => Allowance::Unknown,
+        Some(sample) if ledger.fresh && current => Allowance::Fresh(sample.remaining),
+        Some(sample) => Allowance::Stale(sample.remaining),
+    };
+    let measured = sample.zip(meter);
+    Ok(Standing {
+        allowance,
+        percent: measured.and_then(|(sample, meter)| {
+            let limit = meter.limit.filter(|limit| *limit > 0)?;
+            Some(sample.remaining.saturating_mul(100) / limit)
+        }),
+        pace_per_hour: measured.and_then(|(sample, meter)| {
+            let elapsed = meter.read_at.checked_sub(meter.first_at)?;
+            let used = meter.first_remaining.saturating_sub(sample.remaining);
+            used.saturating_mul(HOUR).checked_div(elapsed)
+        }),
+        resets_at,
     })
 }
 

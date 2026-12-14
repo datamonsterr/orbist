@@ -59,8 +59,9 @@ pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub use quota::{
-    Allowance, QuotaError, QuotaReader, Sample, allowance, charges, record_usage, refresh_quota,
-    report_quota, spend, unresolved_usage,
+    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
+    charges, record_usage, refresh_quota, report_quota, spend, standing, take_reading,
+    unresolved_usage,
 };
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,

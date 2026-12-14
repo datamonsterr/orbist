@@ -1,10 +1,11 @@
 #![allow(clippy::unwrap_used)]
 
 use orbist_engine::execution::{
-    Allowance, Authentication, Channel, Endpoint, EndpointError, EndpointProfile, Harness, Host,
-    Method, Model, Outbound, Probe, QuotaReader, Reporter, Sample, Scrubbed, Scrubber, Settings,
-    SignInError, SlotError, Usage, allowance, charges, connect, launch_model, open_reviewed,
-    refresh_models, refresh_quota, select_model, sign_ins, spend,
+    Allowance, Authentication, Channel, CommandReader, Endpoint, EndpointError, EndpointProfile,
+    Harness, Host, Method, Model, Outbound, Probe, QuotaReader, Reporter, Sample, Scrubbed,
+    Scrubber, Settings, SignInError, SlotError, Usage, allowance, charges, connect, launch_model,
+    open_reviewed, refresh_models, refresh_quota, select_model, sign_ins, spend, standing,
+    take_reading,
 };
 use orbist_store::Store;
 use secrecy::{ExposeSecret, SecretString};
@@ -285,4 +286,43 @@ fn refresh_unknown_quota() {
     assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Fresh(100));
     assert_eq!(allowance(&journal, "empty").unwrap(), Allowance::Fresh(0));
     assert_eq!(charges(&journal, "a").unwrap(), ["first"]);
+}
+
+#[test]
+fn read_quota_pace_and_reset() {
+    let scratch = tempfile::tempdir().unwrap();
+    let mut journal = Store::open(&scratch.path().join("orbist.redb")).unwrap();
+    let hour = 3_600_000;
+    let reader = |remaining: u64| CommandReader {
+        program: "sh".into(),
+        arguments: vec![
+            "-c".into(),
+            format!(
+                "echo '{{\"window\":1,\"remaining\":{remaining},\"limit\":1000,\"resets_at\":{}}}'",
+                10 * hour
+            ),
+        ],
+    };
+    take_reading(&mut journal, &reader(900), "pro", 0).unwrap();
+    take_reading(&mut journal, &reader(700), "pro", hour).unwrap();
+    let now = standing(&journal, "pro", hour).unwrap();
+    assert_eq!(now.allowance, Allowance::Fresh(700));
+    assert_eq!(now.percent, Some(70));
+    assert_eq!(now.pace_per_hour, Some(200));
+    assert_eq!(now.resets_at, Some(10 * hour));
+    assert_eq!(
+        standing(&journal, "pro", 2 * hour).unwrap().allowance,
+        Allowance::Stale(700)
+    );
+    let reset = standing(&journal, "pro", 11 * hour).unwrap();
+    assert_eq!((reset.allowance, reset.percent), (Allowance::Unknown, None));
+    let silent = CommandReader {
+        program: "false".into(),
+        arguments: Vec::new(),
+    };
+    take_reading(&mut journal, &silent, "pro", hour).unwrap();
+    assert_eq!(
+        standing(&journal, "pro", hour).unwrap().allowance,
+        Allowance::Stale(700)
+    );
 }

@@ -12,6 +12,7 @@ use super::views;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Provider};
 use crate::session::{Overlay, Panel, Stage};
+use crate::sources::Visibility;
 use crate::theme;
 
 fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
@@ -158,6 +159,7 @@ fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 },
             ))
     };
+    let offered = |name: &str| shell.sources().panel_visibility(name) != Visibility::Hidden;
     div()
         .w(px(52.0))
         .h_full()
@@ -169,19 +171,19 @@ fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .gap(px(4.0))
         .pt(px(12.0))
-        .child(
+        .children(offered("Activity").then(|| {
             entry("activity", "Activity", current == Some(Panel::Activity))
-                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Activity, cx))),
-        )
-        .child(
+                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Activity, cx)))
+        }))
+        .children(offered("Tasks").then(|| {
             entry("crew", "Crew", current == Some(Panel::Tasks))
-                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Tasks, cx))),
-        )
-        .child(entry("knowledge", "Knowledge", false).on_click(cx.listener(
-            |shell, _, window, cx| {
+                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Tasks, cx)))
+        }))
+        .children(offered("Knowledge").then(|| {
+            entry("knowledge", "Knowledge", false).on_click(cx.listener(|shell, _, window, cx| {
                 shell.show_stage(Stage::Knowledge, window, cx);
-            },
-        )))
+            }))
+        }))
         .into_any_element()
 }
 
@@ -208,7 +210,8 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .gap(px(14.0))
         .pt(px(14.0));
-    for (state, label) in groups {
+    let offered = shell.sources().panel_visibility("Crew") != Visibility::Hidden;
+    for (state, label) in groups.into_iter().filter(|_| offered) {
         let members: Vec<_> = crew.iter().filter(|crew| crew.state == state).collect();
         if members.is_empty() {
             continue;

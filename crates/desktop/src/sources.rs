@@ -461,6 +461,12 @@ pub struct PanelEntry {
 
 pub trait PanelSource {
     fn panel_entries(&self) -> Vec<PanelEntry>;
+    fn panel_visibility(&self, name: &str) -> Visibility {
+        self.panel_entries()
+            .into_iter()
+            .find(|entry| entry.name == name)
+            .map_or(Visibility::Collapsed, |entry| entry.visibility)
+    }
     fn cycle_panel(&self, name: &str);
     fn reset_panels(&self);
 }

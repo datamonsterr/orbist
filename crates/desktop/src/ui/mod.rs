@@ -27,7 +27,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
-use crate::sources::ProjectChange;
+use crate::sources::{ProjectChange, Visibility};
 
 use crate::card::{Card, Hotkey};
 use crate::deck::{CardView, Deck};
@@ -686,6 +686,18 @@ impl Shell {
         cx.notify();
     }
 
+    fn follow_panel(&mut self, name: &str, cx: &mut Context<Self>) {
+        let panel = match name {
+            "Activity" => Panel::Activity,
+            "Tasks" => Panel::Tasks,
+            _ => return,
+        };
+        let shown = self.sources().panel_visibility(name) == Visibility::Shown;
+        if shown != (self.session.panel() == Some(panel)) {
+            self.toggle_panel(panel, cx);
+        }
+    }
+
     pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.session.toggle_panel(panel);
         cx.notify();
@@ -889,6 +901,9 @@ impl Shell {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
             Effect::None => {}
+        }
+        if let Intent::CyclePanel(name) = intent {
+            self.follow_panel(name, cx);
         }
         if *intent == Intent::Close {
             self.dismiss(window, cx);

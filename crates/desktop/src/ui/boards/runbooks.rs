@@ -201,9 +201,9 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
                 cx,
             )),
     );
-    let mut body: Vec<AnyElement> = proposal(shell, cx).into_iter().collect();
-    body.push(section("Built in", grid(built_in)));
+    let mut body = vec![section("Built in", grid(built_in))];
     body.push(section("Yours", grid(yours)));
     body.push(section("Folder", folder));
+    body.extend(proposal(shell, cx));
     (head, body)
 }

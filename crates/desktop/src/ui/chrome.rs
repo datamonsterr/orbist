@@ -141,25 +141,17 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let current = shell.session.panel();
-    let entry = |id: &'static str, label: &'static str, current: bool| {
-        button(id, label)
-            .size(px(32.0))
-            .bg(if current {
-                theme::raised()
-            } else {
-                theme::clear()
-            })
-            .child(icon(
-                id,
-                16.0,
-                if current {
-                    theme::text()
-                } else {
-                    theme::muted()
-                },
-            ))
+    let entries = shell.sources().panel_entries();
+    let buttons = |bottom: bool, cx: &mut Context<Shell>| {
+        entries
+            .iter()
+            .filter(|panel| !panel.right && panel.bottom == bottom)
+            .filter(|panel| panel.visibility != Visibility::Hidden)
+            .filter_map(|panel| rail_button(&panel.name, current, cx))
+            .collect::<Vec<_>>()
     };
-    let offered = |name: &str| shell.sources().panel_visibility(name) != Visibility::Hidden;
+    let top = buttons(false, cx);
+    let bottom = buttons(true, cx);
     div()
         .w(px(52.0))
         .h_full()
@@ -170,21 +162,44 @@ fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex_col()
         .items_center()
         .gap(px(4.0))
-        .pt(px(12.0))
-        .children(offered("Activity").then(|| {
-            entry("activity", "Activity", current == Some(Panel::Activity))
-                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Activity, cx)))
-        }))
-        .children(offered("Tasks").then(|| {
-            entry("crew", "Crew", current == Some(Panel::Tasks))
-                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Tasks, cx)))
-        }))
-        .children(offered("Knowledge").then(|| {
-            entry("knowledge", "Knowledge", false).on_click(cx.listener(|shell, _, window, cx| {
-                shell.show_stage(Stage::Knowledge, window, cx);
-            }))
-        }))
+        .py(px(12.0))
+        .children(top)
+        .child(div().flex_1())
+        .children(bottom)
         .into_any_element()
+}
+
+fn rail_button(name: &str, current: Option<Panel>, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let (id, label, panel) = match name {
+        "Activity" => ("activity", "Activity", Some(Panel::Activity)),
+        "Tasks" => ("crew", "Crew", Some(Panel::Tasks)),
+        "Knowledge" => ("knowledge", "Knowledge", None),
+        _ => return None,
+    };
+    let chosen = panel.is_some() && current == panel;
+    Some(
+        button(id, label)
+            .size(px(32.0))
+            .bg(if chosen {
+                theme::raised()
+            } else {
+                theme::clear()
+            })
+            .child(icon(
+                id,
+                16.0,
+                if chosen {
+                    theme::text()
+                } else {
+                    theme::muted()
+                },
+            ))
+            .on_click(cx.listener(move |shell, _, window, cx| match panel {
+                Some(panel) => shell.toggle_panel(panel, cx),
+                None => shell.show_stage(Stage::Knowledge, window, cx),
+            }))
+            .into_any_element(),
+    )
 }
 
 fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {

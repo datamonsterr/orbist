@@ -242,6 +242,8 @@ fn panel(name: &str, right: bool, visibility: Visibility, note: Option<&str>) ->
     PanelEntry {
         name: name.to_owned(),
         right,
+        bottom: false,
+        only: None,
         visibility,
         empty_note: note.map(str::to_owned),
     }
@@ -258,12 +260,16 @@ fn panels() -> Vec<PanelEntry> {
             Some("Shows once there is knowledge"),
         ),
         panel("Crew", true, Visibility::Shown, None),
-        panel(
-            "Standup notes",
-            true,
-            Visibility::Hidden,
-            Some("Nothing to show right now"),
-        ),
+        PanelEntry {
+            bottom: true,
+            only: Some("2 projects".to_owned()),
+            ..panel(
+                "Standup notes",
+                true,
+                Visibility::Hidden,
+                Some("Nothing to show right now"),
+            )
+        },
     ]
 }
 
@@ -1236,6 +1242,19 @@ impl PanelSource for FixtureSettings {
                 panel.visibility = panel.visibility.next();
             }
         }
+    }
+    fn move_panel(&self, name: &str, right: bool, bottom: bool) {
+        let mut panels = self.panels.borrow_mut();
+        let Some(at) = panels.iter().position(|panel| panel.name == name) else {
+            return;
+        };
+        let mut moved = panels.remove(at);
+        moved.right = right;
+        moved.bottom = bottom;
+        panels.push(moved);
+    }
+    fn remove_panel(&self, name: &str) {
+        self.panels.borrow_mut().retain(|panel| panel.name != name);
     }
     fn reset_panels(&self) {
         *self.panels.borrow_mut() = panels();

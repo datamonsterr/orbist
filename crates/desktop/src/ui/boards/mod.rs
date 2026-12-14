@@ -4,6 +4,7 @@ mod devices;
 mod integrations;
 mod intelligence;
 mod observe;
+mod panels;
 mod projects;
 mod runbooks;
 mod secrets;
@@ -61,6 +62,7 @@ pub fn view(
         SettingsTab::Devices => Some(devices::view(shell, state, cx)),
         SettingsTab::Projects => Some(projects::list(shell, state, cx)),
         SettingsTab::ProjectPage(index) => projects::page(shell, index, state, cx),
+        SettingsTab::Panels => Some(panels::view(shell, cx)),
         SettingsTab::Observe => observe::view(shell, state, cx),
         _ => None,
     }

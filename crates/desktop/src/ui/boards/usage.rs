@@ -405,12 +405,12 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let view = state.usage;
     let board = shell.sources().usage(state.period, view.work);
     let mut body = vec![controls(shell, state, &board, cx)];
-    body.extend(board.shortages.iter().map(shortage));
     body.push(totals(&board, view));
     body.push(section("Daily usage", chart(&board, view)));
     body.push(section("Where it went", went(&board)));
     body.extend(models(&board, view, cx));
     body.push(section("Recent tasks", recent(&board, view, cx)));
+    body.extend(board.shortages.iter().map(shortage));
     (
         Head::new("Usage", "What the crew spent, by day, work and model."),
         body,

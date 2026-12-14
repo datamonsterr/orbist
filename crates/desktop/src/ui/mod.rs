@@ -8,7 +8,6 @@ mod figures;
 mod first_run;
 mod forms;
 mod search_panel;
-mod settings_blocks;
 mod settings_figures;
 mod settings_page;
 mod stage;
@@ -902,7 +901,7 @@ impl Shell {
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
             Effect::None => {}
         }
-        if let Intent::CyclePanel(name) = intent {
+        if let Intent::CyclePanel(name) | Intent::RemovePanel(name) = intent {
             self.follow_panel(name, cx);
         }
         if *intent == Intent::Close {

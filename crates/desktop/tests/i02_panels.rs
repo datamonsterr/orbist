@@ -28,3 +28,17 @@ fn panel_settings_drive_the_rails(cx: &mut TestAppContext) {
     assert!(!seen(cx, "Knowledge"));
     assert!(!seen(cx, "Working: 1") && !seen(cx, "Asking you: 1"));
 }
+
+#[gpui::test]
+fn panels_can_be_moved_and_removed(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Panels);
+    assert!(seen(cx, "Activity: left rail, Collapsed"));
+    click(cx, "Activity: Move");
+    click(cx, "Activity: Move");
+    assert!(seen(cx, "Activity: right rail, Collapsed"));
+    click(cx, "Knowledge: Remove");
+    assert!(!seen(cx, "Knowledge: left rail, Collapsed"));
+    click(cx, "Reset to defaults: Reset");
+    assert!(seen(cx, "Knowledge: left rail, Collapsed"));
+    assert!(seen(cx, "Activity: left rail, Collapsed"));
+}

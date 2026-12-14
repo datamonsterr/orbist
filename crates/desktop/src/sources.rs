@@ -455,6 +455,8 @@ impl Visibility {
 pub struct PanelEntry {
     pub name: String,
     pub right: bool,
+    pub bottom: bool,
+    pub only: Option<String>,
     pub visibility: Visibility,
     pub empty_note: Option<String>,
 }
@@ -465,9 +467,11 @@ pub trait PanelSource {
         self.panel_entries()
             .into_iter()
             .find(|entry| entry.name == name)
-            .map_or(Visibility::Collapsed, |entry| entry.visibility)
+            .map_or(Visibility::Hidden, |entry| entry.visibility)
     }
     fn cycle_panel(&self, name: &str);
+    fn move_panel(&self, name: &str, right: bool, bottom: bool);
+    fn remove_panel(&self, name: &str);
     fn reset_panels(&self);
 }
 

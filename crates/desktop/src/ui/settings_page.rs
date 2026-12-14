@@ -8,7 +8,6 @@ use gpui_component::TitleBar;
 use super::Shell;
 use super::boards::{self, Head};
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
-use super::settings_blocks;
 use crate::keys::Command;
 use crate::keys::{Keymap, labelled};
 use crate::pages::{self, Intent, SettingsTab};
@@ -677,16 +676,12 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
 pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
     let narrow = window.viewport_size().width < px(900.0);
     let drawn = boards::view(shell, &shell.pages, cx);
-    let (head, body) = drawn.unwrap_or_else(|| match pages::build(shell.sources(), &shell.pages) {
-        Some(page) => {
-            let body = settings_blocks::blocks(shell, &page, cx);
-            (Head::new(page.title, &page.lede), body)
-        }
-        None if shell.pages.tab == SettingsTab::Keyboard => (
+    let (head, body) = drawn.unwrap_or_else(|| match () {
+        () if shell.pages.tab == SettingsTab::Keyboard => (
             Head::new("Keyboard", "Change, remove or reset any shortcut."),
             vec![keyboard(shell, cx)],
         ),
-        None => (
+        () => (
             Head::new("General", "How Orbist starts, talks and keeps its files."),
             general(shell),
         ),

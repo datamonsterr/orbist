@@ -55,7 +55,7 @@ impl Sim {
     fn adapts(&self) -> Result<bool, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
         let adapter = setting(&journal, "adapter").map_err(|_| FAILED)?;
-        Ok(adapter.value.as_deref() == Some("SO"))
+        Ok(adapter.value.as_deref() == Some("SO") || self.native_driver()?.is_some())
     }
 
     fn offered(&mut self, machine: &str) -> Result<Offer, Unsupported> {

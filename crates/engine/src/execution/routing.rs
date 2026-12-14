@@ -328,7 +328,7 @@ pub fn telemetry(journal: &impl Durable, node: &NodeKey) -> Result<Telemetry, Re
     stored(journal, &telemetry_key(node))
 }
 
-fn identified(home: &Coordinator, peer: &PeerIdentity) -> Result<(), Doubt> {
+pub(super) fn identified(home: &Coordinator, peer: &PeerIdentity) -> Result<(), Doubt> {
     if peer == home.identity() {
         return Ok(());
     }

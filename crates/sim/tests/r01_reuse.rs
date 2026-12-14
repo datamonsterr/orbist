@@ -8,7 +8,6 @@ async fn legacy_bind_adapter_selection() -> Result<(), Box<dyn std::error::Error
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E03"]
 async fn bind_native_selection() -> Result<(), Box<dyn std::error::Error>> {
     for driver in ["codex app-server", "claude", "agy acp"] {
         check_selection(Action::NativeRuntime(driver)).await?;
@@ -69,7 +68,6 @@ async fn legacy_reject_rerouting_race() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E05"]
 async fn reject_rerouting_race() -> Result<(), Box<dyn std::error::Error>> {
     for driver in ["codex app-server", "claude", "agy acp"] {
         check_rerouting_race(Action::NativeRuntime(driver)).await?;
@@ -137,7 +135,6 @@ async fn legacy_reject_incompatible_adapter() -> Result<(), Box<dyn std::error::
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E07"]
 async fn reject_incompatible_driver() -> Result<(), Box<dyn std::error::Error>> {
     for driver in ["codex app-server", "claude", "agy acp"] {
         check_incompatible_worker(Action::NativeRuntime(driver)).await?;

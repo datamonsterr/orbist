@@ -3,6 +3,7 @@ mod binding;
 mod comparison;
 mod custody;
 mod disclosure;
+mod drivers;
 mod effects;
 mod endpoints;
 mod forge;
@@ -37,6 +38,10 @@ pub use custody::{Custodian, CustodyError, Disclosure, Handle};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
+};
+pub use drivers::{
+    DiscoveryError, Installed, discover, discovered, driver_command, driver_name, native_offer,
+    record_discovery,
 };
 pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, effect, invoke,

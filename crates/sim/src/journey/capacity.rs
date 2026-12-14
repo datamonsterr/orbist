@@ -69,6 +69,8 @@ impl Sim {
                 })
                 .collect()),
             Record::Selection(task) => self.selected(device, task),
+            Record::DiscoveredDrivers => self.discovered_drivers(),
+            Record::ExternalProcesses => self.external_processes(device),
             Record::Journal(task) => return self.bound_trail(task).transpose(),
             Record::Inputs(task) => Ok(world.typed.get(task).cloned().unwrap_or_default()),
             Record::Account(task) => self.chosen(task, "account"),

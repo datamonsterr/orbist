@@ -27,6 +27,7 @@ mod context;
 pub(crate) mod execution;
 pub(crate) mod fixes;
 mod movement;
+mod native;
 mod notices;
 pub(crate) mod operations;
 mod outside;
@@ -538,6 +539,7 @@ impl Sim {
             || self.relocate(device, action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
+            || self.run_native(action)?
             || self.allocate(device, action)?
             || self.control_browser(device, action)?
             || self.artifact(device, action)?

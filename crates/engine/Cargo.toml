@@ -13,6 +13,7 @@ orbist-domain = { path = "../domain" }
 orbist-fleet = { path = "../fleet" }
 orbist-policy = { path = "../policy" }
 orbist-protocol = { path = "../protocol" }
+orbist-routing = { path = "../routing" }
 orbist-store = { path = "../store" }
 secrecy = "0.10"
 serde = { version = "1", features = ["derive"] }

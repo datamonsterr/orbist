@@ -6,6 +6,7 @@ mod effects;
 mod endpoints;
 mod gate;
 mod hooks;
+mod judgment;
 mod models;
 mod placement;
 mod profile;
@@ -37,6 +38,7 @@ pub use gate::{
     policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
 };
 pub use hooks::{Hook, HookError, bracket, post_failures};
+pub use judgment::{Judge, judge};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};

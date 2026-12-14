@@ -1,10 +1,11 @@
-#![allow(clippy::unwrap_used)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::collections::BTreeMap;
 
 use orbist_routing::{
     Admission, Connection, HoldReason, Priority, Resources, Slots, Task, WorkKind, Worker,
     forecast::{Quota, Shortage, Subscription, estimate, plan},
+    judgment::{Judged, residual},
     presets::{Dimension, Limits, Preset, Reading, admission},
     rank,
     reuse::{Offer, Session, prefer},
@@ -306,4 +307,65 @@ fn reuse_compatible_context() {
         Some(("better", false))
     );
     assert_eq!(pick(&[]), None);
+}
+
+#[test]
+fn resolve_only_ambiguity() {
+    let mut calls = 0;
+    let mut ask = |answer: &'static str| {
+        calls += 1;
+        Some(answer.to_owned())
+    };
+    assert_eq!(residual(&[], None, |_| ask("a")), None);
+    assert_eq!(
+        residual(&["only"], None, |_| ask("a")),
+        Some(Judged {
+            id: "only",
+            fresh: false
+        })
+    );
+    assert_eq!(
+        residual(&["left", "right"], None, |_| ask("right")),
+        Some(Judged {
+            id: "right",
+            fresh: true
+        })
+    );
+    assert_eq!(
+        residual(&["left", "right"], None, |_| ask("paused")),
+        Some(Judged {
+            id: "left",
+            fresh: false
+        })
+    );
+    assert_eq!(
+        residual(&["left", "right"], None, |_| None),
+        Some(Judged {
+            id: "left",
+            fresh: false
+        })
+    );
+    assert_eq!(calls, 2);
+}
+
+#[test]
+fn reuse_valid_judgment() {
+    let reused = residual(&["left", "right"], Some("right"), |_| panic!("asked again"));
+    assert_eq!(
+        reused,
+        Some(Judged {
+            id: "right",
+            fresh: false
+        })
+    );
+    let outdated = residual(&["left", "middle"], Some("right"), |choices| {
+        choices.last().map(|choice| (*choice).to_owned())
+    });
+    assert_eq!(
+        outdated,
+        Some(Judged {
+            id: "middle",
+            fresh: true
+        })
+    );
 }

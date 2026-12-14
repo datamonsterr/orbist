@@ -5,12 +5,12 @@ use gpui::{
     StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, relative,
 };
 
-use super::Shell;
 use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::Brush;
 use super::stage::{crew_pod, state_color};
 use super::views::{crew, group_count};
+use super::{Frame, Shell};
 use crate::card::StepState;
 use crate::cues::Cue;
 use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
@@ -582,7 +582,7 @@ fn state_pill(crew: &Crewmate) -> AnyElement {
 }
 
 fn expand(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let name = if shell.views.expanded {
+    let name = if shell.views.frame == Frame::Expanded {
         tr!("Shrink")
     } else {
         tr!("Expand")
@@ -591,7 +591,10 @@ fn expand(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .size(px(28.0))
         .child(icon("max", 14.0, theme::muted()))
         .on_click(cx.listener(|shell, _, _, cx| {
-            shell.views.expanded = !shell.views.expanded;
+            shell.views.frame = match shell.views.frame {
+                Frame::Fitted => Frame::Expanded,
+                Frame::Expanded => Frame::Fitted,
+            };
             cx.notify();
         }))
         .into_any_element()
@@ -1193,7 +1196,7 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             )
             .into_any_element(),
     );
-    sized_frame(shell.views.expanded, parts)
+    sized_frame(shell.views.frame == Frame::Expanded, parts)
 }
 
 fn spot(index: usize, total: usize) -> (f32, f32) {

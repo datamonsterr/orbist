@@ -101,7 +101,7 @@ fn headless() -> Option<ExitCode> {
         rest.push("coordinator".into());
     }
     let program = std::iter::once("orbist --headless".into());
-    Some(orbist_headless::start(program.chain(rest)))
+    Some(orbist_headless::start(&["--headless"], program.chain(rest)))
 }
 
 fn main() -> ExitCode {

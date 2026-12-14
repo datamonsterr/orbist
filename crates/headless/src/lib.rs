@@ -8,8 +8,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 
-#[must_use]
-pub fn start(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
+pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     let cli = args::Cli::parse_from(arguments);
     let ran = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
@@ -17,7 +16,7 @@ pub fn start(arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
         .map_err(|error| error.to_string())
         .and_then(|runtime| {
             runtime
-                .block_on(run::run(cli))
+                .block_on(run::run(cli, service_prefix))
                 .map_err(|error| error.to_string())
         });
     match ran {

@@ -14,3 +14,22 @@ fn the_installed_binary_runs_headless_as_installers_say() {
     assert!(ran.status.success(), "{ran:?}");
     assert!(text.contains("coordinator"), "{text}");
 }
+
+#[test]
+fn a_service_unit_from_the_installed_binary_restarts_it_headless() {
+    let ran = Command::new(env!("CARGO_BIN_EXE_orbist"))
+        .args([
+            "--headless",
+            "service-unit",
+            "--platform",
+            "linux",
+            "coordinator",
+        ])
+        .output()
+        .expect("the binary runs");
+    let unit = String::from_utf8_lossy(&ran.stdout);
+    assert!(
+        unit.contains("\" \"--headless\" \"coordinator\""),
+        "{unit}{ran:?}"
+    );
+}

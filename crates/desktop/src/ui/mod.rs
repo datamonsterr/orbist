@@ -196,7 +196,14 @@ pub struct Views {
     key_row: Command,
     no_panel_slot: bool,
     board: BoardFilter,
-    expanded: bool,
+    frame: Frame,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Frame {
+    #[default]
+    Fitted,
+    Expanded,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -213,7 +220,7 @@ impl Default for Views {
             browser_control: false,
             no_panel_slot: false,
             board: BoardFilter::default(),
-            expanded: false,
+            frame: Frame::default(),
             cards_only: false,
             speed: 2,
             key_row: Command::Search,
@@ -1313,6 +1320,18 @@ fn wrap(index: usize, delta: isize, length: usize) -> usize {
     (index + delta.rem_euclid(length.cast_signed()).cast_unsigned()) % length
 }
 
+impl Shell {
+    fn main_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.session.stage(), Stage::Browser) {
+            let address = stages::BROWSER_ADDRESS;
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
+            self.set_notice(Some(tr!("Copied {command}", command = address)), cx);
+            return;
+        }
+        self.composer.focus_handle(cx).focus(window, cx);
+    }
+}
+
 impl Render for Shell {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let body = if self.session.in_first_run() {
@@ -1377,13 +1396,7 @@ impl Render for Shell {
                 }
             }))
             .on_action(cx.listener(|shell, _: &MainMessage, window, cx| {
-                if matches!(shell.session.stage(), Stage::Browser) {
-                    let address = stages::BROWSER_ADDRESS;
-                    cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
-                    shell.set_notice(Some(tr!("Copied {command}", command = address)), cx);
-                    return;
-                }
-                shell.composer.focus_handle(cx).focus(window, cx);
+                shell.main_message(window, cx);
             }))
             .on_action(cx.listener(|shell, _: &PreviousCard, window, cx| {
                 shell.turn_card(-1, window, cx);

@@ -8,13 +8,14 @@ use std::{
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_fleet::{Custodian, Fence, Link, Replica, Replicated, Topology};
-use orbist_protocol::{Role, TaskOrder};
+use orbist_protocol::{PeerIdentity, Role, TaskOrder};
 use orbist_store::Store;
 use secrecy::SecretString;
 
 use crate::journey::{
     Unsupported,
     execution::Service,
+    fixes::Fixes,
     operations::Operations,
     recovery::Checkpoints,
     settings::{Machine, Settings},
@@ -70,10 +71,14 @@ pub(crate) struct World {
     pub(crate) now: u64,
     pub(crate) settings: Settings,
     pub(crate) orders: Vec<(String, TaskOrder)>,
+    pub(crate) fixes: Fixes,
+    pub(crate) accounts: BTreeSet<String>,
+    pub(crate) charged: BTreeMap<String, (String, String)>,
+    pub(crate) opened: BTreeMap<String, NavigationTarget>,
     pub(crate) bound: BTreeMap<String, String>,
     pub(crate) payloads: BTreeMap<String, Vec<String>>,
     pub(crate) log: Vec<String>,
-    pub(crate) revoked: BTreeSet<String>,
+    pub(crate) peers: BTreeMap<String, PeerIdentity>,
     pub(crate) turns: BTreeMap<String, String>,
     pub(crate) assigned: BTreeMap<String, String>,
     pub(crate) unsent: Vec<Unsent>,

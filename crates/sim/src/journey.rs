@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
-use orbist_engine::execution::{Refused, Request, Scrubber, held_reason, payload, redeem, setting};
+use orbist_engine::execution::{
+    Refused, Request, Scrubber, held_reason, payload, policy_revision, redeem, setting,
+};
 use orbist_engine::work::Attached;
-use orbist_fleet::{CONSENT_GATE, CustodyError, Handle, approvals};
+use orbist_fleet::{CONSENT_GATE, CustodyError, Handle};
 use orbist_net::Transport;
-use orbist_policy::Permission;
-use orbist_protocol::{NodeKey, Refusal, TailnetId, Timestamp};
+use orbist_protocol::{NodeKey, TailnetId, Timestamp};
 use secrecy::SecretString;
 
 use crate::{
@@ -14,9 +15,12 @@ use crate::{
 };
 
 mod briefs;
+mod context;
 pub(crate) mod execution;
+pub(crate) mod fixes;
 mod notices;
 pub(crate) mod operations;
+mod quota;
 pub(crate) mod recovery;
 pub(crate) mod settings;
 pub(crate) mod steering;
@@ -254,25 +258,19 @@ impl Sim {
         }
         self.log_redemption(task)?;
         let journal = self.world.journal(device)?;
-        let scope = approvals(&journal)
-            .map_err(|_| FAILED)?
-            .into_iter()
-            .find(|(approval, _)| approval == effect)
-            .map(|(_, approval)| approval.scope)
-            .ok_or(Unsupported("no such approval"))?;
+        let revision = policy_revision(&journal, effect).map_err(|_| FAILED)?;
+        let operation = self.world.operations.operation(effect, revision);
         let request = Request {
             effect,
-            scope: &scope,
-            permission: Permission::Ask,
+            operation: &operation,
+            peer: &peer,
             now: self.now,
-            verified: true,
         };
         let refusal = match redeem(
             &journal,
             &request,
             &mut self.world.custodian,
             &self.coordinator,
-            &peer,
             task,
             &handle,
         ) {
@@ -318,17 +316,56 @@ impl Sim {
         Ok(redeemed.chain(payload.cloned()).collect())
     }
 
+    fn is_task(&self, subject: &str) -> bool {
+        self.world
+            .orders
+            .iter()
+            .any(|(_, order)| order.attempt.task_id.0 == subject)
+    }
+
     fn coordinate(&mut self, device: &str, action: Action<'_>) -> Result<bool, Unsupported> {
         match action {
             Action::Invoke(task, effect)
                 if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? => {}
             Action::CreateProject(name, summary) => self.create_project(name, summary)?,
             Action::Turn(task, text) => self.turn(device, task, text)?,
+            Action::Require(task, criterion) => self.require(task, criterion)?,
+            Action::Check(task, result)
+                if self
+                    .world
+                    .orders
+                    .iter()
+                    .any(|(_, order)| order.attempt.task_id.0 == task) =>
+            {
+                self.check_task(device, task, result)?;
+            }
+            Action::Finish(task) => self.finish(device, task)?,
+            Action::Reconcile(task) if self.resume_fix(task)? => {}
+            Action::Edit(name, content) if self.assigned_task(device).is_some() => {
+                let task = self.assigned_task(device).ok_or(FAILED)?;
+                self.edit_source(device, &task, name, content)?;
+            }
             Action::ExpireSession(actor) => self.expire_session(actor)?,
             Action::Steer(task, text) => self.steer(device, task, text)?,
             Action::Deliver(task) => self.deliver_steering(task)?,
             Action::SwitchModel(task, _) => self.switch_model(task)?,
-            Action::OpenHistory(_) => self.open_history(device)?,
+            Action::OpenHistory(name) => self.open_history(device, name)?,
+            Action::Check(subject, outcome)
+                if !self.world.orders.is_empty() && !self.is_task(subject) =>
+            {
+                self.remember(subject, outcome)?;
+            }
+            Action::Resolve(task, decision) if self.is_task(task) => {
+                self.remember(decision, "decision")?;
+            }
+            Action::Hold(task, _) => self.hold_task(task)?,
+            Action::Launch(_) if !self.may_launch()? => {}
+            Action::Quota(account, window, remaining) => {
+                self.report_allowance(device, account, window, remaining)?;
+            }
+            Action::Spend(account, charge, amount) => self.charge(account, charge, amount)?,
+            Action::Replay(charge) if self.recharge(charge)? => {}
+            Action::Replay(correction) if self.send_correction(device, correction)? => {}
             Action::Replay(_) if self.resend(device)? => {}
             Action::Restrict(subject, reason) if self.nodes.contains_key(subject) => {
                 self.restrict_device(subject, reason)?;
@@ -362,14 +399,20 @@ impl Sim {
         Ok(true)
     }
 
+    fn identify(&mut self) {
+        self.world.peers = self
+            .nodes
+            .iter()
+            .map(|(name, node)| (name.clone(), node.transport.local_identity().clone()))
+            .collect();
+        self.world
+            .peers
+            .insert(self.home.clone(), self.coordinator.identity().clone());
+    }
+
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
-        let revoked = self.nodes.get(device).is_some_and(|node| {
-            self.coordinator.confirms(node.transport.local_identity()) == Err(Refusal::Revoked)
-        });
-        if revoked {
-            self.world.revoked.insert(device.to_owned());
-        }
+        self.identify();
         if self.coordinate(device, action)? {
             return Ok(());
         }
@@ -406,7 +449,7 @@ impl Sim {
             Action::Approve(approval, mode) => world.grant(device, approval, mode),
             Action::Consume(approval) => world.consume(device, approval),
             Action::Revoke(approval) => world.withdraw(device, approval),
-            Action::Replay(id) => world.replay(device, id),
+            Action::Replay(id) => world.replay(&self.coordinator, device, id),
             Action::CrashAt(point) => {
                 world.service.crash_at(device, point);
                 Ok(())
@@ -416,7 +459,7 @@ impl Sim {
                 let payload =
                     payload(&journal, &self.coordinator, device, task).map_err(|_| FAILED)?;
                 world.payloads.insert(device.to_owned(), payload);
-                execution::invoke(world, device, task, effect)
+                execution::invoke(world, &self.coordinator, device, task, effect)
             }
             Action::Grant(task, capability) => {
                 world.bound.insert(capability.to_owned(), task.to_owned());
@@ -426,18 +469,15 @@ impl Sim {
                 Some(outcome) => world.withhold(device, effect, outcome),
                 None => execution::restrict(world, device, effect, change),
             },
-            Action::Mutate(effect, change) => {
-                world.mutate(effect, change);
-                Ok(())
-            }
+            Action::Mutate(effect, change) => world.mutate(device, effect, change),
             Action::IdentityFault(fault) => {
                 world.faults.insert(device.to_owned(), fault.to_owned());
                 Ok(())
             }
             Action::Reconcile(effect) => execution::settle(world, device, effect),
             Action::RaceCalls(effect, first, second) => {
-                execution::invoke(world, first, "t", effect)?;
-                execution::invoke(world, second, "t", effect)
+                execution::invoke(world, &self.coordinator, first, "t", effect)?;
+                execution::invoke(world, &self.coordinator, second, "t", effect)
             }
             _ => Err(Unsupported("action")),
         }
@@ -458,7 +498,21 @@ impl Sim {
             Record::Applied(name) => world.applied(device, name),
             Record::Conflict(name) => world.conflicts(device, name),
             Record::Brief => self.briefed(device),
-            Record::Completed => self.completed(),
+            Record::Completed => {
+                let mut completed = self.completed()?;
+                completed.extend(
+                    orbist_engine::work::finished_tasks(&self.coordinator).map_err(|_| FAILED)?,
+                );
+                Ok(completed)
+            }
+            Record::Evidence(task) => self.evidence(task),
+            Record::Recall(name) => self.recalled(name),
+            Record::Remaining(account) => self.remaining(account),
+            Record::Charges(account) => self.charged(account),
+            Record::ChangedFiles => Ok(world.fixes.changed.clone()),
+            Record::File(name) if self.source(device, name).is_some() => {
+                Ok(self.source(device, name).unwrap_or_default())
+            }
             Record::Conversation(task) if world.turns.contains_key(task) => {
                 Ok(match self.attached(task)? {
                     Some(Attached::Warm(history)) => history,

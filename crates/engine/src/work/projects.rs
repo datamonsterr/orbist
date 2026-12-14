@@ -207,3 +207,11 @@ pub fn start_task(
     home.commit_with(Some((worker, attempt)), &changes)
         .map_err(|_| ReplicaError::Unreplicated)
 }
+
+pub fn task_summary(home: &Coordinator, task: &TaskId) -> Result<Option<String>, ReplicaError> {
+    let order: Option<TaskOrder> = journal::get(home, &format!("order/{}", task.0))?;
+    let Some(NavigationTarget::Project(project)) = order.map(|order| order.target) else {
+        return Ok(None);
+    };
+    Ok(load(home, project)?.summary)
+}

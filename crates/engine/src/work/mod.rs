@@ -1,13 +1,22 @@
+mod advice;
 mod conversations;
 mod crew;
+mod drift;
+mod evidence;
 mod inbox;
 mod intake;
+mod memory;
 mod notifications;
 mod projects;
 mod questions;
+mod registry;
 mod retention;
+mod spec;
 mod turns;
 
+pub use advice::{
+    Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
+};
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
 };
@@ -15,11 +24,19 @@ pub use crew::{
     CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, reviews,
     revise_plan, run_plan,
 };
+pub use drift::{Drift, Reading, Sources, spec_drift};
+pub use evidence::{
+    Resume, evidence, finish_task, finished_tasks, intend_edit, record_check, require, resume_point,
+};
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
 };
 pub use intake::{
     Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, submit, tasks,
+};
+pub use memory::{
+    MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
+    save_runbook, shared_context, teach,
 };
 pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
@@ -27,10 +44,19 @@ pub use notifications::{
 };
 pub use projects::{
     Brief, Dispatch, Dispatched, Hold, brief, create_project, dispatch_task, grant, grants,
-    last_brief, restrict_project, retarget_project, start_task,
+    last_brief, restrict_project, retarget_project, start_task, task_summary,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
+pub use registry::{
+    RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, register, registered,
+    removal_scope, remove_project, run_git, select_repository,
+};
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
+pub use spec::{
+    Layout, Published, SpecError, layout, maintenance, private_instructions, publish_spec,
+    record_outcome, save_instructions, set_maintenance, spec_digest,
+};
 pub use turns::{
-    Attached, Binding, attach, checkpoint_turn, expire_session, finish_turn, turn_completed,
+    Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
+    finish_turn, follow_worktree, turn_completed,
 };

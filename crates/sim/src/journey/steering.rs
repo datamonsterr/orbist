@@ -14,7 +14,7 @@ pub(crate) struct Unsent {
 }
 
 impl Sim {
-    fn sender(&self, device: &str) -> Result<PeerIdentity, Unsupported> {
+    pub(super) fn sender(&self, device: &str) -> Result<PeerIdentity, Unsupported> {
         if device == self.home {
             return Ok(self.coordinator.identity().clone());
         }
@@ -31,7 +31,10 @@ impl Sim {
         Ok(peer)
     }
 
-    fn settle_steer(&mut self, outcome: Result<(), SteerError>) -> Result<(), Unsupported> {
+    pub(super) fn settle_steer(
+        &mut self,
+        outcome: Result<(), SteerError>,
+    ) -> Result<(), Unsupported> {
         match outcome {
             Ok(()) => Ok(()),
             Err(SteerError::Unavailable(_)) => Err(FAILED),
@@ -79,12 +82,6 @@ impl Sim {
             self.settle_steer(outcome)?;
         }
         Ok(resent)
-    }
-
-    pub(super) fn open_history(&mut self, device: &str) -> Result<(), Unsupported> {
-        let reader = self.sender(device)?;
-        let outcome = work::authorize(&self.coordinator, &reader);
-        self.settle_steer(outcome)
     }
 
     pub(super) fn switch_model(&mut self, task: &str) -> Result<(), Unsupported> {

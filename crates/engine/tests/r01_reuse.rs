@@ -1,8 +1,13 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use orbist_domain::split_task_key;
+use std::{path::Path, process::Command};
+
+use orbist_domain::{split_task_key, tasks::TaskId};
 use orbist_engine::execution::{Candidate, Journey, RecordingError, compare, recorded};
+use orbist_engine::work::{Attached, Binding, bind_worktree, checkpoint_turn, follow_worktree};
+use orbist_store::Store;
 use serde_json::{Value, json};
+use tempfile::TempDir;
 
 const INPUTS: &str = include_str!("../../../parity/split-task-key/inputs.jsonl");
 const CASES: &str = include_str!("../../../parity/split-task-key/cases.jsonl");
@@ -102,4 +107,79 @@ fn replay_pinned_typescript() {
         Err(RecordingError::Diverged(1))
     ));
     assert!(matches!(recorded(INPUTS, ""), Err(RecordingError::Missing)));
+}
+
+fn git(directory: &Path, arguments: &[&str]) {
+    let status = Command::new("git")
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .arg("-C")
+        .arg(directory)
+        .args(arguments)
+        .status()
+        .unwrap();
+    assert!(status.success(), "{arguments:?}");
+}
+
+#[test]
+fn compare_orca_sessions() {
+    let root = TempDir::new().unwrap();
+    let repository = root.path().join("repository");
+    std::fs::create_dir(&repository).unwrap();
+    git(&repository, &["init", "-q"]);
+    git(
+        &repository,
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    );
+    let original = root.path().join("alpha");
+    let moved = root.path().join("beta");
+    git(
+        &repository,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            original.to_str().unwrap(),
+        ],
+    );
+    let original = original.canonicalize().unwrap();
+
+    let mut journal = Store::open(&root.path().join("orbist.redb")).unwrap();
+    let task = TaskId("t".to_owned());
+    bind_worktree(&original, "n1").unwrap();
+    let binding = Binding {
+        nonce: "n1".into(),
+        account: "personal".into(),
+        session: "s1".into(),
+        workspace: original.to_str().unwrap().into(),
+        generation: 1,
+    };
+    checkpoint_turn(&mut journal, &task, &binding, "draft").unwrap();
+
+    git(&repository, &["worktree", "move", "alpha", "../beta"]);
+    assert_eq!(
+        follow_worktree(&mut journal, &task, &repository).unwrap(),
+        Attached::Warm(vec!["draft".into()])
+    );
+
+    git(&repository, &["worktree", "remove", "../beta"]);
+    let gap = |reason: &str| Attached::Gap(vec![reason.into(), "reconstruct".into()]);
+    assert_eq!(
+        follow_worktree(&mut journal, &task, &repository).unwrap(),
+        gap("worktree removed")
+    );
+
+    git(
+        &repository,
+        &["worktree", "add", "-q", "--detach", moved.to_str().unwrap()],
+    );
+    assert_eq!(
+        follow_worktree(&mut journal, &task, &repository).unwrap(),
+        gap("worktree removed")
+    );
 }

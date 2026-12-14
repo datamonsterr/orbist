@@ -226,6 +226,11 @@ impl Coordinator {
     }
 
     #[must_use]
+    pub fn now(&self) -> Timestamp {
+        self.clock
+    }
+
+    #[must_use]
     pub fn identity(&self) -> &PeerIdentity {
         &self.identity
     }

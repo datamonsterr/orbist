@@ -92,3 +92,15 @@ pub(crate) fn scan<V: DeserializeOwned>(
 pub(crate) fn held_key(subject: &str) -> String {
     format!("held/{subject}")
 }
+
+pub(crate) fn entries_in<V: DeserializeOwned>(
+    journal: &impl Durable,
+    prefix: &str,
+) -> Result<Vec<(String, V)>, ReplicaError> {
+    journal
+        .records(Scope::Engine)?
+        .into_iter()
+        .filter(|record| record.key.starts_with(prefix))
+        .map(|record| Ok((record.key, serde_json::from_value(record.value)?)))
+        .collect()
+}

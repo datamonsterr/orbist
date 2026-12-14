@@ -1,8 +1,8 @@
 use std::collections::BTreeMap;
 
-use orbist_policy::{Lifetime, Operation, Review};
-
 use orbist_engine::execution::{self, Consent};
+use orbist_fleet::ReplicaError;
+use orbist_policy::{Lifetime, Operation, Permission, Review};
 
 use super::Unsupported;
 use crate::world::{FAILED, World};
@@ -18,7 +18,7 @@ impl Operations {
         self.modes.get(effect).map(String::as_str)
     }
 
-    fn operation(&self, effect: &str) -> Operation {
+    pub(crate) fn operation(&self, effect: &str, policy_revision: u64) -> Operation {
         let changes = self.changes.get(effect).map_or(&[][..], Vec::as_slice);
         let revision = |kind: &str| 1 + changes.iter().filter(|change| *change == kind).count();
         Operation {
@@ -35,17 +35,9 @@ impl Operations {
             data_version: "1".to_owned(),
             scope: effect.to_owned(),
             destination: format!("target-{}", revision("target")),
-            policy_revision: revision("policy") as u64,
+            policy_revision,
             config_revision: 1,
             secrets: BTreeMap::new(),
-        }
-    }
-
-    pub(crate) fn scope(&self, effect: &str, approved: String) -> Result<String, Unsupported> {
-        if self.modes.contains_key(effect) {
-            execution::scope_of(&self.operation(effect)).map_err(|_| FAILED)
-        } else {
-            Ok(approved)
         }
     }
 }
@@ -57,31 +49,40 @@ impl World {
         effect: &str,
         mode: &str,
     ) -> Result<(), Unsupported> {
-        let current = self.operations.operation(effect);
         let lifetime = if mode == "always" {
             Lifetime::Always
         } else {
             Lifetime::Once
         };
+        let mut journal = self.journal(device)?;
+        tolerated(&execution::permit(&mut journal, effect, Permission::Ask))?;
+        let revision = execution::policy_revision(&journal, effect).map_err(|_| FAILED)?;
+        let current = self.operations.operation(effect, revision);
         let grant = Review::of(current.clone())
             .approve(&current, lifetime)
             .map_err(|_| FAILED)?;
         self.operations
             .modes
             .insert(effect.to_owned(), mode.to_owned());
-        let mut journal = self.journal(device)?;
-        match execution::approve(&mut journal, effect, &grant) {
-            Ok(()) | Err(orbist_fleet::ReplicaError::Unreplicated) => Ok(()),
-            Err(_) => Err(FAILED),
-        }
+        tolerated(&execution::approve(&mut journal, effect, &grant))
     }
 
-    pub(super) fn mutate(&mut self, effect: &str, change: &str) {
+    pub(super) fn mutate(
+        &mut self,
+        device: &str,
+        effect: &str,
+        change: &str,
+    ) -> Result<(), Unsupported> {
+        if change == "policy" {
+            let mut journal = self.journal(device)?;
+            tolerated(&execution::revise_policy(&mut journal, effect).map(drop))?;
+        }
         self.operations
             .changes
             .entry(effect.to_owned())
             .or_default()
             .push(change.to_owned());
+        Ok(())
     }
 
     pub(super) fn withhold(
@@ -92,6 +93,13 @@ impl World {
     ) -> Result<(), Unsupported> {
         self.gated.insert(effect.to_owned());
         execution::withhold(&mut self.journal(device)?, effect, outcome).map_err(|_| FAILED)
+    }
+}
+
+pub(super) fn tolerated(written: &Result<(), ReplicaError>) -> Result<(), Unsupported> {
+    match written {
+        Ok(()) | Err(ReplicaError::Unreplicated) => Ok(()),
+        Err(_) => Err(FAILED),
     }
 }
 

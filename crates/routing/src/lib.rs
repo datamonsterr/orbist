@@ -1,3 +1,5 @@
+pub mod routes;
+
 use std::collections::BTreeMap;
 
 #[derive(Debug, Clone, Copy)]

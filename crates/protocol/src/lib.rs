@@ -16,7 +16,7 @@ pub use message::{
 };
 pub use order::{PROJECT_GRANTS, TaskOrder};
 pub use pairing::{HomePin, PairingOffer};
-pub use steering::{STEERING, Steering};
+pub use steering::{QUOTA_READER, STEERING, Steering};
 pub use version::{
     Access, Advertisement, HOME_MAJOR, Negotiated, ProtocolVersion, Role, VIEW_FLOOR, negotiate,
 };

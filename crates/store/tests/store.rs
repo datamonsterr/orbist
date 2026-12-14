@@ -45,6 +45,7 @@ fn keys(store: &Store, scope: Scope) -> Vec<String> {
         .collect()
 }
 
+#[allow(clippy::unnecessary_wraps)]
 fn rename(records: Vec<Record>) -> Result<Vec<Record>, String> {
     Ok(records
         .into_iter()
@@ -86,7 +87,7 @@ fn deletes_are_applied_with_puts() {
             key: "box".into(),
         }])
         .unwrap();
-    assert!(keys(&store, Scope::Devices).is_empty());
+    assert_eq!(keys(&store, Scope::Devices), [""; 0]);
 }
 
 #[test]
@@ -141,7 +142,7 @@ fn export_round_trips_the_chosen_scopes() {
     let target = Store::open(&scratch("export-target")).unwrap();
     target.import(serde_json::from_str(&text).unwrap()).unwrap();
     assert_eq!(keys(&target, Scope::Attempts), ["new", "old"]);
-    assert!(keys(&target, Scope::Devices).is_empty());
+    assert_eq!(keys(&target, Scope::Devices), [""; 0]);
 }
 
 #[test]
@@ -163,6 +164,6 @@ fn reset_needs_confirmation_and_clears_only_the_named_scopes() {
     store
         .reset(&[Scope::Attempts], Confirmation::Confirmed)
         .unwrap();
-    assert!(keys(&store, Scope::Attempts).is_empty());
+    assert_eq!(keys(&store, Scope::Attempts), [""; 0]);
     assert_eq!(keys(&store, Scope::Devices), ["box"]);
 }

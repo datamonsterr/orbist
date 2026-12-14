@@ -1,6 +1,10 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use std::{fs, net::SocketAddr, path::PathBuf};
+use std::{
+    fs,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+};
 
 use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
 use orbist_fleet::{Coordinator, Device, Liveness, SessionError, exchange};
@@ -31,7 +35,7 @@ fn scratch(name: &str) -> PathBuf {
     dir.join("orbist.redb")
 }
 
-fn coordinator(home: &MemoryTransport, path: &PathBuf) -> Coordinator {
+fn coordinator(home: &MemoryTransport, path: &Path) -> Coordinator {
     let store = Store::open(path).unwrap();
     Coordinator::restore(home.local_identity().clone(), home.local_address(), store).unwrap()
 }

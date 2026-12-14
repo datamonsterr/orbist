@@ -122,7 +122,7 @@ impl Coordinator {
             expires_at,
             used_by: None,
         };
-        self.commit(vec![record.change(expires_at)?])?;
+        self.commit(&[record.change(expires_at)?])?;
         self.offers.insert(offer.offer_id, record);
         Ok(offer)
     }
@@ -209,7 +209,7 @@ impl Coordinator {
         let member = self.members.get_mut(node).ok_or(Refusal::NotEnrolled)?;
         member.revoked = true;
         let change = member.change(node, self.clock);
-        self.commit(vec![change.map_err(unavailable)?])
+        self.commit(&[change.map_err(unavailable)?])
             .map_err(unavailable)
     }
 
@@ -220,7 +220,7 @@ impl Coordinator {
         }
         member.role = role;
         let change = member.change(node, self.clock).map_err(unavailable)?;
-        self.commit(vec![change]).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
         self.members.insert(node.clone(), member);
         Ok(())
     }
@@ -321,7 +321,7 @@ impl Coordinator {
             offer.change(now).map_err(unavailable)?,
             member.change(&node, now).map_err(unavailable)?,
         ];
-        self.commit(changes).map_err(unavailable)?;
+        self.commit(&changes).map_err(unavailable)?;
         self.offers.insert(accept.offer_id, offer);
         self.members.insert(node, member);
         self.admit(session, &advertisement);
@@ -489,19 +489,19 @@ impl Coordinator {
     }
 
     fn put_assignments(&mut self, changed: Vec<(AttemptRef, Assignment)>) -> Result<(), Refusal> {
-        let changes = changed
+        let records = changed
             .iter()
             .map(|(attempt, assignment)| persisted::binding(attempt, assignment, self.clock))
             .collect::<Result<Vec<_>, _>>()
             .map_err(unavailable)?;
-        self.commit(changes).map_err(unavailable)?;
+        self.commit(&records).map_err(unavailable)?;
         self.assignments.extend(changed);
         Ok(())
     }
 
-    fn commit(&self, changes: Vec<Change>) -> Result<(), StoreError> {
+    fn commit(&self, changes: &[Change]) -> Result<(), StoreError> {
         match &self.store {
-            Some(store) if !changes.is_empty() => store.apply(&changes),
+            Some(store) if !changes.is_empty() => store.apply(changes),
             _ => Ok(()),
         }
     }

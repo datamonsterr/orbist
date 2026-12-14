@@ -1,0 +1,101 @@
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+use std::{
+    fs,
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    process::{Child, Command, Output, Stdio},
+    sync::mpsc::{Receiver, channel},
+    time::Duration,
+};
+
+struct Running {
+    child: Child,
+    lines: Receiver<String>,
+}
+
+impl Running {
+    fn line_starting(&self, prefix: &str) -> String {
+        loop {
+            let line = self.lines.recv_timeout(Duration::from_secs(20)).unwrap();
+            if let Some(rest) = line.strip_prefix(prefix) {
+                return rest.to_owned();
+            }
+        }
+    }
+}
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
+
+fn headless() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
+}
+
+fn coordinator(state: &Path, offers: &[&str]) -> Running {
+    let mut command = headless();
+    command
+        .args(["coordinator", "--node", "loopback", "--name", "desk"])
+        .args(["--tailnet", "acme", "--port", "0", "--state"])
+        .arg(state);
+    for offer in offers {
+        command.args(["--offer", offer]);
+    }
+    let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
+    let output = BufReader::new(child.stdout.take().unwrap());
+    let (sender, lines) = channel();
+    std::thread::spawn(move || {
+        for line in output.lines().map_while(Result::ok) {
+            if sender.send(line).is_err() {
+                break;
+            }
+        }
+    });
+    Running { child, lines }
+}
+
+fn join(state: &Path, name: &str, token: &str) -> Output {
+    headless()
+        .args(["worker", "--node", "loopback", "--name", name])
+        .args(["--tailnet", "acme", "--once", "--join", token, "--state"])
+        .arg(state)
+        .output()
+        .unwrap()
+}
+
+fn scratch() -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("orbist-headless-{}", std::process::id()));
+    fs::remove_dir_all(&dir).ok();
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn a_worker_process_enrolls_with_a_coordinator_process() {
+    let dir = scratch();
+    let home = coordinator(&dir.join("home"), &["box=worker"]);
+    let token = home.line_starting("offer box ");
+
+    let joined = join(&dir.join("box"), "box", &token);
+    assert!(joined.status.success(), "{joined:?}");
+    assert!(String::from_utf8_lossy(&joined.stdout).contains("enrolled"));
+    assert_eq!(home.line_starting("session box: "), "ok");
+
+    let second = headless()
+        .args(["coordinator", "--node", "loopback", "--name", "desk"])
+        .args(["--tailnet", "acme", "--port", "0", "--state"])
+        .arg(dir.join("home"))
+        .output()
+        .unwrap();
+    assert!(!second.status.success());
+    assert!(String::from_utf8_lossy(&second.stderr).contains("another process"));
+
+    let stolen = join(&dir.join("thief"), "thief", &token);
+    assert!(!stolen.status.success());
+    assert!(String::from_utf8_lossy(&stolen.stderr).contains("already used"));
+    fs::remove_dir_all(&dir).ok();
+}

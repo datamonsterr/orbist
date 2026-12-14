@@ -14,6 +14,7 @@ use crate::{
 
 mod briefs;
 pub(crate) mod execution;
+mod notices;
 pub(crate) mod recovery;
 pub(crate) mod settings;
 mod work;
@@ -335,6 +336,16 @@ impl Sim {
                 return self.restrict_project(subject, reason);
             }
             Action::Grant(subject, capability) => self.grant_subject(subject, capability)?,
+            Action::Start(task, worker) => return self.start(task, worker),
+            Action::Publish(id, _) => {
+                self.publish(device, id);
+                return Ok(());
+            }
+            Action::Follow(tab, task, notice) => return self.follow(device, tab, task, notice),
+            Action::Back => return self.back(device),
+            Action::Block(task, question) => return self.block(task, question),
+            Action::Resolve(id, event) if self.settle_notice(id, event)? => return Ok(()),
+            Action::Close(_) => return Ok(()),
             _ => {}
         }
         let world = &mut self.world;
@@ -342,7 +353,9 @@ impl Sim {
             Action::Ask(tab, kind, text) => {
                 work::ask(world, &mut self.coordinator, device, tab, kind, text)
             }
-            Action::Draft(tab, text) => work::save_draft(world, &mut self.coordinator, tab, text),
+            Action::Draft(tab, text) => {
+                work::save_draft(world, &mut self.coordinator, device, tab, text)
+            }
             Action::Instruct(tab, reference) => {
                 work::instruct(world, &mut self.coordinator, tab, reference)
             }
@@ -413,6 +426,8 @@ impl Sim {
             Record::Applied(name) => world.applied(device, name),
             Record::Conflict(name) => world.conflicts(device, name),
             Record::Brief => self.briefed(device),
+            Record::Blocked(task) => self.blocked(task),
+            Record::Notice => self.noticed(device),
             Record::Grants(subject) if world.order(device, subject).is_some() => Ok(world
                 .order(device, subject)
                 .map_or_else(Vec::new, |order| order.grants.clone())),

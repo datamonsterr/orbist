@@ -31,16 +31,17 @@ pub(super) fn ask(
 pub(super) fn save_draft(
     world: &mut World,
     home: &mut Coordinator,
+    device: &str,
     tab: &str,
     text: &str,
 ) -> Result<(), Unsupported> {
+    let target = world.open_project(tab);
     let command = Command::SaveDraft {
-        target: world.open_project(tab),
+        target,
         text: text.to_owned(),
     };
-    work::submit(home, "", &command)
-        .map(drop)
-        .map_err(|_| FAILED)
+    work::submit(home, "", &command).map_err(|_| FAILED)?;
+    work::compose(home, device, target).map_err(|_| FAILED)
 }
 
 pub(super) fn draft(
@@ -102,7 +103,7 @@ pub(super) fn select(
     tab: &str,
 ) -> Result<(), Unsupported> {
     let target = world.open_project(tab);
-    work::select(home, device, target).map_err(|_| FAILED)
+    work::choose(home, device, target).map_err(|_| FAILED)
 }
 
 pub(super) fn replace_session(
@@ -138,9 +139,10 @@ pub(super) fn focus(
     home: &Coordinator,
     device: &str,
 ) -> Result<Vec<String>, Unsupported> {
-    Ok(work::selected(home, device)
-        .map_err(|_| FAILED)?
-        .map(|target| world.name(target))
-        .into_iter()
-        .collect())
+    let Some(target) = work::selected(home, device).map_err(|_| FAILED)? else {
+        return Ok(Vec::new());
+    };
+    let mut focus = vec![world.name(target)];
+    focus.extend(work::path(home, device).map_err(|_| FAILED)?);
+    Ok(focus)
 }

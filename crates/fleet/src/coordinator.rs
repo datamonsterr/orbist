@@ -225,6 +225,11 @@ impl Coordinator {
             .map_or_else(|| Ok(Vec::new()), |store| store.records(scope))
     }
 
+    #[must_use]
+    pub fn identity(&self) -> &PeerIdentity {
+        &self.identity
+    }
+
     pub fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal> {
         if peer.tailnet_id != self.identity.tailnet_id {
             return Err(Refusal::ForeignTailnet);

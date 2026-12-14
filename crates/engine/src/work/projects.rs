@@ -193,3 +193,17 @@ pub fn dispatch_task(
         .map_err(|_| ReplicaError::Unreplicated)?;
     Ok(Dispatched::Held(reason))
 }
+
+pub fn start_task(
+    home: &mut Coordinator,
+    task: &TaskId,
+    worker: &NodeKey,
+) -> Result<(), ReplicaError> {
+    let changes = intake::queued_task(home, task, NavigationTarget::Global, "")?;
+    let attempt = AttemptRef {
+        task_id: task.clone(),
+        attempt_id: AttemptId("1".to_owned()),
+    };
+    home.commit_with(Some((worker, attempt)), &changes)
+        .map_err(|_| ReplicaError::Unreplicated)
+}

@@ -94,6 +94,16 @@ impl Replica {
     }
 
     #[must_use]
+    pub fn id(&self) -> &str {
+        self.node.id()
+    }
+
+    #[must_use]
+    pub fn contested(&self) -> bool {
+        self.node.contested()
+    }
+
+    #[must_use]
     pub fn topology(&self) -> &Topology {
         self.node.topology()
     }
@@ -236,7 +246,11 @@ impl Replica {
                 self.heard += 1;
                 Reply::Append(self.step(|node| node.on_append(append))?)
             }
-            Request::Vote(vote) => Reply::Vote(self.step(|node| node.on_vote(&vote))?),
+            Request::Vote(vote) => {
+                let reply = self.step(|node| node.on_vote(&vote))?;
+                self.heard += u64::from(reply.ballot == Ballot::Granted);
+                Reply::Vote(reply)
+            }
             Request::Fence { generation } => {
                 Reply::Fenced(self.step(|node| node.fence(generation))?.ok())
             }

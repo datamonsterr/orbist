@@ -14,7 +14,7 @@ use std::{
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::Need;
 use orbist_engine::execution::{Custodian, Judge, Telemetry};
-use orbist_fleet::{Fence, Link, Relay, Remote, Replica, Replicated, Topology};
+use orbist_fleet::{Fence, Link, Relay, Remote, Replica, Replicated, Topology, Watchdog};
 use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
 use orbist_protocol::{NodeKey, PeerIdentity, Role, TailnetId, TaskOrder};
 use orbist_store::Store;
@@ -65,6 +65,7 @@ pub(crate) type Follower = Remote<MemoryTransport>;
 
 struct Holder {
     link: Link,
+    watch: Watchdog,
     transport: Arc<MemoryTransport>,
     _directory: Scratch,
 }
@@ -217,6 +218,7 @@ impl World {
             .serve(Arc::clone(&transport), link.clone(), |_| true);
         Ok(Holder {
             link,
+            watch: Watchdog::default(),
             transport,
             _directory: directory,
         })
@@ -252,7 +254,7 @@ impl World {
         Ok(Remote::new(
             self.relay.clone().ok_or(FAILED)?,
             Arc::clone(&local.transport),
-            remote.transport.local_identity().clone(),
+            name,
             remote.transport.local_address(),
             REPLICATION_DEADLINE,
         ))
@@ -264,6 +266,23 @@ impl World {
             .filter(|name| name.as_str() != viewer)
             .filter_map(|name| self.follower(viewer, name).ok())
             .collect()
+    }
+
+    pub(crate) fn tick(&mut self, elapsed: Duration) {
+        let names: Vec<String> = self.replicas.keys().cloned().collect();
+        for name in names {
+            if !self.running(&name) {
+                continue;
+            }
+            let mut peers = self.peers(&name);
+            if let Some(holder) = self.replicas.get_mut(&name) {
+                let _unavailable = holder
+                    .watch
+                    .tick(&holder.link, &mut peers, elapsed)
+                    .is_err();
+            }
+        }
+        self.count_writers();
     }
 
     pub(crate) fn voters(&self) -> usize {

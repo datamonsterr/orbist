@@ -172,6 +172,7 @@ impl Sim {
             for name in &names {
                 let _unreachable = self.sync(name).await;
             }
+            self.world.tick(HEARTBEAT_INTERVAL);
         }
     }
 

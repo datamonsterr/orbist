@@ -1,5 +1,6 @@
 use std::{
     io,
+    net::SocketAddr,
     pin::Pin,
     sync::{Arc, mpsc},
     thread,
@@ -45,6 +46,12 @@ const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 
 type Admits = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    replication: Request,
+}
+
 type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
 
 #[derive(Clone)]
@@ -79,7 +86,7 @@ impl Relay {
         T: Transport + 'static,
         T::Connection: 'static,
     {
-        self.spawn(serve_replica(transport, replica, Arc::new(admits)));
+        self.spawn(serve_replica(transport, replica, admits));
     }
 
     fn spawn(&self, job: impl Future<Output = ()> + Send + 'static) {
@@ -87,16 +94,20 @@ impl Relay {
     }
 }
 
-async fn serve_replica<T>(transport: Arc<T>, replica: Link, admits: Admits)
-where
+pub async fn serve_replica<T>(
+    transport: Arc<T>,
+    replica: Link,
+    admits: impl Fn(&str) -> bool + Send + Sync + 'static,
+) where
     T: Transport,
     T::Connection: 'static,
 {
     let tailnet = transport.local_identity().tailnet_id.clone();
+    let admits: Admits = Arc::new(admits);
     loop {
         match transport.accept().await {
             Ok(connection) if connection.peer().tailnet_id == tailnet => {
-                tokio::spawn(answer(connection, replica.clone(), Arc::clone(&admits)));
+                tokio::spawn(converse(connection, replica.clone(), Arc::clone(&admits)));
             }
             Ok(_) => {}
             Err(NetError::Closed) => return,
@@ -105,16 +116,19 @@ where
     }
 }
 
-async fn answer(mut connection: impl Connection, replica: Link, admits: Admits) {
-    if !admits(&connection.peer().device_name) {
-        return;
-    }
+async fn converse(mut connection: impl Connection, replica: Link, admits: Admits) {
     let Ok(Ok(frame)) = tokio::time::timeout(REQUEST_DEADLINE, connection.receive()).await else {
         return;
     };
-    let Ok(request) = serde_json::from_slice::<Request>(&frame) else {
+    let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) else {
         return;
     };
+    if admits(&connection.peer().device_name) {
+        answer(&mut connection, replica, envelope.replication).await;
+    }
+}
+
+async fn answer(connection: &mut impl Connection, replica: Link, request: Request) {
     let answered = tokio::task::spawn_blocking(move || replica.lock().answer(request).ok()).await;
     if let Ok(Some(reply)) = answered
         && let Ok(frame) = serde_json::to_vec(&reply)
@@ -123,12 +137,51 @@ async fn answer(mut connection: impl Connection, replica: Link, admits: Admits) 
     }
 }
 
+pub async fn route<C: Connection>(
+    mut connection: C,
+    replica: &Link,
+    admits: impl Fn(&str) -> bool,
+) -> Result<Option<Peeked<C>>, NetError> {
+    let frame = connection.receive().await?;
+    let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) else {
+        return Ok(Some(Peeked {
+            first: Some(frame),
+            connection,
+        }));
+    };
+    if admits(&connection.peer().device_name) {
+        answer(&mut connection, replica.clone(), envelope.replication).await;
+    }
+    Ok(None)
+}
+
+pub struct Peeked<C> {
+    first: Option<Vec<u8>>,
+    connection: C,
+}
+
+impl<C: Connection> Connection for Peeked<C> {
+    fn peer(&self) -> &PeerIdentity {
+        self.connection.peer()
+    }
+
+    async fn send(&mut self, frame: Vec<u8>) -> Result<(), NetError> {
+        self.connection.send(frame).await
+    }
+
+    async fn receive(&mut self) -> Result<Vec<u8>, NetError> {
+        match self.first.take() {
+            Some(frame) => Ok(frame),
+            None => self.connection.receive().await,
+        }
+    }
+}
+
 pub struct Remote<T> {
     id: String,
     relay: Relay,
     transport: Arc<T>,
-    peer: PeerIdentity,
-    address: std::net::SocketAddr,
+    address: SocketAddr,
     deadline: Duration,
 }
 
@@ -137,15 +190,14 @@ impl<T> Remote<T> {
     pub fn new(
         relay: Relay,
         transport: Arc<T>,
-        peer: PeerIdentity,
-        address: std::net::SocketAddr,
+        name: impl Into<String>,
+        address: SocketAddr,
         deadline: Duration,
     ) -> Self {
         Self {
-            id: peer.device_name.clone(),
+            id: name.into(),
             relay,
             transport,
-            peer,
             address,
             deadline,
         }
@@ -154,11 +206,15 @@ impl<T> Remote<T> {
 
 async fn exchange<T: Transport>(
     transport: &T,
-    peer: &PeerIdentity,
-    address: std::net::SocketAddr,
+    name: &str,
+    address: SocketAddr,
     frame: Vec<u8>,
 ) -> Result<Vec<u8>, NetError> {
-    let mut connection = transport.connect(address, peer).await?;
+    let mut connection = transport.dial_unverified(address).await?;
+    let peer = connection.peer();
+    if peer.device_name != name || peer.tailnet_id != transport.local_identity().tailnet_id {
+        return Err(NetError::Unreachable(address));
+    }
     connection.send(frame).await?;
     connection.receive().await
 }
@@ -173,13 +229,16 @@ where
     }
 
     fn call(&self, request: Request) -> Option<Reply> {
-        let frame = serde_json::to_vec(&request).ok()?;
+        let frame = serde_json::to_vec(&Envelope {
+            replication: request,
+        })
+        .ok()?;
         let (answered, answer) = mpsc::channel();
         let transport = Arc::clone(&self.transport);
-        let peer = self.peer.clone();
+        let name = self.id.clone();
         let (address, deadline) = (self.address, self.deadline);
         self.relay.spawn(async move {
-            let exchanged = exchange(transport.as_ref(), &peer, address, frame);
+            let exchanged = exchange(transport.as_ref(), &name, address, frame);
             if let Ok(Ok(reply)) = tokio::time::timeout(deadline, exchanged).await {
                 let _abandoned = answered.send(reply).is_err();
             }

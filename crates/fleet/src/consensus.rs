@@ -362,7 +362,7 @@ impl<T: Clone> Node<T> {
 
     #[must_use]
     pub fn append_for(&self, peer: &str) -> Option<Append<T>> {
-        if !self.state.leading || peer == self.id {
+        if !self.state.leading || peer == self.id || !self.topology().votes(peer) {
             return None;
         }
         let after = self

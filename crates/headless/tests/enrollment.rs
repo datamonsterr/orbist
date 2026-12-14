@@ -17,7 +17,7 @@ struct Running {
 impl Running {
     fn line_starting(&self, prefix: &str) -> String {
         loop {
-            let line = self.lines.recv_timeout(Duration::from_secs(20)).unwrap();
+            let line = self.lines.recv_timeout(Duration::from_secs(60)).unwrap();
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
             }
@@ -45,6 +45,10 @@ fn coordinator(state: &Path, offers: &[&str]) -> Running {
     for offer in offers {
         command.args(["--offer", offer]);
     }
+    start(command)
+}
+
+fn start(mut command: Command) -> Running {
     let mut child = command.stdout(Stdio::piped()).spawn().unwrap();
     let output = BufReader::new(child.stdout.take().unwrap());
     let (sender, lines) = channel();
@@ -97,5 +101,63 @@ fn a_worker_process_enrolls_with_a_coordinator_process() {
     let stolen = join(&dir.join("thief"), "thief", &token);
     assert!(!stolen.status.success());
     assert!(String::from_utf8_lossy(&stolen.stderr).contains("already used"));
+    fs::remove_dir_all(&dir).ok();
+}
+
+fn free_address() -> String {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    listener.local_addr().unwrap().to_string()
+}
+
+fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String]) -> Running {
+    let mut process = headless();
+    process
+        .args([command, "--node", "loopback", "--name", name])
+        .args(["--tailnet", "acme", "--port", port, "--state"])
+        .arg(state)
+        .args(flags);
+    start(process)
+}
+
+#[test]
+fn a_standby_process_takes_over_when_the_coordinator_dies() {
+    let dir = std::env::temp_dir().join(format!("orbist-replicas-{}", std::process::id()));
+    fs::remove_dir_all(&dir).ok();
+    let [desk, spare, judge] = [free_address(), free_address(), free_address()];
+    let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
+    let flags = |home: String, peer: String| ["--home".to_owned(), home, "--peer".to_owned(), peer];
+    let standby = member(
+        "standby",
+        &dir.join("spare"),
+        "spare",
+        &port(&spare),
+        &flags(format!("desk={desk}"), format!("judge={judge}")),
+    );
+    standby.line_starting("listening ");
+    let witness = member(
+        "witness",
+        &dir.join("judge"),
+        "judge",
+        &port(&judge),
+        &flags(format!("desk={desk}"), format!("spare={spare}")),
+    );
+    witness.line_starting("listening ");
+    let home = member(
+        "coordinator",
+        &dir.join("desk"),
+        "desk",
+        &port(&desk),
+        &[
+            "--standby".to_owned(),
+            format!("spare={spare}"),
+            "--witness".to_owned(),
+            format!("judge={judge}"),
+            "--offer".to_owned(),
+            "box=worker".to_owned(),
+        ],
+    );
+    home.line_starting("listening ");
+    drop(home);
+    assert_eq!(standby.line_starting("leading generation "), "2");
     fs::remove_dir_all(&dir).ok();
 }

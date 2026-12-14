@@ -216,6 +216,26 @@ impl Home {
         }
     }
 
+    fn targets(&self) -> Vec<(String, NavigationTarget)> {
+        let mut targets = vec![(tr!("Global").to_owned(), NavigationTarget::Global)];
+        targets.extend(self.listed_projects().into_iter().map(|project| {
+            let target = NavigationTarget::Project(project.id);
+            (project.settings.name, target)
+        }));
+        targets
+    }
+
+    fn tasks(&self, targets: &[(String, NavigationTarget)]) -> Vec<(String, String, String)> {
+        targets
+            .iter()
+            .flat_map(|(name, target)| {
+                report(work::tasks(&self.coordinator(), *target), "list the tasks")
+                    .into_iter()
+                    .map(|task| (task.id.0, name.clone(), task.input))
+            })
+            .collect()
+    }
+
     fn turns(&self, task: &str) -> Vec<Turn> {
         let observed = report(
             desktop::turns(&self.coordinator(), task),
@@ -594,19 +614,8 @@ impl UsageSource for Home {
                 .map_or_else(String::new, |known| format!("{:?}", known.sign_in.harness))
         };
         let spends = report(desktop::spends(&self.coordinator()), "read the usage");
-        let mut targets = vec![(tr!("Global").to_owned(), NavigationTarget::Global)];
-        targets.extend(self.listed_projects().into_iter().map(|project| {
-            let target = NavigationTarget::Project(project.id);
-            (project.settings.name, target)
-        }));
-        let tasks: Vec<_> = targets
-            .iter()
-            .flat_map(|(name, target)| {
-                report(work::tasks(&self.coordinator(), *target), "list the tasks")
-                    .into_iter()
-                    .map(|task| (task.id.0, name.clone(), task.input))
-            })
-            .collect();
+        let targets = self.targets();
+        let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
         let chosen = work
             .checked_sub(1)

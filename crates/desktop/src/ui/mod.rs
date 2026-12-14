@@ -195,9 +195,14 @@ pub struct Views {
     speed: usize,
     key_row: Command,
     no_panel_slot: bool,
-    board_view: usize,
-    board_all: bool,
-    board_tag: Option<String>,
+    board: BoardFilter,
+}
+
+#[derive(Clone, Debug, Default)]
+struct BoardFilter {
+    view: usize,
+    all: bool,
+    tag: Option<String>,
 }
 
 impl Default for Views {
@@ -206,9 +211,7 @@ impl Default for Views {
             record_tab: 0,
             browser_control: false,
             no_panel_slot: false,
-            board_view: 0,
-            board_all: false,
-            board_tag: None,
+            board: BoardFilter::default(),
             cards_only: false,
             speed: 2,
             key_row: Command::Search,

@@ -178,7 +178,7 @@ fn tile(crew: &Crewmate, height: f32, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn board_members(shell: &Shell) -> Vec<Crewmate> {
-    if shell.views.board_all {
+    if shell.views.board.all {
         shell
             .workspace
             .first_mates()
@@ -191,7 +191,7 @@ fn board_members(shell: &Shell) -> Vec<Crewmate> {
 }
 
 fn board_filtered(shell: &Shell, members: &[Crewmate]) -> Vec<Crewmate> {
-    let Some(wanted) = &shell.views.board_tag else {
+    let Some(wanted) = &shell.views.board.tag else {
         return members.to_vec();
     };
     members
@@ -223,14 +223,14 @@ fn project_chips(shell: &Shell, cx: &mut Context<Shell>) -> Vec<gpui::Stateful<g
         "board-all".into(),
         tr!("All projects").to_owned(),
         tr!("All").to_owned(),
-        shell.views.board_all,
+        shell.views.board.all,
     )
     .on_click(cx.listener(|shell, _, _, cx| {
-        shell.views.board_all = true;
+        shell.views.board.all = true;
         cx.notify();
     }));
     let projects = shell.workspace.first_mates().iter().map(|mate| {
-        let current = !shell.views.board_all && shell.session.active() == mate.id;
+        let current = !shell.views.board.all && shell.session.active() == mate.id;
         let id = mate.id.clone();
         chip(
             tr!("Project {a0}", a0 = mate.name),
@@ -238,7 +238,7 @@ fn project_chips(shell: &Shell, cx: &mut Context<Shell>) -> Vec<gpui::Stateful<g
             current,
         )
         .on_click(cx.listener(move |shell, _, window, cx| {
-            shell.views.board_all = false;
+            shell.views.board.all = false;
             shell.activate(&id, window, cx);
             shell.show_stage(Stage::Board, window, cx);
         }))
@@ -248,10 +248,10 @@ fn project_chips(shell: &Shell, cx: &mut Context<Shell>) -> Vec<gpui::Stateful<g
 
 fn tag_row(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
     let choice = |label: String, text: String, wanted: Option<String>| {
-        let current = shell.views.board_tag == wanted;
+        let current = shell.views.board.tag == wanted;
         chip_as(label.clone().into(), label, text, current).on_click(cx.listener(
             move |shell, _, _, cx| {
-                shell.views.board_tag.clone_from(&wanted);
+                shell.views.board.tag.clone_from(&wanted);
                 cx.notify();
             },
         ))
@@ -299,10 +299,10 @@ fn view_tabs(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> An
     .into_iter()
     .enumerate()
     .map(|(index, (name, count))| {
-        chip(name, name.to_owned(), shell.views.board_view == index)
+        chip(name, name.to_owned(), shell.views.board.view == index)
             .children(count.map(|count| mono(count.to_string(), 10.5).text_color(theme::quiet())))
             .on_click(cx.listener(move |shell, _, _, cx| {
-                shell.views.board_view = index;
+                shell.views.board.view = index;
                 cx.notify();
             }))
     });
@@ -444,7 +444,7 @@ fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -
     let backlogged = |crew: &&Crewmate| shell.workspace.backlogged(&crew.key);
     let inside = |state: CrewState| members.iter().filter(move |crew| crew.state == state);
     let backlog = || inside(CrewState::Queued).filter(backlogged).collect();
-    let columns: Vec<AnyElement> = match shell.views.board_view {
+    let columns: Vec<AnyElement> = match shell.views.board.view {
         1 => vec![column(
             tr!("Backlog"),
             tr!("Backlog"),

@@ -5,7 +5,6 @@ use orbist_sim::SimError;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E03"]
 async fn compare_offline_edits() -> Result<(), Box<dyn std::error::Error>> {
     for setting in ["tool", "MCP", "skill", "environment"] {
         let mut sim = support::fleet(&[
@@ -30,7 +29,6 @@ async fn compare_offline_edits() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E04"]
 async fn converge_resolved_revision() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("view", Role::Phone),
@@ -152,7 +150,6 @@ async fn withhold_machine_grant() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E12"]
 async fn revoke_offline_device() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Grant("worker", "env"))?;
@@ -173,7 +170,6 @@ async fn revoke_offline_device() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E13"]
 async fn limit_profile_payload() -> Result<(), Box<dyn std::error::Error>> {
     for profile in ["Personal", "Worker", "Restricted"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -193,7 +189,6 @@ async fn limit_profile_payload() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E14"]
 async fn prevent_assignment_reuse() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["different task", "wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -225,7 +220,6 @@ async fn prevent_assignment_reuse() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E18"]
 async fn hold_unapproved_change() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["withheld", "denied", "timeout", "unavailable"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
@@ -242,7 +236,6 @@ async fn hold_unapproved_change() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E19"]
 async fn invalidate_grant_before_effect() -> Result<(), Box<dyn std::error::Error>> {
     for change in ["policy", "input", "target"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -260,7 +253,6 @@ async fn invalidate_grant_before_effect() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E20"]
 async fn recover_system_effect() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Approve("install", "once"))?;

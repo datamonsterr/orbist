@@ -349,3 +349,35 @@ mod tests {
         );
     }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitTarget {
+    pub project: ProjectId,
+    pub repository: u64,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitSelection {
+    repository: Option<u64>,
+    revision: u64,
+}
+
+impl GitSelection {
+    #[must_use]
+    pub fn select(self, repository: RepositoryId) -> Self {
+        Self {
+            repository: Some(repository.0),
+            revision: self.revision + 1,
+        }
+    }
+
+    #[must_use]
+    pub fn target(self, project: ProjectId) -> Option<GitTarget> {
+        self.repository.map(|repository| GitTarget {
+            project,
+            repository,
+            revision: self.revision,
+        })
+    }
+}

@@ -2,20 +2,52 @@ use orbist_fleet::{
     Admission, Coordinator, Custodian, CustodyError, Durable, EffectError, EffectRecord, Handle,
     OrderError, ReplicaError, commit_intent, effect, spending, standing,
 };
-use orbist_policy::{Operation, Permission};
-use orbist_protocol::{PeerIdentity, Timestamp};
-use orbist_store::Scope;
+use orbist_policy::{Grant, Lifetime, Operation, Permission};
+use orbist_protocol::{PeerIdentity, Refusal, Timestamp};
 use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
 
 use crate::journal;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Request<'a> {
     pub effect: &'a str,
-    pub scope: &'a str,
-    pub permission: Permission,
+    pub operation: &'a Operation,
+    pub peer: &'a PeerIdentity,
     pub now: u64,
-    pub verified: bool,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+struct Ruling {
+    permission: Permission,
+    revision: u64,
+}
+
+impl Default for Ruling {
+    fn default() -> Self {
+        Self {
+            permission: Permission::Ask,
+            revision: 1,
+        }
+    }
+}
+
+struct Cleared {
+    scope: String,
+    now: u64,
+    needs_approval: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum Consent {
+    #[error("withheld")]
+    Withheld,
+    #[error("denied")]
+    Denied,
+    #[error("timeout")]
+    Timeout,
+    #[error("unavailable")]
+    Unavailable,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -24,6 +56,10 @@ pub enum Refused {
     Denied,
     #[error("authority could not be verified at invocation")]
     Unverifiable,
+    #[error("the policy changed since this operation was built")]
+    Stale,
+    #[error("consent was {0}")]
+    Consent(Consent),
     #[error(transparent)]
     Custody(#[from] CustodyError),
     #[error(transparent)]
@@ -38,18 +74,143 @@ pub fn scope_of(operation: &Operation) -> Result<String, serde_json::Error> {
     serde_json::to_string(operation)
 }
 
-pub fn approve(journal: &mut impl Durable, effect: &str, scope: &str) -> Result<(), ReplicaError> {
-    orbist_fleet::approve(journal, effect, scope)
+fn consent_key(effect: &str) -> String {
+    format!("consent/{effect}")
 }
 
-fn admissible(request: &Request<'_>) -> Result<(), Refused> {
-    if request.permission == Permission::Deny {
-        Err(Refused::Denied)
-    } else if request.verified {
-        Ok(())
-    } else {
-        Err(Refused::Unverifiable)
+fn always_key(scope: &str) -> String {
+    format!("always:{scope}")
+}
+
+fn ruling_key(action: &str) -> String {
+    format!("ruling/{action}")
+}
+
+fn ruling(journal: &impl Durable, action: &str) -> Result<Ruling, ReplicaError> {
+    Ok(journal::read(journal, &ruling_key(action))?.unwrap_or_default())
+}
+
+pub fn policy_revision(journal: &impl Durable, action: &str) -> Result<u64, ReplicaError> {
+    Ok(ruling(journal, action)?.revision)
+}
+
+pub fn permit(
+    journal: &mut impl Durable,
+    action: &str,
+    permission: Permission,
+) -> Result<(), ReplicaError> {
+    let current = ruling(journal, action)?;
+    if current.permission == permission {
+        return Ok(());
     }
+    let next = Ruling {
+        permission,
+        revision: current.revision + 1,
+    };
+    journal.record(&[journal::put(ruling_key(action), &next)?])
+}
+
+pub fn revise_policy(journal: &mut impl Durable, action: &str) -> Result<u64, ReplicaError> {
+    let current = ruling(journal, action)?;
+    let next = Ruling {
+        revision: current.revision + 1,
+        ..current
+    };
+    journal.record(&[journal::put(ruling_key(action), &next)?])?;
+    Ok(next.revision)
+}
+
+pub fn approve(
+    journal: &mut impl Durable,
+    effect: &str,
+    grant: &Grant,
+) -> Result<(), ReplicaError> {
+    let scope = scope_of(grant.operation())?;
+    let approval = match grant.lifetime() {
+        Lifetime::Once => effect.to_owned(),
+        Lifetime::Always => always_key(&scope),
+    };
+    orbist_fleet::approve(journal, &approval, &scope)?;
+    let mut changes = vec![journal::delete(consent_key(effect))];
+    for (task, waiting) in journal::entries_in::<(String, String)>(journal, WAITING)? {
+        let (held_effect, held_scope) = waiting;
+        let covered = grant.lifetime() == Lifetime::Always || held_effect == effect;
+        if held_scope == scope && covered {
+            let task = &task[WAITING.len()..];
+            changes.push(journal::delete(journal::held_key(task)));
+            changes.push(journal::delete(waiting_key(task)));
+            changes.push(journal::delete(consent_key(&held_effect)));
+            changes.push(journal::put(queued_key(&held_effect), &held_effect)?);
+        }
+    }
+    journal.record(&changes)
+}
+
+pub fn revoke_always(journal: &mut impl Durable, operation: &Operation) -> Result<(), OrderError> {
+    let scope = scope_of(operation).map_err(ReplicaError::from)?;
+    orbist_fleet::revoke(journal, &always_key(&scope))
+}
+
+pub fn withhold(
+    journal: &mut impl Durable,
+    effect: &str,
+    outcome: Consent,
+) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(consent_key(effect), &outcome)?])
+}
+
+const WAITING: &str = "waiting/";
+
+fn waiting_key(task: &str) -> String {
+    format!("{WAITING}{task}")
+}
+
+pub fn hold(
+    journal: &mut impl Durable,
+    task: &str,
+    effect: &str,
+    operation: &Operation,
+    outcome: Consent,
+) -> Result<(), ReplicaError> {
+    journal.record(&[
+        journal::put(waiting_key(task), &(effect, scope_of(operation)?))?,
+        journal::delete(queued_key(effect)),
+        journal::put(journal::held_key(task), &(task, outcome.to_string()))?,
+    ])
+}
+
+pub fn held_reason(journal: &impl Durable, task: &str) -> Result<Option<String>, ReplicaError> {
+    let held: Option<(String, String)> = journal::read(journal, &journal::held_key(task))?;
+    Ok(held.map(|(_, reason)| reason))
+}
+
+fn cleared(
+    journal: &impl Durable,
+    home: &Coordinator,
+    request: &Request<'_>,
+) -> Result<Cleared, Refused> {
+    let peer = request.peer;
+    if peer != home.identity() && home.confirms(peer).is_err() {
+        return Err(Refused::Unverifiable);
+    }
+    let ruling = ruling(journal, &request.operation.action)?;
+    if ruling.permission == Permission::Deny {
+        return Err(Refused::Denied);
+    }
+    if let Some(outcome) = journal::read(journal, &consent_key(request.effect))? {
+        return Err(Refused::Consent(outcome));
+    }
+    if ruling.revision != request.operation.policy_revision {
+        return Err(Refused::Stale);
+    }
+    let scope = scope_of(request.operation).map_err(ReplicaError::from)?;
+    let now = request.now.max(home.now().0);
+    let always = standing(journal, &always_key(&scope), &scope, now).is_ok();
+    Ok(Cleared {
+        needs_approval: ruling.permission == Permission::Ask && !always,
+        scope,
+        now,
+    })
 }
 
 fn queued_key(id: &str) -> String {
@@ -64,28 +225,30 @@ pub fn queue(journal: &mut impl Durable, id: &str) -> Result<(), ReplicaError> {
 }
 
 pub fn queued(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
-    journal
-        .records(Scope::Engine)?
-        .into_iter()
-        .filter(|record| record.key.starts_with("queued/"))
-        .map(|record| serde_json::from_value(record.value).map_err(Into::into))
-        .collect()
+    let mut queued: Vec<String> = journal::scan(journal, "queued/")?;
+    let held: Vec<(String, String)> = journal::scan(journal, "held/")?;
+    queued.extend(held.into_iter().map(|(subject, _)| subject));
+    Ok(queued)
 }
 
-pub fn commit(journal: &mut impl Durable, request: &Request<'_>) -> Result<Admission, Refused> {
-    admissible(request)?;
+pub fn commit(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    request: &Request<'_>,
+) -> Result<Admission, Refused> {
+    let cleared = cleared(journal, home, request)?;
     let recorded = effect(journal, request.effect)?;
     let retry = recorded.as_ref().is_some_and(EffectRecord::awaits_retry);
     let mut alongside = Vec::new();
-    if request.permission == Permission::Ask {
+    if cleared.needs_approval {
         if retry {
-            standing(journal, request.effect, request.scope, request.now)?;
+            standing(journal, request.effect, &cleared.scope, cleared.now)?;
         } else {
             alongside.push(spending(
                 journal,
                 request.effect,
-                request.scope,
-                request.now,
+                &cleared.scope,
+                cleared.now,
             )?);
         }
     }
@@ -95,7 +258,7 @@ pub fn commit(journal: &mut impl Durable, request: &Request<'_>) -> Result<Admis
     Ok(commit_intent(
         journal,
         request.effect,
-        request.scope,
+        &cleared.scope,
         &alongside,
     )?)
 }
@@ -105,14 +268,20 @@ pub fn redeem<'a>(
     request: &Request<'_>,
     custodian: &'a mut Custodian,
     home: &Coordinator,
-    peer: &PeerIdentity,
-    capabilities: &[String],
+    task: &str,
     handle: &Handle,
 ) -> Result<&'a SecretString, Refused> {
-    admissible(request)?;
-    if request.permission == Permission::Ask {
-        standing(journal, request.effect, request.scope, request.now)?;
+    if request.peer != home.identity() {
+        home.confirms(request.peer)
+            .map_err(|refusal| match refusal {
+                Refusal::ForeignTailnet => CustodyError::Tailnet,
+                _ => CustodyError::Enrollment,
+            })?;
     }
-    let now = Timestamp(request.now);
-    Ok(custodian.redeem(home, peer, capabilities, handle, now)?)
+    let cleared = cleared(journal, home, request)?;
+    if cleared.needs_approval {
+        standing(journal, request.effect, &cleared.scope, cleared.now)?;
+    }
+    let now = Timestamp(cleared.now);
+    Ok(custodian.redeem(home, request.peer, handle, task, now)?)
 }

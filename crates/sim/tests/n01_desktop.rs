@@ -33,7 +33,6 @@ async fn replace_internal_sessions() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N01-E05"]
 async fn dispatch_authorized_brief() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.act("view", Action::CreateProject("A", "alpha"))?;
@@ -56,7 +55,6 @@ async fn dispatch_authorized_brief() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N01-E06"]
 async fn revoke_between_brief_dispatch() -> Result<(), Box<dyn std::error::Error>> {
     for change in ["revoked", "destination changed"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
@@ -74,7 +72,6 @@ async fn revoke_between_brief_dispatch() -> Result<(), Box<dyn std::error::Error
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N01-E07"]
 async fn follow_notification_back() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.act("home", Action::Start("t", "worker"))?;
@@ -92,7 +89,6 @@ async fn follow_notification_back() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N01-E08"]
 async fn stale_notification() -> Result<(), Box<dyn std::error::Error>> {
     for (event, expected) in [("resolved", "answered"), ("removed", "unavailable")] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("tablet", Role::Phone)]).await?;
@@ -106,7 +102,6 @@ async fn stale_notification() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N01-E20"]
 async fn reject_foreign_notice() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("view", Role::Phone)]).await?;
@@ -127,7 +122,6 @@ async fn reject_foreign_notice() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N01-E21"]
 async fn reject_incompatible_dispatch() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.act("worker", Action::Fault("unsupported grants"))?;

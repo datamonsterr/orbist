@@ -22,6 +22,22 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Fence**: proof that a previous home can no longer write, from its receipt or an operator who checked it is off.
 - **Checkpoint**: recoverable copy of an attempt's turn evidence and file changes.
 - **Home move**: six ordered, reopenable steps that transfer the home; nobody writes during the stopped copy and startup.
+- **Brief**: the projects a principal may read, with the revisions dispatch checks against.
+- **Task order**: what an assigned worker receives: attempt, target, instructions and grants.
+- **Held task**: a task parked with its reason; it stays queued and launches nothing.
+- **Grant**: a policy approval of one exact operation. Once is spent by one effect; Always covers effects with an identical operation until revoked.
+- **Notice**: a notification addressed by id and resolved against current state when followed; only the pinned home publishes one.
+- **Steering mail**: numbered messages to a running task; the receiver keeps a durable cursor, and switching model discards older generations.
+- **Profile**: Personal, Worker or Restricted; it bounds which granted capabilities reach a device.
+- **Provisioned tool**: a dependency staged in the workspace and published only after its pinned digest matches.
+- **Reuse provenance**: origin, pinned revision, digest, license and capture kind recorded in `parity/reuse.toml`.
+- **Ruling**: the gate's stored permission and policy revision for an action; an operation built on an older revision is stale.
+- **Verified combination**: a harness, sign-in method and model variant that a probe confirmed; nothing else is offered.
+- **Quota window**: the reset period of an allowance. A sample from an older window is ignored and one from the same window can only lower it.
+- **Allowance**: Unknown, Stale or Fresh; only a fresh, non-zero one authorizes spending.
+- **Route table**: rules from task kind, level and stage to an account pool; preview never consumes a turn.
+- **Lesson** and **runbook**: project-scoped taught knowledge; a disabled runbook is not applied automatically.
+- **Suggestion**: advice cited by at least two distinct pieces of evidence; dismissal holds until new evidence arrives.
 - **Scenario test**: a multi-device simulation test in `crates/sim/tests/` that runs a spec journey.
 
 ## Decisions
@@ -32,4 +48,9 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - [ADR 0004](docs/adr/0004-engine.md) proposes coordinator orchestration, durable conversations, gated execution and the desktop client.
 - A step whose command started but was never confirmed is held until someone resolves it.
 - A retry after confirmed non-application keeps the consumed approval and is recorded before the call, so a lost reply holds again.
+- Devices negotiate capabilities (consent gate, project grants, steering) and the home records them; a missing one fails closed.
+- Task retention removes only closed, unpinned, unblocked tasks; history export is scrubbed and omits receipts.
+- Warm attach requires the checkpointed nonce, account, session, workspace and generation; otherwise the gap says to reconstruct.
 - [ADR 0005](docs/adr/0005-replication.md): replicated log, elections, fencing, effect journal and checkpoints.
+- The effect gate derives permission, staleness, scope and peer trust itself; callers supply only the effect, operation, peer and time.
+- An Always grant releases work held on an identical operation.

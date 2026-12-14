@@ -7,15 +7,52 @@ use std::{error::Error, fmt};
 
 use orbist_domain::recovery::EffectOutcome;
 use orbist_engine::execution::{
-    Answer, Channel, Hook, HookError, Outbound, PreviewStore, Refused, Request, Scrubbed, Scrubber,
-    Settings, Surface, Surfaces, Withheld, approve, bracket, commit, deliver, post_failures,
-    prepare, preview, submit,
+    Answer, Channel, Consent, Hook, HookError, Outbound, PreviewStore, Refused, Request, Scrubbed,
+    Scrubber, Settings, Surface, Surfaces, Withheld, approve, bracket, commit, deliver,
+    held_reason, hold, post_failures, prepare, preview, queue, queued, submit, withhold,
 };
-use orbist_fleet::{Admission, ExternalService, OrderError, approvals, effect, expire, perform};
-use orbist_policy::Permission;
+use orbist_fleet::{Admission, ExternalService, OrderError, approvals, effect, perform};
+use orbist_policy::{Grant, Lifetime, Operation, Review};
+use orbist_protocol::PeerIdentity;
 use orbist_store::Store;
 use secrecy::SecretString;
 use serde_json::{Map, Value, json};
+
+fn operation(destination: &str, command_revision: u64) -> Operation {
+    Operation {
+        actor: "worker".to_owned(),
+        project: "alpha".to_owned(),
+        task: "t".to_owned(),
+        attempt: "1".to_owned(),
+        step: "report".to_owned(),
+        pin: "node-worker".to_owned(),
+        selection: "local".to_owned(),
+        action: "mcp.report".to_owned(),
+        command_revision,
+        inputs: std::collections::BTreeMap::new(),
+        data_version: "1".to_owned(),
+        scope: "report".to_owned(),
+        destination: destination.to_owned(),
+        policy_revision: 1,
+        config_revision: 1,
+        secrets: std::collections::BTreeMap::new(),
+    }
+}
+
+fn granted(operation: &Operation, lifetime: Lifetime) -> Grant {
+    Review::of(operation.clone())
+        .approve(operation, lifetime)
+        .unwrap()
+}
+
+fn asking<'a>(effect: &'a str, operation: &'a Operation, peer: &'a PeerIdentity) -> Request<'a> {
+    Request {
+        effect,
+        operation,
+        peer,
+        now: 5,
+    }
+}
 
 const CANARY: &str = "sk-canary-314159";
 const OTHER: &str = "159-second-canary";
@@ -288,48 +325,15 @@ fn bracket_effect_hooks() {
 #[test]
 fn spend_and_intent_commit_together() {
     let path = support::scratch("gate");
+    let home = support::home(&support::scratch("gate-home"));
+    let peer = home.identity().clone();
     let mut journal = Store::open(&path.join("orbist.redb")).unwrap();
-    let request = Request {
-        effect: "export",
-        scope: "report to forge",
-        permission: Permission::Ask,
-        now: 5,
-        verified: true,
-    };
-    assert!(commit(&mut journal, &request).is_err());
-    approve(&mut journal, "export", request.scope).unwrap();
-    let changed = Request {
-        scope: "report elsewhere",
-        ..request
-    };
+    let export = operation("forge", 1);
+    let request = asking("export", &export, &peer);
+    assert!(commit(&mut journal, &home, &request).is_err());
+    approve(&mut journal, "export", &granted(&export, Lifetime::Once)).unwrap();
     assert!(matches!(
-        commit(&mut journal, &changed),
-        Err(Refused::Order(OrderError::OutOfScope))
-    ));
-    let unverified = Request {
-        verified: false,
-        ..request
-    };
-    assert!(matches!(
-        commit(&mut journal, &unverified),
-        Err(Refused::Unverifiable)
-    ));
-    expire(&mut journal, "export", 5).unwrap();
-    assert!(matches!(
-        commit(&mut journal, &request),
-        Err(Refused::Order(OrderError::Expired))
-    ));
-    expire(&mut journal, "export", 6).unwrap();
-    let denied = Request {
-        permission: Permission::Deny,
-        ..request
-    };
-    assert!(matches!(
-        commit(&mut journal, &denied),
-        Err(Refused::Denied)
-    ));
-    assert!(matches!(
-        commit(&mut journal, &request),
+        commit(&mut journal, &home, &request),
         Ok(Admission::Invoke(_))
     ));
     drop(journal);
@@ -338,7 +342,80 @@ fn spend_and_intent_commit_together() {
     assert!(approvals(&journal).unwrap()[0].1.spent);
     assert!(effect(&journal, "export").unwrap().is_some());
     assert!(matches!(
-        commit(&mut journal, &request),
+        commit(&mut journal, &home, &request),
         Err(Refused::Order(OrderError::Spent))
+    ));
+}
+
+#[test]
+fn always_allow_covers_only_the_reviewed_command_revision() {
+    let path = support::scratch("always");
+    let home = support::home(&support::scratch("always-home"));
+    let peer = home.identity().clone();
+    let mut journal = Store::open(&path.join("orbist.redb")).unwrap();
+    let reviewed = operation("forge", 1);
+    let revised = operation("forge", 2);
+
+    assert!(
+        Review::of(reviewed.clone())
+            .approve(&revised, Lifetime::Always)
+            .is_err()
+    );
+    approve(&mut journal, "first", &granted(&reviewed, Lifetime::Always)).unwrap();
+
+    for effect in ["first", "second"] {
+        assert!(matches!(
+            commit(&mut journal, &home, &asking(effect, &reviewed, &peer)),
+            Ok(Admission::Invoke(_))
+        ));
+    }
+    assert!(matches!(
+        commit(&mut journal, &home, &asking("third", &revised, &peer)),
+        Err(Refused::Order(OrderError::Unknown))
+    ));
+}
+
+#[test]
+fn a_once_grant_is_spent_by_one_effect() {
+    let path = support::scratch("once");
+    let home = support::home(&support::scratch("once-home"));
+    let peer = home.identity().clone();
+    let mut journal = Store::open(&path.join("orbist.redb")).unwrap();
+    let reviewed = operation("forge", 1);
+    approve(&mut journal, "first", &granted(&reviewed, Lifetime::Once)).unwrap();
+
+    assert!(matches!(
+        commit(&mut journal, &home, &asking("second", &reviewed, &peer)),
+        Err(Refused::Order(OrderError::Unknown))
+    ));
+    assert!(matches!(
+        commit(&mut journal, &home, &asking("first", &reviewed, &peer)),
+        Ok(Admission::Invoke(_))
+    ));
+}
+
+#[test]
+fn a_withheld_consent_holds_the_task_until_a_grant_arrives() {
+    let path = support::scratch("withheld");
+    let home = support::home(&support::scratch("withheld-home"));
+    let peer = home.identity().clone();
+    let mut journal = Store::open(&path.join("orbist.redb")).unwrap();
+    let reviewed = operation("forge", 1);
+    queue(&mut journal, "install").unwrap();
+    withhold(&mut journal, "install", Consent::Timeout).unwrap();
+
+    assert!(matches!(
+        commit(&mut journal, &home, &asking("install", &reviewed, &peer)),
+        Err(Refused::Consent(Consent::Timeout))
+    ));
+    hold(&mut journal, "t", "install", &reviewed, Consent::Timeout).unwrap();
+    assert_eq!(queued(&journal).unwrap(), ["t"]);
+    assert_eq!(held_reason(&journal, "t").unwrap().unwrap(), "timeout");
+
+    approve(&mut journal, "install", &granted(&reviewed, Lifetime::Once)).unwrap();
+    assert_eq!(queued(&journal).unwrap(), ["install"]);
+    assert!(matches!(
+        commit(&mut journal, &home, &asking("install", &reviewed, &peer)),
+        Ok(Admission::Invoke(_))
     ));
 }

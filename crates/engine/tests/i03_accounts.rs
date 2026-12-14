@@ -1,7 +1,14 @@
 #![allow(clippy::unwrap_used)]
 
-use orbist_engine::execution::{Channel, Outbound, Reporter, Scrubbed, Scrubber, Settings, Usage};
-use secrecy::SecretString;
+use orbist_engine::execution::{
+    Allowance, Authentication, Channel, Endpoint, EndpointError, EndpointProfile, Harness, Host,
+    Method, Model, Outbound, Probe, QuotaReader, Reporter, Sample, Scrubbed, Scrubber, Settings,
+    SignInError, SlotError, Usage, allowance, charges, connect, launch_model, open_reviewed,
+    refresh_models, refresh_quota, select_model, sign_ins, spend,
+};
+use orbist_store::Store;
+use secrecy::{ExposeSecret, SecretString};
+use tempfile::TempDir;
 
 const KEY: &str = "sk-raw-key-2718";
 
@@ -55,4 +62,227 @@ fn restrict_usage_reporting() {
     reporter.flush(&settings, &mut sent);
     assert_eq!(sent.0.len(), 1);
     assert!(!sent.0[0].contains(KEY));
+}
+
+struct RecordedHost {
+    probe: Option<Probe>,
+    outcome: Authentication,
+}
+
+impl Host for RecordedHost {
+    fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+        self.probe.clone()
+    }
+
+    fn authenticate(&mut self, _harness: Harness, _method: Method) -> Authentication {
+        self.outcome.clone()
+    }
+}
+
+fn host(methods: &[Method], outcome: Authentication) -> RecordedHost {
+    RecordedHost {
+        probe: Some(Probe {
+            version: "1.0".into(),
+            methods: methods.to_vec(),
+        }),
+        outcome,
+    }
+}
+
+#[test]
+fn supported_sign_ins() {
+    let directory = TempDir::new().unwrap();
+    let mut journal = Store::open(&directory.path().join("orbist.redb")).unwrap();
+    let identity = || Authentication::Identity("person".into());
+    let scrubber = Scrubber::new([SecretString::from(KEY.to_owned())]).unwrap();
+
+    for harness in Harness::ALL {
+        let mut missing = RecordedHost {
+            probe: None,
+            outcome: identity(),
+        };
+        assert!(matches!(
+            connect(&mut journal, &mut missing, &scrubber, harness, Method::Key),
+            Err(SignInError::Missing)
+        ));
+        let mut keyless = host(&[Method::Subscription], identity());
+        assert!(matches!(
+            connect(&mut journal, &mut keyless, &scrubber, harness, Method::Key),
+            Err(SignInError::Unsupported)
+        ));
+        let mut cancelled = host(&[Method::Key], Authentication::Cancelled);
+        assert!(matches!(
+            connect(
+                &mut journal,
+                &mut cancelled,
+                &scrubber,
+                harness,
+                Method::Key
+            ),
+            Err(SignInError::Cancelled)
+        ));
+        let mut failing = host(&[Method::Key], Authentication::Failed(format!("bad {KEY}")));
+        let Err(SignInError::Failed(reason)) =
+            connect(&mut journal, &mut failing, &scrubber, harness, Method::Key)
+        else {
+            unreachable!("a failed prompt connected");
+        };
+        assert!(!reason.value().to_string().contains(KEY));
+    }
+    assert_eq!(sign_ins(&journal).unwrap(), []);
+
+    for harness in Harness::ALL {
+        let mut supported = host(&[Method::Subscription], identity());
+        connect(
+            &mut journal,
+            &mut supported,
+            &scrubber,
+            harness,
+            Method::Subscription,
+        )
+        .unwrap();
+    }
+    let connected: Vec<_> = sign_ins(&journal)
+        .unwrap()
+        .into_iter()
+        .map(|sign_in| sign_in.harness)
+        .collect();
+    assert_eq!(connected, Harness::ALL);
+}
+
+#[derive(Default)]
+struct Provider {
+    calls: Vec<String>,
+    failure: Option<String>,
+}
+
+impl Endpoint for Provider {
+    fn open(&mut self, address: &str, key: &SecretString) -> Result<(), String> {
+        self.calls.push(address.to_owned());
+        self.failure
+            .clone()
+            .map_or(Ok(()), |why| Err(format!("{why} {}", key.expose_secret())))
+    }
+}
+
+#[test]
+fn review_custom_endpoint() {
+    let file = r#"{"name":"local","address":"https://models.example.invalid/v1"}"#;
+    let discovered = EndpointProfile::from_file(file).unwrap();
+    assert_eq!(
+        discovered,
+        EndpointProfile::at("local", "https://models.example.invalid/v1").unwrap()
+    );
+    for unsafe_address in ["http://models.example.invalid", "ftp://host", ""] {
+        assert!(EndpointProfile::at("local", unsafe_address).is_err());
+    }
+    assert!(EndpointProfile::at("local", "http://127.0.0.1:8080").is_ok());
+
+    let key = SecretString::from(KEY.to_owned());
+    let reviewed = discovered.review();
+    let mut provider = Provider::default();
+    let changed = EndpointProfile::at("local", "https://elsewhere.example.invalid").unwrap();
+    assert!(matches!(
+        open_reviewed(&mut provider, &reviewed, &changed, &key),
+        Err(EndpointError::Changed)
+    ));
+    assert_eq!(provider.calls, Vec::<String>::new());
+
+    open_reviewed(&mut provider, &changed.review(), &changed, &key).unwrap();
+    assert_eq!(provider.calls, ["https://elsewhere.example.invalid"]);
+
+    provider.failure = Some("refused".into());
+    let Err(EndpointError::Failed(reason)) =
+        open_reviewed(&mut provider, &reviewed, &discovered, &key)
+    else {
+        unreachable!("the failure was swallowed");
+    };
+    let shown = reason.value().to_string();
+    assert!(shown.contains("refused"));
+    assert!(!shown.contains(KEY));
+}
+
+#[test]
+fn refresh_model_slots() {
+    let directory = TempDir::new().unwrap();
+    let mut journal = Store::open(&directory.path().join("orbist.redb")).unwrap();
+    let model = |name: &str, reasoning: Option<&str>, speed: Option<&str>| Model {
+        name: name.into(),
+        reasoning: reasoning.map(str::to_owned),
+        speed: speed.map(str::to_owned),
+    };
+    let listing = [
+        model("large", Some("high"), None),
+        model("large", None, Some("fast")),
+        model("small", None, None),
+    ];
+    for harness in Harness::ALL {
+        refresh_models(&mut journal, harness, &listing).unwrap();
+        assert!(matches!(
+            select_model(
+                &mut journal,
+                "planner",
+                harness,
+                &model("ghost", None, None)
+            ),
+            Err(SlotError::Unlisted)
+        ));
+        select_model(&mut journal, "planner", harness, &listing[0]).unwrap();
+        select_model(&mut journal, "quick", harness, &listing[1]).unwrap();
+        assert_eq!(launch_model(&journal, "planner").unwrap(), listing[0]);
+
+        refresh_models(&mut journal, harness, &listing[2..]).unwrap();
+        for (slot, lost) in [("planner", "large high"), ("quick", "large fast")] {
+            let refusal = launch_model(&journal, slot).unwrap_err();
+            assert!(matches!(refusal, SlotError::Vanished(_)));
+            assert!(refusal.to_string().contains(lost), "{refusal}");
+        }
+        refresh_models(&mut journal, harness, &listing).unwrap();
+        assert!(launch_model(&journal, "planner").is_err());
+
+        select_model(&mut journal, "planner", harness, &listing[2]).unwrap();
+        assert_eq!(launch_model(&journal, "planner").unwrap(), listing[2]);
+    }
+    assert!(matches!(
+        launch_model(&journal, "empty"),
+        Err(SlotError::Unselected)
+    ));
+}
+
+struct Reading(Option<Sample>);
+
+impl QuotaReader for Reading {
+    fn read(&self, _account: &str) -> Option<Sample> {
+        self.0
+    }
+}
+
+fn reading(window: u64, remaining: u64) -> Reading {
+    Reading(Some(Sample { window, remaining }))
+}
+
+#[test]
+fn refresh_unknown_quota() {
+    let directory = TempDir::new().unwrap();
+    let mut journal = Store::open(&directory.path().join("journal.redb")).unwrap();
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Unknown);
+
+    refresh_quota(&mut journal, &reading(1, 0), "empty").unwrap();
+    refresh_quota(&mut journal, &reading(1, 30), "a").unwrap();
+    assert_eq!(allowance(&journal, "empty").unwrap(), Allowance::Fresh(0));
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Fresh(30));
+
+    refresh_quota(&mut journal, &Reading(None), "a").unwrap();
+    refresh_quota(&mut journal, &Reading(None), "b").unwrap();
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Stale(30));
+    assert_eq!(allowance(&journal, "b").unwrap(), Allowance::Unknown);
+    spend(&mut journal, "a", "first", 10).unwrap();
+    spend(&mut journal, "a", "first", 10).unwrap();
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Stale(20));
+
+    refresh_quota(&mut journal, &reading(2, 100), "a").unwrap();
+    refresh_quota(&mut journal, &reading(1, 500), "a").unwrap();
+    assert_eq!(allowance(&journal, "a").unwrap(), Allowance::Fresh(100));
+    assert_eq!(allowance(&journal, "empty").unwrap(), Allowance::Fresh(0));
+    assert_eq!(charges(&journal, "a").unwrap(), ["first"]);
 }

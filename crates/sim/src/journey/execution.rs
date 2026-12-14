@@ -1,14 +1,19 @@
 use std::collections::BTreeMap;
 
 use orbist_domain::recovery::EffectOutcome;
-use orbist_engine::execution::{self, Refused, Request};
+use orbist_engine::execution::{self, Refused, Request, SystemInstall};
 use orbist_fleet::{
-    Admission, EffectError, ExternalService, OrderError, approvals, effect, expire, reconcile,
+    Admission, Coordinator, EffectError, ExternalService, Installer, OrderError, effect, expire,
+    reconcile,
 };
 use orbist_policy::Permission;
+use orbist_protocol::NodeKey;
 
-use super::Unsupported;
+use super::{Unsupported, operations, settings::Machine};
 use crate::world::{FAILED, World};
+
+const INSTALL: &str = "install";
+pub(super) const TOOLCHAIN: &str = "toolchain";
 
 #[derive(Default)]
 pub(crate) struct Service {
@@ -19,6 +24,10 @@ pub(crate) struct Service {
 impl Service {
     pub(crate) fn crash_at(&mut self, device: &str, point: &str) {
         self.crashes.insert(device.to_owned(), point.to_owned());
+    }
+
+    pub(super) fn apply(&mut self, device: &str, effect: &str) {
+        self.applied.push((device.to_owned(), effect.to_owned()));
     }
 
     pub(crate) fn recover(&mut self, device: &str) {
@@ -45,10 +54,11 @@ struct Caller<'a> {
     device: &'a str,
     writer: &'a str,
     reachable: bool,
+    machine: &'a mut Machine,
 }
 
 impl ExternalService for Caller<'_> {
-    fn invoke(&mut self, effect: &str, _operation: &str) -> Option<String> {
+    fn invoke(&mut self, effect: &str, operation: &str) -> Option<String> {
         let devices = [self.device, self.writer];
         if !self.reachable || self.service.crashed_at(devices, "before effect") {
             return None;
@@ -56,12 +66,19 @@ impl ExternalService for Caller<'_> {
         self.service
             .applied
             .push((self.device.to_owned(), effect.to_owned()));
+        if effect == INSTALL {
+            let installed = system(self.machine).invoke(effect, operation);
+            let replied = !self.service.crashed_at(devices, "after install");
+            return installed.filter(|_| replied);
+        }
         (!self.service.crashed_at(devices, "after effect")).then(|| "confirmed".to_owned())
     }
 
     fn reconcile(&mut self, effect: &str) -> (EffectOutcome, Option<String>) {
         if !self.reachable {
             (EffectOutcome::Uncertain, None)
+        } else if effect == INSTALL {
+            system(self.machine).reconcile(effect)
         } else if self.service.applied.iter().any(|(_, done)| done == effect) {
             (
                 EffectOutcome::ConfirmedSuccess,
@@ -80,33 +97,50 @@ fn caller<'a>(world: &'a mut World, device: &'a str, writer: &'a str) -> Caller<
         device,
         writer,
         reachable,
+        machine: world.machines.entry(device.to_owned()).or_default(),
     }
 }
 
-pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Unsupported> {
+fn system(machine: &mut Machine) -> SystemInstall<'_, Machine> {
+    SystemInstall {
+        installer: machine,
+        name: TOOLCHAIN,
+        version: "v2",
+    }
+}
+
+pub(super) fn invoke(
+    world: &mut World,
+    home: &Coordinator,
+    device: &str,
+    task: &str,
+    id: &str,
+) -> Result<(), Unsupported> {
     let writer = world.writer(device)?;
     let mut journal = world.journal(device)?;
     let _unavailable = execution::queue(&mut journal, id).is_err();
     if !world.connected(device, &writer) {
         return Ok(());
     }
-    let approved = approvals(&journal)
-        .map_err(|_| FAILED)?
-        .into_iter()
-        .find(|(approval, _)| approval == id)
-        .map(|(_, approval)| approval.scope);
+    let permission = if world.gated.contains(id) {
+        Permission::Ask
+    } else {
+        Permission::Allow
+    };
+    operations::tolerated(&execution::permit(&mut journal, id, permission))?;
+    let revision = execution::policy_revision(&journal, id).map_err(|_| FAILED)?;
+    let operation = world.operations.operation(id, revision);
+    let mut peer = world.peers.get(device).cloned().ok_or(FAILED)?;
+    if world.unverifiable.contains(id) {
+        peer.node_key = NodeKey("node-unverified".to_owned());
+    }
     let request = Request {
         effect: id,
-        scope: approved.as_deref().unwrap_or(id),
-        permission: if world.gated.contains(id) {
-            Permission::Ask
-        } else {
-            Permission::Allow
-        },
+        operation: &operation,
+        peer: &peer,
         now: world.now,
-        verified: !world.unverifiable.contains(id),
     };
-    let result = match execution::commit(&mut journal, &request) {
+    let result = match execution::commit(&mut journal, home, &request) {
         Ok(Admission::Recorded(result)) => result,
         Ok(Admission::Invoke(committed)) => {
             if world
@@ -123,7 +157,14 @@ pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Un
             }
         }
         Err(Refused::Unverifiable) => return world.refuse(device, "unverifiable"),
+        Err(Refused::Consent(outcome)) => {
+            return execution::hold(&mut journal, task, id, &operation, outcome)
+                .map_err(|_| FAILED);
+        }
         Err(Refused::Order(refusal)) => {
+            if matches!(refusal, OrderError::OutOfScope) {
+                world.prompts.push(id.to_owned());
+            }
             return match refusal {
                 OrderError::Unknown => Ok(()),
                 refusal => world.settle_order(device, &Err(refusal)),
@@ -174,5 +215,15 @@ pub(super) fn restrict(
             Ok(())
         }
         _ => Err(Unsupported("restriction")),
+    }
+}
+
+impl World {
+    pub(super) fn version(&self, device: &str) -> Vec<String> {
+        self.machines
+            .get(device)
+            .and_then(|machine| machine.installed(TOOLCHAIN))
+            .into_iter()
+            .collect()
     }
 }

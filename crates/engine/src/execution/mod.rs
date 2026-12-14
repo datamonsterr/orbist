@@ -1,18 +1,47 @@
+mod adapters;
+mod comparison;
 mod disclosure;
+mod endpoints;
 mod gate;
 mod hooks;
+mod models;
+mod profile;
+mod provision;
+mod quota;
 mod scrub;
+mod settings;
+mod system;
 mod usage;
 
 use orbist_protocol::Order;
 
+pub use adapters::{
+    Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
+};
+pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
 };
-pub use gate::{Refused, Request, approve, commit, queue, queued, redeem, scope_of};
+pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
+pub use gate::{
+    Consent, Refused, Request, approve, commit, held_reason, hold, permit, policy_revision, queue,
+    queued, redeem, revise_policy, revoke_always, scope_of, withhold,
+};
 pub use hooks::{Hook, HookError, bracket, post_failures};
+pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use profile::{Profile, payload};
+pub use provision::{Dependency, ProvisionError, provision, provisioned};
+pub use quota::{
+    Allowance, QuotaError, QuotaReader, Sample, allowance, charges, refresh_quota, report_quota,
+    spend,
+};
 pub use scrub::{Scrubbed, Scrubber};
+pub use settings::{
+    Setting, SettingError, acknowledge_setting, edit_setting, pending_setting, resolve_setting,
+    setting,
+};
+pub use system::SystemInstall;
 pub use usage::{Reporter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

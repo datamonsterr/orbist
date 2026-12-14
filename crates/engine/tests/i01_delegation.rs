@@ -4,7 +4,7 @@ mod support;
 
 use orbist_domain::{
     plan::{Step, StepState},
-    projects::NavigationTarget,
+    projects::{NavigationTarget, ProjectId},
     tasks::{AttemptId, AttemptRef, TaskId},
 };
 use orbist_engine::{
@@ -218,4 +218,117 @@ fn resume_program_step() {
     assert_eq!(state("publish"), StepState::Failed);
     assert_eq!(state("announce"), StepState::Blocked);
     assert_eq!(state("tidy"), StepState::Succeeded);
+}
+
+#[test]
+fn steering_mail_is_taken_once_and_in_order() {
+    let path = support::scratch("steering");
+    let mut journal = orbist_store::Store::open(&path.join("orbist.redb")).unwrap();
+    let task = orbist_domain::tasks::TaskId("t".to_owned());
+    let mail = |sequence, generation, text: &str| orbist_protocol::Steering {
+        task: task.clone(),
+        sequence,
+        generation,
+        text: text.to_owned(),
+    };
+    let mut take = |mail| orbist_engine::work::receive(&mut journal, &mail).unwrap();
+
+    assert_eq!(take(mail(2, 0, "early")), 0);
+    assert_eq!(take(mail(1, 0, "one")), 1);
+    assert_eq!(take(mail(1, 0, "one")), 1);
+    assert_eq!(take(mail(2, 0, "two")), 2);
+    assert_eq!(take(mail(5, 1, "after switch")), 5);
+    assert_eq!(
+        orbist_engine::work::inbox(&journal, &task).unwrap(),
+        ["one", "two", "after switch"]
+    );
+}
+
+#[test]
+fn warm_attach_requires_the_checkpointed_identity() {
+    let path = support::scratch("turns");
+    let mut journal = orbist_store::Store::open(&path.join("orbist.redb")).unwrap();
+    let task = orbist_domain::tasks::TaskId("t".to_owned());
+    let bound = work::Binding {
+        nonce: "n1".into(),
+        account: "personal".into(),
+        session: "s1".into(),
+        workspace: "/work/alpha".into(),
+        generation: 1,
+    };
+    let gap = |reason: &str| work::Attached::Gap(vec![reason.into(), "reconstruct".into()]);
+    assert_eq!(
+        work::attach(&journal, &task, &bound).unwrap(),
+        gap("no checkpoint")
+    );
+    work::checkpoint_turn(&mut journal, &task, &bound, "draft").unwrap();
+    assert_eq!(
+        work::attach(&journal, &task, &bound).unwrap(),
+        work::Attached::Warm(vec!["draft".into()])
+    );
+    for changed in [
+        work::Binding {
+            nonce: "n2".into(),
+            ..bound.clone()
+        },
+        work::Binding {
+            account: "work".into(),
+            ..bound.clone()
+        },
+        work::Binding {
+            session: "s2".into(),
+            ..bound.clone()
+        },
+        work::Binding {
+            workspace: "/work/beta".into(),
+            ..bound.clone()
+        },
+        work::Binding {
+            generation: 2,
+            ..bound.clone()
+        },
+    ] {
+        assert_eq!(
+            work::attach(&journal, &task, &changed).unwrap(),
+            gap("identity mismatch")
+        );
+    }
+    assert!(!work::turn_completed(&journal, &task).unwrap());
+    work::expire_session(&mut journal, &task).unwrap();
+    assert_eq!(
+        work::attach(&journal, &task, &bound).unwrap(),
+        gap("session expired")
+    );
+    work::finish_turn(&mut journal, &task).unwrap();
+    assert!(work::turn_completed(&journal, &task).unwrap());
+}
+
+#[test]
+fn teach_and_recall() {
+    let path = scratch("teach");
+    let mut home = home(&path);
+    let (alpha, beta) = (ProjectId(1), ProjectId(2));
+    work::teach(&mut home, alpha, "index before search").unwrap();
+    work::save_runbook(&mut home, alpha, "release", "tag then publish").unwrap();
+
+    assert_eq!(
+        work::applicable(&home, alpha).unwrap(),
+        ["index before search", "release: tag then publish"]
+    );
+    assert_eq!(work::applicable(&home, beta).unwrap(), Vec::<String>::new());
+
+    work::copy_runbook(&mut home, alpha, "release", beta).unwrap();
+    work::enable_runbook(&mut home, alpha, "release", false).unwrap();
+    assert_eq!(
+        work::applicable(&home, alpha).unwrap(),
+        ["index before search"]
+    );
+    assert_eq!(
+        work::applicable(&home, beta).unwrap(),
+        ["release: tag then publish"]
+    );
+    assert!(matches!(
+        work::copy_runbook(&mut home, alpha, "absent", beta),
+        Err(work::MemoryError::Unknown)
+    ));
 }

@@ -153,6 +153,24 @@ fn accept(
     Ok(receipt)
 }
 
+pub(super) fn queued_task(
+    home: &Coordinator,
+    id: &TaskId,
+    target: NavigationTarget,
+    input: &str,
+) -> Result<Vec<Change>, ReplicaError> {
+    let number = journal::get::<u64>(home, SEQUENCE)?.unwrap_or_default() + 1;
+    let task = Task {
+        id: id.clone(),
+        target,
+        input: input.to_owned(),
+    };
+    Ok(vec![
+        journal::put(SEQUENCE.to_owned(), &number)?,
+        journal::put(format!("task/{number:020}"), &task)?,
+    ])
+}
+
 pub fn draft(home: &Coordinator, target: NavigationTarget) -> Result<Option<String>, ReplicaError> {
     journal::get(home, &draft_key(target))
 }

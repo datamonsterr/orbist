@@ -5,6 +5,7 @@ mod custody;
 mod device;
 mod durable;
 mod effects;
+mod installs;
 mod movement;
 mod orders;
 mod persisted;
@@ -23,6 +24,7 @@ pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, commit_intent,
     effect, invoke, perform, reconcile,
 };
+pub use installs::{Applied, ApplyError, Installer, applied_settings, apply_setting};
 pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{
@@ -33,4 +35,13 @@ pub use replica::{Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};
 
 const PROGRESS_STEPS: &str = "progress-steps";
-const CAPABILITIES: &[&str] = &["assignment", "heartbeat", "reconcile", PROGRESS_STEPS];
+const CAPABILITIES: &[&str] = &[
+    "assignment",
+    "heartbeat",
+    "reconcile",
+    PROGRESS_STEPS,
+    orbist_protocol::PROJECT_GRANTS,
+    CONSENT_GATE,
+    orbist_protocol::STEERING,
+    orbist_protocol::QUOTA_READER,
+];

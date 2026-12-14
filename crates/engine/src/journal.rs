@@ -1,4 +1,4 @@
-use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_store::{Change, Record, Scope};
 use serde::{Serialize, de::DeserializeOwned};
 
@@ -42,5 +42,65 @@ pub(crate) fn list<V: DeserializeOwned>(
     records
         .into_iter()
         .map(|record| serde_json::from_value(record.value).map_err(Into::into))
+        .collect()
+}
+
+pub(crate) fn entries<V: DeserializeOwned>(
+    home: &Coordinator,
+    prefix: &str,
+) -> Result<Vec<(String, V)>, ReplicaError> {
+    home.records(Scope::Engine)?
+        .into_iter()
+        .filter(|record| record.key.starts_with(prefix))
+        .map(|record| Ok((record.key, serde_json::from_value(record.value)?)))
+        .collect()
+}
+
+pub(crate) fn keys(home: &Coordinator, prefix: &str) -> Result<Vec<String>, ReplicaError> {
+    Ok(home
+        .records(Scope::Engine)?
+        .into_iter()
+        .map(|record| record.key)
+        .filter(|key| key.starts_with(prefix))
+        .collect())
+}
+
+pub(crate) fn read<V: DeserializeOwned>(
+    journal: &impl Durable,
+    key: &str,
+) -> Result<Option<V>, ReplicaError> {
+    journal
+        .records(Scope::Engine)?
+        .into_iter()
+        .find(|record| record.key == key)
+        .map(|record| serde_json::from_value(record.value).map_err(Into::into))
+        .transpose()
+}
+
+pub(crate) fn scan<V: DeserializeOwned>(
+    journal: &impl Durable,
+    prefix: &str,
+) -> Result<Vec<V>, ReplicaError> {
+    journal
+        .records(Scope::Engine)?
+        .into_iter()
+        .filter(|record| record.key.starts_with(prefix))
+        .map(|record| serde_json::from_value(record.value).map_err(Into::into))
+        .collect()
+}
+
+pub(crate) fn held_key(subject: &str) -> String {
+    format!("held/{subject}")
+}
+
+pub(crate) fn entries_in<V: DeserializeOwned>(
+    journal: &impl Durable,
+    prefix: &str,
+) -> Result<Vec<(String, V)>, ReplicaError> {
+    journal
+        .records(Scope::Engine)?
+        .into_iter()
+        .filter(|record| record.key.starts_with(prefix))
+        .map(|record| Ok((record.key, serde_json::from_value(record.value)?)))
         .collect()
 }

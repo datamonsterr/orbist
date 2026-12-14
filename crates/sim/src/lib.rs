@@ -154,6 +154,9 @@ impl Sim {
         if let Some(node) = self.nodes.get_mut(name) {
             node.device = Some(device);
         }
+        if result.is_ok() {
+            self.world.apply_settings(name)?;
+        }
         result
     }
 

@@ -225,6 +225,16 @@ impl Coordinator {
             .map_or_else(|| Ok(Vec::new()), |store| store.records(scope))
     }
 
+    #[must_use]
+    pub fn now(&self) -> Timestamp {
+        self.clock
+    }
+
+    #[must_use]
+    pub fn identity(&self) -> &PeerIdentity {
+        &self.identity
+    }
+
     pub fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal> {
         if peer.tailnet_id != self.identity.tailnet_id {
             return Err(Refusal::ForeignTailnet);
@@ -238,6 +248,23 @@ impl Coordinator {
         } else {
             Ok(())
         }
+    }
+
+    #[must_use]
+    pub fn capabilities(&self, node: &NodeKey) -> BTreeSet<String> {
+        match self.members.get(node) {
+            Some(member) if !member.revoked => member.capabilities.clone(),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    pub fn withdraw_capability(&mut self, node: &NodeKey, capability: &str) -> Result<(), Refusal> {
+        let mut member = self.members.get(node).ok_or(Refusal::NotEnrolled)?.clone();
+        member.capabilities.remove(capability);
+        let change = member.change(node, self.clock).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.members.insert(node.clone(), member);
+        Ok(())
     }
 
     pub fn assignments(&self) -> impl Iterator<Item = (&AttemptRef, &Assignment)> {
@@ -378,6 +405,7 @@ impl Coordinator {
             last_seen: now,
             free_slots: 0,
             running: Vec::new(),
+            capabilities: advertisement.capabilities.clone(),
         };
         let changes = vec![
             offer.change(now).map_err(unavailable)?,
@@ -417,6 +445,13 @@ impl Coordinator {
             .then_some(())
             .ok_or(Refusal::MajorOutOfWindow)?;
         member.last_seen = now;
+        let changed = member.capabilities != advertisement.capabilities;
+        member.capabilities.clone_from(&advertisement.capabilities);
+        let change = changed.then(|| member.change(&session.peer.node_key, now));
+        if let Some(change) = change {
+            self.commit(&[change.map_err(unavailable)?])
+                .map_err(unavailable)?;
+        }
         self.admit(session, &advertisement);
         self.welcome(advertisement, assigned)
     }

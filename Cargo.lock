@@ -1776,6 +1776,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-net",
  "orbist-protocol",
+ "orbist-store",
  "thiserror 2.0.21",
  "tokio",
 ]

@@ -1,3 +1,5 @@
+#[path = "support/disk.rs"]
+mod disk;
 mod support;
 use orbist_fleet::{Liveness, SessionError};
 use orbist_protocol::{AttemptState, ProtocolVersion, Refusal, Role};
@@ -60,14 +62,20 @@ async fn compare_major_windows() -> Result<(), Box<dyn std::error::Error>> {
 
 #[tokio::test(start_paused = true)]
 async fn replay_order_after_restart() -> Result<(), Box<dyn std::error::Error>> {
-    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    let disk = disk::Disk::new("i08-replay")?;
+    let mut sim = Sim::new("home", "team");
+    sim.reopen_home(&disk.store())?;
+    sim.add("worker", Role::Worker, "team")?;
+    sim.pair("worker").await?;
     let work = attempt("t", "a");
     sim.assign("worker", &work)?;
     sim.sync("worker").await?;
     sim.partition("home", "worker");
     sim.complete("worker", &work, "saved")?;
-    sim.kill("worker");
-    sim.restart("worker");
+    sim.kill("home");
+    sim.reopen_home(&disk.store())?;
+    assert_eq!(sim.state(&work), Some(AttemptState::Running));
+    sim.restart("home");
     sim.heal("home", "worker");
     sim.assign("worker", &work)?;
     sim.sync("worker").await?;
@@ -80,6 +88,7 @@ async fn replay_order_after_restart() -> Result<(), Box<dyn std::error::Error>> 
     );
     assert_eq!(sim.executions("worker"), 1);
     sim.remove("worker")?;
+    sim.reopen_home(&disk.store())?;
     assert!(matches!(
         sim.sync("worker").await,
         Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))

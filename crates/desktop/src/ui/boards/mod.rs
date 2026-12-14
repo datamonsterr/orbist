@@ -3,6 +3,7 @@ mod automation;
 mod devices;
 mod integrations;
 mod intelligence;
+#[cfg(debug_assertions)]
 mod observe;
 mod panels;
 mod projects;
@@ -63,6 +64,7 @@ pub fn view(
         SettingsTab::Projects => Some(projects::list(shell, state, cx)),
         SettingsTab::ProjectPage(index) => projects::page(shell, index, state, cx),
         SettingsTab::Panels => Some(panels::view(shell, cx)),
+        #[cfg(debug_assertions)]
         SettingsTab::Observe => observe::view(shell, state, cx),
         _ => None,
     }

@@ -10,7 +10,7 @@ use super::boards::{self, Head};
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use crate::keys::Command;
 use crate::keys::{Keymap, labelled};
-use crate::pages::{self, Intent, SettingsTab};
+use crate::pages::{Intent, SettingsTab};
 use crate::settings::{Control, SettingsRow};
 use crate::theme;
 
@@ -60,10 +60,24 @@ const PLAIN_TABS: [(&str, SettingsTab); 13] = [
     ("Observe", SettingsTab::Observe),
 ];
 
+#[cfg(debug_assertions)]
+fn developer_group(
+    shell: &Shell,
+) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+    crate::pages::observe_shown(shell.sources()).then(|| {
+        let tabs: &'static [(&str, &str)] = &[("Observe", "flask")];
+        ("Developer", tabs)
+    })
+}
+
+#[cfg(not(debug_assertions))]
+fn developer_group(_: &Shell) -> Option<(&'static str, &'static [(&'static str, &'static str)])> {
+    None
+}
+
 fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let chosen = shell.pages.tab.group();
-    let developer: &[(&str, &str)] = &[(tr!("Observe"), "flask")];
-    let extra = pages::observe_shown(shell.sources()).then_some((tr!("Developer"), developer));
+    let extra = developer_group(shell);
     let groups = GROUPS.into_iter().chain(extra).map(|(name, tabs)| {
         let tabs = tabs
             .iter()

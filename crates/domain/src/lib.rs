@@ -1,4 +1,5 @@
 pub mod projects;
+pub mod recovery;
 
 #[derive(Debug, PartialEq, Eq)]
 pub struct TaskKeySplit<'a> {

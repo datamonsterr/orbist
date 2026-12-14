@@ -278,3 +278,21 @@ fn rival_claimants_meeting_hold_both_sides() {
         ));
     }
 }
+
+#[test]
+fn a_deposed_leader_can_be_elected_again() {
+    let fleet = fleet(&["a", "b", "c"], None);
+    let (a, b, c) = (&fleet[0], &fleet[1], &fleet[2]);
+    c.sever();
+    a.lock()
+        .submit(&task("r1", "queued"), &mut links(&[b]))
+        .unwrap();
+    c.restore();
+    c.lock().campaign(&mut links(&[b])).unwrap_err();
+    assert!(matches!(
+        a.lock().replicate(&mut links(&[c])),
+        Err(ReplicaError::NotLeader)
+    ));
+    b.sever();
+    a.lock().campaign(&mut links(&[b, c])).unwrap();
+}

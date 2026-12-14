@@ -20,3 +20,9 @@ unimplemented = "deny"
 unwrap_used = "deny"
 expect_used = "deny"
 panic = "deny"
+
+[profile.dev.package.stateright]
+opt-level = 3
+
+[profile.dev.package.orbist-fleet]
+opt-level = 2

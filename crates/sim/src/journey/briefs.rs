@@ -117,7 +117,7 @@ impl Sim {
                     .map_err(|_| FAILED)
             }
             "lose fence ack" => Ok(()),
-            "delay apply" => {
+            "delay apply" | "duplicate chunk" | "corrupt chunk" => {
                 self.world
                     .faults
                     .insert(device.to_owned(), fault.to_owned());

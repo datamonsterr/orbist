@@ -1,7 +1,7 @@
-use std::fs;
+use std::{fs, num::NonZeroUsize};
 
 use orbist_domain::tasks::TaskId;
-use orbist_engine::work::{self, ArtifactError};
+use orbist_engine::work::{self, ArtifactError, Installed};
 use orbist_net::Transport;
 use orbist_protocol::TailnetId;
 
@@ -10,6 +10,9 @@ use crate::{
     Sim,
     world::{FAILED, Scratch},
 };
+
+const CHUNK: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1);
+const STAGING: &str = "staging";
 
 impl Sim {
     pub(super) fn artifact(
@@ -23,6 +26,10 @@ impl Sim {
                 fs::write(path, content).map_err(|_| FAILED)?;
             }
             Action::Copy(name, task) => self.copy(device, name, task)?,
+            Action::Replay(task) if self.world.transfers.contains_key(task) => {
+                let (sender, name) = self.world.transfers.get(task).cloned().ok_or(FAILED)?;
+                self.copy(&sender, &name, task)?;
+            }
             Action::OpenFile(task) => self.open_file(device, task)?,
             _ => return Ok(false),
         }
@@ -47,11 +54,59 @@ impl Sim {
     }
 
     fn copy(&mut self, device: &str, name: &str, task: &str) -> Result<(), Unsupported> {
+        self.world
+            .transfers
+            .insert(task.to_owned(), (device.to_owned(), name.to_owned()));
         let source = self.folder(device)?;
-        let content = work::read_confined(&source, name).map_err(|_| FAILED)?;
+        let (manifest, chunks) = work::snapshot(&source, name, CHUNK).map_err(|_| FAILED)?;
         let home = self.home.clone();
         let target = self.folder(&home)?;
-        fs::write(target.join(name), content).map_err(|_| FAILED)?;
+        let staging = self.folder(STAGING)?;
+        let fault = self.world.faults.get(device).cloned();
+        let interrupted = ["partition mid-copy", "disk full"]
+            .iter()
+            .any(|point| self.world.service.crashed_at([&home, device], point));
+        for (index, chunk) in chunks.iter().enumerate() {
+            if interrupted && index > 0 {
+                return Ok(());
+            }
+            let mut sent = chunk.clone();
+            if fault.as_deref() == Some("corrupt chunk") {
+                sent.reverse();
+            }
+            let copies = if fault.as_deref() == Some("duplicate chunk") {
+                2
+            } else {
+                1
+            };
+            for _ in 0..copies {
+                match work::stage_chunk(&staging, &manifest, index, &sent) {
+                    Ok(()) => {}
+                    Err(ArtifactError::Integrity) => {
+                        return self.world.refuse(&self.home, "integrity");
+                    }
+                    Err(_) => return Err(FAILED),
+                }
+            }
+        }
+        if self
+            .world
+            .service
+            .crashed_at([&home, device], "before publish")
+        {
+            return Ok(());
+        }
+        let installed = work::install_artifact(&staging, &target, &manifest).map_err(|_| FAILED)?;
+        if installed == Installed::Written {
+            self.world.service.apply(&home, &format!("publish:{task}"));
+        }
+        if self
+            .world
+            .service
+            .crashed_at([&home, device], "after publish")
+        {
+            return Ok(());
+        }
         work::share_artifact(
             &mut self.coordinator,
             &TaskId(task.to_owned()),

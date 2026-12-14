@@ -73,6 +73,7 @@ pub(crate) struct World {
     pub(crate) small: SmallModel,
     pub(crate) folders: BTreeMap<String, Scratch>,
     pub(crate) openers: BTreeSet<String>,
+    pub(crate) transfers: BTreeMap<String, (String, String)>,
     pub(crate) viewed: BTreeMap<(String, String), String>,
     pub(crate) waiting: Vec<(String, Option<String>)>,
     pub(crate) typed: BTreeMap<String, Vec<String>>,

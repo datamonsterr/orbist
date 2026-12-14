@@ -59,6 +59,12 @@ impl Sim {
                 .cloned()
                 .into_iter()
                 .collect()),
+            Record::File(name) if world.folders.contains_key(device) => Ok(world
+                .folders
+                .get(device)
+                .and_then(|folder| std::fs::read_to_string(folder.path().join(name)).ok())
+                .into_iter()
+                .collect()),
             _ => return None,
         })
     }

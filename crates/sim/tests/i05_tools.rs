@@ -56,7 +56,6 @@ async fn race_control_return() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I05-E06"]
 async fn verify_artifact_copy() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["duplicate chunk", "corrupt chunk"] {
         let mut sim = support::fleet(&[("worker", Role::Worker), ("view", Role::Phone)]).await?;
@@ -82,7 +81,6 @@ async fn verify_artifact_copy() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I05-E07"]
 async fn resume_interrupted_copy() -> Result<(), Box<dyn std::error::Error>> {
     for point in [
         "partition mid-copy",

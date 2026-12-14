@@ -26,6 +26,8 @@ pub struct Assignment {
     pub node: NodeKey,
     pub state: AttemptState,
     pub progress: Option<Progress>,
+    #[serde(default)]
+    pub offered: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -219,6 +221,31 @@ impl Coordinator {
         self.put_assignments(changed, records)
     }
 
+    pub fn reassign_unoffered(
+        &mut self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        match self.assignments.get(attempt) {
+            Some(held) if held.offered || held.state != AttemptState::Pending => {
+                return Err(Refusal::AttemptAlreadyAssigned);
+            }
+            Some(_) => {}
+            None => return Err(Refusal::OutOfScope),
+        }
+        let previous = self.assignments.remove(attempt);
+        let result = self
+            .bind(node, attempt.clone())
+            .and_then(|changed| self.put_assignments(changed, records));
+        if result.is_err()
+            && let Some(previous) = previous
+        {
+            self.assignments.insert(attempt.clone(), previous);
+        }
+        result
+    }
+
     pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
         self.store
             .as_ref()
@@ -292,6 +319,7 @@ impl Coordinator {
                     node: node.clone(),
                     state: AttemptState::Pending,
                     progress: None,
+                    offered: false,
                 },
             )]),
         }
@@ -602,6 +630,19 @@ impl Coordinator {
         }
     }
 
+    fn mark_offered(&mut self, attempt: &AttemptRef) -> Result<(), Refusal> {
+        match self.assignments.get(attempt) {
+            Some(held) if !held.offered => {
+                let marked = Assignment {
+                    offered: true,
+                    ..held.clone()
+                };
+                self.put_assignments(vec![(attempt.clone(), marked)], &[])
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn progress(
         &self,
         session: &Session,
@@ -622,7 +663,7 @@ impl Coordinator {
         Ok(Message::ProgressReport { attempt, progress })
     }
 
-    fn next_for(&self, session: &mut Session) -> Message {
+    fn next_for(&mut self, session: &mut Session) -> Message {
         if !session.reconcile.is_empty() {
             return Message::ReconcileRequest {
                 attempts: std::mem::take(&mut session.reconcile).into_iter().collect(),
@@ -635,11 +676,11 @@ impl Coordinator {
             })
             .map(|(attempt, _)| attempt.clone());
         match pending {
-            Some(attempt) => {
+            Some(attempt) if self.mark_offered(&attempt).is_ok() => {
                 session.offered.insert(attempt.clone());
                 Message::AssignmentOffer { attempt }
             }
-            None => Message::Idle,
+            _ => Message::Idle,
         }
     }
 }

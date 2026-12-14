@@ -63,9 +63,10 @@ pub use quota::{
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
     Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency,
-    Withdrawal, backlog, capacity, claim, context, demand, release, report_telemetry, reservations,
-    route, routed, selection, set_backlog, set_capacity, set_context, set_demand, set_selection,
-    set_terms, telemetry, terms, withdraw_account,
+    Withdrawal, backlog, capacity, claim, context, demand, rebalance, release, report_shortfall,
+    report_telemetry, reservations, route, routed, selection, set_backlog, set_capacity,
+    set_context, set_demand, set_selection, set_terms, shortfall, telemetry, terms,
+    withdraw_account,
 };
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{

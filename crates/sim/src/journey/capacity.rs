@@ -2,8 +2,9 @@ use orbist_engine::execution::{
     self, Blocked, Context, Gauge, Harness, Model, Preset, Priority, Selection,
     TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, TelemetryReport, Urgency, Withdrawal, WorkKind,
     acknowledge_setting, backlog, capacity, context, demand, held_reason, pending_setting,
-    refresh_models, report_telemetry, reservations, routed, select_model, set_backlog,
-    set_capacity, set_context, set_demand, set_selection, set_terms, terms, withdraw_account,
+    refresh_models, report_shortfall, report_telemetry, reservations, routed, select_model,
+    set_backlog, set_capacity, set_context, set_demand, set_selection, set_terms, terms,
+    withdraw_account,
 };
 
 use orbist_domain::tasks::TaskId;
@@ -136,7 +137,13 @@ impl Sim {
             Action::Configure(subject, value) => return self.tune(subject, value),
             Action::Limit(subject, resource, value) => self.limit(subject, resource, value)?,
             Action::Demand(task, resource, value) => self.require_demand(task, resource, value)?,
+            Action::Measure("quota", value) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                report_shortfall(&mut journal, device, value.ends_with("shortfall"))
+                    .map_err(|_| FAILED)?;
+            }
             Action::Measure(kind, value) => self.measure(device, kind, value)?,
+            Action::Rebalance => self.rebalance_queued()?,
             Action::Replay("capacity") => self.send_reading(device)?,
             _ => return Ok(false),
         }

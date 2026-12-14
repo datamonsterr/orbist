@@ -1,11 +1,11 @@
 # card-note
 
 Verdict: pass
-Score: 80
+Score: 82
 Majors: 0
-Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
+Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
 
-1. Verdict line, four stat cells with bars, file list, "No answer needed" and a single Got it on Enter match design.md Notes (head, glance, figure, action bar). Severity: none.
-2. Head title is the figure name "Diff map" with a bare "Note" chip; board has a result title and a "Ready to merge" tick chip. Severity: minor.
-3. File rows lack the board's chevrons and expandable diff; only docs/ shows a muted prefix, and detail sits behind a separate "More". Severity: minor.
-4. Board's three icon-led claims row is absent. Severity: minor.
+1. Head with result title ("Fix the iOS framework search path"), mono subtitle, verdict line, four stat cells with bars, file rows with add/remove bars, three tick claims, "No answer needed" and a single Got it on Enter: match Notes board and design.md Notes. Severity: none.
+2. Chip is a bare "Note"; board shows a "Ready to merge" tick chip. Severity: minor.
+3. File rows lack the board's chevrons and inline diff; detail sits behind a "More" disclosure. Rows sit in an extra "Files changed" frame. Severity: minor.
+4. Claims stack vertically with ticks; board lays three icon-led claims in a row. Board also has Discard / Keep for later / Merge (merge-card variant); Got it is correct for a note. Severity: minor.

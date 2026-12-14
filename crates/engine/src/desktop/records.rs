@@ -35,7 +35,10 @@ pub struct Turn {
     pub calls: Vec<Call>,
 }
 
-fn commit(home: &mut Coordinator, changes: &[orbist_store::Change]) -> Result<(), ReplicaError> {
+pub(super) fn commit(
+    home: &mut Coordinator,
+    changes: &[orbist_store::Change],
+) -> Result<(), ReplicaError> {
     home.commit_with(None, changes)
         .map_err(|_| ReplicaError::Unreplicated)
 }

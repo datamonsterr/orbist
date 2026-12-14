@@ -22,6 +22,13 @@ On the configured Linux workstation, Cargo uses separate targets and a shared sc
 `cargo xtask snapshot` renders every state in [visual-states.toml](../design/gpui-redesign/visual-states.toml) offscreen to `target/visual/<state>.png` and its canvas boards to `<state>.reference.png`.
 It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binary.
 
+## Agent launches in tests
+
+Agent programs resolve through [`Programs`](../crates/engine/src/execution/programs.rs).
+Only the `orbist` and `orbist-headless` binaries search the computer's `PATH`; a test binary gets nothing from `Programs::installed()`.
+Tests use `Programs::confined`, which takes a folder inside the temporary directory and fails on any program that resolves outside it ([refusal tests](../crates/engine/tests/r01_drivers.rs)).
+There are no live-account agent tests.
+
 ## Checks by [acceptance case](acceptance.md)
 
 - **I01, I08, R01** — Run `INFINITARY_DIR=/path/to/infinitary-fork scripts/record-parity --check` with Node 24 and npm. The checkout must contain the [pinned commit](../parity/infinitary.lock). This checks task keys only. Session recovery, store migrations and adapter binding still need live journeys.

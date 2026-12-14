@@ -3,11 +3,11 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
+Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
 
-1. Panel (Stg-Search): input with Esc keycap, grouped Commands, Cards, Settings, Tasks, footer keys all present; panel slightly narrower than the board and sits a little higher. Severity: minor.
-2. Commands list (board: Open task board, Open knowledge, Move my projects over): app lists Open cards, Settings, Switch first mate; Open knowledge and Move my projects over absent. Fixture or command-set nuance. Severity: minor.
-3. Stop all crewmates (board: refused with reason): enabled with no reason because the fixture has running pods; refused case is search-refused. Severity: minor.
-4. Selected row, split keycaps, mono group ids, sentence case: match; selection readable without colour. Severity: none.
-5. Tasks repeat cards (Choose pairing scope, Release-contract checks twice); sample data. Severity: minor.
-6. Window chrome shows tabs, rails and keycaps; design.md main screen. Severity: none.
+1. Panel (Stg-Search, design.md Command search): input with Esc keycap, grouped Commands, Cards, Settings, Tasks, footer keys all present; panel a little narrower than the board and sits higher. Severity: minor.
+2. Commands (board: Open task board, Open knowledge, Move my projects over): app lists Open cards, Settings, Switch first mate; fixture or command-set nuance. Severity: minor.
+3. Stop all crewmates (board: refused with reason): enabled with no reason because pods run; refused case is search-refused. Severity: minor.
+4. Selected row fill, split keycaps, mono ids and group names, sentence case: match; the selection is readable without colour. Severity: none.
+5. Tasks repeat cards; sample data. Severity: minor.
+6. Window chrome shows tabs, rails and keycaps per design.md main screen; board shows a reduced bar. Severity: none.

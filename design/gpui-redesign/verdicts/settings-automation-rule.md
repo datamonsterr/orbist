@@ -1,15 +1,13 @@
 # settings-automation-rule
 
 Verdict: pass
-Score: 86
+Score: 85
 Majors: 0
-Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
+Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
 
-1. When row: lowercase mono every day, no clock icon in the time field; board has Every day in Space Grotesk. Severity: minor.
-2. What happens: single-line field and no connector ticks; board has a multi-line field with ticks. Severity: minor.
-3. Minutes between runs sits inline beside Project; board right-aligns it. Severity: minor.
-4. Next 7 days: shorter tiles, no axis line through the dot; Mon selected with outline and cyan label. Severity: minor.
-5. Draft label sits lower than the title line; board aligns it with the title. Severity: minor.
-6. Exact text and State block is not on the board; kept for the exact-text rule. Severity: none.
-7. Turn on keycap reads Ctrl plus enter; board shows Command glyph; platform nuance. Severity: minor.
-8. Matches: breadcrumb, title with dot and project chip, tabs, Preview, Save draft, Turn on in accent outline, lava Delete with icon. Severity: none.
+1. Header with back link, title, state ring, project chip, Draft label, Setup/History/Notes tabs, and When, What happens, Only if, Project, Minutes between runs rows (Set-AutomationRule, design.md An automation rule). Severity: none.
+2. Sentence connector ticks between When, What happens and Only if are missing; the sentence reading is weaker. Severity: minor.
+3. What happens is a one-line field; board is a tall multi-line field. Severity: minor.
+4. Clock icon inside the time field and the capital "Every day" are missing; app shows lowercase "every day" in mono. Severity: minor.
+5. Seven-day run strip with MON highlighted and times matches, but the app adds an Exact text and State card the board lacks. Severity: minor.
+6. Actions Preview, Save draft, Turn on... with Ctrl Enter keycap, lava Delete: match; Delete icon sits right of the label rather than left. Severity: minor.

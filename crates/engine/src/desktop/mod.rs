@@ -1,6 +1,8 @@
 mod activity;
+mod approvals;
 mod catalog;
 mod decisions;
+mod host;
 mod journal;
 mod projects;
 mod records;
@@ -9,12 +11,17 @@ mod runner;
 pub use activity::{
     DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces, usage_by_day,
 };
+pub use approvals::{Approval, Ruled, decide_approval, request_approval};
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
     integrations, remove_integration, remove_rule, remove_secret, rules, runbooks, save_rule,
     save_secret, secrets, slots,
 };
 pub use decisions::{Decision, answer, decisions, record_decision};
+pub use host::{
+    Order, Run, RunState, Setup, choose_login, drive, login_mode, note_session, prepare_runs,
+    queue_run, recover_runs, runs, settle_run, system_logins,
+};
 pub use journal::Journal;
 pub use projects::{AssignError, Project, Settings, assign, projects, save_project};
 pub use records::{

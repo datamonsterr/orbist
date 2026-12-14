@@ -1,13 +1,12 @@
 # settings-appearance-light
 
 Verdict: pass
-Score: 86
+Score: 87
 Majors: 0
-Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
+Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
 
-1. Light token set: pale blue-white ground, dark teal accent, hairline cards, white selected nav row; matches the light state of Set-Appearance. Severity: none.
-2. Selected Light tile outlined, glowing, ticked; not colour alone. Severity: none.
-3. Stepped bars: dark teal fills against grey empties with percent text. Severity: none.
-4. Extra Follow the system theme row and +/- buttons on bars. Severity: minor.
-5. Page title and subtitle sit lower than the board. Severity: minor.
-6. Devices dot is darker amber on light, still visible. Severity: none.
+1. Light theme applied across page: pale surface, ink text, deep-teal accent for switches, bars, check and selected tab; hairlines readable; Light tile holds the selection check and ring (Set-Appearance with theme switched; design.md Appearance). Severity: none.
+2. Selection reads without colour: check mark on Light tile and filled sidebar pill. Severity: none.
+3. Window wash and Volume unfilled steps are mid-grey and heavy against the filled teal; low contrast between on and off steps is weaker than the dark board. Severity: minor.
+4. Same layout deltas as dark Appearance: extra Reduce motion and Follow the system theme rows, plus and minus buttons on bars, Group crew animation On. Severity: minor.
+5. Devices ember dot reads as a dark amber; acceptable. Severity: minor.

@@ -19,7 +19,7 @@ pub fn crew_card(crew: &Crewmate) -> Card {
                 "Add a worker computer later",
                 "Skip pairing for now",
             ])
-            .action(primary("Answer"))
+            .action(primary("Choose"))
             .action(secondary("Not now", Hotkey::Primary("shift-m"))),
         CrewState::Failed => card
             .steps(
@@ -411,17 +411,23 @@ pub fn notes() -> Vec<Card> {
             .action(primary("Got it"))
     };
     vec![
-        note("diff", "Fix the iOS framework search path").rows(
-            "Files changed",
-            vec![
-                fact("queue.rs", "+90 -4").tone(Tone::Accent),
-                fact("retry.rs", "+24 -6"),
-                fact("lib.rs", "+2"),
-                fact("queue_test.rs", "+14"),
-                fact("docs/queue.md", "+4 -4"),
-                fact("Cargo.toml", "+2 -2"),
-            ],
-        ),
+        note("diff", "Fix the iOS framework search path")
+            .claims(&[
+                "App and widget open before iOS 26",
+                "Signing untouched",
+                "New test covers both bundles",
+            ])
+            .rows(
+                "Files changed",
+                vec![
+                    fact("queue.rs", "+90 -4").tone(Tone::Accent),
+                    fact("retry.rs", "+24 -6"),
+                    fact("lib.rs", "+2"),
+                    fact("queue_test.rs", "+14"),
+                    fact("docs/queue.md", "+4 -4"),
+                    fact("Cargo.toml", "+2 -2"),
+                ],
+            ),
         note("checks", "Checks strip").rows(
             "Checks",
             vec![

@@ -3,11 +3,11 @@
 Verdict: pass
 Score: 89
 Majors: 0
-Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
+Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
 
 1. Create issues and Delete branches show Off; board shows ember Ask me beside an off switch. Copy nuance. Severity: minor.
 2. Connected list has five services including mcp-files with Show command, Team search, Old computer tool; fixture data. Severity: none.
-3. Commit identity Edit is a bordered button; board is plain link. Severity: minor.
+3. Commit identity Edit is a bordered button; board is a plain link. Severity: minor.
 4. Row titles bold in Data and Commit identity; board regular. Severity: minor.
 5. GitHub Enterprise tile has no icon and its label crowds the right edge. Severity: minor.
 6. Slack health uses an ember X glyph, readable without colour. Severity: none.

@@ -1,7 +1,7 @@
-use std::{collections::VecDeque, io, path::Path};
+use std::{cell::RefCell, collections::VecDeque, io, path::Path};
 
 use orbist_engine::execution::{
-    DriveError, Harness, Opening, Process, Turn, Wire, converse, native_launch, pi_launch,
+    Ask, Client, DriveError, Harness, Opening, Turn, Wire, converse, native_launch, pi_launch,
     prepare_pi_home,
 };
 use secrecy::SecretString;
@@ -68,6 +68,7 @@ fn drive_recorded_codex_turn() -> Result<(), DriveError> {
         Turn {
             session: "thread-recorded".to_owned(),
             reply: "Hello there".to_owned(),
+            tokens: 0,
         }
     );
     let methods: Vec<&str> = wire
@@ -267,36 +268,134 @@ fn steer_an_open_acp_turn_concurrently_or_by_cancelling() -> Result<(), DriveErr
     Ok(())
 }
 
-fn live(harness: Harness) -> Result<(), Box<dyn std::error::Error>> {
-    let root = std::env::var("ORBIST_LIVE_ACCOUNT_ROOT")?;
-    let launch = native_launch(harness, Path::new(&root)).ok_or(DriveError::Unsupported)?;
-    let work = tempfile::tempdir()?;
-    let mut process = Process::spawn(&launch, work.path())?;
-    let turn = converse(
-        harness,
-        &mut process,
-        &Opening::in_directory(work.path()),
-        "Reply with: ready",
-    )?;
-    assert_ne!(turn.session, "");
-    assert!(turn.reply.to_ascii_lowercase().contains("ready"));
+#[derive(Default)]
+struct Watched {
+    allows: bool,
+    sessions: RefCell<Vec<String>>,
+    asked: RefCell<Vec<(String, String)>>,
+}
+
+impl Client for Watched {
+    fn started(&self, session: &str) {
+        self.sessions.borrow_mut().push(session.to_owned());
+    }
+
+    fn allow(&self, ask: &Ask) -> bool {
+        self.asked
+            .borrow_mut()
+            .push((ask.tool.clone(), ask.detail.clone()));
+        self.allows
+    }
+}
+
+fn watched(harness: Harness, wire: &mut Recorded, client: &Watched) -> Result<Turn, DriveError> {
+    let opening = Opening {
+        client: Some(client),
+        ..Opening::in_directory(Path::new("/fixture/work"))
+    };
+    converse(harness, wire, &opening, "hi")
+}
+
+#[test]
+fn every_driver_reports_its_session_once_the_prompt_is_in() -> Result<(), DriveError> {
+    for (harness, fixture, session) in [
+        (Harness::Codex, CODEX, "thread-recorded"),
+        (Harness::Claude, CLAUDE, "session-recorded"),
+        (Harness::Antigravity, AGY, "session-recorded"),
+        (Harness::Pi, PI, "session-recorded"),
+    ] {
+        let client = Watched::default();
+        watched(harness, &mut Recorded::new(fixture), &client)?;
+        assert_eq!(*client.sessions.borrow(), [session], "{harness:?}");
+    }
     Ok(())
 }
 
-#[test]
-#[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
-fn drive_live_codex_turn() -> Result<(), Box<dyn std::error::Error>> {
-    live(Harness::Codex)
-}
+const CODEX_ASKS: &str = r#"{"id":1,"result":{}}
+{"id":2,"result":{"thread":{"id":"t"}}}
+{"id":3,"result":{}}
+{"id":"a","method":"item/commandExecution/requestApproval","params":{"itemId":"i1","command":"cargo publish"}}
+{"method":"item/started","params":{"item":{"id":"i2","type":"fileChange","changes":[{"path":"src/lib.rs"},{"path":"README.md"}]}}}
+{"id":"b","method":"item/fileChange/requestApproval","params":{"itemId":"i2"}}
+{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"totalTokens":900},"last":{"totalTokens":300}}}}
+{"method":"thread/tokenUsage/updated","params":{"tokenUsage":{"total":{"totalTokens":1100},"last":{"totalTokens":200}}}}
+{"method":"turn/completed","params":{"turn":{"status":"completed"}}}"#;
+
+const CLAUDE_ASKS: &str = r#"{"type":"system","subtype":"init","session_id":"s"}
+{"type":"control_request","request_id":"a","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"cargo publish"}}}
+{"type":"control_request","request_id":"b","request":{"subtype":"mcp_message"}}
+{"type":"result","is_error":false,"result":"done","session_id":"s","usage":{"input_tokens":10,"output_tokens":20,"cache_creation_input_tokens":30,"cache_read_input_tokens":40}}"#;
+
+const AGY_ASKS: &str = r#"{"id":1,"result":{}}
+{"id":2,"result":{"sessionId":"s"}}
+{"id":"a","method":"session/request_permission","params":{"toolCall":{"kind":"execute","title":"cargo publish"},"options":[{"optionId":"always","kind":"allow_always"},{"optionId":"yes","kind":"allow_once"},{"optionId":"no","kind":"reject_once"}]}}
+{"id":3,"result":{"stopReason":"end_turn","usage":{"totalTokens":55}}}"#;
 
 #[test]
-#[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
-fn drive_live_claude_turn() -> Result<(), Box<dyn std::error::Error>> {
-    live(Harness::Claude)
-}
+fn a_permission_request_is_answered_the_way_the_client_decides() -> Result<(), DriveError> {
+    let command = ("command".to_owned(), "cargo publish".to_owned());
+    for allows in [true, false] {
+        let client = Watched {
+            allows,
+            ..Watched::default()
+        };
+        let mut codex = Recorded::new(CODEX_ASKS);
+        assert_eq!(watched(Harness::Codex, &mut codex, &client)?.tokens, 500);
+        let decision = if allows { "accept" } else { "decline" };
+        for id in ["a", "b"] {
+            assert!(
+                codex
+                    .sent
+                    .contains(&json!({"id": id, "result": {"decision": decision}}))
+            );
+        }
+        assert_eq!(
+            *client.asked.borrow(),
+            [
+                command.clone(),
+                ("file change".to_owned(), "src/lib.rs, README.md".to_owned())
+            ]
+        );
 
-#[test]
-#[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
-fn drive_live_antigravity_turn() -> Result<(), Box<dyn std::error::Error>> {
-    live(Harness::Antigravity)
+        let client = Watched {
+            allows,
+            ..Watched::default()
+        };
+        let mut claude = Recorded::new(CLAUDE_ASKS);
+        assert_eq!(watched(Harness::Claude, &mut claude, &client)?.tokens, 100);
+        let response = if allows {
+            json!({"behavior": "allow", "updatedInput": {"command": "cargo publish"}})
+        } else {
+            json!({"behavior": "deny", "message": "Denied in Orbist"})
+        };
+        assert!(claude.sent.contains(&json!({
+            "type": "control_response",
+            "response": {"subtype": "success", "request_id": "a", "response": response},
+        })));
+        assert!(claude.sent.iter().any(|sent| {
+            sent["response"]["subtype"] == "error" && sent["response"]["request_id"] == "b"
+        }));
+        assert_eq!(
+            *client.asked.borrow(),
+            [("Bash".to_owned(), "cargo publish".to_owned())]
+        );
+
+        let client = Watched {
+            allows,
+            ..Watched::default()
+        };
+        let mut agy = Recorded::new(AGY_ASKS);
+        assert_eq!(watched(Harness::Antigravity, &mut agy, &client)?.tokens, 55);
+        let option = if allows { "yes" } else { "no" };
+        assert!(agy.sent.contains(&json!({
+            "jsonrpc": "2.0",
+            "id": "a",
+            "result": {"outcome": {"outcome": "selected", "optionId": option}},
+        })));
+        assert_eq!(
+            *client.asked.borrow(),
+            [("execute".to_owned(), "cargo publish".to_owned())]
+        );
+    }
+    Ok(())
 }

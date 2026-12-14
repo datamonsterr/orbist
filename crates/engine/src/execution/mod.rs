@@ -21,6 +21,7 @@ mod pi;
 mod placement;
 mod pools;
 mod profile;
+mod programs;
 mod provision;
 mod quota;
 mod recovery;
@@ -76,7 +77,7 @@ pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
 };
 pub use gate::{
-    Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
+    Authority, Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
     policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
 };
 pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail};
@@ -87,7 +88,9 @@ pub use lease::{
     lease, store_lease, transfer_lease,
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
-pub use native::{DriveError, NativeLaunch, Opening, Process, Turn, Wire, converse, native_launch};
+pub use native::{
+    Ask, Client, DriveError, NativeLaunch, Opening, Process, Turn, Wire, converse, native_launch,
+};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
@@ -96,6 +99,7 @@ pub use pools::{
     pool_account, record_pushed_limit, record_window, select_account, set_account_metric,
 };
 pub use profile::{Profile, payload};
+pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{

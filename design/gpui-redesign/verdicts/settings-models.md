@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
+Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
 
 1. Levels hints (board: Mono hint text): Space Grotesk. Minor.
 2. Premium row title (board: ice-cyan): neutral. Minor.

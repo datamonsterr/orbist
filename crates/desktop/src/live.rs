@@ -8,7 +8,7 @@ use std::rc::Rc;
 use anyhow::Context as _;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::desktop::{self, Decision};
-use orbist_engine::execution::{Custodian, Harness};
+use orbist_engine::execution::{Custodian, Harness, Programs};
 use orbist_engine::work;
 use orbist_fleet::Coordinator;
 use orbist_protocol::{Capture, Command, NodeKey, PeerIdentity, RequestId, TailnetId};
@@ -17,13 +17,14 @@ use orbist_store::{Change, Record, Scope, Store};
 use crate::card::{Card, Chip, Hotkey, primary, secondary};
 use crate::cases::crew_card;
 use crate::model::{
-    CrewState, Crewmate, FirstMate, Notice, PodSize, Provider, Quota, Resume, Speaker, Turn,
+    CrewState, Crewmate, Event, FirstMate, Notice, PodSize, Provider, Quota, Resume, Speaker, Turn,
     Workspace,
 };
 use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod prefs;
+mod runs;
 mod settings;
 
 use prefs::Prefs;
@@ -106,10 +107,15 @@ pub struct Home {
     computer: String,
     requests: RefCell<u64>,
     custodian: RefCell<Custodian>,
+    host: runs::Host,
 }
 
 impl Home {
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
+        Self::open_with(folder, Programs::installed())
+    }
+
+    pub fn open_with(folder: &Path, programs: Programs) -> anyhow::Result<Rc<Self>> {
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let identity = PeerIdentity {
@@ -129,14 +135,18 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
-        Ok(Rc::new(Self {
+        let home = Rc::new(Self {
+            host: runs::Host::new(folder, programs),
             coordinator: RefCell::new(coordinator),
             desktop,
             prefs: RefCell::new(prefs),
             computer: "This computer".to_owned(),
             requests: RefCell::new(0),
             custodian: RefCell::new(Custodian::default()),
-        }))
+        });
+        desktop::recover_runs(&mut home.coordinator(), home.host.setup())
+            .context("cannot recover the interrupted runs")?;
+        Ok(home)
     }
 
     #[must_use]
@@ -218,13 +228,21 @@ impl LiveWorkspace {
         accounts.retain(|account| !account.paused);
         accounts.sort_by_key(|account| (account.sign_in.harness, !account.first_mate));
         accounts.dedup_by_key(|account| account.sign_in.harness);
-        self.quotas = accounts
+        let mut metered: Vec<(Harness, String)> = accounts
             .into_iter()
-            .filter_map(|account| {
-                Some(Quota {
-                    provider: provider(account.sign_in.harness),
-                    used_percent: self.home.meter(&account.sign_in.identity).used?,
-                })
+            .map(|account| (account.sign_in.harness, account.sign_in.identity))
+            .collect();
+        for (harness, system) in desktop::system_logins(&mut self.home.coordinator()) {
+            if metered.iter().all(|(known, _)| *known != harness) {
+                metered.push((harness, system));
+            }
+        }
+        metered.sort_by_key(|(harness, _)| *harness);
+        self.quotas = metered
+            .into_iter()
+            .map(|(harness, identity)| Quota {
+                provider: provider(harness),
+                used_percent: self.home.meter(&identity).used,
             })
             .collect();
         let projects = desktop::projects(&self.home.coordinator()).unwrap_or_default();
@@ -238,6 +256,7 @@ impl LiveWorkspace {
         let id = target.conversation().0;
         let home = self.home.coordinator.borrow();
         let finished = work::finished_tasks(&home).unwrap_or_default();
+        let runs = desktop::runs(&home).unwrap_or_default();
         let mut crew = Vec::new();
         let mut cards = Vec::new();
         for task in work::tasks(&home, target).unwrap_or_default() {
@@ -246,26 +265,23 @@ impl LiveWorkspace {
                 .unwrap_or_default()
                 .into_iter()
                 .next();
-            let state = if question.is_some() {
-                CrewState::Asking
-            } else if finished.contains(&key) {
-                CrewState::Landed
-            } else {
-                CrewState::Queued
-            };
+            let run = runs.iter().find(|run| run.task == key);
+            let approval = self.home.approval(&key);
+            let asking = question.is_some() || approval.is_some();
+            let state = runs::state_of(asking, finished.contains(&key), run);
             let title = task.input.lines().next().unwrap_or_default().to_owned();
-            let note = question
-                .clone()
-                .unwrap_or_else(|| tr!("Waiting for a computer to run it").to_owned());
             let mate = Crewmate {
                 key: key.clone(),
                 title,
-                provider: Provider::Claude,
+                provider: run.map_or(Provider::Claude, runs::provider_of),
                 state,
                 size: PodSize::Small,
-                note,
+                note: question
+                    .clone()
+                    .or_else(|| approval.as_ref().map(|approval| approval.summary.clone()))
+                    .unwrap_or_else(|| runs::note_of(state, run)),
                 machine: self.home.computer.clone(),
-                elapsed: String::new(),
+                elapsed: run.map_or_else(String::new, runs::elapsed_of),
                 files: String::new(),
                 steps_done: 0,
                 steps_total: 0,
@@ -290,8 +306,15 @@ impl LiveWorkspace {
                     .action(secondary("Not now", Hotkey::Primary("shift-m")));
                 cards.push(card);
                 self.updates.insert(key.clone(), question.clone());
+            } else if let Some(approval) = approval {
+                let byline = format!("{key} · {}", mate.machine);
+                let card = Card::new(&approval.id, Chip::RequiredAction, &mate.title, &byline)
+                    .lead(&approval.summary)
+                    .action(primary("Allow once"))
+                    .action(secondary("Deny", Hotkey::Primary("shift-m")));
+                cards.push(card);
             } else {
-                if state == CrewState::Landed {
+                if matches!(state, CrewState::Landed | CrewState::Failed) {
                     cards.push(crew_card(&mate));
                 }
                 self.updates.insert(key.clone(), format!("{key}:{state:?}"));
@@ -396,7 +419,7 @@ impl Workspace for LiveWorkspace {
         };
         let outcome = work::submit(&mut self.home.coordinator(), PRINCIPAL, &command);
         match outcome {
-            Ok(receipt) => receipt.is_some(),
+            Ok(receipt) => receipt.is_some_and(|receipt| self.home.start(&receipt.task.0)),
             Err(error) => {
                 eprintln!("Cannot take the ask: {error}");
                 false
@@ -445,6 +468,13 @@ impl Workspace for LiveWorkspace {
     }
 
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
+        if card.chip == Chip::Attention && answer == "Retry" {
+            self.home.start(&card.id);
+            return Ok(());
+        }
+        if card.chip == Chip::RequiredAction {
+            return self.home.decide_approval(&card.id, answer == "Allow once");
+        }
         let seen = self.updates.get(&card.id).cloned().unwrap_or_default();
         let question = self.updates.get(&card.id).filter(|_| replies);
         let mut home = self.home.coordinator();
@@ -475,6 +505,44 @@ impl Workspace for LiveWorkspace {
         };
         work::follow(&mut self.home.coordinator(), PRINCIPAL, &link).ok()?;
         Some((mate.clone(), task.clone()))
+    }
+
+    fn activity(&self, mate: &str) -> Vec<Event> {
+        let Some(known) = self.first_mates.iter().find(|known| known.id == mate) else {
+            return Vec::new();
+        };
+        let runs = desktop::runs(&self.home.coordinator()).unwrap_or_default();
+        known
+            .crew
+            .iter()
+            .filter_map(|crew| {
+                let run = runs.iter().find(|run| run.task == crew.key)?;
+                runs::event_of(crew, run)
+            })
+            .collect()
+    }
+
+    fn pump(&self) -> bool {
+        self.home.pump()
+    }
+
+    fn login_mode(&self, mate: &str) -> String {
+        desktop::login_mode(&mut self.home.coordinator(), mate)
+            .unwrap_or_else(|_| "Auto".to_owned())
+    }
+
+    fn choose_login(&self, mate: &str, mode: &str) -> Result<(), String> {
+        desktop::choose_login(
+            &mut self.home.coordinator(),
+            self.home.host.setup(),
+            mate,
+            mode,
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    fn tool_budget(&self, key: &str) -> Option<(usize, usize, bool)> {
+        self.home.tool_budget(key)
     }
 
     fn refreshed(&self) -> Option<Rc<dyn Workspace>> {

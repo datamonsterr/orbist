@@ -1,13 +1,12 @@
 # settings-automation
 
 Verdict: pass
-Score: 85
+Score: 86
 Majors: 0
-Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
+Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
 
-1. Search field (board: leading search icon and / keycap): plain field, no icon, no keycap. Severity: minor.
-2. Row state: Morning review dimmed with hollow dot and Release day check shows a pause glyph; board has Morning review active. Fixture state; shape cues present. Severity: minor.
-3. Time column left of the dot and ragged; board right-aligns it beside the dot. Severity: minor.
-4. Kept running rows taller, checked time in Space Grotesk; board uses mono. Severity: minor.
-5. Title block: Pause all on the subtitle line, title sits lower than the board. Severity: minor.
-6. Matches: trigger icon tiles, mono project chips, chevrons, New automation with N keycap in accent outline, Check, lava Remove. Severity: none.
+1. Rule list (Set-Automation, design.md Automation): trigger icon tile, name, project chip, next run, state dot and chevron per row; Pause all switch at top right; Kept running list with Check and lava Remove. Matches. Severity: none.
+2. Search field lacks the search icon and the "/" keycap shown on the board. Severity: minor.
+3. Morning review shows a hollow ring and dim row where the board shows an active dot; Release day check shows a pause glyph. State is readable without colour. Severity: minor.
+4. Title block sits lower; row meta values are left-aligned rather than right-aligned before the dot. Severity: minor.
+5. Kept running meta ("checked 2m ago") is Space Grotesk; board uses mono for the value. Severity: minor.

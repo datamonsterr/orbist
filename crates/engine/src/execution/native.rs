@@ -1,4 +1,5 @@
 use std::{
+    collections::HashMap,
     io::{self, BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
@@ -10,7 +11,7 @@ use std::{
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
-use super::{Harness, driver_command};
+use super::{Harness, Programs, driver_command};
 
 const INHERITED_CREDENTIALS: [&str; 12] = [
     "ANTHROPIC_API_KEY",
@@ -36,9 +37,11 @@ pub struct NativeLaunch {
 }
 
 impl NativeLaunch {
-    #[must_use]
-    pub fn command(&self) -> Command {
-        let mut command = Command::new(self.program);
+    pub fn command(&self, programs: &Programs) -> io::Result<Command> {
+        let program = programs
+            .resolve(self.program)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        let mut command = Command::new(program);
         for name in INHERITED_CREDENTIALS {
             command.env_remove(name);
         }
@@ -50,7 +53,7 @@ impl NativeLaunch {
         if let Some((name, secret)) = &self.secret {
             command.env(name, secret.expose_secret());
         }
-        command
+        Ok(command)
     }
 
     #[must_use]
@@ -74,13 +77,15 @@ impl NativeLaunch {
     }
 }
 
-const CLAUDE_STREAM: [&str; 6] = [
+const CLAUDE_STREAM: [&str; 8] = [
     "-p",
     "--input-format",
     "stream-json",
     "--output-format",
     "stream-json",
     "--verbose",
+    "--permission-prompt-tool",
+    "stdio",
 ];
 
 #[must_use]
@@ -121,6 +126,19 @@ pub trait Wire {
 pub struct Turn {
     pub session: String,
     pub reply: String,
+    pub tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Ask {
+    pub tool: String,
+    pub detail: String,
+}
+
+pub trait Client {
+    fn started(&self, session: &str);
+
+    fn allow(&self, ask: &Ask) -> bool;
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -145,6 +163,7 @@ pub struct Opening<'a> {
     pub servers: &'a [Value],
     pub concurrent: bool,
     pub steering: Option<&'a dyn Fn() -> Option<String>>,
+    pub client: Option<&'a dyn Client>,
 }
 
 impl<'a> Opening<'a> {
@@ -157,6 +176,13 @@ impl<'a> Opening<'a> {
             servers: &[],
             concurrent: true,
             steering: None,
+            client: None,
+        }
+    }
+
+    fn started(&self, session: &str) {
+        if let Some(client) = self.client {
+            client.started(session);
         }
     }
 
@@ -177,9 +203,9 @@ pub fn converse(
 ) -> Result<Turn, DriveError> {
     match harness {
         Harness::Codex => codex(wire, opening, text),
-        Harness::Claude => claude(wire, text),
+        Harness::Claude => claude(wire, opening, text),
         Harness::Antigravity => acp(wire, opening, text),
-        Harness::Pi => pi(wire, text),
+        Harness::Pi => pi(wire, opening, text),
         _ => Err(DriveError::Unsupported),
     }
 }
@@ -197,6 +223,114 @@ fn refuse_request(wire: &mut impl Wire, message: &Value) -> Result<bool, DriveEr
         "id": message["id"],
         "error": { "code": -32601, "message": "refused without an Orbist approval" },
     }))?;
+    Ok(true)
+}
+
+fn words(value: &Value) -> Option<String> {
+    match value {
+        Value::String(text) => Some(text.clone()),
+        Value::Array(parts) => Some(
+            parts
+                .iter()
+                .filter_map(Value::as_str)
+                .collect::<Vec<_>>()
+                .join(" "),
+        ),
+        _ => None,
+    }
+}
+
+fn codex_approval(
+    wire: &mut impl Wire,
+    client: Option<&dyn Client>,
+    items: &HashMap<String, Value>,
+    message: &Value,
+) -> Result<bool, DriveError> {
+    let tool = match message["method"].as_str() {
+        Some("item/commandExecution/requestApproval") => "command",
+        Some("item/fileChange/requestApproval") => "file change",
+        _ => return Ok(false),
+    };
+    let Some(client) = client else {
+        return Ok(false);
+    };
+    let params = &message["params"];
+    let item = params["itemId"].as_str().and_then(|id| items.get(id));
+    let paths = item
+        .and_then(|item| item["changes"].as_array())
+        .map(|changes| {
+            changes
+                .iter()
+                .filter_map(|change| change["path"].as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        });
+    let detail = words(&params["command"])
+        .or_else(|| item.and_then(|item| words(&item["command"])))
+        .or(paths)
+        .or_else(|| words(&params["reason"]))
+        .unwrap_or_default();
+    let allowed = client.allow(&Ask {
+        tool: tool.to_owned(),
+        detail,
+    });
+    let decision = if allowed { "accept" } else { "decline" };
+    wire.send(&json!({ "id": message["id"], "result": { "decision": decision } }))?;
+    Ok(true)
+}
+
+fn claude_control(
+    wire: &mut impl Wire,
+    client: Option<&dyn Client>,
+    message: &Value,
+) -> Result<(), DriveError> {
+    let request = &message["request"];
+    let response = if request["subtype"] == "can_use_tool" {
+        let input = &request["input"];
+        let ask = Ask {
+            tool: request["tool_name"].as_str().unwrap_or("tool").to_owned(),
+            detail: words(&input["command"])
+                .or_else(|| words(&input["file_path"]))
+                .unwrap_or_else(|| input.to_string()),
+        };
+        let behavior = if client.is_some_and(|client| client.allow(&ask)) {
+            json!({ "behavior": "allow", "updatedInput": input })
+        } else {
+            json!({ "behavior": "deny", "message": "Denied in Orbist" })
+        };
+        json!({ "subtype": "success", "request_id": message["request_id"], "response": behavior })
+    } else {
+        json!({ "subtype": "error", "request_id": message["request_id"], "error": "unsupported" })
+    };
+    wire.send(&json!({ "type": "control_response", "response": response }))?;
+    Ok(())
+}
+
+fn acp_permission(
+    wire: &mut impl Wire,
+    client: Option<&dyn Client>,
+    message: &Value,
+) -> Result<bool, DriveError> {
+    if message["method"] != "session/request_permission" {
+        return Ok(false);
+    }
+    let Some(client) = client else {
+        return Ok(false);
+    };
+    let call = &message["params"]["toolCall"];
+    let allowed = client.allow(&Ask {
+        tool: call["kind"].as_str().unwrap_or("tool").to_owned(),
+        detail: words(&call["title"]).unwrap_or_else(|| call["rawInput"].to_string()),
+    });
+    let wanted = if allowed { "allow_once" } else { "reject_once" };
+    let option = message["params"]["options"]
+        .as_array()
+        .and_then(|options| options.iter().find(|option| option["kind"] == wanted));
+    let outcome = option.map_or_else(
+        || json!({ "outcome": "cancelled" }),
+        |option| json!({ "outcome": "selected", "optionId": option["optionId"] }),
+    );
+    wire.send(&json!({ "jsonrpc": "2.0", "id": message["id"], "result": { "outcome": outcome } }))?;
     Ok(true)
 }
 
@@ -253,20 +387,40 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         "params": { "threadId": session, "input": [{ "type": "text", "text": text }] },
     }))?;
     answer(wire, 3)?;
+    opening.started(&session);
     let mut reply = String::new();
+    let mut tokens = 0;
+    let mut items = HashMap::new();
     loop {
         let message = next(wire)?;
-        if refuse_request(wire, &message)? {
+        if codex_approval(wire, opening.client, &items, &message)?
+            || refuse_request(wire, &message)?
+        {
             continue;
         }
         match message["method"].as_str() {
+            Some("item/started") => {
+                let item = &message["params"]["item"];
+                if let Some(id) = item["id"].as_str() {
+                    items.insert(id.to_owned(), item.clone());
+                }
+            }
+            Some("thread/tokenUsage/updated") => {
+                tokens += message["params"]["tokenUsage"]["last"]["totalTokens"]
+                    .as_u64()
+                    .unwrap_or_default();
+            }
             Some("item/agentMessage/delta") => {
                 reply.push_str(message["params"]["delta"].as_str().unwrap_or_default());
             }
             Some("turn/completed") => {
                 let turn = &message["params"]["turn"];
                 return if turn["status"] == "completed" {
-                    Ok(Turn { session, reply })
+                    Ok(Turn {
+                        session,
+                        reply,
+                        tokens,
+                    })
                 } else {
                     Err(failure(&turn["error"]))
                 };
@@ -276,13 +430,20 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
     }
 }
 
-fn claude(wire: &mut impl Wire, text: &str) -> Result<Turn, DriveError> {
+fn claude(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, DriveError> {
     wire.send(&json!({
         "type": "user",
         "message": { "role": "user", "content": [{ "type": "text", "text": text }] },
     }))?;
     loop {
         let message = next(wire)?;
+        if message["type"] == "control_request" {
+            claude_control(wire, opening.client, &message)?;
+            continue;
+        }
+        if message["type"] == "system" && message["subtype"] == "init" {
+            opening.started(&text_of(&message["session_id"])?);
+        }
         if message["type"] != "result" {
             continue;
         }
@@ -294,9 +455,19 @@ fn claude(wire: &mut impl Wire, text: &str) -> Result<Turn, DriveError> {
                 DriveError::Refused(reply)
             });
         }
+        let usage = &message["usage"];
         return Ok(Turn {
             session: text_of(&message["session_id"])?,
             reply,
+            tokens: [
+                "input_tokens",
+                "output_tokens",
+                "cache_creation_input_tokens",
+                "cache_read_input_tokens",
+            ]
+            .iter()
+            .filter_map(|field| usage[*field].as_u64())
+            .sum(),
         });
     }
 }
@@ -343,6 +514,8 @@ fn drive_prompts(
     text: &str,
 ) -> Result<Turn, DriveError> {
     prompt(wire, 3, &session, text)?;
+    opening.started(&session);
+    let mut tokens = 0;
     let mut open = vec![3_u64];
     let mut next_id = 4;
     let mut replacement: Option<String> = None;
@@ -350,9 +523,12 @@ fn drive_prompts(
     let mut reply = String::new();
     while !open.is_empty() {
         let message = next(wire)?;
-        if refuse_request(wire, &message)? {
+        if acp_permission(wire, opening.client, &message)? || refuse_request(wire, &message)? {
             continue;
         }
+        tokens += message["result"]["usage"]["totalTokens"]
+            .as_u64()
+            .unwrap_or_default();
         let update = &message["params"]["update"];
         if update["sessionUpdate"] == "agent_message_chunk" {
             reply.push_str(update["content"]["text"].as_str().unwrap_or_default());
@@ -384,14 +560,19 @@ fn drive_prompts(
             }
         }
     }
-    Ok(Turn { session, reply })
+    Ok(Turn {
+        session,
+        reply,
+        tokens,
+    })
 }
 
-fn pi(wire: &mut impl Wire, text: &str) -> Result<Turn, DriveError> {
+fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, DriveError> {
     wire.send(&json!({ "id": "state", "type": "get_state" }))?;
     let session = text_of(&response(wire, "state")?["sessionId"])?;
     wire.send(&json!({ "id": "prompt", "type": "prompt", "message": text }))?;
     response(wire, "prompt")?;
+    opening.started(&session);
     let mut reply = String::new();
     loop {
         let message = next(wire)?;
@@ -404,7 +585,11 @@ fn pi(wire: &mut impl Wire, text: &str) -> Result<Turn, DriveError> {
             return if message["aborted"] == true {
                 Err(DriveError::Refused("aborted".to_owned()))
             } else {
-                Ok(Turn { session, reply })
+                Ok(Turn {
+                    session,
+                    reply,
+                    tokens: 0,
+                })
             };
         }
     }
@@ -438,9 +623,9 @@ pub struct Process {
 }
 
 impl Process {
-    pub fn spawn(launch: &NativeLaunch, directory: &Path) -> io::Result<Self> {
+    pub fn spawn(launch: &NativeLaunch, programs: &Programs, directory: &Path) -> io::Result<Self> {
         let mut child = launch
-            .command()
+            .command(programs)?
             .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -1,7 +1,7 @@
 #if os(macOS)
 import Darwin
 import Foundation
-@testable import InfinitaryKit
+import InfinitaryKit
 import PhoneTestIdentity
 import XCTest
 
@@ -23,8 +23,7 @@ import XCTest
                           "--link-file", invite.path]
         host.standardInput = input
         host.standardOutput = FileHandle.nullDevice
-        host.standardError = FileHandle.standardError
-        host.environment = ProcessInfo.processInfo.environment.merging(["ORBIST_PHONE_TEST_DIAGNOSTICS": "1"]) { _, value in value }
+        host.standardError = FileHandle.nullDevice
         try host.run()
         defer {
             try? input.fileHandleForWriting.close()
@@ -44,28 +43,25 @@ import XCTest
         let phone = try ScratchPhone.identity()
         let transport = PinnedTransport(pin: link.pin, phone: phone, purpose: .pairing)
         defer { transport.close() }
-        let mac = try await transport.pair(link, name: "Swift test phone") {
-            print("Orbist first pairing \($0)")
-        }
+        let mac = try await transport.pair(link, name: "Swift test phone")
+        print("Orbist first pairing succeeded")
 
         let replay = PinnedTransport(pin: link.pin, phone: try ScratchPhone.another(), purpose: .pairing)
         defer { replay.close() }
         do {
-            _ = try await replay.pair(link, name: "Second phone") {
-                print("Orbist replay \($0)")
-            }
+            _ = try await replay.pair(link, name: "Second phone")
             XCTFail("A second phone reused the invitation")
         } catch PhoneError.refused(let reason) {
             XCTAssertEqual(reason, PhoneMessages.phonePairLinkSpent())
+            if reason == PhoneMessages.phonePairLinkSpent() { print("Orbist spent link refused") }
         }
 
         let session = ReadOnlySession(mac: mac, phone: phone)
         defer { session.stop() }
-        print("Orbist WebSocket hello")
         session.start()
         try await waitFor("paired session with write access") { session.canChange }
-
         print("Orbist welcome with write access, sending message")
+
         let message = "Ready for review"
         let sent = try await session.request(.converse, args: [message], as: PhoneJSON.self)
         XCTAssertTrue(sent["ok"].flag)
@@ -82,6 +78,7 @@ import XCTest
         _ = try await session.ask(.act, [.string(card.id), yes["id"], .string("chrome"),
                                          .object([:]), card.submission()])
         try await waitFor("answered card to leave the board") { session.cards.isEmpty }
+        print("Orbist answer applied")
 
         try input.fileHandleForWriting.write(contentsOf: Data("quit\n".utf8))
         try await waitFor("host exit") { !host.isRunning }

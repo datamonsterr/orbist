@@ -20,10 +20,11 @@ pub enum Scope {
     Blobs,
     Moves,
     Ledger,
+    Engine,
 }
 
 impl Scope {
-    pub(crate) const ALL: [Self; 12] = [
+    pub(crate) const ALL: [Self; 13] = [
         Self::Devices,
         Self::Credentials,
         Self::Attempts,
@@ -36,6 +37,7 @@ impl Scope {
         Self::Blobs,
         Self::Moves,
         Self::Ledger,
+        Self::Engine,
     ];
 
     fn name(self) -> &'static str {
@@ -52,6 +54,7 @@ impl Scope {
             Self::Blobs => "blobs",
             Self::Moves => "moves",
             Self::Ledger => "ledger",
+            Self::Engine => "engine",
         }
     }
 }

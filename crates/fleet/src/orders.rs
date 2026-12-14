@@ -20,11 +20,11 @@ pub enum OrderError {
     Durability(#[from] ReplicaError),
 }
 
-#[derive(Serialize, Deserialize)]
-struct Approval {
-    scope: String,
-    spent: bool,
-    revoked: bool,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approval {
+    pub scope: String,
+    pub spent: bool,
+    pub revoked: bool,
 }
 
 pub fn accept_request(
@@ -37,6 +37,20 @@ pub fn accept_request(
 
 pub fn request(log: &impl Durable, request: &str) -> Result<Option<String>, ReplicaError> {
     find(log, Scope::Requests, request)
+}
+
+pub fn requests(log: &impl Durable) -> Result<Vec<String>, ReplicaError> {
+    log.records(Scope::Requests)?
+        .into_iter()
+        .map(|record| serde_json::from_value(record.value).map_err(Into::into))
+        .collect()
+}
+
+pub fn approvals(log: &impl Durable) -> Result<Vec<(String, Approval)>, ReplicaError> {
+    log.records(Scope::Approvals)?
+        .into_iter()
+        .map(|record| Ok((record.key, serde_json::from_value(record.value)?)))
+        .collect()
 }
 
 pub fn approve(log: &mut impl Durable, approval: &str, scope: &str) -> Result<(), ReplicaError> {

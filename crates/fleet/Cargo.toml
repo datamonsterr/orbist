@@ -21,4 +21,5 @@ thiserror = "2"
 tokio = { version = "1", features = ["macros", "time"] }
 
 [dev-dependencies]
+stateright = "0.31"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }

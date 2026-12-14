@@ -12,7 +12,7 @@ use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
 use orbist_protocol::{
     AttemptState, DeviceKey, NodeKey, PeerIdentity, Refusal, Role, TailnetId, Timestamp,
 };
-use orbist_store::{Scope, Store};
+use orbist_store::{Change, Record, Scope, Store};
 
 const LATER: Timestamp = Timestamp(1_000_000);
 
@@ -128,4 +128,42 @@ async fn stored_credentials_hold_no_secret() {
         .unwrap();
     let text = serde_json::to_string(&export).unwrap();
     assert!(!text.contains(&serde_json::to_string(&offer.secret).unwrap()));
+}
+#[tokio::test]
+async fn records_and_an_assignment_commit_together_or_not_at_all() {
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let transport = network.bind(identity("box"), address(2));
+    let path = scratch("together");
+    let mut coordinator = coordinator(&home, &path);
+    let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    device.accept_offer(coordinator.issue_offer("box", Role::Worker, LATER).unwrap());
+    sync(&mut coordinator, &home, &mut device, &transport)
+        .await
+        .unwrap();
+    let record = [Change::Put(Record {
+        scope: Scope::Engine,
+        key: "r1".into(),
+        updated_at: 0,
+        value: "receipt".into(),
+    })];
+    let attempt = AttemptRef {
+        task_id: TaskId("t".into()),
+        attempt_id: AttemptId("1".into()),
+    };
+    let ghost = NodeKey("ghost".into());
+    assert_eq!(
+        coordinator.commit_with(Some((&ghost, attempt.clone())), &record),
+        Err(Refusal::NotEnrolled)
+    );
+    assert_eq!(coordinator.records(Scope::Engine).unwrap(), []);
+    let node = &transport.local_identity().node_key;
+    coordinator
+        .commit_with(Some((node, attempt.clone())), &record)
+        .unwrap();
+    drop(coordinator);
+
+    let coordinator = self::coordinator(&home, &path);
+    assert_eq!(coordinator.records(Scope::Engine).unwrap().len(), 1);
+    assert!(coordinator.assignment(&attempt).is_some());
 }

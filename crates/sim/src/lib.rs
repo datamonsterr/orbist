@@ -63,12 +63,20 @@ fn address(host: usize) -> SocketAddr {
     SocketAddr::from(([100, 64, high, low], PORT))
 }
 
+fn coordinator(home: &PeerIdentity, world: &world::World) -> Coordinator {
+    world
+        .home_journal()
+        .and_then(|journal| Coordinator::restore(home.clone(), address(1), journal).ok())
+        .unwrap_or_else(|| Coordinator::new(home.clone(), address(1)))
+}
+
 impl Sim {
     #[must_use]
     pub fn new(home: &str, tailnet: &str) -> Self {
         let network = MemoryNetwork::new();
         let transport = network.bind(identity(home, tailnet), address(1));
-        let coordinator = Coordinator::new(transport.local_identity().clone(), address(1));
+        let world = world::World::new(home);
+        let coordinator = coordinator(transport.local_identity(), &world);
         let node = Node {
             transport,
             device: None,
@@ -79,7 +87,7 @@ impl Sim {
             home: home.to_owned(),
             nodes: BTreeMap::from([(home.to_owned(), node)]),
             now: 0,
-            world: world::World::new(home),
+            world,
         }
     }
 
@@ -108,8 +116,13 @@ impl Sim {
         let role = self.device_mut(name)?.role();
         let offer = self.offer(name, role)?;
         self.enroll(name, &offer).await?;
-        if role == Role::Standby {
-            self.world.enlist_standby(name)?;
+        if self.world.enlist(name, role)? {
+            let home = identity(&self.home, "team");
+            let home = self
+                .nodes
+                .get(&self.home)
+                .map_or(home, |node| node.transport.local_identity().clone());
+            self.coordinator = coordinator(&home, &self.world);
         }
         Ok(())
     }
@@ -121,6 +134,9 @@ impl Sim {
             .get_mut(name)
             .and_then(|node| node.device.take())
             .ok_or_else(unknown)?;
+        if self.world.replica(name).is_ok() {
+            self.world.replicate();
+        }
         let result = match (self.nodes.get(&self.home), self.nodes.get(name)) {
             (Some(home), Some(node)) => exchange(
                 &mut self.coordinator,
@@ -176,6 +192,7 @@ impl Sim {
 
     pub fn restart(&mut self, name: &str) {
         self.world.set_running(name, true);
+        self.world.service.recover(name);
         if let Some(node) = self.nodes.get_mut(name) {
             let identity = node.transport.local_identity().clone();
             self.network.set_running(&identity.node_key, true);

@@ -1,4 +1,10 @@
+use std::collections::BTreeMap;
+
 use crate::Sim;
+
+pub(crate) mod execution;
+pub(crate) mod recovery;
+mod work;
 
 #[derive(Debug, thiserror::Error)]
 #[error("unsupported simulation operation: {0}")]
@@ -198,10 +204,68 @@ impl Sim {
 }
 impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
-        self.world.act(device, action)
+        let world = &mut self.world;
+        match action {
+            Action::Ask(tab, kind, text) => {
+                work::ask(world, &mut self.coordinator, tab, kind, text)
+            }
+            Action::Draft(tab, text) => work::save_draft(world, &mut self.coordinator, tab, text),
+            Action::Workspace(kind, _) => world.checkpoints.create(device, kind == "git"),
+            Action::Edit(name, content) => world.checkpoints.edit(device, name, content),
+            Action::Delete(name) => world.checkpoints.delete(device, name),
+            Action::Rename(from, to) => world.checkpoints.rename(device, from, to),
+            Action::Stage(name) => world.checkpoints.stage(device, name),
+            Action::Commit(message) => world.checkpoints.commit(device, message),
+            Action::Checkpoint(_) => world.checkpoints.checkpoint(device),
+            Action::Restore(_) => world.checkpoints.restore(device),
+            Action::Fault("lose fence ack") => Ok(()),
+            Action::Fence(prior) => world.fence_off(device, prior),
+            Action::ManualRecovery(proof) => world.recover(device, proof == "confirmed"),
+            Action::Promote => world.promote(device),
+            Action::Record(item, task) => world.record_item(device, item, task),
+            Action::Approve(approval, mode) => world.grant(device, approval, mode),
+            Action::Consume(approval) => world.consume(device, approval),
+            Action::Revoke(approval) => world.withdraw(device, approval),
+            Action::Replay(id) => world.replay(device, id),
+            Action::CrashAt(point) => {
+                world.service.crash_at(device, point);
+                Ok(())
+            }
+            Action::Invoke(_, effect) => execution::invoke(world, device, effect),
+            Action::Reconcile(effect) => execution::settle(world, device, effect),
+            Action::RaceCalls(effect, first, second) => {
+                execution::invoke(world, first, effect)?;
+                execution::invoke(world, second, effect)
+            }
+            _ => Err(Unsupported("action")),
+        }
     }
 
     pub fn history(&self, device: &str, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
-        self.world.history(device, record)
+        let world = &self.world;
+        let listed = |values: &BTreeMap<String, Vec<String>>| {
+            Ok(values.get(device).cloned().unwrap_or_default())
+        };
+        match record {
+            Record::Draft(tab) => work::draft(world, &self.coordinator, tab),
+            Record::File(name) => world.checkpoints.file(device, name),
+            Record::Staged => world.checkpoints.staged(device),
+            Record::Transfer => Ok(world.checkpoints.transfers()),
+            Record::Writers => Ok(world.writers(device)),
+            Record::PeakWriters => Ok(vec![world.peak_writers.to_string()]),
+            Record::Recovery("promotion") => Ok(world.promotion.clone()),
+            Record::Refusals => listed(&world.refusals),
+            Record::Results => listed(&world.results),
+            Record::Requests => world.request_texts(device),
+            Record::Acknowledged => world.acknowledged(device),
+            Record::Replicated => world.replicated(device),
+            Record::Grants(approval) => world.grants(device, approval),
+            Record::Consumed => world.consumed(device),
+            Record::Held => world.held(device),
+            Record::Journal(effect) => world.trail(device, effect),
+            Record::Effects => Ok(world.service.effects(device)),
+            Record::Prompts | Record::Launches => Ok(Vec::new()),
+            _ => Err(Unsupported("history")),
+        }
     }
 }

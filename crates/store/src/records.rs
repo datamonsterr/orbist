@@ -11,16 +11,47 @@ pub enum Scope {
     Devices,
     Credentials,
     Attempts,
+    Consensus,
+    Log,
+    Requests,
+    Approvals,
+    Effects,
+    Checkpoints,
+    Blobs,
+    Moves,
+    Ledger,
 }
 
 impl Scope {
-    pub(crate) const ALL: [Self; 3] = [Self::Devices, Self::Credentials, Self::Attempts];
+    pub(crate) const ALL: [Self; 12] = [
+        Self::Devices,
+        Self::Credentials,
+        Self::Attempts,
+        Self::Consensus,
+        Self::Log,
+        Self::Requests,
+        Self::Approvals,
+        Self::Effects,
+        Self::Checkpoints,
+        Self::Blobs,
+        Self::Moves,
+        Self::Ledger,
+    ];
 
     fn name(self) -> &'static str {
         match self {
             Self::Devices => "devices",
             Self::Credentials => "credentials",
             Self::Attempts => "attempts",
+            Self::Consensus => "consensus",
+            Self::Log => "log",
+            Self::Requests => "requests",
+            Self::Approvals => "approvals",
+            Self::Effects => "effects",
+            Self::Checkpoints => "checkpoints",
+            Self::Blobs => "blobs",
+            Self::Moves => "moves",
+            Self::Ledger => "ledger",
         }
     }
 }
@@ -33,7 +64,7 @@ pub struct Record {
     pub value: serde_json::Value,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Change {
     Put(Record),
     Delete { scope: Scope, key: String },
@@ -76,11 +107,15 @@ pub(crate) fn read(transaction: &ReadTransaction, scope: Scope) -> Result<Vec<Re
         .open_table(RECORDS)
         .map_err(StoreError::database)?;
     let mut records = Vec::new();
-    for entry in table.iter().map_err(StoreError::database)? {
+    for entry in table
+        .range((scope.name(), "")..)
+        .map_err(StoreError::database)?
+    {
         let (key, value) = entry.map_err(StoreError::database)?;
-        if key.value().0 == scope.name() {
-            records.push(serde_json::from_slice(value.value()).map_err(|error| damaged(&error))?);
+        if key.value().0 != scope.name() {
+            break;
         }
+        records.push(serde_json::from_slice(value.value()).map_err(|error| damaged(&error))?);
     }
     Ok(records)
 }

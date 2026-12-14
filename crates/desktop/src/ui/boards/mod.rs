@@ -114,7 +114,7 @@ pub fn link(
 }
 
 pub fn switch(label: &str, on: bool, intent: Intent, cx: &mut Context<Shell>) -> AnyElement {
-    let state = if on { "on" } else { "off" };
+    let state = if on { tr!("on") } else { tr!("off") };
     let knob =
         div()
             .size(px(14.0))
@@ -327,7 +327,7 @@ pub fn dropdown(
         popup(options.into_iter().map(|(option, intent)| {
             let glyph = if option == current { "check" } else { "dots" };
             item(
-                format!("{name} option: {option}"),
+                tr!("{name} option: {option}", name = name, option = option),
                 glyph,
                 option,
                 intent,

@@ -198,3 +198,5 @@ The desktop target is Rust and GPUI. These visual choices still need a decision 
 
 Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on five pages (Overview, Settings, Panels, Stage views, Cards and notes).
 The files render inside the canvas editor, which serves the `support.js` they load; open the canvas link above to see and play them.
+
+Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `tests/i02_locales.rs` fails on view text that bypasses it.

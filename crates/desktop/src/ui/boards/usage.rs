@@ -43,19 +43,19 @@ fn controls(
             .child(body)
     };
     let shown = segmented(
-        "Show usage as",
+        tr!("Show usage as"),
         vec![
-            ("Tokens".to_owned(), Intent::ShowCost(false)),
-            ("Estimated $".to_owned(), Intent::ShowCost(true)),
+            (tr!("Tokens").to_owned(), Intent::ShowCost(false)),
+            (tr!("Estimated $").to_owned(), Intent::ShowCost(true)),
         ],
         usize::from(state.usage.dollars),
         cx,
     );
     let period = segmented(
-        "Period",
+        tr!("Period"),
         PERIODS
             .iter()
-            .map(|days| (format!("{days} days"), Intent::Period(*days)))
+            .map(|days| (tr!("{days} days", days = days), Intent::Period(*days)))
             .collect(),
         PERIODS
             .iter()
@@ -67,31 +67,35 @@ fn controls(
     let current = works
         .get(state.usage.work)
         .cloned()
-        .unwrap_or_else(|| "All".to_owned());
+        .unwrap_or_else(|| tr!("All").to_owned());
     let options = works
         .into_iter()
         .enumerate()
         .map(|(index, name)| (name, Intent::UsageWork(index)))
         .collect();
-    let work = dropdown("Work", &current, options, state, cx);
-    let wrapped = act("Wrapped", Intent::Ask("Show my Wrapped".to_owned()), cx)
-        .h(px(30.0))
-        .px(px(14.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::accent())
-        .bg(theme::accent_fill())
-        .text_size(size_of(13.0))
-        .child(icon("star", 13.0, theme::accent()))
-        .child("Wrapped");
+    let work = dropdown(tr!("Work"), &current, options, state, cx);
+    let wrapped = act(
+        tr!("Wrapped"),
+        Intent::Ask(tr!("Show my Wrapped").to_owned()),
+        cx,
+    )
+    .h(px(30.0))
+    .px(px(14.0))
+    .rounded(px(10.0))
+    .border_1()
+    .border_color(theme::accent())
+    .bg(theme::accent_fill())
+    .text_size(size_of(13.0))
+    .child(icon("star", 13.0, theme::accent()))
+    .child(tr!("Wrapped"));
     div()
         .flex()
         .flex_wrap()
         .items_end()
         .gap(px(16.0))
-        .child(labelled("Show usage as", shown))
-        .child(labelled("Period", period))
-        .child(labelled("Work", work))
+        .child(labelled(tr!("Show usage as"), shown))
+        .child(labelled(tr!("Period"), period))
+        .child(labelled(tr!("Work"), work))
         .child(div().flex_1())
         .child(wrapped)
         .into_any_element()
@@ -99,23 +103,28 @@ fn controls(
 
 fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
     let total = if view.dollars {
-        format!("Spent: {} in {} days", board.total.cost, board.days)
+        tr!(
+            "Spent: {a0} in {a1} days",
+            a0 = board.total.cost,
+            a1 = board.days
+        )
     } else {
-        format!(
-            "Total: {} tokens in {} days",
-            board.total.tokens, board.days
+        tr!(
+            "Total: {a0} tokens in {a1} days",
+            a0 = board.total.tokens,
+            a1 = board.days
         )
     };
     let figures = [
-        ("Total", total, board.total.shown(view.dollars)),
+        (tr!("Total"), total, board.total.shown(view.dollars)),
         (
-            "Per day",
-            format!("Per day: {}", board.per_day.shown(view.dollars)),
+            tr!("Per day"),
+            tr!("Per day: {a0}", a0 = board.per_day.shown(view.dollars)),
             board.per_day.shown(view.dollars),
         ),
         (
-            "Per task",
-            format!("Per task: {}", board.per_task.shown(view.dollars)),
+            tr!("Per task"),
+            tr!("Per task: {a0}", a0 = board.per_task.shown(view.dollars)),
             board.per_task.shown(view.dollars),
         ),
     ]
@@ -264,41 +273,46 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
         .collect();
     let mut blocks = vec![section(
         if view.dollars {
-            "Cost per model"
+            tr!("Cost per model")
         } else {
-            "Tokens per model"
+            tr!("Tokens per model")
         },
         divided(rows),
     )];
     if let Some(model) = board.models.get(view.model) {
-        let details = ["Input", "Output", "Cache read", "Cache write"]
-            .into_iter()
-            .zip(&model.parts)
-            .enumerate()
-            .map(|(index, (name, (value, share)))| {
-                row(format!("{name}: {value}"))
-                    .flex_nowrap()
-                    .min_h(px(38.0))
-                    .child(div().w(px(100.0)).text_size(size_of(13.0)).child(name))
-                    .child(
-                        div()
-                            .flex_1()
-                            .h(px(4.0))
-                            .rounded_full()
-                            .bg(theme::hover())
-                            .child(
-                                div()
-                                    .h_full()
-                                    .w(part(*share))
-                                    .rounded_full()
-                                    .bg(shade(if index == 0 { 0 } else { 3 })),
-                            ),
-                    )
-                    .child(mono(value.clone(), 12.0).w(px(60.0)))
-                    .into_any_element()
-            });
+        let details = [
+            tr!("Input"),
+            tr!("Output"),
+            tr!("Cache read"),
+            tr!("Cache write"),
+        ]
+        .into_iter()
+        .zip(&model.parts)
+        .enumerate()
+        .map(|(index, (name, (value, share)))| {
+            row(format!("{name}: {value}"))
+                .flex_nowrap()
+                .min_h(px(38.0))
+                .child(div().w(px(100.0)).text_size(size_of(13.0)).child(name))
+                .child(
+                    div()
+                        .flex_1()
+                        .h(px(4.0))
+                        .rounded_full()
+                        .bg(theme::hover())
+                        .child(
+                            div()
+                                .h_full()
+                                .w(part(*share))
+                                .rounded_full()
+                                .bg(shade(if index == 0 { 0 } else { 3 })),
+                        ),
+                )
+                .child(mono(value.clone(), 12.0).w(px(60.0)))
+                .into_any_element()
+        });
         blocks.push(section(
-            &format!("{} details", model.model),
+            &tr!("{a0} details", a0 = model.model),
             divided(details),
         ));
     }
@@ -313,9 +327,9 @@ fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
     };
     let value = task.amount.shown(view.dollars);
     let spoken = if view.dollars {
-        format!("{}: {value}, estimated", task.title)
+        tr!("{a0}: {value}, estimated", a0 = task.title, value = value)
     } else {
-        format!("{}: {value} tokens", task.title)
+        tr!("{a0}: {value} tokens", a0 = task.title, value = value)
     };
     row(spoken)
         .flex_nowrap()
@@ -344,17 +358,21 @@ fn recent(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> AnyEl
     }
     let shown = if view.all { tasks.len() } else { 5 };
     let sort = segmented(
-        "Sort",
+        tr!("Sort"),
         vec![
-            ("Newest".to_owned(), Intent::SortByCost(false)),
-            ("Highest cost".to_owned(), Intent::SortByCost(true)),
+            (tr!("Newest").to_owned(), Intent::SortByCost(false)),
+            (tr!("Highest cost").to_owned(), Intent::SortByCost(true)),
         ],
         usize::from(view.costliest),
         cx,
     );
     let more = link(
-        "Recent tasks: See more",
-        if view.all { "See less" } else { "See more" },
+        tr!("Recent tasks: See more"),
+        if view.all {
+            tr!("See less")
+        } else {
+            tr!("See more")
+        },
         Intent::MoreTasks,
         cx,
     );
@@ -377,12 +395,12 @@ fn shortage(shortage: &Shortage) -> AnyElement {
     let resets = shortage
         .resets
         .clone()
-        .unwrap_or_else(|| "time unknown".to_owned());
+        .unwrap_or_else(|| tr!("time unknown").to_owned());
     let rows = [
-        ("Affected", shortage.affected.clone()),
-        ("Shortfall", shortage.shortfall.clone()),
-        ("Resets", resets),
-        ("Remedy", shortage.remedy.clone()),
+        (tr!("Affected"), shortage.affected.clone()),
+        (tr!("Shortfall"), shortage.shortfall.clone()),
+        (tr!("Resets"), resets),
+        (tr!("Remedy"), shortage.remedy.clone()),
     ]
     .map(|(name, value)| {
         let spoken = format!("{name}: {value}");
@@ -406,13 +424,16 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let board = shell.sources().usage(state.period, view.work);
     let mut body = vec![controls(shell, state, &board, cx)];
     body.push(totals(&board, view));
-    body.push(section("Daily usage", chart(&board, view)));
-    body.push(section("Where it went", went(&board)));
+    body.push(section(tr!("Daily usage"), chart(&board, view)));
+    body.push(section(tr!("Where it went"), went(&board)));
     body.extend(models(&board, view, cx));
-    body.push(section("Recent tasks", recent(&board, view, cx)));
+    body.push(section(tr!("Recent tasks"), recent(&board, view, cx)));
     body.extend(board.shortages.iter().map(shortage));
     (
-        Head::new("Usage", "What the crew spent, by day, work and model."),
+        Head::new(
+            tr!("Usage"),
+            tr!("What the crew spent, by day, work and model."),
+        ),
         body,
     )
 }

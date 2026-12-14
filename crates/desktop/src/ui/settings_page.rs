@@ -62,8 +62,8 @@ const PLAIN_TABS: [(&str, SettingsTab); 13] = [
 
 fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let chosen = shell.pages.tab.group();
-    let developer: &[(&str, &str)] = &[("Observe", "flask")];
-    let extra = pages::observe_shown(shell.sources()).then_some(("Developer", developer));
+    let developer: &[(&str, &str)] = &[(tr!("Observe"), "flask")];
+    let extra = pages::observe_shown(shell.sources()).then_some((tr!("Developer"), developer));
     let groups = GROUPS.into_iter().chain(extra).map(|(name, tabs)| {
         let tabs = tabs
             .iter()
@@ -100,7 +100,7 @@ fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             theme::quiet()
                         },
                     ))
-                    .child(*tab)
+                    .child(crate::locale::shown(tab))
                     .children((*tab == "Devices").then(|| dot(theme::ember(), 6.0)))
                     .on_click(cx.listener(move |shell, _, window, cx| {
                         shell.run_setting(&Intent::Open(target), window, cx);
@@ -111,7 +111,12 @@ fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .flex()
             .flex_col()
             .gap(px(2.0))
-            .child(div().px(px(10.0)).pb(px(6.0)).child(heading(name)))
+            .child(
+                div()
+                    .px(px(10.0))
+                    .pb(px(6.0))
+                    .child(heading(crate::locale::shown(name))),
+            )
             .children(tabs)
     });
     div()
@@ -121,7 +126,7 @@ fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex_col()
         .gap(px(20.0))
         .child(
-            control("find-setting", Role::SearchInput, "Find a setting, /")
+            control("find-setting", Role::SearchInput, tr!("Find a setting, /"))
                 .flex()
                 .items_center()
                 .gap(px(8.0))
@@ -134,7 +139,7 @@ fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .text_size(size_of(13.0))
                 .text_color(theme::quiet())
                 .child(icon("search", 14.0, theme::quiet()))
-                .child(div().flex_1().child("Find a setting"))
+                .child(div().flex_1().child(tr!("Find a setting")))
                 .child(keycap("/")),
         )
         .children(groups)
@@ -142,7 +147,7 @@ fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn switch(label: &str, on: bool) -> AnyElement {
-    let state = if on { "on" } else { "off" };
+    let state = if on { tr!("on") } else { tr!("off") };
     control(
         gpui::SharedString::from(format!("switch-{label}")),
         Role::Switch,
@@ -312,7 +317,7 @@ fn organization() -> AnyElement {
     control(
         "organization",
         Role::Label,
-        "Set by your organization, 2 settings",
+        tr!("Set by your organization, 2 settings"),
     )
     .flex()
     .items_center()
@@ -324,8 +329,8 @@ fn organization() -> AnyElement {
     .border_color(theme::hairline())
     .text_size(size_of(13.0))
     .child(icon("building", 15.0, theme::quiet()))
-    .child(div().flex_1().child("Set by your organization"))
-    .child(mono("2 settings", 12.0).text_color(theme::muted()))
+    .child(div().flex_1().child(tr!("Set by your organization")))
+    .child(mono(tr!("2 settings"), 12.0).text_color(theme::muted()))
     .into_any_element()
 }
 
@@ -405,7 +410,7 @@ fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
         .pr(px(16.0))
         .pb(px(10.0))
         .child(
-            act("record", "Record")
+            act("record", tr!("Record"))
                 .border_color(theme::accent())
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.recording = Some(command);
@@ -414,33 +419,33 @@ fn key_actions(command: Command, cx: &mut Context<Shell>) -> gpui::Div {
                 })),
         )
         .child(
-            act("remove", "Remove").on_click(cx.listener(move |shell, _, window, cx| {
+            act("remove", tr!("Remove")).on_click(cx.listener(move |shell, _, window, cx| {
                 shell.remove_key(command, window, cx);
             })),
         )
         .child(
-            act("reset", "Reset").on_click(cx.listener(move |shell, _, window, cx| {
+            act("reset", tr!("Reset")).on_click(cx.listener(move |shell, _, window, cx| {
                 let _always_resets = shell.reset_key(command, window, cx);
             })),
         )
         .child(div().flex_1())
         .child(
-            control("where", Role::Group, "Where it works: Anywhere")
+            control("where", Role::Group, tr!("Where it works: Anywhere"))
                 .flex()
                 .gap(px(2.0))
                 .p(px(2.0))
                 .rounded(px(8.0))
                 .border_1()
                 .border_color(theme::hairline())
-                .child(scope("Anywhere", true))
-                .child(scope("When not typing", false)),
+                .child(scope(tr!("Anywhere"), true))
+                .child(scope(tr!("When not typing"), false)),
         )
 }
 
 fn key_row(shell: &Shell, command: Command, glyph: &str, cx: &mut Context<Shell>) -> gpui::Div {
     let chosen = shell.views.key_row == command;
     let cap = if shell.recording == Some(command) {
-        "press keys".to_owned()
+        tr!("press keys").to_owned()
     } else {
         shell.keymap.keycap(command)
     };
@@ -485,7 +490,7 @@ fn key_tools() -> gpui::Div {
         control(
             gpui::SharedString::from(format!("preset-{name}")),
             Role::Label,
-            format!("Preset {name}"),
+            tr!("Preset {name}", name = name),
         )
         .px(px(10.0))
         .h(px(24.0))
@@ -511,12 +516,12 @@ fn key_tools() -> gpui::Div {
         .gap(px(8.0))
         .px(px(16.0))
         .py(px(10.0))
-        .child(heading("Preset"))
-        .child(preset("Orbist", true))
-        .child(preset("Tmux", false))
+        .child(heading(tr!("Preset")))
+        .child(preset(tr!("Orbist"), true))
+        .child(preset(tr!("Tmux"), false))
         .child(div().flex_1())
         .child(
-            control("key-search", Role::SearchInput, "Search keys")
+            control("key-search", Role::SearchInput, tr!("Search keys"))
                 .w(px(220.0))
                 .h(px(28.0))
                 .px(px(8.0))
@@ -531,13 +536,14 @@ fn key_tools() -> gpui::Div {
                     div()
                         .text_size(size_of(12.0))
                         .text_color(theme::quiet())
-                        .child("Search keys"),
+                        .child(tr!("Search keys")),
                 ),
         )
 }
 
 fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let groups = KEY_GROUPS.map(|(name, glyph, commands)| {
+        let shown = crate::locale::shown(name);
         let rows: Vec<_> = commands
             .iter()
             .map(|command| key_row(shell, *command, glyph, cx))
@@ -551,12 +557,12 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 control(
                     gpui::SharedString::from(format!("keys-{name}")),
                     Role::Heading,
-                    name,
+                    shown,
                 )
                 .px(px(16.0))
                 .pt(px(10.0))
                 .pb(px(4.0))
-                .child(heading(name)),
+                .child(heading(shown)),
             )
             .children(rows)
     });
@@ -565,10 +571,10 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex_col()
         .gap(px(10.0))
         .child(
-            control("scope", Role::Label, Keymap::SCOPE)
+            control("scope", Role::Label, crate::locale::shown(Keymap::SCOPE))
                 .text_size(size_of(13.0))
                 .text_color(theme::quiet())
-                .child(Keymap::SCOPE),
+                .child(crate::locale::shown(Keymap::SCOPE)),
         )
         .children(shell.collision.clone().map(|text| {
             control("collision", Role::Alert, text.clone())
@@ -595,12 +601,12 @@ fn header(cx: &mut Context<Shell>) -> TitleBar {
             .items_center()
             .gap(px(10.0))
             .child(
-                button("leave-settings", "Back to the workspace")
+                button("leave-settings", tr!("Back to the workspace"))
                     .p(px(4.0))
                     .child(icon("back", 14.0, theme::muted()))
                     .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             )
-            .child(div().text_size(size_of(13.0)).child("Settings"))
+            .child(div().text_size(size_of(13.0)).child(tr!("Settings")))
             .child(
                 button("close-settings", Command::Dismiss.accessible_label())
                     .p(px(4.0))
@@ -638,7 +644,7 @@ fn general(shell: &Shell) -> Vec<AnyElement> {
 
 fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
     let back = head.back.map(|(name, intent)| {
-        boards::act(format!("Back: {name}"), intent, cx)
+        boards::act(tr!("Back: {name}", name = name), intent, cx)
             .justify_start()
             .gap(px(6.0))
             .text_size(size_of(12.5))
@@ -657,7 +663,7 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
                 .items_center()
                 .gap(px(10.0))
                 .child(
-                    control("settings-title", Role::Heading, "Settings page")
+                    control("settings-title", Role::Heading, tr!("Settings page"))
                         .text_size(size_of(28.0))
                         .child(head.title),
                 )
@@ -678,11 +684,17 @@ pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEleme
     let drawn = boards::view(shell, &shell.pages, cx);
     let (head, body) = drawn.unwrap_or_else(|| match () {
         () if shell.pages.tab == SettingsTab::Keyboard => (
-            Head::new("Keyboard", "Change, remove or reset any shortcut."),
+            Head::new(
+                tr!("Keyboard"),
+                tr!("Change, remove or reset any shortcut."),
+            ),
             vec![keyboard(shell, cx)],
         ),
         () => (
-            Head::new("General", "How Orbist starts, talks and keeps its files."),
+            Head::new(
+                tr!("General"),
+                tr!("How Orbist starts, talks and keeps its files."),
+            ),
             general(shell),
         ),
     });

@@ -45,26 +45,26 @@ impl Command {
     ];
 
     #[must_use]
-    pub const fn name(self) -> &'static str {
+    pub fn name(self) -> &'static str {
         match self {
-            Self::Search => "Search",
-            Self::Cards => "Open cards",
-            Self::Board => "Task board",
-            Self::FindTask => "Find a task",
-            Self::Settings => "Settings",
-            Self::SwitchFirstMate => "Switch first mate",
-            Self::PreviousCrew => "Previous crewmate",
-            Self::NextCrew => "Next crewmate",
-            Self::PreviousCard => "Previous card",
-            Self::NextCard => "Next card",
-            Self::PutAside => "Put card aside",
-            Self::PutAllAside => "Put every card aside",
-            Self::Maximize => "Maximize the card",
-            Self::FindInCard => "Find in this card",
-            Self::PointAt => "Point at a part",
-            Self::MainMessage => "Main message",
-            Self::Open => "Open",
-            Self::Dismiss => "Close",
+            Self::Search => tr!("Search"),
+            Self::Cards => tr!("Open cards"),
+            Self::Board => tr!("Task board"),
+            Self::FindTask => tr!("Find a task"),
+            Self::Settings => tr!("Settings"),
+            Self::SwitchFirstMate => tr!("Switch first mate"),
+            Self::PreviousCrew => tr!("Previous crewmate"),
+            Self::NextCrew => tr!("Next crewmate"),
+            Self::PreviousCard => tr!("Previous card"),
+            Self::NextCard => tr!("Next card"),
+            Self::PutAside => tr!("Put card aside"),
+            Self::PutAllAside => tr!("Put every card aside"),
+            Self::Maximize => tr!("Maximize the card"),
+            Self::FindInCard => tr!("Find in this card"),
+            Self::PointAt => tr!("Point at a part"),
+            Self::MainMessage => tr!("Main message"),
+            Self::Open => tr!("Open"),
+            Self::Dismiss => tr!("Close"),
         }
     }
 
@@ -113,14 +113,14 @@ pub fn keycap_for(keystroke: &str) -> String {
         .map(|part| match part {
             "cmd" => "⌘".to_owned(),
             "ctrl" if mac && !keystroke.ends_with("tab") => "⌃".to_owned(),
-            "ctrl" => "Ctrl".to_owned(),
+            "ctrl" => tr!("Ctrl").to_owned(),
             "shift" if mac => "⇧".to_owned(),
-            "shift" => "Shift".to_owned(),
+            "shift" => tr!("Shift").to_owned(),
             "alt" if mac => "⌥".to_owned(),
-            "alt" => "Alt".to_owned(),
+            "alt" => tr!("Alt").to_owned(),
             "enter" => "⏎".to_owned(),
-            "escape" => "Esc".to_owned(),
-            "tab" => "Tab".to_owned(),
+            "escape" => tr!("Esc").to_owned(),
+            "tab" => tr!("Tab").to_owned(),
             "left" => "←".to_owned(),
             "right" => "→".to_owned(),
             other => other.to_uppercase(),
@@ -163,7 +163,7 @@ impl Keymap {
     #[must_use]
     pub fn keycap(&self, command: Command) -> String {
         self.keystroke(command)
-            .map_or_else(|| "unbound".to_owned(), |stroke| keycap_for(&stroke))
+            .map_or_else(|| tr!("unbound").to_owned(), |stroke| keycap_for(&stroke))
     }
 
     pub fn record(&mut self, command: Command, keystroke: &str) -> Result<(), Command> {

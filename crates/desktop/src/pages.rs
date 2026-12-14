@@ -314,6 +314,7 @@ fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
                 .copied()
                 .unwrap_or("English")
                 .clone_into(&mut appearance.language);
+            crate::locale::choose(&appearance.language);
         }),
         Intent::Size(size) => {
             change(sources, |appearance| appearance.scale = *size);

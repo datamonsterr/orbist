@@ -31,7 +31,7 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             };
             button(
                 gpui::SharedString::from(format!("tab-{}", mate.id)),
-                labelled(&format!("{} first mate", mate.name), &switch.keycap()),
+                labelled(&tr!("{a0} first mate", a0 = mate.name), &switch.keycap()),
             )
             .role(Role::Tab)
             .aria_selected(active)
@@ -125,7 +125,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(8.0))
                 .child(icon("brand", 20.0, theme::accent()))
                 .children(tabs(shell, cx))
-                .child(tool("add-project", "Add project".to_owned(), "plus"))
+                .child(tool("add-project", tr!("Add project").to_owned(), "plus"))
                 .child(
                     control(
                         "switch-hint",
@@ -171,9 +171,9 @@ fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn rail_button(name: &str, current: Option<Panel>, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let (id, label, panel) = match name {
-        "Activity" => ("activity", "Activity", Some(Panel::Activity)),
-        "Tasks" => ("crew", "Crew", Some(Panel::Tasks)),
-        "Knowledge" => ("knowledge", "Knowledge", None),
+        "Activity" => ("activity", tr!("Activity"), Some(Panel::Activity)),
+        "Tasks" => ("crew", tr!("Crew"), Some(Panel::Tasks)),
+        "Knowledge" => ("knowledge", tr!("Knowledge"), None),
         _ => return None,
     };
     let chosen = panel.is_some() && current == panel;
@@ -208,11 +208,11 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .first_mate(shell.session.active())
         .map_or_else(Vec::new, |mate| mate.crew.clone());
     let groups = [
-        (CrewState::Asking, "Asking you"),
-        (CrewState::Failed, "Failed"),
-        (CrewState::Working, "Working"),
-        (CrewState::Queued, "Queued"),
-        (CrewState::Landed, "Landed"),
+        (CrewState::Asking, tr!("Asking you")),
+        (CrewState::Failed, tr!("Failed")),
+        (CrewState::Working, tr!("Working")),
+        (CrewState::Queued, tr!("Queued")),
+        (CrewState::Landed, tr!("Landed")),
     ];
     let mut rail = div()
         .w(px(56.0))
@@ -225,7 +225,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .gap(px(14.0))
         .pt(px(14.0));
-    let offered = shell.sources().panel_visibility("Crew") != Visibility::Hidden;
+    let offered = shell.sources().panel_visibility(tr!("Crew")) != Visibility::Hidden;
     for (state, label) in groups.into_iter().filter(|_| offered) {
         let members: Vec<_> = crew.iter().filter(|crew| crew.state == state).collect();
         if members.is_empty() {
@@ -285,7 +285,7 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
         .first_mate(shell.session.active())
         .and_then(|mate| mate.branch.clone());
     let meter = |provider: Provider, used: u8| {
-        let label = format!("{} quota {used}% used", provider.name());
+        let label = tr!("{a0} quota {used}% used", a0 = provider.name(), used = used);
         let color = if used >= 80 {
             theme::ember()
         } else {
@@ -323,19 +323,23 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
     let mut left = div().flex().items_center().gap(px(16.0));
     if let Some(branch) = branch {
         left = left.child(
-            control("branch", Role::Label, format!("Branch {branch}"))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon("branch", 12.0, theme::quiet()))
-                .child(mono(branch, 11.0)),
+            control(
+                "branch",
+                Role::Label,
+                tr!("Branch {branch}", branch = branch),
+            )
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(icon("branch", 12.0, theme::quiet()))
+            .child(mono(branch, 11.0)),
         );
     }
     left = left.child(
         control(
             "computer",
             Role::Label,
-            format!("Computer {}", shell.workspace.computer()),
+            tr!("Computer {a0}", a0 = shell.workspace.computer()),
         )
         .flex()
         .items_center()

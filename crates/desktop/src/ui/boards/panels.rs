@@ -102,10 +102,10 @@ fn miniature(entries: &[PanelEntry]) -> AnyElement {
             .filter(|panel| panel.right == right && panel.visibility != Visibility::Hidden)
             .count()
     };
-    let spoken = SharedString::from(format!(
-        "Window preview: {} panels left, {} panels right",
-        count(false),
-        count(true)
+    let spoken = SharedString::from(tr!(
+        "Window preview: {a0} panels left, {a1} panels right",
+        a0 = count(false),
+        a1 = count(true)
     ));
     let stage = zone_box().flex_1().justify_center().px(px(10.0)).child(
         div()
@@ -178,9 +178,9 @@ fn pill(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
 fn panel_row(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
     let name = panel.name.clone();
     let side = if panel.right {
-        "right rail"
+        tr!("right rail")
     } else {
-        "left rail"
+        tr!("left rail")
     };
     let note = panel.empty_note.clone().unwrap_or_default();
     let only = panel.only.clone().map(|only| {
@@ -193,7 +193,7 @@ fn panel_row(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
             .child(icon("folder", 11.0, theme::quiet()))
             .child(only)
     });
-    let handle = act(format!("{name}: Move"), next_place(panel), cx)
+    let handle = act(tr!("{name}: Move", name = name), next_place(panel), cx)
         .flex_none()
         .size(px(16.0))
         .cursor_grab()
@@ -210,10 +210,14 @@ fn panel_row(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
         .child(titled(name.clone(), note).children(only))
         .child(pill(panel, cx))
         .child(
-            act(format!("{name}: Remove"), Intent::RemovePanel(name), cx)
-                .flex_none()
-                .size(px(22.0))
-                .child(icon("x", 11.0, theme::quiet())),
+            act(
+                tr!("{name}: Remove", name = name),
+                Intent::RemovePanel(name),
+                cx,
+            )
+            .flex_none()
+            .size(px(22.0))
+            .child(icon("x", 11.0, theme::quiet())),
         )
         .into_any_element()
 }
@@ -230,7 +234,7 @@ fn drop_zone(
         .filter(|panel| panel.right == right && panel.bottom == bottom)
         .map(|panel| panel_row(panel, cx))
         .collect();
-    let spoken = format!("{} {title}", if right { "Right" } else { "Left" });
+    let spoken = format!("{} {title}", if right { tr!("Right") } else { tr!("Left") });
     label(spoken)
         .flex()
         .flex_col()
@@ -255,9 +259,12 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let rails: Vec<_> = RAILS
         .into_iter()
         .map(|(title, right)| {
+            let title = crate::locale::shown(title);
             let zones: Vec<_> = ZONES
                 .into_iter()
-                .map(|(zone, bottom)| drop_zone(zone, right, bottom, &entries, cx))
+                .map(|(zone, bottom)| {
+                    drop_zone(crate::locale::shown(zone), right, bottom, &entries, cx)
+                })
                 .collect();
             div()
                 .flex_1()
@@ -266,25 +273,30 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         })
         .collect();
     let reset = card().child(
-        row("Reset to defaults")
+        row(tr!("Reset to defaults"))
             .child(icon("reset", 16.0, theme::lava()))
             .child(
                 titled(
-                    "Reset to defaults",
-                    "Every panel goes back to where it started",
+                    tr!("Reset to defaults"),
+                    tr!("Every panel goes back to where it started"),
                 )
                 .text_color(theme::lava()),
             )
             .child(
-                outline("Reset to defaults: Reset", "Reset", Intent::ResetPanels, cx)
-                    .border_color(theme::danger_edge())
-                    .text_color(theme::lava()),
+                outline(
+                    tr!("Reset to defaults: Reset"),
+                    tr!("Reset"),
+                    Intent::ResetPanels,
+                    cx,
+                )
+                .border_color(theme::danger_edge())
+                .text_color(theme::lava()),
             ),
     );
     (
         Head::new(
-            "Panels",
-            "Drag a panel to move it. Click its state to show, collapse or hide it.",
+            tr!("Panels"),
+            tr!("Drag a panel to move it. Click its state to show, collapse or hide it."),
         ),
         vec![
             miniature(&entries),
@@ -294,7 +306,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
                 .gap(px(28.0))
                 .children(rails)
                 .into_any_element(),
-            section("Start over", reset),
+            section(tr!("Start over"), reset),
         ],
     )
 }

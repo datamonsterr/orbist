@@ -1,11 +1,11 @@
 use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
 
 use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
-use orbist_fleet::{Coordinator, Device, Liveness, SessionError, exchange};
+use orbist_fleet::{Coordinator, CoordinatorError, Device, Liveness, SessionError, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
 use orbist_protocol::{
-    AttemptState, DeviceKey, NodeKey, PairingOffer, PeerIdentity, ProtocolError, Refusal, Role,
-    TailnetId, Timestamp,
+    AttemptState, DeviceKey, NodeKey, PairingOffer, PeerIdentity, Progress, ProtocolError,
+    ProtocolVersion, Refusal, Role, TailnetId, Timestamp,
 };
 
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -22,6 +22,8 @@ pub enum SimError {
     Protocol(#[from] ProtocolError),
     #[error(transparent)]
     Refused(#[from] Refusal),
+    #[error(transparent)]
+    Coordinator(#[from] CoordinatorError),
 }
 
 #[must_use]
@@ -192,9 +194,7 @@ impl Sim {
     }
 
     pub fn assign(&mut self, name: &str, attempt: &AttemptRef) -> Result<(), SimError> {
-        let key = self
-            .key(name)
-            .ok_or_else(|| SimError::UnknownDevice(name.to_owned()))?;
+        let key = self.known_key(name)?;
         Ok(self.coordinator.assign(&key, attempt.clone())?)
     }
 
@@ -207,6 +207,44 @@ impl Sim {
         self.device_mut(name)?
             .complete(attempt, output)
             .ok_or(SimError::Refused(Refusal::NotEnrolled))
+    }
+
+    pub fn set_version(&mut self, name: &str, version: ProtocolVersion) -> Result<(), SimError> {
+        self.device_mut(name)?.set_version(version);
+        Ok(())
+    }
+
+    pub fn change_role(&mut self, name: &str, role: Role) -> Result<(), SimError> {
+        let key = self.known_key(name)?;
+        Ok(self.coordinator.set_role(&key, role)?)
+    }
+
+    pub fn remove(&mut self, name: &str) -> Result<(), SimError> {
+        let key = self.known_key(name)?;
+        Ok(self.coordinator.revoke(&key)?)
+    }
+
+    pub fn record_progress(
+        &mut self,
+        attempt: &AttemptRef,
+        progress: Progress,
+    ) -> Result<(), SimError> {
+        Ok(self.coordinator.set_progress(attempt, progress)?)
+    }
+
+    pub fn watch(&mut self, name: &str, attempt: &AttemptRef) -> Result<(), SimError> {
+        self.device_mut(name)?.watch(attempt.clone());
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn progress(&self, name: &str) -> Option<Progress> {
+        self.device(name).and_then(Device::progress).cloned()
+    }
+
+    #[must_use]
+    pub fn role(&self, name: &str) -> Option<Role> {
+        self.device(name).map(Device::role)
     }
 
     #[must_use]
@@ -225,10 +263,16 @@ impl Sim {
 
     #[must_use]
     pub fn executions(&self, name: &str) -> u32 {
-        self.nodes
-            .get(name)
-            .and_then(|node| node.device.as_ref())
-            .map_or(0, Device::executions)
+        self.device(name).map_or(0, Device::executions)
+    }
+
+    fn device(&self, name: &str) -> Option<&Device> {
+        self.nodes.get(name).and_then(|node| node.device.as_ref())
+    }
+
+    fn known_key(&self, name: &str) -> Result<NodeKey, SimError> {
+        self.key(name)
+            .ok_or_else(|| SimError::UnknownDevice(name.to_owned()))
     }
 
     fn key(&self, name: &str) -> Option<NodeKey> {

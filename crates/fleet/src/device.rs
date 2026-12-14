@@ -4,10 +4,10 @@ use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{
     Advertisement, AttemptReport, AttemptState, DeviceKey, Envelope, Heartbeat, HomePin, Message,
-    PairingAccept, PairingOffer, ProtocolVersion, Role, Transcript,
+    PairingAccept, PairingOffer, Progress, ProtocolVersion, Role, Transcript,
 };
 
-use crate::{CAPABILITIES, SessionError};
+use crate::{CAPABILITIES, PROGRESS_STEPS, SessionError};
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -21,6 +21,8 @@ pub struct Device {
     executions: u32,
     free_slots: u32,
     sequence: u64,
+    watched: Option<AttemptRef>,
+    progress: Option<Progress>,
 }
 
 impl Device {
@@ -36,6 +38,8 @@ impl Device {
             executions: 0,
             free_slots: 1,
             sequence: 0,
+            watched: None,
+            progress: None,
         }
     }
 
@@ -59,6 +63,15 @@ impl Device {
 
     pub fn set_free_slots(&mut self, free_slots: u32) {
         self.free_slots = free_slots;
+    }
+
+    pub fn watch(&mut self, attempt: AttemptRef) {
+        self.watched = Some(attempt);
+    }
+
+    #[must_use]
+    pub fn progress(&self) -> Option<&Progress> {
+        self.progress.as_ref()
     }
 
     #[must_use]
@@ -94,7 +107,7 @@ impl Device {
             identity: transport.local_identity(),
             role: self.role,
         })?;
-        let advertisement = Advertisement::new(self.version, CAPABILITIES);
+        let advertisement = self.advertisement();
         let greeting = match &self.credential {
             Some((offer_id, secret)) => Message::PairingAccept(PairingAccept {
                 offer_id: *offer_id,
@@ -110,10 +123,17 @@ impl Device {
             },
         };
         self.send(&mut connection, greeting).await?;
-        match self.receive(&mut connection).await? {
-            Message::Welcome { .. } => self.credential = None,
+        let steps = match self.receive(&mut connection).await? {
+            Message::Welcome {
+                advertisement,
+                role,
+            } => {
+                self.credential = None;
+                self.role = role;
+                advertisement.capabilities.contains(PROGRESS_STEPS)
+            }
             other => return Err(SessionError::from_reply(other)),
-        }
+        };
         self.sequence += 1;
         let heartbeat = Message::Heartbeat(Heartbeat {
             sequence: self.sequence,
@@ -128,13 +148,30 @@ impl Device {
         self.send(&mut connection, heartbeat).await?;
         loop {
             let reply = match self.receive(&mut connection).await? {
-                Message::Idle => return Ok(()),
+                Message::Idle => break,
                 Message::AssignmentOffer { attempt } => self.start(attempt),
                 Message::ReconcileRequest { attempts } => self.report(attempts),
                 other => return Err(SessionError::from_reply(other)),
             };
             self.send(&mut connection, reply).await?;
         }
+        if let Some(attempt) = self.watched.clone() {
+            let request = Message::ProgressRequest { attempt, steps };
+            self.send(&mut connection, request).await?;
+            match self.receive(&mut connection).await? {
+                Message::ProgressReport { progress, .. } => self.progress = progress,
+                other => return Err(SessionError::from_reply(other)),
+            }
+        }
+        Ok(())
+    }
+
+    fn advertisement(&self) -> Advertisement {
+        let mut advertisement = Advertisement::new(self.version, CAPABILITIES);
+        if self.version.major < ProtocolVersion::CURRENT.major {
+            advertisement.capabilities.remove(PROGRESS_STEPS);
+        }
+        advertisement
     }
 
     fn start(&mut self, attempt: AttemptRef) -> Message {

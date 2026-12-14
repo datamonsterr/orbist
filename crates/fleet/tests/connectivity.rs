@@ -126,7 +126,7 @@ async fn reused_credential_is_rejected() {
         .unwrap();
     first.device.accept_offer(offer.clone());
     rig.sync(&mut first, 0).await.unwrap();
-    rig.coordinator.revoke(&first.key());
+    rig.coordinator.revoke(&first.key()).unwrap();
 
     let mut again = rig.peer("box", "acme", 2, Role::Worker);
     again.device.accept_offer(offer);
@@ -177,6 +177,27 @@ async fn lost_welcome_can_be_retried_with_the_same_device() {
         Err(SessionError::Net(NetError::TimedOut))
     ));
     rig.sync(&mut peer, LATER.0).await.unwrap();
+}
+
+#[tokio::test]
+async fn retrying_a_used_offer_keeps_the_role_set_by_the_home() {
+    let mut rig = Rig::new();
+    let mut peer = rig.peer("box", "acme", 2, Role::Worker);
+    let offer = rig
+        .coordinator
+        .issue_offer("box", Role::Worker, LATER)
+        .unwrap();
+    peer.device.accept_offer(offer.clone());
+    rig.sync(&mut peer, 0).await.unwrap();
+    rig.coordinator
+        .set_role(&peer.key(), Role::Standby)
+        .unwrap();
+
+    peer.device.accept_offer(offer);
+    rig.sync(&mut peer, 1).await.unwrap();
+    assert_eq!(peer.device.role(), Role::Standby);
+    let status = rig.coordinator.status(&peer.key(), Timestamp(1)).unwrap();
+    assert_eq!(status.role, Role::Standby);
 }
 
 #[tokio::test]
@@ -243,7 +264,7 @@ async fn home_address_answering_with_another_identity_is_rejected() {
 async fn revoked_device_cannot_reconnect_but_can_rejoin() {
     let mut rig = Rig::new();
     let mut peer = rig.worker("box", 2).await;
-    rig.coordinator.revoke(&peer.key());
+    rig.coordinator.revoke(&peer.key()).unwrap();
     assert_eq!(refused(rig.sync(&mut peer, 1).await), Refusal::Revoked);
     let status = rig.coordinator.status(&peer.key(), Timestamp(1)).unwrap();
     assert_eq!(status.liveness, Liveness::Revoked);

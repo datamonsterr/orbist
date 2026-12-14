@@ -1,10 +1,10 @@
 # Orbist release plan
 
-[Product case N08](product.md#n08) covers distribution and upgrades. The checkout builds the desktop executable, and tagged releases publish source until desktop signing is configured. There is no published binary, native phone app, deployed site or running updater yet.
+[Product case N08](product.md#n08) covers distribution and upgrades. The checkout builds the desktop executable, and tagged releases publish source until desktop signing is configured. There is no published binary, native phone app, deployed site or published release signing key yet. The headless node has a signed updater that stays idle until it is given a manifest and a key.
 
 Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins, staged store testing, crew drain and channel protections. Orbist uses one Python 3 standard-library generator for every audience. One Astro site serves the landing page and docs. Verified installers cover desktop and headless machines. Automatic installation requires a separate opt-in.
 
-Track [N08 edge cases](edge-cases/n08.md) against [lane C](engine-plan.md#lane-c--native-execution-recovery-and-distribution). E01–E04 use the [release CLI tests](../scripts/release_notes_test.py). E05–E17 and E34 require platform evidence. E18–E33 are [pending updater journeys](../crates/sim/tests/n08_updates.rs) for consent, verification, crew drain, restart, rollback, fleet placement and notices.
+Track [N08 edge cases](edge-cases/n08.md) against [lane C](engine-plan.md#lane-c--native-execution-recovery-and-distribution). E01–E04 use the [release CLI tests](../scripts/release_notes_test.py). E05–E17 and E34 require platform evidence. E18–E33 and E35 are [updater journeys](../crates/sim/tests/n08_updates.rs) for consent, verification, crew drain, restart, rollback, fleet placement and notices. The [release host](../crates/engine/tests/n08_release_host.rs) and the [headless schedule](../crates/headless/tests/update.rs) exercise download, signature checks and the swap against a local release with test keys.
 
 ## Release a source snapshot
 

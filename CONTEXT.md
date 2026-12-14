@@ -5,6 +5,7 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 ## Terms
 
 - **Coordinator**: the one machine with authority to write task state and dispatch. Also called the home.
+- **Service**: the headless coordinator process that owns agent runs and answers local clients; windows and agent tools are clients of it.
 - **Standby**: a replicated data-bearing machine eligible to become coordinator.
 - **Witness**: votes in elections, holds no data, never becomes coordinator.
 - **Worker**: executes assigned attempts; contributes capacity, not votes.

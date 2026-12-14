@@ -1,0 +1,171 @@
+use std::collections::BTreeSet;
+
+use orbist_fleet::{Coordinator, Durable, ReplicaError};
+use orbist_protocol::Refusal;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    execution::{
+        Admission, EffectError, ExternalService, Refused, Request, Scrubber, commit, invoke,
+        record_usage,
+    },
+    journal,
+};
+
+const PREFIX: &str = "integration/";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Integration {
+    pub name: String,
+    pub external: bool,
+    pub actions: Vec<String>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Configured {
+    integration: Integration,
+    enabled: bool,
+    disabled_actions: BTreeSet<String>,
+}
+
+impl Configured {
+    fn offers(&self, action: &str) -> bool {
+        self.enabled
+            && !self.disabled_actions.contains(action)
+            && self.integration.actions.iter().any(|known| known == action)
+    }
+}
+
+pub trait Reachable {
+    fn reachable(&self) -> bool;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Health {
+    Ready,
+    Unreachable,
+    Disabled,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum IntegrationError {
+    #[error("the integration or tool is disabled or unknown")]
+    Disabled,
+    #[error("the integration cannot be reached")]
+    Unreachable,
+    #[error(transparent)]
+    Gate(#[from] Refused),
+    #[error(transparent)]
+    Effect(#[from] EffectError),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error(transparent)]
+    Journal(#[from] ReplicaError),
+}
+
+fn key(name: &str) -> String {
+    format!("{PREFIX}{name}")
+}
+
+fn configured(home: &Coordinator, name: &str) -> Result<Configured, IntegrationError> {
+    journal::get(home, &key(name))?.ok_or(IntegrationError::Disabled)
+}
+
+fn store(home: &mut Coordinator, configured: &Configured) -> Result<(), IntegrationError> {
+    let change = journal::put(key(&configured.integration.name), configured)?;
+    Ok(home.commit_with(None, &[change])?)
+}
+
+pub fn configure_integration(
+    home: &mut Coordinator,
+    integration: &Integration,
+) -> Result<(), IntegrationError> {
+    let configured = Configured {
+        integration: integration.clone(),
+        enabled: true,
+        disabled_actions: BTreeSet::new(),
+    };
+    store(home, &configured)
+}
+
+pub fn enable_integration(
+    home: &mut Coordinator,
+    name: &str,
+    enabled: bool,
+) -> Result<(), IntegrationError> {
+    let current = configured(home, name)?;
+    store(home, &Configured { enabled, ..current })
+}
+
+pub fn enable_action(
+    home: &mut Coordinator,
+    name: &str,
+    action: &str,
+    enabled: bool,
+) -> Result<(), IntegrationError> {
+    let mut current = configured(home, name)?;
+    if enabled {
+        current.disabled_actions.remove(action);
+    } else {
+        current.disabled_actions.insert(action.to_owned());
+    }
+    store(home, &current)
+}
+
+pub fn integration_actions(home: &Coordinator) -> Result<Vec<String>, ReplicaError> {
+    let mut actions: Vec<String> = journal::list::<Configured>(home, PREFIX)?
+        .iter()
+        .flat_map(|known| {
+            let name = &known.integration.name;
+            known
+                .integration
+                .actions
+                .iter()
+                .filter(|action| known.offers(action))
+                .map(move |action| format!("{name}.{action}"))
+        })
+        .collect();
+    actions.sort();
+    Ok(actions)
+}
+
+pub fn integration_health(
+    home: &Coordinator,
+    name: &str,
+    service: &impl Reachable,
+) -> Result<Health, IntegrationError> {
+    Ok(if !configured(home, name)?.enabled {
+        Health::Disabled
+    } else if service.reachable() {
+        Health::Ready
+    } else {
+        Health::Unreachable
+    })
+}
+
+pub fn invoke_integration(
+    home: &Coordinator,
+    journal: &mut impl Durable,
+    scrubber: &Scrubber,
+    service: &mut (impl ExternalService + Reachable),
+    request: &Request<'_>,
+) -> Result<String, IntegrationError> {
+    let (name, action) = request
+        .operation
+        .action
+        .split_once('.')
+        .ok_or(IntegrationError::Disabled)?;
+    if !configured(home, name)?.offers(action) {
+        return Err(IntegrationError::Disabled);
+    }
+    if !service.reachable() {
+        return Err(IntegrationError::Unreachable);
+    }
+    let result = match commit(journal, home, request)? {
+        Admission::Invoke(committed) => invoke(journal, service, committed)?,
+        Admission::Recorded(result) => result,
+    };
+    record_usage(journal, name, request.effect, Some(1))?;
+    let masked = scrubber.text(&result);
+    Ok(masked.value().as_str().unwrap_or_default().to_owned())
+}

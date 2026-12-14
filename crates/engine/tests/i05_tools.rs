@@ -2,13 +2,19 @@
 
 mod support;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
-use orbist_domain::{projects::ProjectId, tasks::TaskId};
+use orbist_domain::{projects::ProjectId, recovery::EffectOutcome, tasks::TaskId};
 use orbist_engine::{
-    execution::{Hook, Scrubber},
-    work::{self, Entry, Kind, Load, LoadProbe, LocalShell, Platform, Skill, Source},
+    execution::{self, ExternalService, Hook, Request, Scrubber},
+    work::{
+        self, Entry, Health, Integration, IntegrationError, Kind, Load, LoadProbe, LocalShell,
+        Platform, Reachable, Skill, Source,
+    },
 };
+use orbist_fleet::Coordinator;
+use orbist_policy::{Operation, Permission};
+use orbist_store::Store;
 use secrecy::SecretString;
 use support::{home, scratch};
 
@@ -224,4 +230,152 @@ fn recall_knowledge_refs() {
     }
     work::enable_collection(&mut home, "plans", true).unwrap();
     assert_eq!(work::recall_entries(&home).unwrap().len(), 3);
+}
+
+const KEY: &str = "sk-provider-8";
+
+#[derive(Default)]
+struct Remote {
+    calls: Vec<String>,
+    down: bool,
+}
+
+impl ExternalService for Remote {
+    fn invoke(&mut self, effect: &str, _operation: &str) -> Option<String> {
+        self.calls.push(effect.to_owned());
+        Some(format!("{effect} with {KEY}"))
+    }
+
+    fn reconcile(&mut self, _effect: &str) -> (EffectOutcome, Option<String>) {
+        (EffectOutcome::Uncertain, None)
+    }
+}
+
+impl Reachable for Remote {
+    fn reachable(&self) -> bool {
+        !self.down
+    }
+}
+
+fn provider(name: &str, external: bool, actions: &[&str]) -> Integration {
+    Integration {
+        name: name.to_owned(),
+        external,
+        actions: actions.iter().map(|action| (*action).to_owned()).collect(),
+    }
+}
+
+fn call(
+    home: &mut Coordinator,
+    journal: &mut Store,
+    remote: &mut Remote,
+    effect: &str,
+    action: &str,
+) -> Result<String, IntegrationError> {
+    let scrubber = Scrubber::new([SecretString::from(KEY.to_owned())]).unwrap();
+    let (name, _) = action.split_once('.').unwrap();
+    execution::permit(journal, action, Permission::Allow).unwrap();
+    let peer = home.identity().clone();
+    let operation = Operation {
+        actor: "worker".into(),
+        project: "global".into(),
+        task: "t".into(),
+        attempt: "1".into(),
+        step: effect.into(),
+        pin: peer.node_key.0.clone(),
+        selection: name.into(),
+        action: action.into(),
+        command_revision: 1,
+        inputs: BTreeMap::new(),
+        data_version: "1".into(),
+        scope: effect.into(),
+        destination: name.into(),
+        policy_revision: execution::policy_revision(journal, action).unwrap(),
+        config_revision: 1,
+        secrets: BTreeMap::new(),
+    };
+    let request = Request {
+        effect,
+        operation: &operation,
+        peer: &peer,
+        now: 0,
+    };
+    work::invoke_integration(home, journal, &scrubber, remote, &request)
+}
+
+#[test]
+fn choose_media_providers() {
+    let mut home = home(&scratch("media-home"));
+    let mut journal = Store::open(&scratch("media").join("journal.redb")).unwrap();
+    let mut remote = Remote::default();
+    work::configure_integration(&mut home, &provider("finder", true, &["search"])).unwrap();
+    work::configure_integration(&mut home, &provider("painter", true, &["image"])).unwrap();
+
+    for (effect, action, name) in [
+        ("q1", "finder.search", "finder"),
+        ("i1", "painter.image", "painter"),
+    ] {
+        let result = call(&mut home, &mut journal, &mut remote, effect, action).unwrap();
+        assert!(!result.contains(KEY), "{result}");
+        assert_eq!(execution::charges(&journal, name).unwrap(), [effect]);
+    }
+
+    work::enable_integration(&mut home, "painter", false).unwrap();
+    let refused = call(&mut home, &mut journal, &mut remote, "i2", "painter.image").unwrap_err();
+    assert!(matches!(refused, IntegrationError::Disabled));
+    assert!(!refused.to_string().contains(KEY));
+    assert_eq!(remote.calls, ["q1", "i1"]);
+}
+
+#[test]
+fn enforce_integration_rules() {
+    let mut home = home(&scratch("rules-home"));
+    let mut journal = Store::open(&scratch("rules").join("journal.redb")).unwrap();
+    let mut remote = Remote::default();
+    work::configure_integration(&mut home, &provider("forge", true, &["open", "merge"])).unwrap();
+    work::configure_integration(&mut home, &provider("notes", false, &["append"])).unwrap();
+    assert_eq!(
+        work::integration_actions(&home).unwrap(),
+        ["forge.merge", "forge.open", "notes.append"]
+    );
+    assert_eq!(
+        work::integration_health(&home, "forge", &remote).unwrap(),
+        Health::Ready
+    );
+    call(
+        &mut home,
+        &mut journal,
+        &mut remote,
+        "cached",
+        "forge.merge",
+    )
+    .unwrap();
+
+    work::enable_action(&mut home, "forge", "merge", false).unwrap();
+    assert_eq!(
+        work::integration_actions(&home).unwrap(),
+        ["forge.open", "notes.append"]
+    );
+    for effect in ["cached", "fresh"] {
+        assert!(matches!(
+            call(&mut home, &mut journal, &mut remote, effect, "forge.merge"),
+            Err(IntegrationError::Disabled)
+        ));
+    }
+    remote.down = true;
+    assert_eq!(
+        work::integration_health(&home, "forge", &remote).unwrap(),
+        Health::Unreachable
+    );
+    assert!(matches!(
+        call(&mut home, &mut journal, &mut remote, "down", "forge.open"),
+        Err(IntegrationError::Unreachable)
+    ));
+    work::enable_integration(&mut home, "forge", false).unwrap();
+    assert_eq!(
+        work::integration_health(&home, "forge", &remote).unwrap(),
+        Health::Disabled
+    );
+    assert_eq!(work::integration_actions(&home).unwrap(), ["notes.append"]);
+    assert_eq!(remote.calls, ["cached"]);
 }

@@ -1,0 +1,114 @@
+{
+  "projectsAddressDiffers": "La app encontró en la carpeta de este proyecto una dirección distinta de la que guardó.",
+  "projectsAddressKept": "Hasta que apliques el cambio, el proyecto conserva su dirección guardada.",
+  "projectsContributionBuildLocally": {
+    "plural": "count",
+    "one": "{count} tarea de {project} ahora se hace en local, sin solicitud de incorporación de cambios.",
+    "many": "{count} tareas de {project} ahora se hacen en local, sin solicitud de incorporación de cambios.",
+    "other": "{count} tareas de {project} ahora se hacen en local, sin solicitud de incorporación de cambios."
+  },
+  "projectsHost": "el sitio que aloja el proyecto",
+  "projectsMoveAfterNew": "Un proyecto propio ({key})",
+  "projectsMoveAfterRevive": "De nuevo su propio proyecto ({key})",
+  "projectsMoveApply": "Aplicar traslado",
+  "projectsMoveAsks": {
+    "plural": "count",
+    "one": "Tu primer oficial pide mover este repositorio. Nada se mueve hasta que hagas clic en «Aplicar traslado».",
+    "many": "Tu primer oficial pide mover estos repositorios. Nada se mueve hasta que hagas clic en «Aplicar traslado».",
+    "other": "Tu primer oficial pide mover estos repositorios. Nada se mueve hasta que hagas clic en «Aplicar traslado»."
+  },
+  "projectsMoveAutomations": {
+    "plural": "count",
+    "one": "{count} automatización sobre los proyectos que salen de la lista pasa a ser sobre {project}.",
+    "many": "{count} de automatizaciones sobre los proyectos que salen de la lista pasan a ser sobre {project}.",
+    "other": "{count} automatizaciones sobre los proyectos que salen de la lista pasan a ser sobre {project}."
+  },
+  "projectsMoveColumnAfter": "Tras tu clic",
+  "projectsMoveColumnNow": "Proyecto ahora",
+  "projectsMoveColumnRepository": "Repositorio",
+  "projectsMoveDirections": "Las directrices guardadas para cualquier repositorio de {project} llegan entonces a todos ellos, incluidos estos.",
+  "projectsMoveFileRules": {
+    "plural": "count",
+    "one": "{count} automatización de los archivos de los repositorios que se mueven pasa a {project} desactivada; vuelve a activarla allí.",
+    "many": "{count} de automatizaciones de los archivos de los repositorios que se mueven pasan a {project} desactivadas; vuelve a activar cada una allí.",
+    "other": "{count} automatizaciones de los archivos de los repositorios que se mueven pasan a {project} desactivadas; vuelve a activar cada una allí."
+  },
+  "projectsMoveFinishedTasks": {
+    "plural": "count",
+    "one": "{count} tarea terminada también se mueve, con su clave.",
+    "many": "{count} de tareas terminadas también se mueven, con sus claves.",
+    "other": "{count} tareas terminadas también se mueven, con sus claves."
+  },
+  "projectsMoveKeeps": "Cada uno conserva su nombre, su carpeta y sus ajustes.",
+  "projectsMoveLeaves": {
+    "plural": "count",
+    "one": "Este proyecto sale de la lista de proyectos y nadie podrá volver a usar su clave:",
+    "many": "Estos {count} de proyectos salen de la lista de proyectos y nadie podrá volver a usar sus claves:",
+    "other": "Estos {count} proyectos salen de la lista de proyectos y nadie podrá volver a usar sus claves:"
+  },
+  "projectsMoveListMore": {
+    "plural": "count",
+    "one": "{first} y {count} más",
+    "many": "{first} y {count} más",
+    "other": "{first} y {count} más"
+  },
+  "projectsMoveListTwo": "{first} y {second}",
+  "projectsMoveNoOpenTask": "No se mueve ninguna tarea abierta.",
+  "projectsMoveNoTask": "No se mueve ninguna tarea.",
+  "projectsMoveNotNow": "Ahora no",
+  "projectsMoveOpenTasks": {
+    "plural": "count",
+    "one": "{count} tarea abierta se une a {project}, con su clave:",
+    "many": "{count} de tareas abiertas se unen a {project}, con sus claves:",
+    "other": "{count} tareas abiertas se unen a {project}, con sus claves:"
+  },
+  "projectsMoveTitleInto": "¿Mover {repositories} a {project}?",
+  "projectsMoveTitleOwn": "¿Mover {repositories} a un proyecto propio?",
+  "projectsPickerAll": "Todos los proyectos",
+  "projectsPickerCancel": "Cancelar",
+  "projectsPickerClear": "Borrar",
+  "projectsPickerCount": {
+    "plural": "count",
+    "one": "{count} de {total} elegido",
+    "many": "{count} de {total} elegidos",
+    "other": "{count} de {total} elegidos"
+  },
+  "projectsPickerList": "Proyectos",
+  "projectsPickerNoMatch": "Ningún proyecto coincide",
+  "projectsPickerNone": "Elige al menos un proyecto",
+  "projectsPickerSave": "Guardar",
+  "projectsPickerSearch": "Buscar por nombre o clave",
+  "projectsPickerSelectShown": "Elegir todos los mostrados",
+  "projectsPickerSelected": "Proyectos elegidos",
+  "projectsSetupBatchAdd": "Añadir proyectos",
+  "projectsSetupBatchLead": "Tu primer oficial pide añadir estos proyectos. Desmarca los que quieras omitir o abre una fila para cambiar sus ajustes. Nada cambia hasta que hagas clic en «Añadir proyectos».",
+  "projectsSetupBatchListLegend": "Proyectos para añadir",
+  "projectsSetupBatchSuggested": "Sugerido",
+  "projectsSetupBatchTitle": {
+    "plural": "count",
+    "one": "¿Añadir {count} proyecto?",
+    "many": "¿Añadir {count} proyectos?",
+    "other": "¿Añadir {count} proyectos?"
+  },
+  "projectsSetupBatchWork": "En cuanto se añadan, tu primer oficial inicia este trabajo: {work}",
+  "projectsSetupDeliveryDirectPr": "Solicitudes de incorporación de cambios",
+  "projectsSetupDeliveryLocalOnly": "Fusión local",
+  "projectsSetupDeliveryQueuePr": "Solicitudes de incorporación de cambios por lotes",
+  "projectsSetupLeftFolder": "Su carpeta sigue en tu carpeta de proyectos, así que al agregarlo se vincula esa carpeta en lugar de clonar el proyecto otra vez.",
+  "projectsSetupWorkLead": "«Empezar» añade {name} a tus proyectos y un tripulante comienza el trabajo. Nada cambia hasta que hagas clic en «Empezar».",
+  "projectsSetupWorkLeadInto": "«Empezar» añade el repositorio {name} a {project} (clave {key}) y un tripulante comienza el trabajo. Nada cambia hasta que hagas clic en «Empezar».",
+  "projectsSetupWorkStart": "Empezar",
+  "projectsSetupWorkSuggested": "Ajustes sugeridos · {delivery} · {autonomy} · {care}",
+  "projectsSetupWorkTitleClone": "¿{work} en un clon de {name}?",
+  "projectsSetupWorkTitleFolder": "¿{work} en {name}?",
+  "projectsSetupWorkTitleNew": "¿{work} en un proyecto nuevo?",
+  "projectsTagCount": {
+    "plural": "count",
+    "one": "{count} proyecto",
+    "many": "{count} de proyectos",
+    "other": "{count} proyectos"
+  },
+  "projectsTagTitle": "Solo se muestra en {projects}",
+  "projectsWorkingBranchMissing": "{branch} no es una rama donde vive este proyecto, así que el trabajo no puede empezar desde ella.",
+  "projectsWorkingBranchUpdate": "{name} debe actualizarse antes de que el trabajo nuevo pueda empezar desde {branch}."
+}

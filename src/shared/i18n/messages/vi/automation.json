@@ -1,0 +1,36 @@
+{
+  "automationEventsSkipped": "Sự kiện đã bỏ qua",
+  "automationKeptOffer": "Tự động hóa hiện trả lời “{offer}” bằng “{choice}”, không hiện thẻ - {rule}",
+  "automationLooksFailing": "Mọi lần kiểm tra sự kiện mới đều thất bại từ {since}, nên không có gì mới đến được thuyền phó của bạn. Tự động hóa sẽ tự chạy lại khi một lần kiểm tra thành công.",
+  "automationLooksFailingAnswer": "Phản hồi mới nhất: {reason}",
+  "automationNotesCarried": "Ghi chú của tự động hóa “{rule}” đã thay đổi sau khi tác vụ này được giao; các dòng tác vụ thêm vào mà ghi chú mới hơn chưa có sẽ được chuyển cho tác vụ tiếp theo đảm nhiệm nó",
+  "automationPanelActiveCount": {
+    "plural": "count",
+    "other": "{count} đang hoạt động"
+  },
+  "automationPanelEmpty": "Chưa có tự động hóa nào",
+  "automationPanelKeptCount": {
+    "plural": "count",
+    "other": "{count} đang giữ chạy"
+  },
+  "automationPanelKeptHeading": "Đang giữ chạy",
+  "automationPanelKeptRow": "{label} · {computer} · Mở trong Cài đặt",
+  "automationPanelListLabel": "Tự động hóa",
+  "automationPanelPausedCount": {
+    "plural": "count",
+    "other": "{count} đang tạm dừng"
+  },
+  "automationPanelUnreadableSummary": "không thể đọc",
+  "automationRunAlsoSkipped": "đã bỏ qua {count}",
+  "automationRunFound": "Tìm thấy: {words}",
+  "automationRunSkipped": {
+    "plural": "count",
+    "other": "{count} sự kiện, {date}"
+  },
+  "automationRunSkippedState": "Đã bỏ qua",
+  "automationScreenedNote": "Không gửi đến thuyền phó của bạn: mô hình quyết định nhận thấy các sự kiện này rõ ràng không đáp ứng điều kiện Chỉ khi của tự động hóa này.",
+  "automationStateFailing": "Đang thất bại",
+  "automationWaitsFor": "Chỉ khi",
+  "automationWaitsForNote": "Thuyền phó của bạn chỉ xử lý các sự kiện đáp ứng điều kiện này. Khi bộ lọc sự kiện đang bật trong Cài đặt, sự kiện rõ ràng không đáp ứng sẽ bỏ qua thuyền phó của bạn nhưng vẫn được liệt kê trong lịch sử của tự động hóa này.",
+  "automationWaitsForPlaceholder": "Mọi sự kiện"
+}

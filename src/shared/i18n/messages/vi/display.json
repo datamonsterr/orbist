@@ -1,0 +1,7 @@
+{
+  "displayXvfbFailed": "Xvfb đã được cài trên máy tính này nhưng không khởi chạy được, mà Orbist cần nó để chạy khi không có màn hình.",
+  "displayXvfbFix": "Hãy khắc phục nguyên nhân khiến Xvfb không khởi chạy được, rồi chạy lại lệnh này.",
+  "displayXvfbSaid": "Xvfb báo: {said}",
+  "displayXvfbSilent": "Xvfb đã dừng mà không nêu lý do.",
+  "displayXvfbSlow": "Xvfb vẫn đang khởi chạy khi Orbist ngừng chờ."
+}

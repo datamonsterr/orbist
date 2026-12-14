@@ -1,0 +1,22 @@
+{
+  "bedrockAddressInvalid": "لا يمكن استخدام هذا العنوان: اكتبه كاملًا مبتدئًا بـ https://، دون بيانات دخول أو استعلام أو #.",
+  "bedrockAddressMoved": "يشير {host} الآن إلى مكان غير الذي وافقت عليه. سجّل الدخول إلى Amazon Bedrock مجددًا للموافقة عليه.",
+  "bedrockAddressNotFound": "تعذّر العثور على {host}.",
+  "bedrockAddressPlainHttp": "http العادي مخصّص لعنوان على هذا الحاسوب فقط: استخدم عنوان https الخاص بمؤسستك.",
+  "bedrockAddressRefused": "يشير {host} إلى مكان لا يتصل به Orbist.",
+  "bedrockSecureConnectionFailed": "تعذّر تأمين الاتصال بـ {host}. تأكد من أن هذا الحاسوب يثق بشهادته.",
+  "bedrockSignInAddress": "أدخل عنوان Amazon Bedrock الخاص بمؤسستك.",
+  "bedrockSignInApproveLocal": "ستذهب الطلبات إلى {host}، على هذا الحاسوب.",
+  "bedrockSignInApprovePrivate": "ستذهب الطلبات إلى {host}، على شبكة مؤسستك.",
+  "bedrockSignInApprovePublic": "ستذهب الطلبات إلى {host}، على الإنترنت العام.",
+  "bedrockSignInChooseWhere": "اختر وجهة طلبات Amazon Bedrock.",
+  "bedrockSignInFromClaudeSettings": "مُلئ من إعدادات Claude Code الخاصة بك.",
+  "bedrockSignInFromOrganization": "مُلئ من إعدادات Claude Code الخاصة بمؤسستك.",
+  "bedrockSignInNoKey": "دون مفتاح: عنوان مؤسستي يوقّع الطلبات",
+  "bedrockSignInOrganization": "عنوان مؤسستي",
+  "bedrockSignInSend": "أرسل الطلبات إلى هناك",
+  "bedrockSignInSettingsNoKey": "ترسل إعدادات Claude Code هذه طلبات Amazon Bedrock دون مفتاح.",
+  "bedrockSignInStraightToAws": "مباشرة إلى AWS",
+  "bedrockSignInWhere": "إلى أين يجب أن تذهب طلبات Amazon Bedrock؟",
+  "bedrockUnreachable": "تعذّر الوصول إلى {host}. تحقّق من شبكتك ومن العنوان."
+}

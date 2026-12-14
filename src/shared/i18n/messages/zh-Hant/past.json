@@ -1,0 +1,14 @@
+{
+  "pastEndingAnOption": "一個選項",
+  "pastEndingAuthorWithdrawal": "已由作者撤回",
+  "pastEndingChosenAutomatically": "已自動決定「{label}」",
+  "pastEndingCrewmateChose": "它的船員選了{label}",
+  "pastEndingDismissed": "未做選擇就關閉",
+  "pastEndingDuplicate": "因重複而關閉",
+  "pastEndingFirstmateChose": "你的大副選了{label}",
+  "pastEndingHostWithdrawal": "已由程式撤下",
+  "pastEndingSettledByReply": "已按你的回覆定下",
+  "pastEndingTaskRetired": "任務結束時已撤下",
+  "pastEndingUnknown": "已關閉",
+  "pastEndingYouChose": "你選了{label}"
+}

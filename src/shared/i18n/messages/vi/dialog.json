@@ -1,0 +1,13 @@
+{
+  "dialogAdd": "Thêm",
+  "dialogAttach": "Đính kèm",
+  "dialogCancel": "Hủy",
+  "dialogChoose": "Chọn",
+  "dialogExport": "Xuất",
+  "dialogLeaveIt": "Giữ nguyên",
+  "dialogOnceClosedDetail": "Hãy dùng cửa sổ đó. Nếu không có cửa sổ nào hiện lên, ứng dụng có thể vẫn đang hoàn tất công việc, và bạn có thể mở Orbist ở đây sau khi cửa sổ kia đóng lại.",
+  "dialogOpenInDock": "Orbist đã mở sẵn.",
+  "dialogOpenInDockDetail": "Nhấn vào Orbist trên Dock để hiện cửa sổ của ứng dụng.",
+  "dialogOpenOnceClosed": "Mở ở đây sau khi đóng",
+  "dialogSandboxOffPackageDetail": "Hộp cát (sandbox) giữ các trang web và thẻ tách biệt khỏi phần còn lại của máy tính bạn. Hệ thống này không cho phép Orbist tạo hộp cát, như trong container, nên Orbist sẽ chạy mà không có hộp cát."
+}

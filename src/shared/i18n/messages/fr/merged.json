@@ -1,0 +1,18 @@
+{
+  "mergedAt": "Fusionnée à {at}",
+  "mergedChangeNewerOn": "{change} fusionnée sur {place}, avec un envoi fait après la version approuvée",
+  "mergedChangeOn": "{change} fusionnée sur {place}",
+  "mergedChangeOnHost": "{change} fusionnée chez l’hébergeur du projet",
+  "mergedChangeSkippedReview": "{change} fusionnée sur {place}. {place} a laissé votre connexion passer outre la revue demandée à {who}",
+  "mergedChangeSkippedReviewUnnamed": "{change} fusionnée sur {place}. {place} a laissé votre connexion passer outre la revue qu'il exige",
+  "mergedChangeWhereItLives": "{change} fusionnée là où le projet est hébergé",
+  "mergedFiledNoShownStep": "La carte de fusion sur laquelle vous avez cliqué listait des étapes pour après la fusion, et la fusion n’en a enregistré aucune : {steps}. Votre second a été prévenu.",
+  "mergedInCommit": "Fusionnée dans le commit {commit}",
+  "mergedInPull": "Fusionnée dans la demande de tirage {change}",
+  "mergedOn": "Fusionnée sur {place}",
+  "mergedOnItsOwnAt": "Fusionnée seule à {at}",
+  "mergedOutsideNewerOpen": "Version approuvée de {change} fusionnée sur {place} ; elle reste ouverte avec un envoi ultérieur qui demande une nouvelle revue",
+  "mergedWhereItLives": "Fusionnée là où le projet est hébergé",
+  "mergedWithBatchOn": "Fusionnée avec le lot {change} sur {place}",
+  "mergedWithBatchWhereItLives": "Fusionnée avec le lot {change} là où le projet est hébergé"
+}

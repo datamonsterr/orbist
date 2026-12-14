@@ -1,0 +1,10 @@
+{
+  "feedbackStripAccount": "Nada é enviado antes do seu clique. Vai com a sua conta do GitHub {login}.",
+  "feedbackStripBug": "Um novo relato de problema",
+  "feedbackStripComment": "Um comentário na issue #{number}",
+  "feedbackStripHeading": "Seu clique publica isto em {place}, publicamente, uma vez",
+  "feedbackStripIdea": "Uma nova ideia",
+  "feedbackStripNoAccount": "Nada é enviado antes do seu clique. Vai com a sua conta do GitHub.",
+  "feedbackSubmitButton": "Enviar feedback",
+  "feedbackTaskTitle": "Feedback para o criador do Orbist"
+}

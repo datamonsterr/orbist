@@ -1,0 +1,6 @@
+{
+  "activityMadeAPicture": "Creó una imagen",
+  "activityMadePicture": "Creó una imagen: {path}",
+  "activityPanelLinesLabel": "Líneas de actividad",
+  "activitySearchedWebWith": "Buscó en la web con {source}: \"{query}\""
+}

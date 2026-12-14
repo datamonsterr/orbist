@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">Quét mã QR một lần, rồi xác nhận máy tính của bạn.</string>
+    <string name="pairing_command">Trên máy tính, nhập pair vào ứng dụng đồng hành Orbist đang chạy để hiện mã QR.</string>
+    <string name="pairing_nearby">Không tìm thấy máy tính ở gần. Bạn vẫn có thể quét mã QR.</string>
+    <string name="pairing_paste">Không quét được? Dán liên kết tham gia dùng một lần từ máy tính.</string>
+    <string name="pairing_guide">Cách ghép đôi với máy tính</string>
+    <string name="live_alerts_description">Chỉ nhận thông báo thẻ mới khi kết nối với máy tính này bằng quyền truy cập đầy đủ. Không có thông báo đẩy khi ứng dụng bị tạm ngưng.</string>
+    <string name="live_alerts_enable">Bật thông báo theo thời gian thực</string>
+    <string name="live_alerts_disable">Tắt thông báo theo thời gian thực</string>
+    <string name="live_alerts_system">Thông báo trong ứng dụng và từ hệ thống</string>
+    <string name="live_alerts_in_app">Chỉ trong ứng dụng</string>
+</resources>

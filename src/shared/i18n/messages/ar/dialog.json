@@ -1,0 +1,13 @@
+{
+  "dialogAdd": "إضافة",
+  "dialogAttach": "إرفاق",
+  "dialogCancel": "إلغاء",
+  "dialogChoose": "اختيار",
+  "dialogExport": "تصدير",
+  "dialogLeaveIt": "اتركه كما هو",
+  "dialogOnceClosedDetail": "استخدم نافذته. إذا لم تظهر أي نافذة، فقد يكون لا يزال ينهي عمله، ويمكنك فتح Orbist هنا بعد إغلاقه.",
+  "dialogOpenInDock": "Orbist مفتوح بالفعل.",
+  "dialogOpenInDockDetail": "انقر على Orbist في شريط Dock لإظهار نافذته.",
+  "dialogOpenOnceClosed": "افتحه هنا بعد إغلاقه",
+  "dialogSandboxOffPackageDetail": "يفصل وضع الحماية صفحات الويب والبطاقات عن بقية حاسوبك. لا يسمح هذا النظام لـ Orbist بإنشائه، كما في الحاوية، لذا يعمل Orbist بدونه."
+}

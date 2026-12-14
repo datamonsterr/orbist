@@ -1,0 +1,103 @@
+{
+  "projectsAddressDiffers": "Die App hat im Ordner dieses Projekts eine andere Adresse gefunden als die gespeicherte.",
+  "projectsAddressKept": "Bis du die Änderung übernimmst, behält das Projekt seine gespeicherte Adresse.",
+  "projectsContributionBuildLocally": {
+    "plural": "count",
+    "one": "{count} Aufgabe in {project} wird jetzt lokal erledigt, ohne Pull Request.",
+    "other": "{count} Aufgaben in {project} werden jetzt lokal erledigt, ohne Pull Request."
+  },
+  "projectsHost": "der Host des Projekts",
+  "projectsMoveAfterNew": "Ein eigenes Projekt ({key})",
+  "projectsMoveAfterRevive": "Wieder ein eigenes Projekt ({key})",
+  "projectsMoveApply": "Verschiebung anwenden",
+  "projectsMoveAsks": {
+    "plural": "count",
+    "one": "Dein erster Offizier möchte dieses Repository verschieben. Nichts wird verschoben, bis du auf „Verschiebung anwenden“ klickst.",
+    "other": "Dein erster Offizier möchte diese Repositorys verschieben. Nichts wird verschoben, bis du auf „Verschiebung anwenden“ klickst."
+  },
+  "projectsMoveAutomations": {
+    "plural": "count",
+    "one": "{count} Automatisierung zu den Projekten, die die Liste verlassen, gilt danach {project}.",
+    "other": "{count} Automatisierungen zu den Projekten, die die Liste verlassen, gelten danach {project}."
+  },
+  "projectsMoveColumnAfter": "Nach deinem Klick",
+  "projectsMoveColumnNow": "Projekt jetzt",
+  "projectsMoveColumnRepository": "Repository",
+  "projectsMoveDirections": "Vorgaben, die für ein Repository in {project} gespeichert sind, gelten danach für alle, auch für diese.",
+  "projectsMoveFileRules": {
+    "plural": "count",
+    "one": "{count} Automatisierung aus den Dateien der verschobenen Repositorys kommt ausgeschaltet zu {project}; schalte sie dort wieder ein.",
+    "other": "{count} Automatisierungen aus den Dateien der verschobenen Repositorys kommen ausgeschaltet zu {project}; schalte jede dort wieder ein."
+  },
+  "projectsMoveFinishedTasks": {
+    "plural": "count",
+    "one": "{count} abgeschlossene Aufgabe folgt, ihr Kürzel bleibt.",
+    "other": "{count} abgeschlossene Aufgaben folgen, ihre Kürzel bleiben."
+  },
+  "projectsMoveKeeps": "Jedes behält Namen, Ordner und Einstellungen.",
+  "projectsMoveLeaves": {
+    "plural": "count",
+    "one": "Dieses Projekt verlässt die Projektliste, und niemand kann sein Kürzel wieder vergeben:",
+    "other": "Diese {count} Projekte verlassen die Projektliste, und niemand kann ihre Kürzel wieder vergeben:"
+  },
+  "projectsMoveListMore": {
+    "plural": "count",
+    "one": "{first} und {count} weiteres",
+    "other": "{first} und {count} weitere"
+  },
+  "projectsMoveListTwo": "{first} und {second}",
+  "projectsMoveNoOpenTask": "Keine offene Aufgabe wird verschoben.",
+  "projectsMoveNoTask": "Keine Aufgabe wird verschoben.",
+  "projectsMoveNotNow": "Nicht jetzt",
+  "projectsMoveOpenTasks": {
+    "plural": "count",
+    "one": "{count} offene Aufgabe kommt zu {project}, ihr Kürzel bleibt:",
+    "other": "{count} offene Aufgaben kommen zu {project}, ihre Kürzel bleiben:"
+  },
+  "projectsMoveTitleInto": "{repositories} in {project} verschieben?",
+  "projectsMoveTitleOwn": "{repositories} in ein eigenes Projekt verschieben?",
+  "projectsPickerAll": "Alle Projekte",
+  "projectsPickerCancel": "Abbrechen",
+  "projectsPickerClear": "Leeren",
+  "projectsPickerCount": {
+    "plural": "count",
+    "one": "{count} von {total} ausgewählt",
+    "other": "{count} von {total} ausgewählt"
+  },
+  "projectsPickerList": "Projekte",
+  "projectsPickerNoMatch": "Kein Projekt passt",
+  "projectsPickerNone": "Mindestens ein Projekt auswählen",
+  "projectsPickerSave": "Speichern",
+  "projectsPickerSearch": "Nach Name oder Schlüssel suchen",
+  "projectsPickerSelectShown": "Alle angezeigten auswählen",
+  "projectsPickerSelected": "Ausgewählte Projekte",
+  "projectsSetupBatchAdd": "Projekte hinzufügen",
+  "projectsSetupBatchLead": "Dein erster Offizier möchte diese Projekte hinzufügen. Entferne das Häkchen bei allen, die du überspringen möchtest, oder öffne eine Zeile, um ihre Einstellungen zu ändern. Nichts ändert sich, bis du auf „Projekte hinzufügen“ klickst.",
+  "projectsSetupBatchListLegend": "Hinzuzufügende Projekte",
+  "projectsSetupBatchSuggested": "Vorgeschlagen",
+  "projectsSetupBatchTitle": {
+    "plural": "count",
+    "one": "{count} Projekt hinzufügen?",
+    "other": "{count} Projekte hinzufügen?"
+  },
+  "projectsSetupBatchWork": "Sobald sie hinzugefügt sind, beginnt dein erster Offizier mit dieser Arbeit: {work}",
+  "projectsSetupDeliveryDirectPr": "Pull Requests",
+  "projectsSetupDeliveryLocalOnly": "Lokal zusammengeführt",
+  "projectsSetupDeliveryQueuePr": "Gebündelte Pull Requests",
+  "projectsSetupLeftFolder": "Sein Ordner liegt noch in deinem Projektordner, daher verknüpft das Hinzufügen diesen Ordner, statt das Projekt ein zweites Mal zu klonen.",
+  "projectsSetupWorkLead": "„Starten“ fügt {name} zu deinen Projekten hinzu und ein Crewmitglied beginnt mit der Arbeit. Nichts ändert sich, bis du auf „Starten“ klickst.",
+  "projectsSetupWorkLeadInto": "„Starten“ fügt das Repository {name} zu {project} (Kürzel {key}) hinzu und ein Crewmitglied beginnt mit der Arbeit. Nichts ändert sich, bis du auf „Starten“ klickst.",
+  "projectsSetupWorkStart": "Starten",
+  "projectsSetupWorkSuggested": "Vorgeschlagene Einstellungen · {delivery} · {autonomy} · {care}",
+  "projectsSetupWorkTitleClone": "{work} in einem Klon von {name}?",
+  "projectsSetupWorkTitleFolder": "{work} in {name}?",
+  "projectsSetupWorkTitleNew": "{work} in einem neuen Projekt?",
+  "projectsTagCount": {
+    "plural": "count",
+    "one": "{count} Projekt",
+    "other": "{count} Projekte"
+  },
+  "projectsTagTitle": "Nur in {projects} angezeigt",
+  "projectsWorkingBranchMissing": "{branch} ist kein Branch dort, wo dieses Projekt liegt, daher kann die Arbeit nicht davon ausgehen.",
+  "projectsWorkingBranchUpdate": "{name} muss aktualisiert werden, bevor neue Arbeit von {branch} starten kann."
+}

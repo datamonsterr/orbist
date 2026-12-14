@@ -1,0 +1,44 @@
+{
+  "automationEventsSkipped": "Événements ignorés",
+  "automationKeptOffer": "L’automatisation répond désormais à « {offer} » par « {choice} », sans carte - {rule}",
+  "automationLooksFailing": "Chaque vérification des nouveaux événements échoue depuis {since}, donc rien de nouveau n’arrive à votre second. Elle reprend d’elle-même dès qu’une vérification réussit.",
+  "automationLooksFailingAnswer": "La réponse la plus récente : {reason}",
+  "automationNotesCarried": "Les notes de l’automatisation \"{rule}\" ont changé après leur remise à cette tâche ; les lignes qu’elle a ajoutées et qui manquent aux notes plus récentes passent à la prochaine tâche de cette automatisation",
+  "automationPanelActiveCount": {
+    "plural": "count",
+    "one": "{count} active",
+    "many": "{count} actives",
+    "other": "{count} actives"
+  },
+  "automationPanelEmpty": "Aucune automatisation pour l’instant",
+  "automationPanelKeptCount": {
+    "plural": "count",
+    "one": "{count} en marche",
+    "many": "{count} en marche",
+    "other": "{count} en marche"
+  },
+  "automationPanelKeptHeading": "Toujours en marche",
+  "automationPanelKeptRow": "{label} · {computer} · Ouvrir dans les Réglages",
+  "automationPanelListLabel": "Automatisations",
+  "automationPanelPausedCount": {
+    "plural": "count",
+    "one": "{count} en pause",
+    "many": "{count} en pause",
+    "other": "{count} en pause"
+  },
+  "automationPanelUnreadableSummary": "illisible",
+  "automationRunAlsoSkipped": "{count} ignoré(s)",
+  "automationRunFound": "Trouvé : {words}",
+  "automationRunSkipped": {
+    "plural": "count",
+    "one": "{count} événement, {date}",
+    "many": "{count} d’événements, {date}",
+    "other": "{count} événements, {date}"
+  },
+  "automationRunSkippedState": "Ignoré",
+  "automationScreenedNote": "Non envoyé à votre second : le modèle de décision a lu ces événements comme ne remplissant clairement pas la condition Seulement si de cette automatisation.",
+  "automationStateFailing": "En échec",
+  "automationWaitsFor": "Seulement si",
+  "automationWaitsForNote": "Votre second n’agit que sur les événements qui remplissent cette condition. Tant que le tri des événements est activé dans les Réglages, un événement qui ne remplit clairement pas cette condition ne passe pas par votre second et reste listé dans l’historique de cette automatisation.",
+  "automationWaitsForPlaceholder": "Chaque événement"
+}

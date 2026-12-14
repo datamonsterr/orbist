@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- INF-7417: the widget part reads the widget's record from the glance group alone, never the app's own or the push group. -->
+<key>keychain-access-groups</key><array><string>$(AppIdentifierPrefix)dev.orbist.ios.glance</string></array>
+</dict></plist>

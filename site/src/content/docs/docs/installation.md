@@ -1,0 +1,65 @@
+---
+title: Installation
+description: Build the Foundation libraries and preview the planned installation commands.
+---
+
+## Build from source today
+
+Install Rust with rustfmt and Clippy, Git, Bash and Python 3. From a terminal run
+
+```sh
+git clone https://github.com/datamonsterr/orbist.git
+cd orbist
+cargo build --locked --workspace
+scripts/check
+```
+
+This builds and tests the Rust libraries. Open `design/gpui-redesign/orbist.html` in a browser for the standalone preview. There is no runnable desktop yet.
+
+## Planned installers
+
+**Preview only.** Wait for signed releases and published installers before running these commands.
+
+### macOS, Linux and WSL
+
+In WSL, use the shell inside your Linux distribution.
+
+```sh
+curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh
+```
+
+### Windows
+
+Use PowerShell for the native Windows installation.
+
+```powershell
+irm https://datamonsterr.github.io/orbist/install.ps1 | iex
+```
+
+### Options
+
+Pass `--headless` to skip the desktop and `--channel stable` or `--channel alpha` to select an [update channel](../updates/). Alpha needs an explicit version such as `--channel alpha --version v1.1.0-alpha.1`. PowerShell uses `-Channel`, `-Version` and `-Headless`. For an always-on machine use
+
+```sh
+curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless
+```
+
+See [Headless](../headless/) for pairing and startup.
+
+## Verify a source archive
+
+Manual and version-tag builds in GitHub Actions produce a source archive and SHA-256 checksums. Compare the full digest with its entry from the same run. Replace `ARCHIVE` with the file name.
+
+| Environment | Command |
+| --- | --- |
+| macOS | `shasum -a 256 ARCHIVE` |
+| Linux or WSL | `sha256sum ARCHIVE` |
+| PowerShell | `Get-FileHash ARCHIVE -Algorithm SHA256` |
+
+The planned installer checks the archive against the manifest before extraction and keeps the installed copy on failure. Discard a mismatch. A matching digest checks file integrity. App signing is separate.
+
+## Mobile
+
+Scan for the [mobile guide](../mobile/). TestFlight and Google Play testing are planned ahead of public App Store and Google Play releases.
+
+<!-- mobile-qr -->

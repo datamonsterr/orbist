@@ -1,0 +1,107 @@
+name: Mobile Android
+
+on:
+  pull_request:
+    paths: &android
+      - 'android/**'
+      - '!android/**/*.md'
+      - '!android/app/src/main/assets/licenses/**'
+      - 'ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures/**'
+      - 'src/shared/i18n/messages/**'
+      - 'crates/mobile/Cargo.toml'
+      - 'crates/mobile/src/**'
+      - 'rust-toolchain.toml'
+      - 'scripts/test-phone'
+      - 'scripts/build-android-tailscale.sh'
+      - '.github/workflows/mobile-android.yml'
+  push:
+    branches: [main]
+    paths: *android
+    tags: ['android-v*']
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign with the android-signing environment's upload key (main only)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  android:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    # Restrict android-signing to main with required reviewers. Store both secrets there only.
+    environment: ${{ inputs.sign && github.ref == 'refs/heads/main' && 'android-signing' || '' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: android/tailscale/go.mod
+          cache-dependency-path: android/tailscale/go.sum
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+      - name: Install Android platform and pinned NDK
+        run: |
+          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
+      - name: Build phone host with the repository Rust toolchain
+        run: |
+          rustup toolchain install --no-self-update
+          cargo build --locked -p orbist-mobile --target-dir "$RUNNER_TEMP/host"
+      - name: Run JVM and Robolectric tests and build debug APK
+        working-directory: android
+        env:
+          ORBIST_PHONE_HOST: ${{ runner.temp }}/host/debug/orbist-mobile
+          ORBIST_ANDROID_REQUEST_MIRROR: "true"
+        run: |
+          ./gradlew --stacktrace :kit:test --rerun :app:testDebugUnitTest :app:assembleDebug
+          python3 - <<'PY'
+          import xml.etree.ElementTree as ET
+          report = ET.parse("kit/build/test-results/test/TEST-com.orbist.kit.PhoneHostTest.xml")
+          case = report.find("./testcase[@name='pairMessageAndAnswerCard']")
+          if case is None or case.find("skipped") is not None:
+              raise SystemExit("Phone host roundtrip did not run")
+          PY
+
+      - name: Build release APK and app bundle
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        working-directory: android
+        env:
+          SIGN: ${{ inputs.sign }}
+          KEYSTORE_BASE64: ${{ inputs.sign && github.ref == 'refs/heads/main' && secrets.ORBIST_UPLOAD_KEYSTORE_BASE64 || '' }}
+          ORBIST_UPLOAD_KEY_PASSWORD: ${{ inputs.sign && github.ref == 'refs/heads/main' && secrets.ORBIST_UPLOAD_KEY_PASSWORD || '' }}
+        run: |
+          if [[ "$SIGN" == true ]]; then
+            [[ "$GITHUB_REF" == refs/heads/main ]] || { echo 'Signing requires main'; exit 1; }
+            : "${KEYSTORE_BASE64:?Missing upload keystore}" "${ORBIST_UPLOAD_KEY_PASSWORD:?Missing upload password}"
+            export ORBIST_UPLOAD_KEYSTORE="$RUNNER_TEMP/upload.jks"
+            trap 'rm -f "$ORBIST_UPLOAD_KEYSTORE"' EXIT
+            umask 077
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$ORBIST_UPLOAD_KEYSTORE"
+            unset KEYSTORE_BASE64
+          fi
+          version="0.0.$GITHUB_RUN_NUMBER"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then version="${GITHUB_REF_NAME#android-v}"; fi
+          ./gradlew --no-daemon :app:assembleRelease :app:bundleRelease \
+            "-Porbist.versionCode=$GITHUB_RUN_NUMBER" "-Porbist.versionName=$version"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          name: orbist-android-${{ inputs.sign && 'signed' || 'unsigned' }}
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/release/*.apk
+            android/app/build/outputs/bundle/release/*.aab

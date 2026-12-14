@@ -2,7 +2,7 @@
 
 Use Global for a briefing across projects. Switch tabs to continue a project’s own conversation. Pair a worker over Tailscale, set what it may run, and let the first mate place work. Routine progress stays on the board. Decisions that need you come back to the conversation.
 
-**Foundation stage.** This repository contains Rust libraries, compatibility tests, a product specification and the GPUI design. The desktop, network transport, configuration sync and agent execution remain to be built.
+**Foundation stage.** Try the [local sample](docs/mobile.md#run-the-sample) on iPhone or iPad (iOS 18+) or Android 10+. On Unix, [pair with the Rust companion](docs/mobile.md#pair-with-a-computer) to exchange messages, answer questions and annotate notes. A person replies from the terminal. The GPUI desktop, production coordinator, configuration sync and agent execution remain to be built.
 
 [Product requirements](docs/product.md) · [Migration inventory](docs/infinitary-coverage.md) · [GPUI design](design/gpui-redesign/design.md) · [Interactive reference](design/gpui-redesign/orbist.html) · [Brand and mark](design/gpui-redesign/canvas/Brand.dc.html)
 
@@ -33,10 +33,12 @@ Orbist owns task identity, placement, consent and recovery. An execution adapter
 | [Infinitary fork](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161) | Product behavior and wire contracts. See [original notices](notices/). |
 | [Orbist redesign](https://github.com/datamonsterr/infinitary-apps/tree/bd9e59befa2fc7ddd17a1a6239a2b3c3cd397c38/design/gpui-redesign) | Original canvas, visual tokens and brand. Orbist's current interaction guide records subsequent decisions. |
 | [Sorcar](https://github.com/datamonsterr/sorcar/tree/5c0aa87df5a0759a148f5e8ef49af0a89872bcbe) | Recorded examples and Rust replay. Evaluate the GPUI kit and supervisor client when connecting the desktop. |
-| [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Workspace trust and permission scope. Remote execution requires explicit grants. |
-| [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Separate eligibility from load ranking. Evaluate the supervisor for execution behind the placement contract. |
+| [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Workspace trust, permission scope, worktrees, instant account switching (`Auto`/`Pinned`/`system`), shared Codex session layout across `CODEX_HOME` directories and `agy acp` steering via concurrent `session/prompt` with `session/cancel` fallback. Remote execution requires explicit grants. |
+| [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Reference only for separating eligibility from ranking and fencing single-holder login leases by epoch. Orbist owns the orchestrator and native drivers and runs without SO. |
 | [rust-anything](https://github.com/erkamyaman/rust-anything/tree/fab11cb103f811d3c2a2870866614c708a5a3df2) | Record deterministic TypeScript results when changing the baseline. |
 
 ## Delivery
 
 Pull requests to main and pushes to main run the same gate. Manual runs and version tags matching `v*` also produce a source archive with SHA-256 checksums after the gate passes. Download the artifact from GitHub Actions. This workflow does not sign or distribute a desktop build.
+
+[Android](.github/workflows/mobile-android.yml) and [iOS](.github/workflows/mobile-ios.yml) CI filter PRs and main pushes to related changes. See [mobile checks and private artifacts](docs/mobile.md#verification) and [privacy](docs/mobile.md#privacy). No public releases or hosted Orbist services are available.

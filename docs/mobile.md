@@ -1,0 +1,86 @@
+# Orbist mobile
+
+Start with the local sample on the join screen. Explore tasks and cards without a computer, credentials or live work. The [SwiftUI app](../ios/Infinitary/InfinitaryApp) targets iPhone and iPad on iOS 18+. The [Kotlin/Compose app](../android/app/src/main/kotlin/com/orbist/app) targets Android 10+ (API 29). Try a live conversation with a person using the [Unix companion](#pair-with-a-computer). Full [I07](product.md#i07) journeys still need a production coordinator.
+
+Phones are remote views. The coordinator owns work, placement, consent and recovery. The [reserved IDs](../packaging/release-identity.json) are `dev.orbist.ios` and `dev.orbist.android`. Both apps use `orbist://join` and Bonjour service `_orbist._tcp`. Keep the Xcode project and scheme `Infinitary`, internal module names and `inf:` wire operations for compatibility. The [pinned inventory](infinitary-coverage.md) specifies protocol 16.0.0 and view floor 15.
+
+## Run the sample
+
+Use the toolchains below and start at the repository root. Neither app needs the upstream test harness. On a fresh install, choose **Look around a sample** and answer a card.
+
+- iOS 18+ simulator — Open `ios/Infinitary/Infinitary.xcodeproj` in Xcode, select the `Infinitary` scheme and an iPhone simulator, then press ⌘R. See the [iOS build notes](../ios/README.md) for tests and archives.
+- Android 10+ — Connect one authorized device or start one emulator. With platform-tools on PATH, run `(cd android && ./gradlew :app:installDebug) && adb shell am start -n dev.orbist.android/com.orbist.app.MainActivity`.
+
+## Pair with a computer
+
+Install the app first. A store QR code opens an install link and grants no access. The [Rust companion](../crates/mobile) creates a private invitation to join one computer. All paired phones share its conversation and cards. A person at the terminal replies. The companion runs no AI agents.
+
+1. On Unix, replace the example IP with the computer’s private LAN or tailnet address reachable from the phone. From the repository root run `cargo run -p orbist-mobile -- --bind 192.168.1.20:8443`. Without `--bind` the companion listens only on loopback.
+2. Type `pair` in that terminal. On the app’s join screen, scan the QR once, check the address and confirm. The invitation expires after five minutes or one use. Another `pair` replaces it.
+3. Send a text from the phone. Type `reply Looks good` to answer the latest message. Try `question Ship now?` or `note Review the summary`. Answer the question or annotate the note on the phone. Type `history` to review responses.
+4. To revoke access, type `list`, then `remove ID` with the phone’s ID. This disconnects the phone. Type `quit` to stop the companion.
+
+For a terminal without QR display, append `--link-file PATH` to the startup command. Choose a new file in a private directory. Paste the single-use `orbist://join` link into the app, confirm the computer and delete the file. Skip `pair` because it would replace the link.
+
+## Privacy
+
+Sample data stays local. Pairing uses iOS Keychain or Android Keystore for device identity. Discovery and tailnet membership alone grant no access. Protect the companion’s state directory (default `~/.orbist-mobile`), terminal output and invitations. Forgetting a computer on the phone cannot revoke access remotely. Review the destination and grants before sharing private content or decisions.
+
+In Settings, opt in to generic new-card alerts for the connected computer. Allow system notifications to see them outside the app while the connection lasts. Alerts stop when the OS suspends the app. No push relay is deployed. Background pushes require an Orbist relay, separate APNs or Firebase credentials, platform permissions and entitlements. Keep external Infinitary services disabled. Download and privacy links point to private repository placeholders. Keep keys, pairing codes, real transcripts and personal data out of fixtures, logs and artifacts.
+
+## Verification
+
+On an Android 15 AOSP x86_64 emulator (WebView 124, 360 dp, portrait and landscape), we scanned the Rust companion’s terminal QR once with the emulated camera, confirmed the computer, sent a text and received a live human reply. We pointed to a note paragraph, sent a note-only annotation and marked the note done. After opting into system alerts, we tapped a generic alert, opened the correct question and answered **Yes** in landscape. Revocation disconnected the phone. Physical phones and Xcode UI remain unverified.
+
+Run [`python3 scripts/check-mobile`](../scripts/check-mobile) from the root for offline contract, bundle, fixture, identity and service checks. The frame bridge CSP regression check requires Node to verify script hashes. They cannot establish runtime parity.
+
+On Unix, run `cargo test -p orbist-mobile` for [pairing, message and card handling, revocation and restart](../crates/mobile/src/tests.rs). Run [`scripts/test-phone`](../scripts/test-phone) for Android and [`scripts/test-ios-phone`](../scripts/test-ios-phone) on macOS for iOS. Use these host tests to check client code against the companion. Camera scanning, layout and notification delivery need separate device checks.
+
+- [iOS CI](../.github/workflows/mobile-ios.yml) uses the `xcode-27` runner with macOS 27, Xcode 27.1 and Go 1.27.4. Run `swift test --package-path ios/Infinitary/InfinitaryKit` for [trust](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/TrustTests.swift) and [takeover](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneTakeOverTests.swift). Follow the workflow for the unsigned Release device build with embedded Tailscale. The [sample UI test](../ios/Infinitary/InfinitaryUITests/PhoneJourney+Sample.swift) and other `PHONE_TEST_HOME` journeys rely on the upstream desktop test server and keyboard harness, absent here.
+- [Android CI](../.github/workflows/mobile-android.yml) uses JDK 21, Go from [go.mod](../android/tailscale/go.mod), SDK platform `android-37.2` and the NDK reported by `scripts/build-android-tailscale.sh --print-ndk-version`. Run `cd android && ./gradlew :kit:test :app:testDebugUnitTest :app:assembleDebug` for JVM and Robolectric tests including [trust](../android/kit/src/test/kotlin/com/orbist/kit/TrustTest.kt) and [takeover](../android/kit/src/test/kotlin/com/orbist/kit/PhoneTakeOverTest.kt), plus a debug APK. Run the [sample journey](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/SampleJourney.kt) on a fresh emulator with a hardware keyboard.
+
+Connected alert tests cover [Swift](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/LiveCardAlertTests.swift) and [Kotlin](../android/app/src/test/kotlin/com/orbist/app/LiveCardAlertsTest.kt). See also [iOS sample replies](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneSampleTests.swift), [Android annotations](../android/app/src/test/kotlin/com/orbist/app/CardNotesTest.kt) and [Android screen tests](../android/app/src/test/kotlin/com/orbist/app/PhoneScreensTest.kt).
+
+## Open journeys
+
+On both platforms, verify sample isolation. Scan once, confirm the computer and reject a reused code or mismatched identity. Exchange messages, answer a question and review an annotated reply after reconnecting. Rotate a narrow phone with the keyboard open and check that the composer and card actions stay reachable. Check alert opt-in, denial and opt-out with a new card. Revoke the phone and try to reconnect.
+
+With a production coordinator, switch Global → project A → project B and back. Check conversation, drafts and decision scope. Revoke access offline and verify queued actions fail on reconnect. Against an older peer, explain unsupported capabilities and suppress those calls. Interrupt a reply during [failover](product.md#n05), reject stale authority and verify [one durable effect](product.md#n06). Record platform, build, peer version and results against the [acceptance map](acceptance.md). Host tests and native builds alone cannot establish takeover, background push or [store delivery](release.md).
+
+### Private artifacts
+
+PRs and main pushes run only the workflows whose paths match, including shared iOS fixtures and message catalogs for Android. For client tests against Rust, both workflows watch `crates/mobile/src/**`, `crates/mobile/Cargo.toml` and `rust-toolchain.toml`. Each also watches its own host test script. Manual runs and matching platform tags also upload private Actions artifacts. The `ios-v*` and `android-v*` build jobs never publish releases or submit to stores.
+
+Tags matching `mobile-vX.Y.Z` start the separate [combined store workflow](../.github/workflows/mobile-release.yml) for `dev.orbist.ios` and `dev.orbist.android`. See the [release guide](release.md) for signing and test tracks.
+
+- `ios-vX.Y.Z` or manual runs produce `orbist-ios-unsigned` containing an unsigned IPA. Device installation requires separate signing and provisioning.
+- `android-v*` or manual runs produce an APK and AAB in `orbist-android-unsigned` by default. Only a manual run on main with `sign` enabled can produce `orbist-android-signed`. Before enabling it, restrict the `android-signing` GitHub environment to main, require reviewers and store both secrets only there. Set `ORBIST_UPLOAD_KEYSTORE_BASE64` to the base64-encoded PKCS12 upload keystore with alias `upload` and `ORBIST_UPLOAD_KEY_PASSWORD` to its shared store and key password. Keep the keystore outside Git.
+
+For [Play Store signing](../packaging/play-store/README.md), set `ANDROID_KEYSTORE_PATH` to the decoded JKS path and supply `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. This path takes precedence over `ORBIST_UPLOAD_KEYSTORE`.
+
+## Parity gaps
+
+The [pinned Android ledger](https://github.com/datamonsterr/infinitary-apps/blob/9a264649d50f83aa83a28be23c86149672cfe161/docs/android.md#the-parity-ledger) leaves 20 journeys open against [iOS](https://github.com/datamonsterr/infinitary-apps/blob/9a264649d50f83aa83a28be23c86149672cfe161/docs/ios.md). Preserve those gaps until verified.
+
+- Cards and focus — `cards-merge`, `cards-revise`, `cards-top-bar`, `project-filter-cards`, `cards-swipe`, `cards-place`, `cards-notes`, `cards-drafts`, `cards-carried`.
+- Interaction — `scene-drift`, `keyboard-scrolling`, `keyboard-ways-out`, `talk-tasks`, `talk-compose`, `rest`.
+- Platform and recovery — `settings-pages`, `languages`, `fold`, `move-reach`, `weak-link`.
+
+Also verify plan and batch setup cards omitted from `CardQuestionsJourney`, and separately check widget and shortcut coverage. A named upstream journey records test source only.
+
+## Provenance and refresh
+
+The [fork at 9a264649](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161) supplies both apps, tests and generated outputs. Preserve [original notices](../notices), [iOS notices](../ios/Infinitary/InfinitaryApp/Notices) and [Android licenses](../android/app/src/main/assets/licenses). Review [Swift dependencies](../ios/Infinitary/InfinitaryKit/Package.swift), [Swift pins](../ios/Infinitary/InfinitaryKit/Package.resolved), the [Gradle catalog](../android/gradle/libs.versions.toml), [Go checksums](../android/tailscale/go.sum) and both Tailscale builders ([iOS](../scripts/build-phone-tailscale.sh), [Android](../scripts/build-android-tailscale.sh)) together.
+
+Android tests also read the imported [message catalogs](../src/shared/i18n/messages) and [Swift fixtures](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures). Keep [Android kit fixtures](../android/kit/src/test/resources/fixtures) and [app fixtures](../android/app/src/test/resources/fixtures) at the same revision. [Generated files](../.gitattributes) include contract bindings, strings, themes, card and panel bundles, Settings words and scene and conversation data. Xcode bundles generated JavaScript directly. Archived TypeScript in `CardRuntime` and `SettingsRuntime` imports desktop sources absent here. Generated outputs are pinned snapshots from the fork's [generators](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161/scripts).
+
+Set `INFINITARY_DIR` to a checkout containing the pin. Export into a fresh directory with Bash.
+
+```sh
+pin=9a264649d50f83aa83a28be23c86149672cfe161
+stage=$(mktemp -d)
+git -C "$INFINITARY_DIR" archive "$pin" ios android src/shared/i18n/messages \
+  scripts/build-{phone,android}-tailscale.sh .gitattributes | tar -x -C "$stage"
+```
+
+Compare with the previous pin and apply reviewed changes together. Preserve Orbist package paths, identity, service restrictions, signing defaults and notices. Exclude service configuration and credentials. For regenerated outputs use the fork's generators in a disposable checkout. On a baseline change update pins, regenerate the inventory per its header and review ledger changes. Run offline and native checks and record remaining gaps.

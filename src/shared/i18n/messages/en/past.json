@@ -1,0 +1,14 @@
+{
+  "pastEndingAnOption": "an option",
+  "pastEndingAuthorWithdrawal": "Withdrawn by its author",
+  "pastEndingChosenAutomatically": "Decided automatically: {label}",
+  "pastEndingCrewmateChose": "Its crewmate chose {label}",
+  "pastEndingDismissed": "Closed without choosing",
+  "pastEndingDuplicate": "Closed as a duplicate",
+  "pastEndingFirstmateChose": "Your first mate chose {label}",
+  "pastEndingHostWithdrawal": "Taken down by the app",
+  "pastEndingSettledByReply": "Settled by your reply",
+  "pastEndingTaskRetired": "Taken down when the task ended",
+  "pastEndingUnknown": "Closed",
+  "pastEndingYouChose": "You chose {label}"
+}

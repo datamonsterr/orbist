@@ -1,0 +1,114 @@
+{
+  "projectsAddressDiffers": "L’app a trouvé dans le dossier de ce projet une adresse différente de celle qu’elle a enregistrée.",
+  "projectsAddressKept": "Tant que vous n’appliquez pas la modification, le projet garde son adresse enregistrée.",
+  "projectsContributionBuildLocally": {
+    "plural": "count",
+    "one": "{count} tâche de {project} se fait désormais en local, sans demande de tirage.",
+    "many": "{count} tâches de {project} se font désormais en local, sans demande de tirage.",
+    "other": "{count} tâches de {project} se font désormais en local, sans demande de tirage."
+  },
+  "projectsHost": "l’hébergeur du projet",
+  "projectsMoveAfterNew": "Un projet à part ({key})",
+  "projectsMoveAfterRevive": "De nouveau son propre projet ({key})",
+  "projectsMoveApply": "Appliquer le déplacement",
+  "projectsMoveAsks": {
+    "plural": "count",
+    "one": "Votre second demande à déplacer ce dépôt. Rien ne bouge tant que vous n’avez pas cliqué sur « Appliquer le déplacement ».",
+    "many": "Votre second demande à déplacer ces dépôts. Rien ne bouge tant que vous n’avez pas cliqué sur « Appliquer le déplacement ».",
+    "other": "Votre second demande à déplacer ces dépôts. Rien ne bouge tant que vous n’avez pas cliqué sur « Appliquer le déplacement »."
+  },
+  "projectsMoveAutomations": {
+    "plural": "count",
+    "one": "{count} automatisation portant sur les projets qui quittent la liste porte ensuite sur {project}.",
+    "many": "{count} d’automatisations portant sur les projets qui quittent la liste portent ensuite sur {project}.",
+    "other": "{count} automatisations portant sur les projets qui quittent la liste portent ensuite sur {project}."
+  },
+  "projectsMoveColumnAfter": "Après votre clic",
+  "projectsMoveColumnNow": "Projet actuel",
+  "projectsMoveColumnRepository": "Dépôt",
+  "projectsMoveDirections": "Les consignes enregistrées pour un dépôt de {project} s’appliquent ensuite à chacun d’eux, ceux-ci compris.",
+  "projectsMoveFileRules": {
+    "plural": "count",
+    "one": "{count} automatisation issue des fichiers des dépôts déplacés passe à {project} désactivée ; réactive-la là-bas.",
+    "many": "{count} d’automatisations issues des fichiers des dépôts déplacés passent à {project} désactivées ; réactive chacune là-bas.",
+    "other": "{count} automatisations issues des fichiers des dépôts déplacés passent à {project} désactivées ; réactive chacune là-bas."
+  },
+  "projectsMoveFinishedTasks": {
+    "plural": "count",
+    "one": "{count} tâche terminée suit, clé conservée.",
+    "many": "{count} de tâches terminées suivent, clés conservées.",
+    "other": "{count} tâches terminées suivent, clés conservées."
+  },
+  "projectsMoveKeeps": "Chacun garde son nom, son dossier et ses réglages.",
+  "projectsMoveLeaves": {
+    "plural": "count",
+    "one": "Ce projet quitte la liste des projets, et personne ne pourra reprendre sa clé :",
+    "many": "Ces {count} de projets quittent la liste des projets, et personne ne pourra reprendre leurs clés :",
+    "other": "Ces {count} projets quittent la liste des projets, et personne ne pourra reprendre leurs clés :"
+  },
+  "projectsMoveListMore": {
+    "plural": "count",
+    "one": "{first} et {count} autre",
+    "many": "{first} et {count} autres",
+    "other": "{first} et {count} autres"
+  },
+  "projectsMoveListTwo": "{first} et {second}",
+  "projectsMoveNoOpenTask": "Aucune tâche ouverte ne bouge.",
+  "projectsMoveNoTask": "Aucune tâche ne bouge.",
+  "projectsMoveNotNow": "Pas maintenant",
+  "projectsMoveOpenTasks": {
+    "plural": "count",
+    "one": "{count} tâche ouverte rejoint {project}, clé conservée :",
+    "many": "{count} de tâches ouvertes rejoignent {project}, clés conservées :",
+    "other": "{count} tâches ouvertes rejoignent {project}, clés conservées :"
+  },
+  "projectsMoveTitleInto": "Déplacer {repositories} dans {project} ?",
+  "projectsMoveTitleOwn": "Déplacer {repositories} dans un projet à part ?",
+  "projectsPickerAll": "Tous les projets",
+  "projectsPickerCancel": "Annuler",
+  "projectsPickerClear": "Effacer",
+  "projectsPickerCount": {
+    "plural": "count",
+    "one": "{count} sur {total} choisi",
+    "many": "{count} sur {total} choisis",
+    "other": "{count} sur {total} choisis"
+  },
+  "projectsPickerList": "Projets",
+  "projectsPickerNoMatch": "Aucun projet ne correspond",
+  "projectsPickerNone": "Choisissez au moins un projet",
+  "projectsPickerSave": "Enregistrer",
+  "projectsPickerSearch": "Chercher par nom ou clé",
+  "projectsPickerSelectShown": "Choisir tous ceux affichés",
+  "projectsPickerSelected": "Projets choisis",
+  "projectsSetupBatchAdd": "Ajouter les projets",
+  "projectsSetupBatchLead": "Votre second demande à ajouter ces projets. Décochez ceux que vous voulez ignorer ou ouvrez une ligne pour modifier ses réglages. Rien ne change tant que vous n’avez pas cliqué sur « Ajouter les projets ».",
+  "projectsSetupBatchListLegend": "Projets à ajouter",
+  "projectsSetupBatchSuggested": "Suggéré",
+  "projectsSetupBatchTitle": {
+    "plural": "count",
+    "one": "Ajouter {count} projet ?",
+    "many": "Ajouter {count} projets ?",
+    "other": "Ajouter {count} projets ?"
+  },
+  "projectsSetupBatchWork": "Une fois ajoutés, votre second lance ce travail : {work}",
+  "projectsSetupDeliveryDirectPr": "Demandes de tirage",
+  "projectsSetupDeliveryLocalOnly": "Fusion locale",
+  "projectsSetupDeliveryQueuePr": "Demandes de tirage groupées",
+  "projectsSetupLeftFolder": "Son dossier est encore dans votre dossier de projets, donc l’ajouter lie ce dossier au lieu de cloner le projet une deuxième fois.",
+  "projectsSetupWorkLead": "« Démarrer » ajoute {name} à vos projets et un équipier commence le travail. Rien ne change tant que vous n’avez pas cliqué sur « Démarrer ».",
+  "projectsSetupWorkLeadInto": "« Démarrer » ajoute le dépôt {name} à {project} (clé {key}) et un équipier commence le travail. Rien ne change tant que vous n’avez pas cliqué sur « Démarrer ».",
+  "projectsSetupWorkStart": "Démarrer",
+  "projectsSetupWorkSuggested": "Réglages suggérés · {delivery} · {autonomy} · {care}",
+  "projectsSetupWorkTitleClone": "{work} dans un clone de {name} ?",
+  "projectsSetupWorkTitleFolder": "{work} dans {name} ?",
+  "projectsSetupWorkTitleNew": "{work} dans un nouveau projet ?",
+  "projectsTagCount": {
+    "plural": "count",
+    "one": "{count} projet",
+    "many": "{count} de projets",
+    "other": "{count} projets"
+  },
+  "projectsTagTitle": "Affiché seulement dans {projects}",
+  "projectsWorkingBranchMissing": "{branch} n’est pas une branche là où ce projet vit, donc le travail ne peut pas en partir.",
+  "projectsWorkingBranchUpdate": "{name} doit être mis à jour avant qu’un nouveau travail puisse partir de {branch}."
+}

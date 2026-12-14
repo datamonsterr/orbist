@@ -1,0 +1,26 @@
+{
+  "composerContinueWriting": "متابعة الكتابة",
+  "composerFileOver1gb": "يتجاوز هذا الملف 1 جيجابايت، وهو الحد الأقصى لما يمكن لعضو الطاقم نسخه.",
+  "composerFilesBudget": "تحمل الرسالة حتى {max} ميغابايت من الملفات معًا.",
+  "composerFolderNotProject": "تعذّرت إضافة هذا المجلد كمشروع.",
+  "composerFolderProject": "هذا المجلد من مشاريعك بالفعل.",
+  "composerHintFeedback": "{command}: أخبر صانع Orbist بمشكلة أو فكرة",
+  "composerHintReplaces": "يستبدل ·",
+  "composerHintSendsAsNew": "يرسل كرسالة جديدة",
+  "composerLines": {
+    "plural": "count",
+    "zero": "{count} سطر",
+    "one": "{count} سطر",
+    "two": "{count} سطران",
+    "few": "{count} أسطر",
+    "many": "{count} سطرًا",
+    "other": "{count} سطر"
+  },
+  "composerPictureTooBig": "هذه الصورة كبيرة جدًا، لذا لم تُضف. يمكن أن يصل حجم كل صورة إلى {max} ميغابايت.",
+  "composerPicturesBudget": "تحمل الرسالة حتى {max} ميغابايت من الصور معًا.",
+  "composerReplacesLast": "تحل محل آخر رسالة لك",
+  "composerTextTooBig": "هذا النص كبير جدًا، لذا لم يُضف. يمكن أن يصل حجم النص الملصق إلى {max} ميغابايت.",
+  "composerTooLargeForHome": "هذه الرسالة أطول من أن تُرسل إلى الحاسوب الآخر دفعة واحدة. أرسل معها صورًا أقل أو ملفات أقصر، أو حدّث Orbist هناك.",
+  "composerTooLongShorten": "النص أطول من أن يُرسل. اختصره أولًا.",
+  "composerWordsOnly": "يمكن إرسال الكلمات فقط حتى يتم تحديث Orbist. أزل الصور والملفات لإرسال هذه الرسالة."
+}

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+<!-- INF-4794: card pushes; the app's own keychain group stays first, so its other keys stay where they are, and the push group second is the only one it shares with its notification part (docs/ios.md, "Card pushes"). -->
+<!-- INF-7417: the glance group third is the only one it shares with its widget part, which reads the record drawn on the Home Screen (docs/ios.md, "The Home Screen widget"). -->
+<key>keychain-access-groups</key><array><string>$(AppIdentifierPrefix)dev.orbist.ios</string><string>$(AppIdentifierPrefix)dev.orbist.ios.push</string><string>$(AppIdentifierPrefix)dev.orbist.ios.glance</string></array>
+</dict></plist>

@@ -1,0 +1,5 @@
+{
+  "bootOffRunAgain": "شغّل هذا مرة أخرى لإيقافه.",
+  "bootOffStopRefusedLinux": "لم يعد Orbist يبدأ عند تشغيل الكمبيوتر باسم {user}، لكن systemd لم يوقف التشغيل الجاري الآن: {reason}",
+  "bootOffStopRefusedMac": "لم يوقف launchd تشغيل Orbist، لذا ما زال يبدأ عند تشغيل الكمبيوتر باسم {user}: {reason}"
+}

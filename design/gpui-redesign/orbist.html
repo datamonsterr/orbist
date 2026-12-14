@@ -406,7 +406,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     <div class="projectbar row" id="projectbar">
       <div class="project-scroll"><div class="project-list" id="projects" role="tablist" aria-label="First mates"></div></div>
       <button class="icon-button" type="button" id="add-project" aria-label="Add project" title="Add project"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg></button>
-      <button class="plain switcher-button" type="button" id="open-switcher" aria-label="Switch first mate by recent use" title="Switch first mate by recent use"><svg class="i" aria-hidden="true"><use href="#i-switch"/></svg><span class="action-text">Switch first mate</span><kbd data-key="."></kbd></button>
+      <button class="plain switcher-button" type="button" id="open-switcher" aria-label="Switch first mate by recent use" title="Switch first mate by recent use"><svg class="i" aria-hidden="true"><use href="#i-switch"/></svg><span class="action-text">Switch first mate</span> <kbd data-key="."></kbd></button>
     </div>
   </header>
 
@@ -684,8 +684,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if (!point) return "";
       const [x, y, label] = point;
       const name = escape(item.name);
-      const aria = escape(`${key}, ${item.agent}, ${item.name}, ${states[item.state]}`);
-      return `<button class="pod pod-${item.state} caption-${label}" type="button" style="--x:${x / 8.8}%;--y:${y / 3.5}%;--size:${sizes[item.size]}px" data-task="${key}" aria-label="${aria}">${icon("agent-" + item.mark)}${item.state === "landed" ? icon("check", "i landed-mark") : ""}${label === "none" ? "" : `<span class="pod-caption" aria-hidden="true"><span>${item.state === "landed" ? "Landed" : name}</span><span class="mono">${key} · ${item.state === "landed" ? "✓" : states[item.state]}</span></span>`}</button>`;
+      const landed = item.state === "landed";
+      const caption = landed ? "Landed" : name;
+      const captionDetail = landed ? key : `${key} · ${states[item.state]}`;
+      const aria = `${caption} ${captionDetail}, ${landed ? name + ", " : ""}${item.agent}`;
+      return `<button class="pod pod-${item.state} caption-${label}" type="button" style="--x:${x / 8.8}%;--y:${y / 3.5}%;--size:${sizes[item.size]}px" data-task="${key}" aria-label="${aria}">${icon("agent-" + item.mark)}${landed ? icon("check", "i landed-mark") : ""}${label === "none" ? "" : `<span class="pod-caption" aria-hidden="true"><span>${caption}</span> <span class="mono">${captionDetail}</span></span>`}</button>`;
     }).join("");
     $("rail-crew").innerHTML = lineup.slice(0, 6).map(key => {
       const item = task(key);
@@ -1192,6 +1195,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   });
 
   document.querySelectorAll("[data-key]").forEach(key => key.textContent = keyPrefix + key.dataset.key);
+  $("open-search").setAttribute("aria-label", "Search " + keyPrefix + "K");
+  $("open-switcher").setAttribute("aria-label", "Switch first mate " + keyPrefix + ".");
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing) return;
     const modified = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;

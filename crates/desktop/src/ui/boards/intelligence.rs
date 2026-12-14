@@ -89,7 +89,7 @@ fn pace(account: &Account) -> AnyElement {
         .relative()
         .h(px(4.0))
         .rounded_full()
-        .bg(theme::hover())
+        .bg(theme::track())
         .child(
             div()
                 .h_full()

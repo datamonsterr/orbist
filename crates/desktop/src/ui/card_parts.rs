@@ -259,7 +259,7 @@ pub fn allowance_bars(rows: &[Fact]) -> Vec<AnyElement> {
                     .flex_1()
                     .h(px(8.0))
                     .rounded_full()
-                    .bg(theme::hover())
+                    .bg(theme::track())
                     .child(div().h_full().w(relative(filled)).rounded_full().bg(color)),
                 )
                 .child(mono(value, 11.5).text_color(color))

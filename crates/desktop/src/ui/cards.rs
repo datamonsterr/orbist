@@ -1059,7 +1059,7 @@ pub fn detail(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     .bg(if step < crew.steps_done {
                         theme::accent()
                     } else {
-                        theme::hover()
+                        theme::track()
                     })
             });
             let color = state_color(crew.state);

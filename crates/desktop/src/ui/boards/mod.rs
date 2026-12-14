@@ -127,11 +127,7 @@ pub fn switch(label: &str, on: bool, intent: Intent, cx: &mut Context<Shell>) ->
         .h(px(20.0))
         .rounded_full()
         .border_1()
-        .border_color(if on {
-            theme::accent()
-        } else {
-            theme::hairline_strong()
-        })
+        .border_color(if on { theme::accent() } else { theme::edge() })
         .bg(if on {
             theme::accent_fill()
         } else {

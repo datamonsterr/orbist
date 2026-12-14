@@ -15,7 +15,7 @@ pub fn steps(share: u8) -> impl IntoElement {
                 .bg(if step < share / 10 {
                     theme::accent()
                 } else {
-                    theme::hover()
+                    theme::track()
                 })
         }))
 }

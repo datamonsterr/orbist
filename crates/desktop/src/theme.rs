@@ -54,7 +54,8 @@ tokens! {
     text = 0x00e9_eef8 / 0x0014_1b2d,
     muted = 0x0098_a4bd / 0x003a_4560,
     quiet = 0x007a_86a0 / 0x0055_617c,
-    idle = 0x005d_6884 / 0x009a_a6bd,
+    idle = 0x005d_6884 / 0x005f_6b85,
+    track = 0x0016_1c30 / 0x0076_829c,
     accent = 0x007f_dcff / 0x001a_6f95,
     core = 0x00e9_f8ff / 0x000b_4f73,
     ember = 0x00ff_a257 / 0x00a8_5410,
@@ -75,6 +76,8 @@ veils! {
     composer = 0x0a0e_18b3 / 0xffff_ffcc,
     scrim = 0x0507_0dc4 / 0xe1e8_f4cc,
     danger_edge = 0xff6b_5266 / 0xbd36_2066,
+    edge = 0x96b4_ff3d / 0x7682_9cff,
+    queued = 0x7fdc_ff80 / 0x1a6f_95d9,
     clear = 0x0000_0000 / 0x0000_0000,
 }
 

@@ -467,7 +467,7 @@ fn plan(crew: &Crewmate) -> AnyElement {
         let (fill, text) = match state {
             StepState::Done => (theme::accent(), theme::text()),
             StepState::Current => (theme::ember(), theme::text()),
-            StepState::Waiting | StepState::Failed => (theme::hover(), theme::quiet()),
+            StepState::Waiting | StepState::Failed => (theme::track(), theme::quiet()),
         };
         div()
             .flex_1()

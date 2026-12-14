@@ -301,7 +301,7 @@ fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<A
                         .flex_1()
                         .h(px(4.0))
                         .rounded_full()
-                        .bg(theme::hover())
+                        .bg(theme::track())
                         .child(
                             div()
                                 .h_full()

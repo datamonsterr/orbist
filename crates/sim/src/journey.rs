@@ -197,10 +197,11 @@ impl Sim {
     }
 }
 impl Sim {
-    pub fn act(&mut self, _device: &str, _action: Action<'_>) -> Result<(), Unsupported> {
-        Err(Unsupported("action"))
+    pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
+        self.world.act(device, action)
     }
-    pub fn history(&self, _device: &str, _record: Record<'_>) -> Result<Vec<String>, Unsupported> {
-        Err(Unsupported("history"))
+
+    pub fn history(&self, device: &str, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
+        self.world.history(device, record)
     }
 }

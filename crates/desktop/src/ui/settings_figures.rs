@@ -6,7 +6,7 @@ use gpui::{
 use super::common::{control, heading, icon, mono, size_of};
 use super::draw::Brush;
 use crate::pages::{Figure, WEEK};
-use crate::sources::{Spend, Visibility};
+use crate::sources::Visibility;
 use crate::theme;
 
 pub fn meter(share: u8, tick: Option<u8>, alert: bool) -> impl IntoElement {
@@ -64,107 +64,6 @@ fn boxed() -> gpui::Div {
         .border_1()
         .border_color(theme::hairline())
         .bg(theme::surface())
-}
-
-fn readouts(values: &[(String, String)]) -> AnyElement {
-    boxed()
-        .flex()
-        .flex_wrap()
-        .gap(px(16.0))
-        .children(values.iter().enumerate().map(|(index, (label, value))| {
-            control(("readout", index), Role::Group, format!("{label}: {value}"))
-                .flex_1()
-                .flex()
-                .flex_col()
-                .gap(px(8.0))
-                .child(heading(label))
-                .child(mono(value.clone(), 20.0))
-        }))
-        .into_any_element()
-}
-
-fn days(spends: &[Spend]) -> AnyElement {
-    let last = spends.len().saturating_sub(1);
-    boxed()
-        .flex()
-        .items_end()
-        .gap(px(6.0))
-        .h(px(180.0))
-        .children(spends.iter().enumerate().map(|(index, spend)| {
-            control(
-                ("day", index),
-                Role::Image,
-                format!("{}: {}", spend.label, spend.amount),
-            )
-            .flex_1()
-            .h_full()
-            .flex()
-            .flex_col()
-            .justify_end()
-            .items_center()
-            .gap(px(6.0))
-            .child(
-                div()
-                    .w_full()
-                    .h(px(f32::from(spend.share) * 1.2))
-                    .rounded(px(3.0))
-                    .bg(if index == last {
-                        theme::accent()
-                    } else {
-                        theme::idle()
-                    }),
-            )
-            .child(mono(spend.label.clone(), 11.0).text_color(theme::quiet()))
-        }))
-        .into_any_element()
-}
-
-fn shares(spends: &[Spend]) -> AnyElement {
-    let color = |index: usize| {
-        if index == 0 {
-            theme::accent()
-        } else {
-            theme::idle()
-        }
-    };
-    boxed()
-        .flex()
-        .flex_col()
-        .gap(px(12.0))
-        .child(
-            div()
-                .flex()
-                .gap(px(2.0))
-                .h(px(12.0))
-                .children(spends.iter().enumerate().map(|(index, spend)| {
-                    div()
-                        .h_full()
-                        .w(relative(f32::from(spend.share) / 100.0))
-                        .rounded(px(3.0))
-                        .bg(color(index))
-                })),
-        )
-        .child(
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(20.0))
-                .children(spends.iter().enumerate().map(|(index, spend)| {
-                    control(
-                        ("share", index),
-                        Role::Label,
-                        format!("{}: {}", spend.label, spend.amount),
-                    )
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .text_size(size_of(13.0))
-                    .child(div().size(px(8.0)).rounded(px(2.0)).bg(color(index)))
-                    .child(spend.label.clone())
-                    .child(mono(format!("{}%", spend.share), 12.0).text_color(theme::quiet()))
-                })),
-        )
-        .into_any_element()
 }
 
 fn week(time: &str, chosen: [bool; 7]) -> AnyElement {
@@ -340,9 +239,6 @@ fn window(left: &[Visibility], right: &[Visibility]) -> AnyElement {
 
 pub fn figure(figure: &Figure) -> AnyElement {
     match figure {
-        Figure::Readouts(values) => readouts(values),
-        Figure::Days(spends) => days(spends),
-        Figure::Shares(spends) => shares(spends),
         Figure::Week(time, chosen) => week(time, *chosen),
         Figure::Hub(nodes) => hub(nodes),
         Figure::Window(left, right) => window(left, right),

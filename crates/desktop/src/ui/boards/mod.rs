@@ -1,5 +1,6 @@
 mod appearance;
 mod intelligence;
+mod usage;
 
 use gpui::{
     AnyElement, Context, Div, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
@@ -40,6 +41,7 @@ pub fn view(
         | SettingsTab::Models
         | SettingsTab::Routing
         | SettingsTab::Limits => Some(intelligence::view(shell, state, cx)),
+        SettingsTab::Usage => Some(usage::view(shell, state, cx)),
         _ => None,
     }
 }

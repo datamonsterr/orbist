@@ -6,11 +6,12 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Appearance, AppearanceSource, AutomationSource, Device, DeviceBoard,
-    DeviceSource, Integration, IntegrationSource, IntelligenceBoard, IntelligenceSource, Level,
-    ModelBoard, ModelSlot, ModelSource, ObserveSource, PanelEntry, PanelSource, ProjectSettings,
-    ProjectSource, REASONING, Rule, Runbook, RunbookSource, Secret, SecretBoard, SecretSource,
-    Server, Shortage, Spend, Standby, TaskRoute, Trace, Turn, UsageBoard, UsageSource, Visibility,
+    Account, AccountChange, Amount, Appearance, AppearanceSource, AutomationSource, Day, Device,
+    DeviceBoard, DeviceSource, Integration, IntegrationSource, IntelligenceBoard,
+    IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource,
+    PanelEntry, PanelSource, ProjectSettings, ProjectSource, REASONING, Rule, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, TaskRoute,
+    TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, Visibility, WorkShare,
 };
 
 pub struct FixtureSettings {
@@ -495,34 +496,199 @@ impl ModelSource for FixtureSettings {
     }
 }
 
+const WORKS: [&str; 4] = ["All", "First mate", "orbist", "docs-site"];
+
+fn amount(tokens: &str, cost: &str) -> Amount {
+    Amount {
+        tokens: tokens.to_owned(),
+        cost: cost.to_owned(),
+    }
+}
+
+fn date(ago: u16) -> String {
+    let day = 14_i32 - i32::from(ago);
+    match day {
+        1.. => format!("Dec {day}"),
+        -29..=0 => format!("Nov {}", 30 + day),
+        -60..=-30 => format!("Oct {}", 61 + day),
+        _ => format!("Sep {}", 91 + day),
+    }
+}
+
+fn daily(days: u16) -> Vec<Day> {
+    (0..days)
+        .rev()
+        .map(|ago| {
+            let share = u8::try_from(30 + (u32::from(ago) * 37 + 25) % 70).unwrap_or(50);
+            let tokens = if ago == 0 {
+                394
+            } else {
+                u32::from(share) * 7 + 2
+            };
+            Day {
+                date: date(ago),
+                amount: amount(
+                    &format!("{tokens}k"),
+                    &format!("${}.{:02}", tokens / 400, tokens % 100),
+                ),
+                share,
+            }
+        })
+        .collect()
+}
+
+fn model_spend(
+    model: &str,
+    provider: &str,
+    spent: Amount,
+    share: u8,
+    parts: [&str; 4],
+) -> ModelSpend {
+    let [input, output, read, write] = parts;
+    ModelSpend {
+        model: model.to_owned(),
+        provider: provider.to_owned(),
+        amount: spent,
+        share,
+        parts: [
+            (input.to_owned(), 100),
+            (output.to_owned(), 17),
+            (read.to_owned(), 64),
+            (write.to_owned(), 12),
+        ],
+    }
+}
+
+fn task_spend(
+    key: &str,
+    title: &str,
+    provider: &str,
+    spent: Amount,
+    rank: u32,
+    tone: Tone,
+) -> TaskSpend {
+    TaskSpend {
+        key: key.to_owned(),
+        title: title.to_owned(),
+        provider: provider.to_owned(),
+        amount: spent,
+        rank,
+        tone,
+    }
+}
+
 impl UsageSource for FixtureSettings {
-    fn usage(&self, days: u16) -> UsageBoard {
-        let spend = |label: &str, amount: &str, share| Spend {
-            label: label.to_owned(),
-            amount: amount.to_owned(),
+    fn works(&self) -> Vec<String> {
+        owned(&WORKS)
+    }
+    fn usage(&self, days: u16, work: usize) -> UsageBoard {
+        let share = |name: &str, share| WorkShare {
+            name: name.to_owned(),
             share,
         };
+        let mut work_shares = vec![
+            share("First mate", 34),
+            share("orbist", 38),
+            share("docs-site", 19),
+            share("Other work", 9),
+        ];
+        if let Some(chosen) = WORKS.get(work).filter(|_| work > 0) {
+            work_shares.retain(|entry| entry.name == *chosen);
+        }
         UsageBoard {
-            total: format!("$42.10 in {days} days"),
-            tokens: "3.4M tokens".to_owned(),
-            tasks: "31 tasks".to_owned(),
-            days: vec![
-                spend("Mon", "$6.20", 70),
-                spend("Tue", "$8.80", 100),
-                spend("Wed", "$3.10", 35),
-                spend("Thu", "$5.00", 57),
-            ],
-            work: vec![
-                spend("orbist", "$30.40", 72),
-                spend("First mate", "$11.70", 28),
-            ],
+            days,
+            total: amount("18.4M", "$42.10"),
+            per_day: amount("613k", "$1.40"),
+            per_task: amount("219k", "$1.36"),
+            daily: daily(days),
+            work: work_shares,
             models: vec![
-                spend("claude-sonnet-5-5", "2.1M", 62),
-                spend("gpt-5.5", "1.3M", 38),
+                model_spend(
+                    "gpt-5.5-codex",
+                    "Codex",
+                    amount("7.0M", "$17.80"),
+                    100,
+                    ["3.6M", "629k", "2.3M", "420k"],
+                ),
+                model_spend(
+                    "claude-sonnet-5-5",
+                    "Claude",
+                    amount("5.7M", "$15.10"),
+                    81,
+                    ["2.9M", "510k", "2.0M", "290k"],
+                ),
+                model_spend(
+                    "gemini-3-pro",
+                    "Antigravity",
+                    amount("3.1M", "$5.90"),
+                    44,
+                    ["1.8M", "240k", "900k", "160k"],
+                ),
+                model_spend(
+                    "composer-2",
+                    "Cursor",
+                    amount("1.7M", "$3.30"),
+                    24,
+                    ["1.0M", "150k", "480k", "70k"],
+                ),
             ],
             recent: vec![
-                spend("Fit routing on one row", "$1.84, estimated", 30),
-                spend("Codex output truncation", "$0.62, estimated", 10),
+                task_spend(
+                    "FM3K-112",
+                    "Fit routing on one row",
+                    "Codex",
+                    amount("307k", "$1.84"),
+                    307,
+                    Tone::Fine,
+                ),
+                task_spend(
+                    "FM3K-108",
+                    "Compact record routing",
+                    "Claude",
+                    amount("475k", "$2.40"),
+                    475,
+                    Tone::Fine,
+                ),
+                task_spend(
+                    "FM3K-097",
+                    "Fix session copy symlinks",
+                    "Cursor",
+                    amount("77k", "$0.31"),
+                    77,
+                    Tone::Failed,
+                ),
+                task_spend(
+                    "FM3K-121",
+                    "Codex output truncation",
+                    "Codex",
+                    amount("981k", "$0.62"),
+                    981,
+                    Tone::Warning,
+                ),
+                task_spend(
+                    "FM3K-104",
+                    "Linked tool usage",
+                    "Claude",
+                    amount("184k", "$0.95"),
+                    184,
+                    Tone::Fine,
+                ),
+                task_spend(
+                    "FM3K-099",
+                    "Trim the onboarding copy",
+                    "Antigravity",
+                    amount("96k", "$0.22"),
+                    96,
+                    Tone::Fine,
+                ),
+                task_spend(
+                    "FM3K-093",
+                    "Add the export button",
+                    "Claude",
+                    amount("140k", "$0.70"),
+                    140,
+                    Tone::Fine,
+                ),
             ],
             shortages: vec![Shortage {
                 affected: "FM3K-118 and FM3K-120".to_owned(),

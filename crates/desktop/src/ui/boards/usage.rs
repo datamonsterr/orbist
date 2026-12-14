@@ -1,0 +1,418 @@
+use gpui::{
+    AnyElement, Context, IntoElement, ParentElement, Role, SharedString, Styled, div, px, relative,
+    svg,
+};
+
+use super::super::Shell;
+use super::super::common::{control, dot, heading, icon, mono, size_of};
+use super::{Head, act, card, divided, dropdown, link, row, section, segmented};
+use crate::model::Provider;
+use crate::pages::{Intent, PageState, UsageView};
+use crate::sources::{PERIODS, Shortage, TaskSpend, Tone, UsageBoard};
+use crate::theme;
+
+fn part(share: u8) -> gpui::DefiniteLength {
+    relative(f32::from(share.min(100)) / 100.0)
+}
+
+fn agent(provider: &str) -> AnyElement {
+    let path = Provider::ALL
+        .into_iter()
+        .find(|known| known.name() == provider)
+        .map_or("marks/pi.svg", Provider::mark_path);
+    svg()
+        .path(path)
+        .size(px(14.0))
+        .flex_none()
+        .text_color(theme::muted())
+        .into_any_element()
+}
+
+fn controls(
+    shell: &Shell,
+    state: &PageState,
+    board: &UsageBoard,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let labelled = |name: &str, body: AnyElement| {
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(heading(name))
+            .child(body)
+    };
+    let shown = segmented(
+        "Show usage as",
+        vec![
+            ("Tokens".to_owned(), Intent::ShowCost(false)),
+            ("Estimated $".to_owned(), Intent::ShowCost(true)),
+        ],
+        usize::from(state.usage.dollars),
+        cx,
+    );
+    let period = segmented(
+        "Period",
+        PERIODS
+            .iter()
+            .map(|days| (format!("{days} days"), Intent::Period(*days)))
+            .collect(),
+        PERIODS
+            .iter()
+            .position(|days| *days == board.days)
+            .unwrap_or(1),
+        cx,
+    );
+    let works = shell.sources().works();
+    let current = works
+        .get(state.usage.work)
+        .cloned()
+        .unwrap_or_else(|| "All".to_owned());
+    let options = works
+        .into_iter()
+        .enumerate()
+        .map(|(index, name)| (name, Intent::UsageWork(index)))
+        .collect();
+    let work = dropdown("Work", &current, options, state, cx);
+    let wrapped = act("Wrapped", Intent::Ask("Show my Wrapped".to_owned()), cx)
+        .h(px(30.0))
+        .px(px(14.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::accent())
+        .bg(theme::accent_fill())
+        .text_size(size_of(13.0))
+        .child(icon("star", 13.0, theme::accent()))
+        .child("Wrapped");
+    div()
+        .flex()
+        .flex_wrap()
+        .items_end()
+        .gap(px(16.0))
+        .child(labelled("Show usage as", shown))
+        .child(labelled("Period", period))
+        .child(labelled("Work", work))
+        .child(div().flex_1())
+        .child(wrapped)
+        .into_any_element()
+}
+
+fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
+    let total = if view.dollars {
+        format!("Spent: {} in {} days", board.total.cost, board.days)
+    } else {
+        format!(
+            "Total: {} tokens in {} days",
+            board.total.tokens, board.days
+        )
+    };
+    let figures = [
+        ("Total", total, board.total.shown(view.dollars)),
+        (
+            "Per day",
+            format!("Per day: {}", board.per_day.shown(view.dollars)),
+            board.per_day.shown(view.dollars),
+        ),
+        (
+            "Per task",
+            format!("Per task: {}", board.per_task.shown(view.dollars)),
+            board.per_task.shown(view.dollars),
+        ),
+    ]
+    .map(|(name, spoken, value)| {
+        control(SharedString::from(spoken.clone()), Role::Group, spoken)
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(8.0))
+            .child(heading(name))
+            .child(mono(value.to_owned(), 24.0))
+    });
+    card()
+        .flex_row()
+        .p(px(16.0))
+        .gap(px(16.0))
+        .children(figures)
+        .into_any_element()
+}
+
+fn chart(board: &UsageBoard, view: UsageView) -> AnyElement {
+    let last = board.daily.len().saturating_sub(1);
+    let bars = board.daily.iter().enumerate().map(|(index, day)| {
+        let spoken = format!("{}: {}", day.date, day.amount.shown(view.dollars));
+        control(("day", index), Role::Image, spoken)
+            .flex_1()
+            .h_full()
+            .flex()
+            .flex_col()
+            .justify_end()
+            .child(
+                div()
+                    .w_full()
+                    .h(part(day.share))
+                    .rounded(px(2.0))
+                    .bg(if index == last {
+                        theme::accent()
+                    } else {
+                        theme::idle()
+                    }),
+            )
+    });
+    let ends = board.daily.first().zip(board.daily.last());
+    card()
+        .p(px(16.0))
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .items_end()
+                .gap(px(if board.daily.len() > 40 { 1.0 } else { 3.0 }))
+                .h(px(130.0))
+                .children(bars),
+        )
+        .children(ends.map(|(first, newest)| {
+            div()
+                .flex()
+                .justify_between()
+                .child(mono(first.date.clone(), 11.0).text_color(theme::quiet()))
+                .child(
+                    mono(
+                        format!("{} · {}", newest.date, newest.amount.shown(view.dollars)),
+                        11.0,
+                    )
+                    .text_color(theme::muted()),
+                )
+        }))
+        .into_any_element()
+}
+
+fn shade(index: usize) -> gpui::Hsla {
+    match index {
+        0 => theme::accent(),
+        1 => theme::accent().opacity(0.6),
+        2 => theme::violet(),
+        _ => theme::idle(),
+    }
+}
+
+fn went(board: &UsageBoard) -> AnyElement {
+    let bar = div()
+        .flex()
+        .gap(px(2.0))
+        .h(px(10.0))
+        .children(board.work.iter().enumerate().map(|(index, work)| {
+            div()
+                .h_full()
+                .w(part(work.share))
+                .rounded(px(3.0))
+                .bg(shade(index))
+        }));
+    let keys = board.work.iter().enumerate().map(|(index, work)| {
+        let spoken = format!("{}: {}%", work.name, work.share);
+        control(("share", index), Role::Label, spoken)
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .text_size(size_of(13.0))
+            .child(div().size(px(8.0)).rounded(px(2.0)).bg(shade(index)))
+            .child(work.name.clone())
+            .child(mono(format!("{}%", work.share), 12.0).text_color(theme::quiet()))
+    });
+    card()
+        .p(px(16.0))
+        .gap(px(12.0))
+        .child(bar)
+        .child(div().flex().flex_wrap().gap(px(20.0)).children(keys))
+        .into_any_element()
+}
+
+fn models(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    let rows: Vec<_> = board
+        .models
+        .iter()
+        .enumerate()
+        .map(|(index, model)| {
+            let value = model.amount.shown(view.dollars).to_owned();
+            act(
+                format!("{}: {value}", model.model),
+                Intent::UsageModel(index),
+                cx,
+            )
+            .justify_start()
+            .gap(px(12.0))
+            .h(px(44.0))
+            .px(px(16.0))
+            .child(agent(&model.provider))
+            .child(mono(model.model.clone(), 12.5).w(px(160.0)).flex_none())
+            .child(
+                div()
+                    .flex_1()
+                    .h(px(4.0))
+                    .rounded_full()
+                    .bg(theme::hover())
+                    .child(
+                        div()
+                            .h_full()
+                            .w(part(model.share))
+                            .rounded_full()
+                            .bg(theme::accent().opacity(0.7)),
+                    ),
+            )
+            .child(mono(value, 12.5).w(px(60.0)).flex_none())
+            .into_any_element()
+        })
+        .collect();
+    let mut blocks = vec![section(
+        if view.dollars {
+            "Cost per model"
+        } else {
+            "Tokens per model"
+        },
+        divided(rows),
+    )];
+    if let Some(model) = board.models.get(view.model) {
+        let details = ["Input", "Output", "Cache read", "Cache write"]
+            .into_iter()
+            .zip(&model.parts)
+            .enumerate()
+            .map(|(index, (name, (value, share)))| {
+                row(format!("{name}: {value}"))
+                    .flex_nowrap()
+                    .min_h(px(38.0))
+                    .child(div().w(px(100.0)).text_size(size_of(13.0)).child(name))
+                    .child(
+                        div()
+                            .flex_1()
+                            .h(px(4.0))
+                            .rounded_full()
+                            .bg(theme::hover())
+                            .child(
+                                div()
+                                    .h_full()
+                                    .w(part(*share))
+                                    .rounded_full()
+                                    .bg(shade(if index == 0 { 0 } else { 3 })),
+                            ),
+                    )
+                    .child(mono(value.clone(), 12.0).w(px(60.0)))
+                    .into_any_element()
+            });
+        blocks.push(section(
+            &format!("{} details", model.model),
+            divided(details),
+        ));
+    }
+    blocks
+}
+
+fn task_row(task: &TaskSpend, view: UsageView) -> AnyElement {
+    let color = match task.tone {
+        Tone::Fine => theme::accent(),
+        Tone::Warning => theme::ember(),
+        Tone::Failed => theme::lava(),
+    };
+    let value = task.amount.shown(view.dollars);
+    let spoken = if view.dollars {
+        format!("{}: {value}, estimated", task.title)
+    } else {
+        format!("{}: {value} tokens", task.title)
+    };
+    row(spoken)
+        .flex_nowrap()
+        .min_h(px(44.0))
+        .child(dot(color, 7.0))
+        .child(
+            mono(task.key.clone(), 11.5)
+                .w(px(70.0))
+                .text_color(theme::quiet()),
+        )
+        .child(
+            div()
+                .flex_1()
+                .text_size(size_of(13.5))
+                .child(task.title.clone()),
+        )
+        .child(agent(&task.provider))
+        .child(mono(value.to_owned(), 12.5).w(px(56.0)).text_color(color))
+        .into_any_element()
+}
+
+fn recent(board: &UsageBoard, view: UsageView, cx: &mut Context<Shell>) -> AnyElement {
+    let mut tasks: Vec<&TaskSpend> = board.recent.iter().collect();
+    if view.costliest {
+        tasks.sort_by_key(|task| std::cmp::Reverse(task.rank));
+    }
+    let shown = if view.all { tasks.len() } else { 5 };
+    let sort = segmented(
+        "Sort",
+        vec![
+            ("Newest".to_owned(), Intent::SortByCost(false)),
+            ("Highest cost".to_owned(), Intent::SortByCost(true)),
+        ],
+        usize::from(view.costliest),
+        cx,
+    );
+    let more = link(
+        "Recent tasks: See more",
+        if view.all { "See less" } else { "See more" },
+        Intent::MoreTasks,
+        cx,
+    );
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(div().flex().justify_end().child(sort))
+        .child(divided(
+            tasks
+                .into_iter()
+                .take(shown)
+                .map(|task| task_row(task, view)),
+        ))
+        .child(div().flex().justify_center().child(more))
+        .into_any_element()
+}
+
+fn shortage(shortage: &Shortage) -> AnyElement {
+    let resets = shortage
+        .resets
+        .clone()
+        .unwrap_or_else(|| "time unknown".to_owned());
+    let rows = [
+        ("Affected", shortage.affected.clone()),
+        ("Shortfall", shortage.shortfall.clone()),
+        ("Resets", resets),
+        ("Remedy", shortage.remedy.clone()),
+    ]
+    .map(|(name, value)| {
+        let spoken = format!("{name}: {value}");
+        control(SharedString::from(spoken.clone()), Role::Group, spoken)
+            .flex()
+            .gap(px(10.0))
+            .text_size(size_of(12.5))
+            .child(div().w(px(70.0)).text_color(theme::quiet()).child(name))
+            .child(value)
+    });
+    card()
+        .p(px(12.0))
+        .gap(px(4.0))
+        .border_color(theme::ember().opacity(0.5))
+        .children(rows)
+        .into_any_element()
+}
+
+pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    let view = state.usage;
+    let board = shell.sources().usage(state.period, view.work);
+    let mut body = vec![controls(shell, state, &board, cx)];
+    body.extend(board.shortages.iter().map(shortage));
+    body.push(totals(&board, view));
+    body.push(section("Daily usage", chart(&board, view)));
+    body.push(section("Where it went", went(&board)));
+    body.extend(models(&board, view, cx));
+    body.push(section("Recent tasks", recent(&board, view, cx)));
+    (
+        Head::new("Usage", "What the crew spent, by day, work and model."),
+        body,
+    )
+}

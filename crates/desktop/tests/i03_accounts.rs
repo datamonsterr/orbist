@@ -39,6 +39,7 @@ fn models_and_usage_explain_routes_and_cost(cx: &mut TestAppContext) {
     let mode = shell.read_with(cx, |shell, _| shell.sources().models().routing_mode);
     assert_eq!(mode, 1);
     show_settings(&shell, cx, SettingsTab::Usage);
+    click(cx, "Show usage as: Estimated $");
     assert_seen(
         cx,
         &[

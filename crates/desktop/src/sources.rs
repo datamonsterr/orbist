@@ -172,21 +172,67 @@ pub trait ModelSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Spend {
-    pub label: String,
-    pub amount: String,
+pub struct Amount {
+    pub tokens: String,
+    pub cost: String,
+}
+
+impl Amount {
+    #[must_use]
+    pub fn shown(&self, dollars: bool) -> &str {
+        if dollars { &self.cost } else { &self.tokens }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Day {
+    pub date: String,
+    pub amount: Amount,
     pub share: u8,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WorkShare {
+    pub name: String,
+    pub share: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ModelSpend {
+    pub model: String,
+    pub provider: String,
+    pub amount: Amount,
+    pub share: u8,
+    pub parts: [(String, u8); 4],
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tone {
+    Fine,
+    Warning,
+    Failed,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskSpend {
+    pub key: String,
+    pub title: String,
+    pub provider: String,
+    pub amount: Amount,
+    pub rank: u32,
+    pub tone: Tone,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
-    pub total: String,
-    pub tokens: String,
-    pub tasks: String,
-    pub days: Vec<Spend>,
-    pub work: Vec<Spend>,
-    pub models: Vec<Spend>,
-    pub recent: Vec<Spend>,
+    pub days: u16,
+    pub total: Amount,
+    pub per_day: Amount,
+    pub per_task: Amount,
+    pub daily: Vec<Day>,
+    pub work: Vec<WorkShare>,
+    pub models: Vec<ModelSpend>,
+    pub recent: Vec<TaskSpend>,
     pub shortages: Vec<Shortage>,
 }
 
@@ -201,7 +247,8 @@ pub struct Shortage {
 pub const PERIODS: [u16; 3] = [7, 30, 90];
 
 pub trait UsageSource {
-    fn usage(&self, days: u16) -> UsageBoard;
+    fn usage(&self, days: u16, work: usize) -> UsageBoard;
+    fn works(&self) -> Vec<String>;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

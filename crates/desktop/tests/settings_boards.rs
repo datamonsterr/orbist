@@ -100,3 +100,32 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
     assert_seen(cx, &["Setting Usage reporting"]);
     assert!(!seen(cx, "Helper: Decisions"));
 }
+
+#[gpui::test]
+fn usage_has_the_boards_sections(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Usage);
+    assert_seen(
+        cx,
+        &[
+            "Show usage as: Tokens",
+            "Work: All",
+            "Wrapped",
+            "Total: 18.4M tokens in 30 days",
+            "Per day: 613k",
+            "Per task: 219k",
+            "Dec 14: 394k",
+            "First mate: 34%",
+            "gpt-5.5-codex: 7.0M",
+            "Cache write: 420k",
+            "Fix session copy symlinks: 77k tokens",
+        ],
+    );
+    click(cx, "claude-sonnet-5-5: 5.7M");
+    assert_seen(cx, &["Cache write: 290k"]);
+    assert!(!seen(cx, "Add the export button: 140k tokens"));
+    click(cx, "Recent tasks: See more");
+    assert_seen(cx, &["Add the export button: 140k tokens"]);
+    click(cx, "Work: All");
+    click(cx, "Work option: orbist");
+    assert!(!seen(cx, "First mate: 34%"));
+}

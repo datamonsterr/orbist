@@ -5,7 +5,7 @@ use crate::flows::{
 use crate::model::Provider;
 use crate::sources::{
     APP_FONTS, AUTONOMY, AccountChange, Appearance, CODE_FONTS, DELIVERIES, LANGUAGES, ModelSlot,
-    PERIODS, READING_FONTS, STYLES, Server, SettingsSources, Spend, Visibility,
+    READING_FONTS, STYLES, Server, SettingsSources, Visibility,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -88,6 +88,11 @@ pub enum Intent {
     Refresh,
     Account(String, AccountChange),
     Period(u16),
+    ShowCost(bool),
+    UsageWork(usize),
+    SortByCost(bool),
+    UsageModel(usize),
+    MoreTasks,
     EndAccess(String),
     Pause(String, bool),
     ShowCommand(String),
@@ -182,9 +187,6 @@ impl Row {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Figure {
-    Readouts(Vec<(String, String)>),
-    Days(Vec<Spend>),
-    Shares(Vec<Spend>),
     Week(String, [bool; 7]),
     Hub(Vec<(String, String)>),
     Window(Vec<Visibility>, Vec<Visibility>),
@@ -251,6 +253,16 @@ pub struct PageState {
     pub shown_actions: Option<String>,
     pub observe: Observe,
     pub menu: Option<String>,
+    pub usage: UsageView,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct UsageView {
+    pub dollars: bool,
+    pub work: usize,
+    pub costliest: bool,
+    pub model: usize,
+    pub all: bool,
 }
 
 impl Default for PageState {
@@ -262,6 +274,7 @@ impl Default for PageState {
             shown_actions: None,
             observe: Observe::default(),
             menu: None,
+            usage: UsageView::default(),
         }
     }
 }
@@ -393,6 +406,11 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Refresh => sources.refresh_accounts(),
         Intent::Account(id, change) => sources.change_account(id, *change),
         Intent::Period(days) => state.period = *days,
+        Intent::ShowCost(cost) => state.usage.dollars = *cost,
+        Intent::UsageWork(work) => state.usage.work = *work,
+        Intent::SortByCost(cost) => state.usage.costliest = *cost,
+        Intent::UsageModel(model) => state.usage.model = *model,
+        Intent::MoreTasks => state.usage.all = !state.usage.all,
         Intent::EndAccess(name) => sources.end_access(name),
         Intent::Pause(name, paused) => sources.set_paused(name, *paused),
         Intent::ShowCommand(name) => {
@@ -432,11 +450,11 @@ pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
         | SettingsTab::Intelligence
         | SettingsTab::Models
         | SettingsTab::Routing
-        | SettingsTab::Limits => return None,
+        | SettingsTab::Limits
+        | SettingsTab::Usage => return None,
         SettingsTab::Panels => panels(sources),
         SettingsTab::Projects => projects(sources),
         SettingsTab::ProjectPage(index) => project_page(sources, index)?,
-        SettingsTab::Usage => usage(sources, state.period),
         SettingsTab::Runbooks => runbooks(sources),
         SettingsTab::Automation => automation(sources),
         SettingsTab::AutomationRule(index) => rule(sources, index)?,
@@ -606,58 +624,6 @@ fn project_page(sources: &dyn SettingsSources, index: usize) -> Option<Page> {
             ),
         ],
     ))
-}
-
-fn bars(icon: &'static str, spends: Vec<Spend>) -> Vec<Row> {
-    spends
-        .into_iter()
-        .map(|spend| Row::new(icon, spend.label, spend.amount).share(spend.share))
-        .collect()
-}
-
-fn usage(sources: &dyn SettingsSources, period: u16) -> Page {
-    let board = sources.usage(period);
-    let warnings = board
-        .shortages
-        .into_iter()
-        .flat_map(|shortage| {
-            let resets = shortage.resets.unwrap_or_else(|| "time unknown".to_owned());
-            [
-                Row::new("alert", "Affected", shortage.affected).alert(),
-                Row::new("alert", "Shortfall", shortage.shortfall).alert(),
-                Row::new("clock", "Resets", resets).alert(),
-                Row::new("intelligence", "Remedy", shortage.remedy).alert(),
-            ]
-        })
-        .collect();
-    page(
-        "Usage",
-        "What the work cost. Estimates are marked.",
-        vec![
-            list(
-                "Range",
-                vec![Row::new("clock", "Period", "").control(choice(
-                    &PERIODS,
-                    |days| format!("{days} days"),
-                    Intent::Period,
-                    period,
-                ))],
-            ),
-            list("Running low", warnings),
-            drawn(
-                "Totals",
-                Figure::Readouts(vec![
-                    ("Spent".to_owned(), board.total),
-                    ("Tokens".to_owned(), board.tokens),
-                    ("Tasks".to_owned(), board.tasks),
-                ]),
-            ),
-            drawn("Each day", Figure::Days(board.days)),
-            drawn("Where it went", Figure::Shares(board.work)),
-            list("By model", bars("intelligence", board.models)),
-            list("Recent tasks", bars("board", board.recent)),
-        ],
-    )
 }
 
 fn runbooks(sources: &dyn SettingsSources) -> Page {

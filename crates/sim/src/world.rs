@@ -71,6 +71,7 @@ pub(crate) struct World {
     pub(crate) faults: BTreeMap<String, String>,
     pub(crate) custodian: Custodian,
     pub(crate) small: SmallModel,
+    pub(crate) waiting: Vec<(String, Option<String>)>,
     pub(crate) typed: BTreeMap<String, Vec<String>>,
     pub(crate) now: u64,
     pub(crate) settings: Settings,

@@ -117,6 +117,20 @@ impl Sim {
                     .map_err(|_| FAILED)
             }
             "lose fence ack" => Ok(()),
+            "delay apply" => {
+                self.world
+                    .faults
+                    .insert(device.to_owned(), fault.to_owned());
+                Ok(())
+            }
+            "unsupported tool" => {
+                self.world
+                    .faults
+                    .insert(device.to_owned(), fault.to_owned());
+                let mut journal = self.world.journal(&self.world.home)?;
+                orbist_engine::execution::record_unsupported(&mut journal, device, "tool")
+                    .map_err(|_| FAILED)
+            }
             _ => Err(Unsupported("fault")),
         }
     }

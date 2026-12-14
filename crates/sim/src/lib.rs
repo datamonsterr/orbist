@@ -156,6 +156,7 @@ impl Sim {
         }
         if result.is_ok() {
             self.world.apply_settings(name)?;
+            self.drain()?;
         }
         result
     }

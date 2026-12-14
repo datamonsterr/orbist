@@ -56,8 +56,8 @@ pub use routing::{
 };
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
-    Setting, SettingError, acknowledge_setting, edit_setting, pending_setting, resolve_setting,
-    setting,
+    Compatibility, Setting, SettingError, acknowledge_setting, compatibility, edit_setting,
+    pending_setting, record_applied, record_unsupported, resolve_setting, setting,
 };
 pub use system::SystemInstall;
 pub use usage::{Reporter, Usage};

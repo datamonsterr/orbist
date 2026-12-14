@@ -49,6 +49,11 @@ impl Sim {
             Action::Launch(_) => {}
             Action::Place(task, machine) => self.launch(task, Some(machine))?,
             Action::Batch(tasks) => self.batch(tasks)?,
+            Action::Apply(_) => {
+                self.world.faults.remove(device);
+                self.world.apply_settings(device)?;
+                self.drain()?;
+            }
             Action::Configure(subject, value) => return self.tune(subject, value),
             Action::Limit(subject, resource, value) => self.limit(subject, resource, value)?,
             Action::Demand(task, resource, value) => self.require_demand(task, resource, value)?,

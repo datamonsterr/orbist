@@ -19,6 +19,7 @@ use super::{
     models::{Model, SlotError, launch_model},
     placement::{Machine, Need, Unplaced, place},
     quota::{Allowance, allowance, costs},
+    settings::compatibility,
 };
 use crate::journal;
 
@@ -475,7 +476,13 @@ fn eligible<'a>(
         if launch.pinned.is_some_and(|pin| pin != id) {
             continue;
         }
-        let only = BTreeMap::from([(id, station.machine.clone())]);
+        let known = compatibility(journal, id)?;
+        let machine = Machine {
+            applied: known.applied,
+            unsupported: known.unsupported,
+            ..station.machine.clone()
+        };
+        let only = BTreeMap::from([(id, machine)]);
         match place(launch.task, launch.needs, launch.portable, &only, None) {
             Ok(placement) => {
                 let worker = worker(journal, home, station, &held, launch.hour)?;
@@ -583,7 +590,7 @@ pub fn route(
         .iter()
         .filter_map(|need| match need {
             Need::Account(account) => Some(account.as_str()),
-            Need::Capability(_) => None,
+            Need::Capability(_) | Need::Setting { .. } => None,
         })
         .collect();
     let Choices {

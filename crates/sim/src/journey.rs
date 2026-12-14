@@ -616,6 +616,7 @@ impl Sim {
             Record::Held => world.held(device),
             Record::Journal(effect) => world.trail(device, effect),
             Record::Queue => self.queued_work(device),
+            Record::Pending => world.pending_settings(),
             Record::Disclosures => self.disclosures(device),
             Record::Logs => Ok(world.log.clone()),
             Record::Effects => Ok(world.service.effects(device, &world.home)),

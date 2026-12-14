@@ -1,4 +1,4 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbist_domain::tasks::TaskId;
 use orbist_engine::{
@@ -18,10 +18,14 @@ impl Sim {
     }
 
     pub(super) fn require_access(&mut self, task: &str, need: &str) -> bool {
-        let need = match need.strip_prefix("account:") {
-            Some(account) => Need::Account(account.to_owned()),
+        let need = match need.split_once(':') {
+            Some(("account", account)) => Need::Account(account.to_owned()),
+            Some((name, value)) if self.world.configured(name) => Need::Setting {
+                name: name.to_owned(),
+                value: value.to_owned(),
+            },
             None if need == "secret" => Need::Capability(need.to_owned()),
-            None => return false,
+            _ => return false,
         };
         self.world
             .needs
@@ -36,6 +40,31 @@ impl Sim {
     }
 
     pub(super) fn launch(&mut self, task: &str, pinned: Option<&str>) -> Result<(), Unsupported> {
+        let Some(refusal) = self.attempt_launch(task, pinned)? else {
+            return Ok(());
+        };
+        if !self.world.waiting.iter().any(|(known, _)| known == task) {
+            self.world
+                .waiting
+                .push((task.to_owned(), pinned.map(str::to_owned)));
+        }
+        self.world.refuse(&self.home, &refusal)
+    }
+
+    pub(crate) fn drain(&mut self) -> Result<(), Unsupported> {
+        for (task, pinned) in self.world.waiting.clone() {
+            if self.attempt_launch(&task, pinned.as_deref())?.is_none() {
+                self.world.waiting.retain(|(known, _)| *known != task);
+            }
+        }
+        Ok(())
+    }
+
+    fn attempt_launch(
+        &mut self,
+        task: &str,
+        pinned: Option<&str>,
+    ) -> Result<Option<String>, Unsupported> {
         let needs = self.world.needs.get(task).cloned().unwrap_or_default();
         let mut journal = self.world.journal(&self.world.home)?;
         let mut portable = BTreeSet::new();
@@ -61,6 +90,8 @@ impl Sim {
                     .filter(|(device, _)| device == name)
                     .map(|(_, account)| account.clone())
                     .collect(),
+                applied: BTreeMap::new(),
+                unsupported: BTreeSet::new(),
             };
             let peer = self
                 .nodes
@@ -93,11 +124,11 @@ impl Sim {
             &mut self.world.small,
         ) {
             Ok(routed) => routed,
-            Err(Blocked::Running) => return Ok(()),
+            Err(Blocked::Running) => return Ok(None),
             Err(Blocked::Journal(_)) => return Err(FAILED),
             Err(blocked) => {
                 execution::queue(&mut journal, task).map_err(|_| FAILED)?;
-                return self.world.refuse(&self.home, &blocked.to_string());
+                return Ok(Some(blocked.to_string()));
             }
         };
         let key = self.node_key(&routed.machine)?;
@@ -110,7 +141,7 @@ impl Sim {
         )
         .map_err(|_| FAILED)?;
         self.world.orders.push((routed.machine, order));
-        Ok(())
+        Ok(None)
     }
 
     pub(super) fn owners(&self, task: &str) -> Vec<String> {

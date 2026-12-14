@@ -1,3 +1,4 @@
+mod comparison;
 mod disclosure;
 mod gate;
 mod hooks;
@@ -10,6 +11,7 @@ mod usage;
 
 use orbist_protocol::Order;
 
+pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,

@@ -6,7 +6,7 @@ use gpui_component::input::Input;
 
 use super::Shell;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
-use super::stage::{crew_pod, state_color};
+use super::stage::{crew_pod, glow, state_color};
 use super::stages;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Crewmate};
@@ -99,27 +99,51 @@ pub fn stage(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     }
 }
 
-pub fn greeting(shell: &Shell) -> AnyElement {
-    let starts = [
-        "Move my projects over",
-        "Set up this computer",
-        "Look through a folder",
-        "Tell me what you can do",
-    ]
-    .into_iter()
-    .enumerate()
-    .map(|(index, text)| {
+pub const STARTS: [(&str, &str); 3] = [
+    ("Work in a folder on my computer", "folder"),
+    ("Build something new", "plus"),
+    ("Find something out", "search"),
+];
+
+pub fn start(typed: &str) -> Option<&'static str> {
+    let number = typed.parse::<usize>().ok()?.checked_sub(1)?;
+    STARTS.get(number).map(|(text, _)| *text)
+}
+
+pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let starts = STARTS.iter().enumerate().map(|(index, (text, glyph))| {
         let number = (index + 1).to_string();
+        let text = *text;
         button(("start", index), labelled(text, &number))
-            .justify_between()
-            .w(px(360.0))
-            .h(px(36.0))
-            .px(px(12.0))
+            .flex_col()
+            .gap(px(8.0))
+            .w(px(200.0))
+            .h(px(104.0))
+            .p(px(12.0))
+            .rounded(px(14.0))
             .border_1()
             .border_color(theme::hairline())
-            .child(text)
+            .child(icon(glyph, 22.0, theme::accent()))
+            .child(div().text_size(size_of(12.5)).text_center().child(text))
             .child(keycap(number))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.start_with(text, window, cx);
+            }))
     });
+    let tiles = div().flex().gap(px(10.0)).children(starts);
+    let migrate = button("migrate", "Move my projects over")
+        .gap(px(6.0))
+        .px(px(12.0))
+        .h(px(30.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline())
+        .text_size(size_of(12.5))
+        .text_color(theme::muted())
+        .child("→ Move my projects over")
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.start_with("Move my projects over", window, cx);
+        }));
     let composer = div()
         .w(px(560.0))
         .h(px(48.0))
@@ -130,7 +154,24 @@ pub fn greeting(shell: &Shell) -> AnyElement {
         .px(px(16.0))
         .flex()
         .items_center()
-        .child(Input::new(&shell.composer).appearance(false));
+        .gap(px(10.0))
+        .child(icon("brand", 18.0, theme::accent()))
+        .child(
+            div()
+                .flex_1()
+                .child(Input::new(&shell.composer).appearance(false)),
+        );
+    let hero = control("first-mate-hero", Role::Image, "First mate")
+        .size(px(88.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::accent().opacity(0.5))
+        .bg(theme::accent().opacity(0.08))
+        .shadow(glow(theme::accent_glow().opacity(0.35), 40.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon("brand", 44.0, theme::accent()));
     div()
         .flex_1()
         .h_full()
@@ -138,7 +179,8 @@ pub fn greeting(shell: &Shell) -> AnyElement {
         .flex_col()
         .items_center()
         .justify_center()
-        .gap(px(10.0))
+        .gap(px(14.0))
+        .child(hero)
         .child(
             control("greeting", Role::Heading, "What should we work on first?")
                 .text_size(size_of(32.0))
@@ -147,10 +189,24 @@ pub fn greeting(shell: &Shell) -> AnyElement {
         .child(
             div()
                 .text_color(theme::muted())
-                .child("Tell me in the message box. Or start with one:"),
+                .child("Tell me in the message box."),
         )
-        .children(starts)
+        .child(
+            div()
+                .text_size(size_of(11.0))
+                .text_color(theme::quiet())
+                .child("OR START WITH ONE:"),
+        )
+        .child(tiles)
+        .child(div().w(px(560.0)).h(px(1.0)).bg(theme::hairline()))
+        .child(migrate)
         .child(composer)
+        .child(
+            div()
+                .text_size(size_of(11.5))
+                .text_color(theme::quiet())
+                .child("1–3 pick a start"),
+        )
         .into_any_element()
 }
 

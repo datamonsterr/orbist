@@ -59,11 +59,6 @@ fn prepared(prepare: Prepare) -> State {
     }
 }
 
-fn details(shell: &mut Shell, _: &mut Window, cx: &mut Context<Shell>) {
-    shell.toggle_detail(0, cx);
-    shell.toggle_detail(1, cx);
-}
-
 fn card_state(name: &str) -> Option<State> {
     Some(match name {
         "stack-open" => open(Overlay::Cards),
@@ -83,7 +78,7 @@ fn card_state(name: &str) -> Option<State> {
         },
         "card-attention" => cards(vec![cases::allowance(), cases::sign_in()], None),
         "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
-        "card-merge" => cards(vec![cases::merge()], Some(details)),
+        "card-merge" => cards(vec![cases::merge()], None),
         "card-guide" => cards(vec![cases::questions()], None),
         "card-tradeoff" => cards(vec![cases::tradeoff()], None),
         "card-preview" => cards(vec![cases::prototype()], None),

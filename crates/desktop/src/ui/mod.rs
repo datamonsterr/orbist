@@ -1,3 +1,4 @@
+mod card_parts;
 mod cards;
 mod chrome;
 mod common;
@@ -257,9 +258,15 @@ impl Shell {
                     InputEvent::Focus | InputEvent::Blur => {}
                 },
             ),
-            cx.subscribe_in(&composer, window, |shell, state, event, _, cx| {
+            cx.subscribe_in(&composer, window, |shell, state, event, window, cx| {
                 if matches!(event, InputEvent::Change) {
-                    shell.session.set_draft(state.read(cx).value().to_string());
+                    let value = state.read(cx).value().to_string();
+                    let start = shell.quiet().then(|| views::start(&value)).flatten();
+                    if let Some(start) = start {
+                        shell.start_with(start, window, cx);
+                    } else {
+                        shell.session.set_draft(value);
+                    }
                 }
                 if matches!(event, InputEvent::Focus) {
                     shell.session.focus_composer();
@@ -367,6 +374,18 @@ impl Shell {
             }
         }
         cx.notify();
+    }
+
+    pub(crate) fn quiet(&self) -> bool {
+        self.workspace
+            .first_mate(self.session.active())
+            .is_some_and(|mate| mate.crew.is_empty() && mate.history.is_empty())
+    }
+
+    pub(crate) fn start_with(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.set_draft(text.to_owned());
+        self.show_first_mate(window, cx);
+        self.composer.focus_handle(cx).focus(window, cx);
     }
 
     fn show_first_mate(&mut self, window: &mut Window, cx: &mut Context<Self>) {

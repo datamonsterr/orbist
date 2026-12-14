@@ -183,7 +183,7 @@ Boards: `Crd-*`, `Notes`, `Viz`.
 Under reduced motion every animation takes a zero duration; state still reads from place and shape.
 
 The native shell uses `gpui_component::input::Input` for the composer: sorcar's ui-kit targets `gpui` 0.3.0, while gpui-component 0.13 is built on `gpui-pre` 0.3.16, so their types do not mix.
-Ctrl+J (⌘J) opens the card stack; arrows move between cards and Alt+arrows select a crewmate on the orbit. Alt+1–3 switch list, stack and conversation; Ctrl+Shift+[ and ] move between cards; Ctrl+1–4 pick a choice. Ctrl+Shift+X (⇧⌘X) puts the card aside, Ctrl+Alt+X puts every card aside, Ctrl+Shift+E maximizes the card. A task record switches tabs with 1–7, and the picture viewer resets zoom with 0 or 1.
+Ctrl+J (⌘J) opens the card stack; arrows move between cards and Alt+arrows select a crewmate on the orbit. Alt+1–3 switch list, stack and conversation; Ctrl+Shift+[ and ] move between cards; Ctrl+1–4 pick a choice. Ctrl+Shift+X (⇧⌘X) puts the card aside, Ctrl+Alt+X puts every card aside, Ctrl+Shift+E maximizes the card. A task record switches tabs with 1–7, and the picture viewer resets zoom with 0 or 1. A required action runs its command with Ctrl+R (⌘R) and is marked done with Ctrl+. (⌘.). The empty greeting picks one of its three starts with 1–3.
 
 ## Open decisions
 

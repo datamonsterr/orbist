@@ -153,7 +153,7 @@ fn choose_card_action(cx: &mut TestAppContext) {
             shell.update(cx, |shell, cx| shell.toggle_detail(detail, cx));
         });
     }
-    let merge = format!("Merge, {}", keycap("enter"));
+    let merge = format!("Merge when checks pass, {}", keycap("enter"));
     assert_seen(
         cx,
         &[
@@ -330,7 +330,7 @@ fn accessible_appearance(cx: &mut TestAppContext) {
                 shell.set_scale(Scale::clamped(percent), window, cx);
             });
         });
-        let merge = format!("Merge, {}", keycap("enter"));
+        let merge = format!("Merge when checks pass, {}", keycap("enter"));
         assert_seen(cx, &[&merge, "Risk: Low", "Figure: rows"]);
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
         assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);

@@ -81,7 +81,11 @@ pub fn radar(card: &Card) -> AnyElement {
         let (x, y) = corner(index, 54.0);
         mono(name, 9.0)
             .absolute()
-            .left(px(x - 30.0))
+            .left(px(x - match index {
+                1 => 14.0,
+                4 => 46.0,
+                _ => 30.0,
+            }))
             .top(px(y - 6.0))
             .w(px(60.0))
             .flex()

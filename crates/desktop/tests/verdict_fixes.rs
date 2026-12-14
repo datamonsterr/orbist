@@ -157,3 +157,116 @@ fn keyboard_page_groups_and_opens_the_chosen_row(cx: &mut TestAppContext) {
     assert_seen(cx, &["Record, Search", "Remove, Search", "Reset, Search"]);
     assert!(!seen(cx, "Record, Open cards"));
 }
+
+#[gpui::test]
+fn card_size_steps(cx: &mut TestAppContext) {
+    let (_, cx) = open_cards(cx, vec![cases::sign_in()]);
+    assert_seen(
+        cx,
+        &["Usual size", "Wide size", "Full size", "Maximized size"],
+    );
+    let find = format!("Find in this card, {}", keycap("f"));
+    let narrow = common::center_of(cx, &find);
+    common::click(cx, "Full size");
+    assert!(common::center_of(cx, &find).x < narrow.x);
+    common::click(cx, "Maximized size");
+    let smaller = format!("Smaller, {}", keycap("shift-e"));
+    assert_seen(cx, &[&smaller]);
+}
+
+#[gpui::test]
+fn allowance_is_drawn_as_bars(cx: &mut TestAppContext) {
+    let (_, cx) = open_cards(cx, vec![cases::allowance()]);
+    assert_seen(cx, &["Allowance bar: Claude", "Allowance bar: Codex"]);
+}
+
+#[gpui::test]
+fn required_action_runs_in_terminal_first(cx: &mut TestAppContext) {
+    let card = cases::required_action();
+    assert_eq!(
+        card.primary_action().map(|action| action.label.as_str()),
+        Some("Run in Terminal")
+    );
+    let (shell, cx) = open_cards(cx, vec![card]);
+    let run = format!("Run in Terminal, {}", keycap("r"));
+    assert_seen(
+        cx,
+        &[
+            &run,
+            "Why you: It needs this Mac's keychain; the crew cannot reach it.",
+            "Target: this computer, in the folder orbist",
+            "Copy command",
+        ],
+    );
+    common::click(cx, "Copy command");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("pnpm codesign:local"));
+    press(cx, &primary_key("r"));
+    shell.read_with(cx, |shell, _| {
+        assert_eq!(
+            shell.deck().answer("required"),
+            Some(orbist_desktop::deck::Answer::Action(0))
+        );
+    });
+}
+
+#[gpui::test]
+fn merge_card_splits_the_steps_after_merging(cx: &mut TestAppContext) {
+    let (_, cx) = open_cards(cx, vec![cases::merge()]);
+    let merge = format!("Merge when checks pass, {}", keycap("enter"));
+    assert_seen(
+        cx,
+        &[
+            &merge,
+            "After merging, you need to",
+            "After merging, the crew starts",
+            "Steps only you can do",
+            "Run in Terminal",
+            "only you · 1 step",
+            "the crew cannot see it",
+        ],
+    );
+}
+
+#[gpui::test]
+fn guide_questions_step_back_and_forth(cx: &mut TestAppContext) {
+    let (_, cx) = open_cards(cx, vec![cases::questions()]);
+    assert_seen(cx, &["Question 1 of 3", "Platforms: Not answered"]);
+    common::click(cx, "Next question");
+    assert_seen(cx, &["Question 2 of 3"]);
+    assert!(!seen(cx, "Linux first, Ctrl+1"));
+    common::click(cx, "Previous question");
+    assert_seen(cx, &["Question 1 of 3"]);
+}
+
+#[gpui::test]
+fn tradeoff_names_its_axes_and_choice(cx: &mut TestAppContext) {
+    let (_, cx) = open_cards(cx, vec![cases::tradeoff()]);
+    assert_seen(
+        cx,
+        &[
+            "Axis: speed",
+            "Axis: safety",
+            "Recommended: SQLite, speed 0.6, safety 0.8",
+            "Trait: durable, one local file",
+        ],
+    );
+}
+
+#[gpui::test]
+fn greeting_offers_three_starts(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::greeting());
+    assert_seen(
+        cx,
+        &[
+            "First mate",
+            "Work in a folder on my computer, 1",
+            "Build something new, 2",
+            "Find something out, 3",
+            "Move my projects over",
+        ],
+    );
+    common::click(cx, "Build something new, 2");
+    let text = cx.update(|_, cx| shell.read(cx).composer_text(cx));
+    assert_eq!(text, "Build something new");
+}

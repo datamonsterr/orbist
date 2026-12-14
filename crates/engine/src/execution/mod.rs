@@ -23,6 +23,7 @@ mod routing;
 mod scope;
 mod scrub;
 mod settings;
+mod steering;
 mod system;
 mod tools;
 mod usage;
@@ -96,6 +97,7 @@ pub use settings::{
     Compatibility, Setting, SettingError, acknowledge_setting, compatibility, edit_setting,
     pending_setting, record_applied, record_unsupported, resolve_setting, setting,
 };
+pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
 pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use usage::{Reporter, Usage};

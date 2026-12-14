@@ -137,12 +137,14 @@ pub enum DriveError {
     Io(#[from] io::Error),
 }
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Clone, Copy)]
 pub struct Opening<'a> {
     pub directory: &'a Path,
     pub resume: Option<&'a str>,
     pub instructions: Option<&'a str>,
     pub servers: &'a [Value],
+    pub concurrent: bool,
+    pub steering: Option<&'a dyn Fn() -> Option<String>>,
 }
 
 impl<'a> Opening<'a> {
@@ -153,6 +155,8 @@ impl<'a> Opening<'a> {
             resume: None,
             instructions: None,
             servers: &[],
+            concurrent: true,
+            steering: None,
         }
     }
 
@@ -319,10 +323,32 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
         call(wire, 2, "session/new", &params)?;
         text_of(&answer(wire, 2)?["sessionId"])?
     };
+    drive_prompts(wire, opening, session, text)
+}
+
+fn prompt(wire: &mut impl Wire, id: u64, session: &str, text: &str) -> Result<(), DriveError> {
     let params = json!({ "sessionId": session, "prompt": [{ "type": "text", "text": text }] });
-    call(wire, 3, "session/prompt", &params)?;
+    call(wire, id, "session/prompt", &params)
+}
+
+fn cancel(wire: &mut impl Wire, session: &str) -> Result<(), DriveError> {
+    let params = json!({ "sessionId": session });
+    Ok(wire.send(&json!({ "jsonrpc": "2.0", "method": "session/cancel", "params": params }))?)
+}
+
+fn drive_prompts(
+    wire: &mut impl Wire,
+    opening: &Opening<'_>,
+    session: String,
+    text: &str,
+) -> Result<Turn, DriveError> {
+    prompt(wire, 3, &session, text)?;
+    let mut open = vec![3_u64];
+    let mut next_id = 4;
+    let mut replacement: Option<String> = None;
+    let mut steered: Vec<(u64, String)> = Vec::new();
     let mut reply = String::new();
-    loop {
+    while !open.is_empty() {
         let message = next(wire)?;
         if refuse_request(wire, &message)? {
             continue;
@@ -330,13 +356,35 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
         let update = &message["params"]["update"];
         if update["sessionUpdate"] == "agent_message_chunk" {
             reply.push_str(update["content"]["text"].as_str().unwrap_or_default());
-        } else if message["id"] == 3 {
-            return match message.get("error") {
-                Some(error) => Err(failure(error)),
-                None => Ok(Turn { session, reply }),
-            };
+        }
+        if let Some(id) = message["id"].as_u64().filter(|id| open.contains(id)) {
+            open.retain(|known| *known != id);
+            if let Some(error) = message.get("error") {
+                let Some((_, rejected)) = steered.iter().find(|(known, _)| *known == id) else {
+                    return Err(failure(error));
+                };
+                replacement = Some(rejected.clone());
+                cancel(wire, &session)?;
+            }
+            if let Some(text) = replacement.take_if(|_| open.is_empty()) {
+                prompt(wire, next_id, &session, &text)?;
+                open.push(next_id);
+                next_id += 1;
+            }
+        }
+        if let Some(text) = opening.steering.and_then(|steering| steering()) {
+            if opening.concurrent {
+                prompt(wire, next_id, &session, &text)?;
+                steered.push((next_id, text));
+                open.push(next_id);
+                next_id += 1;
+            } else {
+                cancel(wire, &session)?;
+                replacement = Some(text);
+            }
         }
     }
+    Ok(Turn { session, reply })
 }
 
 fn pi(wire: &mut impl Wire, text: &str) -> Result<Turn, DriveError> {

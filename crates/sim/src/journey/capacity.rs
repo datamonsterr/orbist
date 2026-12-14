@@ -75,6 +75,13 @@ impl Sim {
             Record::Held | Record::Launches if self.drives_natively().unwrap_or_default() => {
                 self.agent_record(record)
             }
+            Record::DriverCalls(agent) => self.acp_calls(agent),
+            Record::Conversation(agent)
+                if self.drives_natively().unwrap_or_default()
+                    || self.native_driver().unwrap_or_default().is_some() =>
+            {
+                self.said(agent)
+            }
             Record::DiscoveredDrivers => self.discovered_drivers(),
             Record::RoleBinding(role) => self.role_bound(role),
             Record::AvailableModels(account) => self.available_models(account),

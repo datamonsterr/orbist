@@ -112,7 +112,6 @@ async fn hold_oversized_toolset() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E25"]
 async fn steer_active_acp() -> Result {
     for agent in ["global", "project:A", "crew"] {
         for concurrent in [true, false] {

@@ -235,6 +235,38 @@ fn append_instructions_to_the_stock_acp_prompt() -> Result<(), DriveError> {
     Ok(())
 }
 
+#[test]
+fn steer_an_open_acp_turn_concurrently_or_by_cancelling() -> Result<(), DriveError> {
+    for concurrent in [true, false] {
+        let done =
+            |id: u64| json!({ "jsonrpc": "2.0", "id": id, "result": { "stopReason": "end_turn" } });
+        let mut wire = Recorded::new(AGY);
+        wire.replies.pop_back();
+        wire.replies.extend([done(3), done(4)]);
+        let pending = std::cell::Cell::new(Some("test first".to_owned()));
+        let steering = || pending.take();
+        let opening = Opening {
+            concurrent,
+            steering: Some(&steering),
+            ..Opening::in_directory(Path::new("/fixture/work"))
+        };
+        converse(Harness::Antigravity, &mut wire, &opening, "build")?;
+        let methods: Vec<&str> = wire
+            .sent
+            .iter()
+            .filter_map(|sent| sent["method"].as_str())
+            .skip(2)
+            .collect();
+        let mut expected = vec!["session/prompt"];
+        if !concurrent {
+            expected.push("session/cancel");
+        }
+        expected.push("session/prompt");
+        assert_eq!(methods, expected);
+    }
+    Ok(())
+}
+
 fn live(harness: Harness) -> Result<(), Box<dyn std::error::Error>> {
     let root = std::env::var("ORBIST_LIVE_ACCOUNT_ROOT")?;
     let launch = native_launch(harness, Path::new(&root)).ok_or(DriveError::Unsupported)?;

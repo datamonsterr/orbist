@@ -3,8 +3,9 @@ use std::path::Path;
 use orbist_engine::execution::{
     AgentError, Harness, Installed, ORBIST_ACTIONS, RoleBinding, Selection, Toolset,
     account_models, agent_launches, bind_role, discovered, driver_name, held_agents, launch_agent,
-    list_account_models, logins, record_discovery, record_login, role_binding, selection,
-    set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting, toolset,
+    list_account_models, logins, prompt_turn, record_discovery, record_login, role_binding,
+    selection, set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting,
+    steer_turn, toolset, transcript,
 };
 
 use super::{Action, Record, Unsupported};
@@ -98,6 +99,25 @@ impl Sim {
                 let mut journal = self.world.journal(&self.world.home)?;
                 set_toolset(&mut journal, agent, &Toolset { tools, limit }).map_err(|_| FAILED)?;
             }
+            Action::Turn(agent, text) if self.speaks_acp(agent)? => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                prompt_turn(&mut journal, agent, text).map_err(|_| FAILED)?;
+            }
+            Action::Steer(agent, text) if self.speaks_acp(agent)? => {
+                let concurrent = !self
+                    .world
+                    .faults
+                    .values()
+                    .any(|fault| fault.contains("concurrent"));
+                let mut journal = self.world.journal(&self.world.home)?;
+                steer_turn(&mut journal, agent, text, text, concurrent).map_err(|_| FAILED)?;
+            }
+            Action::Replay(agent) if self.speaks_acp(agent)? => {}
+            Action::Fault(fault)
+                if fault.contains("concurrent") || fault == "lose steering acknowledgement" =>
+            {
+                self.world.faults.insert(fault.to_owned(), fault.to_owned());
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -120,6 +140,32 @@ impl Sim {
         }
         listed.sort();
         Ok(listed)
+    }
+
+    fn speaks_acp(&self, agent: &str) -> Result<bool, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        let launched = agent_launches(&journal)
+            .map_err(|_| FAILED)?
+            .iter()
+            .any(|launch| {
+                launch.agent == agent
+                    && launch.command.first().is_some_and(|name| name == "agy acp")
+            });
+        let pinned = self.native_driver()?.as_deref() == Some("agy acp")
+            && selection(&journal, agent).map_err(|_| FAILED)?.is_some();
+        Ok(launched || pinned)
+    }
+
+    pub(super) fn said(&self, agent: &str) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        Ok(transcript(&journal, agent)
+            .map_err(|_| FAILED)?
+            .conversation)
+    }
+
+    pub(super) fn acp_calls(&self, agent: &str) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        Ok(transcript(&journal, agent).map_err(|_| FAILED)?.calls)
     }
 
     pub(super) fn drives_natively(&self) -> Result<bool, Unsupported> {
@@ -147,9 +193,10 @@ impl Sim {
             }
             Record::AcpRequests(agent) => find(agent)
                 .and_then(|launch| launch.instructions.as_ref())
-                .map_or_else(Vec::new, |append| {
-                    vec![format!("_meta.antigravity.systemPrompt.append={append}")]
-                }),
+                .map(|append| format!("_meta.antigravity.systemPrompt.append={append}"))
+                .into_iter()
+                .chain(self.acp_calls(agent)?)
+                .collect(),
             _ => return Err(Unsupported("record")),
         })
     }

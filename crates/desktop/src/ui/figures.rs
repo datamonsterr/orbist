@@ -322,6 +322,17 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
         .bg(theme::void())
         .border_1()
         .border_color(theme::hairline())
+        .child(
+            div()
+                .absolute()
+                .top(px(42.0))
+                .left(relative(0.39))
+                .w(relative(0.24))
+                .h(px(46.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::hairline_strong()),
+        )
         .child(falling(shell, millis, cx))
         .into_any_element();
     let stops = SPEEDS.iter().enumerate().map(|(index, speed)| {
@@ -351,17 +362,39 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
             .text_color(theme::quiet())
             .child(text.clone())
     };
+    let reached = f32::from(u8::try_from(chosen).unwrap_or(0)) * 0.2;
+    let track = |width: f32, color: gpui::Hsla| {
+        div()
+            .absolute()
+            .top(px(9.0))
+            .left(relative(0.1))
+            .w(relative(width))
+            .h(px(2.0))
+            .bg(color)
+    };
+    let stops = div()
+        .relative()
+        .flex()
+        .child(track(0.8, theme::hairline_strong()))
+        .child(track(reached, theme::accent()))
+        .children(stops)
+        .into_any_element();
     let value = tr!("Speed {a0}", a0 = speed_name(chosen));
     let scale = div()
         .flex()
-        .justify_between()
-        .children(controls.first().map(|text| end(0, text)))
+        .child(
+            div()
+                .flex_1()
+                .children(controls.first().map(|text| end(0, text))),
+        )
         .child(control("speed-value", Role::Label, value).child(mono(speed_name(chosen), 12.0)))
-        .children(controls.get(1).map(|text| end(1, text)))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .justify_end()
+                .children(controls.get(1).map(|text| end(1, text))),
+        )
         .into_any_element();
-    vec![
-        stage,
-        div().flex().children(stops).into_any_element(),
-        scale,
-    ]
+    vec![stage, stops, scale]
 }

@@ -501,7 +501,12 @@ fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> g
         }
         _ => None,
     };
-    let leading = if card.chip == Chip::Attention {
+    let spread = card.chip == Chip::Attention
+        || matches!(
+            card.figure,
+            Figure::Prototype { .. } | Figure::Tradeoff { .. }
+        );
+    let leading = if spread {
         let fix = actions.split_off(actions.len().saturating_sub(1));
         std::mem::replace(&mut actions, fix)
     } else {

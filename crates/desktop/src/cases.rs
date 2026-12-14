@@ -325,6 +325,7 @@ pub fn tradeoff() -> Card {
     })
     .choices(&["In memory", "SQLite", "Remote queue"])
     .action(primary("Use SQLite"))
+    .action(secondary("Ask more", Hotkey::Primary("4")))
 }
 
 #[must_use]

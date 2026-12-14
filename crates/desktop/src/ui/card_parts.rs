@@ -191,7 +191,7 @@ pub fn tradeoff_map(card: &Card, x: &str, y: &str, options: &[Spot]) -> AnyEleme
                     .gap(px(5.0))
                     .child(
                         div()
-                            .size(px(if lit { 10.0 } else { 7.0 }))
+                            .size(px(if lit { 14.0 } else { 10.0 }))
                             .rounded_full()
                             .bg(color),
                     )
@@ -222,6 +222,24 @@ pub fn tradeoff_map(card: &Card, x: &str, y: &str, options: &[Spot]) -> AnyEleme
                 .border_l_1()
                 .border_b_1()
                 .border_color(theme::hairline_strong())
+                .children([0.25, 0.5, 0.75].into_iter().flat_map(|at| {
+                    [
+                        div()
+                            .absolute()
+                            .left(relative(at))
+                            .top_0()
+                            .bottom_0()
+                            .w(px(1.0))
+                            .bg(theme::hairline_faint()),
+                        div()
+                            .absolute()
+                            .top(relative(at))
+                            .left_0()
+                            .right_0()
+                            .h(px(1.0))
+                            .bg(theme::hairline_faint()),
+                    ]
+                }))
                 .children(spots),
         )
         .child(div().flex().justify_end().child(axis("axis-x", x, "→")))

@@ -16,6 +16,7 @@ use crate::{
 
 mod briefs;
 pub(crate) mod execution;
+pub(crate) mod fixes;
 mod notices;
 pub(crate) mod operations;
 pub(crate) mod recovery;
@@ -319,6 +320,22 @@ impl Sim {
                 if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? => {}
             Action::CreateProject(name, summary) => self.create_project(name, summary)?,
             Action::Turn(task, text) => self.turn(device, task, text)?,
+            Action::Require(task, criterion) => self.require(task, criterion)?,
+            Action::Check(task, result)
+                if self
+                    .world
+                    .orders
+                    .iter()
+                    .any(|(_, order)| order.attempt.task_id.0 == task) =>
+            {
+                self.check_task(device, task, result)?;
+            }
+            Action::Finish(task) => self.finish(device, task)?,
+            Action::Reconcile(task) if self.resume_fix(task)? => {}
+            Action::Edit(name, content) if self.assigned_task(device).is_some() => {
+                let task = self.assigned_task(device).ok_or(FAILED)?;
+                self.edit_source(device, &task, name, content)?;
+            }
             Action::ExpireSession(actor) => self.expire_session(actor)?,
             Action::Steer(task, text) => self.steer(device, task, text)?,
             Action::Deliver(task) => self.deliver_steering(task)?,
@@ -456,7 +473,18 @@ impl Sim {
             Record::Applied(name) => world.applied(device, name),
             Record::Conflict(name) => world.conflicts(device, name),
             Record::Brief => self.briefed(device),
-            Record::Completed => self.completed(),
+            Record::Completed => {
+                let mut completed = self.completed()?;
+                completed.extend(
+                    orbist_engine::work::finished_tasks(&self.coordinator).map_err(|_| FAILED)?,
+                );
+                Ok(completed)
+            }
+            Record::Evidence(task) => self.evidence(task),
+            Record::ChangedFiles => Ok(world.fixes.changed.clone()),
+            Record::File(name) if self.source(device, name).is_some() => {
+                Ok(self.source(device, name).unwrap_or_default())
+            }
             Record::Conversation(task) if world.turns.contains_key(task) => {
                 Ok(match self.attached(task)? {
                     Some(Attached::Warm(history)) => history,

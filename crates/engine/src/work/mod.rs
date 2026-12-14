@@ -1,5 +1,7 @@
 mod conversations;
 mod crew;
+mod drift;
+mod evidence;
 mod inbox;
 mod intake;
 mod notifications;
@@ -17,6 +19,10 @@ pub use crew::{
     CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, reviews,
     revise_plan, run_plan,
 };
+pub use drift::{Drift, Reading, Sources, spec_drift};
+pub use evidence::{
+    Resume, evidence, finish_task, finished_tasks, intend_edit, record_check, require, resume_point,
+};
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
 };
@@ -29,7 +35,7 @@ pub use notifications::{
 };
 pub use projects::{
     Brief, Dispatch, Dispatched, Hold, brief, create_project, dispatch_task, grant, grants,
-    last_brief, restrict_project, retarget_project, start_task,
+    last_brief, restrict_project, retarget_project, start_task, task_summary,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
 pub use registry::{

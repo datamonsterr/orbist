@@ -15,6 +15,7 @@ use secrecy::SecretString;
 use crate::journey::{
     Unsupported,
     execution::Service,
+    fixes::Fixes,
     operations::Operations,
     recovery::Checkpoints,
     settings::{Machine, Settings},
@@ -70,6 +71,7 @@ pub(crate) struct World {
     pub(crate) now: u64,
     pub(crate) settings: Settings,
     pub(crate) orders: Vec<(String, TaskOrder)>,
+    pub(crate) fixes: Fixes,
     pub(crate) bound: BTreeMap<String, String>,
     pub(crate) payloads: BTreeMap<String, Vec<String>>,
     pub(crate) log: Vec<String>,

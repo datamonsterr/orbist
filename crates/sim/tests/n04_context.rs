@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N04-E05"]
 async fn trace_verified_outcome() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::CreateProject("app", "fast search"))?;
@@ -114,7 +113,6 @@ async fn guard_context_sync() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N04-E20"]
 async fn resume_after_interrupted_fix() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["before checks", "after completion"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

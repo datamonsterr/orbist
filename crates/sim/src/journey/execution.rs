@@ -26,6 +26,10 @@ impl Service {
         self.crashes.insert(device.to_owned(), point.to_owned());
     }
 
+    pub(super) fn apply(&mut self, device: &str, effect: &str) {
+        self.applied.push((device.to_owned(), effect.to_owned()));
+    }
+
     pub(crate) fn recover(&mut self, device: &str) {
         self.crashes.remove(device);
     }

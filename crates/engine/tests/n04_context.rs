@@ -6,8 +6,9 @@ use std::{fs, path::Path, process::Command};
 
 use orbist_domain::projects::{ProjectId, RepositoryId};
 use orbist_engine::work::{
-    RegistryError, git_target, layout, maintenance, private_instructions, record_outcome, register,
-    removal_scope, remove_project, run_git, save_instructions, select_repository, set_maintenance,
+    RegistryError, Sources, git_target, layout, maintenance, private_instructions, record_outcome,
+    register, removal_scope, remove_project, run_git, save_instructions, select_repository,
+    set_maintenance, spec_drift,
 };
 use support::{home, scratch};
 
@@ -147,4 +148,65 @@ fn separate_instructions() {
     git(&["add", "-A"]);
     git(&["commit", "-qm", "instructions"]);
     assert!(!git(&["log", "-p"]).contains("hunter2"));
+}
+
+#[test]
+fn report_spec_drift() {
+    let path = scratch("drift");
+    let repository = path.join("repository");
+    for (file, content) in [
+        (
+            "docs/spec.md",
+            "search_limit_ms: 10\nretries: 3\npage_size: 50\n",
+        ),
+        ("README.md", "search_limit_ms = 25\n"),
+        (
+            "src/search.rs",
+            "const search_limit_ms = 25;\nconst retries = 3;\n",
+        ),
+        (
+            "tests/search.rs",
+            "assert_eq!(search_limit_ms, 25);\nretries = 3\n",
+        ),
+    ] {
+        let file = repository.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, content).unwrap();
+    }
+    let sources = Sources {
+        spec: "docs/spec.md",
+        documentation: "README.md",
+        code: "src/search.rs",
+        tests: "tests/search.rs",
+    };
+
+    let drift = spec_drift(
+        &repository,
+        &sources,
+        &["search_limit_ms", "retries", "page_size"],
+    );
+
+    let cited: Vec<_> = drift
+        .unwrap()
+        .into_iter()
+        .map(|found| {
+            let readings: Vec<_> = found
+                .readings
+                .into_iter()
+                .map(|reading| format!("{}={}", reading.location, reading.value))
+                .collect();
+            (found.setting, readings.join(" "))
+        })
+        .collect();
+    assert_eq!(
+        cited,
+        [
+            (
+                "search_limit_ms".to_owned(),
+                "docs/spec.md:1=10 README.md:1=25 src/search.rs:1=25 tests/search.rs:1=25"
+                    .to_owned()
+            ),
+            ("page_size".to_owned(), "docs/spec.md:3=50".to_owned()),
+        ]
+    );
 }

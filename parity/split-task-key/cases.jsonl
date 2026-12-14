@@ -1,0 +1,19 @@
+{"fn":"splitTaskKey","args":["INF-9854"],"ok":{"project":"INF","number":"-9854"},"post":true,"from":{"source":"inputs","line":1,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["AB-0"],"ok":{"project":"AB","number":"-0"},"post":true,"from":{"source":"inputs","line":2,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["FI3-594"],"ok":{"project":"FI3","number":"-594"},"post":true,"from":{"source":"inputs","line":3,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["A9Z0-000000007"],"ok":{"project":"A9Z0","number":"-000000007"},"post":true,"from":{"source":"inputs","line":4,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["42-123456789"],"ok":{"project":"42","number":"-123456789"},"post":true,"from":{"source":"inputs","line":5,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":[""],"ok":null,"post":true,"from":{"source":"inputs","line":6,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["A-1"],"ok":null,"post":true,"from":{"source":"inputs","line":7,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["ABCDE-1"],"ok":null,"post":true,"from":{"source":"inputs","line":8,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["AB-"],"ok":null,"post":true,"from":{"source":"inputs","line":9,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["AB-1234567890"],"ok":null,"post":true,"from":{"source":"inputs","line":10,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["ab-1"],"ok":null,"post":true,"from":{"source":"inputs","line":11,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["A_-1"],"ok":null,"post":true,"from":{"source":"inputs","line":12,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["ÉB-1"],"ok":null,"post":true,"from":{"source":"inputs","line":13,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["AB-١"],"ok":null,"post":true,"from":{"source":"inputs","line":14,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["AB-1-plan"],"ok":null,"post":true,"from":{"source":"inputs","line":15,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["AB--1"],"ok":null,"post":true,"from":{"source":"inputs","line":16,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["AB1"],"ok":null,"post":true,"from":{"source":"inputs","line":17,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":[" AB-1"],"ok":null,"post":true,"from":{"source":"inputs","line":18,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}
+{"fn":"splitTaskKey","args":["AB-1\n"],"ok":null,"post":true,"from":{"source":"inputs","line":19,"file":"parity/split-task-key/inputs.jsonl"},"unit":"src/shared/taskKeys.ts"}

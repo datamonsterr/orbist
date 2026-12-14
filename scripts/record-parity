@@ -1,0 +1,75 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+mode=${1:-}
+if (( $# > 1 )) || [[ $mode != '' && $mode != --check ]]; then
+  echo 'Usage: scripts/record-parity [--check]' >&2
+  exit 2
+fi
+
+root=$(cd -- "$(dirname -- "$0")/.." && pwd)
+fixture=parity/split-task-key
+lock="$root/parity/infinitary.lock"
+commit=$(sed -n 's/^commit=//p' "$lock")
+version=$(sed -n 's/^rust_anything=//p' "$lock")
+if [[ -z ${INFINITARY_DIR:-} || ! -d $INFINITARY_DIR ]]; then
+  echo "Set INFINITARY_DIR to a local Infinitary Git repository containing $commit." >&2
+  exit 2
+fi
+upstream=$(cd -- "$INFINITARY_DIR" && pwd)
+node -e 'if (!process.features.typescript) {
+  console.error("Recording requires Node.js with native TypeScript support (tested with Node 24).")
+  process.exit(1)
+}'
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+cd "$work"
+export TZ=UTC LANG=C.UTF-8 LC_ALL=C.UTF-8
+
+unit=$(node -p 'require(process.argv[1]).units[0].unit' "$root/$fixture/unit.json")
+mkdir -p "source/$(dirname -- "$unit")" bridge
+if ! git -C "$upstream" show "$commit:$unit" > "source/$unit"; then
+  echo "INFINITARY_DIR must contain $unit at commit $commit." >&2
+  exit 1
+fi
+
+npm install --prefix "$work/npm" --cache "$work/npm-cache" --no-audit --no-fund "rust-anything@$version" >&2
+ra="$work/npm/node_modules/.bin/rust-anything"
+[[ $("$ra" --version) == "rust-anything $version" ]]
+
+# Write the bridge metadata for this one export without scanning the upstream repo.
+node - "$root/$fixture/unit.json" <<'JS'
+const { writeFileSync } = require('node:fs')
+const { unit, exports: names } = require(process.argv[2]).units[0]
+writeFileSync('bridge/rust-anything.json', JSON.stringify({
+  schema: 'rust-anything/bridge@1', root: `${process.cwd()}/source`, unit,
+  language: 'ts', kind: 'napi', crate_name: 'split-task-key-rs',
+  exports: names.map(name => ({
+    name, file: unit, line: 1, params: [], returns: 'unknown',
+    is_async: false, is_generator: false, type_params: [], uses_instanceof: false,
+  })),
+  classes: [], js_only: [],
+}))
+JS
+
+"$ra" record "$work/bridge" --inputs "$root/$fixture/inputs.jsonl" --count 0
+
+node - "$fixture/inputs.jsonl" "$unit" > cases.jsonl <<'JS'
+const { readFileSync } = require('node:fs')
+const [file, unit] = process.argv.slice(2)
+for (const line of readFileSync('bridge/cases.jsonl', 'utf8').trimEnd().split('\n')) {
+  const row = JSON.parse(line)
+  if (!Object.hasOwn(row, 'ok')) throw new Error(`Recording failed: ${line}`)
+  row.from.file = file
+  row.unit = unit
+  process.stdout.write(`${JSON.stringify(row)}\n`)
+}
+JS
+
+if [[ $mode == --check ]]; then
+  diff -u -- "$root/$fixture/cases.jsonl" cases.jsonl
+  echo 'splitTaskKey recording matches'
+else
+  cp -- cases.jsonl "$root/$fixture/cases.jsonl"
+  echo "Recorded $(wc -l < cases.jsonl) splitTaskKey cases"
+fi

@@ -1,0 +1,83 @@
+#!/usr/bin/env bash
+set -uo pipefail
+
+cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
+
+check_whitespace() {
+    local status=0 base=${CHECK_BASE:-}
+    if [[ $base =~ ^0+$ ]]; then
+        base=$(git hash-object -t tree --stdin </dev/null) || return
+    fi
+    if [[ -n $base ]]; then
+        git diff --cached --check "$base" -- || status=$?
+    else
+        git diff --cached --check -- || status=$?
+    fi
+    git diff --check -- || status=$?
+    git ls-files --others --exclude-standard -z | (
+        result=0
+        while IFS= read -r -d '' file; do
+            diff_status=0
+            git diff --no-index --check -- /dev/null "./$file" || diff_status=$?
+            # With --no-index, exit 1 can mean a clean diff with changes.
+            if (( diff_status > 1 )); then
+                result=$diff_status
+            fi
+        done
+        exit "$result"
+    ) || status=$?
+    return "$status"
+}
+
+check_conflicts() {
+    local status=0 unmerged grep_status=0
+    unmerged=$(git diff --name-only --diff-filter=U) || status=$?
+    if [[ -n $unmerged ]]; then
+        printf 'Unmerged paths:\n%s\n' "$unmerged"
+        status=1
+    fi
+    git grep --untracked -nI -E -e '^(<{7}|>{7}|[|]{7})([[:space:]]|$)' -- . || grep_status=$?
+    case $grep_status in
+        0) status=1 ;; # git grep found conflict markers.
+        1) ;;          # No matches.
+        *) status=$grep_status ;;
+    esac
+    return "$status"
+}
+
+summary=()
+failed=0
+
+run_check() {
+    local name=$1 status=0
+    shift
+    printf '\n==> %s\n' "$name"
+    "$@" || status=$?
+    if (( status == 0 )); then
+        summary+=("PASS $name")
+    else
+        summary+=("FAIL $name (exit $status)")
+        failed=$((failed + 1))
+    fi
+}
+
+run_check 'Git whitespace' check_whitespace
+run_check 'Git conflicts' check_conflicts
+run_check 'Rust format' cargo fmt --all --check
+run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-features --keep-going -- \
+    -D warnings -F unsafe_code -D unused_must_use -D clippy::let_underscore_must_use \
+    -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented \
+    -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
+# Cargo test supports --no-fail-fast for test executables.
+run_check 'Rust tests' cargo test --locked --workspace --no-fail-fast
+
+summary+=("$failed of ${#summary[@]} checks failed.")
+printf '\nCheck summary\n'
+printf '%s\n' "${summary[@]}"
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    {
+        printf '### Repository checks\n\n'
+        printf '    %s\n' "${summary[@]}"
+    } >> "$GITHUB_STEP_SUMMARY"
+fi
+(( failed == 0 ))

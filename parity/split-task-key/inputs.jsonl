@@ -1,0 +1,19 @@
+{"fn":"splitTaskKey","args":["INF-9854"]}
+{"fn":"splitTaskKey","args":["AB-0"]}
+{"fn":"splitTaskKey","args":["FI3-594"]}
+{"fn":"splitTaskKey","args":["A9Z0-000000007"]}
+{"fn":"splitTaskKey","args":["42-123456789"]}
+{"fn":"splitTaskKey","args":[""]}
+{"fn":"splitTaskKey","args":["A-1"]}
+{"fn":"splitTaskKey","args":["ABCDE-1"]}
+{"fn":"splitTaskKey","args":["AB-"]}
+{"fn":"splitTaskKey","args":["AB-1234567890"]}
+{"fn":"splitTaskKey","args":["ab-1"]}
+{"fn":"splitTaskKey","args":["A_-1"]}
+{"fn":"splitTaskKey","args":["ÉB-1"]}
+{"fn":"splitTaskKey","args":["AB-١"]}
+{"fn":"splitTaskKey","args":["AB-1-plan"]}
+{"fn":"splitTaskKey","args":["AB--1"]}
+{"fn":"splitTaskKey","args":["AB1"]}
+{"fn":"splitTaskKey","args":[" AB-1"]}
+{"fn":"splitTaskKey","args":["AB-1\n"]}

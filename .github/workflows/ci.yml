@@ -1,0 +1,66 @@
+name: CI and source distribution
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+
+      - name: Check workspace
+        env:
+          CHECK_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
+        run: scripts/check
+
+      - name: Package and verify source
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          archive="orbist-${GITHUB_SHA}.tar.gz"
+          mkdir -p "$RUNNER_TEMP/orbist-source"
+          cd "$RUNNER_TEMP/orbist-source"
+          git -C "$GITHUB_WORKSPACE" archive --format=tar.gz \
+            --prefix="orbist-${GITHUB_SHA}/" --output="$PWD/$archive" "$GITHUB_SHA"
+          tar -tzf "$archive" > /dev/null
+          sha256sum "$archive" > SHA256SUMS
+          sha256sum --check SHA256SUMS
+
+      - name: Upload source and checksum
+        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: orbist-source-${{ github.sha }}
+          path: ${{ runner.temp }}/orbist-source/
+          if-no-files-found: error
+          compression-level: 0

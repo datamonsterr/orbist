@@ -241,6 +241,14 @@ pub trait Workspace {
 
     fn viewing(&self, _mate: &str, _recent: &[String]) {}
 
+    fn task_tags(&self, _key: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn backlogged(&self, _key: &str) -> bool {
+        false
+    }
+
     fn picture_details(&self, _name: &str) -> Option<String> {
         None
     }

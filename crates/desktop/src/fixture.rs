@@ -447,6 +447,17 @@ impl FixtureWorkspace {
 }
 
 impl Workspace for FixtureWorkspace {
+    fn task_tags(&self, key: &str) -> Vec<String> {
+        let tag = match key {
+            "ORB-24" | "FLD-10" => "ui",
+            "ORB-26" | "FLD-12" => "infra",
+            "ORB-27" => "ios",
+            "ORB-22" => "release",
+            _ => return Vec::new(),
+        };
+        vec![tag.to_owned()]
+    }
+
     fn picture_details(&self, name: &str) -> Option<String> {
         (name == "widget.png").then(|| "1600 × 1000 · 184 KB".to_owned())
     }

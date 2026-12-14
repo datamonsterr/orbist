@@ -15,7 +15,7 @@ use crate::card::StepState;
 use crate::cues::Cue;
 use crate::keys::{Command, keycap_for, labelled};
 use crate::model::{CrewState, Crewmate};
-use crate::session::Stage;
+use crate::session::{Overlay, Stage};
 use crate::theme;
 
 pub const BROWSER_TAB: usize = 6;
@@ -71,7 +71,16 @@ fn title(text: &str, label: &'static str) -> AnyElement {
 
 fn chip(id: impl Into<SharedString>, text: String, current: bool) -> gpui::Stateful<gpui::Div> {
     let id: SharedString = id.into();
-    button(id, text.clone())
+    chip_as(id, text.clone(), text, current)
+}
+
+fn chip_as(
+    id: SharedString,
+    label: String,
+    text: String,
+    current: bool,
+) -> gpui::Stateful<gpui::Div> {
+    button(id, label)
         .role(Role::Tab)
         .aria_selected(current)
         .h(px(26.0))
@@ -107,7 +116,7 @@ fn word(state: CrewState) -> &'static str {
     }
 }
 
-fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+fn tile(crew: &Crewmate, height: f32, cx: &mut Context<Shell>) -> AnyElement {
     let key = crew.key.clone();
     button(
         SharedString::from(format!("board-{}", crew.key)),
@@ -115,7 +124,7 @@ fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
     )
     .justify_start()
     .gap(px(10.0))
-    .min_h(px(62.0))
+    .min_h(px(height))
     .px(px(10.0))
     .border_1()
     .border_color(theme::hairline())
@@ -129,7 +138,7 @@ fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
             .child(crew_pod(
                 crew.provider,
                 crew.state,
-                crew.size.diameter().min(52.0),
+                crew.size.diameter().min(height - 10.0),
             )),
     )
     .child(
@@ -154,42 +163,154 @@ fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
             .child(word(crew.state)),
     )
     .on_click(cx.listener(move |shell, _, window, cx| {
+        let owner = shell
+            .workspace
+            .first_mates()
+            .iter()
+            .find(|mate| mate.crew.iter().any(|crew| crew.key == key))
+            .map(|mate| mate.id.clone());
+        if let Some(owner) = owner.filter(|owner| shell.session.active() != *owner) {
+            shell.activate(&owner, window, cx);
+        }
         shell.show_stage(Stage::Record(key.clone()), window, cx);
     }))
     .into_any_element()
 }
 
-fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElement {
+fn board_members(shell: &Shell) -> Vec<Crewmate> {
+    if shell.views.board_all {
+        shell
+            .workspace
+            .first_mates()
+            .iter()
+            .flat_map(|mate| mate.crew.clone())
+            .collect()
+    } else {
+        crew(shell)
+    }
+}
+
+fn board_filtered(shell: &Shell, members: &[Crewmate]) -> Vec<Crewmate> {
+    let Some(wanted) = &shell.views.board_tag else {
+        return members.to_vec();
+    };
+    members
+        .iter()
+        .filter(|crew| {
+            let tags = shell.workspace.task_tags(&crew.key);
+            if wanted.is_empty() {
+                tags.is_empty()
+            } else {
+                tags.contains(wanted)
+            }
+        })
+        .cloned()
+        .collect()
+}
+
+fn tags_of(shell: &Shell, members: &[Crewmate]) -> Vec<String> {
+    let mut tags: Vec<String> = members
+        .iter()
+        .flat_map(|crew| shell.workspace.task_tags(&crew.key))
+        .collect();
+    tags.sort();
+    tags.dedup();
+    tags
+}
+
+fn project_chips(shell: &Shell, cx: &mut Context<Shell>) -> Vec<gpui::Stateful<gpui::Div>> {
+    let all = chip_as(
+        "board-all".into(),
+        tr!("All projects").to_owned(),
+        tr!("All").to_owned(),
+        shell.views.board_all,
+    )
+    .on_click(cx.listener(|shell, _, _, cx| {
+        shell.views.board_all = true;
+        cx.notify();
+    }));
     let projects = shell.workspace.first_mates().iter().map(|mate| {
-        let current = shell.session.active() == mate.id;
+        let current = !shell.views.board_all && shell.session.active() == mate.id;
+        let id = mate.id.clone();
         chip(
             tr!("Project {a0}", a0 = mate.name),
             format!("{} {}", mate.name, mate.crew.len()),
             current,
         )
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.views.board_all = false;
+            shell.activate(&id, window, cx);
+            shell.show_stage(Stage::Board, window, cx);
+        }))
     });
+    std::iter::once(all).chain(projects).collect()
+}
+
+fn tag_row(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    let choice = |label: String, text: String, wanted: Option<String>| {
+        let current = shell.views.board_tag == wanted;
+        chip_as(label.clone().into(), label, text, current).on_click(cx.listener(
+            move |shell, _, _, cx| {
+                shell.views.board_tag.clone_from(&wanted);
+                cx.notify();
+            },
+        ))
+    };
+    let mut chips = vec![choice(
+        tr!("All tags").to_owned(),
+        tr!("All tags").to_owned(),
+        None,
+    )];
+    chips.extend(
+        tags_of(shell, members)
+            .into_iter()
+            .map(|tag| choice(tr!("Tag {tag}", tag = tag), tag.clone(), Some(tag))),
+    );
+    chips.push(choice(
+        tr!("No tag").to_owned(),
+        tr!("No tag").to_owned(),
+        Some(String::new()),
+    ));
+    div()
+        .flex()
+        .items_center()
+        .flex_wrap()
+        .gap(px(6.0))
+        .child(heading(tr!("Tags")))
+        .children(chips)
+        .into_any_element()
+}
+
+fn view_tabs(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    let backlog = members
+        .iter()
+        .filter(|crew| shell.workspace.backlogged(&crew.key))
+        .count();
+    let done = members
+        .iter()
+        .filter(|crew| crew.state == CrewState::Landed)
+        .count();
     let views = [
-        tr!("Board"),
-        tr!("Backlog"),
-        tr!("Done · 7d"),
-        tr!("By tag"),
+        (tr!("Board"), Some(members.len())),
+        (tr!("Backlog"), Some(backlog)),
+        (tr!("Done · 7d"), Some(done)),
+        (tr!("By tag"), None),
     ]
     .into_iter()
     .enumerate()
-    .map(|(index, name)| {
-        let count = match index {
-            0 => Some(total),
-            2 => Some(
-                crew(shell)
-                    .iter()
-                    .filter(|crew| crew.state == CrewState::Landed)
-                    .count(),
-            ),
-            _ => None,
-        };
-        chip(name, name.to_owned(), index == 0)
+    .map(|(index, (name, count))| {
+        chip(name, name.to_owned(), shell.views.board_view == index)
             .children(count.map(|count| mono(count.to_string(), 10.5).text_color(theme::quiet())))
+            .on_click(cx.listener(move |shell, _, _, cx| {
+                shell.views.board_view = index;
+                cx.notify();
+            }))
     });
+    div().flex().gap(px(6.0)).children(views).into_any_element()
+}
+
+fn board_header(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    let total = members.len();
     div()
         .flex()
         .flex_col()
@@ -202,7 +323,7 @@ fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElem
                 .gap(px(10.0))
                 .child(title(tr!("Tasks"), tr!("Task board")))
                 .child(mono(tr!("{total} tasks", total = total), 11.5).text_color(theme::quiet()))
-                .children(projects)
+                .children(project_chips(shell, cx))
                 .child(div().flex_1())
                 .child(
                     control("board-find", Role::SearchInput, tr!("Find, /"))
@@ -227,7 +348,8 @@ fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElem
                 )
                 .child(close(cx)),
         )
-        .child(div().flex().gap(px(6.0)).children(views))
+        .child(tag_row(shell, members, cx))
+        .child(view_tabs(shell, members, cx))
         .into_any_element()
 }
 
@@ -238,10 +360,10 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
         .collect();
     div()
         .mx(px(16.0))
-        .p(px(12.0))
+        .p(px(10.0))
         .flex()
         .flex_col()
-        .gap(px(8.0))
+        .gap(px(6.0))
         .rounded(px(12.0))
         .border_1()
         .border_color(theme::accent().opacity(0.35))
@@ -249,6 +371,7 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .flex()
+                .items_center()
                 .justify_between()
                 .child(
                     control(
@@ -264,51 +387,114 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
                     .child(mono(waiting.len().to_string(), 10.5).text_color(theme::quiet())),
                 )
                 .child(
-                    button("show-all", labelled(tr!("Show all"), tr!("W")))
-                        .px(px(8.0))
-                        .text_size(size_of(11.5))
-                        .child(tr!("Show all"))
-                        .child(keycap(tr!("W"))),
+                    chip_as(
+                        "show-all".into(),
+                        labelled(tr!("Show all"), tr!("W")),
+                        tr!("Show all").to_owned(),
+                        false,
+                    )
+                    .gap(px(6.0))
+                    .child(keycap(tr!("W")))
+                    .on_click(cx.listener(|shell, _, window, cx| {
+                        shell.open_overlay(Overlay::Cards, window, cx);
+                    })),
                 ),
         )
         .child(
             div().flex().gap(px(8.0)).children(
                 waiting
                     .iter()
-                    .map(|crew| div().flex_1().min_w_0().child(tile(crew, cx))),
+                    .map(|crew| div().flex_1().min_w_0().child(tile(crew, 44.0, cx))),
             ),
         )
         .into_any_element()
 }
 
-fn board_columns(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
-    let columns = [
-        (tr!("Queued"), tr!("Queued"), CrewState::Queued),
-        (tr!("Working"), tr!("Working"), CrewState::Working),
-        (tr!("Done"), tr!("Done · 7d"), CrewState::Landed),
-    ]
-    .map(|(name, shown, state)| {
-        let tiles: Vec<_> = members
-            .iter()
-            .filter(|crew| crew.state == state)
-            .map(|crew| tile(crew, cx))
-            .collect();
-        div()
-            .flex_1()
-            .min_w_0()
-            .flex()
-            .flex_col()
-            .gap(px(8.0))
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(dot(state_color(state), 6.0))
-                    .child(group_count("board", name, shown, tiles.len())),
-            )
-            .children(tiles)
-    });
+fn column(
+    name: &str,
+    shown: &str,
+    state: CrewState,
+    members: Vec<&Crewmate>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let count = members.len();
+    let tiles: Vec<_> = members
+        .into_iter()
+        .map(|crew| tile(crew, 62.0, cx))
+        .collect();
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(dot(state_color(state), 6.0))
+                .child(group_count("board", name, shown, count)),
+        )
+        .children(tiles)
+        .into_any_element()
+}
+
+fn board_columns(shell: &Shell, members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
+    let backlogged = |crew: &&Crewmate| shell.workspace.backlogged(&crew.key);
+    let inside = |state: CrewState| members.iter().filter(move |crew| crew.state == state);
+    let backlog = || inside(CrewState::Queued).filter(backlogged).collect();
+    let columns: Vec<AnyElement> = match shell.views.board_view {
+        1 => vec![column(
+            tr!("Backlog"),
+            tr!("Backlog"),
+            CrewState::Queued,
+            backlog(),
+            cx,
+        )],
+        2 => vec![column(
+            tr!("Done"),
+            tr!("Done · 7d"),
+            CrewState::Landed,
+            inside(CrewState::Landed).collect(),
+            cx,
+        )],
+        3 => tags_of(shell, members)
+            .into_iter()
+            .map(|tag| {
+                let tagged = members
+                    .iter()
+                    .filter(|crew| shell.workspace.task_tags(&crew.key).contains(&tag))
+                    .collect();
+                column(&tag, &tag, CrewState::Queued, tagged, cx)
+            })
+            .collect(),
+        _ => vec![
+            column(
+                tr!("Backlog"),
+                tr!("Backlog"),
+                CrewState::Queued,
+                backlog(),
+                cx,
+            ),
+            column(
+                tr!("Queued"),
+                tr!("Queued"),
+                CrewState::Queued,
+                inside(CrewState::Queued)
+                    .filter(|crew| !backlogged(crew))
+                    .collect(),
+                cx,
+            ),
+            column(
+                tr!("Working"),
+                tr!("Working"),
+                CrewState::Working,
+                inside(CrewState::Working).collect(),
+                cx,
+            ),
+        ],
+    };
     div()
         .id("board-columns")
         .flex_1()
@@ -322,10 +508,11 @@ fn board_columns(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
 }
 
 pub fn board(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let members = crew(shell);
-    let header = board_header(shell, members.len(), cx);
+    let everyone = board_members(shell);
+    let members = board_filtered(shell, &everyone);
+    let header = board_header(shell, &everyone, cx);
     let band = waiting_band(&members, cx);
-    let body = board_columns(&members, cx);
+    let body = board_columns(shell, &members, cx);
     let footer = div()
         .flex()
         .justify_between()

@@ -421,3 +421,32 @@ fn appearance_page_changes_size_and_motion(cx: &mut TestAppContext) {
     click(cx, "Window wash: More");
     assert_seen(cx, &["Window wash: 50%"]);
 }
+
+#[gpui::test]
+fn the_board_filters_by_tag_view_and_project(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::sample());
+    press(cx, &primary_key("b"));
+    assert_seen(
+        cx,
+        &["All tags", "Tag ui", "No tag", "Working: 1", "Queued: 1"],
+    );
+    assert_seen(cx, &["Backlog: 0", "Waiting: 1"]);
+    click(cx, "Tag ui");
+    assert_seen(cx, &["Waiting: 1", "Working: 0", "Queued: 0"]);
+    click(cx, "All tags");
+    assert_seen(cx, &["Working: 1"]);
+    click(cx, "Done · 7d");
+    assert_seen(cx, &["Done: 1", "Open task ORB-22 Restore tab history"]);
+    assert!(!seen(cx, "Open task ORB-26 Verify checkpoint replay"));
+    click(cx, "By tag");
+    assert_seen(cx, &["infra: 1", "ios: 1"]);
+    click(cx, "Board");
+    click(cx, "All projects");
+    assert_seen(cx, &["Working: 2", "Waiting: 2"]);
+    click(cx, "Open task FLD-12 Index field notes");
+    assert_eq!(stage(&shell, cx), Stage::Record("FLD-12".to_owned()));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.session().active().to_owned()),
+        "fieldnotes"
+    );
+}

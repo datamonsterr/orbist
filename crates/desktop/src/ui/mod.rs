@@ -187,7 +187,7 @@ pub struct TaskRequest {
     query: String,
 }
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Debug)]
 pub struct Views {
     record_tab: usize,
     browser_control: bool,
@@ -195,6 +195,9 @@ pub struct Views {
     speed: usize,
     key_row: Command,
     no_panel_slot: bool,
+    board_view: usize,
+    board_all: bool,
+    board_tag: Option<String>,
 }
 
 impl Default for Views {
@@ -203,6 +206,9 @@ impl Default for Views {
             record_tab: 0,
             browser_control: false,
             no_panel_slot: false,
+            board_view: 0,
+            board_all: false,
+            board_tag: None,
             cards_only: false,
             speed: 2,
             key_row: Command::Search,
@@ -1182,6 +1188,12 @@ impl Shell {
         if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
                 self.show_record_tab(number - 1, window, cx);
+            }
+            return;
+        }
+        if matches!(self.session.stage(), Stage::Board) && self.session.overlay().is_none() {
+            if keystroke.key == "w" {
+                self.open_overlay(Overlay::Cards, window, cx);
             }
             return;
         }

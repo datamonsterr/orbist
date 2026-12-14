@@ -426,6 +426,7 @@ impl Sim {
             Record::Applied(name) => world.applied(device, name),
             Record::Conflict(name) => world.conflicts(device, name),
             Record::Brief => self.briefed(device),
+            Record::Version => Ok(world.version(device)),
             Record::Blocked(task) => self.blocked(task),
             Record::Notice => self.noticed(device),
             Record::Grants(subject) if world.order(device, subject).is_some() => Ok(world

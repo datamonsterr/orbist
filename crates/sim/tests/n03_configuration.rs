@@ -255,7 +255,6 @@ async fn invalidate_grant_before_effect() -> Result<(), Box<dyn std::error::Erro
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E20"]
 async fn recover_system_effect() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Approve("install", "once"))?;

@@ -8,7 +8,7 @@ use super::Unsupported;
 use crate::world::{FAILED, Scratch, World};
 
 #[derive(Default)]
-struct Machine(BTreeMap<String, String>);
+pub(crate) struct Machine(BTreeMap<String, String>);
 
 impl Installer for Machine {
     fn installed(&self, name: &str) -> Option<String> {

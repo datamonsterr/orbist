@@ -1,14 +1,18 @@
 use std::collections::BTreeMap;
 
 use orbist_domain::recovery::EffectOutcome;
-use orbist_engine::execution::{self, Refused, Request};
+use orbist_engine::execution::{self, Refused, Request, SystemInstall};
 use orbist_fleet::{
-    Admission, EffectError, ExternalService, OrderError, approvals, effect, expire, reconcile,
+    Admission, EffectError, ExternalService, Installer, OrderError, approvals, effect, expire,
+    reconcile,
 };
 use orbist_policy::Permission;
 
-use super::Unsupported;
+use super::{Unsupported, settings::Machine};
 use crate::world::{FAILED, World};
+
+const INSTALL: &str = "install";
+pub(super) const TOOLCHAIN: &str = "toolchain";
 
 #[derive(Default)]
 pub(crate) struct Service {
@@ -45,10 +49,11 @@ struct Caller<'a> {
     device: &'a str,
     writer: &'a str,
     reachable: bool,
+    machine: &'a mut Machine,
 }
 
 impl ExternalService for Caller<'_> {
-    fn invoke(&mut self, effect: &str, _operation: &str) -> Option<String> {
+    fn invoke(&mut self, effect: &str, operation: &str) -> Option<String> {
         let devices = [self.device, self.writer];
         if !self.reachable || self.service.crashed_at(devices, "before effect") {
             return None;
@@ -56,12 +61,19 @@ impl ExternalService for Caller<'_> {
         self.service
             .applied
             .push((self.device.to_owned(), effect.to_owned()));
+        if effect == INSTALL {
+            let installed = system(self.machine).invoke(effect, operation);
+            let replied = !self.service.crashed_at(devices, "after install");
+            return installed.filter(|_| replied);
+        }
         (!self.service.crashed_at(devices, "after effect")).then(|| "confirmed".to_owned())
     }
 
     fn reconcile(&mut self, effect: &str) -> (EffectOutcome, Option<String>) {
         if !self.reachable {
             (EffectOutcome::Uncertain, None)
+        } else if effect == INSTALL {
+            system(self.machine).reconcile(effect)
         } else if self.service.applied.iter().any(|(_, done)| done == effect) {
             (
                 EffectOutcome::ConfirmedSuccess,
@@ -80,6 +92,15 @@ fn caller<'a>(world: &'a mut World, device: &'a str, writer: &'a str) -> Caller<
         device,
         writer,
         reachable,
+        machine: world.machines.entry(device.to_owned()).or_default(),
+    }
+}
+
+fn system(machine: &mut Machine) -> SystemInstall<'_, Machine> {
+    SystemInstall {
+        installer: machine,
+        name: TOOLCHAIN,
+        version: "v2",
     }
 }
 
@@ -174,5 +195,15 @@ pub(super) fn restrict(
             Ok(())
         }
         _ => Err(Unsupported("restriction")),
+    }
+}
+
+impl World {
+    pub(super) fn version(&self, device: &str) -> Vec<String> {
+        self.machines
+            .get(device)
+            .and_then(|machine| machine.installed(TOOLCHAIN))
+            .into_iter()
+            .collect()
     }
 }

@@ -12,7 +12,12 @@ use orbist_protocol::{Role, TaskOrder};
 use orbist_store::Store;
 use secrecy::SecretString;
 
-use crate::journey::{Unsupported, execution::Service, recovery::Checkpoints, settings::Settings};
+use crate::journey::{
+    Unsupported,
+    execution::Service,
+    recovery::Checkpoints,
+    settings::{Machine, Settings},
+};
 
 pub(crate) const SECRET: &str = "secret";
 pub(crate) const FAILED: Unsupported = Unsupported("simulated operation failed");
@@ -67,6 +72,7 @@ pub(crate) struct World {
     pub(crate) payloads: BTreeMap<String, Vec<String>>,
     pub(crate) log: Vec<String>,
     pub(crate) revoked: BTreeSet<String>,
+    pub(crate) machines: BTreeMap<String, Machine>,
     pub(crate) refusals: BTreeMap<String, Vec<String>>,
     pub(crate) results: BTreeMap<String, Vec<String>>,
     pub(crate) fence: Option<Fence>,

@@ -2,8 +2,10 @@ mod disclosure;
 mod gate;
 mod hooks;
 mod profile;
+mod provision;
 mod scrub;
 mod settings;
+mod system;
 mod usage;
 
 use orbist_protocol::Order;
@@ -15,11 +17,13 @@ pub use disclosure::{
 pub use gate::{Refused, Request, approve, commit, queue, queued, redeem, scope_of};
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use profile::{Profile, payload};
+pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
     Setting, SettingError, acknowledge_setting, edit_setting, pending_setting, resolve_setting,
     setting,
 };
+pub use system::SystemInstall;
 pub use usage::{Reporter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

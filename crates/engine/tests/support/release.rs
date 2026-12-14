@@ -1,5 +1,6 @@
 use std::{
     collections::BTreeMap,
+    fmt::Write as _,
     io::{BufRead, BufReader, Cursor, Write},
     net::TcpListener,
     thread,
@@ -72,10 +73,10 @@ pub fn publish(new: &str, forge_metadata: bool, forge_artifact: bool) -> Publish
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let packed = archive(new);
-    let digest: String = Sha256::digest(&packed)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect();
+    let mut digest = String::new();
+    for byte in Sha256::digest(&packed) {
+        write!(digest, "{byte:02x}").unwrap();
+    }
     let manifest = serde_json::json!({
         "schemaVersion": 1,
         "version": "0.2.0",

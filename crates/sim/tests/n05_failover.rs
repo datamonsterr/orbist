@@ -29,7 +29,6 @@ async fn reconnect_sleeping_laptop() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E03"]
 async fn handoff_two_nodes() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby)]).await?;
     sim.act("home", Action::Edit("state", "latest"))?;
@@ -86,7 +85,6 @@ async fn block_unproven_fence() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E06"]
 async fn elect_data_majority() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby), ("second", Role::Standby)]).await?;
     sim.act("home", Action::Start("t", "home"))?;
@@ -108,7 +106,6 @@ async fn elect_data_majority() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E07"]
 async fn elect_with_witness() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby), ("witness", Role::Witness)]).await?;
     sim.act("home", Action::Approve("publish", "once"))?;

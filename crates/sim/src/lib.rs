@@ -76,7 +76,7 @@ impl Sim {
     pub fn new(home: &str, tailnet: &str) -> Self {
         let network = MemoryNetwork::new();
         let transport = network.bind(identity(home, tailnet), address(1));
-        let world = world::World::new(home);
+        let world = world::World::new(home, network.clone());
         let coordinator = coordinator(transport.local_identity(), &world);
         let node = Node {
             transport,
@@ -172,6 +172,7 @@ impl Sim {
             for name in &names {
                 let _unreachable = self.sync(name).await;
             }
+            self.world.tick(HEARTBEAT_INTERVAL);
         }
     }
 

@@ -23,7 +23,6 @@ async fn isolate_delivery_batch() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E04"]
 async fn deliver_authorized_revision() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("author", Role::Worker),
@@ -55,7 +54,6 @@ async fn deliver_authorized_revision() -> Result<(), Box<dyn std::error::Error>>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E07"]
 async fn wait_for_deploy_grant() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker), ("forge", Role::Worker)]).await?;
     sim.act("home", Action::Grant("app", "merge"))?;
@@ -103,7 +101,6 @@ async fn reconcile_delivery_timeout() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E11"]
 async fn deduplicate_outside_intake() -> Result<(), Box<dyn std::error::Error>> {
     for event in ["issue", "pr"] {
         let mut sim = support::fleet(&[("forge", Role::Worker), ("worker", Role::Worker)]).await?;
@@ -159,7 +156,6 @@ async fn fence_foreign_delivery() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E16"]
 async fn reject_unsupported_rule() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Approve("rule:v2", "once"))?;

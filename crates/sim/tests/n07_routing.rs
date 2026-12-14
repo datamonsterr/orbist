@@ -100,7 +100,6 @@ async fn preserve_interactive_reserve() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E17"]
 async fn rebalance_without_alert() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Place("t", "left"))?;
@@ -110,6 +109,18 @@ async fn rebalance_without_alert() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("home", Record::Owner("t"))?, ["right"]);
     assert_eq!(sim.history("home", Record::Prompts)?, Vec::<String>::new());
     assert_eq!(sim.history("home", Record::Attempts)?, ["t:1"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn keep_offered_work_in_place() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
+    sim.act("home", Action::Place("t", "left"))?;
+    sim.sync("left").await?;
+    sim.act("left", Action::Measure("quota", "near reset shortfall"))?;
+    sim.act("home", Action::Rebalance)?;
+    assert_eq!(sim.history("home", Record::Owner("t"))?, ["left"]);
+    assert_eq!(sim.executions("left") + sim.executions("right"), 1);
     Ok(())
 }
 

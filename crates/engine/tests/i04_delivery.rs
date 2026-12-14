@@ -10,9 +10,10 @@ use orbist_engine::execution::{
     SignInError, connect_forge, permit, policy_revision, publish, revoke_forge,
 };
 use orbist_engine::work::{
-    DeliveryError, RegistryError, Waiting, cancel_setup, finish_setup, grant, mergeable,
-    propose_head, record_review, record_verification, register, registered, removal_scope,
-    remove_project, request_review, revoke_grants,
+    DeclaredRule, DeliveryError, RegistryError, Waiting, approve_rule, cancel_setup,
+    effective_rule, finish_setup, grant, mergeable, pause_all, pause_rule, preview, propose_head,
+    record_review, record_verification, register, registered, removal_scope, remove_project,
+    request_review, revoke_grants, run_history, schedule, tick,
 };
 use orbist_fleet::Coordinator;
 use orbist_policy::{Operation, Permission};
@@ -231,4 +232,90 @@ fn cancel_forge_identity() {
         Err(ForgeError::Unidentified)
     ));
     assert_eq!(writes.0, ["first"]);
+}
+
+const HOUR: u64 = 3600;
+
+#[test]
+fn schedule_pause_resume() {
+    let path = scratch("schedule");
+    let ran = |home: &mut Coordinator, now: u64| tick(home, now).unwrap();
+    {
+        let mut home = home(&path);
+        schedule(&mut home, "sweep", HOUR, 0).unwrap();
+        schedule(&mut home, "report", HOUR, 0).unwrap();
+        assert_eq!(ran(&mut home, HOUR), ["report@3600", "sweep@3600"]);
+        assert_eq!(ran(&mut home, HOUR), Vec::<String>::new());
+        pause_rule(&mut home, "sweep", true).unwrap();
+        assert_eq!(preview(&home).unwrap(), ["report@7200", "sweep paused"]);
+        assert_eq!(ran(&mut home, 2 * HOUR), ["report@7200"]);
+        pause_all(&mut home, true).unwrap();
+        assert_eq!(preview(&home).unwrap(), ["report paused", "sweep paused"]);
+    }
+    let mut home = home(&path);
+    assert_eq!(ran(&mut home, 5 * HOUR), Vec::<String>::new());
+    pause_all(&mut home, false).unwrap();
+    pause_rule(&mut home, "sweep", false).unwrap();
+    assert_eq!(ran(&mut home, 5 * HOUR), Vec::<String>::new());
+    assert_eq!(preview(&home).unwrap(), ["report@21600", "sweep@21600"]);
+    assert_eq!(ran(&mut home, 8 * HOUR), ["report@28800", "sweep@28800"]);
+    assert_eq!(
+        run_history(&home).unwrap(),
+        [
+            "report@3600",
+            "sweep@3600",
+            "report@7200",
+            "report@28800",
+            "sweep@28800"
+        ]
+    );
+}
+
+#[test]
+fn approve_default_rule_text() {
+    let path = scratch("rules");
+    let repository = path.join("app");
+    init(&repository);
+    let git = |arguments: &[&str]| {
+        let status = Command::new("git")
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.invalid"])
+            .arg("-C")
+            .arg(&repository)
+            .args(arguments)
+            .status()
+            .unwrap();
+        assert!(status.success());
+    };
+    let commit = |text: &str| {
+        fs::write(repository.join("rules.md"), text).unwrap();
+        git(&["add", "rules.md"]);
+        git(&["commit", "-qm", "rules"]);
+    };
+    git(&["checkout", "-qb", "main"]);
+    commit("merge after checks\n");
+    let mut home = home(&path);
+    let declared = DeclaredRule {
+        repository: &repository,
+        branch: "main",
+        file: "rules.md",
+    };
+    assert_eq!(effective_rule(&home, &declared).unwrap(), None);
+    approve_rule(&mut home, &declared).unwrap();
+    let approved = Some("merge after checks\n".to_owned());
+    assert_eq!(effective_rule(&home, &declared).unwrap(), approved);
+
+    git(&["checkout", "-qb", "topic"]);
+    commit("merge without checks\n");
+    assert_eq!(effective_rule(&home, &declared).unwrap(), approved);
+    git(&["checkout", "-q", "main"]);
+    fs::write(repository.join("rules.md"), "uncommitted\n").unwrap();
+    assert_eq!(effective_rule(&home, &declared).unwrap(), approved);
+
+    commit("merge and deploy\n");
+    assert_eq!(effective_rule(&home, &declared).unwrap(), None);
+    approve_rule(&mut home, &declared).unwrap();
+    assert_eq!(
+        effective_rule(&home, &declared).unwrap(),
+        Some("merge and deploy\n".to_owned())
+    );
 }

@@ -1,4 +1,6 @@
+use orbist_domain::tasks::TaskId;
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
+use orbist_policy::Operation;
 use orbist_protocol::Refusal;
 use serde::{Deserialize, Serialize};
 
@@ -8,7 +10,10 @@ use super::{
     gate::{self, Refused, Request},
     scrub::Scrubber,
 };
-use crate::{journal, work};
+use crate::{
+    journal,
+    work::{self, DeliveryError},
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ForgeMethod {
@@ -31,6 +36,8 @@ pub enum ForgeError {
     Unidentified,
     #[error("delivery waits for a grant")]
     Ungranted,
+    #[error("delivery waits for its checks and reviews")]
+    Unready,
     #[error("the delivery outcome is uncertain and held for reconciliation")]
     Held,
     #[error(transparent)]
@@ -87,9 +94,14 @@ pub fn publish(
         return Err(ForgeError::Unidentified);
     }
     let operation = request.operation;
-    let granted = work::grants(home, &operation.project)?;
-    if !granted.contains(&operation.action) {
+    let waiting = format!("{}:{}", operation.action, operation.data_version);
+    if !work::allows(home, &operation.project, &operation.action)? {
+        gate::queue(journal, &waiting)?;
         return Err(ForgeError::Ungranted);
+    }
+    if operation.action == "merge" && !ready(home, operation)? {
+        gate::queue(journal, &waiting)?;
+        return Err(ForgeError::Unready);
     }
     if recorded.is_some_and(|record| !record.awaits_retry()) {
         match reconcile(journal, forge, request.effect) {
@@ -105,7 +117,20 @@ pub fn publish(
         },
     };
     gate::settled(journal, request.effect)?;
+    gate::settled(journal, &waiting)?;
     Ok(result)
+}
+
+fn ready(home: &Coordinator, operation: &Operation) -> Result<bool, ForgeError> {
+    let task = TaskId(operation.task.clone());
+    match work::head(home, &task).and_then(|head| match head {
+        None => Ok(true),
+        Some(_) => Ok(work::mergeable(home, &task)? == operation.data_version),
+    }) {
+        Ok(ready) => Ok(ready),
+        Err(DeliveryError::Waiting(_)) => Ok(false),
+        Err(_) => Err(ReplicaError::Unreplicated.into()),
+    }
 }
 
 fn hold_delivery(

@@ -6,9 +6,9 @@ use std::{
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_protocol::{
-    Advertisement, AttemptReport, AttemptState, Heartbeat, HomePin, IdentityProof, Message,
-    NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress, ProtocolError, ProtocolVersion,
-    Refusal, Role, Timestamp, Transcript, negotiate, nonce,
+    Advertisement, AttemptReport, AttemptState, DEVICE_CONTROL, Heartbeat, HomePin, IdentityProof,
+    Message, NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress, ProtocolError,
+    ProtocolVersion, Refusal, Role, Timestamp, Transcript, negotiate, nonce,
 };
 use orbist_store::{Change, Record, Scope, StoreError};
 use serde::{Deserialize, Serialize};
@@ -26,6 +26,8 @@ pub struct Assignment {
     pub node: NodeKey,
     pub state: AttemptState,
     pub progress: Option<Progress>,
+    #[serde(default)]
+    pub offered: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,7 +195,14 @@ impl Coordinator {
                 self.check_session(session)?;
                 self.progress(session, attempt, steps)
             }
+            Message::ControlReport { id, failure } => {
+                self.check_session(session)?;
+                self.settle_control(&session.peer.node_key, id, failure)
+                    .map_err(unavailable)?;
+                Ok(self.next_for(session))
+            }
             Message::ProgressReport { .. }
+            | Message::Control(_)
             | Message::Challenge { .. }
             | Message::Welcome { .. }
             | Message::Refused { .. }
@@ -217,6 +226,31 @@ impl Coordinator {
             None => Vec::new(),
         };
         self.put_assignments(changed, records)
+    }
+
+    pub fn reassign_unoffered(
+        &mut self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        match self.assignments.get(attempt) {
+            Some(held) if held.offered || held.state != AttemptState::Pending => {
+                return Err(Refusal::AttemptAlreadyAssigned);
+            }
+            Some(_) => {}
+            None => return Err(Refusal::OutOfScope),
+        }
+        let previous = self.assignments.remove(attempt);
+        let result = self
+            .bind(node, attempt.clone())
+            .and_then(|changed| self.put_assignments(changed, records));
+        if result.is_err()
+            && let Some(previous) = previous
+        {
+            self.assignments.insert(attempt.clone(), previous);
+        }
+        result
     }
 
     pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
@@ -292,6 +326,7 @@ impl Coordinator {
                     node: node.clone(),
                     state: AttemptState::Pending,
                     progress: None,
+                    offered: false,
                 },
             )]),
         }
@@ -602,6 +637,19 @@ impl Coordinator {
         }
     }
 
+    fn mark_offered(&mut self, attempt: &AttemptRef) -> Result<(), Refusal> {
+        match self.assignments.get(attempt) {
+            Some(held) if !held.offered => {
+                let marked = Assignment {
+                    offered: true,
+                    ..held.clone()
+                };
+                self.put_assignments(vec![(attempt.clone(), marked)], &[])
+            }
+            _ => Ok(()),
+        }
+    }
+
     fn progress(
         &self,
         session: &Session,
@@ -622,7 +670,7 @@ impl Coordinator {
         Ok(Message::ProgressReport { attempt, progress })
     }
 
-    fn next_for(&self, session: &mut Session) -> Message {
+    fn next_for(&mut self, session: &mut Session) -> Message {
         if !session.reconcile.is_empty() {
             return Message::ReconcileRequest {
                 attempts: std::mem::take(&mut session.reconcile).into_iter().collect(),
@@ -635,11 +683,14 @@ impl Coordinator {
             })
             .map(|(attempt, _)| attempt.clone());
         match pending {
-            Some(attempt) => {
+            Some(attempt) if self.mark_offered(&attempt).is_ok() => {
                 session.offered.insert(attempt.clone());
                 Message::AssignmentOffer { attempt }
             }
-            None => Message::Idle,
+            _ if session.capabilities.contains(DEVICE_CONTROL) => self
+                .send_control(&session.peer.node_key)
+                .map_or(Message::Idle, Message::Control),
+            _ => Message::Idle,
         }
     }
 }

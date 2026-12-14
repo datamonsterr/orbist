@@ -67,7 +67,7 @@ pub struct Entry<T> {
     pub payload: Payload<T>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct Append<T> {
     pub generation: u64,
     pub leader: String,
@@ -79,7 +79,7 @@ pub struct Append<T> {
     witness: Option<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Copied {
     Stale { promised: u64 },
     Rival,
@@ -88,35 +88,35 @@ pub enum Copied {
     Through(u64),
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct AppendReply {
     node: String,
     generation: u64,
     outcome: Copied,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct VoteRequest {
     pub candidate: String,
     generation: u64,
     position: (u64, u64),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Ballot {
     Granted,
     Behind,
     Refused,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct VoteReply {
     node: String,
     generation: u64,
     pub ballot: Ballot,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct FenceReceipt {
     node: String,
     generation: u64,
@@ -151,6 +151,8 @@ pub struct Node<T> {
     volatile: Volatile,
 }
 
+pub(crate) const APPEND_BATCH: usize = 64;
+
 #[must_use]
 pub fn admits_generation(seen: u64, offered: u64) -> bool {
     offered >= seen
@@ -158,6 +160,25 @@ pub fn admits_generation(seen: u64, offered: u64) -> bool {
 
 fn length(index: u64) -> usize {
     usize::try_from(index).unwrap_or(usize::MAX)
+}
+
+impl<T> Append<T> {
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+}
+
+impl AppendReply {
+    #[must_use]
+    pub fn is_mismatch(&self) -> bool {
+        matches!(self.outcome, Copied::Mismatch { .. })
+    }
 }
 
 impl<T: Clone> Node<T> {
@@ -341,7 +362,7 @@ impl<T: Clone> Node<T> {
 
     #[must_use]
     pub fn append_for(&self, peer: &str) -> Option<Append<T>> {
-        if !self.state.leading || peer == self.id {
+        if !self.state.leading || peer == self.id || !self.topology().votes(peer) {
             return None;
         }
         let after = self
@@ -355,7 +376,13 @@ impl<T: Clone> Node<T> {
             leader: self.id.clone(),
             after,
             after_generation: self.generation_at(after)?,
-            entries: self.log.get(length(after)..)?.to_vec(),
+            entries: self
+                .log
+                .get(length(after)..)?
+                .iter()
+                .take(APPEND_BATCH)
+                .cloned()
+                .collect(),
             commit: self.state.commit,
             committed: (self.generation_at(self.state.commit)?, self.state.commit),
             witness: self.topology().witness.clone(),

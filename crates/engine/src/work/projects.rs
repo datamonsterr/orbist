@@ -114,6 +114,12 @@ pub fn grants(home: &Coordinator, subject: &str) -> Result<Vec<String>, ReplicaE
     journal::list(home, &grant_prefix(subject))
 }
 
+pub fn allows(home: &Coordinator, subject: &str, action: &str) -> Result<bool, ReplicaError> {
+    Ok(grants(home, subject)?
+        .iter()
+        .any(|grant| grant == action || grant.split('+').any(|part| part == action)))
+}
+
 pub fn revoke_grants(home: &mut Coordinator, subject: &str) -> Result<(), ReplicaError> {
     let revoked: Vec<Change> = journal::keys(home, &grant_prefix(subject))?
         .into_iter()

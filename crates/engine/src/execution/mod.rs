@@ -1,15 +1,20 @@
 mod adapters;
+mod agents;
 mod binding;
 mod comparison;
 mod custody;
 mod disclosure;
+mod drivers;
 mod effects;
 mod endpoints;
 mod forge;
 mod gate;
+mod holds;
 mod hooks;
 mod judgment;
 mod models;
+mod native;
+mod pi;
 mod placement;
 mod profile;
 mod provision;
@@ -18,12 +23,17 @@ mod routing;
 mod scrub;
 mod settings;
 mod system;
+mod tools;
 mod usage;
+mod vault;
 
 use orbist_protocol::Order;
 
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
+};
+pub use agents::{
+    AgentError, AgentLaunch, Login, agent_launches, harness_for, launch_agent, login, record_login,
 };
 pub use binding::{
     Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,
@@ -34,6 +44,10 @@ pub use custody::{Custodian, CustodyError, Disclosure, Handle};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
+};
+pub use drivers::{
+    DiscoveryError, Installed, discover, discovered, driver_command, driver_name, native_offer,
+    record_discovery,
 };
 pub use effects::{
     Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, effect, invoke,
@@ -47,23 +61,29 @@ pub use gate::{
     Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
     policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
 };
+pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail};
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use native::{DriveError, NativeLaunch, Process, Turn, Wire, converse, native_launch};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
+pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
+pub(crate) use quota::Stamp;
 pub use quota::{
-    Allowance, QuotaError, QuotaReader, Sample, allowance, charges, record_usage, refresh_quota,
-    report_quota, spend, unresolved_usage,
+    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
+    charges, record_usage, refresh_quota, report_quota, set_price, spend, spend_at, standing,
+    take_reading, unresolved_usage,
 };
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
     Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency,
-    Withdrawal, backlog, capacity, claim, context, demand, release, report_telemetry, reservations,
-    route, routed, selection, set_backlog, set_capacity, set_context, set_demand, set_selection,
-    set_terms, telemetry, terms, withdraw_account,
+    Withdrawal, backlog, capacity, claim, context, demand, rebalance, release, report_shortfall,
+    report_telemetry, reservations, route, routed, selection, set_backlog, set_capacity,
+    set_context, set_demand, set_selection, set_terms, shortfall, telemetry, terms,
+    withdraw_account,
 };
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
@@ -71,6 +91,7 @@ pub use settings::{
     pending_setting, record_applied, record_unsupported, resolve_setting, setting,
 };
 pub use system::SystemInstall;
+pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use usage::{Reporter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -80,3 +101,4 @@ pub struct Closed;
 pub fn dispatch(_order: &Order) -> Result<(), Closed> {
     Err(Closed)
 }
+pub use vault::{Keyring, Vault, VaultError};

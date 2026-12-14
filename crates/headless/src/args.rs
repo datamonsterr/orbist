@@ -1,4 +1,4 @@
-use std::{path::PathBuf, str::FromStr};
+use std::{net::SocketAddr, path::PathBuf, str::FromStr};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use orbist_protocol::Role;
@@ -17,7 +17,13 @@ pub(crate) enum Command {
         node: NodeArgs,
         #[arg(long = "offer", value_name = "NAME=ROLE")]
         offers: Vec<Offer>,
+        #[arg(long = "standby", value_name = "NAME=ADDRESS")]
+        standbys: Vec<Peer>,
+        #[arg(long, value_name = "NAME=ADDRESS")]
+        witness: Option<Peer>,
     },
+    Standby(FollowerArgs),
+    Witness(FollowerArgs),
     Worker {
         #[command(flatten)]
         node: NodeArgs,
@@ -26,6 +32,16 @@ pub(crate) enum Command {
         #[arg(long)]
         once: bool,
     },
+}
+
+#[derive(Args)]
+pub(crate) struct FollowerArgs {
+    #[command(flatten)]
+    pub node: NodeArgs,
+    #[arg(long, value_name = "NAME=ADDRESS")]
+    pub home: Peer,
+    #[arg(long = "peer", value_name = "NAME=ADDRESS")]
+    pub peers: Vec<Peer>,
 }
 
 #[derive(Args)]
@@ -70,6 +86,27 @@ impl FromStr for Offer {
         Ok(Self {
             name: name.to_owned(),
             role,
+        })
+    }
+}
+
+#[derive(Clone)]
+pub(crate) struct Peer {
+    pub name: String,
+    pub address: SocketAddr,
+}
+
+impl FromStr for Peer {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (name, address) = text.split_once('=').ok_or("expected NAME=ADDRESS")?;
+        let address = address
+            .parse()
+            .map_err(|_| format!("bad address {address}"))?;
+        Ok(Self {
+            name: name.to_owned(),
+            address,
         })
     }
 }

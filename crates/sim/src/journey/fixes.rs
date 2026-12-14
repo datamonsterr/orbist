@@ -62,7 +62,13 @@ impl Sim {
             fs::create_dir_all(parent).map_err(|_| FAILED)?;
         }
         fs::write(path, content).map_err(|_| FAILED)?;
-        self.world.service.apply(device, &format!("edit:{name}"));
+        let covered = match self.assigned_task(device) {
+            Some(task) => work::allows(&self.coordinator, &task, "edit").map_err(|_| FAILED)?,
+            None => false,
+        };
+        if !covered {
+            self.world.service.apply(device, &format!("edit:{name}"));
+        }
         Ok(())
     }
 

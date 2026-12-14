@@ -41,15 +41,17 @@ fn run_standalone_home() {
     let path = scratch("alone").join("orbist.redb");
     let single = topology(&["a"], None);
     let mut home = Replica::open("a", Store::open(&path).unwrap(), single.clone()).unwrap();
-    home.submit(&task("ORB-1", "unfinished"), &mut []).unwrap();
+    home.submit(&task("ORB-1", "unfinished"), &mut [] as &mut [Link])
+        .unwrap();
     drop(home);
 
     let mut home = Replica::open("a", Store::open(&path).unwrap(), single).unwrap();
     assert_eq!(home.authority(), Some(1));
     assert_eq!(home.records(Scope::Requests).unwrap()[0].key, "ORB-1");
-    home.submit(&task("ORB-1", "finished"), &mut []).unwrap();
+    home.submit(&task("ORB-1", "finished"), &mut [] as &mut [Link])
+        .unwrap();
     assert!(matches!(
-        home.campaign(&mut []),
+        home.campaign(&mut [] as &mut [Link]),
         Err(ReplicaError::Blocked(PromotionBlock::MajorityRequired) | ReplicaError::AlreadyLeading)
     ));
     assert!(matches!(
@@ -159,7 +161,9 @@ fn two_machines_need_a_confirmed_fenced_takeover() {
             Some(&Fence::Receipt(receipt)),
         )
         .unwrap();
-    b.lock().submit(&task("r2", "alone"), &mut []).unwrap();
+    b.lock()
+        .submit(&task("r2", "alone"), &mut [] as &mut [Link])
+        .unwrap();
     assert!(matches!(
         a.lock().submit(&task("r3", "old"), &mut links(&[b])),
         Err(ReplicaError::NotLeader)
@@ -273,7 +277,9 @@ fn rival_claimants_meeting_hold_both_sides() {
     ));
     for claimant in [&first, &second] {
         assert!(matches!(
-            claimant.lock().submit(&task("r1", "queued"), &mut []),
+            claimant
+                .lock()
+                .submit(&task("r1", "queued"), &mut [] as &mut [Link]),
             Err(ReplicaError::Contested)
         ));
     }

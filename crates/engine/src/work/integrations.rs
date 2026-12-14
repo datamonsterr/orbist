@@ -40,7 +40,7 @@ pub trait Reachable {
     fn reachable(&self) -> bool;
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Health {
     Ready,
     Unreachable,
@@ -141,6 +141,46 @@ pub fn integration_health(
     } else {
         Health::Unreachable
     })
+}
+
+const STATUS: &str = "integration-health/";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct IntegrationStatus {
+    pub name: String,
+    pub health: Health,
+    pub at: u64,
+}
+
+pub fn probe_integrations(
+    home: &mut Coordinator,
+    reachable: &impl Fn(&str) -> bool,
+    now: u64,
+) -> Result<(), IntegrationError> {
+    let changes = journal::list::<Configured>(home, PREFIX)?
+        .into_iter()
+        .map(|configured| {
+            let name = configured.integration.name;
+            let health = if !configured.enabled {
+                Health::Disabled
+            } else if reachable(&name) {
+                Health::Ready
+            } else {
+                Health::Unreachable
+            };
+            let status = IntegrationStatus {
+                name,
+                health,
+                at: now,
+            };
+            journal::put(format!("{STATUS}{}", status.name), &status)
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    Ok(home.commit_with(None, &changes)?)
+}
+
+pub fn integration_statuses(home: &Coordinator) -> Result<Vec<IntegrationStatus>, ReplicaError> {
+    journal::list(home, STATUS)
 }
 
 pub fn invoke_integration(

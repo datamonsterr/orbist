@@ -2,19 +2,25 @@ use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError, TryLockError,
     atomic::{AtomicBool, Ordering},
 };
+use std::{fs, path::PathBuf};
 
 use orbist_domain::recovery::PromotionBlock;
 use orbist_store::{Change, Record, Scope, Store, StoreError};
 
 use crate::{
+    Checkpoint,
     consensus::{
-        Ballot, Entry, Fence, FenceReceipt, Node, Payload, Rejection, State, Takeover, Topology,
+        APPEND_BATCH, Ballot, Entry, Fence, FenceReceipt, Node, Payload, Rejection, State,
+        Takeover, Topology,
     },
     durable::put,
+    movement::shipment,
+    restore,
+    wire::{Follower, Reply, Request},
 };
 
 const STATE_KEY: &str = "state";
-const APPEND_ATTEMPTS: usize = 2;
+const APPEND_ATTEMPTS: usize = 3;
 
 #[derive(Debug, thiserror::Error)]
 pub enum ReplicaError {
@@ -53,6 +59,16 @@ pub struct Replica {
     node: Node<Vec<Change>>,
     store: Store,
     persisted: Vec<u64>,
+    heard: u64,
+    staging: Option<PathBuf>,
+    election: Option<Election>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Election {
+    pub deposed: String,
+    pub votes: Vec<String>,
+    pub won: bool,
 }
 
 impl Replica {
@@ -74,6 +90,9 @@ impl Replica {
             node,
             store,
             persisted,
+            heard: 0,
+            staging: None,
+            election: None,
         };
         replica.step(|_| ())?;
         Ok(replica)
@@ -90,6 +109,16 @@ impl Replica {
     }
 
     #[must_use]
+    pub fn id(&self) -> &str {
+        self.node.id()
+    }
+
+    #[must_use]
+    pub fn contested(&self) -> bool {
+        self.node.contested()
+    }
+
+    #[must_use]
     pub fn topology(&self) -> &Topology {
         self.node.topology()
     }
@@ -98,7 +127,11 @@ impl Replica {
         Ok(self.store.records(scope)?)
     }
 
-    pub fn submit(&mut self, changes: &[Change], peers: &mut [Link]) -> Result<(), ReplicaError> {
+    pub fn submit(
+        &mut self,
+        changes: &[Change],
+        peers: &mut [impl Follower],
+    ) -> Result<(), ReplicaError> {
         let index = self.step(|node| node.propose(changes.to_vec()))??;
         self.replicate(peers)?;
         if self.node.commit() >= index {
@@ -108,7 +141,7 @@ impl Replica {
         }
     }
 
-    pub fn replicate(&mut self, peers: &mut [Link]) -> Result<(), ReplicaError> {
+    pub fn replicate(&mut self, peers: &mut [impl Follower]) -> Result<(), ReplicaError> {
         if self.node.authority().is_none() {
             return Err(ReplicaError::NotLeader);
         }
@@ -120,24 +153,36 @@ impl Replica {
         Ok(())
     }
 
-    pub fn campaign(&mut self, peers: &mut [Link]) -> Result<u64, ReplicaError> {
+    pub fn campaign(&mut self, peers: &mut [impl Follower]) -> Result<u64, ReplicaError> {
         let floor = peers
             .iter()
-            .filter_map(Link::promised)
+            .filter_map(|peer| match peer.call(Request::Status) {
+                Some(Reply::Status { generation }) => Some(generation),
+                _ => None,
+            })
             .max()
             .unwrap_or_default();
+        let deposed = self.node.leader().to_owned();
         let request = self.step(|node| node.campaign(floor))??;
+        let mut votes = vec![request.candidate.clone()];
         let mut behind = false;
         for peer in peers.iter() {
-            let Some(mut voter) = peer.reach() else {
+            let Some(Reply::Vote(reply)) = peer.call(Request::Vote(request.clone())) else {
                 continue;
             };
-            let reply = voter.step(|node| node.on_vote(&request))?;
             behind |= reply.ballot == Ballot::Behind;
+            if reply.ballot == Ballot::Granted {
+                votes.push(peer.id().to_owned());
+            }
             if self.step(|node| node.on_vote_reply(&reply))?? {
                 break;
             }
         }
+        self.election = Some(Election {
+            deposed,
+            votes,
+            won: self.node.authority().is_some(),
+        });
         let Some(generation) = self.node.authority() else {
             return Err(ReplicaError::Blocked(if behind {
                 PromotionBlock::StaleData
@@ -161,20 +206,28 @@ impl Replica {
         Ok(self.step(|node| node.take_over(takeover, fence))??)
     }
 
-    pub fn hand_off(&mut self, target: &mut Link) -> Result<(), ReplicaError> {
+    pub fn hand_off(&mut self, target: &mut impl Follower) -> Result<(), ReplicaError> {
         self.replicate(std::slice::from_mut(target))?;
-        let mut successor = target.reach().ok_or(ReplicaError::Unreplicated)?;
-        let receipt = self.step(|node| node.release(successor.node.id()))??;
-        successor.step(|node| node.accept_handoff(&receipt))??;
-        Ok(())
+        if !matches!(target.call(Request::Status), Some(Reply::Status { .. })) {
+            return Err(ReplicaError::Unreplicated);
+        }
+        let receipt = self.step(|node| node.release(target.id()))??;
+        match target.call(Request::AcceptHandoff(receipt)) {
+            Some(Reply::Accepted(true)) => Ok(()),
+            _ => Err(ReplicaError::Unreplicated),
+        }
     }
 
-    pub fn readmit(&mut self, node: &str, peers: &mut [Link]) -> Result<(), ReplicaError> {
+    pub fn readmit(&mut self, node: &str, peers: &mut [impl Follower]) -> Result<(), ReplicaError> {
         self.step(|leader| leader.readmit(node))??;
         self.replicate(peers)
     }
 
-    pub fn appoint_witness(&mut self, node: &str, peers: &mut [Link]) -> Result<(), ReplicaError> {
+    pub fn appoint_witness(
+        &mut self,
+        node: &str,
+        peers: &mut [impl Follower],
+    ) -> Result<(), ReplicaError> {
         self.step(|leader| leader.appoint_witness(node))??;
         self.replicate(peers)
     }
@@ -187,20 +240,87 @@ impl Replica {
         Ok(self.step(|node| node.choose_self(loser))??)
     }
 
-    fn send(&mut self, peers: &mut [Link]) -> Result<(), ReplicaError> {
+    fn send(&mut self, peers: &mut [impl Follower]) -> Result<(), ReplicaError> {
         for peer in peers {
-            let Some(mut follower) = peer.reach() else {
-                continue;
-            };
-            for _ in 0..APPEND_ATTEMPTS {
-                let Some(append) = self.node.append_for(follower.node.id()) else {
+            let mut mismatches = 0;
+            while let Some(append) = self.node.append_for(peer.id()) {
+                let carried = append.len();
+                let Some(Reply::Append(reply)) = peer.call(Request::Append(append)) else {
                     break;
                 };
-                let reply = follower.step(|node| node.on_append(append))?;
                 self.step(|node| node.on_append_reply(&reply))??;
+                if reply.is_mismatch() {
+                    mismatches += 1;
+                    if mismatches >= APPEND_ATTEMPTS {
+                        break;
+                    }
+                } else if carried < APPEND_BATCH {
+                    break;
+                }
             }
         }
         Ok(())
+    }
+
+    #[must_use]
+    pub fn election(&self) -> Option<&Election> {
+        self.election.as_ref()
+    }
+
+    pub fn accept_moves_into(&mut self, directory: PathBuf) {
+        self.staging = Some(directory);
+    }
+
+    fn stage(&self, moving: &str, projects: &[String]) -> Result<(), String> {
+        let staging = self
+            .staging
+            .as_ref()
+            .ok_or("this computer does not accept home moves")?;
+        let staged = staging.join(moving);
+        if staged.exists() {
+            fs::remove_dir_all(&staged).map_err(|error| error.to_string())?;
+        }
+        fs::create_dir_all(&staged).map_err(|error| error.to_string())?;
+        for project in projects {
+            let attempt = shipment(moving, project);
+            let checkpoint = Checkpoint::latest(&self.store, &attempt)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("project {project} has not arrived"))?;
+            restore(&self.store, &checkpoint, &staged.join(project))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
+    pub fn answer(&mut self, request: Request) -> Result<Reply, ReplicaError> {
+        Ok(match request {
+            Request::Status => Reply::Status {
+                generation: self.generation(),
+            },
+            Request::Append(append) => {
+                self.heard += 1;
+                Reply::Append(self.step(|node| node.on_append(append))?)
+            }
+            Request::Vote(vote) => {
+                let reply = self.step(|node| node.on_vote(&vote))?;
+                self.heard += u64::from(reply.ballot == Ballot::Granted);
+                Reply::Vote(reply)
+            }
+            Request::Fence { generation } => {
+                Reply::Fenced(self.step(|node| node.fence(generation))?.ok())
+            }
+            Request::AcceptHandoff(receipt) => {
+                Reply::Accepted(self.step(|node| node.accept_handoff(&receipt))?.is_ok())
+            }
+            Request::Stage { moving, projects } => {
+                Reply::Staged(self.stage(&moving, &projects).err())
+            }
+        })
+    }
+
+    #[must_use]
+    pub fn heard(&self) -> u64 {
+        self.heard
     }
 
     fn step<R>(
@@ -257,6 +377,7 @@ fn log_key(index: u64) -> String {
 
 #[derive(Clone)]
 pub struct Link {
+    id: String,
     replica: Arc<Mutex<Replica>>,
     severed: Arc<AtomicBool>,
 }
@@ -265,6 +386,7 @@ impl Link {
     #[must_use]
     pub fn new(replica: Replica) -> Self {
         Self {
+            id: replica.node.id().to_owned(),
             replica: Arc::new(Mutex::new(replica)),
             severed: Arc::new(AtomicBool::new(false)),
         }
@@ -292,8 +414,14 @@ impl Link {
             Err(TryLockError::WouldBlock) => None,
         }
     }
+}
 
-    fn promised(&self) -> Option<u64> {
-        self.reach().map(|replica| replica.generation())
+impl Follower for Link {
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn call(&self, request: Request) -> Option<Reply> {
+        self.reach()?.answer(request).ok()
     }
 }

@@ -3,7 +3,7 @@
 mod common;
 
 use common::scratch;
-use orbist_fleet::{HomeMove, MoveError, MoveStep, StartupPhase};
+use orbist_fleet::{HomeMove, MoveError, MoveStatus, MoveStep, StartupPhase};
 use orbist_store::Store;
 
 #[test]
@@ -60,4 +60,14 @@ fn a_cancelled_move_keeps_the_source_and_can_be_retried() {
         HomeMove::start(&mut store, "m3", "desk", "other"),
         Err(MoveError::Busy)
     ));
+}
+
+#[test]
+fn a_takeover_during_a_move_lets_the_new_home_move_again() {
+    let mut store = Store::open(&scratch("takeover").join("orbist.redb")).unwrap();
+    HomeMove::start(&mut store, "m1", "desk", "server").unwrap();
+    let again = HomeMove::start(&mut store, "m2", "spare", "server").unwrap();
+    assert_eq!(again.source, "spare");
+    let stale = HomeMove::load(&store, "m1").unwrap().unwrap();
+    assert_eq!(stale.status, MoveStatus::Cancelled);
 }

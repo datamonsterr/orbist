@@ -2,8 +2,9 @@ use orbist_engine::execution::{
     self, Blocked, Context, Gauge, Harness, Model, Preset, Priority, Selection,
     TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, TelemetryReport, Urgency, Withdrawal, WorkKind,
     acknowledge_setting, backlog, capacity, context, demand, held_reason, pending_setting,
-    refresh_models, report_telemetry, reservations, routed, select_model, set_backlog,
-    set_capacity, set_context, set_demand, set_selection, set_terms, terms, withdraw_account,
+    refresh_models, report_shortfall, report_telemetry, reservations, routed, select_model,
+    set_backlog, set_capacity, set_context, set_demand, set_selection, set_terms, terms,
+    withdraw_account,
 };
 
 use orbist_domain::tasks::TaskId;
@@ -68,6 +69,9 @@ impl Sim {
                 })
                 .collect()),
             Record::Selection(task) => self.selected(device, task),
+            Record::DiscoveredDrivers => self.discovered_drivers(),
+            Record::Driver(agent) => self.driver_command_of(agent),
+            Record::ExternalProcesses => self.external_processes(device),
             Record::Journal(task) => return self.bound_trail(task).transpose(),
             Record::Inputs(task) => Ok(world.typed.get(task).cloned().unwrap_or_default()),
             Record::Account(task) => self.chosen(task, "account"),
@@ -116,7 +120,7 @@ impl Sim {
             Action::Launch(task) if self.may_launch()? || self.needs_access(task) => {
                 self.launch(task, None)?;
             }
-            Action::Launch(_) | Action::Discover(_) => {}
+            Action::Launch(_) | Action::Discover(_) | Action::Attach("desktop" | "headless") => {}
             Action::Place(task, machine) => self.launch(task, Some(machine))?,
             Action::Batch(tasks) => self.batch(tasks)?,
             Action::Pause(task) if self.world.batch.iter().any(|member| member == task) => {
@@ -127,7 +131,6 @@ impl Sim {
             Action::Prepare(task) if self.world.faults.contains_key(device) => {
                 self.fail_preparation(device, task)?;
             }
-            Action::Release(_, task) if self.held(task)? => {}
             Action::Flood(name) => self.flood(name)?,
             Action::Apply(_) => {
                 self.world.faults.remove(device);
@@ -137,7 +140,14 @@ impl Sim {
             Action::Configure(subject, value) => return self.tune(subject, value),
             Action::Limit(subject, resource, value) => self.limit(subject, resource, value)?,
             Action::Demand(task, resource, value) => self.require_demand(task, resource, value)?,
+            Action::Measure("quota", value) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                report_shortfall(&mut journal, device, value.ends_with("shortfall"))
+                    .map_err(|_| FAILED)?;
+            }
             Action::Measure(kind, value) => self.measure(device, kind, value)?,
+            Action::Rebalance => self.rebalance_queued()?,
+            Action::Replay(id) if self.delivered_grant(id)? => {}
             Action::Replay("capacity") => self.send_reading(device)?,
             _ => return Ok(false),
         }
@@ -427,7 +437,7 @@ impl Sim {
             .map_err(|_| FAILED)
     }
 
-    fn held(&self, task: &str) -> Result<bool, Unsupported> {
+    pub(super) fn held(&self, task: &str) -> Result<bool, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
         Ok(held_reason(&journal, task).map_err(|_| FAILED)?.is_some())
     }
@@ -475,6 +485,15 @@ impl Sim {
             self.launch(task, None)?;
         }
         Ok(())
+    }
+
+    fn delivered_grant(&self, id: &str) -> Result<bool, Unsupported> {
+        if !self.world.bound.contains_key(id) {
+            return Ok(false);
+        }
+        let journal = self.world.journal(&self.world.home)?;
+        let recorded = execution::effect(&journal, id).map_err(|_| FAILED)?;
+        Ok(recorded.is_some_and(|record| record.result.is_some()))
     }
 
     fn pause_batch_member(&mut self, paused: &str) -> Result<(), Unsupported> {

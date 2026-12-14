@@ -1,5 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet};
 
+use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::{NodeKey, PeerIdentity, Refusal};
 use orbist_routing::{
@@ -327,7 +328,7 @@ pub fn telemetry(journal: &impl Durable, node: &NodeKey) -> Result<Telemetry, Re
     stored(journal, &telemetry_key(node))
 }
 
-fn identified(home: &Coordinator, peer: &PeerIdentity) -> Result<(), Doubt> {
+pub(super) fn identified(home: &Coordinator, peer: &PeerIdentity) -> Result<(), Doubt> {
     if peer == home.identity() {
         return Ok(());
     }
@@ -498,6 +499,83 @@ pub fn reservations(journal: &impl Durable) -> Result<Vec<Routed>, ReplicaError>
     let mut held: Vec<Routed> = journal::scan(journal, "reservation/")?;
     held.retain(|reservation| !reservation.released);
     Ok(held)
+}
+
+fn outlook_key(machine: &str) -> String {
+    format!("shortfall/{machine}")
+}
+
+pub fn report_shortfall(
+    journal: &mut impl Durable,
+    machine: &str,
+    short: bool,
+) -> Result<(), ReplicaError> {
+    store(journal, outlook_key(machine), &short)
+}
+
+pub fn shortfall(journal: &impl Durable, machine: &str) -> Result<bool, ReplicaError> {
+    stored(journal, &outlook_key(machine))
+}
+
+pub fn rebalance(
+    journal: &mut impl Durable,
+    home: &mut Coordinator,
+    stations: &[Station<'_>],
+    small: &mut dyn Judge,
+    now: u64,
+) -> Result<Vec<(String, Routed)>, Blocked> {
+    let mut healthy = Vec::new();
+    for station in stations {
+        if !shortfall(journal, station.machine.id)? {
+            healthy.push(station.clone());
+        }
+    }
+    let mut moved = Vec::new();
+    for (key, held) in journal::entries_in::<Routed>(journal, "reservation/")? {
+        let Some(task) = key.strip_prefix("reservation/") else {
+            continue;
+        };
+        if held.released
+            || !shortfall(journal, &held.machine)?
+            || selection(journal, task)?.is_some()
+        {
+            continue;
+        }
+        release(journal, task)?;
+        let request = Launch {
+            task,
+            needs: &[],
+            portable: &BTreeSet::new(),
+            pinned: None,
+            now,
+        };
+        let attempt = AttemptRef {
+            task_id: TaskId(task.to_owned()),
+            attempt_id: AttemptId("1".to_owned()),
+        };
+        let routed = route(journal, home, &request, &healthy, small);
+        let target = routed.ok().and_then(|routed| {
+            let node = healthy
+                .iter()
+                .find(|station| station.machine.id == routed.machine)?
+                .peer
+                .node_key
+                .clone();
+            Some((node, routed))
+        });
+        let reassigned = match target {
+            Some((node, routed)) => home
+                .reassign_unoffered(&node, &attempt, &claim(task, &routed)?)
+                .ok()
+                .map(|()| routed),
+            None => None,
+        };
+        match reassigned {
+            Some(routed) => moved.push((task.to_owned(), routed)),
+            None => store(journal, reservation_key(task), &held)?,
+        }
+    }
+    Ok(moved)
 }
 
 pub fn claim(task: &str, routed: &Routed) -> Result<Vec<Change>, ReplicaError> {

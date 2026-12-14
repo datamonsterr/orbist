@@ -7,7 +7,6 @@ type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 const AGENTS: [&str; 4] = ["global", "project:A", "interactive", "crew"];
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E21"]
 async fn isolate_native_drivers() -> Result {
     for (provider, command, root, storage) in [
         ("codex", "codex app-server", "CODEX_HOME", "codex sign-in"),
@@ -43,7 +42,6 @@ async fn isolate_native_drivers() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E22"]
 async fn route_pi_providers() -> Result {
     for provider in [
         "Grok",
@@ -106,7 +104,7 @@ async fn hold_oversized_toolset() -> Result {
             ["5/4", "excess:1"]
         );
         assert_eq!(sim.history("home", Record::Held)?, [agent]);
-        assert!(sim.history("home", Record::Launches)?.is_empty());
+        assert_eq!(sim.history("home", Record::Launches)?, [] as [String; 0]);
         sim.act("home", Action::McpBudget(agent, 5, 5))?;
         sim.act("home", Action::LaunchAgent(agent, "a"))?;
         assert_eq!(sim.history("home", Record::McpTools(agent))?.len(), 5);
@@ -156,7 +154,7 @@ async fn switch_in_place() -> Result {
             sim.act("home", Action::Turn(agent, "history"))?;
             sim.act("home", Action::Draft(agent, "unsent"))?;
             let session = sim.history("home", Record::Session(agent))?;
-            assert!(!session.is_empty());
+            assert_ne!(session, [] as [String; 0]);
             for mode in ["Pinned:b", "Pinned:system", "Auto"] {
                 sim.act("home", Action::SwitchLogin(agent, surface, mode))?;
                 assert_eq!(sim.history("home", Record::LoginMode(agent))?, [mode]);
@@ -231,7 +229,10 @@ async fn require_confirmed_handoff() -> Result {
         sim.act("home", Action::Fault("delay checkpoint confirmation"))?;
         sim.act("home", Action::Checkpoint("crew"))?;
         sim.act("home", Action::SwitchLogin("crew", "cli", "Pinned:b"))?;
-        assert!(sim.history("home", Record::Resumes("crew"))?.is_empty());
+        assert_eq!(
+            sim.history("home", Record::Resumes("crew"))?,
+            [] as [String; 0]
+        );
         assert_eq!(sim.history("home", Record::AgentBinding("crew"))?, ["a"]);
         sim.act("home", Action::Deliver("checkpoint confirmation"))?;
         sim.act("home", Action::SwitchLogin("crew", "cli", "Pinned:b"))?;
@@ -241,7 +242,10 @@ async fn require_confirmed_handoff() -> Result {
             sim.history("home", Record::LastConfirmed)?
         );
         assert_eq!(sim.history("home", Record::Resumes("crew"))?.len(), 1);
-        assert!(sim.history("home", Record::SharedState("b"))?.is_empty());
+        assert_eq!(
+            sim.history("home", Record::SharedState("b"))?,
+            [] as [String; 0]
+        );
     }
     Ok(())
 }
@@ -293,7 +297,7 @@ async fn serialize_provider_accounts() -> Result {
     assert_eq!(sim.history("home", Record::Queue)?, ["crew"]);
     sim.act("home", Action::Finish("global"))?;
     assert_eq!(sim.history("home", Record::AgentBinding("crew"))?, ["b"]);
-    assert!(sim.history("home", Record::Queue)?.is_empty());
+    assert_eq!(sim.history("home", Record::Queue)?, [] as [String; 0]);
 
     Ok(())
 }
@@ -312,7 +316,10 @@ async fn import_local_only() -> Result {
         assert_eq!(sim.history("home", Record::Accounts)?, ["a"]);
         assert_eq!(sim.history("left", Record::LiveTokens("a"))?.len(), 1);
         for peer in ["home", "right"] {
-            assert!(sim.history(peer, Record::LiveTokens("a"))?.is_empty());
+            assert_eq!(
+                sim.history(peer, Record::LiveTokens("a"))?,
+                [] as [String; 0]
+            );
             for record in [Record::Logs, Record::Disclosures] {
                 assert!(!sim.history(peer, record)?.join("").contains("LOCAL_CANARY"));
             }
@@ -343,11 +350,17 @@ async fn fence_previous_holder() -> Result {
         ["stale epoch", "stale epoch"]
     );
     assert_eq!(sim.history("home", Record::LeaseHolder("a"))?, ["left:2"]);
-    assert!(sim.history("home", Record::LiveTokens("a"))?.is_empty());
-    assert!(sim.history("right", Record::LiveTokens("a"))?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::LiveTokens("a"))?,
+        [] as [String; 0]
+    );
+    assert_eq!(
+        sim.history("right", Record::LiveTokens("a"))?,
+        [] as [String; 0]
+    );
     sim.act("left", Action::RefreshLogin("a", 2))?;
     assert_eq!(sim.history("left", Record::LiveTokens("a"))?.len(), 1);
-    assert!(sim.history("left", Record::Refusals)?.is_empty());
+    assert_eq!(sim.history("left", Record::Refusals)?, [] as [String; 0]);
 
     Ok(())
 }
@@ -367,7 +380,10 @@ async fn refuse_busy_lease() -> Result {
         assert_eq!(sim.history("home", Record::Refusals)?, ["busy"]);
         assert_eq!(sim.history("home", Record::LeaseHolder("a"))?, ["home:1"]);
         assert_eq!(sim.history("home", Record::LiveTokens("a"))?.len(), 1);
-        assert!(sim.history("left", Record::LiveTokens("a"))?.is_empty());
+        assert_eq!(
+            sim.history("left", Record::LiveTokens("a"))?,
+            [] as [String; 0]
+        );
         if busy == "execution" {
             sim.act("home", Action::Finish("crew"))?;
         } else {
@@ -412,9 +428,12 @@ async fn deny_revoked_lease() -> Result {
     sim.act("home", Action::TransferLease("a", "left", 1))?;
     sim.act("left", Action::RefreshLogin("a", 1))?;
     assert_eq!(sim.history("home", Record::LeaseHolder("a"))?, ["home:1"]);
-    assert!(sim.history("left", Record::LiveTokens("a"))?.is_empty());
-    assert!(sim.history("left", Record::Disclosures)?.is_empty());
-    assert!(!sim.history("left", Record::Refusals)?.is_empty());
+    assert_eq!(
+        sim.history("left", Record::LiveTokens("a"))?,
+        [] as [String; 0]
+    );
+    assert_eq!(sim.history("left", Record::Disclosures)?, [] as [String; 0]);
+    assert_ne!(sim.history("left", Record::Refusals)?, [] as [String; 0]);
 
     Ok(())
 }
@@ -432,7 +451,10 @@ async fn keep_bound_on_origin() -> Result {
         sim.act("home", Action::Require("task", &requirement))?;
         sim.act("home", Action::Launch("task"))?;
         assert_eq!(sim.history("home", Record::Owner("task"))?, ["origin"]);
-        assert!(sim.history("other", Record::LiveTokens(kind))?.is_empty());
+        assert_eq!(
+            sim.history("other", Record::LiveTokens(kind))?,
+            [] as [String; 0]
+        );
     }
     Ok(())
 }
@@ -455,7 +477,7 @@ async fn reject_unavailable_pin() -> Result {
             ["unsent"]
         );
         assert_eq!(sim.history("home", Record::Launches)?, ["interactive"]);
-        assert!(!sim.history("home", Record::Refusals)?.is_empty());
+        assert_ne!(sim.history("home", Record::Refusals)?, [] as [String; 0]);
     }
     Ok(())
 }

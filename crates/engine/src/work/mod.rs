@@ -1,5 +1,6 @@
 mod advice;
 mod artifacts;
+mod automation;
 mod browsers;
 mod conversations;
 mod copies;
@@ -13,6 +14,7 @@ mod intake;
 mod integrations;
 mod memory;
 mod notifications;
+mod outside;
 mod preferences;
 mod projects;
 mod questions;
@@ -31,6 +33,11 @@ pub use artifacts::{
     ArtifactError, Installed, Manifest, install_artifact, read_confined, release_artifact,
     share_artifact, snapshot, stage_chunk,
 };
+pub(crate) use automation::all_paused;
+pub use automation::{
+    DeclaredRule, RuleError, approve_rule, effective_rule, pause_all, pause_rule, preview,
+    run_history, schedule, tick,
+};
 pub use browsers::{
     Browser, BrowserError, BrowserState, Page, browse, browser_holder, browser_state,
     complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,
@@ -45,8 +52,8 @@ pub use crew::{
     revise_plan, run_plan,
 };
 pub use delivery::{
-    DeliveryError, Waiting, mergeable, propose_head, record_review, record_verification,
-    request_review,
+    DeliveryError, Waiting, delivery_evidence, head, mergeable, propose_head, record_review,
+    record_verification, request_review,
 };
 pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
@@ -66,6 +73,7 @@ pub use integrations::{
     Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,
     enable_integration, integration_actions, integration_health, invoke_integration,
 };
+pub use integrations::{IntegrationStatus, integration_statuses, probe_integrations};
 pub use memory::{
     MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
     save_runbook, shared_context, teach,
@@ -74,10 +82,11 @@ pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
     publish, settle_notice,
 };
+pub use outside::{OutsideError, OutsideEvent, admit_rule, receive_event, set_intake_rule};
 pub use preferences::{Reach, approve_preference, preferences, undo_preference};
 pub use projects::{
-    Brief, Dispatch, Dispatched, Hold, assign_placed, brief, create_project, dispatch_task, grant,
-    grants, last_brief, restrict_project, retarget_project, revoke_grants, start_task,
+    Brief, Dispatch, Dispatched, Hold, allows, assign_placed, brief, create_project, dispatch_task,
+    grant, grants, last_brief, restrict_project, retarget_project, revoke_grants, start_task,
     task_summary,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};

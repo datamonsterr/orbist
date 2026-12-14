@@ -146,7 +146,6 @@ async fn move_live_task() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I07-E09"]
 async fn reopen_each_move_step() -> Result<(), Box<dyn std::error::Error>> {
     for step in ["tasks", "projects", "list", "live", "final", "startup"] {
         let mut sim = support::fleet(&[("standby", Role::Standby), ("view", Role::Phone)]).await?;

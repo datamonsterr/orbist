@@ -148,7 +148,10 @@ async fn recheck_project_scope() -> Result<(), Box<dyn std::error::Error>> {
         } else {
             assert_eq!(sim.executions("worker"), 0);
             assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
-            assert!(sim.history("worker", Record::Disclosures)?.is_empty());
+            assert_eq!(
+                sim.history("worker", Record::Disclosures)?,
+                [] as [String; 0]
+            );
         }
     }
     Ok(())
@@ -181,7 +184,10 @@ async fn isolate_model_refresh() -> Result<(), Box<dyn std::error::Error>> {
     );
     sim.act("worker", Action::Spend("new", "t", "1"))?;
     assert_eq!(sim.history("home", Record::Charges("new"))?, ["t"]);
-    assert!(sim.history("home", Record::Charges("old"))?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::Charges("old"))?,
+        [] as [String; 0]
+    );
     Ok(())
 }
 
@@ -269,7 +275,7 @@ async fn compare_route_usage() -> Result<(), Box<dyn std::error::Error>> {
                     sim.history("home", Record::Blocked("t"))?,
                     ["budget", "11", "10"]
                 );
-                assert!(sim.history("home", Record::UsageReport)?.is_empty());
+                assert_eq!(sim.history("home", Record::UsageReport)?, [] as [String; 0]);
             } else {
                 assert_eq!(sim.executions("worker"), 1);
                 assert_eq!(

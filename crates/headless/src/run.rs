@@ -1,10 +1,14 @@
 use std::{
-    env,
+    env, io,
     path::Path,
+    sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use orbist_fleet::{Coordinator, CoordinatorError, Device, ReplicaError, SessionError, serve};
+use orbist_fleet::{
+    Coordinator, CoordinatorError, Device, Durable, Link, Relay, Remote, Replica, ReplicaError,
+    Replicated, SessionError, Tick, Topology, Watchdog, route, serve, serve_replica,
+};
 use orbist_net::{
     Connection, EmbeddedConfig, EmbeddedNode, LocalApi, NetError, SystemNode, TailnetNode,
     TailscaleTransport, Transport,
@@ -13,7 +17,7 @@ use orbist_protocol::{NodeKey, PairingOffer, PeerIdentity, ProtocolError, Tailne
 use orbist_store::{Store, StoreError};
 
 use crate::{
-    args::{Cli, Command, NodeArgs, NodeKind, Offer},
+    args::{Cli, Command, NodeArgs, NodeKind, Offer, Peer},
     loopback::LoopbackNode,
     state::{self, StateError},
 };
@@ -22,6 +26,7 @@ const DEFAULT_PORT: u16 = 4100;
 const OFFER_LIFETIME: Duration = Duration::from_secs(600);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+const REPLICATION_DEADLINE: Duration = Duration::from_secs(5);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RunError {
@@ -39,10 +44,20 @@ pub(crate) enum RunError {
     Session(#[from] SessionError),
     #[error(transparent)]
     Durability(#[from] ReplicaError),
+    #[error(transparent)]
+    Replication(#[from] io::Error),
 }
 
 enum Task {
-    Coordinate(Vec<Offer>),
+    Coordinate {
+        offers: Vec<Offer>,
+        standbys: Vec<Peer>,
+        witness: Option<Peer>,
+    },
+    Follow {
+        home: Peer,
+        peers: Vec<Peer>,
+    },
     Work {
         offer: Box<PairingOffer>,
         once: bool,
@@ -51,14 +66,31 @@ enum Task {
 
 pub(crate) async fn run(cli: Cli) -> Result<(), RunError> {
     let (node, task) = match cli.command {
-        Command::Coordinator { node, offers } => (node, Task::Coordinate(offers)),
+        Command::Coordinator {
+            node,
+            offers,
+            standbys,
+            witness,
+        } => (
+            node,
+            Task::Coordinate {
+                offers,
+                standbys,
+                witness,
+            },
+        ),
+        Command::Standby(follower) | Command::Witness(follower) => {
+            let (home, peers) = (follower.home, follower.peers);
+            (follower.node, Task::Follow { home, peers })
+        }
         Command::Worker { node, join, once } => {
             let offer = Box::new(join.parse()?);
             (node, Task::Work { offer, once })
         }
     };
     let (role, default_port) = match task {
-        Task::Coordinate(_) => ("coordinator", DEFAULT_PORT),
+        Task::Coordinate { .. } => ("coordinator", DEFAULT_PORT),
+        Task::Follow { .. } => ("replica", DEFAULT_PORT),
         Task::Work { .. } => ("worker", 0),
     };
     let directory = state::directory(node.state.clone(), role)?;
@@ -94,28 +126,203 @@ fn loopback_identity(node: &NodeArgs) -> PeerIdentity {
     }
 }
 
-async fn perform<N: TailnetNode>(
+async fn perform<N>(
     transport: TailscaleTransport<N>,
     directory: &Path,
     task: Task,
-) -> Result<(), RunError> {
+) -> Result<(), RunError>
+where
+    N: TailnetNode + 'static,
+    <TailscaleTransport<N> as Transport>::Connection: 'static,
+{
+    let transport = Arc::new(transport);
     match task {
-        Task::Coordinate(offers) => coordinate(&transport, directory, offers).await,
-        Task::Work { offer, once } => work(&transport, directory, *offer, once).await,
+        Task::Coordinate {
+            offers,
+            standbys,
+            witness,
+        } => {
+            if standbys.is_empty() && witness.is_none() {
+                let store = Store::open(&directory.join("orbist.redb"))?;
+                let coordinator = restore(transport.as_ref(), store)?;
+                coordinate(transport.as_ref(), coordinator, offers, None).await
+            } else {
+                replicate(transport, directory, offers, standbys, witness).await
+            }
+        }
+        Task::Follow { home, peers } => follow(transport, directory, home, peers).await,
+        Task::Work { offer, once } => work(transport.as_ref(), directory, *offer, once).await,
     }
 }
 
-async fn coordinate<T: Transport>(
+fn restore<T: Transport>(
     transport: &T,
-    directory: &Path,
-    offers: Vec<Offer>,
-) -> Result<(), RunError> {
-    let store = Store::open(&directory.join("orbist.redb"))?;
-    let mut coordinator = Coordinator::restore(
+    store: impl Durable + 'static,
+) -> Result<Coordinator, RunError> {
+    Ok(Coordinator::restore(
         transport.local_identity().clone(),
         transport.local_address(),
         store,
-    )?;
+    )?)
+}
+
+fn open_replica<T: Transport>(
+    transport: &T,
+    directory: &Path,
+    home: &str,
+) -> Result<Link, RunError> {
+    let store = Store::open(&directory.join("orbist.redb"))?;
+    let topology = Topology {
+        data_voters: vec![home.to_owned()],
+        witness: None,
+    };
+    let name = &transport.local_identity().device_name;
+    Ok(Link::new(Replica::open(name, store, topology)?))
+}
+
+fn remotes<T>(relay: &Relay, transport: &Arc<T>, peers: &[Peer]) -> Vec<Remote<T>> {
+    peers
+        .iter()
+        .map(|peer| {
+            Remote::new(
+                relay.clone(),
+                Arc::clone(transport),
+                peer.name.clone(),
+                peer.address,
+                REPLICATION_DEADLINE,
+            )
+        })
+        .collect()
+}
+
+fn admitted(peers: &[Peer]) -> impl Fn(&str) -> bool + Send + Sync + 'static {
+    let names: Vec<String> = peers.iter().map(|peer| peer.name.clone()).collect();
+    move |name: &str| names.iter().any(|known| known == name)
+}
+
+fn appoint<T: Transport + 'static>(
+    home: &Link,
+    peers: &mut [Remote<T>],
+    standbys: &[Peer],
+    witness: Option<&Peer>,
+) {
+    for standby in standbys {
+        let mut replica = home.lock();
+        if !replica.topology().data_voters.contains(&standby.name)
+            && let Err(error) = replica.readmit(&standby.name, peers)
+        {
+            eprintln!("standby {}: {error}", standby.name);
+        }
+    }
+    if let Some(witness) = witness {
+        let mut replica = home.lock();
+        if replica.topology().witness.is_none()
+            && let Err(error) = replica.appoint_witness(&witness.name, peers)
+        {
+            eprintln!("witness {}: {error}", witness.name);
+        }
+    }
+}
+
+async fn beat<T: Transport + 'static>(
+    replica: Link,
+    mut peers: Vec<Remote<T>>,
+    standbys: Vec<Peer>,
+    witness: Option<Peer>,
+) {
+    let mut watch = Watchdog::default();
+    loop {
+        tokio::time::sleep(HEARTBEAT_INTERVAL).await;
+        let link = replica.clone();
+        let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
+        let ticked = tokio::task::spawn_blocking(move || {
+            appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
+            let tick = watch.tick(&link, &mut peers, HEARTBEAT_INTERVAL);
+            (watch, peers, tick)
+        })
+        .await;
+        let Ok((kept, returned, tick)) = ticked else {
+            return;
+        };
+        (watch, peers) = (kept, returned);
+        match tick {
+            Ok(Tick::Elected(generation)) => println!("leading generation {generation}"),
+            Ok(_) => {}
+            Err(error) => eprintln!("{error}"),
+        }
+    }
+}
+
+async fn replicate<T>(
+    transport: Arc<T>,
+    directory: &Path,
+    offers: Vec<Offer>,
+    standbys: Vec<Peer>,
+    witness: Option<Peer>,
+) -> Result<(), RunError>
+where
+    T: Transport + 'static,
+    T::Connection: 'static,
+{
+    let relay = Relay::start()?;
+    let home_name = transport.local_identity().device_name.clone();
+    let replica = open_replica(transport.as_ref(), directory, &home_name)?;
+    let followers: Vec<Peer> = standbys.iter().chain(&witness).cloned().collect();
+    let link = replica.clone();
+    let mut peers = remotes(&relay, &transport, &followers);
+    let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
+    let peers = tokio::task::spawn_blocking(move || {
+        appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
+        peers
+    })
+    .await
+    .map_err(io::Error::other)?;
+    let durable = Replicated::new(replica.clone(), peers);
+    let coordinator = restore(transport.as_ref(), durable)?;
+    tokio::spawn(beat(
+        replica.clone(),
+        remotes(&relay, &transport, &followers),
+        standbys,
+        witness,
+    ));
+    let admits = admitted(&followers);
+    coordinate(
+        transport.as_ref(),
+        coordinator,
+        offers,
+        Some((&replica, &admits)),
+    )
+    .await
+}
+
+async fn follow<T>(
+    transport: Arc<T>,
+    directory: &Path,
+    home: Peer,
+    mut others: Vec<Peer>,
+) -> Result<(), RunError>
+where
+    T: Transport + 'static,
+    T::Connection: 'static,
+{
+    let relay = Relay::start()?;
+    let replica = open_replica(transport.as_ref(), directory, &home.name)?;
+    others.push(home);
+    let peers = remotes(&relay, &transport, &others);
+    println!("listening {}", transport.local_address());
+    tokio::spawn(beat(replica.clone(), peers, Vec::new(), None));
+    serve_replica(transport, replica, admitted(&others)).await;
+    Ok(())
+}
+
+type Admits<'a> = (&'a Link, &'a dyn Fn(&str) -> bool);
+
+async fn coordinate<T: Transport>(
+    transport: &T,
+    mut coordinator: Coordinator,
+    offers: Vec<Offer>,
+    replica: Option<Admits<'_>>,
+) -> Result<(), RunError> {
     for offer in offers {
         let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
         let expires_at = Timestamp(now().0.saturating_add(lifetime));
@@ -126,7 +333,7 @@ async fn coordinate<T: Transport>(
     }
     println!("listening {}", transport.local_address());
     loop {
-        let mut connection = match transport.accept().await {
+        let connection = match transport.accept().await {
             Ok(connection) => connection,
             Err(error) => {
                 eprintln!("{error}");
@@ -134,7 +341,15 @@ async fn coordinate<T: Transport>(
             }
         };
         let name = connection.peer().device_name.clone();
-        let session = serve(&mut coordinator, &mut connection, now());
+        let session = async {
+            match replica {
+                None => serve(&mut coordinator, &mut { connection }, now()).await,
+                Some((link, admits)) => match route(connection, link, admits).await? {
+                    Some(mut session) => serve(&mut coordinator, &mut session, now()).await,
+                    None => Ok(()),
+                },
+            }
+        };
         match tokio::time::timeout(SESSION_TIMEOUT, session).await {
             Ok(Ok(()) | Err(SessionError::Net(NetError::Closed))) => {
                 println!("session {name}: ok");

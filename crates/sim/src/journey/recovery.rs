@@ -7,8 +7,9 @@ use std::{
 
 use orbist_engine::execution::{EffectPhase, EffectRecord};
 use orbist_fleet::{
-    AttemptId, Checkpoint, Coordinator, Durable, Fence, OrderError, ReplicaError, Takeover,
-    TurnEvidence, accept_request, approvals, approve, capture, requests, restore, revoke, spend,
+    AttemptId, Checkpoint, Coordinator, Durable, Fence, Follower as _, OrderError, ReplicaError,
+    Reply, Request, Takeover, TurnEvidence, accept_request, approvals, approve, capture, requests,
+    restore, revoke, spend,
 };
 use orbist_store::{Scope, Store};
 
@@ -289,12 +290,11 @@ impl World {
     pub(super) fn promote(&mut self, device: &str) -> Result<(), Unsupported> {
         let candidate = self.replica(device)?;
         if self.voters() > 2 {
-            self.refresh(device);
             let mut peers = self.peers(device);
             candidate.lock().campaign(&mut peers).map_err(|_| FAILED)?;
         } else if self.running(&self.home) && self.connected(device, &self.home) {
             let home = self.replica(&self.home)?;
-            let mut target = candidate.clone();
+            let mut target = self.follower(&self.home, device)?;
             home.lock().hand_off(&mut target).map_err(|_| FAILED)?;
         }
         self.count_writers();
@@ -308,11 +308,11 @@ impl World {
             None
         } else {
             let generation = self.replica(device)?.lock().generation() + 1;
-            let receipt = self
-                .replica(prior)?
-                .lock()
-                .fence(generation)
-                .map_err(|_| FAILED)?;
+            let prior = self.follower(device, prior)?;
+            let Some(Reply::Fenced(Some(receipt))) = prior.call(Request::Fence { generation })
+            else {
+                return Err(FAILED);
+            };
             Some(Fence::Receipt(receipt))
         };
         Ok(())

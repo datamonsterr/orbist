@@ -2,9 +2,10 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbist_domain::tasks::TaskId;
 use orbist_engine::{
-    execution::{self, Blocked, Launch, Machine, Need, Station, claim, route},
+    execution::{self, Blocked, Launch, Machine, Need, Station, claim, rebalance, route},
     work,
 };
+use orbist_protocol::PeerIdentity;
 
 use super::Unsupported;
 use crate::{Sim, world::FAILED};
@@ -69,26 +70,10 @@ impl Sim {
         Ok(())
     }
 
-    fn attempt_launch(
+    pub(super) fn fleet_view<'n>(
         &mut self,
-        task: &str,
-        pinned: Option<&str>,
-    ) -> Result<Option<String>, Unsupported> {
-        if let Some(refused) = self.incompatible_target(task, pinned)? {
-            return Ok(Some(refused));
-        }
-        let needs = self.world.needs.get(task).cloned().unwrap_or_default();
-        let mut journal = self.world.journal(&self.world.home)?;
-        let mut portable = BTreeSet::new();
-        for need in &needs {
-            if let Need::Account(account) = need {
-                let kind = execution::setting(&journal, account).map_err(|_| FAILED)?;
-                if kind.value.as_deref() == Some("portable") {
-                    portable.insert(account.clone());
-                }
-            }
-        }
-        let names: Vec<String> = self.nodes.keys().cloned().collect();
+        names: &'n [String],
+    ) -> Result<Vec<(Machine<'n>, PeerIdentity, bool)>, Unsupported> {
         let mut fleet = Vec::new();
         let home = self.home.clone();
         for name in names.iter().filter(|name| **name != home) {
@@ -110,6 +95,60 @@ impl Sim {
             let online = self.world.running(name) && self.world.connected(name, &self.home);
             fleet.push((machine, peer, online));
         }
+        Ok(fleet)
+    }
+
+    pub(super) fn rebalance_queued(&mut self) -> Result<(), Unsupported> {
+        let names: Vec<String> = self.nodes.keys().cloned().collect();
+        let fleet = self.fleet_view(&names)?;
+        let stations: Vec<Station<'_>> = fleet
+            .iter()
+            .map(|(machine, peer, online)| Station {
+                machine: machine.clone(),
+                peer,
+                online: *online,
+            })
+            .collect();
+        let mut journal = self.world.journal(&self.world.home)?;
+        let moved = rebalance(
+            &mut journal,
+            &mut self.coordinator,
+            &stations,
+            &mut self.world.small,
+            self.now,
+        )
+        .map_err(|_| FAILED)?;
+        for (task, routed) in moved {
+            for (worker, order) in &mut self.world.orders {
+                if order.attempt.task_id.0 == task {
+                    worker.clone_from(&routed.machine);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn attempt_launch(
+        &mut self,
+        task: &str,
+        pinned: Option<&str>,
+    ) -> Result<Option<String>, Unsupported> {
+        if let Some(refused) = self.incompatible_target(task, pinned)? {
+            return Ok(Some(refused));
+        }
+        let needs = self.world.needs.get(task).cloned().unwrap_or_default();
+        let mut journal = self.world.journal(&self.world.home)?;
+        let mut portable = BTreeSet::new();
+        for need in &needs {
+            if let Need::Account(account) = need {
+                let kind = execution::setting(&journal, account).map_err(|_| FAILED)?;
+                if kind.value.as_deref() == Some("portable") {
+                    portable.insert(account.clone());
+                }
+            }
+        }
+        let names: Vec<String> = self.nodes.keys().cloned().collect();
+        let fleet = self.fleet_view(&names)?;
         let stations: Vec<Station<'_>> = fleet
             .iter()
             .map(|(machine, peer, online)| Station {

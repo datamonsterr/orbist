@@ -46,6 +46,8 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Unreconciled launch**: a binding without a receipt; the launcher is asked before any new launch and the reservation stays held.
 - **Delivery**: a forge step under a task grant and a connected forge identity; its recorded result is returned on redelivery without another call.
 - **Head**: the latest proposed revision of a change; checks and reviews count only for it, and the author's review never counts.
+- **Watchdog**: a replica's count of heartbeat silence; it campaigns when a majority still answers.
+- **Device order**: a restart or update sent to one device over its session and settled by the device's report.
 - **Scenario test**: a multi-device simulation test in `crates/sim/tests/` that runs a spec journey.
 
 ## Decisions

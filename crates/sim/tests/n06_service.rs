@@ -86,7 +86,7 @@ async fn hold_effect_across_boot() -> Result<(), Box<dyn std::error::Error>> {
     }
     sim.heal("home", "service");
     sim.act("home", Action::Reconcile("pay"))?;
-    assert!(sim.history("home", Record::Held)?.is_empty());
+    assert_eq!(sim.history("home", Record::Held)?, [] as [String; 0]);
     assert_eq!(
         sim.history("home", Record::Journal("pay"))?,
         ["intent", "confirmed"]
@@ -107,6 +107,6 @@ async fn continue_without_window() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::OpenWindow)?;
     assert_eq!(sim.history("home", Record::Completed)?, ["build"]);
     assert_eq!(sim.history("home", Record::ServiceStarts)?, ["initial"]);
-    assert!(sim.history("home", Record::ResumedFrom)?.is_empty());
+    assert_eq!(sim.history("home", Record::ResumedFrom)?, [] as [String; 0]);
     Ok(())
 }

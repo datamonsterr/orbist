@@ -1,0 +1,256 @@
+use std::{
+    io,
+    net::SocketAddr,
+    pin::Pin,
+    sync::{Arc, mpsc},
+    thread,
+    time::Duration,
+};
+
+use orbist_net::{Connection, NetError, Transport};
+use orbist_protocol::PeerIdentity;
+use orbist_store::Change;
+use serde::{Deserialize, Serialize};
+use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
+
+use crate::{
+    Link,
+    consensus::{Append, AppendReply, FenceReceipt, VoteReply, VoteRequest},
+};
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Request {
+    Status,
+    Append(Append<Vec<Change>>),
+    Vote(VoteRequest),
+    Fence {
+        generation: u64,
+    },
+    AcceptHandoff(FenceReceipt),
+    Stage {
+        moving: String,
+        projects: Vec<String>,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub enum Reply {
+    Status { generation: u64 },
+    Append(AppendReply),
+    Vote(VoteReply),
+    Fenced(Option<FenceReceipt>),
+    Accepted(bool),
+    Staged(Option<String>),
+}
+
+pub trait Follower {
+    fn id(&self) -> &str;
+
+    fn call(&self, request: Request) -> Option<Reply>;
+}
+
+const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
+const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+
+type Admits = Arc<dyn Fn(&str) -> bool + Send + Sync>;
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Envelope {
+    replication: Request,
+}
+
+type Job = Pin<Box<dyn Future<Output = ()> + Send>>;
+
+#[derive(Clone)]
+pub struct Relay {
+    jobs: UnboundedSender<Job>,
+}
+
+impl Relay {
+    pub fn start() -> io::Result<Self> {
+        let (jobs, mut queued) = unbounded_channel::<Job>();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        thread::Builder::new()
+            .name("replication".to_owned())
+            .spawn(move || {
+                runtime.block_on(async {
+                    while let Some(job) = queued.recv().await {
+                        tokio::spawn(job);
+                    }
+                });
+            })?;
+        Ok(Self { jobs })
+    }
+
+    pub fn serve<T>(
+        &self,
+        transport: Arc<T>,
+        replica: Link,
+        admits: impl Fn(&str) -> bool + Send + Sync + 'static,
+    ) where
+        T: Transport + 'static,
+        T::Connection: 'static,
+    {
+        self.spawn(serve_replica(transport, replica, admits));
+    }
+
+    fn spawn(&self, job: impl Future<Output = ()> + Send + 'static) {
+        let _stopped = self.jobs.send(Box::pin(job)).is_err();
+    }
+}
+
+pub async fn serve_replica<T>(
+    transport: Arc<T>,
+    replica: Link,
+    admits: impl Fn(&str) -> bool + Send + Sync + 'static,
+) where
+    T: Transport,
+    T::Connection: 'static,
+{
+    let tailnet = transport.local_identity().tailnet_id.clone();
+    let admits: Admits = Arc::new(admits);
+    loop {
+        match transport.accept().await {
+            Ok(connection) if connection.peer().tailnet_id == tailnet => {
+                tokio::spawn(converse(connection, replica.clone(), Arc::clone(&admits)));
+            }
+            Ok(_) => {}
+            Err(NetError::Closed) => return,
+            Err(_) => tokio::time::sleep(ACCEPT_RETRY).await,
+        }
+    }
+}
+
+async fn converse(mut connection: impl Connection, replica: Link, admits: Admits) {
+    let Ok(Ok(frame)) = tokio::time::timeout(REQUEST_DEADLINE, connection.receive()).await else {
+        return;
+    };
+    let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) else {
+        return;
+    };
+    if admits(&connection.peer().device_name) {
+        answer(&mut connection, replica, envelope.replication).await;
+    }
+}
+
+async fn answer(connection: &mut impl Connection, replica: Link, request: Request) {
+    let answered = tokio::task::spawn_blocking(move || replica.lock().answer(request).ok()).await;
+    if let Ok(Some(reply)) = answered
+        && let Ok(frame) = serde_json::to_vec(&reply)
+    {
+        let _closed = connection.send(frame).await.is_err();
+    }
+}
+
+pub async fn route<C: Connection>(
+    mut connection: C,
+    replica: &Link,
+    admits: impl Fn(&str) -> bool,
+) -> Result<Option<Peeked<C>>, NetError> {
+    let frame = connection.receive().await?;
+    let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) else {
+        return Ok(Some(Peeked {
+            first: Some(frame),
+            connection,
+        }));
+    };
+    if admits(&connection.peer().device_name) {
+        answer(&mut connection, replica.clone(), envelope.replication).await;
+    }
+    Ok(None)
+}
+
+pub struct Peeked<C> {
+    first: Option<Vec<u8>>,
+    connection: C,
+}
+
+impl<C: Connection> Connection for Peeked<C> {
+    fn peer(&self) -> &PeerIdentity {
+        self.connection.peer()
+    }
+
+    async fn send(&mut self, frame: Vec<u8>) -> Result<(), NetError> {
+        self.connection.send(frame).await
+    }
+
+    async fn receive(&mut self) -> Result<Vec<u8>, NetError> {
+        match self.first.take() {
+            Some(frame) => Ok(frame),
+            None => self.connection.receive().await,
+        }
+    }
+}
+
+pub struct Remote<T> {
+    id: String,
+    relay: Relay,
+    transport: Arc<T>,
+    address: SocketAddr,
+    deadline: Duration,
+}
+
+impl<T> Remote<T> {
+    #[must_use]
+    pub fn new(
+        relay: Relay,
+        transport: Arc<T>,
+        name: impl Into<String>,
+        address: SocketAddr,
+        deadline: Duration,
+    ) -> Self {
+        Self {
+            id: name.into(),
+            relay,
+            transport,
+            address,
+            deadline,
+        }
+    }
+}
+
+async fn exchange<T: Transport>(
+    transport: &T,
+    name: &str,
+    address: SocketAddr,
+    frame: Vec<u8>,
+) -> Result<Vec<u8>, NetError> {
+    let mut connection = transport.dial_unverified(address).await?;
+    let peer = connection.peer();
+    if peer.device_name != name || peer.tailnet_id != transport.local_identity().tailnet_id {
+        return Err(NetError::Unreachable(address));
+    }
+    connection.send(frame).await?;
+    connection.receive().await
+}
+
+impl<T> Follower for Remote<T>
+where
+    T: Transport + 'static,
+    T::Connection: 'static,
+{
+    fn id(&self) -> &str {
+        &self.id
+    }
+
+    fn call(&self, request: Request) -> Option<Reply> {
+        let frame = serde_json::to_vec(&Envelope {
+            replication: request,
+        })
+        .ok()?;
+        let (answered, answer) = mpsc::channel();
+        let transport = Arc::clone(&self.transport);
+        let name = self.id.clone();
+        let (address, deadline) = (self.address, self.deadline);
+        self.relay.spawn(async move {
+            let exchanged = exchange(transport.as_ref(), &name, address, frame);
+            if let Ok(Ok(reply)) = tokio::time::timeout(deadline, exchanged).await {
+                let _abandoned = answered.send(reply).is_err();
+            }
+        });
+        let reply = answer.recv().ok()?;
+        serde_json::from_slice(&reply).ok()
+    }
+}

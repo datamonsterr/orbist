@@ -4,7 +4,7 @@ use orbist_domain::tasks::TaskId;
 use orbist_fleet::{Coordinator, ReplicaError};
 use serde::{Deserialize, Serialize};
 
-use super::projects::grants;
+use super::projects::allows;
 use crate::journal;
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
@@ -114,10 +114,35 @@ pub fn record_review(
     })
 }
 
+pub fn head(home: &Coordinator, task: &TaskId) -> Result<Option<String>, DeliveryError> {
+    Ok(load(home, task)?.head)
+}
+
+pub fn delivery_evidence(
+    home: &Coordinator,
+    task: &TaskId,
+    revision: &str,
+) -> Result<Vec<String>, DeliveryError> {
+    let change = load(home, task)?;
+    let checked = change
+        .verified
+        .contains(revision)
+        .then(|| "check:passed".to_owned());
+    let verdicts = change
+        .verdicts
+        .into_iter()
+        .filter(|(_, (reviewed, _))| reviewed == revision)
+        .map(|(reviewer, (_, approved))| {
+            let verdict = if approved { "approved" } else { "rejected" };
+            format!("{reviewer}:{verdict}")
+        });
+    Ok(checked.into_iter().chain(verdicts).collect())
+}
+
 pub fn mergeable(home: &Coordinator, task: &TaskId) -> Result<String, DeliveryError> {
     let change = load(home, task)?;
     let wait = |waiting| Err(DeliveryError::Waiting(waiting));
-    if !grants(home, &task.0)?.iter().any(|grant| grant == "merge") {
+    if !allows(home, &task.0, "merge")? {
         return wait(Waiting::Grant);
     }
     let Some(head) = change.head else {

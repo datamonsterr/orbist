@@ -65,7 +65,6 @@ async fn scope_personal_promotion() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N04-E18"]
 async fn complete_quiet_fix() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker), ("view", Role::Phone)]).await?;
     sim.act("home", Action::Grant("fix", "edit+check"))?;

@@ -1,7 +1,7 @@
 use orbist_store::{Change, Record, Scope, Store};
 use serde::{Serialize, de::DeserializeOwned};
 
-use crate::{Link, ReplicaError};
+use crate::{Follower, Link, ReplicaError};
 
 pub trait Durable: Send {
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError>;
@@ -23,19 +23,25 @@ impl Durable for Store {
     }
 }
 
-pub struct Replicated {
+pub struct Replicated<F = Link> {
     home: Link,
-    peers: Vec<Link>,
+    peers: Vec<F>,
 }
 
-impl Replicated {
+impl<F> Replicated<F> {
     #[must_use]
-    pub fn new(home: Link, peers: Vec<Link>) -> Self {
+    pub fn new(home: Link, peers: Vec<F>) -> Self {
         Self { home, peers }
     }
 }
 
-impl Durable for Replicated {
+impl<F: Follower> Replicated<F> {
+    pub fn hand_off(&mut self, target: &mut impl Follower) -> Result<(), ReplicaError> {
+        self.home.lock().hand_off(target)
+    }
+}
+
+impl<F: Follower + Send> Durable for Replicated<F> {
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
         self.home.lock().records(scope)
     }

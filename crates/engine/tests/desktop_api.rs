@@ -7,14 +7,16 @@ use std::path::PathBuf;
 
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_engine::desktop::{
-    AccountChange, Journal, Rule, Secret, Settings, accounts, answer, assign, change_account,
-    decisions, integrations, jobs, members, projects, record_decision, remove_integration,
-    remove_job, remove_rule, remove_secret, rules, runbooks, save_project, save_rule, save_secret,
-    secrets, slots, spends, traces,
+    AccountChange, Author, Call, Journal, Proposal, Rule, RuleEvent, Secret, Settings, Turn,
+    accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
+    identity_of, integrations, jobs, members, note_run, pause_runner_rule, pending_proposals,
+    projects, propose_runbook, record_decision, record_turn, remove_integration, remove_job,
+    remove_rule, remove_secret, rule_runs, rules, run_rules, runbooks, save_identity, save_project,
+    save_rule, save_secret, secrets, slots, spends, traces, turns, usage_by_day,
 };
 use orbist_engine::execution::{
     Authentication, Harness, Host, Method, Model, Probe, Scrubber, connect, held_reason,
-    refresh_models, select_model, spend,
+    refresh_models, select_model, set_price, spend, spend_at,
 };
 use orbist_engine::work::{self, Integration};
 use orbist_fleet::{Device, Identity, Job, SessionError, exchange, register_job};
@@ -341,4 +343,197 @@ fn secrets_are_references_and_rules_survive_a_restart() {
     remove_rule(&mut engine, saved).unwrap();
     assert_eq!(secrets(&engine).unwrap(), []);
     assert_eq!(rules(&engine).unwrap(), []);
+}
+
+#[test]
+fn usage_carries_time_and_price_by_day_and_task() {
+    let path = scratch("desktop-priced-usage");
+    let mut engine = home(&path);
+    let day = 86_400_000;
+    set_price(&mut Journal(&mut engine), "pro", 4_000_000).unwrap();
+    spend_at(&mut Journal(&mut engine), "pro", "t1", 500_000, 10).unwrap();
+    spend_at(&mut Journal(&mut engine), "pro", "t2", 250_000, day + 10).unwrap();
+    set_price(&mut Journal(&mut engine), "pro", 8_000_000).unwrap();
+    spend_at(&mut Journal(&mut engine), "free", "t1", 100, day + 20).unwrap();
+
+    let priced: Vec<_> = spends(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|spend| (spend.charge, spend.account, spend.at, spend.money))
+        .collect();
+    assert_eq!(
+        priced,
+        [
+            ("t1".to_owned(), "free".to_owned(), Some(day + 20), None),
+            ("t1".to_owned(), "pro".to_owned(), Some(10), Some(2_000_000)),
+            (
+                "t2".to_owned(),
+                "pro".to_owned(),
+                Some(day + 10),
+                Some(1_000_000)
+            ),
+        ]
+    );
+    let days: Vec<_> = usage_by_day(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|used| (used.day, used.tokens, used.money))
+        .collect();
+    assert_eq!(
+        days,
+        [(0, 500_000, Some(2_000_000)), (1, 250_100, Some(1_000_000))]
+    );
+}
+
+#[test]
+fn approved_rules_run_on_time_and_on_events_once() {
+    let path = scratch("desktop-rule-runner");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let monday = 1_767_571_200_000;
+    let hour = 3_600_000;
+    let day = 24 * hour;
+    let rule = |name: &str, when: &str, approved: bool| Rule {
+        id: 0,
+        name: name.to_owned(),
+        project: Some(id.0),
+        when: when.to_owned(),
+        what: format!("Do {name}"),
+        only_if: String::new(),
+        minutes: 8 * 60 + 30,
+        zone: "Europe/Berlin".to_owned(),
+        approved: approved.then(|| "text".to_owned()),
+    };
+    let morning = save_rule(&mut engine, &rule("review", "every day at 08:30", true)).unwrap();
+    save_rule(&mut engine, &rule("friday", "every Friday at 08:30", true)).unwrap();
+    let reply = save_rule(&mut engine, &rule("reply", "a customer writes", true)).unwrap();
+    save_rule(&mut engine, &rule("draft", "every day at 08:30", false)).unwrap();
+    let ran = |engine: &mut orbist_fleet::Coordinator, now: u64, events: &[RuleEvent]| {
+        run_rules(engine, now, events)
+            .unwrap()
+            .into_iter()
+            .map(|run| (run.rule, run.at))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(ran(&mut engine, monday, &[]), []);
+    assert_eq!(ran(&mut engine, monday + 7 * hour, &[]), []);
+    let first = monday + 7 * hour + hour / 2;
+    assert_eq!(ran(&mut engine, first + 1, &[]), [(morning, first)]);
+    drop(engine);
+    let mut engine = home(&path);
+    assert_eq!(ran(&mut engine, first + 2, &[]), []);
+
+    pause_runner_rule(&mut engine, morning, true).unwrap();
+    assert_eq!(ran(&mut engine, first + day, &[]), []);
+    pause_runner_rule(&mut engine, morning, false).unwrap();
+    assert_eq!(ran(&mut engine, first + day + 1, &[]), []);
+    assert_eq!(
+        ran(&mut engine, first + 2 * day, &[]),
+        [(morning, first + 2 * day)]
+    );
+
+    let written = [RuleEvent {
+        name: "a customer writes".to_owned(),
+        id: "mail-1".to_owned(),
+    }];
+    let later = first + 2 * day + 1;
+    assert_eq!(ran(&mut engine, later, &written), [(reply, later)]);
+    assert_eq!(ran(&mut engine, later + 1, &written), []);
+
+    note_run(&mut engine, morning, first, "nothing landed").unwrap();
+    let history: Vec<_> = rule_runs(&engine, morning)
+        .unwrap()
+        .into_iter()
+        .map(|run| (run.at, run.note, run.task.is_some()))
+        .collect();
+    assert_eq!(
+        history,
+        [
+            (first, Some("nothing landed".to_owned()), true),
+            (first + 2 * day, None, true),
+        ]
+    );
+}
+
+#[test]
+fn probing_records_the_status_of_each_configured_integration() {
+    let path = scratch("desktop-probe");
+    let mut engine = home(&path);
+    for name in ["github", "mail", "off"] {
+        let integration = Integration {
+            name: name.into(),
+            external: true,
+            actions: Vec::new(),
+        };
+        work::configure_integration(&mut engine, &integration).unwrap();
+    }
+    work::enable_integration(&mut engine, "off", false).unwrap();
+    work::probe_integrations(&mut engine, &|name: &str| name == "github", 7).unwrap();
+    drop(engine);
+
+    let engine = home(&path);
+    let seen: Vec<_> = work::integration_statuses(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|status| (status.name, status.health, status.at))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("github".to_owned(), work::Health::Ready, 7),
+            ("mail".to_owned(), work::Health::Unreachable, 7),
+            ("off".to_owned(), work::Health::Disabled, 7),
+        ]
+    );
+}
+
+#[test]
+fn identity_proposals_and_turns_are_recorded_for_the_views() {
+    let path = scratch("desktop-records");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let author = Author {
+        name: "Ada".into(),
+        email: "ada@example.invalid".into(),
+    };
+    save_identity(&mut engine, &author).unwrap();
+    let proposal = Proposal {
+        project: id,
+        name: "release".into(),
+        steps: "tag, then publish".into(),
+    };
+    propose_runbook(&mut engine, &proposal).unwrap();
+    let turn = Turn {
+        message: "Read the failing test".into(),
+        tokens: 900,
+        calls: vec![Call {
+            tool: "read".into(),
+            arguments: "tests/a.rs".into(),
+            failed: false,
+        }],
+    };
+    record_turn(&mut engine, "t1", &turn).unwrap();
+    record_turn(&mut engine, "t1", &turn).unwrap();
+    drop(engine);
+
+    let mut engine = home(&path);
+    assert_eq!(identity_of(&engine).unwrap(), Some(author));
+    assert_eq!(turns(&engine, "t1").unwrap(), [turn.clone(), turn]);
+    assert_eq!(pending_proposals(&engine).unwrap(), [proposal]);
+    approve_proposal(&mut engine, "release", Some("tag, sign, publish")).unwrap();
+    assert_eq!(pending_proposals(&engine).unwrap(), []);
+    assert_eq!(runbooks(&engine).unwrap()[0].steps, "tag, sign, publish");
+    propose_runbook(
+        &mut engine,
+        &Proposal {
+            project: id,
+            name: "cleanup".into(),
+            steps: "delete branches".into(),
+        },
+    )
+    .unwrap();
+    dismiss_proposal(&mut engine, "cleanup").unwrap();
+    assert_eq!(pending_proposals(&engine).unwrap(), []);
+    assert_eq!(runbooks(&engine).unwrap().len(), 1);
 }

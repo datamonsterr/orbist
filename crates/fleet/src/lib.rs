@@ -1,8 +1,10 @@
 mod checkpoint;
 pub mod consensus;
+mod control;
 mod coordinator;
 mod device;
 mod durable;
+mod election;
 mod installs;
 mod jobs;
 mod movement;
@@ -10,24 +12,28 @@ mod orders;
 mod persisted;
 mod replica;
 mod session;
+mod wire;
 
 pub use checkpoint::{
     Captured, Checkpoint, CheckpointError, RECOVERY_TARGET, TurnEvidence, capture, restore,
 };
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
+pub use control::{ControlState, Controlled};
 pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};
+pub use election::{Tick, Watchdog};
+pub use wire::{Follower, Peeked, Relay, Remote, Reply, Request, route, serve_replica};
 pub const CONSENT_GATE: &str = "consent-gate";
 pub use device::Device;
 pub use durable::{Durable, Replicated};
 pub use installs::{Applied, ApplyError, Installer, applied_settings, apply_setting};
 pub use jobs::{Cleanup, Identity, Job, Processes, cleanup_jobs, register_job};
-pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, StartupPhase};
+pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, Project, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{
     Approval, OrderError, accept_request, approvals, approve, expire, request, requests, revoke,
     spend, spending, standing,
 };
-pub use replica::{Link, Replica, ReplicaError};
+pub use replica::{Election, Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};
 
 const PROGRESS_STEPS: &str = "progress-steps";
@@ -40,4 +46,5 @@ const CAPABILITIES: &[&str] = &[
     CONSENT_GATE,
     orbist_protocol::STEERING,
     orbist_protocol::QUOTA_READER,
+    orbist_protocol::DEVICE_CONTROL,
 ];

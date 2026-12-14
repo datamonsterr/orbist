@@ -219,3 +219,27 @@ fn resume_program_step() {
     assert_eq!(state("announce"), StepState::Blocked);
     assert_eq!(state("tidy"), StepState::Succeeded);
 }
+
+#[test]
+fn steering_mail_is_taken_once_and_in_order() {
+    let path = support::scratch("steering");
+    let mut journal = orbist_store::Store::open(&path.join("orbist.redb")).unwrap();
+    let task = orbist_domain::tasks::TaskId("t".to_owned());
+    let mail = |sequence, generation, text: &str| orbist_protocol::Steering {
+        task: task.clone(),
+        sequence,
+        generation,
+        text: text.to_owned(),
+    };
+    let mut take = |mail| orbist_engine::work::receive(&mut journal, &mail).unwrap();
+
+    assert_eq!(take(mail(2, 0, "early")), 0);
+    assert_eq!(take(mail(1, 0, "one")), 1);
+    assert_eq!(take(mail(1, 0, "one")), 1);
+    assert_eq!(take(mail(2, 0, "two")), 2);
+    assert_eq!(take(mail(5, 1, "after switch")), 5);
+    assert_eq!(
+        orbist_engine::work::inbox(&journal, &task).unwrap(),
+        ["one", "two", "after switch"]
+    );
+}

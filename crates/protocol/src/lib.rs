@@ -4,6 +4,7 @@ mod identity;
 mod message;
 mod order;
 mod pairing;
+mod steering;
 mod version;
 
 pub use command::{Capture, Command, Order, RequestId};
@@ -15,6 +16,7 @@ pub use message::{
 };
 pub use order::{PROJECT_GRANTS, TaskOrder};
 pub use pairing::{HomePin, PairingOffer};
+pub use steering::{STEERING, Steering};
 pub use version::{
     Access, Advertisement, HOME_MAJOR, Negotiated, ProtocolVersion, Role, VIEW_FLOOR, negotiate,
 };

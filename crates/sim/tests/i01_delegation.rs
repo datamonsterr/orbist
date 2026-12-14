@@ -41,7 +41,6 @@ async fn isolate_parallel_edits() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I01-E07"]
 async fn steer_durable_inbox() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["before delivery", "after delivery"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -120,7 +119,6 @@ async fn recover_interrupted_turns() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I01-E15"]
 async fn reject_stale_steering() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["revoked", "unsupported"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
@@ -141,7 +139,6 @@ async fn reject_stale_steering() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I01-E16"]
 async fn deny_foreign_inbox() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;

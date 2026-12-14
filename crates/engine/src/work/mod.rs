@@ -1,5 +1,6 @@
 mod conversations;
 mod crew;
+mod inbox;
 mod intake;
 mod notifications;
 mod projects;
@@ -11,6 +12,9 @@ pub use conversations::{
 pub use crew::{
     CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, reviews,
     revise_plan, run_plan,
+};
+pub use inbox::{
+    SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
 };
 pub use intake::{
     Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, submit, tasks,

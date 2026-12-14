@@ -18,6 +18,7 @@ mod notices;
 pub(crate) mod operations;
 pub(crate) mod recovery;
 pub(crate) mod settings;
+pub(crate) mod steering;
 mod work;
 
 #[derive(Debug, thiserror::Error)]
@@ -320,6 +321,14 @@ impl Sim {
             Action::Invoke(task, effect)
                 if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? => {}
             Action::CreateProject(name, summary) => self.create_project(name, summary)?,
+            Action::Steer(task, text) => self.steer(device, task, text)?,
+            Action::Deliver(task) => self.deliver_steering(task)?,
+            Action::SwitchModel(task, _) => self.switch_model(task)?,
+            Action::OpenHistory(_) => self.open_history(device)?,
+            Action::Replay(_) if self.resend(device)? => {}
+            Action::Restrict(subject, reason) if self.nodes.contains_key(subject) => {
+                self.restrict_device(subject, reason)?;
+            }
             Action::Brief(_) => self.brief(device)?,
             Action::Dispatch(project, task) => self.dispatch(device, project, task)?,
             Action::Fault(fault) => self.fault(device, fault)?,
@@ -445,6 +454,7 @@ impl Sim {
             Record::Applied(name) => world.applied(device, name),
             Record::Conflict(name) => world.conflicts(device, name),
             Record::Brief => self.briefed(device),
+            Record::Inbox(task) => self.inbox(device, task),
             Record::Resumes(task) => self.resumed(task),
             Record::Version => Ok(world.version(device)),
             Record::Blocked(task) => self.blocked(task),
@@ -479,7 +489,7 @@ impl Sim {
             Record::Consumed => world.consumed(device),
             Record::Held => world.held(device),
             Record::Journal(effect) => world.trail(device, effect),
-            Record::Queue => execution::queued(world, device),
+            Record::Queue => self.queued_work(device),
             Record::Disclosures => self.disclosures(device),
             Record::Logs => Ok(world.log.clone()),
             Record::Effects => Ok(world.service.effects(device, &world.home)),

@@ -42,4 +42,5 @@ const CAPABILITIES: &[&str] = &[
     PROGRESS_STEPS,
     orbist_protocol::PROJECT_GRANTS,
     CONSENT_GATE,
+    orbist_protocol::STEERING,
 ];

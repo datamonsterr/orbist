@@ -130,3 +130,16 @@ impl World {
             .conflicts)
     }
 }
+
+impl World {
+    pub(crate) fn worker_store(&mut self, device: &str) -> Result<&mut Store, Unsupported> {
+        Ok(&mut self.settings.worker(device)?.store)
+    }
+
+    pub(crate) fn stored(&self, device: &str) -> Option<&Store> {
+        self.settings
+            .workers
+            .get(device)
+            .map(|worker| &worker.store)
+    }
+}

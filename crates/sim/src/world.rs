@@ -18,6 +18,7 @@ use crate::journey::{
     operations::Operations,
     recovery::Checkpoints,
     settings::{Machine, Settings},
+    steering::Unsent,
 };
 
 pub(crate) const SECRET: &str = "secret";
@@ -73,6 +74,8 @@ pub(crate) struct World {
     pub(crate) payloads: BTreeMap<String, Vec<String>>,
     pub(crate) log: Vec<String>,
     pub(crate) revoked: BTreeSet<String>,
+    pub(crate) assigned: BTreeMap<String, String>,
+    pub(crate) unsent: Vec<Unsent>,
     pub(crate) operations: Operations,
     pub(crate) prompts: Vec<String>,
     pub(crate) machines: BTreeMap<String, Machine>,

@@ -42,17 +42,115 @@ pub enum LocalRequest {
     },
     View,
     Watch,
+    Records {
+        scope: String,
+    },
+    Apply {
+        revision: String,
+        change: SettingsChange,
+    },
+    Follow {
+        target: NavigationTarget,
+        task: String,
+        notice: String,
+    },
+    Revoke {
+        node: String,
+    },
+    SaveSecret {
+        name: String,
+        use_note: String,
+    },
+    RemoveSecret {
+        name: String,
+    },
+    ChangeAccount {
+        identity: String,
+        change: AccountAction,
+    },
+    EnableIntegration {
+        name: String,
+        enabled: bool,
+    },
+    EnableAction {
+        name: String,
+        action: String,
+        enabled: bool,
+    },
+    RemoveIntegration {
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountAction {
+    Activate,
+    Pause,
+    Disconnect,
+    FirstMate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+pub enum SettingsChange {
+    AddProject {
+        folder: String,
+        goal: String,
+    },
+    RemoveProject {
+        id: u64,
+    },
+    SaveProject {
+        id: u64,
+        settings: Value,
+    },
+    SelectModel {
+        slot: String,
+        harness: Value,
+        model: Value,
+    },
+    SaveRule {
+        rule: Value,
+    },
+    RemoveRule {
+        id: u64,
+    },
+    EnableRunbook {
+        project: u64,
+        name: String,
+        enabled: bool,
+    },
+    ApproveProposal {
+        name: String,
+        wording: Option<String>,
+    },
+    DismissProposal {
+        name: String,
+    },
+    RemoveJob {
+        scope: String,
+        pid: u32,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum LocalReply {
     Done,
-    Accepted { task: String },
+    Accepted {
+        task: String,
+    },
     View(Box<LocalView>),
     Tools(Vec<String>),
     Output(Value),
-    Refused { reason: String },
+    Refused {
+        reason: String,
+    },
+    Records {
+        revision: String,
+        records: Vec<Value>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

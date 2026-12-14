@@ -14,8 +14,9 @@ pub use control::{ControlOrder, DEVICE_CONTROL, DeviceControl};
 pub use error::{ProtocolError, Refusal};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
 pub use local::{
-    ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView, LocalReply, LocalRequest,
-    LocalView, LoginView, MachineView, MateView, NoticeView, RunView, TurnView,
+    AccountAction, ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView,
+    LocalReply, LocalRequest, LocalView, LoginView, MachineView, MateView, NoticeView, RunView,
+    SettingsChange, TurnView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, Heartbeat, Message, PairingAccept,

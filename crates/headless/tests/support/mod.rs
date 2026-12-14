@@ -92,11 +92,18 @@ impl Client {
         Self(stream)
     }
 
+    pub fn closed(&mut self) -> bool {
+        matches!(self.0.read(&mut [0; 1]), Ok(0))
+    }
+
     pub fn send(&mut self, request: &LocalRequest) {
-        let frame = serde_json::to_vec(request).unwrap();
+        self.send_raw(&serde_json::to_vec(request).unwrap());
+    }
+
+    pub fn send_raw(&mut self, frame: &[u8]) {
         let length = u32::try_from(frame.len()).unwrap();
         self.0.write_all(&length.to_be_bytes()).unwrap();
-        self.0.write_all(&frame).unwrap();
+        self.0.write_all(frame).unwrap();
     }
 
     pub fn receive(&mut self) -> LocalReply {

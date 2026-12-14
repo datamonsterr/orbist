@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
-    tools,
+    settings, tools,
     view::{self, PRINCIPAL},
 };
 
@@ -251,6 +251,7 @@ impl Service {
                 |error| refused(&error),
                 |view| LocalReply::View(Box::new(view)),
             ),
+            request => settings::answer(home, request),
         }
     }
 

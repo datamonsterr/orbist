@@ -4,6 +4,7 @@ mod loopback;
 mod mcp;
 mod run;
 mod service;
+mod settings;
 mod state;
 mod tools;
 mod update;

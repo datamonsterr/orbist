@@ -1,14 +1,14 @@
 # main-rest
 
 Verdict: pass
-Score: 86
+Score: 87
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
 
-1. Top bar (Main board: project menu "orbist" with chevron, search, board, settings icons): app shows Global/Orbist/Fieldnotes tabs plus search, board, cards and settings icons, each with a keycap. design.md puts keys on main actions, so this follows the current rules. Severity: minor.
-2. Orbit (Main board): fixture differs (one working pod on the ring, queued pod top-left, asking pod tethered to the input, failed pod below, landed pod on the shelf). Sample-data difference. Severity: minor.
-3. State cues without colour: queued = dashed ring, working = partial arc on the ring, asking = off the ring with dashed tether to the input, failed = dashed ring, diagonal crack, dropped below the ring, landed = tick on the shelf. Right rail groups use distinct glyphs (triangle, x, filled dot, dotted circle, check) and the same shapes. No state depends on colour alone. Severity: none.
-4. Left rail (board highlights the active view with a tile): no active tile in the app at rest. Severity: minor.
-5. Failed pod crack (States board: larger split): thin diagonal line. Readable by shape. Severity: minor.
-6. Composer: pill with first-mate mark, placeholder, option keycap and mic, caret shown. Matches the board; the placeholder text is in Space Grotesk, sentence case. Severity: none.
-7. Tokens: void ground, ice-cyan first mate with glow, ember working pod, lava failed pod, mono status bar with quota bars and "this computer" text, no emoji. Severity: none.
+1. Top bar (Main board: project menu with chevron, search, board, settings): Global/Orbist/Fieldnotes tabs, add, and search, board, cards, settings icons with keycaps. design.md puts keys on main actions and tabs replace the pill. Severity: minor.
+2. Orbit (Main board): tesseract first mate with glow on a tilted ring; fixture differs (one working pod, queued pod top-left, asking pod tethered to the input, failed pod dropped below, landed pod on the shelf). Sample data. Severity: minor.
+3. State cues without colour: dashed queued ring, partial working arc, off-ring tethered asking pod, cracked dropped failed pod, ticked landed pod; right rail groups use distinct glyphs. Severity: none.
+4. Failed pod crack (States board: larger split): thin diagonal. Severity: minor.
+5. Rails (design.md: both start collapsed to icon strips): left strip with active tile, right strip grouped by state. Matches. Severity: none.
+6. Composer: pill with mark, placeholder, option keycap, mic, caret. Severity: none.
+7. Status bar: branch, this computer in mono, three quota meters. Tokens correct, no emoji. Severity: none.

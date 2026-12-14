@@ -1,13 +1,14 @@
 # stage-board
 
-Verdict: pass
-Score: 80
-Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Verdict: fail
+Score: 74
+Majors: 1
+Desktop tree: `683f48f58ecf720cf22ec82f8bba6c01047cf18b`
 
-No blockers or majors. Waiting on you band with Show all on W; asking and failed tiles differ by the pod ring (solid vs cracked dashed) and the words "asking" / "failed", so not colour alone; Queued / Working / Done columns each tile with key, title and one word; Find on /, Dropped and pager footer.
-1. Header (board: tag chip row, counts on the Board / Backlog / Done switch, close icon): tag row and switch counts absent; Esc keycap in place of the close icon; pager has no arrows; Dropped has no bin icon. Severity: minor.
-2. Waiting band (board: cyan heading, compact one-line tiles): heading is muted and tiles are taller. Severity: minor.
-3. Column heads (board: state dot beside the label, Backlog column): no dots, no Backlog column. Severity: minor.
-4. Frame (board: panel fills with content): large empty area under the tiles; sample-data effect. Severity: minor.
-5. Project chips show Global 0 / Orbist 5 / Fieldnotes 3 where the board has an All chip. Severity: minor.
+1. Header, tag filter row (board Stg-Board: TAGS label with All tags, ui, release, ios, infra, No tag chips): row absent; tagging is reachable only through the By tag tab. Board filter affordance missing. Major.
+2. Columns (board: Backlog, Queued, Working): capture shows Queued, Working, Done . 7d; no Backlog column on the Board view. Minor.
+3. Header (board: segmented switch in a pill, close X, project chips All / names): switch is separate chips; project chips are Global 0 / Orbist 5 / Fieldnotes 3 with no All chip. Minor.
+4. Waiting band (board: cyan heading, compact one-line tiles, Show all as a pill): heading cyan matches; tiles taller, Show all is plain text with W keycap. Minor.
+5. Tiles (board: key and title, state word): key, title and one word present; the pod ring (solid versus cracked dashed) separates asking and failed, not colour alone. Matches.
+6. Frame: large empty area under three tiles; sample-data effect. Minor.
+7. Footer: Dropped . 0 with bin icon, pager with arrows. Matches the board.

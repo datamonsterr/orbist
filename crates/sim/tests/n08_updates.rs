@@ -23,7 +23,6 @@ async fn offered() -> Result<Sim> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E18"]
 async fn manual_install() -> Result {
     let mut sim = offered().await?;
     sim.act("home", Action::Updater("check now"))?;
@@ -53,7 +52,6 @@ async fn manual_install() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E19"]
 async fn automatic_consent() -> Result {
     let mut sim = offered().await?;
     sim.act("worker", Action::OfferUpdate("v1.10.0", "stable"))?;
@@ -135,7 +133,6 @@ async fn compare_channels() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E21"]
 async fn respect_install_owner() -> Result {
     for (owner, help) in [
         ("brew", "brew upgrade orbist"),

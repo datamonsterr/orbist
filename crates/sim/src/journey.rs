@@ -44,6 +44,7 @@ mod spent;
 pub(crate) mod steering;
 mod tools;
 mod turns;
+pub(crate) mod updates;
 mod work;
 
 #[derive(Debug, thiserror::Error)]
@@ -544,6 +545,7 @@ impl Sim {
             || self.change(device, action)?
             || self.explain(action)?
             || self.pool(action)?
+            || self.updating(device, action)?
             || self.serve(device, action)?
             || self.run_native(device, action)?
             || self.allocate(device, action)?
@@ -628,7 +630,8 @@ impl Sim {
 
     pub fn history(&self, device: &str, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
         if let Some(found) = self
-            .delivered(record)
+            .update_record(device, record)
+            .or_else(|| self.delivered(record))
             .or_else(|| self.allocated(device, record))
             .or_else(|| self.relocated(device, record))
         {

@@ -1,0 +1,102 @@
+use std::collections::BTreeMap;
+
+use orbist_domain::tasks::AttemptRef;
+use orbist_protocol::{NodeKey, Role, Timestamp};
+use orbist_store::{Change, Record, Scope, Store, StoreError};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use sha2::{Digest, Sha256};
+
+use crate::Assignment;
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct OfferRecord {
+    pub offer_id: [u8; 32],
+    pub secret_digest: [u8; 32],
+    pub device_name: String,
+    pub role: Role,
+    pub expires_at: Timestamp,
+    pub used_by: Option<NodeKey>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub(crate) struct Member {
+    pub device_key: [u8; 32],
+    pub role: Role,
+    pub revoked: bool,
+    pub last_seen: Timestamp,
+    pub free_slots: u32,
+    pub running: Vec<AttemptRef>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Keyed<K, V> {
+    id: K,
+    value: V,
+}
+
+pub(crate) fn digest(secret: &[u8; 32]) -> [u8; 32] {
+    Sha256::digest(secret).into()
+}
+
+impl OfferRecord {
+    pub(crate) fn change(&self, now: Timestamp) -> Result<Change, StoreError> {
+        put(Scope::Credentials, &self.offer_id, self, now)
+    }
+}
+
+impl Member {
+    pub(crate) fn change(&self, node: &NodeKey, now: Timestamp) -> Result<Change, StoreError> {
+        put(Scope::Devices, node, self, now)
+    }
+}
+
+pub(crate) fn binding(
+    attempt: &AttemptRef,
+    assignment: &Assignment,
+    now: Timestamp,
+) -> Result<Change, StoreError> {
+    put(Scope::Attempts, attempt, assignment, now)
+}
+
+fn put<K: Serialize, V: Serialize>(
+    scope: Scope,
+    id: &K,
+    value: &V,
+    now: Timestamp,
+) -> Result<Change, StoreError> {
+    let damaged = |error: serde_json::Error| StoreError::Damaged(error.to_string());
+    Ok(Change::Put(Record {
+        scope,
+        key: serde_json::to_string(id).map_err(damaged)?,
+        updated_at: now.0,
+        value: serde_json::to_value(Keyed { id, value }).map_err(damaged)?,
+    }))
+}
+
+fn load<K, V>(store: &Store, scope: Scope) -> Result<BTreeMap<K, V>, StoreError>
+where
+    K: DeserializeOwned + Ord,
+    V: DeserializeOwned,
+{
+    store
+        .records(scope)?
+        .into_iter()
+        .map(|record| {
+            serde_json::from_value::<Keyed<K, V>>(record.value)
+                .map(|keyed| (keyed.id, keyed.value))
+                .map_err(|error| StoreError::Damaged(error.to_string()))
+        })
+        .collect()
+}
+
+pub(crate) fn offers(store: &Store) -> Result<BTreeMap<[u8; 32], OfferRecord>, StoreError> {
+    load(store, Scope::Credentials)
+}
+
+pub(crate) fn members(store: &Store) -> Result<BTreeMap<NodeKey, Member>, StoreError> {
+    load(store, Scope::Devices)
+}
+
+pub(crate) fn assignments(store: &Store) -> Result<BTreeMap<AttemptRef, Assignment>, StoreError> {
+    load(store, Scope::Attempts)
+}

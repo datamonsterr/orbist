@@ -1,0 +1,86 @@
+use redb::{ReadTransaction, ReadableTable, TableDefinition, WriteTransaction};
+use serde::{Deserialize, Serialize};
+
+use crate::StoreError;
+
+const RECORDS: TableDefinition<(&str, &str), &[u8]> = TableDefinition::new("records");
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Scope {
+    Devices,
+    Credentials,
+    Attempts,
+}
+
+impl Scope {
+    pub(crate) const ALL: [Self; 3] = [Self::Devices, Self::Credentials, Self::Attempts];
+
+    fn name(self) -> &'static str {
+        match self {
+            Self::Devices => "devices",
+            Self::Credentials => "credentials",
+            Self::Attempts => "attempts",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Record {
+    pub scope: Scope,
+    pub key: String,
+    pub updated_at: u64,
+    pub value: serde_json::Value,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Change {
+    Put(Record),
+    Delete { scope: Scope, key: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Export {
+    pub schema: u64,
+    pub records: Vec<Record>,
+}
+
+fn damaged(error: &serde_json::Error) -> StoreError {
+    StoreError::Damaged(error.to_string())
+}
+
+pub(crate) fn apply(transaction: &WriteTransaction, changes: &[Change]) -> Result<(), StoreError> {
+    let mut table = transaction
+        .open_table(RECORDS)
+        .map_err(StoreError::database)?;
+    for change in changes {
+        match change {
+            Change::Put(record) => {
+                let bytes = serde_json::to_vec(record).map_err(|error| damaged(&error))?;
+                table
+                    .insert((record.scope.name(), record.key.as_str()), bytes.as_slice())
+                    .map_err(StoreError::database)?;
+            }
+            Change::Delete { scope, key } => {
+                table
+                    .remove((scope.name(), key.as_str()))
+                    .map_err(StoreError::database)?;
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn read(transaction: &ReadTransaction, scope: Scope) -> Result<Vec<Record>, StoreError> {
+    let table = transaction
+        .open_table(RECORDS)
+        .map_err(StoreError::database)?;
+    let mut records = Vec::new();
+    for entry in table.iter().map_err(StoreError::database)? {
+        let (key, value) = entry.map_err(StoreError::database)?;
+        if key.value().0 == scope.name() {
+            records.push(serde_json::from_slice(value.value()).map_err(|error| damaged(&error))?);
+        }
+    }
+    Ok(records)
+}

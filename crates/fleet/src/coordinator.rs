@@ -7,36 +7,25 @@ use std::{
 use orbist_domain::tasks::AttemptRef;
 use orbist_protocol::{
     Advertisement, AttemptReport, AttemptState, Heartbeat, HomePin, IdentityProof, Message,
-    NodeKey, PairingAccept, PairingOffer, PeerIdentity, ProtocolError, ProtocolVersion, Refusal,
-    Role, Timestamp, Transcript, negotiate, nonce,
+    NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress, ProtocolError, ProtocolVersion,
+    Refusal, Role, Timestamp, Transcript, negotiate, nonce,
 };
+use orbist_store::{Change, Store, StoreError};
+use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
-use crate::CAPABILITIES;
+use crate::{
+    CAPABILITIES, PROGRESS_STEPS,
+    persisted::{self, Member, OfferRecord},
+};
 
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 
-struct OfferRecord {
-    secret: [u8; 32],
-    device_name: String,
-    role: Role,
-    expires_at: Timestamp,
-    used_by: Option<NodeKey>,
-}
-
-struct Member {
-    device_key: [u8; 32],
-    role: Role,
-    revoked: bool,
-    last_seen: Timestamp,
-    free_slots: u32,
-    running: Vec<AttemptRef>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assignment {
     pub node: NodeKey,
     pub state: AttemptState,
+    pub progress: Option<Progress>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,6 +48,7 @@ pub struct Session {
     peer: PeerIdentity,
     nonce: [u8; 32],
     authenticated: bool,
+    capabilities: BTreeSet<String>,
     offered: BTreeSet<AttemptRef>,
     reconcile: BTreeSet<AttemptRef>,
 }
@@ -76,6 +66,8 @@ pub struct Coordinator {
     offers: BTreeMap<[u8; 32], OfferRecord>,
     members: BTreeMap<NodeKey, Member>,
     assignments: BTreeMap<AttemptRef, Assignment>,
+    store: Option<Store>,
+    clock: Timestamp,
 }
 
 impl Coordinator {
@@ -87,7 +79,22 @@ impl Coordinator {
             offers: BTreeMap::new(),
             members: BTreeMap::new(),
             assignments: BTreeMap::new(),
+            store: None,
+            clock: Timestamp(0),
         }
+    }
+
+    pub fn restore(
+        identity: PeerIdentity,
+        address: SocketAddr,
+        store: Store,
+    ) -> Result<Self, StoreError> {
+        let mut coordinator = Self::new(identity, address);
+        coordinator.offers = persisted::offers(&store)?;
+        coordinator.members = persisted::members(&store)?;
+        coordinator.assignments = persisted::assignments(&store)?;
+        coordinator.store = Some(store);
+        Ok(coordinator)
     }
 
     pub fn issue_offer(
@@ -95,10 +102,10 @@ impl Coordinator {
         device_name: &str,
         role: Role,
         expires_at: Timestamp,
-    ) -> Result<PairingOffer, ProtocolError> {
+    ) -> Result<PairingOffer, CoordinatorError> {
         let offer = PairingOffer {
-            offer_id: nonce()?,
-            secret: nonce()?,
+            offer_id: nonce().map_err(CoordinatorError::Failed)?,
+            secret: nonce().map_err(CoordinatorError::Failed)?,
             device_name: device_name.to_owned(),
             role,
             expires_at,
@@ -107,27 +114,28 @@ impl Coordinator {
                 address: self.address,
             },
         };
-        self.offers.insert(
-            offer.offer_id,
-            OfferRecord {
-                secret: offer.secret,
-                device_name: offer.device_name.clone(),
-                role,
-                expires_at,
-                used_by: None,
-            },
-        );
+        let record = OfferRecord {
+            offer_id: offer.offer_id,
+            secret_digest: persisted::digest(&offer.secret),
+            device_name: offer.device_name.clone(),
+            role,
+            expires_at,
+            used_by: None,
+        };
+        self.commit(&[record.change(expires_at)?])?;
+        self.offers.insert(offer.offer_id, record);
         Ok(offer)
     }
 
-    pub fn open(&self, peer: PeerIdentity) -> Result<Session, SessionRejection> {
+    pub fn open(&self, peer: PeerIdentity) -> Result<Session, CoordinatorError> {
         if peer.tailnet_id != self.identity.tailnet_id {
-            return Err(SessionRejection::Refused(Refusal::ForeignTailnet));
+            return Err(CoordinatorError::Refused(Refusal::ForeignTailnet));
         }
         Ok(Session {
             peer,
-            nonce: nonce().map_err(SessionRejection::Failed)?,
+            nonce: nonce().map_err(CoordinatorError::Failed)?,
             authenticated: false,
+            capabilities: BTreeSet::new(),
             offered: BTreeSet::new(),
             reconcile: BTreeSet::new(),
         })
@@ -139,6 +147,7 @@ impl Coordinator {
         message: Message,
         now: Timestamp,
     ) -> Result<Message, Refusal> {
+        self.clock = self.clock.max(now);
         match message {
             Message::PairingAccept(accept) => self.enroll(session, &accept, now),
             Message::Hello {
@@ -152,15 +161,20 @@ impl Coordinator {
             }
             Message::AssignmentAck { attempt, accepted } => {
                 self.check_session(session)?;
-                self.acknowledge(&session.peer.node_key, &attempt, accepted);
+                self.acknowledge(&session.peer.node_key, &attempt, accepted)?;
                 Ok(self.next_for(session))
             }
             Message::ReconcileResponse { reports } => {
                 self.check_session(session)?;
-                self.reconcile(&session.peer.node_key, reports);
+                self.reconcile(&session.peer.node_key, reports)?;
                 Ok(self.next_for(session))
             }
-            Message::Challenge { .. }
+            Message::ProgressRequest { attempt, steps } => {
+                self.check_session(session)?;
+                self.progress(session, attempt, steps)
+            }
+            Message::ProgressReport { .. }
+            | Message::Challenge { .. }
             | Message::Welcome { .. }
             | Message::Refused { .. }
             | Message::AssignmentOffer { .. }
@@ -177,21 +191,52 @@ impl Coordinator {
         if !member.role.runs_work() {
             return Err(Refusal::OutOfScope);
         }
-        let assignment = self.assignments.entry(attempt).or_insert(Assignment {
-            node: node.clone(),
-            state: AttemptState::Pending,
-        });
-        if assignment.node == *node {
-            Ok(())
-        } else {
-            Err(Refusal::AttemptAlreadyAssigned)
+        match self.assignments.get(&attempt) {
+            Some(assignment) if assignment.node == *node => Ok(()),
+            Some(_) => Err(Refusal::AttemptAlreadyAssigned),
+            None => self.put_assignments(vec![(
+                attempt,
+                Assignment {
+                    node: node.clone(),
+                    state: AttemptState::Pending,
+                    progress: None,
+                },
+            )]),
         }
     }
 
-    pub fn revoke(&mut self, node: &NodeKey) {
-        if let Some(member) = self.members.get_mut(node) {
-            member.revoked = true;
+    pub fn revoke(&mut self, node: &NodeKey) -> Result<(), Refusal> {
+        let member = self.members.get_mut(node).ok_or(Refusal::NotEnrolled)?;
+        member.revoked = true;
+        let change = member.change(node, self.clock);
+        self.commit(&[change.map_err(unavailable)?])
+            .map_err(unavailable)
+    }
+
+    pub fn set_role(&mut self, node: &NodeKey, role: Role) -> Result<(), Refusal> {
+        let mut member = self.members.get(node).ok_or(Refusal::NotEnrolled)?.clone();
+        if member.revoked {
+            return Err(Refusal::Revoked);
         }
+        member.role = role;
+        let change = member.change(node, self.clock).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.members.insert(node.clone(), member);
+        Ok(())
+    }
+
+    pub fn set_progress(
+        &mut self,
+        attempt: &AttemptRef,
+        progress: Progress,
+    ) -> Result<(), Refusal> {
+        let mut assignment = self
+            .assignments
+            .get(attempt)
+            .ok_or(Refusal::OutOfScope)?
+            .clone();
+        assignment.progress = Some(progress);
+        self.put_assignments(vec![(attempt.clone(), assignment)])
     }
 
     #[must_use]
@@ -229,7 +274,13 @@ impl Coordinator {
         let offer = self
             .offers
             .get(&accept.offer_id)
-            .filter(|offer| bool::from(offer.secret.ct_eq(&accept.secret)))
+            .filter(|offer| {
+                bool::from(
+                    offer
+                        .secret_digest
+                        .ct_eq(&persisted::digest(&accept.secret)),
+                )
+            })
             .ok_or(Refusal::UnknownCredential)?;
         let member = self.members.get(&node).filter(|member| !member.revoked);
         let retry = offer.used_by.as_ref() == Some(&node)
@@ -248,22 +299,36 @@ impl Coordinator {
         }
         let advertisement =
             Self::verify(session, accept.role, &accept.advertisement, &accept.proof)?;
-        if let Some(offer) = self.offers.get_mut(&accept.offer_id) {
-            offer.used_by = Some(node.clone());
+        if let Some(member) = member.filter(|_| retry) {
+            let role = member.role;
+            self.admit(session, &advertisement);
+            return Ok(Message::Welcome {
+                advertisement,
+                role,
+            });
         }
-        self.members.insert(
-            node,
-            Member {
-                device_key: accept.proof.device_key,
-                role: accept.role,
-                revoked: false,
-                last_seen: now,
-                free_slots: 0,
-                running: Vec::new(),
-            },
-        );
-        self.admit(session);
-        Ok(Message::Welcome { advertisement })
+        let mut offer = offer.clone();
+        offer.used_by = Some(node.clone());
+        let member = Member {
+            device_key: accept.proof.device_key,
+            role: accept.role,
+            revoked: false,
+            last_seen: now,
+            free_slots: 0,
+            running: Vec::new(),
+        };
+        let changes = vec![
+            offer.change(now).map_err(unavailable)?,
+            member.change(&node, now).map_err(unavailable)?,
+        ];
+        self.commit(&changes).map_err(unavailable)?;
+        self.offers.insert(accept.offer_id, offer);
+        self.members.insert(node, member);
+        self.admit(session, &advertisement);
+        Ok(Message::Welcome {
+            advertisement,
+            role: accept.role,
+        })
     }
 
     fn authenticate(
@@ -281,16 +346,23 @@ impl Coordinator {
         if member.revoked {
             return Err(Refusal::Revoked);
         }
-        if member.role != role {
-            return Err(Refusal::OutOfScope);
-        }
         if member.device_key != proof.device_key {
             return Err(Refusal::InvalidProof);
         }
+        let assigned = member.role;
         let advertisement = Self::verify(session, role, advertisement, proof)?;
+        assigned
+            .access()
+            .window()
+            .contains(&advertisement.version.major)
+            .then_some(())
+            .ok_or(Refusal::MajorOutOfWindow)?;
         member.last_seen = now;
-        self.admit(session);
-        Ok(Message::Welcome { advertisement })
+        self.admit(session, &advertisement);
+        Ok(Message::Welcome {
+            advertisement,
+            role: assigned,
+        })
     }
 
     fn verify(
@@ -315,8 +387,9 @@ impl Coordinator {
         })
     }
 
-    fn admit(&self, session: &mut Session) {
+    fn admit(&self, session: &mut Session, advertisement: &Advertisement) {
         session.authenticated = true;
+        session.capabilities.clone_from(&advertisement.capabilities);
         session.reconcile = self
             .unfinished(&session.peer.node_key)
             .map(|(attempt, _)| attempt.clone())
@@ -369,30 +442,88 @@ impl Coordinator {
         Ok(())
     }
 
-    fn acknowledge(&mut self, node: &NodeKey, attempt: &AttemptRef, accepted: bool) {
-        if let Some(assignment) = self.assignments.get_mut(attempt)
-            && assignment.node == *node
-            && !assignment.state.is_final()
-        {
-            assignment.state = if accepted {
-                AttemptState::Running
-            } else {
-                AttemptState::Failed {
-                    reason: "declined by device".to_owned(),
-                }
-            };
+    fn acknowledge(
+        &mut self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+        accepted: bool,
+    ) -> Result<(), Refusal> {
+        let state = if accepted {
+            AttemptState::Running
+        } else {
+            AttemptState::Failed {
+                reason: "declined by device".to_owned(),
+            }
+        };
+        let changed = self
+            .updated(node, attempt, state)
+            .map(|assignment| (attempt.clone(), assignment));
+        self.put_assignments(changed.into_iter().collect())
+    }
+
+    fn reconcile(&mut self, node: &NodeKey, reports: Vec<AttemptReport>) -> Result<(), Refusal> {
+        let changed = reports
+            .into_iter()
+            .filter_map(|report| {
+                let state = report.state.unwrap_or(AttemptState::Pending);
+                self.updated(node, &report.attempt, state)
+                    .map(|assignment| (report.attempt, assignment))
+            })
+            .collect();
+        self.put_assignments(changed)
+    }
+
+    fn updated(
+        &self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+        state: AttemptState,
+    ) -> Option<Assignment> {
+        let current = self.assignments.get(attempt).filter(|assignment| {
+            assignment.node == *node && !assignment.state.is_final() && assignment.state != state
+        })?;
+        Some(Assignment {
+            state,
+            ..current.clone()
+        })
+    }
+
+    fn put_assignments(&mut self, changed: Vec<(AttemptRef, Assignment)>) -> Result<(), Refusal> {
+        let records = changed
+            .iter()
+            .map(|(attempt, assignment)| persisted::binding(attempt, assignment, self.clock))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(unavailable)?;
+        self.commit(&records).map_err(unavailable)?;
+        self.assignments.extend(changed);
+        Ok(())
+    }
+
+    fn commit(&self, changes: &[Change]) -> Result<(), StoreError> {
+        match &self.store {
+            Some(store) if !changes.is_empty() => store.apply(changes),
+            _ => Ok(()),
         }
     }
 
-    fn reconcile(&mut self, node: &NodeKey, reports: Vec<AttemptReport>) {
-        for report in reports {
-            if let Some(assignment) = self.assignments.get_mut(&report.attempt)
-                && assignment.node == *node
-                && !assignment.state.is_final()
-            {
-                assignment.state = report.state.unwrap_or(AttemptState::Pending);
-            }
+    fn progress(
+        &self,
+        session: &Session,
+        attempt: AttemptRef,
+        steps: bool,
+    ) -> Result<Message, Refusal> {
+        if steps && !session.capabilities.contains(PROGRESS_STEPS) {
+            return Err(Refusal::OutOfScope);
         }
+        let progress = self
+            .assignments
+            .get(&attempt)
+            .and_then(|assignment| assignment.progress.clone())
+            .map(|progress| Progress {
+                steps: progress.steps.filter(|_| steps),
+                ..progress
+            });
+        Ok(Message::ProgressReport { attempt, progress })
     }
 
     fn next_for(&self, session: &mut Session) -> Message {
@@ -417,8 +548,16 @@ impl Coordinator {
     }
 }
 
-#[derive(Debug)]
-pub enum SessionRejection {
+fn unavailable(_: StoreError) -> Refusal {
+    Refusal::StorageUnavailable
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CoordinatorError {
+    #[error("refused: {0}")]
     Refused(Refusal),
+    #[error(transparent)]
     Failed(ProtocolError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
 }

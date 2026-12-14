@@ -41,4 +41,6 @@ pub enum Refusal {
     Unauthenticated,
     #[error("attempt is already assigned to another device")]
     AttemptAlreadyAssigned,
+    #[error("the home could not record the change")]
+    StorageUnavailable,
 }

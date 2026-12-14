@@ -11,6 +11,12 @@ allow = [
     "Zlib",
     "MPL-2.0",
 ]
+exceptions = [
+    { crate = "ar_archive_writer", allow = ["Apache-2.0 WITH LLVM-exception"] },
+    { crate = "managed", allow = ["0BSD"] },
+    { crate = "smoltcp", allow = ["0BSD"] },
+    { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
+]
 
 [licenses.private]
 ignore = true

@@ -23,8 +23,14 @@ pub enum Request {
     Status,
     Append(Append<Vec<Change>>),
     Vote(VoteRequest),
-    Fence { generation: u64 },
+    Fence {
+        generation: u64,
+    },
     AcceptHandoff(FenceReceipt),
+    Stage {
+        moving: String,
+        projects: Vec<String>,
+    },
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -34,6 +40,7 @@ pub enum Reply {
     Vote(VoteReply),
     Fenced(Option<FenceReceipt>),
     Accepted(bool),
+    Staged(Option<String>),
 }
 
 pub trait Follower {

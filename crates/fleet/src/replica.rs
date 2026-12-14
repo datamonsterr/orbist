@@ -2,16 +2,20 @@ use std::sync::{
     Arc, Mutex, MutexGuard, PoisonError, TryLockError,
     atomic::{AtomicBool, Ordering},
 };
+use std::{fs, path::PathBuf};
 
 use orbist_domain::recovery::PromotionBlock;
 use orbist_store::{Change, Record, Scope, Store, StoreError};
 
 use crate::{
+    Checkpoint,
     consensus::{
         APPEND_BATCH, Ballot, Entry, Fence, FenceReceipt, Node, Payload, Rejection, State,
         Takeover, Topology,
     },
     durable::put,
+    movement::shipment,
+    restore,
     wire::{Follower, Reply, Request},
 };
 
@@ -56,6 +60,7 @@ pub struct Replica {
     store: Store,
     persisted: Vec<u64>,
     heard: u64,
+    staging: Option<PathBuf>,
 }
 
 impl Replica {
@@ -78,6 +83,7 @@ impl Replica {
             store,
             persisted,
             heard: 0,
+            staging: None,
         };
         replica.step(|_| ())?;
         Ok(replica)
@@ -237,6 +243,31 @@ impl Replica {
         Ok(())
     }
 
+    pub fn accept_moves_into(&mut self, directory: PathBuf) {
+        self.staging = Some(directory);
+    }
+
+    fn stage(&self, moving: &str, projects: &[String]) -> Result<(), String> {
+        let staging = self
+            .staging
+            .as_ref()
+            .ok_or("this computer does not accept home moves")?;
+        let staged = staging.join(moving);
+        if staged.exists() {
+            fs::remove_dir_all(&staged).map_err(|error| error.to_string())?;
+        }
+        fs::create_dir_all(&staged).map_err(|error| error.to_string())?;
+        for project in projects {
+            let attempt = shipment(moving, project);
+            let checkpoint = Checkpoint::latest(&self.store, &attempt)
+                .map_err(|error| error.to_string())?
+                .ok_or_else(|| format!("project {project} has not arrived"))?;
+            restore(&self.store, &checkpoint, &staged.join(project))
+                .map_err(|error| error.to_string())?;
+        }
+        Ok(())
+    }
+
     pub fn answer(&mut self, request: Request) -> Result<Reply, ReplicaError> {
         Ok(match request {
             Request::Status => Reply::Status {
@@ -256,6 +287,9 @@ impl Replica {
             }
             Request::AcceptHandoff(receipt) => {
                 Reply::Accepted(self.step(|node| node.accept_handoff(&receipt))?.is_ok())
+            }
+            Request::Stage { moving, projects } => {
+                Reply::Staged(self.stage(&moving, &projects).err())
             }
         })
     }

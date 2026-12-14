@@ -25,7 +25,7 @@ pub use device::Device;
 pub use durable::{Durable, Replicated};
 pub use installs::{Applied, ApplyError, Installer, applied_settings, apply_setting};
 pub use jobs::{Cleanup, Identity, Job, Processes, cleanup_jobs, register_job};
-pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, StartupPhase};
+pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, Project, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{
     Approval, OrderError, accept_request, approvals, approve, expire, request, requests, revoke,

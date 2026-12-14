@@ -35,6 +35,12 @@ impl<F> Replicated<F> {
     }
 }
 
+impl<F: Follower> Replicated<F> {
+    pub fn hand_off(&mut self, target: &mut impl Follower) -> Result<(), ReplicaError> {
+        self.home.lock().hand_off(target)
+    }
+}
+
 impl<F: Follower + Send> Durable for Replicated<F> {
     fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
         self.home.lock().records(scope)

@@ -5,6 +5,7 @@ mod intake;
 mod notifications;
 mod projects;
 mod questions;
+mod registry;
 mod retention;
 mod turns;
 
@@ -30,6 +31,10 @@ pub use projects::{
     last_brief, restrict_project, retarget_project, start_task,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
+pub use registry::{
+    RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, register, registered,
+    removal_scope, remove_project, run_git, select_repository,
+};
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,

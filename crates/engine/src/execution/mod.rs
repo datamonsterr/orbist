@@ -34,7 +34,8 @@ pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };
 pub use agents::{
-    AgentError, AgentLaunch, Login, agent_launches, harness_for, launch_agent, login, record_login,
+    AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, agent_launches, harness_for,
+    held_agents, launch_agent, login, logins, record_login, set_instructions, set_toolset, toolset,
 };
 pub use binding::{
     Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,
@@ -66,7 +67,7 @@ pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail}
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
-pub use native::{DriveError, NativeLaunch, Process, Turn, Wire, converse, native_launch};
+pub use native::{DriveError, NativeLaunch, Opening, Process, Turn, Wire, converse, native_launch};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};

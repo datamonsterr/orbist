@@ -1,7 +1,8 @@
 use std::{collections::VecDeque, io, path::Path};
 
 use orbist_engine::execution::{
-    DriveError, Harness, Process, Turn, Wire, converse, native_launch, pi_launch, prepare_pi_home,
+    DriveError, Harness, Opening, Process, Turn, Wire, converse, native_launch, pi_launch,
+    prepare_pi_home,
 };
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -59,8 +60,7 @@ fn drive_recorded_codex_turn() -> Result<(), DriveError> {
     let turn = converse(
         Harness::Codex,
         &mut wire,
-        Path::new("/fixture/work"),
-        None,
+        &Opening::in_directory(Path::new("/fixture/work")),
         "hi",
     )?;
     assert_eq!(
@@ -110,8 +110,7 @@ fn drive_recorded_claude_turn() -> Result<(), DriveError> {
     let turn = converse(
         Harness::Claude,
         &mut Recorded::new(CLAUDE),
-        work,
-        None,
+        &Opening::in_directory(work),
         "hi",
     )?;
     assert_eq!(turn.session, "session-recorded");
@@ -119,8 +118,7 @@ fn drive_recorded_claude_turn() -> Result<(), DriveError> {
     let refused = converse(
         Harness::Claude,
         &mut Recorded::new(CLAUDE_SIGNED_OUT),
-        work,
-        None,
+        &Opening::in_directory(work),
         "hi",
     );
     assert!(matches!(refused, Err(DriveError::SignedOut)));
@@ -152,8 +150,7 @@ fn drive_recorded_antigravity_turn() -> Result<(), DriveError> {
     let turn = converse(
         Harness::Antigravity,
         &mut Recorded::new(AGY),
-        work,
-        None,
+        &Opening::in_directory(work),
         "hi",
     )?;
     assert_eq!(turn.session, "session-recorded");
@@ -161,8 +158,7 @@ fn drive_recorded_antigravity_turn() -> Result<(), DriveError> {
     let refused = converse(
         Harness::Antigravity,
         &mut Recorded::new(AGY_SIGNED_OUT),
-        work,
-        None,
+        &Opening::in_directory(work),
         "hi",
     );
     assert!(matches!(refused, Err(DriveError::SignedOut)));
@@ -208,9 +204,34 @@ fn describe_custom_endpoints_to_pi_without_the_key() -> std::io::Result<()> {
 #[test]
 fn drive_recorded_pi_turn() -> Result<(), DriveError> {
     let work = Path::new("/fixture/work");
-    let turn = converse(Harness::Pi, &mut Recorded::new(PI), work, None, "hi")?;
+    let turn = converse(
+        Harness::Pi,
+        &mut Recorded::new(PI),
+        &Opening::in_directory(work),
+        "hi",
+    )?;
     assert_eq!(turn.session, "session-recorded");
     assert_eq!(turn.reply, "Hello there");
+    Ok(())
+}
+
+#[test]
+fn append_instructions_to_the_stock_acp_prompt() -> Result<(), DriveError> {
+    let mut wire = Recorded::new(AGY);
+    let opening = Opening {
+        instructions: Some("scoped rules"),
+        ..Opening::in_directory(Path::new("/fixture/work"))
+    };
+    converse(Harness::Antigravity, &mut wire, &opening, "hi")?;
+    let appended = wire
+        .sent
+        .iter()
+        .find(|sent| sent["method"] == "session/new");
+    assert_eq!(
+        appended
+            .map(|sent| sent["params"]["_meta"]["antigravity"]["systemPrompt"]["append"].clone()),
+        Some(json!("scoped rules"))
+    );
     Ok(())
 }
 
@@ -222,8 +243,7 @@ fn live(harness: Harness) -> Result<(), Box<dyn std::error::Error>> {
     let turn = converse(
         harness,
         &mut process,
-        work.path(),
-        None,
+        &Opening::in_directory(work.path()),
         "Reply with: ready",
     )?;
     assert_ne!(turn.session, "");

@@ -65,7 +65,6 @@ async fn route_pi_providers() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E23"]
 async fn append_scoped_instructions() -> Result {
     let mut sim = support::fleet(&[]).await?;
     sim.act("home", Action::ImportLogin("antigravity", "a", "local"))?;
@@ -92,7 +91,6 @@ async fn append_scoped_instructions() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E24"]
 async fn hold_oversized_toolset() -> Result {
     for agent in ["global", "project:A"] {
         let mut sim = support::fleet(&[]).await?;

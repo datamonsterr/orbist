@@ -17,6 +17,8 @@ pub struct AgentLaunch {
     pub agent: String,
     pub account: String,
     pub command: Vec<String>,
+    pub instructions: Option<String>,
+    pub tools: Vec<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -25,12 +27,79 @@ pub enum AgentError {
     AccountName,
     #[error("no sign-in for this account")]
     NoLogin,
+    #[error("{tools} tools exceed the runtime limit of {limit}")]
+    OverBudget { tools: usize, limit: usize },
     #[error(transparent)]
     Journal(#[from] ReplicaError),
 }
 
 const LOGINS: &str = "login/";
 const AGENTS: &str = "agent-launch/";
+const HELD: &str = "agent-held/";
+
+pub const ORBIST_ACTIONS: [&str; 8] = [
+    "task_create",
+    "task_status",
+    "task_assign",
+    "crew_launch",
+    "crew_steer",
+    "approval_request",
+    "runbook_read",
+    "report_publish",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Toolset {
+    pub tools: Vec<String>,
+    pub limit: usize,
+}
+
+impl Default for Toolset {
+    fn default() -> Self {
+        Self {
+            tools: ORBIST_ACTIONS.map(str::to_owned).to_vec(),
+            limit: ORBIST_ACTIONS.len(),
+        }
+    }
+}
+
+impl Toolset {
+    #[must_use]
+    pub fn excess(&self) -> usize {
+        self.tools.len().saturating_sub(self.limit)
+    }
+}
+
+pub fn set_toolset(
+    journal: &mut impl Durable,
+    agent: &str,
+    toolset: &Toolset,
+) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(format!("toolset/{agent}"), toolset)?])
+}
+
+pub fn toolset(journal: &impl Durable, agent: &str) -> Result<Toolset, ReplicaError> {
+    Ok(journal::read(journal, &format!("toolset/{agent}"))?.unwrap_or_default())
+}
+
+pub fn set_instructions(
+    journal: &mut impl Durable,
+    agent: &str,
+    instructions: &str,
+) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(
+        format!("instructions/{agent}"),
+        &instructions,
+    )?])
+}
+
+pub fn held_agents(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
+    journal::scan(journal, HELD)
+}
+
+pub fn logins(journal: &impl Durable) -> Result<Vec<Login>, ReplicaError> {
+    journal::scan(journal, LOGINS)
+}
 
 #[must_use]
 pub fn harness_for(provider: &str) -> Harness {
@@ -95,12 +164,26 @@ pub fn launch_agent(
     account: &str,
 ) -> Result<AgentLaunch, AgentError> {
     let login = login(journal, account)?.ok_or(AgentError::NoLogin)?;
+    let Toolset { tools, limit } = toolset(journal, agent)?;
+    let held = format!("{HELD}{agent}");
+    if tools.len() > limit {
+        journal.record(&[journal::put(held, &agent)?])?;
+        return Err(AgentError::OverBudget {
+            tools: tools.len(),
+            limit,
+        });
+    }
     let launch = AgentLaunch {
         agent: agent.to_owned(),
         account: account.to_owned(),
         command: command_for(&login.provider, &roots.join(account)),
+        instructions: journal::read(journal, &format!("instructions/{agent}"))?,
+        tools,
     };
-    journal.record(&[journal::put(format!("{AGENTS}{agent}"), &launch)?])?;
+    journal.record(&[
+        journal::put(format!("{AGENTS}{agent}"), &launch)?,
+        journal::delete(held),
+    ])?;
     Ok(launch)
 }
 

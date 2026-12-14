@@ -1,12 +1,13 @@
 use std::path::Path;
 
 use orbist_engine::execution::{
-    Harness, Installed, RoleBinding, Selection, account_models, agent_launches, bind_role,
-    discovered, driver_name, launch_agent, list_account_models, record_discovery, record_login,
-    role_binding, selection, set_selection, set_task_project, set_use_on, setting,
+    AgentError, Harness, Installed, ORBIST_ACTIONS, RoleBinding, Selection, Toolset,
+    account_models, agent_launches, bind_role, discovered, driver_name, held_agents, launch_agent,
+    list_account_models, logins, record_discovery, record_login, role_binding, selection,
+    set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting, toolset,
 };
 
-use super::{Action, Unsupported};
+use super::{Action, Record, Unsupported};
 use crate::{Sim, world::FAILED};
 
 fn harness_of(driver: &str) -> Result<Harness, Unsupported> {
@@ -47,7 +48,10 @@ impl Sim {
             }
             Action::LaunchAgent(agent, account) => {
                 let mut journal = self.world.journal(&self.world.home)?;
-                launch_agent(&mut journal, Path::new(""), agent, account).map_err(|_| FAILED)?;
+                match launch_agent(&mut journal, Path::new(""), agent, account) {
+                    Ok(_) | Err(AgentError::OverBudget { .. }) => {}
+                    Err(_) => return Err(FAILED),
+                }
             }
             Action::BindRole(role, driver, account, model) => {
                 self.bind(role, driver, account, model)?;
@@ -81,6 +85,19 @@ impl Sim {
                 };
                 set_selection(&mut journal, task, &chosen).map_err(|_| FAILED)?;
             }
+            Action::Instruct(agent, instructions) if self.drives_natively()? => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                set_instructions(&mut journal, agent, instructions).map_err(|_| FAILED)?;
+            }
+            Action::McpBudget(agent, tools, limit) => {
+                let tools = ORBIST_ACTIONS
+                    .iter()
+                    .take(tools)
+                    .map(|&tool| tool.to_owned())
+                    .collect();
+                let mut journal = self.world.journal(&self.world.home)?;
+                set_toolset(&mut journal, agent, &Toolset { tools, limit }).map_err(|_| FAILED)?;
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -103,6 +120,38 @@ impl Sim {
         }
         listed.sort();
         Ok(listed)
+    }
+
+    pub(super) fn drives_natively(&self) -> Result<bool, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        Ok(!logins(&journal).map_err(|_| FAILED)?.is_empty())
+    }
+
+    pub(super) fn agent_record(&self, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        let launches = agent_launches(&journal).map_err(|_| FAILED)?;
+        let find = |agent: &str| launches.iter().find(|launch| launch.agent == agent);
+        Ok(match record {
+            Record::Held => held_agents(&journal).map_err(|_| FAILED)?,
+            Record::Launches => launches.iter().map(|launch| launch.agent.clone()).collect(),
+            Record::McpTools(agent) => {
+                find(agent).map_or_else(Vec::new, |launch| launch.tools.clone())
+            }
+            Record::ToolBudget(agent) => {
+                let set = toolset(&journal, agent).map_err(|_| FAILED)?;
+                let mut budget = vec![format!("{}/{}", set.tools.len(), set.limit)];
+                if set.excess() > 0 {
+                    budget.push(format!("excess:{}", set.excess()));
+                }
+                budget
+            }
+            Record::AcpRequests(agent) => find(agent)
+                .and_then(|launch| launch.instructions.as_ref())
+                .map_or_else(Vec::new, |append| {
+                    vec![format!("_meta.antigravity.systemPrompt.append={append}")]
+                }),
+            _ => return Err(Unsupported("record")),
+        })
     }
 
     fn bound_role(&self, role: &str) -> Result<Option<RoleBinding>, Unsupported> {

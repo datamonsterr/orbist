@@ -54,6 +54,15 @@ impl NativeLaunch {
     }
 
     #[must_use]
+    pub fn instructed(mut self, harness: Harness, instructions: &str) -> Self {
+        if harness == Harness::Claude {
+            self.arguments
+                .extend(["--append-system-prompt".to_owned(), instructions.to_owned()]);
+        }
+        self
+    }
+
+    #[must_use]
     pub fn resuming(mut self, harness: Harness, session: &str) -> Self {
         let flag = match harness {
             Harness::Claude => "--resume",
@@ -128,17 +137,44 @@ pub enum DriveError {
     Io(#[from] io::Error),
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct Opening<'a> {
+    pub directory: &'a Path,
+    pub resume: Option<&'a str>,
+    pub instructions: Option<&'a str>,
+    pub servers: &'a [Value],
+}
+
+impl<'a> Opening<'a> {
+    #[must_use]
+    pub fn in_directory(directory: &'a Path) -> Self {
+        Self {
+            directory,
+            resume: None,
+            instructions: None,
+            servers: &[],
+        }
+    }
+
+    fn acp_params(&self) -> Value {
+        let mut params = json!({ "cwd": self.directory, "mcpServers": self.servers });
+        if let Some(append) = self.instructions {
+            params["_meta"] = json!({ "antigravity": { "systemPrompt": { "append": append } } });
+        }
+        params
+    }
+}
+
 pub fn converse(
     harness: Harness,
     wire: &mut impl Wire,
-    directory: &Path,
-    resume: Option<&str>,
+    opening: &Opening<'_>,
     text: &str,
 ) -> Result<Turn, DriveError> {
     match harness {
-        Harness::Codex => codex(wire, directory, resume, text),
+        Harness::Codex => codex(wire, opening, text),
         Harness::Claude => claude(wire, text),
-        Harness::Antigravity => acp(wire, directory, resume, text),
+        Harness::Antigravity => acp(wire, opening, text),
         Harness::Pi => pi(wire, text),
         _ => Err(DriveError::Unsupported),
     }
@@ -186,12 +222,7 @@ fn text_of(value: &Value) -> Result<String, DriveError> {
     value.as_str().map(str::to_owned).ok_or(DriveError::Ended)
 }
 
-fn codex(
-    wire: &mut impl Wire,
-    directory: &Path,
-    resume: Option<&str>,
-    text: &str,
-) -> Result<Turn, DriveError> {
+fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, DriveError> {
     wire.send(&json!({
         "id": 1,
         "method": "initialize",
@@ -199,13 +230,17 @@ fn codex(
     }))?;
     answer(wire, 1)?;
     wire.send(&json!({ "method": "initialized" }))?;
-    let (method, params) = match resume {
+    let directory = opening.directory;
+    let (method, mut params) = match opening.resume {
         Some(thread) => (
             "thread/resume",
             json!({ "threadId": thread, "cwd": directory }),
         ),
         None => ("thread/start", json!({ "cwd": directory })),
     };
+    if let Some(instructions) = opening.instructions {
+        params["developerInstructions"] = json!(instructions);
+    }
     wire.send(&json!({ "id": 2, "method": method, "params": params }))?;
     let session = text_of(&answer(wire, 2)?["thread"]["id"])?;
     wire.send(&json!({
@@ -266,12 +301,7 @@ fn call(wire: &mut impl Wire, id: u64, method: &str, params: &Value) -> Result<(
     Ok(wire.send(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }))?)
 }
 
-fn acp(
-    wire: &mut impl Wire,
-    directory: &Path,
-    resume: Option<&str>,
-    text: &str,
-) -> Result<Turn, DriveError> {
+fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, DriveError> {
     call(
         wire,
         1,
@@ -279,13 +309,13 @@ fn acp(
         &json!({ "protocolVersion": 1, "clientCapabilities": {} }),
     )?;
     answer(wire, 1)?;
-    let session = if let Some(session) = resume {
-        let params = json!({ "sessionId": session, "cwd": directory, "mcpServers": [] });
+    let mut params = opening.acp_params();
+    let session = if let Some(session) = opening.resume {
+        params["sessionId"] = json!(session);
         call(wire, 2, "session/load", &params)?;
         answer(wire, 2)?;
         session.to_owned()
     } else {
-        let params = json!({ "cwd": directory, "mcpServers": [] });
         call(wire, 2, "session/new", &params)?;
         text_of(&answer(wire, 2)?["sessionId"])?
     };

@@ -69,6 +69,12 @@ impl Sim {
                 })
                 .collect()),
             Record::Selection(task) => self.selected(device, task),
+            Record::McpTools(_) | Record::ToolBudget(_) | Record::AcpRequests(_) => {
+                self.agent_record(record)
+            }
+            Record::Held | Record::Launches if self.drives_natively().unwrap_or_default() => {
+                self.agent_record(record)
+            }
             Record::DiscoveredDrivers => self.discovered_drivers(),
             Record::RoleBinding(role) => self.role_bound(role),
             Record::AvailableModels(account) => self.available_models(account),

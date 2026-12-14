@@ -2,6 +2,6 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0"><dict>
 <!-- Simulator-only metadata for the unsigned notification part; no identity, provisioning or signing key. -->
-<key>application-identifier</key><string>ORBISTSIM0.com.orbist.app.notifications</string>
-<key>keychain-access-groups</key><array><string>ORBISTSIM0.com.orbist.app.push</string><string>ORBISTSIM0.com.orbist.app.glance</string></array>
+<key>application-identifier</key><string>ORBISTSIM0.dev.orbist.ios.notifications</string>
+<key>keychain-access-groups</key><array><string>ORBISTSIM0.dev.orbist.ios.push</string><string>ORBISTSIM0.dev.orbist.ios.glance</string></array>
 </dict></plist>

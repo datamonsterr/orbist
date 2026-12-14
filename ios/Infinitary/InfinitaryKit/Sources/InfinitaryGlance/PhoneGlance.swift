@@ -196,12 +196,12 @@ public enum PhoneGlanceLink: Equatable, Sendable {
 /// its notification part, apart from the app's own group and the push group, so the widget reaches this record alone. It stays on this device, never
 /// synchronizes, and opens after the first unlock, so the widget draws while the phone is locked after that.
 public enum PhoneGlanceStore {
-    static let service = "com.orbist.app.phone-glance"
+    static let service = "dev.orbist.ios.phone-glance"
     /// The team-prefixed glance group the app's, the widget part's and the notification part's entitlements list.
     #if targetEnvironment(simulator)
-    public static let group = "ORBISTSIM0.com.orbist.app.glance"
+    public static let group = "ORBISTSIM0.dev.orbist.ios.glance"
     #else
-    public static let group = (Bundle.main.object(forInfoDictionaryKey: "OrbistAppIdentifierPrefix") as? String ?? "") + "com.orbist.app.glance"
+    public static let group = (Bundle.main.object(forInfoDictionaryKey: "OrbistAppIdentifierPrefix") as? String ?? "") + "dev.orbist.ios.glance"
     #endif
 
     static func query(_ slot: PhoneGlance.Slot) -> [String: Any] {

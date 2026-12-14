@@ -2,14 +2,14 @@
 
 Start with the local sample on the join screen. Explore tasks and cards without a computer, credentials or live work. The [SwiftUI app](../ios/Infinitary/InfinitaryApp) targets iPhone and iPad on iOS 18+. The [Kotlin/Compose app](../android/app/src/main/kotlin/com/orbist/app) targets Android 10+ (API 29). Both native source trees are imported. Live [I07](product.md#i07) journeys still require a compatible Rust coordinator.
 
-Phones are remote views. The coordinator owns work, placement, consent and recovery. Use `com.orbist.app`, `orbist://join` and Bonjour service `_orbist._tcp` for Orbist. Keep the Xcode project and scheme `Infinitary`, internal module names and `inf:` wire operations for compatibility. The [pinned inventory](infinitary-coverage.md) specifies protocol 16.0.0 and view floor 15.
+Phones are remote views. The coordinator owns work, placement, consent and recovery. The [reserved IDs](../packaging/release-identity.json) are `dev.orbist.ios` and `dev.orbist.android`. Both apps use `orbist://join` and Bonjour service `_orbist._tcp`. Keep the Xcode project and scheme `Infinitary`, internal module names and `inf:` wire operations for compatibility. The [pinned inventory](infinitary-coverage.md) specifies protocol 16.0.0 and view floor 15.
 
 ## Run the sample
 
 Use the toolchains below and start at the repository root. Neither app needs the upstream test harness. On a fresh install, choose **Look around a sample** and answer a card.
 
 - iOS 18+ simulator — Open `ios/Infinitary/Infinitary.xcodeproj` in Xcode, select the `Infinitary` scheme and an iPhone simulator, then press ⌘R. See the [iOS build notes](../ios/README.md) for tests and archives.
-- Android 10+ — Connect one authorized device or start one emulator. With platform-tools on PATH, run `(cd android && ./gradlew :app:installDebug) && adb shell am start -n com.orbist.app/.MainActivity`.
+- Android 10+ — Connect one authorized device or start one emulator. With platform-tools on PATH, run `(cd android && ./gradlew :app:installDebug) && adb shell am start -n dev.orbist.android/com.orbist.app.MainActivity`.
 
 ## Privacy
 
@@ -32,6 +32,8 @@ PRs and main pushes run only the workflows whose paths match, including shared i
 
 - `ios-vX.Y.Z` or manual runs produce `orbist-ios-unsigned` containing an unsigned IPA. Device installation requires separate signing and provisioning.
 - `android-v*` or manual runs produce an APK and AAB in `orbist-android-unsigned` by default. Only a manual run on main with `sign` enabled can produce `orbist-android-signed`. Before enabling it, restrict the `android-signing` GitHub environment to main, require reviewers and store both secrets only there. Set `ORBIST_UPLOAD_KEYSTORE_BASE64` to the base64-encoded PKCS12 upload keystore with alias `upload` and `ORBIST_UPLOAD_KEY_PASSWORD` to its shared store and key password. Keep the keystore outside Git.
+
+For [Play Store signing](../packaging/play-store/README.md), set `ANDROID_KEYSTORE_PATH` to the decoded JKS path and supply `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS` and `ANDROID_KEY_PASSWORD`. This path takes precedence over `ORBIST_UPLOAD_KEYSTORE`.
 
 ## Parity gaps
 

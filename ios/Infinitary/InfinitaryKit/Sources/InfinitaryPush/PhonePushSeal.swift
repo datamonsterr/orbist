@@ -212,13 +212,13 @@ public enum PhonePushSeal {
 /// The held record in the keychain group the app shares with its notification part, which reads the key to open
 /// each push. It stays on this device, readable after the first unlock so a push that arrives while locked opens.
 public enum PhonePushStore {
-    static let service = "com.orbist.app.phone-push"
+    static let service = "dev.orbist.ios.phone-push"
     /// The team-prefixed push group both parts' entitlements list. It is not the app's own default group, so the
     /// notification part reaches this record alone, never the phone's identity, SSH or approval keys.
     #if targetEnvironment(simulator)
-    public static let group = "ORBISTSIM0.com.orbist.app.push"
+    public static let group = "ORBISTSIM0.dev.orbist.ios.push"
     #else
-    public static let group = (Bundle.main.object(forInfoDictionaryKey: "OrbistAppIdentifierPrefix") as? String ?? "") + "com.orbist.app.push"
+    public static let group = (Bundle.main.object(forInfoDictionaryKey: "OrbistAppIdentifierPrefix") as? String ?? "") + "dev.orbist.ios.push"
     #endif
 
     private static var query: [String: Any] {

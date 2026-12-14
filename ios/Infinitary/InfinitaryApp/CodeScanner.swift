@@ -14,7 +14,7 @@ struct CodeScanner: UIViewControllerRepresentable {
 
 @MainActor final class ScannerController: UIViewController, @preconcurrency AVCaptureMetadataOutputObjectsDelegate {
     private let capture = AVCaptureSession()
-    private let queue = DispatchQueue(label: "com.orbist.app.camera")
+    private let queue = DispatchQueue(label: "dev.orbist.ios.camera")
     private var preview: AVCaptureVideoPreviewLayer?
     private var delivered = false
     private var visible = false

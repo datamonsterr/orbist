@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Offline checks for the two native clients. Run from the repository root."""
 
+import json
 import os
 import plistlib
 import re
@@ -61,14 +62,31 @@ class Mobile(unittest.TestCase):
                 self.assertGreater(path.stat().st_size, 0, str(path))
 
     def test_identity(self):
+        identity = json.loads(Path("packaging/release-identity.json").read_text())
+        ios, android = identity["ios"], identity["android"]
         info = plistlib.loads((IOS / "Info.plist").read_bytes())
         self.assertEqual(info["CFBundleDisplayName"], "Orbist")
         self.assertIn("orbist", info["CFBundleURLTypes"][0]["CFBundleURLSchemes"])
         self.assertIn("_orbist._tcp", info["NSBonjourServices"])
         project = (IOS / "Infinitary.xcodeproj/project.pbxproj").read_text()
-        self.assertEqual(project.count("PRODUCT_BUNDLE_IDENTIFIER = com.orbist.app;"), 2, "Debug and Release bundle IDs")
+        for suffix in ("", ".notifications", ".widget", ".tests", ".uitests"):
+            self.assertEqual(project.count(f"PRODUCT_BUNDLE_IDENTIFIER = {ios}{suffix};"), 2,
+                             f"Debug and Release IDs for {ios}{suffix}")
+        for target, groups in (("", ("", ".push", ".glance")), ("Notifications", (".push", ".glance")),
+                               ("Widget", (".glance",))):
+            for name, prefix in (("Infinitary", "$(AppIdentifierPrefix)"), ("Simulator", "ORBISTSIM0.")):
+                path = IOS / f"{name}{target}.entitlements"
+                entitlements = plistlib.loads(path.read_bytes())
+                self.assertEqual(entitlements["keychain-access-groups"], [prefix + ios + g for g in groups], path)
+                if name == "Simulator":
+                    suffix = "." + target.lower() if target else ""
+                    self.assertEqual(entitlements["application-identifier"], prefix + ios + suffix, path)
         gradle = Path("android/app/build.gradle.kts").read_text()
-        self.assertTrue('applicationId = "com.orbist.app"' in gradle, "Android applicationId")
+        self.assertIn(f'applicationId = "{android}"', gradle)
+        self.assertIn('namespace = "com.orbist.app"', gradle)
+        for path in (Path("android/app/src/androidTest/kotlin/com/orbist/app/journeys/Journey.kt"),
+                     Path("android/benchmark/src/main/kotlin/com/orbist/benchmark/TestHome.kt")):
+            self.assertIn(f'const val PACKAGE = "{android}"', path.read_text(), path)
         app = ET.parse(MAIN / "AndroidManifest.xml").find("application")
         ns = "{http://schemas.android.com/apk/res/android}"
         self.assertEqual(app.get(ns + "label"), "Orbist")

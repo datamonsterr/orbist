@@ -15,7 +15,7 @@ import java.util.regex.Pattern
  * `adb reverse`, so they name 127.0.0.1. Without them a journey is skipped: it measures nothing without a computer.
  */
 object TestHome {
-    const val PACKAGE = "com.orbist.app"
+    const val PACKAGE = "dev.orbist.android"
     private val arguments get() = InstrumentationRegistry.getArguments()
     val joinLink: String? get() = arguments.getString("joinLink")
     private val control: String? get() = arguments.getString("control")

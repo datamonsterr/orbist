@@ -11,7 +11,7 @@ import WidgetKit
 
 struct GlanceWidget: Widget {
     // i18n-exempt: the widget's kind, never shown
-    static let kind = "com.orbist.app.glance"
+    static let kind = "dev.orbist.ios.glance"
 
     var body: some WidgetConfiguration {
         StaticConfiguration(kind: Self.kind, provider: GlanceTimeline()) { entry in

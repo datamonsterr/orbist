@@ -271,7 +271,8 @@ impl Shell {
         let query = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("Search commands, cards and settings"))
         });
-        let reply = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Reply to your first mate…")));
+        let reply =
+            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Reply to your first mate…")));
         let new_folder = cx.new(|cx| InputState::new(window, cx).placeholder("~/work/project"));
         let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("What it is for")));
         let wording = cx

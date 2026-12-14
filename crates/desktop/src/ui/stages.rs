@@ -1059,7 +1059,11 @@ fn wire_window() -> gpui::Div {
     let rows = [
         (tr!("Contract version matches"), tr!("ok"), theme::accent()),
         (tr!("Notes list every change"), tr!("ok"), theme::accent()),
-        (tr!("Signing material untouched"), tr!("ok"), theme::accent()),
+        (
+            tr!("Signing material untouched"),
+            tr!("ok"),
+            theme::accent(),
+        ),
         (tr!("Docs page named"), tr!("1 left"), theme::ember()),
         (tr!("Batch merge"), tr!("waiting"), theme::quiet()),
     ];
@@ -1204,9 +1208,17 @@ fn viewer_top(
             cx.notify();
         })
     };
-    let zoom_out = viewer_button(tr!("Zoom out, -").to_owned(), "−", None, None).on_click(zoom_by(-25));
-    let zoom_in = viewer_button(tr!("Zoom in, +").to_owned(), "+", None, None).on_click(zoom_by(25));
-    let fit = viewer_button(labelled(tr!("Fit"), "0"), tr!("Fit"), Some("max"), Some("0")).on_click(zoom_by(0));
+    let zoom_out =
+        viewer_button(tr!("Zoom out, -").to_owned(), "−", None, None).on_click(zoom_by(-25));
+    let zoom_in =
+        viewer_button(tr!("Zoom in, +").to_owned(), "+", None, None).on_click(zoom_by(25));
+    let fit = viewer_button(
+        labelled(tr!("Fit"), "0"),
+        tr!("Fit"),
+        Some("max"),
+        Some("0"),
+    )
+    .on_click(zoom_by(0));
     let actual = viewer_button(
         labelled(tr!("Actual size"), "1"),
         tr!("Actual size"),

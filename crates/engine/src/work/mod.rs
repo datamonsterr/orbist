@@ -32,5 +32,6 @@ pub use projects::{
 pub use questions::{ReplyError, block, blocked, reply, resumed};
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
 pub use turns::{
-    Attached, Binding, attach, checkpoint_turn, expire_session, finish_turn, turn_completed,
+    Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
+    finish_turn, follow_worktree, turn_completed,
 };

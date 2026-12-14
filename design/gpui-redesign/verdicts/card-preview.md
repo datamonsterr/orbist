@@ -1,12 +1,13 @@
 # card-preview
 
 Verdict: pass
-Score: 80
+Score: 76
 Majors: 0
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-No blockers or majors. Pod mark, Revised tag with reason, live body box, five-step slider with 1.8s, Keep 1.8s on Ctrl+Enter and Ask more on Ctrl+2 all present.
-1. Figure (board Crd-Kinds working preview: stacked card body and a slider joined by a track line): body is a single plain rounded box with no stack offset; slider dots have no connecting track. Severity: minor.
-2. Disclosures "Checks", "Failed check log", "Review evidence" still show on a speed-tuning preview with no failure (design.md: detail never shown by default). Severity: minor.
-3. Actions (board: Ask more left, Keep right in one footer bar): both sit right, followed by tool row and size row. Severity: minor.
-4. "Your own answer" field is not in the board for a preview. Severity: minor.
+No blockers or majors. Pod mark, Revised tag with reason, live body box, five-step slider with 1.8s, Keep 1.8s on Ctrl+Enter and Ask more on Ctrl+2.
+1. Figure (Crd-Kinds working preview: stacked card body, slider dots joined by a track line): body is one plain rounded box with no stack offset; slider dots have no connecting track, and the filled/open dots are the only cue for the active step. Severity: minor.
+2. Disclosures "Checks", "Failed check log", "Review evidence" show on a preview with no failure (design.md: detail on rest or open, never by default). Severity: minor.
+3. Actions (board: Ask more left, Keep right in one bar): both sit right, with the tool row and size row below. Severity: minor.
+4. "Your own answer" field is not on the board for a preview. Severity: minor.
+5. Selected-value label "1.8s" is off-centre from its dot. Severity: minor.

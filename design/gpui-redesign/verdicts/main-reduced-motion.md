@@ -1,12 +1,12 @@
 # main-reduced-motion
 
 Verdict: pass
-Score: 88
+Score: 86
 Majors: 0
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-1. Crew state language (design.md "The crew's state language"): each state reads from place and shape in the still frame (dashed queued ring on the ring, ember working pod with arc, asking pod off the ring with dashed tether, failed dropped below with lava dashed ring and crack, landed on the shelf with tick). Severity: none.
-2. Working pod (States board: comet arc with a leading dot): arc has a small tip dot only faintly; Severity: minor.
-3. Failed pod (States board: split cube): thin crack line; reads without colour. Severity: minor.
-4. Window controls absent; left rail selected tile absent. Severity: minor.
-5. Board shows states side by side; app shows one of each. Sample-data difference.
+1. Crew state language (design.md, States board): still frame reads without motion. Working pod has a partial ember arc on the ring, asking pod sits off the ring with dashed tether to the input, failed pod drops below the ring with lava dashed ring and diagonal crack, landed pod on the shelf with a tick, queued pod has a dashed ring. Severity: none.
+2. Failed pod (States board: split cube with larger crack and 'drop 60px'): crack is a thin diagonal line; readable by shape. Severity: minor.
+3. Working pod (States board: arc plus comet dot): arc is drawn, no comet dot at its end. Severity: minor.
+4. Fixture: one working pod, board shows several. Sample-data difference. Severity: minor.
+5. Top bar tabs and keycaps follow design.md; tokens, type and sentence case match. Severity: none.

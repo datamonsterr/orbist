@@ -1,13 +1,14 @@
 # card-merge
 
 Verdict: pass
-Score: 84
+Score: 82
 Majors: 0
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-Previous major fixed: three separate after-merge strips (ember "you need to" with warning icon, "only you · 1 step" note and Run in Terminal action; "the crew starts"; "steps only you can do") with icons and right-aligned mono notes, none clipped. Footer label now "Merge when checks pass".
-1. Radar (board: label "Blast rad", polygon clear of labels): "Blast radius" label touches the polygon edge and the radar crowds the title row. Severity: minor.
-2. Footer (board: Discard / Keep for later / Merge inside the card, strips below): buttons sit between the evidence disclosure and the strips; Merge keycap reads Ctrl+Enter. Severity: minor.
-3. Before / After (board: round drag handle on the divider): handle missing. Severity: minor.
+No blockers or majors. Title carries the answer, radar top-right with Decision chip, four stat cells, Why / What changed / Before-After columns, Merge when checks pass on Ctrl+Enter, three after-merge strips with ember first.
+1. Radar (board: "Blast rad" label clear of the polygon): "Blast radius" label touches the polygon edge and the radar crowds the head. Severity: minor.
+2. Before / After (board: round drag handle on the divider): handle missing. Severity: minor.
+3. Footer (board: Discard / Keep for later / Merge as the card's bottom band, strips below): "Review evidence" disclosure sits above it and is not on the board. Severity: minor.
 4. Crew-starts rows (board: agent pods in rings): plain eye glyphs. Severity: minor.
-5. "Review evidence" disclosure is not on the board. Severity: minor.
+5. Why list (board: shield icon on "Signing untouched"): both rows use a tick. Severity: minor.
+6. Chip reads "Decision" and the plan card beside it is not built; showcase, not a defect. Severity: minor.

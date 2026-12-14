@@ -1,14 +1,14 @@
 # card-attention
 
 Verdict: pass
-Score: 84
+Score: 82
 Majors: 0
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-Fixed since last verdict: the allowance figure is now two drawn bars (lava Claude 100%, ice Codex 38%) with mono values.
-
-1. Figure (board out-of-allowance): bars sit inside a bordered box titled "Allowance" with a text label; board has bare bars with agent marks beside the names and the fact line after them. Severity: minor.
-2. Reply row (board: "Reply to your first mate..."): reads "Your own answer". Severity: minor.
-3. Footer (board: hairline band, Open settings left with gear, primary right): both buttons grouped right, no band, no gear icon. Severity: minor.
-4. Lead sentence "Moved tasks start a new conversation on Codex." sits above the figure; board puts it below. Severity: minor.
-5. Matches: lava agent ring, Attention chip with warning triangle, lava bar plus text, keycaps on both buttons with Enter on the primary, mono ids, tokens.
+1. Header (Crd-Attention, out of allowance): lava agent ring with mark, title, mono 'claude · resets in 2h 10m', lava Attention chip with triangle. Board ring is ember. Severity: minor.
+2. Figure (board): bare bars with agent marks beside names and values '100% · 2h 10m'. App puts the bars in a bordered box titled 'Allowance', no agent marks, longer values. Severity: minor.
+3. Fact line: board places 'Codex has allowance now. Moved tasks start a new conversation there.' after the bars; app puts it above the figure. Severity: minor.
+4. Reply row: 'Your own answer'; board 'Reply to your first mate...'. Severity: minor.
+5. Footer (board: hairline band, Open settings with gear on the left, primary on the right): app groups both buttons at the right, no band, no gear icon. Keycaps on both with Enter on Make Codex active. Severity: minor.
+6. Stack chrome (view tabs, card tools, counter, size steps) wraps the card; board shows the card alone. Severity: minor.
+7. Other three attention cards (sign-in, error, stalled) are not in this capture. Severity: minor.

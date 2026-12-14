@@ -1,15 +1,12 @@
 # settings-project-page
 
 Verdict: pass
-Score: 86
+Score: 88
 Majors: 0
-Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-Previous major resolved: Rigor row (Quick / Default / Careful) is present.
-
-1. Delivery tiles (board: three illustrated tiles under "Where changes go", glowed selected tile with tick): present with illustrations; batched illustration differs in detail. Severity: minor.
-2. Section order (board: Details, Repositories, Tags, Where changes go, Rigor, Runs on, Remove): app adds a "How the crew works" section (Autonomy, Instructions, Specification, Priority) before Remove; extra, preserves existing behaviour, not a defect. Severity: minor.
-3. Row icons (board: distinct per row; Where it lives has none): app icons differ in places (globe on Where it lives, person on Autonomy). Severity: minor.
-4. Back link (board: "< Projects" above title): present. Header chevron present.
-5. Remove (board: lava Remove apps row with trash icon and hint): present with lava Remove button; hint line cut by the capture edge. Severity: minor.
-6. Matches: Details, Repositories with Move/Add, Tags, Runs on with Accounts and Cost limit, tokens, Mono values, tab column with Projects accent, sentence case, no emoji.
+1. Row icons (Set-ProjectPage: Where it lives and Runs on have no icon): capture adds a globe and a monitor icon. Severity: minor.
+2. Where changes go (board: three tiles with line illustrations; Batched shows stacked mini-trapezoids): capture has the three tiles, selected one with cyan outline, glow and tick; the Batched drawing uses diagonals instead of stacked shapes. Severity: minor.
+3. Extra section "How the crew works" (Autonomy, Instructions, Specification, Priority) beyond the board: not a defect.
+4. Remove (board: lava Remove orbist row with trash icon, hint and Remove button): present with lava title and Remove button; the hint line is cut by the capture edge. Severity: minor.
+5. Back link "< Projects", title, subtitle, Details, Repositories with Move and Add, Tags, Rigor, Runs on with Accounts and Cost limit all present; Mono values, tokens, sentence case, no emoji. Fixture values differ (apps versus orbist).

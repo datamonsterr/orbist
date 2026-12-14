@@ -1,13 +1,12 @@
 # main-rest
 
 Verdict: pass
-Score: 88
+Score: 86
 Majors: 0
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-1. Top bar right edge (design.md "The main screen"): window controls absent in headless capture. Severity: minor.
-2. Left rail (Main board: eye tile has a selected fill): no selected state. Severity: minor.
-3. Orbit (Main board: three working pods): app shows one working, one queued, one asking tethered to the input, one failed below the ring, one landed with tick; sample-data difference. Right rail groups match place. Severity: minor.
-4. Composer: caret sits on the first letter of the placeholder instead of before it. Severity: minor.
-5. Top bar: design.md tabs (Global, Orbist, Fieldnotes, Ctrl+Tab) win over the board's project pill. No action.
-6. Matches: void, ice-cyan first mate, 40 px bar, 28 px status bar with branch, computer and three quota meters, hairlines, keycaps on search, board, cards, settings, sentence case, no emoji.
+1. Top bar (design.md Panels/tabs wins over Main board project pill): Global, Orbist, Fieldnotes tabs with Ctrl+Tab and keycaps on search, board, cards, settings; board shows a single project pill. Intended difference. Severity: minor.
+2. Left rail (Main board): the activity, eye and graph icons are present but none is shown in the selected style; board highlights the eye. Severity: minor.
+3. Orbit (Main board): fixture differs (one working pod on the ring, queued top-left, asking tethered to input, failed below, landed on shelf). Each state reads from place and shape. Sample-data difference. Severity: minor.
+4. Right rail (Main board): groups by state with mark and count dot; fewer rows because of the fixture. Severity: minor.
+5. Matches: void ground, ice-cyan first mate with glow, ember working pod, lava failed pod, pill composer with keycap and mic, mono status bar with quota bars, Space Grotesk words, sentence case, no emoji. Severity: none.

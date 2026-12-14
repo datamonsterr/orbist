@@ -1,11 +1,14 @@
 # first-run
 
 Verdict: pass
-Score: 86
+Score: 80
 Majors: 0
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-1. Sign-in card (board: centred and vertically centred, "Sign in to begin", label above the card, "Shown at 45%"): app card is left-aligned in the column with the label inside and title "Sign in to Claude"; design.md only needs the step beside the question. Severity: minor.
-2. Hero mark and choice icons (board: two-square core, laptop with hexagon, monitor with arrow, monitor with pulse): app draws the tesseract and server and node glyphs; selected card has cyan outline without glow. Severity: minor.
-3. Chrome: tab bar kept, project pill absent (tabs win); window controls absent. Severity: minor.
-4. Matches: "Welcome aboard Orbist, Captain" in Space Grotesk Light, "Where should I live?", three equal cards with first selected and Enter keycap, six agent-mark chips with Claude ember-framed, ember "Check Claude again to begin" strip with "Check again" button and Enter keycap, footer note, hairline divider, sentence case.
+1. Left page (Stg-FirstRun): welcome heading, 'Where should I live?', three choice cards with Enter keycap on the first, footer note about Settings, Devices. Present. Severity: none.
+2. Mark above heading: app draws the full tesseract first mate; board uses a simple two-square mark with glow. design.md says the first mate is the tesseract. Severity: minor.
+3. Choice card icons: laptop, server stack and network nodes; board has screen-with-arrow and screen-with-pulse icons and a hex on the laptop. Severity: minor.
+4. Selected card (board: cyan glow): app has a cyan outline only, no glow. Severity: minor.
+5. Right page (board: 'Sign in to begin', state label 'NEXT STEP · SIGN IN' above the card, 'Shown at 45%' note): app puts the label inside the card, titles it 'Sign in to Claude', shows the first-mate mark, wraps the agent chips to three rows, puts Check again on its own row under the ember strip. All elements and the keycap are present. The '45%' note is a board annotation. Severity: minor.
+6. Back link 'Where I live' is present, with an arrow instead of a chevron. Severity: minor.
+7. Tokens: void, cyan, ember outline on Claude chip, hairlines, Space Grotesk, sentence case. Severity: none.

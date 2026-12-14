@@ -5,7 +5,7 @@ use gpui::{
 
 use super::Shell;
 use super::chrome::{status_bar, title_bar};
-use super::common::{button, control, heading, icon, keycap};
+use super::common::{button, control, heading, icon, keycap, size_of};
 use super::draw::tesseract;
 use crate::keys::{Command, labelled};
 use crate::model::Provider;
@@ -65,13 +65,13 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         .gap(px(6.0))
                         .child(
                             div()
-                                .text_size(px(16.0))
+                                .text_size(size_of(16.0))
                                 .font_weight(FontWeight::MEDIUM)
                                 .child(title),
                         )
                         .child(
                             div()
-                                .text_size(px(12.5))
+                                .text_size(size_of(12.5))
                                 .text_center()
                                 .text_color(theme::muted())
                                 .child(text),
@@ -115,28 +115,78 @@ fn sign_in() -> AnyElement {
                 .size(px(16.0))
                 .text_color(theme::muted()),
         )
-        .child(div().text_size(px(13.0)).child(provider.name()))
+        .child(div().text_size(size_of(13.0)).child(provider.name()))
     });
+    let card = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .p(px(24.0))
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::surface())
+        .child(heading("Next step · sign in"))
+        .child(mono_back())
+        .child(
+            div().size(px(56.0)).child(
+                canvas(
+                    |_, _, _| (),
+                    |bounds, (), window, _| tesseract(bounds.origin, 56.0, 0.0, window),
+                )
+                .size_full(),
+            ),
+        )
+        .child(
+            control("sign-in-title", Role::Heading, "Sign in to Claude")
+                .text_size(size_of(20.0))
+                .child("Sign in to Claude"),
+        )
+        .child(
+            div()
+                .text_size(size_of(13.0))
+                .text_color(theme::muted())
+                .child("Your first mate runs on a model subscription you already have."),
+        )
+        .child(div().flex().flex_wrap().gap(px(10.0)).children(chips))
+        .child(
+            control("check-again", Role::Button, "Check Claude again, ⏎")
+                .flex()
+                .items_center()
+                .justify_between()
+                .p(px(12.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_size(size_of(13.0))
+                .child("Check Claude again to begin")
+                .child(
+                    div()
+                        .flex()
+                        .gap(px(8.0))
+                        .child("Check again")
+                        .child(keycap(Command::Open.keycap())),
+                ),
+        )
+        .into_any_element();
     div()
         .flex_1()
         .h_full()
         .flex()
         .flex_col()
         .justify_center()
-        .gap(px(12.0))
         .px(px(40.0))
         .border_l_1()
         .border_color(theme::hairline())
-        .child(heading("Next step · sign in"))
-        .child(div().text_size(px(20.0)).child("Sign in to begin"))
-        .child(
-            div()
-                .text_size(px(13.0))
-                .text_color(theme::muted())
-                .child("Your first mate runs on a model subscription you already have."),
-        )
-        .child(div().flex().flex_wrap().gap(px(10.0)).children(chips))
+        .child(card)
         .into_any_element()
+}
+
+fn mono_back() -> gpui::Div {
+    div()
+        .text_size(size_of(12.0))
+        .text_color(theme::quiet())
+        .child("← Where I live")
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
@@ -161,7 +211,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child(mark)
         .child(
             div()
-                .text_size(px(40.0))
+                .text_size(size_of(40.0))
                 .font_weight(FontWeight::LIGHT)
                 .child("Welcome aboard Orbist, Captain"),
         )
@@ -172,10 +222,10 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .items_center()
                 .gap(px(4.0))
                 .mb(px(18.0))
-                .child(div().text_size(px(22.0)).child("Where should I live?"))
+                .child(div().text_size(size_of(22.0)).child("Where should I live?"))
                 .child(
                     div()
-                        .text_size(px(14.0))
+                        .text_size(size_of(14.0))
                         .text_color(theme::muted())
                         .child("Pick a computer that stays on as much as possible."),
                 ),
@@ -184,7 +234,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .child(
             div()
                 .mt(px(18.0))
-                .text_size(px(12.5))
+                .text_size(size_of(12.5))
                 .text_color(theme::quiet())
                 .child("You can move me to another computer later, in Settings → Devices."),
         );

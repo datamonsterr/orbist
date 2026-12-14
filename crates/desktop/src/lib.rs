@@ -1,10 +1,17 @@
 #![allow(clippy::missing_errors_doc)]
 
 pub mod assets;
+pub mod card;
+pub mod cases;
+pub mod deck;
 pub mod fixture;
+pub mod flows;
 pub mod keys;
 pub mod layout;
 pub mod model;
+pub mod motion;
+pub mod os_motion;
+pub mod records;
 pub mod search;
 pub mod session;
 pub mod settings;

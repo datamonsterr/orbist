@@ -10,6 +10,23 @@ pub enum Overlay {
     TaskDetail(String),
 }
 
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Stage {
+    #[default]
+    Orbit,
+    Board,
+    Browser,
+    Viewer(usize),
+    Knowledge,
+    Record(String),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Panel {
+    Activity,
+    Tasks,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Focus {
     Composer,
@@ -37,6 +54,11 @@ pub struct Session {
     remembered_focus: HashMap<String, Focus>,
     first_run: bool,
     first_run_choice: usize,
+    stage: Stage,
+    stage_return: Focus,
+    panel: Option<Panel>,
+    panel_return: Focus,
+    rails_collapsed: bool,
 }
 
 fn step(index: usize, delta: isize, length: usize) -> usize {
@@ -71,6 +93,11 @@ impl Session {
             remembered_focus: HashMap::new(),
             first_run: workspace.needs_first_run(),
             first_run_choice: 0,
+            stage: Stage::Orbit,
+            stage_return: Focus::Composer,
+            panel: None,
+            panel_return: Focus::Composer,
+            rails_collapsed: true,
         }
     }
 
@@ -112,9 +139,75 @@ impl Session {
     }
 
     pub fn dismiss(&mut self) {
-        if self.overlay.take().is_some() {
+        if matches!(self.stage, Stage::Viewer(_)) {
+            self.stage = Stage::Orbit;
+            self.focus = if self.overlay.is_some() {
+                Focus::Overlay
+            } else {
+                self.stage_return.clone()
+            };
+        } else if self.overlay.take().is_some() {
             self.focus = self.return_focus.clone();
+        } else if self.stage != Stage::Orbit {
+            self.stage = Stage::Orbit;
+            self.focus = self.stage_return.clone();
+        } else if self.panel.take().is_some() {
+            self.rails_collapsed = true;
+            self.focus = self.panel_return.clone();
         } else {
+            self.focus = Focus::Composer;
+        }
+    }
+
+    #[must_use]
+    pub fn stage(&self) -> &Stage {
+        &self.stage
+    }
+
+    pub fn show_stage(&mut self, stage: Stage) {
+        if self.overlay.is_some() && !matches!(stage, Stage::Viewer(_)) {
+            self.overlay = None;
+            self.focus = self.return_focus.clone();
+        }
+        if self.stage == Stage::Orbit {
+            self.stage_return = self.focus.clone();
+        }
+        self.stage = stage;
+        self.focus = Focus::Overlay;
+    }
+
+    #[must_use]
+    pub fn panel(&self) -> Option<Panel> {
+        self.panel
+    }
+
+    #[must_use]
+    pub fn rails_collapsed(&self) -> bool {
+        self.rails_collapsed
+    }
+
+    pub fn toggle_panel(&mut self, panel: Panel) {
+        if self.panel == Some(panel) {
+            self.panel = None;
+            self.rails_collapsed = true;
+            self.focus = self.panel_return.clone();
+        } else {
+            if self.panel.is_none() {
+                self.panel_return = self.focus.clone();
+            }
+            self.panel = Some(panel);
+            self.rails_collapsed = false;
+        }
+    }
+
+    pub fn repair_focus(&mut self, workspace: &dyn Workspace) {
+        let Focus::Crew(key) = &self.focus else {
+            return;
+        };
+        let present = workspace
+            .first_mate(&self.active)
+            .is_some_and(|mate| mate.crew.iter().any(|crew| crew.key == *key));
+        if !present {
             self.focus = Focus::Composer;
         }
     }
@@ -179,6 +272,9 @@ impl Session {
 
     fn show(&mut self, id: &str) {
         self.dismiss_overlay_only();
+        if self.stage != Stage::Orbit {
+            self.dismiss();
+        }
         self.remembered_focus
             .insert(self.active.clone(), self.focus.clone());
         id.clone_into(&mut self.active);

@@ -30,6 +30,10 @@ It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binar
 - **I07, N02, N05, N06** — Verify peer identities with Tailscale and pinned SSH host keys. The command below runs compiled Rust tests on two Linux x86-64 hosts. Pairing, phone clients, failover and interrupted effects still require the connected runtime.
 - **R02** — The repository gate checks source, design references and Rust tests. Native packaging and updates need separate platform tests.
 
+## Visual verdicts
+
+`cargo xtask verdicts` reads `visual-states.toml` and `design/gpui-redesign/verdicts/<state>.md`. It fails on a state with no verdict file or a `fail` verdict. A verdict whose `Desktop tree:` line differs from the `crates/desktop` tree hash is reported as stale without failing.
+
 ## Remote smoke tests
 
 Use trusted code and authorized test hosts. Only compiled test binaries travel over SSH. They can include embedded fixtures and build paths. Tests run as the SSH user or as `nobody` for root logins. Hosts need a shell, tar, executable temporary storage and `setpriv` for root. This runs no doctests. For different glibc versions use static musl binaries.

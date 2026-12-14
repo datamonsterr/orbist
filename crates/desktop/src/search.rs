@@ -51,11 +51,17 @@ pub fn search(workspace: &dyn Workspace, active: &str, query: &str) -> Vec<Searc
         .into_iter()
         .map(|crew| entry(&crew.title, &crew.key))
         .collect();
+    let shown = if query.trim().is_empty() {
+        2
+    } else {
+        usize::MAX
+    };
     let settings = workspace
         .general_settings()
         .iter()
         .flat_map(|section| &section.rows)
         .map(|row| entry(&row.label, "General"))
+        .take(shown)
         .collect();
     let tasks = workspace.first_mate(active).map_or_else(Vec::new, |mate| {
         mate.crew

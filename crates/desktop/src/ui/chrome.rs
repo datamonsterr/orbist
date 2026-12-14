@@ -6,11 +6,12 @@ use gpui_component::TitleBar;
 use gpui_component::status_bar::StatusBar;
 
 use super::Shell;
-use super::common::{button, control, dot, icon, keycap, mono};
+use super::common::{button, control, dot, icon, keycap, mono, size_of};
 use super::stage::{self, state_color};
+use super::views;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Provider};
-use crate::session::Overlay;
+use crate::session::{Overlay, Panel, Stage};
 use crate::theme;
 
 fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
@@ -35,7 +36,7 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .aria_selected(active)
             .h(px(28.0))
             .px(px(10.0))
-            .text_size(px(12.5))
+            .text_size(size_of(12.5))
             .font_weight(FontWeight::MEDIUM)
             .text_color(if active {
                 theme::text()
@@ -90,7 +91,19 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .on_click(open(Overlay::Search, cx)),
         )
         .child(
-            tool("cards", Command::Cards.accessible_label(), "board")
+            tool(
+                "board",
+                labelled(Command::Board.name(), &shell.keymap.keycap(Command::Board)),
+                "board",
+            )
+            .px(px(8.0))
+            .child(keycap(shell.keymap.keycap(Command::Board)))
+            .on_click(cx.listener(|shell, _, window, cx| {
+                shell.show_stage(Stage::Board, window, cx);
+            })),
+        )
+        .child(
+            tool("cards", Command::Cards.accessible_label(), "doc")
                 .px(px(8.0))
                 .child(keycap(Command::Cards.keycap()))
                 .on_click(open(Overlay::Cards, cx)),
@@ -125,7 +138,8 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn left_rail() -> AnyElement {
+fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let current = shell.session.panel();
     let entry = |id: &'static str, label: &'static str, current: bool| {
         button(id, label)
             .size(px(32.0))
@@ -155,9 +169,19 @@ fn left_rail() -> AnyElement {
         .items_center()
         .gap(px(4.0))
         .pt(px(12.0))
-        .child(entry("activity", "Activity", false))
-        .child(entry("crew", "Crew", true))
-        .child(entry("knowledge", "Knowledge", false))
+        .child(
+            entry("activity", "Activity", current == Some(Panel::Activity))
+                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Activity, cx))),
+        )
+        .child(
+            entry("crew", "Crew", current == Some(Panel::Tasks))
+                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Tasks, cx))),
+        )
+        .child(entry("knowledge", "Knowledge", false).on_click(cx.listener(
+            |shell, _, window, cx| {
+                shell.show_stage(Stage::Knowledge, window, cx);
+            },
+        )))
         .into_any_element()
 }
 
@@ -194,6 +218,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         } else {
             state_color(state)
         };
+        let count = members.len();
         let marks = members.into_iter().map(|member| {
             let key = member.key.clone();
             button(
@@ -222,7 +247,14 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .pb(px(14.0))
                 .border_b_1()
                 .border_color(theme::hairline_faint())
-                .child(dot(color, 8.0))
+                .child(
+                    control(
+                        gpui::SharedString::from(format!("count-{label}")),
+                        Role::Label,
+                        format!("{label}: {count}"),
+                    )
+                    .child(dot(color, 8.0)),
+                )
                 .children(marks),
         );
     }
@@ -273,7 +305,7 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
     let mut left = div().flex().items_center().gap(px(16.0));
     if let Some(branch) = branch {
         left = left.child(
-            div()
+            control("branch", Role::Label, format!("Branch {branch}"))
                 .flex()
                 .items_center()
                 .gap(px(6.0))
@@ -282,12 +314,16 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
         );
     }
     left = left.child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(6.0))
-            .child(dot(theme::accent(), 6.0))
-            .child(mono(shell.workspace.computer().to_owned(), 11.0)),
+        control(
+            "computer",
+            Role::Label,
+            format!("Computer {}", shell.workspace.computer()),
+        )
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(dot(theme::accent(), 6.0))
+        .child(mono(shell.workspace.computer().to_owned(), 11.0)),
     );
     let right = div().flex().items_center().gap(px(16.0)).children(
         shell
@@ -307,6 +343,26 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
         .into_any_element()
 }
 
+fn center(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    if let Some(stage) = views::stage(shell, cx) {
+        return div()
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .child(stage)
+            .into_any_element();
+    }
+    let quiet = shell
+        .workspace
+        .first_mate(shell.session.active())
+        .is_some_and(|mate| mate.crew.is_empty() && mate.history.is_empty());
+    if quiet {
+        views::greeting(shell)
+    } else {
+        stage::view(shell, cx)
+    }
+}
+
 pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
     div()
         .size_full()
@@ -318,8 +374,14 @@ pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyE
                 .flex_1()
                 .min_h_0()
                 .flex()
-                .child(left_rail())
-                .child(stage::view(shell, cx))
+                .child(left_rail(shell, cx))
+                .children(
+                    shell
+                        .session
+                        .panel()
+                        .map(|panel| views::panel(shell, panel, cx)),
+                )
+                .child(center(shell, cx))
                 .child(right_rail(shell, cx)),
         )
         .child(status_bar(shell))

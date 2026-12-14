@@ -44,7 +44,6 @@ async fn consume_once_concurrently() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I06-E07"]
 async fn revoke_before_launch() -> Result<(), Box<dyn std::error::Error>> {
     for change in ["revoked", "expired", "unverifiable"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -98,7 +97,6 @@ async fn recover_consent_commit() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I06-E10"]
 async fn deny_foreign_secret() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["unsupported gate", "wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

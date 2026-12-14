@@ -1,6 +1,15 @@
 use std::collections::BTreeMap;
 
-use crate::Sim;
+use orbist_engine::execution::{Refused, Request, redeem};
+use orbist_fleet::{CONSENT_GATE, CustodyError, Handle, approvals};
+use orbist_net::Transport;
+use orbist_policy::Permission;
+use orbist_protocol::{NodeKey, TailnetId, Timestamp};
+
+use crate::{
+    Sim,
+    world::{FAILED, SECRET},
+};
 
 pub(crate) mod execution;
 pub(crate) mod recovery;
@@ -203,7 +212,80 @@ impl Sim {
     }
 }
 impl Sim {
+    fn redeem_secret(&mut self, device: &str) -> Result<bool, Unsupported> {
+        let mut peer = self
+            .nodes
+            .get(device)
+            .map(|node| node.transport.local_identity().clone())
+            .ok_or(Unsupported("unknown device"))?;
+        let handle = Handle {
+            secret: SECRET.to_owned(),
+            recipient: peer.node_key.clone(),
+            scope: SECRET.to_owned(),
+            expires_at: Timestamp(u64::MAX),
+        };
+        let mut gates = vec![CONSENT_GATE.to_owned()];
+        match self.world.faults.get(device).map(String::as_str) {
+            Some("unsupported gate") => gates.clear(),
+            Some("wrong pin") => peer.node_key = NodeKey("node-impostor".to_owned()),
+            Some("foreign tailnet") => peer.tailnet_id = TailnetId("other".to_owned()),
+            Some(_) => return Err(Unsupported("identity fault")),
+            None => {}
+        }
+        let journal = self.world.journal(device)?;
+        let scope = approvals(&journal)
+            .map_err(|_| FAILED)?
+            .into_iter()
+            .find(|(approval, _)| approval == SECRET)
+            .map(|(_, approval)| approval.scope)
+            .ok_or(Unsupported("no such approval"))?;
+        let request = Request {
+            effect: SECRET,
+            scope: &scope,
+            permission: Permission::Ask,
+            now: self.now,
+            verified: true,
+        };
+        let refusal = match redeem(
+            &journal,
+            &request,
+            &mut self.world.custodian,
+            &self.coordinator,
+            &peer,
+            &gates,
+            &handle,
+        ) {
+            Ok(_) => return Ok(true),
+            Err(Refused::Custody(CustodyError::Gate)) => "unsupported gate",
+            Err(Refused::Custody(CustodyError::Enrollment)) => "wrong pin",
+            Err(Refused::Custody(CustodyError::Tailnet)) => "foreign tailnet",
+            Err(_) => return Err(FAILED),
+        };
+        self.world.refuse(device, refusal)?;
+        Ok(false)
+    }
+
+    fn disclosures(&self, device: &str) -> Result<Vec<String>, Unsupported> {
+        let key = self
+            .nodes
+            .get(device)
+            .map(|node| node.transport.local_identity().node_key.clone())
+            .ok_or(Unsupported("unknown device"))?;
+        Ok(self
+            .world
+            .custodian
+            .history()
+            .iter()
+            .filter(|disclosure| disclosure.node == key)
+            .map(|disclosure| disclosure.secret.clone())
+            .collect())
+    }
+
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
+        self.world.now = self.now;
+        if matches!(action, Action::Invoke(_, SECRET)) && !self.redeem_secret(device)? {
+            return Ok(());
+        }
         let world = &mut self.world;
         match action {
             Action::Ask(tab, kind, text) => {
@@ -237,6 +319,12 @@ impl Sim {
                 Ok(())
             }
             Action::Invoke(_, effect) => execution::invoke(world, device, effect),
+            Action::Grant(task, capability) => world.grant(device, capability, task),
+            Action::Restrict(effect, change) => execution::restrict(world, device, effect, change),
+            Action::IdentityFault(fault) => {
+                world.faults.insert(device.to_owned(), fault.to_owned());
+                Ok(())
+            }
             Action::Reconcile(effect) => execution::settle(world, device, effect),
             Action::RaceCalls(effect, first, second) => {
                 execution::invoke(world, first, effect)?;
@@ -273,6 +361,8 @@ impl Sim {
             Record::Consumed => world.consumed(device),
             Record::Held => world.held(device),
             Record::Journal(effect) => world.trail(device, effect),
+            Record::Queue => execution::queued(world, device),
+            Record::Disclosures => self.disclosures(device),
             Record::Effects => Ok(world.service.effects(device, &world.home)),
             Record::Prompts | Record::Launches => Ok(Vec::new()),
             _ => Err(Unsupported("history")),

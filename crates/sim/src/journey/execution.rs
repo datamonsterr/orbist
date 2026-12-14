@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 use orbist_domain::recovery::EffectOutcome;
 use orbist_engine::execution::{self, Refused, Request};
 use orbist_fleet::{
-    Admission, EffectError, ExternalService, OrderError, approvals, effect, reconcile,
+    Admission, EffectError, ExternalService, OrderError, approvals, effect, expire, reconcile,
 };
 use orbist_policy::Permission;
 
@@ -86,6 +86,10 @@ fn caller<'a>(world: &'a mut World, device: &'a str, writer: &'a str) -> Caller<
 pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Unsupported> {
     let writer = world.writer(device)?;
     let mut journal = world.journal(device)?;
+    let _unavailable = execution::queue(&mut journal, id).is_err();
+    if !world.connected(device, &writer) {
+        return Ok(());
+    }
     let approved = approvals(&journal)
         .map_err(|_| FAILED)?
         .into_iter()
@@ -99,6 +103,8 @@ pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Un
         } else {
             Permission::Allow
         },
+        now: world.now,
+        verified: !world.unverifiable.contains(id),
     };
     let result = match execution::commit(&mut journal, &request) {
         Ok(Admission::Recorded(result)) => result,
@@ -116,6 +122,7 @@ pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Un
                 Err(_) => return Err(FAILED),
             }
         }
+        Err(Refused::Unverifiable) => return world.refuse(device, "unverifiable"),
         Err(Refused::Order(refusal)) => {
             return match refusal {
                 OrderError::Unknown => Ok(()),
@@ -144,4 +151,28 @@ pub(super) fn settle(world: &mut World, device: &str, id: &str) -> Result<(), Un
 pub(super) fn journaled(world: &World, device: &str, id: &str) -> Result<bool, Unsupported> {
     let journal = world.journal(device)?;
     Ok(effect(&journal, id).map_err(|_| FAILED)?.is_some())
+}
+
+pub(super) fn queued(world: &World, device: &str) -> Result<Vec<String>, Unsupported> {
+    execution::queued(&world.journal(device)?).map_err(|_| FAILED)
+}
+
+pub(super) fn restrict(
+    world: &mut World,
+    device: &str,
+    id: &str,
+    change: &str,
+) -> Result<(), Unsupported> {
+    if !world.gated.contains(id) {
+        return Err(Unsupported("restriction"));
+    }
+    match change {
+        "revoked" => world.withdraw(device, id),
+        "expired" => expire(&mut world.journal(device)?, id, 0).map_err(|_| FAILED),
+        "unverifiable" => {
+            world.unverifiable.insert(id.to_owned());
+            Ok(())
+        }
+        _ => Err(Unsupported("restriction")),
+    }
 }

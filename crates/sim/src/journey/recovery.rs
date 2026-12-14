@@ -247,9 +247,14 @@ impl World {
             Ok(()) | Err(OrderError::Durability(ReplicaError::Unreplicated)) => return Ok(()),
             Err(OrderError::Revoked) => "revoked",
             Err(OrderError::Spent) => "spent",
+            Err(OrderError::Expired) => "expired",
             Err(OrderError::OutOfScope) => "out of scope",
             Err(_) => return Err(FAILED),
         };
+        self.refuse(device, refusal)
+    }
+
+    pub(crate) fn refuse(&mut self, device: &str, refusal: &str) -> Result<(), Unsupported> {
         let writer = self.writer(device)?;
         self.refusals
             .entry(writer)

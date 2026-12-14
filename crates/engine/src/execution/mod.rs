@@ -10,7 +10,7 @@ pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
 };
-pub use gate::{Refused, Request, approve, commit, scope_of};
+pub use gate::{Refused, Request, approve, commit, queue, queued, redeem, scope_of};
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use scrub::{Scrubbed, Scrubber};
 pub use usage::{Reporter, Usage};

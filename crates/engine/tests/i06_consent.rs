@@ -11,7 +11,7 @@ use orbist_engine::execution::{
     Settings, Surface, Surfaces, Withheld, approve, bracket, commit, deliver, post_failures,
     prepare, preview, submit,
 };
-use orbist_fleet::{Admission, ExternalService, OrderError, approvals, effect, perform};
+use orbist_fleet::{Admission, ExternalService, OrderError, approvals, effect, expire, perform};
 use orbist_policy::Permission;
 use orbist_store::Store;
 use secrecy::SecretString;
@@ -293,6 +293,8 @@ fn spend_and_intent_commit_together() {
         effect: "export",
         scope: "report to forge",
         permission: Permission::Ask,
+        now: 5,
+        verified: true,
     };
     assert!(commit(&mut journal, &request).is_err());
     approve(&mut journal, "export", request.scope).unwrap();
@@ -304,6 +306,20 @@ fn spend_and_intent_commit_together() {
         commit(&mut journal, &changed),
         Err(Refused::Order(OrderError::OutOfScope))
     ));
+    let unverified = Request {
+        verified: false,
+        ..request
+    };
+    assert!(matches!(
+        commit(&mut journal, &unverified),
+        Err(Refused::Unverifiable)
+    ));
+    expire(&mut journal, "export", 5).unwrap();
+    assert!(matches!(
+        commit(&mut journal, &request),
+        Err(Refused::Order(OrderError::Expired))
+    ));
+    expire(&mut journal, "export", 6).unwrap();
     let denied = Request {
         permission: Permission::Deny,
         ..request

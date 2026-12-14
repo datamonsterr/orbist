@@ -534,13 +534,13 @@ impl Coordinator {
         changed: Vec<(AttemptRef, Assignment)>,
         records: &[Change],
     ) -> Result<(), Refusal> {
-        let mut changes = changed
+        let mut batch = changed
             .iter()
             .map(|(attempt, assignment)| persisted::binding(attempt, assignment, self.clock))
             .collect::<Result<Vec<_>, _>>()
             .map_err(unavailable)?;
-        changes.extend_from_slice(records);
-        self.commit(&changes).map_err(unavailable)?;
+        batch.extend_from_slice(records);
+        self.commit(&batch).map_err(unavailable)?;
         self.assignments.extend(changed);
         Ok(())
     }

@@ -92,19 +92,24 @@ fn a_copy_is_recoverable_within_the_target() {
 struct Service {
     calls: u32,
     applied: bool,
-    lose_reply: bool,
+    fault: Option<Fault>,
     unanswerable: bool,
-    drop_call: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    DropCall,
+    LoseReply,
 }
 
 impl ExternalService for Service {
     fn invoke(&mut self, _: &str, _: &str) -> Option<String> {
         self.calls += 1;
-        if self.drop_call {
+        if self.fault == Some(Fault::DropCall) {
             return None;
         }
         self.applied = true;
-        (!self.lose_reply).then(|| "done".to_owned())
+        (self.fault != Some(Fault::LoseReply)).then(|| "done".to_owned())
     }
 
     fn reconcile(&mut self, _: &str) -> (EffectOutcome, Option<String>) {
@@ -142,7 +147,7 @@ fn persist_effect_intent() {
 fn uncertain_effects_are_held_and_never_duplicated() {
     let mut journal = store("effects");
     let mut service = Service {
-        lose_reply: true,
+        fault: Some(Fault::LoseReply),
         unanswerable: true,
         ..Service::default()
     };
@@ -175,14 +180,16 @@ fn uncertain_effects_are_held_and_never_duplicated() {
 #[test]
 fn a_reconciled_absence_allows_exactly_one_retry() {
     let mut journal = store("absent");
-    let mut service = Service::default();
-    service.drop_call = true;
+    let mut service = Service {
+        fault: Some(Fault::DropCall),
+        ..Service::default()
+    };
     assert!(matches!(
         perform(&mut journal, &mut service, "pay", "pay"),
         Err(EffectError::Held)
     ));
     reconcile(&mut journal, &mut service, "pay").unwrap();
-    service.drop_call = false;
+    service.fault = None;
     perform(&mut journal, &mut service, "pay", "pay").unwrap();
     perform(&mut journal, &mut service, "pay", "pay").unwrap();
     assert_eq!(service.calls, 2);

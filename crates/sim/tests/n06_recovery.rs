@@ -4,7 +4,6 @@ use orbist_sim::Sim;
 use orbist_sim::journey::{Action, Backend, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E01"]
 async fn restore_git_dirty_tree() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker), ("standby", Role::Standby)]).await?;
     sim.act("worker", Action::Workspace("git", "base"))?;
@@ -31,7 +30,6 @@ async fn restore_git_dirty_tree() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E02"]
 async fn restore_folder_deltas() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker), ("standby", Role::Standby)]).await?;
     sim.act("worker", Action::Workspace("folder", "base"))?;
@@ -207,7 +205,6 @@ async fn negotiate_checkpoint_version() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E12"]
 async fn delay_request_ack() -> Result<(), Box<dyn std::error::Error>> {
     for item in ["request", "approval"] {
         let mut sim =
@@ -232,7 +229,6 @@ async fn delay_request_ack() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E13"]
 async fn recover_acknowledged_request() -> Result<(), Box<dyn std::error::Error>> {
     for spent in [false, true] {
         let mut sim =
@@ -267,7 +263,6 @@ async fn recover_acknowledged_request() -> Result<(), Box<dyn std::error::Error>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E15"]
 async fn crash_before_effect() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker), ("service", Role::Worker)]).await?;
     sim.act("home", Action::Approve("pay", "once"))?;
@@ -290,7 +285,6 @@ async fn crash_before_effect() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E16"]
 async fn lose_effect_reply() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("worker", Role::Worker),
@@ -342,7 +336,6 @@ async fn keep_unknown_outcome() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E18"]
 async fn replay_confirmed_result() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("standby", Role::Standby),

@@ -47,7 +47,6 @@ async fn handoff_two_nodes() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E04"]
 async fn require_manual_recovery() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby)]).await?;
     sim.kill("home");
@@ -69,7 +68,6 @@ async fn require_manual_recovery() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E05"]
 async fn block_unproven_fence() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby)]).await?;
     sim.act("home", Action::Fault("lose fence ack"))?;
@@ -353,7 +351,6 @@ async fn exclude_invalid_votes() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N05-E19"]
 async fn revoke_queued_order() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("standby", Role::Standby),

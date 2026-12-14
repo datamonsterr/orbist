@@ -94,7 +94,10 @@ fn a_completed_migration_replaces_the_original() {
     let path = scratch("migrate");
     drop(seeded(&path));
     let store = Store::open_with(&path, &[rename]).unwrap();
-    assert_eq!(store.records(Scope::Devices).unwrap()[0].value, json!({ "renamed": "box" }));
+    assert_eq!(
+        store.records(Scope::Devices).unwrap()[0].value,
+        json!({ "renamed": "box" })
+    );
 }
 
 #[test]

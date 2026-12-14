@@ -71,10 +71,7 @@ pub(crate) fn apply(transaction: &WriteTransaction, changes: &[Change]) -> Resul
     Ok(())
 }
 
-pub(crate) fn read(
-    transaction: &ReadTransaction,
-    scope: Scope,
-) -> Result<Vec<Record>, StoreError> {
+pub(crate) fn read(transaction: &ReadTransaction, scope: Scope) -> Result<Vec<Record>, StoreError> {
     let table = transaction
         .open_table(RECORDS)
         .map_err(StoreError::database)?;
@@ -82,8 +79,7 @@ pub(crate) fn read(
     for entry in table.iter().map_err(StoreError::database)? {
         let (key, value) = entry.map_err(StoreError::database)?;
         if key.value().0 == scope.name() {
-            records
-                .push(serde_json::from_slice(value.value()).map_err(|error| damaged(&error))?);
+            records.push(serde_json::from_slice(value.value()).map_err(|error| damaged(&error))?);
         }
     }
     Ok(records)

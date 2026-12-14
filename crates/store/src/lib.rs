@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use redb::{Database, ReadableDatabase};
 pub use records::{Change, Export, Record, Scope};
+use redb::{Database, ReadableDatabase};
 
 pub type Migration = fn(Vec<Record>) -> Result<Vec<Record>, String>;
 

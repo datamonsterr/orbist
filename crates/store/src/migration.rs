@@ -131,7 +131,9 @@ fn migrate(path: &Path, from: u64, migrations: &[Migration]) -> Result<(), Store
 fn publish(staging: &Path, path: &Path) -> Result<(), StoreError> {
     File::open(staging)?.sync_all()?;
     fs::rename(staging, path)?;
-    let parent = path.parent().filter(|parent| !parent.as_os_str().is_empty());
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
     File::open(parent.unwrap_or(Path::new(".")))?.sync_all()?;
     Ok(())
 }

@@ -77,9 +77,9 @@ async fn reject_wrong_delta_base() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("worker", Action::Fault(fault))?;
         sim.act("worker", Action::Checkpoint("turn"))?;
         sim.act("standby", Action::Restore("latest"))?;
-        assert!(
-            [["v1"], ["v2"]].contains(&[sim.history("standby", Record::File("src"))?[0].as_str()])
-        );
+        let restored = sim.history("standby", Record::File("src"))?;
+        assert!(restored == ["v1"] || restored == ["v2"]);
+        assert_eq!(sim.history("standby", Record::LastConfirmed)?, restored);
         sim.act("worker", Action::Checkpoint("full"))?;
         sim.act("standby", Action::Restore("latest"))?;
         assert_eq!(sim.history("standby", Record::File("src"))?, ["v2"]);

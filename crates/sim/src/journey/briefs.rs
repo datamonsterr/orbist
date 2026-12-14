@@ -122,6 +122,7 @@ impl Sim {
             | "corrupt chunk"
             | "full disk"
             | "incompatible worker"
+            | "unsupported action"
             | "offline" => {
                 self.world
                     .faults

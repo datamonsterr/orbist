@@ -14,6 +14,7 @@ mod intake;
 mod integrations;
 mod memory;
 mod notifications;
+mod outside;
 mod preferences;
 mod projects;
 mod questions;
@@ -79,6 +80,7 @@ pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
     publish, settle_notice,
 };
+pub use outside::{OutsideError, OutsideEvent, admit_rule, receive_event, set_intake_rule};
 pub use preferences::{Reach, approve_preference, preferences, undo_preference};
 pub use projects::{
     Brief, Dispatch, Dispatched, Hold, allows, assign_placed, brief, create_project, dispatch_task,

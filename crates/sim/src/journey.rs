@@ -28,6 +28,7 @@ pub(crate) mod execution;
 pub(crate) mod fixes;
 mod notices;
 pub(crate) mod operations;
+mod outside;
 mod placement;
 mod preferences;
 mod quota;
@@ -455,7 +456,8 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
-        if self.recover_launch(action)?
+        if self.outside(device, action)?
+            || self.recover_launch(action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
             || self.allocate(device, action)?

@@ -10,8 +10,10 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Worker**: executes assigned attempts; contributes capacity, not votes.
 - **Attempt**: one durable execution of a task on one machine. Task and attempt identities never change on reroute.
 - **Effect journal**: intent recorded before an external effect, confirmed outcome after it.
+- **Pairing offer**: a single-use, expiring credential scoped to one device name and role; it carries the pinned home identity.
 - **Scenario test**: a multi-device simulation test in `crates/sim/tests/` that runs a spec journey.
 
 ## Decisions
 
 - [ADR 0001](docs/adr/0001-build-plan.md): crate layout, test pyramid and code-enforced gates.
+- [ADR 0002](docs/adr/0002-tailscale-transport.md): system `tailscaled` LocalAPI transport and pinned identity.

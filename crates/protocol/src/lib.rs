@@ -1,0 +1,15 @@
+mod error;
+mod identity;
+mod message;
+mod pairing;
+mod version;
+
+pub use error::{ProtocolError, Refusal};
+pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
+pub use message::{
+    AttemptReport, AttemptState, Envelope, Heartbeat, Message, PairingAccept, Timestamp,
+};
+pub use pairing::{HomePin, PairingOffer};
+pub use version::{
+    Access, Advertisement, HOME_MAJOR, Negotiated, ProtocolVersion, Role, VIEW_FLOOR, negotiate,
+};

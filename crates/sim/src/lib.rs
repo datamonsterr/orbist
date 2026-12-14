@@ -1,0 +1,246 @@
+use std::{collections::BTreeMap, net::SocketAddr, time::Duration};
+
+use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
+use orbist_fleet::{Coordinator, Device, Liveness, SessionError, exchange};
+use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
+use orbist_protocol::{
+    AttemptState, DeviceKey, NodeKey, PairingOffer, PeerIdentity, ProtocolError, Refusal, Role,
+    TailnetId, Timestamp,
+};
+
+const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
+const OFFER_LIFETIME: Duration = Duration::from_secs(600);
+const PORT: u16 = 4100;
+
+#[derive(Debug, thiserror::Error)]
+pub enum SimError {
+    #[error("no device named {0}")]
+    UnknownDevice(String),
+    #[error(transparent)]
+    Session(#[from] SessionError),
+    #[error(transparent)]
+    Protocol(#[from] ProtocolError),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+}
+
+#[must_use]
+pub fn attempt(task: &str, attempt: &str) -> AttemptRef {
+    AttemptRef {
+        task_id: TaskId(task.to_owned()),
+        attempt_id: AttemptId(attempt.to_owned()),
+    }
+}
+
+struct Node {
+    transport: MemoryTransport,
+    device: Option<Device>,
+}
+
+pub struct Sim {
+    network: MemoryNetwork,
+    coordinator: Coordinator,
+    home: String,
+    nodes: BTreeMap<String, Node>,
+    now: u64,
+}
+
+fn identity(name: &str, tailnet: &str) -> PeerIdentity {
+    PeerIdentity {
+        node_key: NodeKey(format!("node-{name}")),
+        tailnet_id: TailnetId(tailnet.to_owned()),
+        device_name: name.to_owned(),
+    }
+}
+
+fn address(host: usize) -> SocketAddr {
+    let [.., high, low] = host.to_be_bytes();
+    SocketAddr::from(([100, 64, high, low], PORT))
+}
+
+impl Sim {
+    #[must_use]
+    pub fn new(home: &str, tailnet: &str) -> Self {
+        let network = MemoryNetwork::new();
+        let transport = network.bind(identity(home, tailnet), address(1));
+        let coordinator = Coordinator::new(transport.local_identity().clone(), address(1));
+        let node = Node {
+            transport,
+            device: None,
+        };
+        Self {
+            network,
+            coordinator,
+            home: home.to_owned(),
+            nodes: BTreeMap::from([(home.to_owned(), node)]),
+            now: 0,
+        }
+    }
+
+    pub fn add(&mut self, name: &str, role: Role, tailnet: &str) -> Result<(), SimError> {
+        let transport = self
+            .network
+            .bind(identity(name, tailnet), address(self.nodes.len() + 1));
+        let device = Some(Device::new(DeviceKey::generate()?, role));
+        self.nodes
+            .insert(name.to_owned(), Node { transport, device });
+        Ok(())
+    }
+
+    pub fn offer(&mut self, name: &str, role: Role) -> Result<PairingOffer, SimError> {
+        let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
+        let expires_at = Timestamp(self.now.saturating_add(lifetime));
+        Ok(self.coordinator.issue_offer(name, role, expires_at)?)
+    }
+
+    pub async fn enroll(&mut self, name: &str, offer: &PairingOffer) -> Result<(), SimError> {
+        self.device_mut(name)?.accept_offer(offer.clone());
+        self.sync(name).await
+    }
+
+    pub async fn pair(&mut self, name: &str) -> Result<(), SimError> {
+        let role = self.device_mut(name)?.role();
+        let offer = self.offer(name, role)?;
+        self.enroll(name, &offer).await
+    }
+
+    pub async fn sync(&mut self, name: &str) -> Result<(), SimError> {
+        let unknown = || SimError::UnknownDevice(name.to_owned());
+        let mut device = self
+            .nodes
+            .get_mut(name)
+            .and_then(|node| node.device.take())
+            .ok_or_else(unknown)?;
+        let result = match (self.nodes.get(&self.home), self.nodes.get(name)) {
+            (Some(home), Some(node)) => exchange(
+                &mut self.coordinator,
+                &home.transport,
+                &mut device,
+                &node.transport,
+                Timestamp(self.now),
+            )
+            .await
+            .map_err(SimError::from),
+            _ => Err(unknown()),
+        };
+        if let Some(node) = self.nodes.get_mut(name) {
+            node.device = Some(device);
+        }
+        result
+    }
+
+    pub async fn advance(&mut self, duration: Duration) {
+        let step = u64::try_from(HEARTBEAT_INTERVAL.as_millis()).unwrap_or(u64::MAX);
+        let end = self
+            .now
+            .saturating_add(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX));
+        let names: Vec<String> = self.nodes.keys().cloned().collect();
+        while self.now < end {
+            self.now = end.min(self.now.saturating_add(step));
+            for name in &names {
+                let _unreachable = self.sync(name).await;
+            }
+        }
+    }
+
+    pub fn partition(&mut self, first: &str, second: &str) {
+        if let (Some(first), Some(second)) = (self.key(first), self.key(second)) {
+            self.network.partition(&first, &second);
+        }
+    }
+
+    pub fn heal(&mut self, first: &str, second: &str) {
+        if let (Some(first), Some(second)) = (self.key(first), self.key(second)) {
+            self.network.heal(&first, &second);
+        }
+    }
+
+    pub fn kill(&mut self, name: &str) {
+        if let Some(key) = self.key(name) {
+            self.network.set_running(&key, false);
+        }
+    }
+
+    pub fn restart(&mut self, name: &str) {
+        if let Some(node) = self.nodes.get_mut(name) {
+            let identity = node.transport.local_identity().clone();
+            self.network.set_running(&identity.node_key, true);
+            node.transport = self.network.bind(identity, node.transport.local_address());
+        }
+    }
+
+    pub fn sleep_laptop(&mut self, name: &str) {
+        self.kill(name);
+    }
+
+    pub fn wake(&mut self, name: &str) {
+        self.restart(name);
+    }
+
+    pub fn impersonate(&mut self, impostor: &str, victim: &str) {
+        let Some(address) = self
+            .nodes
+            .get(victim)
+            .map(|node| node.transport.local_address())
+        else {
+            return;
+        };
+        if let Some(node) = self.nodes.get_mut(impostor) {
+            let identity = node.transport.local_identity().clone();
+            node.transport = self.network.bind(identity, address);
+        }
+    }
+
+    pub fn assign(&mut self, name: &str, attempt: &AttemptRef) -> Result<(), SimError> {
+        let key = self
+            .key(name)
+            .ok_or_else(|| SimError::UnknownDevice(name.to_owned()))?;
+        Ok(self.coordinator.assign(&key, attempt.clone())?)
+    }
+
+    pub fn complete(
+        &mut self,
+        name: &str,
+        attempt: &AttemptRef,
+        output: &str,
+    ) -> Result<(), SimError> {
+        self.device_mut(name)?
+            .complete(attempt, output)
+            .ok_or(SimError::Refused(Refusal::NotEnrolled))
+    }
+
+    #[must_use]
+    pub fn liveness(&self, name: &str) -> Option<Liveness> {
+        self.coordinator
+            .status(&self.key(name)?, Timestamp(self.now))
+            .map(|status| status.liveness)
+    }
+
+    #[must_use]
+    pub fn state(&self, attempt: &AttemptRef) -> Option<AttemptState> {
+        self.coordinator
+            .assignment(attempt)
+            .map(|assignment| assignment.state.clone())
+    }
+
+    #[must_use]
+    pub fn executions(&self, name: &str) -> u32 {
+        self.nodes
+            .get(name)
+            .and_then(|node| node.device.as_ref())
+            .map_or(0, Device::executions)
+    }
+
+    fn key(&self, name: &str) -> Option<NodeKey> {
+        self.nodes
+            .get(name)
+            .map(|node| node.transport.local_identity().node_key.clone())
+    }
+
+    fn device_mut(&mut self, name: &str) -> Result<&mut Device, SimError> {
+        self.nodes
+            .get_mut(name)
+            .and_then(|node| node.device.as_mut())
+            .ok_or_else(|| SimError::UnknownDevice(name.to_owned()))
+    }
+}

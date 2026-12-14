@@ -470,6 +470,13 @@ impl Shell {
         }
     }
 
+    pub fn search_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.query
+            .update(cx, |query, cx| query.set_value(text, window, cx));
+        cx.notify();
+    }
+
     pub fn follow_notice(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
         let Some((mate, card)) = self.workspace.follow(id) else {
             return;

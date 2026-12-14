@@ -38,8 +38,8 @@ fn commands(workspace: &dyn Workspace, active: &str) -> Vec<SearchEntry> {
         })
         .collect();
     entries.push(SearchEntry {
-        refused: (!working).then(|| "Nothing is running".to_owned()),
-        ..entry("Stop all crewmates", "")
+        refused: (!working).then(|| tr!("Nothing is running").to_owned()),
+        ..entry(tr!("Stop all crewmates"), "")
     });
     entries
 }

@@ -167,6 +167,7 @@ fn integration(
         name: name.to_owned(),
         signed_in: signed_in.map(str::to_owned),
         healthy: true,
+        checked: true,
         paused: false,
         server,
         actions: actions

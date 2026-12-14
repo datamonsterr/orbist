@@ -112,7 +112,7 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .iter()
         .filter(|action| action.on)
         .count();
-    let (standing, color) = if integration.paused {
+    let (standing, color) = if integration.paused || !integration.checked {
         (Health::Paused, theme::idle())
     } else if integration.healthy {
         (Health::Healthy, theme::accent())
@@ -121,6 +121,8 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
     };
     let health = if integration.paused {
         tr!("paused")
+    } else if !integration.checked {
+        tr!("not checked")
     } else if integration.healthy {
         tr!("healthy")
     } else {

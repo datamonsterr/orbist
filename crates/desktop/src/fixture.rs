@@ -383,7 +383,7 @@ impl FixtureWorkspace {
     pub fn sample() -> Self {
         let quota = |provider, used_percent| Quota {
             provider,
-            used_percent,
+            used_percent: Some(used_percent),
         };
         Self {
             first_mates: mates(),

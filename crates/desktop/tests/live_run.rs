@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 
 use gpui::TestAppContext;
 
-use orbist_desktop::live::{Home, LiveWorkspace};
 use orbist_desktop::card::Chip;
+use orbist_desktop::live::{Home, LiveWorkspace};
 use orbist_desktop::model::{CrewState, Crewmate, Provider, Workspace};
 use orbist_desktop::session::Stage;
 use orbist_engine::desktop;
@@ -322,4 +322,19 @@ fn tokens_from_a_turn_reach_the_usage_record() {
     let coordinator = home.coordinator();
     let turns = desktop::turns(&coordinator, "t1").expect("turns");
     assert_eq!(turns.iter().map(|turn| turn.tokens).sum::<u64>(), 1234);
+}
+
+#[gpui::test]
+fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    agent(folder.path(), ANSWERS);
+    let home = open(folder.path());
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    let (_shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+    common::press(cx, "enter");
+
+    common::click(cx, "Claude quota unknown");
+    common::assert_seen(cx, &["Auto", "Use the system login"]);
+    common::click(cx, "Use the system login");
+    assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }

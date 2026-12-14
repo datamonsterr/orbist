@@ -818,6 +818,7 @@ _version: 1
 "{a0} notes": "{a0} notes"
 "{a0} of {a1} done": "{a0} of {a1} done"
 "{a0} out": "{a0} out"
+"{a0} quota unknown": "{a0} quota unknown"
 "{a0} quota {used}% used": "{a0} quota {used}% used"
 "{a0} reasoning": "{a0} reasoning"
 "{a0} size": "{a0} size"

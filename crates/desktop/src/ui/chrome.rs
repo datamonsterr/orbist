@@ -346,8 +346,12 @@ pub fn status_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .workspace
         .first_mate(shell.session.active())
         .and_then(|mate| mate.branch.clone());
-    let meter = |provider: Provider, used: u8, cx: &mut Context<Shell>| {
-        let label = tr!("{a0} quota {used}% used", a0 = provider.name(), used = used);
+    let meter = |provider: Provider, used: Option<u8>, cx: &mut Context<Shell>| {
+        let label = match used {
+            Some(used) => tr!("{a0} quota {used}% used", a0 = provider.name(), used = used),
+            None => tr!("{a0} quota unknown", a0 = provider.name()),
+        };
+        let used = used.unwrap_or_default();
         let color = if used >= 80 {
             theme::ember()
         } else {

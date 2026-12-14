@@ -218,7 +218,7 @@ pub struct FirstMate {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Quota {
     pub provider: Provider,
-    pub used_percent: u8,
+    pub used_percent: Option<u8>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

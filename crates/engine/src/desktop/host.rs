@@ -116,6 +116,7 @@ pub fn queue_run(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError>
 
 pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), ReplicaError> {
     execution::record_start(&mut Journal(home), "desktop")?;
+    register_logins(home, &setup.installed())?;
     let cut: Vec<Run> = runs(home)?
         .into_iter()
         .filter(|run| run.state == RunState::Working)
@@ -155,6 +156,18 @@ fn register_logins(home: &mut Coordinator, installed: &[Harness]) -> Result<(), 
         }
     }
     Ok(())
+}
+
+pub fn system_logins(home: &mut Coordinator) -> Vec<(Harness, String)> {
+    let journal = Journal(home);
+    NATIVE
+        .into_iter()
+        .filter_map(|(harness, provider)| {
+            let system = format!("system-{provider}");
+            execution::login(&journal, &system).ok().flatten()?;
+            Some((harness, system))
+        })
+        .collect()
 }
 
 fn remember(home: &mut Coordinator, account: &str, provider: &str) -> Result<(), ReplicaError> {

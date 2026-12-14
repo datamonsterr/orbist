@@ -228,13 +228,21 @@ impl LiveWorkspace {
         accounts.retain(|account| !account.paused);
         accounts.sort_by_key(|account| (account.sign_in.harness, !account.first_mate));
         accounts.dedup_by_key(|account| account.sign_in.harness);
-        self.quotas = accounts
+        let mut metered: Vec<(Harness, String)> = accounts
             .into_iter()
-            .filter_map(|account| {
-                Some(Quota {
-                    provider: provider(account.sign_in.harness),
-                    used_percent: self.home.meter(&account.sign_in.identity).used?,
-                })
+            .map(|account| (account.sign_in.harness, account.sign_in.identity))
+            .collect();
+        for (harness, system) in desktop::system_logins(&mut self.home.coordinator()) {
+            if metered.iter().all(|(known, _)| *known != harness) {
+                metered.push((harness, system));
+            }
+        }
+        metered.sort_by_key(|(harness, _)| *harness);
+        self.quotas = metered
+            .into_iter()
+            .map(|(harness, identity)| Quota {
+                provider: provider(harness),
+                used_percent: self.home.meter(&identity).used,
             })
             .collect();
         let projects = desktop::projects(&self.home.coordinator()).unwrap_or_default();

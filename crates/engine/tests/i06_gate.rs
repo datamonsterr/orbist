@@ -4,7 +4,7 @@ mod support;
 
 use std::collections::BTreeMap;
 
-use orbist_domain::recovery::EffectOutcome;
+use orbist_domain::{projects::NavigationTarget, recovery::EffectOutcome};
 use orbist_engine::execution::{
     Admission, Consent, Custodian, CustodyError, EffectError, ExternalService, Handle, Hook,
     Refused, Request, Scrubber, SystemInstall, approve, bracket, commit, effect, held_reason, hold,
@@ -12,7 +12,8 @@ use orbist_engine::execution::{
 };
 use orbist_fleet::{Coordinator, Installer, OrderError, expire, revoke};
 use orbist_policy::{Lifetime, Operation, Permission, Review};
-use orbist_protocol::{NodeKey, PeerIdentity, TailnetId, Timestamp};
+use orbist_engine::{desktop::Journal, work};
+use orbist_protocol::{Capture, Command, NodeKey, PeerIdentity, RequestId, TailnetId, Timestamp};
 use orbist_store::Store;
 use secrecy::SecretString;
 
@@ -374,4 +375,23 @@ fn an_always_grant_releases_the_identical_held_operation() {
     assert!(held_reason(&world.journal, "u").unwrap().is_some());
     world.attempt(Adapter::Tool).unwrap();
     assert_eq!(world.tool.calls, ["effect"]);
+}
+
+#[test]
+fn queued_effects_stay_out_of_task_history() {
+    let mut home = support::home(&support::scratch("queue-keyspace"));
+    let ask = Command::Ask {
+        request: RequestId("request-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("fix".into()),
+    };
+    let task = work::submit(&mut home, "view", &ask)
+        .unwrap()
+        .unwrap()
+        .task;
+    work::close_task(&mut home, &task, 1).unwrap();
+    queue(&mut Journal(&mut home), "install").unwrap();
+
+    assert_eq!(work::retain_tasks(&mut home, 10).unwrap(), [task]);
+    assert_eq!(queued(&Journal(&mut home)).unwrap(), ["install"]);
 }

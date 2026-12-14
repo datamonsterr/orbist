@@ -257,7 +257,7 @@ pub(super) fn queued_key(id: &str) -> String {
 }
 
 pub(super) fn turn_key(id: &str) -> String {
-    format!("turn/{id}")
+    format!("gate-turn/{id}")
 }
 
 fn turn(journal: &impl Durable, id: &str) -> Result<u64, ReplicaError> {

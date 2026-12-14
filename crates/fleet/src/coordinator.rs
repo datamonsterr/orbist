@@ -225,6 +225,21 @@ impl Coordinator {
             .map_or_else(|| Ok(Vec::new()), |store| store.records(scope))
     }
 
+    pub fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal> {
+        if peer.tailnet_id != self.identity.tailnet_id {
+            return Err(Refusal::ForeignTailnet);
+        }
+        let member = self
+            .members
+            .get(&peer.node_key)
+            .ok_or(Refusal::NotEnrolled)?;
+        if member.revoked {
+            Err(Refusal::Revoked)
+        } else {
+            Ok(())
+        }
+    }
+
     pub fn assignments(&self) -> impl Iterator<Item = (&AttemptRef, &Assignment)> {
         self.assignments.iter()
     }

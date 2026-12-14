@@ -7,12 +7,14 @@ use std::{
 };
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
-use orbist_fleet::{Fence, Link, Replica, Replicated, Topology};
+use orbist_fleet::{Custodian, Fence, Link, Replica, Replicated, Topology};
 use orbist_protocol::Role;
 use orbist_store::Store;
+use secrecy::SecretString;
 
 use crate::journey::{Unsupported, execution::Service, recovery::Checkpoints};
 
+pub(crate) const SECRET: &str = "secret";
 pub(crate) const FAILED: Unsupported = Unsupported("simulated operation failed");
 
 pub(crate) struct Scratch(PathBuf);
@@ -54,6 +56,11 @@ pub(crate) struct World {
     projects: Vec<String>,
     pub(crate) checkpoints: Checkpoints,
     pub(crate) service: Service,
+    pub(crate) gated: BTreeSet<String>,
+    pub(crate) unverifiable: BTreeSet<String>,
+    pub(crate) faults: BTreeMap<String, String>,
+    pub(crate) custodian: Custodian,
+    pub(crate) now: u64,
     pub(crate) refusals: BTreeMap<String, Vec<String>>,
     pub(crate) results: BTreeMap<String, Vec<String>>,
     pub(crate) fence: Option<Fence>,
@@ -89,6 +96,9 @@ impl World {
             peak_writers: 1,
             ..Self::default()
         };
+        world
+            .custodian
+            .hold(SECRET, SecretString::from("sim-secret".to_owned()));
         if let Ok(holder) = open(home, home) {
             world.replicas.insert(home.to_owned(), holder);
         }
@@ -223,6 +233,17 @@ impl World {
             .position(|known| known == name)
             .unwrap_or(self.projects.len());
         NavigationTarget::Project(ProjectId(index as u64))
+    }
+
+    pub(crate) fn name(&self, target: NavigationTarget) -> String {
+        match target {
+            NavigationTarget::Global => "global".to_owned(),
+            NavigationTarget::Project(project) => usize::try_from(project.0)
+                .ok()
+                .and_then(|index| self.projects.get(index))
+                .cloned()
+                .unwrap_or_default(),
+        }
     }
 
     pub(crate) fn open_project(&mut self, name: &str) -> NavigationTarget {

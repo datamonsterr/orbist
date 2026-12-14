@@ -11,6 +11,7 @@ impl Sim {
         let address = home.local_address();
         self.coordinator = Coordinator::new(identity.clone(), address);
         self.coordinator = Coordinator::restore(identity, address, Store::open(path)?)?;
+        self.external_home = true;
         Ok(())
     }
 }

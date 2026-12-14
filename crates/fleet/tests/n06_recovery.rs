@@ -277,3 +277,28 @@ fn a_restored_repository_keeps_the_staged_content() {
         "edited again"
     );
 }
+
+#[test]
+fn a_retry_that_loses_its_reply_is_held_again() {
+    let mut journal = store("retry-lost");
+    let mut service = Service {
+        fault: Some(Fault::DropCall),
+        ..Service::default()
+    };
+    assert!(perform(&mut journal, &mut service, "pay", "pay").is_err());
+    reconcile(&mut journal, &mut service, "pay").unwrap();
+    service.fault = Some(Fault::LoseReply);
+    for _ in 0..2 {
+        assert!(matches!(
+            perform(&mut journal, &mut service, "pay", "pay"),
+            Err(EffectError::Held)
+        ));
+    }
+    assert_eq!(service.calls, 2);
+    reconcile(&mut journal, &mut service, "pay").unwrap();
+    assert_eq!(
+        perform(&mut journal, &mut service, "pay", "pay").unwrap(),
+        "done"
+    );
+    assert_eq!(service.calls, 2);
+}

@@ -48,6 +48,7 @@ pub struct Sim {
     nodes: BTreeMap<String, Node>,
     now: u64,
     world: world::World,
+    external_home: bool,
 }
 
 fn identity(name: &str, tailnet: &str) -> PeerIdentity {
@@ -88,6 +89,7 @@ impl Sim {
             nodes: BTreeMap::from([(home.to_owned(), node)]),
             now: 0,
             world,
+            external_home: false,
         }
     }
 
@@ -196,7 +198,12 @@ impl Sim {
         if let Some(node) = self.nodes.get_mut(name) {
             let identity = node.transport.local_identity().clone();
             self.network.set_running(&identity.node_key, true);
-            node.transport = self.network.bind(identity, node.transport.local_address());
+            node.transport = self
+                .network
+                .bind(identity.clone(), node.transport.local_address());
+            if name == self.home && !self.external_home {
+                self.coordinator = coordinator(&identity, &self.world);
+            }
         }
     }
 

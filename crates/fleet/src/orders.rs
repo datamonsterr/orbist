@@ -1,4 +1,4 @@
-use orbist_store::Scope;
+use orbist_store::{Change, Scope};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -14,6 +14,8 @@ pub enum OrderError {
     Revoked,
     #[error("the approval was already used")]
     Spent,
+    #[error("the approval expired")]
+    Expired,
     #[error("the operation is outside the approved scope")]
     OutOfScope,
     #[error(transparent)]
@@ -25,6 +27,8 @@ pub struct Approval {
     pub scope: String,
     pub spent: bool,
     pub revoked: bool,
+    #[serde(default)]
+    pub expires_at: Option<u64>,
 }
 
 pub fn accept_request(
@@ -58,6 +62,7 @@ pub fn approve(log: &mut impl Durable, approval: &str, scope: &str) -> Result<()
         scope: scope.to_owned(),
         spent: false,
         revoked: false,
+        expires_at: None,
     };
     save(log, approval, &record)
 }
@@ -68,18 +73,47 @@ pub fn revoke(log: &mut impl Durable, approval: &str) -> Result<(), OrderError> 
     Ok(save(log, approval, &record)?)
 }
 
-pub fn spend(log: &mut impl Durable, approval: &str, operation: &str) -> Result<(), OrderError> {
+pub fn expire(log: &mut impl Durable, approval: &str, at: u64) -> Result<(), OrderError> {
     let mut record = load(log, approval)?;
+    record.expires_at = Some(at);
+    Ok(save(log, approval, &record)?)
+}
+
+pub fn standing(
+    log: &impl Durable,
+    approval: &str,
+    operation: &str,
+    now: u64,
+) -> Result<Approval, OrderError> {
+    let record = load(log, approval)?;
     if record.revoked {
         Err(OrderError::Revoked)
-    } else if record.spent {
-        Err(OrderError::Spent)
+    } else if record.expires_at.is_some_and(|at| at <= now) {
+        Err(OrderError::Expired)
     } else if record.scope != operation {
         Err(OrderError::OutOfScope)
     } else {
-        record.spent = true;
-        Ok(save(log, approval, &record)?)
+        Ok(record)
     }
+}
+
+pub fn spending(
+    log: &impl Durable,
+    approval: &str,
+    operation: &str,
+    now: u64,
+) -> Result<Change, OrderError> {
+    let mut record = standing(log, approval, operation, now)?;
+    if record.spent {
+        return Err(OrderError::Spent);
+    }
+    record.spent = true;
+    Ok(put(Scope::Approvals, approval, &record, 0)?)
+}
+
+pub fn spend(log: &mut impl Durable, approval: &str, operation: &str) -> Result<(), OrderError> {
+    let change = spending(log, approval, operation, 0)?;
+    Ok(log.record(&[change])?)
 }
 
 fn load(log: &impl Durable, approval: &str) -> Result<Approval, OrderError> {

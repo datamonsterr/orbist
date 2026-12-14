@@ -1,6 +1,7 @@
 mod checkpoint;
 pub mod consensus;
 mod coordinator;
+mod custody;
 mod device;
 mod durable;
 mod effects;
@@ -15,15 +16,18 @@ pub use checkpoint::{
 };
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};
+pub use custody::{CONSENT_GATE, Custodian, CustodyError, Disclosure, Handle};
 pub use device::Device;
 pub use durable::{Durable, Replicated};
 pub use effects::{
-    EffectError, EffectPhase, EffectRecord, ExternalService, effect, perform, reconcile,
+    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, commit_intent,
+    effect, invoke, perform, reconcile,
 };
 pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{
-    Approval, OrderError, accept_request, approvals, approve, request, requests, revoke, spend,
+    Approval, OrderError, accept_request, approvals, approve, expire, request, requests, revoke,
+    spend, spending, standing,
 };
 pub use replica::{Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};

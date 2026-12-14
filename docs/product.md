@@ -1,23 +1,23 @@
 # Orbist product specification
 
-Orbist is a Rust and GPUI desktop app for macOS, Linux and Windows.
-Tell one first mate what you want.
-It plans and delegates to crewmates, each with its own task and working copy.
-Results and decisions arrive as cards.
-Add a computer to the same workspace over Tailscale to gain capacity without changing how you submit, steer or review work.
+Orbist's target is a Rust and GPUI desktop app for solo product builders on macOS, Linux and Windows.
+Start with a fresh workspace. Ask the global first mate or a project's first mate to plan and delegate to crewmates with their own tasks and working copies.
+Review results and decisions as cards. Add computers over Tailscale for more capacity and continued work when the laptop closes.
+
+When goals compete, prioritize execution quality, minimal interruption, a simple interface, subscription use, resource efficiency, then speed. Consent and configured limits always constrain the available choices.
 
 ## Scope and evidence
 
-**Inherited** requirements preserve observable behavior from the pinned Infinitary fork, including existing defaults, access boundaries, failure paths, data and phone workflows.
+**Inherited** cases require Infinitary UX parity except for the explicit Orbist changes below. Preserve existing defaults, access boundaries, failure paths, supported saved data and phone workflows elsewhere.
 Preserve development-only and platform-limited behavior with its existing availability.
 The [generated coverage inventory](infinitary-coverage.md) assigns every indexed page and published wire operation to the acceptance cases below.
 For each slice, compare the normal entry point, recorded state transitions, refusals and recovery against the pinned source.
 Run the same journeys against Orbist and record the result against its acceptance ID and source rows.
-An inventory entry records scope. It never claims implementation or verification.
+The inventory and cases define acceptance scope. Track verification scope in the [acceptance map](acceptance.md).
 
-**New** requirements cover the Rust and GPUI implementation, horizontal scale, and one place to understand cross-machine configuration.
+**New** cases cover the desktop, first mates, project context, and fleet operation and recovery.
 The [GPUI redesign](../design/gpui-redesign/design.md) owns the desktop's visual and interaction design.
-Keep the redesign's open decisions open except the move to GPUI, which this spec adopts.
+The current interaction rules in that guide supersede conflicting examples in the archived boards. Open visual decisions remain open.
 Treat the fork's workflow and repo guidance as reference where the inventory marks it as such.
 Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 
@@ -26,7 +26,7 @@ Orbist's repository rules live in [AGENTS.md](../AGENTS.md).
 <a id="i01"></a>
 ### I01 · Ask, delegate and resume
 
-On a fresh desktop, complete onboarding or run the read-only migration survey, then submit a typed ask and a recorded ask.
+On a fresh desktop, complete onboarding without importing legacy state, then submit a typed ask and a recorded ask. Verify onboarding neither reads a legacy installation nor requires a Git repository.
 Each accepted ask creates a durable task, keeps its project, and remains available after restart.
 Demonstrate task dependencies, readiness, tagging, plan changes, parallel isolated crewmates, steering through the durable inbox, report sorting, review handoffs, sequences and scripted programs.
 A blocked crewmate keeps its place and resumes on a valid reply.
@@ -55,7 +55,7 @@ Test exhausted, unknown and stale allowance data and a disappearing model.
 
 Add and focus each supported project type.
 Exercise setup/removal, per-project delivery and autonomy, worktree isolation, change preparation, forge/PR operations, batches, independent reviews, evidence, verification and after-merge actions.
-Default delivery asks before merge.
+Default to autonomous execution within project and task grants. Where authorized, check, independently review when required, merge and deploy without another prompt. A task-specific request to review before merge overrides a standing grant. Withhold deployment permission and verify the release waits even after a successful merge.
 Replay schedule- and event-triggered automation, pause/resume, default-branch project rules and approval of the exact declared rule text, plus outside issue and PR intake.
 A retried event or delivery operation preserves its prior durable outcome or reports that it needs reconciliation.
 
@@ -64,6 +64,7 @@ A retried event or delivery operation preserves its prior durable outcome or rep
 
 Exercise shell and task commands, per-task browsers with human take/return and sign-in rules, file reads and copies, artifacts, web search, image generation, integration actions, personal instructions and skills, saved knowledge/references and user and built-in panels.
 Verify tool/panel enablement, skill precedence, browser session isolation, viewer handoff, and a sandboxed agent-authored preview.
+Verify an MCP row distinguishes a program on the coordinator from an addressed server. Reveal the command on demand and omit unknown locations for earlier peers.
 Exercise copied-file integrity, interrupted transfer and scoped cleanup of registered leftover processes.
 Verify supported hooks and reporting for heavy tasks and macOS background services as documented.
 
@@ -83,17 +84,18 @@ Verify diagnostics preview and sharing controls, disclosure for audit/usage/feed
 Exercise the window, headless helper, command entry points, remote views and native iOS and Android client journeys at their documented parity levels.
 Test LAN, authorized SSH and built-in or system Tailscale paths, pairing, role changes, sign-in on the executing device, removal/rejoin, updates, task move, home move and standby takeover.
 A device answers with its pinned identity before its address counts.
+Reopen a view mid-move and recover all six steps, including the receiving machine’s progress. With an older peer, fall back to stage and text without requesting unsupported progress fields.
 During interruption, restore durable progress, with one writer for each store.
 Test stale standby, concurrent takeover, old home return, rejected move, unresponsive peer, partial copy and failed update.
-Standby takeover requires fresh confirmation and supported device authentication.
-If two homes claim the same generation, hold irreversible actions until the user chooses one.
+Exercise authenticated, confirmed manual standby takeover. Apply automatic failover only under [N05](#n05).
+If two homes claim the same generation, hold irreversible actions until [N05](#n05) establishes one authority or the user chooses one and the other is fenced.
 Preserve task state, paired-device trust and the consent required to transfer secrets or approve devices on a new home.
 
 <a id="i08"></a>
 ### I08 · Saved data and published compatibility
 
-Open copies of representative Firstmate and Infinitary state, including records, settings, credentials, tasks and worktree references.
-If a migration is interrupted or reading a newer store is unsafe, keep the original readable and allow a retry or report the recovery path.
+Start fresh. Legacy Firstmate and Infinitary data import is outside scope. Exercise upgrades of Orbist's own records, settings, credential references, tasks and worktree references.
+If an Orbist migration is interrupted or reading a newer store is unsafe, preserve the original and offer a retry or recovery path.
 Exercise export, retention and reset with explicit scope and confirmation for destructive actions.
 Check contract requests, pushes, worker orders, effect/reach boundaries, advertised capability and named-change negotiation, replay, unknown response fields and supported versions against the pinned schemas and rules.
 At the baseline, workers require home major 16 while view compatibility includes major 15.
@@ -113,37 +115,73 @@ Use developer tooling to verify behavior with reproducible inputs.
 ### N01 · Native, quiet desktop
 
 Run the desktop in Rust and GPUI.
-At rest show the first mate, crew and one composer, with collapsed rails and only the chrome defined in the design.
+At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.
 Open and dismiss the card stack, search, Settings and task detail by keyboard and restore focus on return.
+Switch among the global and two project first mates by keyboard in most-recently-used order. After switching, restarting and replacing an internal session, each visible conversation continues in place with its own history. Verify that the global and per-project first mates use separate internal sessions.
+Create a project through Global, ask for a brief across projects and dispatch work from it. Follow a notification to the right project and decision. Switch back without losing a draft or stopping background work. The brief uses authorized context and the dispatched task appears in the target project with its own instructions and grants.
 Keep raw transcript, placement/progress details and logs available on demand.
-A pending user decision exposes one clear action.
+Keep normal starts, retries, account changes and safe machine handoffs in the record. Group routine completions in a digest and leave unrelated discoveries in the backlog. Immediately surface production incidents, irreversible risk and necessary permission requests. Give the user a working preview of visual changes and an expandable record of checks and review evidence.
+A pending user decision exposes one clear action and uses a visual when it helps answer the question. Exercise a tradeoff map for competing options, before/after for a change, a prototype for interaction, a motion preview for timing and a swimlane for handoffs.
 Reduced motion and assistive labels convey all states without relying on motion or color.
 Use the design's typography, state cues, sizing and figures.
 
 <a id="n02"></a>
 ### N02 · Transparent horizontal scale over Tailscale
 
-From one home with active work, explicitly pair two workers on another network over the tailnet.
+Test both desktop discovery with explicit pairing and headless enrollment. After the user authorizes the target and chooses its profile, install, enroll and verify capabilities without manual configuration edits. From one coordinator with active work, start a headless worker with one command on another network and discover it in Orbist over Tailscale. Complete pairing with a single-use credential scoped to the intended device and role. Reject reuse and attempts outside its scope.
+Pair a second worker over the tailnet.
 Submit a batch through the same composer and observe concurrent work on eligible workers, bounded by each machine's declared capacity.
 Keep one durable identity for each task and execution attempt.
 On reconnect reconcile assignments and recover output by that identity.
 If a worker drops after assignment, show its last known state, continue independent work, and reroute only work that never started or is safe to resume on another machine.
-If a side effect's result is unknown, hold that step for reconciliation instead of replaying it.
-Show why availability, locality, capabilities, quota, policy or capacity prevented placement, and allow explicit placement.
+Recover uncertain effects under [N06](#n06). Explain blocked placement under [N07](#n07) and allow explicit placement on eligible machines.
 Verify both system and built-in Tailscale with the existing pairing trust model, including a correct address presenting the wrong identity and a device on another tailnet.
 
 <a id="n03"></a>
 ### N03 · Effective configuration per computer
 
-From one Devices or project surface, inspect and change eligible machine defaults and per-project settings for harness/account references, tools, skills, MCP servers, permission rules and routing constraints.
+From one Devices or project surface, inspect and change machine defaults and per-project settings for harness/account references, credentials, environment, MCP servers, skills, tool versions, permission rules and routing constraints.
 Show each effective setting, its source, where it executes and whether the worker has applied its revision.
 Managed and local harness limits still apply.
 Apply task/project/device preferences only within those limits.
-Test an offline edit and two competing edits: the worker reports its last applied revision, stale edits have a clear conflict outcome, reconnect converges, and work needing the pending revision waits.
+Change a tool version, MCP server, skill and environment setting while a worker is offline and submit a competing edit. Verify the last applied revision stays visible, conflicts have a clear outcome, authorized settings converge on reconnect and dependent work waits for the required revision.
 Credentials remain with the authorized device or secret custodian.
-A remote peer receives only the authority needed for the approved operation.
-Before an operation that sends data or changes a trust boundary, show the target machine or service, exact operation and affected data, requested scope and consequence.
+Prefer running near an existing sign-in. Show accounts once with their eligible machines. Test a portable account on a second authorized worker and a device-bound account that must stay on its original machine. Withhold a required grant and verify the task routes to an eligible machine or waits. Revoke a device and reject subsequent access, including after reconnect.
+A remote peer receives credentials, environment values and authority scoped to the approved work. Run the same operation under Personal, Worker and Restricted profiles. Verify Personal can use authorized personal settings, Worker gets settings scoped to its assignment, and Restricted honors the narrower explicit grants.
+Provision a missing approved dependency automatically inside the isolated workspace. Withhold consent for a system-level change and verify it waits.
+When seeking a new grant to send data or change a trust boundary, show the target machine or service, exact operation and affected data, requested scope and consequence.
 Unavailability, denial, timeout, policy change or stale approval must leave the operation unexecuted and preserve queued work for recovery.
+
+<a id="n04"></a>
+### N04 · Projects, context and autonomy
+
+A project defines a problem and a folder with zero or more repos. Add projects with zero, one and multiple repos. Work in the repo-free folder with Git features disabled, and verify Git actions in a multi-repo project target the selected repo.
+Enable spec maintenance by default. Honor an existing layout, allow opting out and keep the living spec and acceptance criteria in the designated repository or directly in a non-Git project folder. Trace a change from its intended outcome to acceptance criteria, verification evidence and an updated spec. Verify a spec edit lands at the configured location. Project instructions are shared in project files and private instructions stay private. When the spec and implementation disagree, inspect code and tests for current behavior and report the discrepancy.
+Resume a project after a restart and verify the first mate recalls relevant history automatically. A correction can change the current interaction. Repeat it and verify the first mate suggests a scoped, reversible preference and cites the corrections as evidence. Persist it only after explicit lasting instruction or approval. Revert it and verify the prior behavior returns. Dismiss a suggestion and suppress repeats until materially new evidence appears. Require explicit approval to promote a preference across projects. A preference never grants permissions.
+Distinguish reusable personal preferences from project knowledge. Use code, tests and documentation to check current behavior. Recall earlier decisions and failed approaches from task evidence without silently treating them as instructions. A recurring verifiable mistake can prompt a proposed test or CI rule.
+Submit a simple fix within existing grants and verify it is completed, checked and recorded without an approval prompt or interrupting card. Submit work that needs broader authority and verify the first mate pauses at the grant boundary.
+
+<a id="n05"></a>
+### N05 · One active coordinator and v1 failover
+
+Run standalone with one coordinator. For continuous operation, place the active coordinator and replicated standbys on always-on machines. Close the laptop while work runs and reconnect to the same task, conversation and progress.
+In a two-machine fleet, test planned handoff and manual recovery. Fence the old coordinator before the standby takes authority. If fencing cannot be established, keep promotion blocked.
+With three data-bearing voters or two data-bearing machines plus an independent witness, kill the coordinator and verify automatic failover in v1. A majority must authorize a new coordinator and fence the prior coordinator. Only a standby current through the acknowledged task state, requests and approvals may take authority. The witness is eligible to vote only. Additional workers contribute capacity without increasing the voter count.
+Partition the fleet, test a stale standby, and return the old coordinator. Verify a minority cannot take authority, promotion waits when no eligible standby exists, and stale authority cannot write or dispatch. At any moment there is at most one writer and recovery produces no duplicate effects.
+
+<a id="n06"></a>
+### N06 · Checkpoints and effect recovery
+
+Run equivalent tasks with Git-first transfer for a repo and snapshot/delta transfer for a repo-free folder. Verify the standby can recover uncommitted edits from each. Exercise adaptive checkpointing at turn boundaries and before sleep. Capture the objective, acceptance criteria, completed steps, tool results, provider session reference, file deltas and artifact references without an extra model request. Skip unchanged data and rebuildable caches. On a different provider reconstruct from confirmed evidence when permitted, surface any gap and never claim an exact session resume when the provider cannot supply one. Under healthy links, measure elapsed time from code changes to a recoverable copy against a 10-second target.
+Persist intent before an external effect and its confirmed result afterward. Acknowledge requests and approvals only after durable recording sufficient to survive the promised failover. A witness vote cannot replace a missing copy of the data. Fail the coordinator after acknowledgement and verify the successor recovers the request, approval scope and consumption state without resubmission. Interrupt an external effect before its outcome is recorded and hold it while its outcome is uncertain. Reconcile the actual outcome before continuing and verify retries and failover produce no duplicate effect.
+
+<a id="n07"></a>
+### N07 · Capacity, quotas and routing
+
+Exercise the Dedicated, Balanced, Background and Paused machine presets. Verify Orbist recommends and tunes settings as conditions change, honors user overrides and caps for RAM, CPU, disk, network, GPU, battery, thermals and allowed hours, and accounts for agents and builds separately. Paused machines receive no new work.
+Replay identical placement inputs and verify eligibility and ranking are deterministic, use zero model tokens and prioritize each project's quality preferences among eligible options. Use the small System 1 decision model only for remaining ambiguity. Reuse an applicable previous judgment and invalidate it when the task or policy changes. Exercise that path and verify it respects eligibility and project policy. Show which availability, locality, capability, quota, policy or capacity constraint blocked a route.
+On a mixed fleet, keep a memory-heavy build off a 4 GB server while allowing light work there. Prefer a capable plugged-in worker over a busy laptop on battery. Apply project priority overrides, preserve interactive capacity and prevent starvation. Reuse sessions and files where compatible with quality and authorization.
+Estimate remaining demand and quota resets before selecting a subscription. Prefer outcomes with fewer retries and less context reconstruction when quality is comparable. Require sufficient local samples before letting historical estimates influence placement. Feed local measurements and quota usage into routing. Verify they inform subsequent placement and forecasts, and warn before a predicted capacity or quota shortage. Show the affected work, expected reset time and available remedies. Rebalance silently when that prevents disruption. Verify the autonomous backlog runs only after opt-in and leaves a reserve for interactive work, even while the backlog is full.
 
 <a id="r01"></a>
 ### R01 · Delivery and reuse
@@ -162,6 +200,7 @@ Port behavior in slices through normal entry points and keep the desktop, home a
 <a id="r02"></a>
 ### R02 · Repository checks
 
+Keep the product spec and its acceptance criteria in this repository. Require the case IDs, linked inventory and design references to resolve. Treat these structural checks separately from passing a product journey.
 Use the [repository instructions](../AGENTS.md) and the single `scripts/check` gate.
 Run isolated scenario tests where they close a parity or recovery gap.
 Regenerate and verify the inventory with the command in its header when changing the baseline.

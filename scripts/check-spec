@@ -1,0 +1,186 @@
+#!/usr/bin/env python3
+"""Check local product, inventory, and design references without network access."""
+
+from __future__ import annotations
+
+import json
+import re
+import sys
+from pathlib import Path
+from urllib.parse import unquote, urlsplit
+
+
+LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)]+)\)")
+EXPLICIT_ANCHOR = re.compile(r"<a\s+(?:[^>]*?\s)?(?:id|name)=['\"]([^'\"]+)['\"]", re.I)
+HEADING = re.compile(r"^#{1,6}\s+(.+?)\s*#*\s*$", re.M)
+ACCEPTANCE_ID = re.compile(r"^[inr]\d{2}$", re.I)
+INVENTORY_REFERENCE = re.compile(r"\[([^\]]+)\]\(product\.md#([^)]*)\)", re.I)
+ACCEPTANCE_HEADING = re.compile(r"^#{1,6}\s+([INR]\d{2})\b", re.M | re.I)
+ACCEPTANCE_ROW = re.compile(r"^\|\s*\[([INR]\d{2})\]\(product\.md#([INR]\d{2})\)\s*\|", re.M | re.I)
+
+
+def anchors(text: str) -> set[str]:
+    found = set(EXPLICIT_ANCHOR.findall(text))
+    for heading in HEADING.findall(text):
+        slug = re.sub(r"[^\w-]", "", heading.lower().replace(" ", "-"))
+        if slug:
+            found.add(slug)
+    return found
+
+
+def main() -> int:
+    root = Path(sys.argv[1] if len(sys.argv) > 1 else ".").resolve()
+    errors: list[str] = []
+
+    def read(relative: str) -> str:
+        path = root / relative
+        try:
+            return path.read_text(encoding="utf-8")
+        except OSError as exc:
+            errors.append(f"{relative}: cannot read file ({exc.strerror})")
+            return ""
+
+    product_path = "docs/product.md"
+    inventory_path = "docs/infinitary-coverage.md"
+    acceptance_path = "docs/acceptance.md"
+    design_path = "design/gpui-redesign/design.md"
+    product = read(product_path)
+    inventory = read(inventory_path)
+    acceptance = read(acceptance_path)
+    design = read(design_path)
+    product_ids = EXPLICIT_ANCHOR.findall(product)
+    duplicate_ids = sorted({item for item in product_ids if product_ids.count(item) > 1})
+    for item in duplicate_ids:
+        errors.append(f"{product_path}: duplicate acceptance anchor #{item}")
+    product_ids_upper = {item.upper() for item in product_ids}
+    heading_ids = [item.upper() for item in ACCEPTANCE_HEADING.findall(product)]
+    missing_headings = sorted(product_ids_upper - set(heading_ids))
+    missing_anchors = sorted(set(heading_ids) - product_ids_upper)
+    if missing_headings or missing_anchors:
+        errors.append(
+            f"{product_path}: acceptance headings and anchors differ "
+            f"(missing headings: {', '.join(missing_headings) or 'none'}; "
+            f"missing anchors: {', '.join(missing_anchors) or 'none'})"
+        )
+    for item in sorted({item for item in heading_ids if heading_ids.count(item) > 1}):
+        errors.append(f"{product_path}: duplicate acceptance heading {item}")
+    if not (missing_headings or missing_anchors):
+        unpaired = []
+        for item in sorted(product_ids_upper):
+            pair = re.compile(
+                rf"<a\s+[^>]*(?:id|name)=['\"]{re.escape(item)}['\"][^>]*>\s*</a>\s*\n\s*#{{1,6}}\s+{re.escape(item)}\b",
+                re.I,
+            )
+            if not pair.search(product):
+                unpaired.append(item)
+        if unpaired:
+            errors.append(f"{product_path}: anchors are not followed by matching headings: {', '.join(unpaired)}")
+    product_anchors = anchors(product)
+
+    def check_links(relative: str, text: str, *, check_fragments: bool = True) -> list[str]:
+        source = root / relative
+        resolved_links: list[str] = []
+        for line_no, line in enumerate(text.splitlines(), 1):
+            for match in LINK.finditer(line):
+                target = match.group(1).strip().split()[0].strip("<>")
+                parts = urlsplit(target)
+                if parts.scheme or parts.netloc:
+                    continue
+                path_text = unquote(parts.path)
+                target_path = (source.parent / path_text).resolve() if path_text else source
+                try:
+                    target_path.relative_to(root)
+                except ValueError:
+                    errors.append(f"{relative}:{line_no}: local link escapes repository: {target}")
+                    continue
+                if not target_path.exists():
+                    errors.append(f"{relative}:{line_no}: missing local link target: {target}")
+                    continue
+                if parts.fragment and check_fragments:
+                    if target_path == root / product_path:
+                        known = product_anchors
+                    elif target_path.suffix.lower() in {".md", ".html", ".htm"}:
+                        try:
+                            known = anchors(target_path.read_text(encoding="utf-8"))
+                        except OSError:
+                            known = set()
+                    else:
+                        known = set()
+                    if unquote(parts.fragment) not in known:
+                        errors.append(f"{relative}:{line_no}: missing anchor #{unquote(parts.fragment)} in {target}")
+                resolved_links.append(str(target_path))
+        return resolved_links
+
+    check_links(product_path, product)
+    check_links(inventory_path, inventory, check_fragments=False)
+    check_links(acceptance_path, acceptance)
+    design_links = check_links(design_path, design)
+
+    inventory_refs = [(label, target) for label, target in INVENTORY_REFERENCE.findall(inventory)]
+    if not inventory_refs:
+        errors.append(f"{inventory_path}: no acceptance references found")
+    inventory_ids: list[str] = []
+    for label, target in inventory_refs:
+        label_id = label.upper()
+        target_id = target.upper()
+        if not ACCEPTANCE_ID.fullmatch(label):
+            errors.append(f"{inventory_path}: invalid acceptance label [{label}]")
+            continue
+        if not ACCEPTANCE_ID.fullmatch(target):
+            errors.append(f"{inventory_path}: invalid acceptance target #{target}")
+            continue
+        if label_id != target_id:
+            errors.append(f"{inventory_path}: acceptance label [{label}] does not match target #{target.lower()}")
+            continue
+        inventory_ids.append(target_id)
+    for acceptance_id in sorted(set(inventory_ids) - product_ids_upper):
+        errors.append(f"{inventory_path}: acceptance link #{acceptance_id.lower()} has no product anchor")
+    for acceptance_id in sorted(item for item in product_ids if item.upper().startswith(("I", "R"))):
+        if acceptance_id.upper() not in inventory_ids:
+            errors.append(f"{inventory_path}: no source row traces acceptance #{acceptance_id.lower()}")
+    acceptance_rows = [(case_id.upper(), target.upper()) for case_id, target in ACCEPTANCE_ROW.findall(acceptance)]
+    row_counts = {case_id: sum(row_id == case_id for row_id, _ in acceptance_rows) for case_id in product_ids_upper}
+    for case_id in sorted(product_ids_upper):
+        if row_counts[case_id] == 0:
+            errors.append(f"{acceptance_path}: missing row for acceptance {case_id}")
+        elif row_counts[case_id] > 1:
+            errors.append(f"{acceptance_path}: duplicate rows for acceptance {case_id}")
+    for case_id, target in acceptance_rows:
+        if case_id != target:
+            errors.append(f"{acceptance_path}: row {case_id} links to #{target.lower()}")
+        if case_id not in product_ids_upper:
+            errors.append(f"{acceptance_path}: row references unknown acceptance {case_id}")
+
+    canvas_path = root / "design/gpui-redesign/canvas/canvas.json"
+    try:
+        canvas = json.loads(canvas_path.read_text(encoding="utf-8"))
+        board_map = canvas["boards"]
+        if not isinstance(board_map, dict):
+            raise ValueError("boards must be an object")
+        expected = set(board_map)
+    except (OSError, json.JSONDecodeError, KeyError, TypeError, ValueError) as exc:
+        errors.append(f"design/gpui-redesign/canvas/canvas.json: invalid canvas board list ({exc})")
+        expected = set()
+    canvas_dir = root / "design/gpui-redesign/canvas"
+    actual = {path.name for path in canvas_dir.glob("*.dc.html")}
+    for name in sorted(expected - actual):
+        errors.append(f"design/gpui-redesign/canvas/canvas.json: missing board file {name}")
+    for name in sorted(actual - expected):
+        errors.append(f"design/gpui-redesign/canvas/canvas.json: board file is not listed: {name}")
+
+    orbist_html = root / "design/gpui-redesign/orbist.html"
+    if not orbist_html.is_file():
+        errors.append("design/gpui-redesign/orbist.html: required file is missing")
+    if str(orbist_html) not in design_links:
+        errors.append(f"{design_path}: must link to orbist.html")
+
+    if errors:
+        print("Product/design reference check failed:")
+        print("\n".join(f"  - {error}" for error in errors))
+        return 1
+    print("Product/design references, acceptance traceability, and canvas boards are valid.")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

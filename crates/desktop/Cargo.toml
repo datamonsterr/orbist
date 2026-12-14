@@ -12,6 +12,7 @@ path = "src/main.rs"
 snapshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
+notify-rust = "4.19"
 secrecy = "0.10"
 anyhow = "1"
 gpui = { package = "gpui-pre", version = "=0.3.16" }

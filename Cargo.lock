@@ -5435,6 +5435,7 @@ dependencies = [
  "gpui-pre",
  "gpui-pre-platform",
  "image",
+ "notify-rust",
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",

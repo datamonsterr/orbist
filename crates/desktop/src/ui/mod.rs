@@ -34,7 +34,7 @@ use crate::card::{Card, Hotkey};
 use crate::deck::{Answer, CardSize, CardView, Deck};
 use crate::flows::{Event, Inbox, Scale};
 use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
-use crate::model::{PodSize, Workspace};
+use crate::model::{Notice, PodSize, Workspace};
 use crate::pages::{self, Effect, Intent, PageState, SettingsTab};
 use crate::search::{SearchEntry, search};
 use crate::session::{Focus, Overlay, Panel, Session, Stage};
@@ -530,6 +530,44 @@ impl Shell {
                     if run.is_err() {
                         return;
                     }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn watch_notices(
+        &self,
+        post: impl Fn(&Notice) + 'static,
+        clicked: impl Fn() -> Option<String> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |shell, cx| {
+            let mut announced = HashSet::new();
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let run = shell.update_in(cx, |shell, window, cx| {
+                    let latest = shell
+                        .workspace
+                        .refreshed()
+                        .map_or_else(|| shell.workspace.notices(), |next| next.notices());
+                    let fresh: Vec<_> = latest
+                        .into_iter()
+                        .filter(|notice| announced.insert(notice.id.clone()))
+                        .collect();
+                    if !fresh.is_empty() {
+                        shell.refresh(window, cx);
+                        fresh.iter().for_each(&post);
+                    }
+                    while let Some(id) = clicked() {
+                        shell.follow_notice(&id, window, cx);
+                        window.activate_window();
+                        cx.activate(true);
+                    }
+                });
+                if run.is_err() {
+                    return;
                 }
             }
         })

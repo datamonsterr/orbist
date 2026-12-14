@@ -2,9 +2,11 @@
 
 mod common;
 
+use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 use std::rc::Rc;
+use std::time::Duration;
 
 use common::{assert_seen, click, open_with, press, type_into};
 use gpui::{Entity, TestAppContext, VisualTestContext};
@@ -287,4 +289,50 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
         cx.run_until_parked();
         assert_seen(cx, &[shown]);
     }
+}
+
+#[gpui::test]
+fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    activate(&shell, cx, &notes);
+    type_into(cx, "Add search");
+    press(cx, "enter");
+    activate(&shell, cx, "global");
+
+    let posted = Rc::new(RefCell::new(Vec::new()));
+    let clicks = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|window, cx| {
+        let (posted, clicks) = (Rc::clone(&posted), Rc::clone(&clicks));
+        shell.update(cx, |shell, cx| {
+            shell.watch_notices(
+                move |notice| posted.borrow_mut().push(notice.clone()),
+                move || clicks.borrow_mut().pop(),
+                window,
+                cx,
+            );
+        });
+    });
+
+    work::block(&mut first.coordinator(), "t1", "Which key?").expect("a question");
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let announced: Vec<_> = posted
+        .borrow()
+        .iter()
+        .map(|notice| notice.id.clone())
+        .collect();
+    assert_eq!(announced, ["Which key?"]);
+    assert_eq!(active(&shell, cx), "global");
+
+    clicks.borrow_mut().push("Which key?".to_owned());
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx), notes);
+    assert_seen(cx, &["Decision, Add search"]);
 }

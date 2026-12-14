@@ -185,6 +185,19 @@ pub enum Speaker {
     FirstMate,
 }
 
+#[must_use]
+pub fn pinned(account: &str) -> String {
+    format!("Pinned:{account}")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub key: String,
+    pub text: String,
+    pub age: String,
+    pub state: CrewState,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
     pub speaker: Speaker,
@@ -273,6 +286,10 @@ pub trait Workspace {
 
     fn follow(&self, _notice: &str) -> Option<(String, String)> {
         None
+    }
+
+    fn activity(&self, _mate: &str) -> Vec<Event> {
+        Vec::new()
     }
 
     fn pump(&self) -> bool {

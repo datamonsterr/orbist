@@ -13,7 +13,7 @@ use super::stage::{self, state_color};
 use super::views;
 use crate::cues::Cue;
 use crate::keys::{Command, labelled};
-use crate::model::{CrewState, Provider};
+use crate::model::{CrewState, Provider, pinned};
 use crate::pages::Intent;
 use crate::pages::SettingsTab;
 use crate::session::{Overlay, Panel, Stage};
@@ -323,7 +323,7 @@ fn account_menu(shell: &Shell, provider: Provider, cx: &mut Context<Shell>) -> O
             choices.push(choice(
                 &tr!("Use {account}", account = account.id()),
                 account.name.clone(),
-                format!("Pinned:{}", account.name),
+                pinned(&account.name),
                 Some(account.id()),
                 cx,
             ));
@@ -333,7 +333,7 @@ fn account_menu(shell: &Shell, provider: Provider, cx: &mut Context<Shell>) -> O
         choices.push(choice(
             tr!("Use the system login"),
             tr!("System login").to_owned(),
-            format!("Pinned:{system}"),
+            pinned(system),
             None,
             cx,
         ));

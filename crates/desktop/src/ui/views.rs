@@ -12,7 +12,7 @@ use super::stage::{crew_pod, glow, state_color};
 use super::stages;
 use crate::cues::Cue;
 use crate::keys::{Command, labelled};
-use crate::model::{CrewState, Crewmate};
+use crate::model::{CrewState, Crewmate, Event};
 use crate::session::{Overlay, Panel, Stage};
 use crate::theme;
 
@@ -373,10 +373,33 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
             }
         }
         Panel::Activity => {
+            let events = shell.workspace.activity(shell.session.active());
             let turns = shell
                 .workspace
                 .first_mate(shell.session.active())
                 .map_or_else(Vec::new, |mate| mate.history.clone());
+            let turns = if events.is_empty() { turns } else { Vec::new() };
+            card = card.children(events.into_iter().enumerate().map(|(index, event)| {
+                let Event {
+                    key,
+                    text,
+                    age,
+                    state,
+                } = event;
+                control(
+                    ("event", index),
+                    Role::Label,
+                    format!("{key}, {text}, {age}"),
+                )
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .text_size(size_of(12.5))
+                .child(mark(Cue::crew(state), state_color(state), 8.0))
+                .child(mono(key, 11.0))
+                .child(div().flex_1().min_w_0().truncate().child(text))
+                .child(mono(age, 11.0).text_color(theme::quiet()))
+            }));
             card = card.children(turns.into_iter().enumerate().map(|(index, turn)| {
                 control(("activity", index), Role::Label, turn.text.clone())
                     .flex()

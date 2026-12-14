@@ -884,7 +884,7 @@ impl Shell {
             self.dismiss(window, cx);
         } else if chosen.primary && !card.evidence.is_empty() {
             self.show_stage(Stage::Viewer(0), window, cx);
-        } else if chosen.primary && chosen.label == "Answer" {
+        } else if chosen.primary && matches!(chosen.label.as_ref(), "Answer" | "Choose") {
             if self.deck.reply(&card) {
                 self.record(&card);
             } else {

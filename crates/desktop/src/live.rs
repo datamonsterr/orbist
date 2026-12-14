@@ -18,7 +18,7 @@ use orbist_store::{Change, Record, Scope, Store};
 use crate::card::{Card, Chip, Hotkey, primary, secondary};
 use crate::cases::crew_card;
 use crate::model::{
-    CrewState, Crewmate, FirstMate, Notice, PodSize, Provider, Quota, Resume, Speaker, Turn,
+    CrewState, Crewmate, Event, FirstMate, Notice, PodSize, Provider, Quota, Resume, Speaker, Turn,
     Workspace,
 };
 use crate::settings::SettingsSection;
@@ -485,6 +485,21 @@ impl Workspace for LiveWorkspace {
         };
         work::follow(&mut self.home.coordinator(), PRINCIPAL, &link).ok()?;
         Some((mate.clone(), task.clone()))
+    }
+
+    fn activity(&self, mate: &str) -> Vec<Event> {
+        let Some(known) = self.first_mates.iter().find(|known| known.id == mate) else {
+            return Vec::new();
+        };
+        let runs = desktop::runs(&self.home.coordinator()).unwrap_or_default();
+        known
+            .crew
+            .iter()
+            .filter_map(|crew| {
+                let run = runs.iter().find(|run| run.task == crew.key)?;
+                runs::event_of(crew, run)
+            })
+            .collect()
     }
 
     fn pump(&self) -> bool {

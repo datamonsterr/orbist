@@ -8,7 +8,7 @@ use orbist_engine::desktop::{self, Run, RunState, Setup};
 use orbist_engine::execution::{self, Turn};
 
 use super::Home;
-use crate::model::{CrewState, Provider};
+use crate::model::{CrewState, Crewmate, Event, Provider};
 
 type Outcome = (String, Result<Turn, String>);
 
@@ -121,16 +121,44 @@ pub(super) fn provider_of(run: &Run) -> Provider {
     }
 }
 
+pub(super) fn event_of(crew: &Crewmate, run: &Run) -> Option<Event> {
+    let text = match crew.state {
+        CrewState::Working => tr!("started"),
+        CrewState::Landed => tr!("landed, ready to review"),
+        CrewState::Failed => tr!("failed"),
+        CrewState::Queued | CrewState::Asking => return None,
+    };
+    let since = if run.ended == 0 {
+        run.started
+    } else {
+        run.ended
+    };
+    Some(Event {
+        key: crew.key.clone(),
+        text: text.to_owned(),
+        age: age(seconds().saturating_sub(since)),
+        state: crew.state,
+    })
+}
+
+fn seconds() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+fn age(seconds: u64) -> String {
+    match seconds {
+        0..3600 => format!("{}m", seconds / 60),
+        3600..86_400 => format!("{}h", seconds / 3600),
+        _ => format!("{}d", seconds / 86_400),
+    }
+}
+
 pub(super) fn elapsed_of(run: &Run) -> String {
     if run.started == 0 {
         return String::new();
     }
-    let until = if run.ended == 0 {
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(run.started, |since| since.as_secs())
-    } else {
-        run.ended
-    };
-    format!("{}m", until.saturating_sub(run.started) / 60)
+    let until = if run.ended == 0 { seconds() } else { run.ended };
+    age(until.saturating_sub(run.started))
 }

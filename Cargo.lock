@@ -5394,6 +5394,8 @@ dependencies = [
  "secrecy",
  "serde",
  "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 
@@ -5496,6 +5498,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-protocol",
  "redb",
+ "secrecy",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -10151,7 +10154,9 @@ version = "0.1.0"
 dependencies = [
  "ra-ap-rustc_lexer",
  "serde",
+ "sha2 0.11.3",
  "syn 2.0.119",
+ "tempfile",
  "toml 0.9.12+spec-1.1.0",
 ]
 

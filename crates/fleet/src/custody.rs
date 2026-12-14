@@ -30,6 +30,8 @@ pub enum CustodyError {
     Tailnet,
     #[error("the peer is not the confirmed recipient")]
     Enrollment,
+    #[error("the handle belongs to another task")]
+    Scope,
     #[error("the handle expired")]
     Expired,
     #[error("no such secret is held here")]
@@ -51,8 +53,8 @@ impl Custodian {
         &mut self,
         home: &Coordinator,
         peer: &PeerIdentity,
-        capabilities: &[String],
         handle: &Handle,
+        scope: &str,
         now: Timestamp,
     ) -> Result<&SecretString, CustodyError> {
         home.confirms(peer).map_err(|refusal| match refusal {
@@ -62,8 +64,11 @@ impl Custodian {
         if peer.node_key != handle.recipient {
             return Err(CustodyError::Enrollment);
         }
-        if !capabilities.iter().any(|gate| gate == CONSENT_GATE) {
+        if !home.capabilities(&peer.node_key).contains(CONSENT_GATE) {
             return Err(CustodyError::Gate);
+        }
+        if scope != handle.scope {
+            return Err(CustodyError::Scope);
         }
         if now >= handle.expires_at {
             return Err(CustodyError::Expired);

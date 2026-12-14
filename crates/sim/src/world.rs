@@ -8,11 +8,18 @@ use std::{
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_fleet::{Custodian, Fence, Link, Replica, Replicated, Topology};
-use orbist_protocol::Role;
+use orbist_protocol::{Role, TaskOrder};
 use orbist_store::Store;
 use secrecy::SecretString;
 
-use crate::journey::{Unsupported, execution::Service, recovery::Checkpoints};
+use crate::journey::{
+    Unsupported,
+    execution::Service,
+    operations::Operations,
+    recovery::Checkpoints,
+    settings::{Machine, Settings},
+    steering::Unsent,
+};
 
 pub(crate) const SECRET: &str = "secret";
 pub(crate) const FAILED: Unsupported = Unsupported("simulated operation failed");
@@ -61,6 +68,18 @@ pub(crate) struct World {
     pub(crate) faults: BTreeMap<String, String>,
     pub(crate) custodian: Custodian,
     pub(crate) now: u64,
+    pub(crate) settings: Settings,
+    pub(crate) orders: Vec<(String, TaskOrder)>,
+    pub(crate) bound: BTreeMap<String, String>,
+    pub(crate) payloads: BTreeMap<String, Vec<String>>,
+    pub(crate) log: Vec<String>,
+    pub(crate) revoked: BTreeSet<String>,
+    pub(crate) turns: BTreeMap<String, String>,
+    pub(crate) assigned: BTreeMap<String, String>,
+    pub(crate) unsent: Vec<Unsent>,
+    pub(crate) operations: Operations,
+    pub(crate) prompts: Vec<String>,
+    pub(crate) machines: BTreeMap<String, Machine>,
     pub(crate) refusals: BTreeMap<String, Vec<String>>,
     pub(crate) results: BTreeMap<String, Vec<String>>,
     pub(crate) fence: Option<Fence>,
@@ -244,6 +263,17 @@ impl World {
                 .cloned()
                 .unwrap_or_default(),
         }
+    }
+
+    pub(crate) fn is_project(&self, subject: &str) -> bool {
+        self.projects.iter().any(|known| known == subject)
+    }
+
+    pub(crate) fn order(&self, device: &str, task: &str) -> Option<&TaskOrder> {
+        self.orders
+            .iter()
+            .find(|(worker, order)| worker == device && order.attempt.task_id.0 == task)
+            .map(|(_, order)| order)
     }
 
     pub(crate) fn open_project(&mut self, name: &str) -> NavigationTarget {

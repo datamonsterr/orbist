@@ -68,6 +68,7 @@ run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
 run_check 'Scenario coverage' cargo --locked xtask scenarios
 run_check 'Visual verdicts' cargo --locked xtask verdicts
+run_check 'Reuse provenance' cargo --locked xtask reuse
 run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
 # Cargo test supports --no-fail-fast for test executables.
 run_check 'Rust tests' cargo test --locked --workspace --no-fail-fast

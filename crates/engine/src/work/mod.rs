@@ -1,6 +1,12 @@
 mod conversations;
 mod crew;
+mod inbox;
 mod intake;
+mod notifications;
+mod projects;
+mod questions;
+mod retention;
+mod turns;
 
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
@@ -9,6 +15,22 @@ pub use crew::{
     CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, reviews,
     revise_plan, run_plan,
 };
+pub use inbox::{
+    SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
+};
 pub use intake::{
     Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, submit, tasks,
+};
+pub use notifications::{
+    Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
+    publish, settle_notice,
+};
+pub use projects::{
+    Brief, Dispatch, Dispatched, Hold, brief, create_project, dispatch_task, grant, grants,
+    last_brief, restrict_project, retarget_project, start_task,
+};
+pub use questions::{ReplyError, block, blocked, reply, resumed};
+pub use retention::{close_task, history_export, pin_task, retain_tasks};
+pub use turns::{
+    Attached, Binding, attach, checkpoint_turn, expire_session, finish_turn, turn_completed,
 };

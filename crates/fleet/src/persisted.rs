@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_protocol::{NodeKey, Role, Timestamp};
@@ -26,6 +26,8 @@ pub(crate) struct Member {
     pub last_seen: Timestamp,
     pub free_slots: u32,
     pub running: Vec<AttemptRef>,
+    #[serde(default)]
+    pub capabilities: BTreeSet<String>,
 }
 
 #[derive(Serialize, Deserialize)]

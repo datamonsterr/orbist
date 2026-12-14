@@ -1,0 +1,209 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use orbist_domain::{
+    projects::{NavigationTarget, ProjectId},
+    tasks::{AttemptId, AttemptRef, TaskId},
+};
+use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_protocol::{NodeKey, PROJECT_GRANTS, Refusal, TaskOrder};
+use orbist_store::Change;
+use serde::{Deserialize, Serialize};
+
+use super::{instructions, intake};
+use crate::journal;
+
+#[derive(Debug, Default, Clone, Serialize, Deserialize)]
+struct Project {
+    id: u64,
+    summary: Option<String>,
+    blocked: Option<String>,
+    revision: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Brief {
+    pub projects: Vec<(ProjectId, String)>,
+    revisions: BTreeMap<u64, u64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Hold {
+    #[error("revoked")]
+    Revoked,
+    #[error("destination changed")]
+    Retargeted,
+    #[error("unsupported grants")]
+    Unsupported,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Dispatched {
+    Launched(TaskOrder),
+    Held(Hold),
+}
+
+#[derive(Debug, Clone)]
+pub struct Dispatch<'a> {
+    pub principal: &'a str,
+    pub project: ProjectId,
+    pub task: TaskId,
+    pub worker: &'a NodeKey,
+}
+
+fn key(project: ProjectId) -> String {
+    format!("project/{:020}", project.0)
+}
+
+fn brief_key(principal: &str) -> String {
+    format!("brief/{principal}")
+}
+
+fn grant_prefix(subject: &str) -> String {
+    format!("grant/{subject}/")
+}
+
+fn load(home: &Coordinator, project: ProjectId) -> Result<Project, ReplicaError> {
+    Ok(journal::get(home, &key(project))?.unwrap_or(Project {
+        id: project.0,
+        ..Project::default()
+    }))
+}
+
+fn change_project(
+    home: &mut Coordinator,
+    project: ProjectId,
+    change: impl FnOnce(&mut Project),
+) -> Result<(), Refusal> {
+    let mut record = load(home, project).map_err(|_| Refusal::StorageUnavailable)?;
+    change(&mut record);
+    let change = journal::put(key(project), &record).map_err(|_| Refusal::StorageUnavailable)?;
+    home.commit_with(None, &[change])
+}
+
+pub fn create_project(
+    home: &mut Coordinator,
+    project: ProjectId,
+    summary: &str,
+) -> Result<(), Refusal> {
+    change_project(home, project, |record| {
+        record.summary = Some(summary.to_owned());
+    })
+}
+
+pub fn restrict_project(
+    home: &mut Coordinator,
+    project: ProjectId,
+    reason: &str,
+) -> Result<(), Refusal> {
+    change_project(home, project, |record| {
+        record.blocked = Some(reason.to_owned());
+    })
+}
+
+pub fn retarget_project(home: &mut Coordinator, project: ProjectId) -> Result<(), Refusal> {
+    change_project(home, project, |record| record.revision += 1)
+}
+
+pub fn grant(home: &mut Coordinator, subject: &str, capability: &str) -> Result<(), Refusal> {
+    let key = format!("{}{capability}", grant_prefix(subject));
+    let change = journal::put(key, &capability).map_err(|_| Refusal::StorageUnavailable)?;
+    home.commit_with(None, &[change])
+}
+
+pub fn grants(home: &Coordinator, subject: &str) -> Result<Vec<String>, ReplicaError> {
+    journal::list(home, &grant_prefix(subject))
+}
+
+pub fn brief(home: &mut Coordinator, principal: &str) -> Result<Brief, ReplicaError> {
+    let projects = journal::list::<Project>(home, "project/")?;
+    let brief = Brief {
+        revisions: projects
+            .iter()
+            .map(|project| (project.id, project.revision))
+            .collect(),
+        projects: projects
+            .into_iter()
+            .filter(|project| project.blocked.is_none())
+            .filter_map(|project| Some((ProjectId(project.id), project.summary?)))
+            .collect(),
+    };
+    let change = journal::put(brief_key(principal), &brief)?;
+    home.commit_with(None, &[change])
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    Ok(brief)
+}
+
+pub fn last_brief(home: &Coordinator, principal: &str) -> Result<Option<Brief>, ReplicaError> {
+    journal::get(home, &brief_key(principal))
+}
+
+fn hold_reason(
+    home: &Coordinator,
+    dispatch: &Dispatch<'_>,
+    capabilities: &BTreeSet<String>,
+) -> Result<Option<Hold>, ReplicaError> {
+    let project = load(home, dispatch.project)?;
+    let briefed = last_brief(home, dispatch.principal)?.map(|brief| {
+        brief
+            .revisions
+            .get(&dispatch.project.0)
+            .copied()
+            .unwrap_or_default()
+    });
+    Ok(if project.blocked.is_some() {
+        Some(Hold::Revoked)
+    } else if briefed.is_some_and(|revision| revision != project.revision) {
+        Some(Hold::Retargeted)
+    } else if capabilities.contains(PROJECT_GRANTS) {
+        None
+    } else {
+        Some(Hold::Unsupported)
+    })
+}
+
+pub fn dispatch_task(
+    home: &mut Coordinator,
+    dispatch: &Dispatch<'_>,
+) -> Result<Dispatched, ReplicaError> {
+    let target = NavigationTarget::Project(dispatch.project);
+    let capabilities = home.capabilities(dispatch.worker);
+    let held = hold_reason(home, dispatch, &capabilities)?;
+    let mut changes: Vec<Change> = intake::queued_task(home, &dispatch.task, target, "")?;
+    let attempt = AttemptRef {
+        task_id: dispatch.task.clone(),
+        attempt_id: AttemptId("1".to_owned()),
+    };
+    let Some(reason) = held else {
+        let order = TaskOrder {
+            attempt: attempt.clone(),
+            target,
+            instructions: instructions(home, target)?,
+            grants: grants(home, &target.conversation().0)?,
+        };
+        changes.push(journal::put(format!("order/{}", dispatch.task.0), &order)?);
+        home.commit_with(Some((dispatch.worker, attempt)), &changes)
+            .map_err(|_| ReplicaError::Unreplicated)?;
+        return Ok(Dispatched::Launched(order));
+    };
+    changes.push(journal::put(
+        journal::held_key(&dispatch.task.0),
+        &(&dispatch.task.0, reason.to_string()),
+    )?);
+    home.commit_with(None, &changes)
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    Ok(Dispatched::Held(reason))
+}
+
+pub fn start_task(
+    home: &mut Coordinator,
+    task: &TaskId,
+    worker: &NodeKey,
+) -> Result<(), ReplicaError> {
+    let changes = intake::queued_task(home, task, NavigationTarget::Global, "")?;
+    let attempt = AttemptRef {
+        task_id: task.clone(),
+        attempt_id: AttemptId("1".to_owned()),
+    };
+    home.commit_with(Some((worker, attempt)), &changes)
+        .map_err(|_| ReplicaError::Unreplicated)
+}

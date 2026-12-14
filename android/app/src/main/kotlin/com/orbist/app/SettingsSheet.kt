@@ -168,8 +168,10 @@ fun SettingsSheet(
                             ) { page = SettingsPage.Devices }
                         }
                     }
-                    val pushes = home.pushes
-                    if (pushes != null && !session.isSample) Group { CardAlertsSettings(pushes, session) }
+                    val alerts = home.alerts
+                    if (alerts != null && !session.isSample) Group {
+                        if (alerts.localOnly) LiveAlertSettings(alerts, session) else CardAlertsSettings(alerts.pushes, session)
+                    }
                     Heading(PhoneMessages.`phoneSettingsGeneral`())
                     Group {
                         Text(

@@ -247,7 +247,10 @@ fun PhoneWorkspace(
     var turnedFor by rememberSaveable { mutableLongStateOf(0L) }
     LaunchedEffect(shownCard) {
         val ask = shownCard ?: return@LaunchedEffect
-        if (ask.id != turnedFor) { turnedFor = ask.id; tab = PhoneTab.Home; sceneRecord = null }
+        if (ask.id != turnedFor) {
+            focus.letThrough(ask.card)
+            turnedFor = ask.id; tab = PhoneTab.Home; sceneRecord = null
+        }
     }
     // A closed card the computer opened again stands alone on Home, read-only, until it is hidden, another card is shown or
     // the stage holds it again (the iPhone's `past`). The session reads it before it shows it. Like the tab, each ask is
@@ -484,11 +487,9 @@ fun PhoneWorkspace(
                 Text(change.words, style = PhoneFonts.callout, color = palette.text)
             }
         }
-        // As on the iPhone, the change notice comes first, since it is about what the captain just did; Home counts a
-        // new card beside its pager instead, so the pill shows only over Tasks and Activity on a compact window, at the
-        // top of the list under the reach line and the focus row, which it would otherwise cover.
+        // Reading the card dismisses the live notice, including on a wide Home with several cards.
         val newCard = arrival
-        if (notice == null && newCard != null && shown != PhoneTab.Home) {
+        if (notice == null && newCard != null && (shown != PhoneTab.Home || session.onLiveCard != null)) {
             NewCardNotice(
                 newCard, haze, frosted,
                 open = { focus.letThrough(newCard.cardId); session.show(newCard.cardId); session.dismissNotice(newCard) },

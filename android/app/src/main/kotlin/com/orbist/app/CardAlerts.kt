@@ -63,11 +63,7 @@ class CardAlerts(private val context: Context) {
         override fun available(): Boolean = standIn != null || configured &&
             GoogleApiAvailabilityLight.getInstance().isGooglePlayServicesAvailable(context) == ConnectionResult.SUCCESS
 
-        override suspend fun askPermission(): Boolean {
-            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-                context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED) return enabled()
-            return asker?.invoke() ?: false
-        }
+        override suspend fun askPermission() = askPermissionIfNeeded()
 
         override fun askedPerson(): Boolean = answers.contains(WANTED)
 
@@ -115,7 +111,30 @@ class CardAlerts(private val context: Context) {
         )
     }
 
-    private fun enabled(): Boolean =
+    val localOnly: Boolean get() = standIn == null && !configured
+
+    fun live(pin: String) = answers.getBoolean("live.$pin", false)
+
+    fun setLive(pin: String, on: Boolean) {
+        answers.edit().putBoolean("live.$pin", on).apply()
+        if (!on) manager.activeNotifications.filter {
+            it.tag?.startsWith("live ") == true && it.notification.extras.getString(COMPUTER) == pin
+        }.forEach { manager.cancel(it.tag, ID) }
+    }
+
+    suspend fun askPermissionIfNeeded(): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return asker?.invoke() ?: false
+        return enabled()
+    }
+
+    fun liveCard(pin: String, card: String): Boolean {
+        if (!localOnly || !live(pin)) return false
+        if (enabled()) post(PhonePushNotice(PhoneMessages.`phonePushCardReady`(), "", card, null, pin, null), live = true)
+        return true
+    }
+
+    fun enabled(): Boolean =
         manager.areNotificationsEnabled() && manager.getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
 
     /**
@@ -136,11 +155,18 @@ class CardAlerts(private val context: Context) {
      * Posts one alert: a card's title and words, tagged by its computer, card and push, whose tap opens that card on
      * that computer; or, for a push no kept key opened, the relay's words alone, whose tap opens the app.
      */
-    fun post(notice: PhonePushNotice?) {
-        if (notice != null && inFront(notice.computer)) return
-        val tag = notice?.let { "${it.computer} ${it.cardId} ${it.push.orEmpty()}" } ?: "unopened ${System.currentTimeMillis()}"
+    fun post(notice: PhonePushNotice?) = post(notice, live = false)
+
+    private fun post(notice: PhonePushNotice?, live: Boolean) {
+        if (!live && notice != null && inFront(notice.computer)) return
+        val tag = when {
+            notice == null -> "unopened ${System.currentTimeMillis()}"
+            live -> "live ${notice.computer} ${notice.cardId}"
+            else -> "${notice.computer} ${notice.cardId} ${notice.push.orEmpty()}"
+        }
         val open = Intent(context, MainActivity::class.java).setAction(OPEN).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         notice?.let { open.putExtra(CARD, it.cardId).putExtra(COMPUTER, it.computer) }
+        if (live) open.data = android.net.Uri.fromParts("orbist-alert", tag, null)
         val tap = PendingIntent.getActivity(context, tag.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val alert = android.app.Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.card_alert)

@@ -397,7 +397,8 @@ struct PhoneView: View {
             .modifier(PhonePushAsk(pushes: pushes, computer: session.mac.name))
             // INF-4794: a notification for a card that left the stage goes too, and one for a card seen anywhere.
             .onChange(of: session.cards.filter { !session.hasSeen($0) }.map(\.id)) {
-                guard session.contact == "in-reach", let pushes else { return }
+                guard session.contact == "in-reach", !session.isSample else { return }
+                guard let pushes else { LiveCardAlerts.clear(session); return }
                 Task { await pushes.clear(stage: session.cards, seen: session.hasSeen, computer: session.mac.pin) }
             }
     }

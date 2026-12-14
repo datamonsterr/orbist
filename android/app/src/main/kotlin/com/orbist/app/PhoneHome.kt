@@ -13,6 +13,7 @@ import com.orbist.kit.PhoneAddresses
 import com.orbist.kit.PhoneError
 import com.orbist.kit.PhoneGoogle
 import com.orbist.kit.PhoneKeptMacs
+import com.orbist.kit.PhoneCard
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhoneOnScreen
 import com.orbist.kit.PhonePushes
@@ -69,7 +70,7 @@ class PhoneHome(
     private val appVersion: String?,
     /** The Tailscale device: the Go library, or a journey's stand-in (`PhoneTailscaleStandIn`). */
     tailscaleBackend: PhoneTailscaleBackend = LibraryTailscale(),
-    private val alerts: CardAlerts? = null,
+    internal val alerts: CardAlerts? = null,
     /** The system's question before a Secrets approval is signed or a computer that keeps a copy takes over. */
     val prompt: ApprovalPrompt = ApprovalPrompt(),
     private val approvals: ApprovalKeys = KeystoreApprovalKeys(context, prompt),
@@ -154,8 +155,6 @@ class PhoneHome(
         google = null
     }
 
-    /** The phone's card alerts, which Settings reads and the ask answers; none in a screen test's home. */
-    val pushes: PhonePushes? get() = alerts?.pushes
     /** Clears the shown computer's alerts for cards seen or gone, each time its cards change while it is in reach. */
     private var clearing: Job? = null
 
@@ -231,7 +230,7 @@ class PhoneHome(
         clearing = alerts?.let { alerts ->
             scope.launch {
                 session.cards.collect { cards ->
-                    if (session.reach.value == PhoneReach.InReach) alerts.pushes.clear(PhonePushes.due(cards), mac.pin)
+                    if (session.reach.value == PhoneReach.InReach) alerts.pushes.clear(due(session, cards), mac.pin)
                 }
             }
         }
@@ -267,6 +266,9 @@ class PhoneHome(
             val next = _kept.value.update(changed)
             if (next != _kept.value) runCatching { store.write(next) }.onSuccess { _kept.value = next }
         }
+        if (alerts?.localOnly == true) session.onLiveCard = { card ->
+            (_screen.value as? Screen.Joined)?.session === session && alerts.liveCard(mac.pin, card)
+        }
         session.onRemoved = { if (leaving !== session) removed(session) }
         session.onReached = { reached(session) }
         val phoneSecrets = PhoneSecrets(session.secretsHome, deviceName(), approvals, scope)
@@ -277,6 +279,10 @@ class PhoneHome(
 
     /** The shown computer's Secrets approvals on this phone; none for the sample, which has no Secrets. */
     fun secrets(session: PhoneSession): PhoneSecrets? = secrets[session]
+
+    private fun due(session: PhoneSession, cards: List<PhoneCard>): Set<String> =
+        if (session.onLiveCard == null) PhonePushes.due(cards)
+        else if (session.canChange) cards.filter { it.dueForAlert }.map { it.id }.toSet() else emptySet()
 
     /**
      * Each welcome hands the computer this phone's alert registration, or null while alerts are off, then clears its
@@ -291,7 +297,7 @@ class PhoneHome(
                 session.handPush(registration)
             }
             if ((_screen.value as? Screen.Joined)?.session !== session) return@launch
-            alerts.pushes.clear(PhonePushes.due(session.cards.value), pin)
+            alerts.pushes.clear(due(session, session.cards.value), pin)
         }
     }
 
@@ -305,6 +311,7 @@ class PhoneHome(
         session.stop()
         sessions.remove(mac.pin)?.let(secrets::remove)
         if (google?.first === session) closeGoogle()
+        alerts?.setLive(mac.pin, false)
         val next = _kept.value.forget(mac.pin)
         runCatching { store.write(next) }
         _kept.value = next
@@ -540,6 +547,7 @@ class PhoneHome(
      * most recently next, or the first screen once none is kept.
      */
     fun forget(pin: String) {
+        alerts?.setLive(pin, false)
         val next = _kept.value.forget(pin)
         runCatching { store.write(next) }
         _kept.value = next

@@ -223,7 +223,10 @@ struct PhoneSettingsSheet: View {
                 Text(PhoneMessages.phoneSettingsConversationStays()).font(PhoneFont.callout).foregroundStyle(PhoneTheme.secondary)
                 if let secrets, secrets.standing != .unavailable { approvals(secrets) }
                 // The sample asks for no notifications (docs/ios.md, "The sample").
-                if !session.isSample, let pushes { PhonePushSection(session: session, pushes: pushes).padding(.top, PhoneTheme.space3) }
+                if !session.isSample {
+                    if let pushes { PhonePushSection(session: session, pushes: pushes).padding(.top, PhoneTheme.space3) }
+                    else { LiveCardSection(session: session).padding(.top, PhoneTheme.space3) }
+                }
                 if !session.isSample { PhoneTailscaleSection(tailscale: model.tailscale).padding(.top, PhoneTheme.space3) }
             }
         case .projects, .intelligence, .runbooks, .usage, .automation:

@@ -941,7 +941,7 @@ class PhoneSession(
                     if (holding) { held?.cardsChanged = true; saw(PhoneSnapshot.Cards(syncedCards), show = false) }
                     else {
                         drafts.cards(syncedCards).also { if (it) readDrafts() }
-                        observeCards(syncedCards)
+                        observeCards(syncedCards, arrival = !replayed)
                         saw(PhoneSnapshot.Cards(syncedCards))
                         if (!replayed) supersede(PhoneContract.cards)
                     }
@@ -1404,13 +1404,30 @@ class PhoneSession(
         if (_notice.value == notice) _notice.value = null
     }
 
+    /** Installed only for relay-free sessions. Returns whether this computer opted into in-app alerts. */
+    var onLiveCard: ((String) -> Boolean)? = null
+    private val learned = mutableSetOf<Pair<String, String?>>()
+
     /**
      * Raises the notice for the newest card that arrived since the last snapshot, as the iPhone's `observeCards` does.
      * The first snapshot after joining or a reload only learns the cards; a card put aside is not news; a card that comes
      * back after waiting on its author is that author's answer, which this phone does not announce; and the computer's
      * Notifications switch must be on, read when the card arrives.
      */
-    private fun observeCards(snapshot: List<PhoneCard>) {
+    private fun observeCards(snapshot: List<PhoneCard>, arrival: Boolean = false) {
+        if (isSample) return
+        onLiveCard?.let { alert ->
+            if (snapshot.none { it.id == _notice.value?.cardId && it.dueForAlert }) _notice.value = null
+            for (card in snapshot) {
+                // Learn reads and catch-up too. Removal and reappearance of one lifecycle is never news.
+                if (learned.add(card.id to card.lifecycleId) && primed && arrival && canChange &&
+                    card.dueForAlert && alert(card.id)) {
+                    _notice.value = PhoneNotice(card.id, PhoneMessages.`phonePushCardReady`())
+                }
+            }
+            primed = true
+            return
+        }
         val live = snapshot.filter { it.awaiting == null || it.sentBackAt != null }
         val news = live.filter { !it.minimized && primed && (notified[it.id] == null || (notified[it.id] == true && it.awaiting == null)) }
         val newest = news.lastOrNull()

@@ -17,7 +17,7 @@ impl Chip {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Decision => "Decision",
+            Self::Decision | Self::Guide => "Decision",
             Self::QuickAnswer => "Quick answer",
             Self::Note => "Note",
             Self::Ended => "Ended",
@@ -27,7 +27,6 @@ impl Chip {
             Self::Setup => "Setup",
             Self::Attention => "Attention",
             Self::Merge => "Merge",
-            Self::Guide => "Guide",
         }
     }
 }

@@ -6,9 +6,9 @@ The [mobile release workflow](../../.github/workflows/mobile-release.yml) target
 
 Create the app in Play Console, enroll in Play App Signing and upload the first signed bundle manually to initialize the listing. Enable the Google Play Android Developer API and grant the service account access to this app for testing releases, production releases and listing management.
 
-CI uses the `android/` Gradle wrapper with Temurin 21, SDK platform 37.2, Go from `android/tailscale/go.mod` and the NDK pinned by `scripts/build-android-tailscale.sh`. It runs `:kit:test` and `:app:testDebugUnitTest` before signing. Fastlane uses Ruby 3.3 and the root `Gemfile` and `Gemfile.lock`.
+Commit the executable `android/gradlew` wrapper and project with a JDK 17 compatible `:app` module, application ID `dev.orbist.android`, and `android/Gemfile` with `gem "fastlane"` plus its Ruby 3.3 lockfile. CI passes the Gradle properties `versionName` (from the tag) and `versionCode` (the workflow run number), so `:app` must read both.
 
-Set repository Actions secrets on trusted release refs. Encode each file with `base64 < file | tr -d '\n'`.
+Set repository Actions secrets. Upload jobs use the `mobile-release` environment. Uploads run only from a `mobile-vX.Y.Z` tag. Add required reviewers and a tag rule to that environment. Encode each file with `base64 < file | tr -d '\n'`.
 
 | Secret | Value |
 | --- | --- |
@@ -43,4 +43,4 @@ metadata/en-US/
 
 Use a 512 × 512 px icon and 1024 × 500 px feature graphic. Supply at least two screenshots overall, up to eight per device type. Use numbered opaque PNGs at 1080 × 1920 px for phones and 1920 × 1080 px for tablets. See [Play asset requirements](https://support.google.com/googleplay/android-developer/answer/9866151).
 
-Edit [shared changes](../../release-notes/changes/). Preflight captures stdout from `python3 scripts/release-notes.py store-notes --max-chars 500`, adding `--version vX.Y.Z` for mobile tags. Branch dispatch uses unpublished entries. CI writes that text to `metadata/en-US/changelogs/default.txt`. Leave it uncommitted and omit `changelogs/<versionCode>.txt` in this locale because supply prefers version-specific files.
+Edit [shared changes](../../release-notes/changes/). Preflight captures stdout from `python3 scripts/release-notes.py store-notes --max-chars 500`, adding `--version vX.Y.Z` for mobile tags. A branch dry run previews unpublished entries. CI writes that text to `metadata/en-US/changelogs/default.txt`. Leave it uncommitted and omit `changelogs/<versionCode>.txt` in this locale because supply prefers version-specific files.

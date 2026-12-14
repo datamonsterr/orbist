@@ -5,20 +5,22 @@ use gpui::{
     StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, relative,
 };
 
-use super::Shell;
 use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::Brush;
 use super::stage::{crew_pod, state_color};
 use super::views::{crew, group_count};
+use super::{Frame, Shell};
 use crate::card::StepState;
 use crate::cues::Cue;
 use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
 use crate::model::{CrewState, Crewmate};
 use crate::session::{Overlay, Stage};
+use crate::sources::RIGOR;
 use crate::theme;
 
 pub const BROWSER_TAB: usize = 6;
+pub const BROWSER_ADDRESS: &str = "localhost:5173/cards";
 const TABS: [&str; 7] = [
     "Info", "Timeline", "Cards", "Files", "Activity", "Crewmate", "Browser",
 ];
@@ -40,6 +42,10 @@ fn close(cx: &mut Context<Shell>) -> AnyElement {
 }
 
 fn frame(children: Vec<AnyElement>) -> AnyElement {
+    sized_frame(false, children)
+}
+
+fn sized_frame(expanded: bool, children: Vec<AnyElement>) -> AnyElement {
     div()
         .size_full()
         .p(px(20.0))
@@ -48,7 +54,7 @@ fn frame(children: Vec<AnyElement>) -> AnyElement {
         .child(
             div()
                 .w_full()
-                .max_w(px(1000.0))
+                .when(!expanded, |frame| frame.max_w(px(1000.0)))
                 .h_full()
                 .flex()
                 .flex_col()
@@ -575,6 +581,25 @@ fn state_pill(crew: &Crewmate) -> AnyElement {
     .into_any_element()
 }
 
+fn expand(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let name = if shell.views.frame == Frame::Expanded {
+        tr!("Shrink")
+    } else {
+        tr!("Expand")
+    };
+    button("expand-stage", name)
+        .size(px(28.0))
+        .child(icon("max", 14.0, theme::muted()))
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.views.frame = match shell.views.frame {
+                Frame::Fitted => Frame::Expanded,
+                Frame::Expanded => Frame::Fitted,
+            };
+            cx.notify();
+        }))
+        .into_any_element()
+}
+
 fn record_head(
     shell: &Shell,
     crew: &Crewmate,
@@ -606,40 +631,41 @@ fn record_head(
                 ),
         )
         .child(state_pill(crew))
+        .child(expand(shell, cx))
         .child(close(cx))
         .into_any_element();
     let key = crew.key.clone();
     let tabs = TABS.into_iter().enumerate().map(|(index, name)| {
         let number = (index + 1).to_string();
         let key = key.clone();
-        chip(
-            name,
-            crate::locale::shown(name).to_owned(),
-            index == selected,
-        )
-        .aria_label(labelled(name, &number))
-        .debug_selector({
-            let label = labelled(name, &number);
-            move || label
-        })
-        .children((name == "Files" && !crew.files.is_empty()).then(|| {
-            mono(
-                crew.files.split(' ').next().unwrap_or_default().to_owned(),
-                10.5,
-            )
-            .text_color(theme::quiet())
-        }))
-        .child(keycap(number))
-        .on_click(cx.listener(move |shell, _, window, cx| {
-            if index == BROWSER_TAB {
-                shell.show_stage(Stage::Browser, window, cx);
-            } else {
-                shell.show_stage(Stage::Record(key.clone()), window, cx);
-                shell.views.record_tab = index;
-            }
-        }))
+        let text = if index == BROWSER_TAB {
+            tr!("{a0} · localhost:5173", a0 = crate::locale::shown(name))
+        } else {
+            crate::locale::shown(name).to_owned()
+        };
+        chip(name, text, index == selected)
+            .aria_label(labelled(name, &number))
+            .debug_selector({
+                let label = labelled(name, &number);
+                move || label
+            })
+            .children((name == "Files" && !crew.files.is_empty()).then(|| {
+                mono(
+                    crew.files.split(' ').next().unwrap_or_default().to_owned(),
+                    10.5,
+                )
+                .text_color(theme::quiet())
+            }))
+            .child(keycap(number))
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                if index == BROWSER_TAB {
+                    shell.show_stage(Stage::Browser, window, cx);
+                } else {
+                    shell.show_stage(Stage::Record(key.clone()), window, cx);
+                    shell.views.record_tab = index;
+                }
+            }))
     });
-    let _ = shell;
     vec![
         head,
         div()
@@ -654,6 +680,36 @@ fn record_head(
     ]
 }
 
+fn rigor_of(shell: &Shell) -> String {
+    let name = shell
+        .workspace
+        .first_mate(shell.session.active())
+        .map(|mate| mate.name.clone());
+    shell
+        .sources()
+        .projects()
+        .into_iter()
+        .find(|project| {
+            name.as_deref()
+                .is_some_and(|name| name.eq_ignore_ascii_case(&project.project.name))
+        })
+        .and_then(|project| RIGOR.get(project.rigor).copied())
+        .map_or_else(
+            || "—".to_owned(),
+            |rigor| crate::locale::shown(rigor).to_owned(),
+        )
+}
+
+fn spend_of(shell: &Shell, key: &str) -> String {
+    shell
+        .sources()
+        .usage(30, 0)
+        .recent
+        .into_iter()
+        .find(|spend| spend.key == key)
+        .map_or_else(|| "—".to_owned(), |spend| spend.amount.tokens)
+}
+
 fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
     let target = shell
         .workspace
@@ -666,18 +722,28 @@ fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
             tr!("Model"),
             crew.provider.name().to_owned(),
         ),
-        ("usage", tr!("Size"), crew.size.letter().to_owned()),
+        ("usage", tr!("Spend"), spend_of(shell, &crew.key)),
+        ("shield", tr!("Rigor"), rigor_of(shell)),
+        (
+            "tag",
+            tr!("Tags"),
+            Some(shell.workspace.task_tags(&crew.key).join(", "))
+                .filter(|tags| !tags.is_empty())
+                .unwrap_or_else(|| tr!("none").to_owned()),
+        ),
+        (
+            "knowledge",
+            tr!("Knowledge used"),
+            tr!("{a0} notes", a0 = shell.workspace.knowledge_used(&crew.key)),
+        ),
         (
             "branch",
             tr!("Branch"),
             format!("{}-work", crew.key.to_lowercase()),
         ),
-        ("check", tr!("Status"), crew.state.spoken().to_owned()),
         ("projects", tr!("Delivery"), tr!("Pull request").to_owned()),
-        ("clock", tr!("Time"), crew.elapsed.clone()),
         ("monitor", tr!("Runs on"), crew.machine.clone()),
-        ("doc", tr!("Files"), crew.files.clone()),
-        ("knowledge", tr!("Goes into"), target),
+        ("branch", tr!("Goes into"), target),
     ]
     .map(|(glyph, name, value)| {
         control(name, Role::Label, format!("{name}: {value}"))
@@ -920,7 +986,7 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
             .flex()
             .items_center()
             .gap(px(4.0))
-            .child(icon("pick", 14.0, theme::ember()))
+            .child(icon("pointer", 14.0, theme::ember()))
             .child(
                 gpui::svg()
                     .path(crew.provider.mark_path())
@@ -1026,7 +1092,7 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
             control(
                 "address",
                 Role::Label,
-                tr!("Address: localhost:5173, not secure"),
+                tr!("Address: localhost:5173/cards, not secure"),
             )
             .flex_1()
             .h(px(30.0))
@@ -1038,16 +1104,18 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
             .items_center()
             .gap(px(8.0))
             .child(icon("alert", 12.0, theme::ember()))
-            .child(mono("localhost:5173", 12.0))
+            .child(mono(BROWSER_ADDRESS, 12.0))
             .child(
                 div()
                     .text_size(size_of(11.5))
                     .text_color(theme::ember())
                     .child(tr!("Not secure")),
-            ),
+            )
+            .child(div().flex_1())
+            .child(keycap(keycap_for(&primary_keystroke("l")))),
         )
         .child(
-            tool(control_label, "pick", tint).on_click(cx.listener(|shell, _, _, cx| {
+            tool(control_label, "pointer", tint).on_click(cx.listener(|shell, _, _, cx| {
                 shell.views.browser_control = !shell.views.browser_control;
                 cx.notify();
             })),
@@ -1128,7 +1196,7 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             )
             .into_any_element(),
     );
-    frame(parts)
+    sized_frame(shell.views.frame == Frame::Expanded, parts)
 }
 
 fn spot(index: usize, total: usize) -> (f32, f32) {

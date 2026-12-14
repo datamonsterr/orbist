@@ -181,18 +181,16 @@ fn surface_urgent_events(cx: &mut TestAppContext) {
 #[gpui::test]
 fn review_visual_change(cx: &mut TestAppContext) {
     let (shell, cx) = open_cards(cx, vec![cases::prototype()]);
-    assert_seen(cx, &["Working preview", "Snappy"]);
-    assert!(!seen(cx, "expected 220 ms, measured 410 ms"));
-    for detail in 0..3 {
+    assert_seen(cx, &["Snappy"]);
+    assert!(!seen(cx, "Working preview"));
+    assert!(!seen(cx, "Failed check log, show details"));
+    assert!(!seen(cx, "drop.webm recorded on this computer"));
+    for detail in 0..2 {
         cx.update(|_, cx| shell.update(cx, |shell, cx| shell.toggle_detail(detail, cx)));
     }
     assert_seen(
         cx,
-        &[
-            "drop journey failed",
-            "expected 220 ms, measured 410 ms",
-            "drop.webm recorded on this computer",
-        ],
+        &["drop journey passed", "drop.webm recorded on this computer"],
     );
     let mut sandbox = Sandbox::new(&["set speed"]);
     assert!(sandbox.request(Capability::CardAction, "set speed"));
@@ -248,7 +246,7 @@ fn present_note_bands(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Note, Diff map",
+            "Note, Fix the iOS framework search path",
             "Figure: rows",
             "Got it, ⏎",
             "More, show details",

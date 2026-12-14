@@ -1,6 +1,6 @@
 # Orbist release plan
 
-[Product case N08](product.md#n08) covers distribution and upgrades. Foundation releases ship source. This checkout includes [native iOS and Android apps and a Rust companion](mobile.md). Desktop binaries, site deployment and automatic updates remain pending.
+[Product case N08](product.md#n08) covers distribution and upgrades. The checkout builds the desktop executable, and tagged releases publish source until desktop signing is configured. There is no published binary, native phone app, deployed site or running updater yet.
 
 Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins, staged store testing, crew drain and channel protections. Orbist uses one Python 3 standard-library generator for every audience. One Astro site serves the landing page and docs. Verified installers cover desktop and headless machines. Automatic installation requires a separate opt-in.
 
@@ -12,7 +12,22 @@ Track [N08 edge cases](edge-cases/n08.md) against [lane C](engine-plan.md#lane-c
 2. Run `scripts/check`. Dispatch [Desktop and source release](../.github/workflows/release.yml) with `dry_run=true`. Branch previews use `v0.0.0`. Inspect the generated notes, manifest and archive. Verify with `sha256sum --check SHA256SUMS` in the downloaded artifact directory.
 3. Push a reviewed `vX.Y.Z` tag for stable or `vX.Y.Z-alpha.N` for an alpha prerelease. A manual real run also needs a tag and matching channel. The workflow verifies the archive and publishes GitHub Release notes, source, manifest and checksums using the publish job's write token. Never move a published tag. Fix forward with a new version.
 
-The [identity file](../packaging/release-identity.json) records public identifiers. Reserve `dev.orbist.desktop` for signed desktop builds. The future matrix must sign and notarize macOS, sign Windows, and package Linux for both architectures. Compute digests after signing. Add the final archives to the release and checksum list before exposing their URLs.
+The [identity file](../packaging/release-identity.json) records public identifiers. The release workflow builds Linux, macOS and Windows for x86_64 and arm64. [package.py](../scripts/package.py) signs and notarizes macOS as `dev.orbist.desktop`, signs Windows, archives only the executable and computes digests after signing, with [tests](../scripts/package_test.py) that use a fake signer accepted only for the `v0.0.0` preview. Dry runs build unsigned archives and never publish. No matrix run or real signature has been exercised.
+
+### What signing needs from the owner
+
+Set the repository variable `DESKTOP_SIGNING=true`, create the `release` environment with required reviewers and a tag rule, and add these secrets to it.
+
+| Secret | Value | Account |
+| --- | --- | --- |
+| `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` | Developer ID Application certificate and its p12 password | Apple Developer Program |
+| `MACOS_SIGN_IDENTITY` | Certificate common name | Apple Developer Program |
+| `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | App Store Connect API key for notarization | Apple Developer Program |
+| `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD` | Code-signing pfx | Certificate authority |
+
+Many authorities now issue keys that cannot be exported as a pfx. Such a certificate needs a cloud signing step such as Azure Trusted Signing in place of the pfx one.
+
+Mobile uploads need the Apple and Android secrets listed in the [App Store](../packaging/app-store/README.md) and [Play](../packaging/play-store/README.md) guides, a `mobile-release` environment, a Google Play developer account, and the `ios/` and `android/` projects. After a store approves an app, record its HTTPS listing in [store-listings.json](../packaging/store-listings.json). The site shows a code only for a [valid listing](../site/stores.test.mjs) and otherwise says the download is pending.
 
 ## Pillar 1 · Public entry point
 

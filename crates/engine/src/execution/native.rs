@@ -10,7 +10,7 @@ use std::{
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
-use super::{Harness, driver_command};
+use super::{Harness, Programs, driver_command};
 
 const INHERITED_CREDENTIALS: [&str; 12] = [
     "ANTHROPIC_API_KEY",
@@ -36,9 +36,11 @@ pub struct NativeLaunch {
 }
 
 impl NativeLaunch {
-    #[must_use]
-    pub fn command(&self) -> Command {
-        let mut command = Command::new(self.program);
+    pub fn command(&self, programs: &Programs) -> io::Result<Command> {
+        let program = programs
+            .resolve(self.program)
+            .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
+        let mut command = Command::new(program);
         for name in INHERITED_CREDENTIALS {
             command.env_remove(name);
         }
@@ -50,7 +52,7 @@ impl NativeLaunch {
         if let Some((name, secret)) = &self.secret {
             command.env(name, secret.expose_secret());
         }
-        command
+        Ok(command)
     }
 
     #[must_use]
@@ -438,9 +440,9 @@ pub struct Process {
 }
 
 impl Process {
-    pub fn spawn(launch: &NativeLaunch, directory: &Path) -> io::Result<Self> {
+    pub fn spawn(launch: &NativeLaunch, programs: &Programs, directory: &Path) -> io::Result<Self> {
         let mut child = launch
-            .command()
+            .command(programs)?
             .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())

@@ -1,5 +1,4 @@
 use std::{
-    ffi::OsStr,
     path::{Path, PathBuf},
     time::{SystemTime, UNIX_EPOCH},
 };
@@ -11,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{Journal, Turn as Observed, accounts, projects, record_turn, records::commit};
 use crate::{
     execution::{
-        self, AgentError, DriveError, Harness, NativeLaunch, Opening, Process, Scrubber,
+        self, AgentError, DriveError, Harness, NativeLaunch, Opening, Process, Programs, Scrubber,
         SwitchError, Turn, converse, native_launch,
     },
     journal, work,
@@ -63,7 +62,7 @@ impl Run {
 #[derive(Debug, Clone, Copy)]
 pub struct Setup<'a> {
     pub data: &'a Path,
-    pub search_path: &'a OsStr,
+    pub programs: &'a Programs,
 }
 
 impl Setup<'_> {
@@ -72,7 +71,7 @@ impl Setup<'_> {
     }
 
     fn installed(&self) -> Vec<Harness> {
-        execution::discover(self.search_path)
+        execution::discover(self.programs)
             .into_iter()
             .map(|installed| installed.harness)
             .collect()
@@ -83,6 +82,7 @@ pub struct Order {
     pub task: String,
     harness: Harness,
     launch: NativeLaunch,
+    programs: Programs,
     directory: PathBuf,
     instructions: Option<String>,
     resume: Option<String>,
@@ -328,7 +328,7 @@ fn prepare(
     if launch.account.starts_with("system-") {
         native.environment.clear();
     }
-    if let Some(path) = setup.search_path.to_str() {
+    if let Some(path) = setup.programs.search_path().to_str() {
         native.environment.push(("PATH", path.to_owned()));
     }
     if let Some(instructions) = &launch.instructions {
@@ -352,6 +352,7 @@ fn prepare(
         task: task.id.0,
         harness,
         launch: native,
+        programs: setup.programs.clone(),
         directory,
         instructions: launch.instructions,
         resume,
@@ -360,7 +361,7 @@ fn prepare(
 }
 
 pub fn drive(order: &Order) -> Result<Turn, DriveError> {
-    let mut process = Process::spawn(&order.launch, &order.directory)?;
+    let mut process = Process::spawn(&order.launch, &order.programs, &order.directory)?;
     let opening = Opening {
         resume: order.resume.as_deref(),
         instructions: order.instructions.as_deref(),

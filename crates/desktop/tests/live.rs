@@ -20,15 +20,14 @@ use orbist_desktop::sources::{
 use orbist_desktop::ui::Shell;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::{
-    Authentication, CommandReader, Harness, Host, Method, Model, Probe, Scrubber, connect,
-    refresh_models, select_model, set_price, spend, spend_at, take_reading,
+    Authentication, CommandReader, Harness, Host, Method, Model, Probe, Programs, Scrubber,
+    connect, refresh_models, select_model, set_price, spend, spend_at, take_reading,
 };
 use orbist_engine::{desktop, work};
 use secrecy::SecretString;
 
 fn home(folder: &Path) -> Rc<Home> {
-    Home::open_with(&folder.join("home"), std::ffi::OsString::new())
-        .expect("a home in a temporary folder")
+    Home::open_with(&folder.join("home"), Programs::none()).expect("a home in a temporary folder")
 }
 
 fn window<'a>(

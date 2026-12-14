@@ -16,7 +16,7 @@ use orbist_desktop::model::{CrewState, Crewmate, Provider, Workspace};
 use orbist_desktop::session::Stage;
 use orbist_engine::desktop;
 use orbist_engine::execution::{
-    Authentication, Harness, Host, Method, Probe, Scrubber, Toolset, connect, set_toolset,
+    Authentication, Harness, Host, Method, Probe, Programs, Scrubber, Toolset, connect, set_toolset,
 };
 
 struct SignedIn;
@@ -57,7 +57,8 @@ fn agent(folder: &Path, body: &str) {
 
 fn open(folder: &Path) -> Rc<Home> {
     let path = format!("{}:/usr/bin:/bin", folder.join("bin").display());
-    Home::open_with(&folder.join("home"), path.into()).expect("a home in a temporary folder")
+    Home::open_with(&folder.join("home"), Programs::confined(path, folder))
+        .expect("a home in a temporary folder")
 }
 
 fn crew(workspace: &LiveWorkspace) -> Crewmate {

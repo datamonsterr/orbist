@@ -1,8 +1,7 @@
 use std::{collections::VecDeque, io, path::Path};
 
 use orbist_engine::execution::{
-    DriveError, Harness, Opening, Process, Turn, Wire, converse, native_launch, pi_launch,
-    prepare_pi_home,
+    DriveError, Harness, Opening, Turn, Wire, converse, native_launch, pi_launch, prepare_pi_home,
 };
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -265,38 +264,4 @@ fn steer_an_open_acp_turn_concurrently_or_by_cancelling() -> Result<(), DriveErr
         assert_eq!(methods, expected);
     }
     Ok(())
-}
-
-fn live(harness: Harness) -> Result<(), Box<dyn std::error::Error>> {
-    let root = std::env::var("ORBIST_LIVE_ACCOUNT_ROOT")?;
-    let launch = native_launch(harness, Path::new(&root)).ok_or(DriveError::Unsupported)?;
-    let work = tempfile::tempdir()?;
-    let mut process = Process::spawn(&launch, work.path())?;
-    let turn = converse(
-        harness,
-        &mut process,
-        &Opening::in_directory(work.path()),
-        "Reply with: ready",
-    )?;
-    assert_ne!(turn.session, "");
-    assert!(turn.reply.to_ascii_lowercase().contains("ready"));
-    Ok(())
-}
-
-#[test]
-#[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
-fn drive_live_codex_turn() -> Result<(), Box<dyn std::error::Error>> {
-    live(Harness::Codex)
-}
-
-#[test]
-#[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
-fn drive_live_claude_turn() -> Result<(), Box<dyn std::error::Error>> {
-    live(Harness::Claude)
-}
-
-#[test]
-#[ignore = "live host: signed-in account root in ORBIST_LIVE_ACCOUNT_ROOT"]
-fn drive_live_antigravity_turn() -> Result<(), Box<dyn std::error::Error>> {
-    live(Harness::Antigravity)
 }

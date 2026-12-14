@@ -1,11 +1,10 @@
-use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use orbist_engine::desktop::{self, Run, RunState, Setup};
-use orbist_engine::execution::{self, Turn};
+use orbist_engine::execution::{self, Programs, Turn};
 
 use super::Home;
 use crate::model::{CrewState, Crewmate, Event, Provider};
@@ -14,17 +13,17 @@ type Outcome = (String, Result<Turn, String>);
 
 pub(super) struct Host {
     data: PathBuf,
-    search_path: OsString,
+    programs: Programs,
     sender: Sender<Outcome>,
     finished: Receiver<Outcome>,
 }
 
 impl Host {
-    pub(super) fn new(data: &Path, search_path: OsString) -> Self {
+    pub(super) fn new(data: &Path, programs: Programs) -> Self {
         let (sender, finished) = channel();
         Self {
             data: data.to_owned(),
-            search_path,
+            programs,
             sender,
             finished,
         }
@@ -33,7 +32,7 @@ impl Host {
     pub(super) fn setup(&self) -> Setup<'_> {
         Setup {
             data: &self.data,
-            search_path: &self.search_path,
+            programs: &self.programs,
         }
     }
 }

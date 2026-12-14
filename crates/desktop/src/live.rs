@@ -1,6 +1,5 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::OsString;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
@@ -9,7 +8,7 @@ use std::rc::Rc;
 use anyhow::Context as _;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::desktop::{self, Decision};
-use orbist_engine::execution::{Custodian, Harness};
+use orbist_engine::execution::{Custodian, Harness, Programs};
 use orbist_engine::work;
 use orbist_fleet::Coordinator;
 use orbist_protocol::{Capture, Command, NodeKey, PeerIdentity, RequestId, TailnetId};
@@ -113,10 +112,10 @@ pub struct Home {
 
 impl Home {
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
-        Self::open_with(folder, std::env::var_os("PATH").unwrap_or_default())
+        Self::open_with(folder, Programs::installed())
     }
 
-    pub fn open_with(folder: &Path, search_path: OsString) -> anyhow::Result<Rc<Self>> {
+    pub fn open_with(folder: &Path, programs: Programs) -> anyhow::Result<Rc<Self>> {
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let identity = PeerIdentity {
@@ -137,7 +136,7 @@ impl Home {
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
         let home = Rc::new(Self {
-            host: runs::Host::new(folder, search_path),
+            host: runs::Host::new(folder, programs),
             coordinator: RefCell::new(coordinator),
             desktop,
             prefs: RefCell::new(prefs),

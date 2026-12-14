@@ -1,7 +1,7 @@
 #![cfg(unix)]
 use std::{fs, os::unix::fs::PermissionsExt};
 
-use orbist_engine::execution::{Harness, discover, native_offer};
+use orbist_engine::execution::{Harness, Programs, discover, native_offer};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 
 #[test]
@@ -15,7 +15,7 @@ fn discover_installed_native_drivers() -> Result<(), Box<dyn std::error::Error>>
         fs::write(&path, script)?;
         fs::set_permissions(&path, fs::Permissions::from_mode(0o755))?;
     }
-    let found = discover(bin.path().as_os_str());
+    let found = discover(&Programs::confined(bin.path(), bin.path()));
     assert_eq!(found.len(), 1);
     assert_eq!(found[0].harness, Harness::Codex);
     assert_eq!(found[0].version, "codex-cli 1.2.3");
@@ -27,4 +27,35 @@ fn discover_installed_native_drivers() -> Result<(), Box<dyn std::error::Error>>
     assert!(native_offer(&found, Harness::Codex, &peer).is_some());
     assert!(native_offer(&found, Harness::Claude, &peer).is_none());
     Ok(())
+}
+
+fn installed_claude(folder: &std::path::Path) -> std::io::Result<()> {
+    let path = folder.join("claude");
+    fs::write(&path, "#!/bin/sh\necho 9.9\n")?;
+    fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+}
+
+#[test]
+#[should_panic(expected = "outside the test folder")]
+fn a_test_cannot_launch_a_claude_installed_on_its_path() {
+    let machine = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let own = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    installed_claude(machine.path()).unwrap_or_else(|error| panic!("{error}"));
+    drop(discover(&Programs::confined(machine.path(), own.path())));
+}
+
+#[test]
+#[should_panic(expected = "outside the test folder")]
+fn a_link_out_of_the_test_folder_is_refused() {
+    let machine = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    let own = tempfile::tempdir().unwrap_or_else(|error| panic!("{error}"));
+    installed_claude(machine.path()).unwrap_or_else(|error| panic!("{error}"));
+    std::os::unix::fs::symlink(machine.path().join("claude"), own.path().join("claude"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    drop(Programs::confined(own.path(), own.path()).resolve("claude"));
+}
+
+#[test]
+fn a_test_binary_gets_no_installed_programs() {
+    assert_eq!(Programs::installed().resolve("sh"), None);
 }

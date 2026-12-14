@@ -20,6 +20,7 @@ mod pi;
 mod placement;
 mod pools;
 mod profile;
+mod programs;
 mod provision;
 mod quota;
 mod recovery;
@@ -94,6 +95,7 @@ pub use pools::{
     pool_account, record_pushed_limit, record_window, select_account, set_account_metric,
 };
 pub use profile::{Profile, payload};
+pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{

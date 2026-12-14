@@ -1,11 +1,11 @@
-use std::{ffi::OsStr, path::Path, process::Command};
+use std::{path::Path, process::Command};
 
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::PeerIdentity;
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Harness, Offer,
+    Harness, Offer, Programs,
     routing::{Doubt, identified},
 };
 use crate::journal;
@@ -46,13 +46,12 @@ pub fn driver_name(harness: Harness) -> Option<String> {
 }
 
 #[must_use]
-pub fn discover(search_path: &OsStr) -> Vec<Installed> {
+pub fn discover(programs: &Programs) -> Vec<Installed> {
     Harness::ALL
         .into_iter()
         .filter_map(|harness| {
             let (program, _) = driver_command(harness)?;
-            let version = std::env::split_paths(search_path)
-                .find_map(|directory| version_of(&directory.join(program)))?;
+            let version = version_of(&programs.resolve(program)?)?;
             Some(Installed { harness, version })
         })
         .collect()

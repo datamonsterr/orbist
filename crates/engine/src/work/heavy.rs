@@ -1,5 +1,8 @@
-use super::{Ran, Shell};
-use crate::execution::{Hook, Scrubber};
+use orbist_fleet::{Coordinator, Durable};
+use orbist_protocol::Refusal;
+
+use super::{Ran, Shell, ToolError, run_command};
+use crate::execution::{Hook, Request, Scrubber};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Load {
@@ -44,26 +47,32 @@ fn masked(scrubber: &Scrubber, text: &str) -> String {
 }
 
 pub fn run_heavy(
+    home: &mut Coordinator,
+    journal: &mut impl Durable,
     hooks: &mut impl Hook,
     probe: &mut impl LoadProbe,
     scrubber: &Scrubber,
     shell: &mut impl Shell,
-    command: &str,
-) -> HeavyReport {
+    request: &Request<'_>,
+) -> Result<HeavyReport, ToolError> {
+    let command = request
+        .operation
+        .inputs
+        .get("command")
+        .ok_or(Refusal::OutOfScope)?;
     if let Err(veto) = hooks.before(command) {
-        return HeavyReport {
+        return Ok(HeavyReport {
             ran: None,
             load: probe.sample(),
             hook_failure: Some(masked(scrubber, &veto)),
-        };
+        });
     }
-    let mut ran = shell.run(command);
+    let ran = run_command(home, journal, scrubber, shell, request)?;
     let load = probe.sample();
-    ran.output = masked(scrubber, &ran.output);
     let failed = hooks.after(command, &ran.output).err();
-    HeavyReport {
+    Ok(HeavyReport {
         ran: Some(ran),
         load,
         hook_failure: failed.map(|failure| masked(scrubber, &failure)),
-    }
+    })
 }

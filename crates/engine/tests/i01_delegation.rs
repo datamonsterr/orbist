@@ -11,7 +11,10 @@ use orbist_engine::{
     execution,
     work::{self, Outcome, Report, SubmitError, Unusable},
 };
+use orbist_fleet::Coordinator;
+use orbist_policy::{Operation, Permission};
 use orbist_protocol::{Capture, Command, NodeKey, Order, PeerIdentity, RequestId};
+use orbist_store::Store;
 use secrecy::SecretString;
 use support::{home, scratch};
 
@@ -360,6 +363,33 @@ fn a_spent_hold_is_released_only_by_an_enrolled_sender() {
 
 struct Broken(u32);
 
+fn command_operation(
+    journal: &mut Store,
+    home: &Coordinator,
+    effect: &str,
+    command: &str,
+) -> Operation {
+    execution::permit(journal, "shell.run", Permission::Allow).unwrap();
+    Operation {
+        actor: "worker".into(),
+        project: "global".into(),
+        task: "t".into(),
+        attempt: "1".into(),
+        step: effect.into(),
+        pin: home.identity().node_key.0.clone(),
+        selection: "local".into(),
+        action: "shell.run".into(),
+        command_revision: 1,
+        inputs: std::collections::BTreeMap::from([("command".to_owned(), command.to_owned())]),
+        data_version: "1".into(),
+        scope: effect.into(),
+        destination: "local".into(),
+        policy_revision: execution::policy_revision(journal, "shell.run").unwrap(),
+        config_revision: 1,
+        secrets: std::collections::BTreeMap::new(),
+    }
+}
+
 impl work::Shell for Broken {
     fn run(&mut self, _command: &str) -> work::Ran {
         self.0 += 1;
@@ -374,35 +404,47 @@ impl work::Shell for Broken {
 fn task_command_limits() {
     let path = scratch("limits");
     let mut home = home(&path);
+    let mut journal = Store::open(&scratch("limits-journal").join("journal.redb")).unwrap();
     let task = TaskId("t".into());
     let scrubber =
         execution::Scrubber::new([SecretString::from("sk-canary-1".to_owned())]).unwrap();
     let mut shell = Broken(0);
-    let run = |home: &mut _, task: &TaskId, command: &str, shell: &mut Broken| {
-        work::run_command(home, &scrubber, shell, task, command)
+    let peer = home.identity().clone();
+    let mut step = 0;
+    let mut run = |home: &mut Coordinator, command: &str, shell: &mut Broken| {
+        step += 1;
+        let effect = format!("step-{step}");
+        let operation = command_operation(&mut journal, home, &effect, command);
+        let request = execution::Request {
+            effect: &effect,
+            operation: &operation,
+            peer: &peer,
+            now: 0,
+        };
+        work::run_command(home, &mut journal, &scrubber, shell, &request)
     };
 
     assert!(matches!(
-        run(&mut home, &task, "curl", &mut shell),
+        run(&mut home, "curl", &mut shell),
         Err(work::ToolError::Stopped(work::Stop::Ungranted))
     ));
     work::allow_commands(&mut home, &task, 2).unwrap();
     for _ in 0..2 {
-        run(&mut home, &task, "curl sk-canary-1", &mut shell).unwrap();
+        run(&mut home, "curl sk-canary-1", &mut shell).unwrap();
     }
     for command in ["curl sk-canary-1", "ls"] {
         assert!(matches!(
-            run(&mut home, &task, command, &mut shell),
+            run(&mut home, command, &mut shell),
             Err(work::ToolError::Stopped(work::Stop::Repeated))
         ));
     }
     assert_eq!(shell.0, 2);
 
     work::allow_commands(&mut home, &task, 2).unwrap();
-    run(&mut home, &task, "ls", &mut shell).unwrap();
+    run(&mut home, "ls", &mut shell).unwrap();
     work::withdraw_commands(&mut home, &task).unwrap();
     assert!(matches!(
-        run(&mut home, &task, "ls", &mut shell),
+        run(&mut home, "ls", &mut shell),
         Err(work::ToolError::Stopped(work::Stop::Withdrawn))
     ));
     assert_eq!(shell.0, 3);

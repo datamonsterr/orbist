@@ -1,3 +1,4 @@
+use orbist_domain::recovery::EffectOutcome;
 use orbist_fleet::{
     Coordinator, Custodian, CustodyError, Durable, Handle, OrderError, ReplicaError, spending,
     standing,
@@ -7,7 +8,9 @@ use orbist_protocol::{PeerIdentity, Refusal, Timestamp};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
-use super::effects::{Admission, EffectError, EffectRecord, commit_intent, effect};
+use super::effects::{
+    Admission, EffectError, EffectRecord, ExternalService, commit_intent, effect, invoke,
+};
 use crate::journal;
 
 #[derive(Debug, Clone, Copy)]
@@ -271,6 +274,30 @@ pub fn commit(
         &cleared.scope,
         &alongside,
     )?)
+}
+
+struct Once<F>(Option<F>);
+
+impl<F: FnOnce() -> String> ExternalService for Once<F> {
+    fn invoke(&mut self, _effect: &str, _operation: &str) -> Option<String> {
+        self.0.take().map(|action| action())
+    }
+
+    fn reconcile(&mut self, _effect: &str) -> (EffectOutcome, Option<String>) {
+        (EffectOutcome::Uncertain, None)
+    }
+}
+
+pub fn perform(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    request: &Request<'_>,
+    action: impl FnOnce() -> String,
+) -> Result<String, Refused> {
+    match commit(journal, home, request)? {
+        Admission::Invoke(committed) => Ok(invoke(journal, &mut Once(Some(action)), committed)?),
+        Admission::Recorded(result) => Ok(result),
+    }
 }
 
 pub fn redeem<'a>(

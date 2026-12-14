@@ -31,8 +31,8 @@ pub use effects::{
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use gate::{
-    Consent, Refused, Request, approve, commit, held_reason, hold, permit, policy_revision, queue,
-    queued, redeem, revise_policy, revoke_always, scope_of, withhold,
+    Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
+    policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
 };
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};

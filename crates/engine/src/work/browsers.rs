@@ -1,12 +1,15 @@
 use std::collections::BTreeSet;
 
 use orbist_domain::tasks::TaskId;
-use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::Refusal;
 use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 
-use crate::{execution::Scrubber, journal};
+use crate::{
+    execution::{Refused, Request, Scrubber, perform},
+    journal,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Page {
@@ -38,6 +41,8 @@ pub enum BrowserError {
     Unscrubbable,
     #[error(transparent)]
     Refused(#[from] Refusal),
+    #[error(transparent)]
+    Gate(#[from] Refused),
     #[error(transparent)]
     Journal(#[from] ReplicaError),
 }
@@ -97,20 +102,24 @@ pub fn browse(
 
 pub fn complete_sign_in(
     home: &mut Coordinator,
+    journal: &mut impl Durable,
     browser: &mut impl Browser,
-    task: &TaskId,
-    site: &str,
+    request: &Request<'_>,
     password: &SecretString,
 ) -> Result<(), BrowserError> {
+    let task = &TaskId(request.operation.task.clone());
+    let site = request.operation.destination.as_str();
     let mut state = browser_state(home, task)?;
     if !state.pending.remove(site) || !state.granted.contains(site) {
         return Err(BrowserError::SignIn);
     }
     let scrubber = Scrubber::new([SecretString::from(password.expose_secret().to_owned())])
         .map_err(|_| BrowserError::Unscrubbable)?;
-    let frame = browser.sign_in(task, site, password);
-    let masked = scrubber.text(&frame);
-    let shown = masked.value().as_str().unwrap_or_default().to_owned();
+    let shown = perform(journal, home, request, || {
+        let frame = browser.sign_in(task, site, password);
+        let masked = scrubber.text(&frame);
+        masked.value().as_str().unwrap_or_default().to_owned()
+    })?;
     state.frames.push((site.to_owned(), shown));
     state.cookies.insert(site.to_owned());
     store(home, task, &state)

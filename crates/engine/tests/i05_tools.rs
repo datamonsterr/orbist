@@ -18,31 +18,102 @@ use orbist_store::Store;
 use secrecy::{ExposeSecret, SecretString};
 use support::{home, scratch};
 
+fn request_for(
+    journal: &mut Store,
+    home: &Coordinator,
+    effect: &str,
+    action: &str,
+    task: &str,
+    destination: &str,
+    command: &str,
+) -> Operation {
+    execution::permit(journal, action, Permission::Allow).unwrap();
+    Operation {
+        actor: "worker".into(),
+        project: "global".into(),
+        task: task.into(),
+        attempt: "1".into(),
+        step: effect.into(),
+        pin: home.identity().node_key.0.clone(),
+        selection: "local".into(),
+        action: action.into(),
+        command_revision: 1,
+        inputs: BTreeMap::from([("command".to_owned(), command.to_owned())]),
+        data_version: "1".into(),
+        scope: effect.into(),
+        destination: destination.into(),
+        policy_revision: execution::policy_revision(journal, action).unwrap(),
+        config_revision: 1,
+        secrets: BTreeMap::new(),
+    }
+}
+
+fn run(
+    home: &mut Coordinator,
+    journal: &mut Store,
+    scrubber: &Scrubber,
+    shell: &mut LocalShell<'_>,
+    effect: &str,
+    task: &str,
+    command: &str,
+) -> Result<work::Ran, work::ToolError> {
+    let operation = request_for(journal, home, effect, "shell.run", task, "local", command);
+    let peer = home.identity().clone();
+    let request = Request {
+        effect,
+        operation: &operation,
+        peer: &peer,
+        now: 0,
+    };
+    work::run_command(home, journal, scrubber, shell, &request)
+}
+
 #[test]
 fn run_task_tools() {
     let mut home = home(&scratch("tools-home"));
     let folder = scratch("tools");
+    let mut journal = Store::open(&scratch("tools-journal").join("journal.redb")).unwrap();
     let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
     let (first, second) = (TaskId("a".into()), TaskId("b".into()));
     let mut shell = LocalShell { directory: &folder };
     for task in [&first, &second] {
         work::allow_commands(&mut home, task, 2).unwrap();
     }
+    let mut call = |home: &mut Coordinator, effect: &str, task: &str, command: &str| {
+        run(
+            home,
+            &mut journal,
+            &scrubber,
+            &mut shell,
+            effect,
+            task,
+            command,
+        )
+    };
 
-    for (task, command) in [(&first, "echo one> made"), (&second, "echo two")] {
-        assert!(
-            work::run_command(&mut home, &scrubber, &mut shell, task, command)
-                .unwrap()
-                .succeeded
-        );
+    assert!(
+        call(&mut home, "one", "a", "echo one>> made")
+            .unwrap()
+            .succeeded
+    );
+    assert!(
+        call(&mut home, "one", "a", "echo one>> made")
+            .unwrap()
+            .succeeded
+    );
+    assert!(call(&mut home, "two", "b", "echo two").unwrap().succeeded);
+    for effect in ["x", "y"] {
+        assert!(!call(&mut home, effect, "a", "exit 3").unwrap().succeeded);
     }
-    for _ in 0..2 {
-        let ran = work::run_command(&mut home, &scrubber, &mut shell, &first, "exit 3").unwrap();
-        assert!(!ran.succeeded);
-    }
-    assert!(work::run_command(&mut home, &scrubber, &mut shell, &first, "exit 3").is_err());
+    assert!(call(&mut home, "z", "a", "exit 3").is_err());
 
-    assert!(folder.join("made").exists());
+    assert_eq!(
+        std::fs::read_to_string(folder.join("made"))
+            .unwrap()
+            .lines()
+            .count(),
+        1
+    );
     let outputs = |task| work::command_record(&home, task).unwrap().outputs;
     assert_eq!(outputs(&first).len(), 3);
     assert_eq!(outputs(&second).len(), 1);
@@ -84,18 +155,50 @@ impl Hook for Gatekeeper {
 #[test]
 fn report_heavy_tasks() {
     let folder = scratch("heavy");
+    let mut home = home(&scratch("heavy-home"));
+    let mut journal = Store::open(&scratch("heavy-journal").join("journal.redb")).unwrap();
     let scrubber = Scrubber::new([SecretString::from("sk-canary-7".to_owned())]).unwrap();
     let mut shell = LocalShell { directory: &folder };
     let mut hooks = Gatekeeper::default();
+    let peer = home.identity().clone();
+    let mut heavy = |home: &mut Coordinator, hooks: &mut Gatekeeper, effect: &str| {
+        let operation = request_for(
+            &mut journal,
+            home,
+            effect,
+            "shell.run",
+            "h",
+            "local",
+            "echo built>> log",
+        );
+        let request = Request {
+            effect,
+            operation: &operation,
+            peer: &peer,
+            now: 0,
+        };
+        work::run_heavy(
+            home,
+            &mut journal,
+            hooks,
+            &mut Probe,
+            &scrubber,
+            &mut shell,
+            &request,
+        )
+    };
 
-    let report = work::run_heavy(&mut hooks, &mut Probe, &scrubber, &mut shell, "echo built");
+    assert!(heavy(&mut home, &mut hooks, "ungranted").is_err());
+    assert!(!folder.join("log").exists());
+    work::allow_commands(&mut home, &TaskId("h".into()), 2).unwrap();
+    let report = heavy(&mut home, &mut hooks, "built").unwrap();
     assert!(report.ran.as_ref().unwrap().succeeded);
     assert_eq!(report.load.cpu_percent, 90);
     assert_eq!(report.hook_failure.as_deref(), Some("notify [masked]"));
     assert_eq!(hooks.after, 1);
 
     hooks.veto = true;
-    let vetoed = work::run_heavy(&mut hooks, &mut Probe, &scrubber, &mut shell, "echo built");
+    let vetoed = heavy(&mut home, &mut hooks, "vetoed").unwrap();
     assert_eq!(vetoed.ran, None);
     assert_eq!(vetoed.hook_failure.as_deref(), Some("busy [masked]"));
     assert_eq!(hooks.after, 1);
@@ -404,12 +507,32 @@ impl Browser for Pages {
     }
 }
 
+fn sign_in(
+    home: &mut Coordinator,
+    journal: &mut Store,
+    pages: &mut Pages,
+    effect: &str,
+    site: &str,
+    password: &SecretString,
+) -> Result<(), BrowserError> {
+    let operation = request_for(journal, home, effect, "browser.sign-in", "a", site, "");
+    let peer = home.identity().clone();
+    let request = Request {
+        effect,
+        operation: &operation,
+        peer: &peer,
+        now: 0,
+    };
+    work::complete_sign_in(home, journal, pages, &request, password)
+}
+
 #[test]
 fn revoke_browser_sign_in() {
     let path = scratch("browser");
     let password = SecretString::from("hunter2-password".to_owned());
     let task = TaskId("a".into());
     let mut pages = Pages::default();
+    let mut journal = Store::open(&scratch("browser-journal").join("journal.redb")).unwrap();
     {
         let mut home = home(&path);
         assert!(matches!(
@@ -419,20 +542,37 @@ fn revoke_browser_sign_in() {
         work::grant_site(&mut home, &task, "private mail").unwrap();
         work::grant_site(&mut home, &task, "private wiki").unwrap();
         work::browse(&mut home, &mut pages, &task, "private wiki").unwrap();
-        work::complete_sign_in(&mut home, &mut pages, &task, "private wiki", &password).unwrap();
+        sign_in(
+            &mut home,
+            &mut journal,
+            &mut pages,
+            "wiki",
+            "private wiki",
+            &password,
+        )
+        .unwrap();
         work::browse(&mut home, &mut pages, &task, "private mail").unwrap();
         work::revoke_site(&mut home, &mut pages, &task, "private mail").unwrap();
     }
 
     let mut home = home(&path);
     assert!(matches!(
-        work::complete_sign_in(&mut home, &mut pages, &task, "private mail", &password),
+        sign_in(
+            &mut home,
+            &mut journal,
+            &mut pages,
+            "mail",
+            "private mail",
+            &password
+        ),
         Err(BrowserError::SignIn)
     ));
     assert!(matches!(
         work::browse(&mut home, &mut pages, &task, "private mail"),
         Err(BrowserError::SignIn)
     ));
+    execution::permit(&mut journal, "browser.sign-in", Permission::Deny).unwrap();
+    work::browse(&mut home, &mut pages, &task, "private wiki").unwrap();
     assert_eq!(pages.signed_in, ["a private wiki"]);
     assert_eq!(pages.forgotten, ["a private mail"]);
     let state = work::browser_state(&home, &task).unwrap();

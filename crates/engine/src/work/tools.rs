@@ -1,12 +1,15 @@
 use std::{path::Path, process::Command};
 
 use orbist_domain::tasks::TaskId;
-use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::Refusal;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use crate::{execution::Scrubber, journal};
+use crate::{
+    execution::{EffectError, Refused, Request, Scrubber, effect, perform},
+    journal,
+};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ran {
@@ -76,6 +79,10 @@ pub enum ToolError {
     #[error(transparent)]
     Refused(#[from] Refusal),
     #[error(transparent)]
+    Gate(#[from] Refused),
+    #[error(transparent)]
+    Effect(#[from] EffectError),
+    #[error(transparent)]
     Journal(#[from] ReplicaError),
 }
 
@@ -114,12 +121,18 @@ pub fn withdraw_commands(home: &mut Coordinator, task: &TaskId) -> Result<(), To
 
 pub fn run_command(
     home: &mut Coordinator,
+    journal: &mut impl Durable,
     scrubber: &Scrubber,
     shell: &mut impl Shell,
-    task: &TaskId,
-    command: &str,
+    request: &Request<'_>,
 ) -> Result<Ran, ToolError> {
-    let mut record = command_record(home, task)?;
+    let task = TaskId(request.operation.task.clone());
+    let command = request
+        .operation
+        .inputs
+        .get("command")
+        .ok_or(Refusal::OutOfScope)?;
+    let mut record = command_record(home, &task)?;
     if let Some(stop) = record.stopped {
         return Err(stop.into());
     }
@@ -131,16 +144,27 @@ pub fn run_command(
         Some((known, count)) if *known == digest => *count,
         _ => 0,
     };
-    if failed >= record.limit {
+    let replay = effect(journal, request.effect)?.is_some();
+    if !replay && failed >= record.limit {
         record.stopped = Some(Stop::Repeated);
-        store(home, task, &record)?;
+        store(home, &task, &record)?;
         return Err(Stop::Repeated.into());
     }
-    let ran = shell.run(command);
-    let masked = scrubber.text(&ran.output);
-    let output = masked.value().as_str().unwrap_or_default().to_owned();
-    record.failing = (!ran.succeeded).then_some((digest, failed + 1));
-    record.outputs.push(output.clone());
-    store(home, task, &record)?;
-    Ok(Ran { output, ..ran })
+    let recorded = perform(journal, home, request, || {
+        let ran = shell.run(command);
+        let masked = scrubber.text(&ran.output);
+        let output = masked.value().as_str().unwrap_or_default();
+        format!("{}\n{output}", u8::from(ran.succeeded))
+    })?;
+    let (status, output) = recorded.split_once('\n').unwrap_or_default();
+    let ran = Ran {
+        succeeded: status == "1",
+        output: output.to_owned(),
+    };
+    if !replay {
+        record.failing = (!ran.succeeded).then_some((digest, failed + 1));
+        record.outputs.push(ran.output.clone());
+        store(home, &task, &record)?;
+    }
+    Ok(ran)
 }

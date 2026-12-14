@@ -32,7 +32,7 @@ It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binar
 
 ## Visual verdicts
 
-`cargo xtask verdicts` reads `visual-states.toml` and `design/gpui-redesign/verdicts/<state>.md`. It fails on a state with no verdict file or a `fail` verdict. A verdict whose `Desktop tree:` line differs from the `crates/desktop` tree hash is reported as stale without failing.
+`cargo xtask verdicts` reads `visual-states.toml` and `design/gpui-redesign/verdicts/<state>.md`. It fails on a state with no verdict file, a `fail` verdict, no `Majors: <n>` line, or a count above zero. A verdict whose `Desktop tree:` line differs from the `crates/desktop` tree hash is reported as stale without failing.
 
 ## Remote smoke tests
 

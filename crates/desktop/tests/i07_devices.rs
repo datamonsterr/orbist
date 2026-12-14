@@ -1,8 +1,10 @@
 mod common;
 
-use common::{assert_seen, open_cards};
+use common::{assert_seen, click, open_cards, open_settings};
 use gpui::{TestAppContext, px, size};
 use orbist_desktop::card::{Card, Chip, StepState, primary, step};
+use orbist_desktop::fixture::FixtureWorkspace;
+use orbist_desktop::pages::SettingsTab;
 
 #[gpui::test]
 fn accessible_move_status(cx: &mut TestAppContext) {
@@ -36,4 +38,17 @@ fn accessible_move_status(cx: &mut TestAppContext) {
         .debug_bounds("Cards, stack view")
         .map(|bounds| bounds.size.width);
     assert!(width.is_some_and(|width| width <= px(390.0)));
+}
+
+#[gpui::test]
+fn retry_a_stalled_move_from_a_narrow_window(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
+    cx.simulate_resize(size(px(390.0), px(2400.0)));
+    assert_seen(cx, &["Move to home-server: sending files, 60%, stalled"]);
+    let width = cx
+        .debug_bounds("Move to home-server: Retry the move")
+        .map(|bounds| bounds.right());
+    assert!(width.is_some_and(|right| right <= px(390.0)));
+    click(cx, "Move to home-server: Retry the move");
+    assert_seen(cx, &["Move to home-server: arrived"]);
 }

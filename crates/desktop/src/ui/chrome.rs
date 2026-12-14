@@ -352,12 +352,8 @@ fn center(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .child(stage)
             .into_any_element();
     }
-    let quiet = shell
-        .workspace
-        .first_mate(shell.session.active())
-        .is_some_and(|mate| mate.crew.is_empty() && mate.history.is_empty());
-    if quiet {
-        views::greeting(shell)
+    if shell.quiet() {
+        views::greeting(shell, cx)
     } else {
         stage::view(shell, cx)
     }

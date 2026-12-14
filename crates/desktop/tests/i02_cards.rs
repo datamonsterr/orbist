@@ -1,8 +1,8 @@
 mod common;
 
 use common::{
-    assert_seen, composer_focused, keycap, open, open_cards, overlay, press, primary_key, seen,
-    type_into,
+    assert_seen, click, composer_focused, keycap, open, open_cards, open_settings, overlay, press,
+    primary_key, seen, type_into,
 };
 use gpui::{TestAppContext, VisualTestContext};
 use orbist_desktop::card::{Chip, MASK};
@@ -11,6 +11,7 @@ use orbist_desktop::deck::{Answer, CardView};
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::flows::{Download, GlobalOverlay, Scale, Voice};
 use orbist_desktop::keys::{Command, Keymap};
+use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::session::{Focus, Overlay, Panel, Stage};
 use orbist_desktop::ui::Shell;
 
@@ -152,7 +153,7 @@ fn choose_card_action(cx: &mut TestAppContext) {
             shell.update(cx, |shell, cx| shell.toggle_detail(detail, cx));
         });
     }
-    let merge = format!("Merge, {}", keycap("enter"));
+    let merge = format!("Merge when checks pass, {}", keycap("enter"));
     assert_seen(
         cx,
         &[
@@ -329,7 +330,7 @@ fn accessible_appearance(cx: &mut TestAppContext) {
                 shell.set_scale(Scale::clamped(percent), window, cx);
             });
         });
-        let merge = format!("Merge, {}", keycap("enter"));
+        let merge = format!("Merge when checks pass, {}", keycap("enter"));
         assert_seen(cx, &[&merge, "Risk: Low", "Figure: rows"]);
         let rem = cx.update(|window, _| f32::from(window.rem_size()));
         assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
@@ -402,4 +403,21 @@ fn collapse_task_panels(cx: &mut TestAppContext) {
     assert_seen(cx, &["Queued: 0"]);
     press(cx, "escape");
     assert_seen(cx, &["Working: 1", "Task board, Ctrl+B"]);
+}
+
+#[gpui::test]
+fn appearance_page_changes_size_and_motion(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Appearance);
+    assert_seen(cx, &["Theme: Dracula", "Language: English", "Size: 100%"]);
+    for percent in [80_u16, 150] {
+        click(cx, &format!("Size: {percent}%"));
+        let rem = cx.update(|window, _| f32::from(window.rem_size()));
+        assert!((rem - 16.0 * f32::from(percent) / 100.0).abs() < 0.01);
+        assert_seen(cx, &["Translucency: 40%", "Volume: 60%"]);
+    }
+    click(cx, "Reduce motion, off");
+    assert_seen(cx, &["Reduce motion, on"]);
+    assert!(cx.update(|_, cx| cx.reduce_motion()));
+    click(cx, "Translucency: More");
+    assert_seen(cx, &["Translucency: 50%"]);
 }

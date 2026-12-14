@@ -171,8 +171,8 @@ pub fn required_action() -> Card {
         shell: "pnpm codesign:local".to_owned(),
         done_when: "Done when the command exits with status 0.".to_owned(),
     })
-    .action(primary("I ran it").key(Hotkey::Primary(".")))
-    .action(secondary("Run in Terminal", Hotkey::Primary("r")))
+    .action(primary("Run in Terminal").key(Hotkey::Primary("r")))
+    .action(secondary("I ran it", Hotkey::Primary(".")))
 }
 
 #[must_use]
@@ -246,8 +246,9 @@ pub fn merge() -> Card {
     )
     .detail(
         "After merging, you need to",
-        &["Sign the helper on your Mac", "Add RELEASE_KEY to Secrets"],
+        &["Sign the helper on your Mac", "Run pnpm codesign:local"],
     )
+    .notes(&["only you · 1 step", ""])
     .detail(
         "After merging, the crew starts",
         &[
@@ -255,7 +256,13 @@ pub fn merge() -> Card {
             "Re-run the widget journey once FM3K-120 merges too",
         ],
     )
-    .action(primary("Merge").key(Hotkey::PrimaryEnter))
+    .notes(&[
+        "a crewmate · working copy",
+        "starts once FM3K-120 merges too",
+    ])
+    .detail("Steps only you can do", &["Add RELEASE_KEY to Secrets"])
+    .notes(&["the crew cannot see it"])
+    .action(primary("Merge when checks pass").key(Hotkey::PrimaryEnter))
     .action(secondary("Keep for later", Hotkey::Primary("shift-m")))
     .action(secondary("Discard", Hotkey::None))
 }
@@ -296,10 +303,11 @@ pub fn evidence_card() -> Card {
 
 #[must_use]
 pub fn tradeoff() -> Card {
-    let spot = |label: &str, x, y| Spot {
+    let spot = |label: &str, x, y, note: &str| Spot {
         label: label.to_owned(),
         x,
         y,
+        note: note.to_owned(),
     };
     Card::new(
         "tradeoff",
@@ -311,9 +319,9 @@ pub fn tradeoff() -> Card {
         x: "speed".to_owned(),
         y: "safety".to_owned(),
         options: vec![
-            spot("In memory", 0.9, 0.2),
-            spot("SQLite", 0.6, 0.8),
-            spot("Remote queue", 0.3, 0.6),
+            spot("In memory", 0.9, 0.2, "fastest, lost on restart"),
+            spot("SQLite", 0.6, 0.8, "durable, one local file"),
+            spot("Remote queue", 0.3, 0.6, "needs a running service"),
         ],
     })
     .choices(&["In memory", "SQLite", "Remote queue"])

@@ -39,7 +39,7 @@ pub fn state_color(state: CrewState) -> Hsla {
     }
 }
 
-fn glow(color: Hsla, radius: f32) -> Vec<BoxShadow> {
+pub(super) fn glow(color: Hsla, radius: f32) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color,
         offset: point(px(0.0), px(0.0)),

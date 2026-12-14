@@ -1,0 +1,453 @@
+use gpui::{
+    AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, div, px, relative,
+};
+
+use super::Shell;
+use super::common::{button, control, icon, keycap, mono, size_of};
+use super::figures::tone_color;
+use crate::card::{Card, Chip, Fact, Figure, Spot, Step, StepState, Tone, mask};
+use crate::deck::Answer;
+use crate::theme;
+
+fn label(id: impl Into<gpui::ElementId>, text: String) -> gpui::Stateful<gpui::Div> {
+    control(id, Role::Label, text)
+}
+
+fn current_step(steps: &[Step]) -> usize {
+    steps
+        .iter()
+        .position(|step| step.state == StepState::Current)
+        .unwrap_or(0)
+}
+
+fn shown_step(shell: &Shell, card: &Card, steps: &[Step]) -> usize {
+    shell
+        .deck
+        .step(&card.id)
+        .unwrap_or_else(|| current_step(steps))
+        .min(steps.len().saturating_sub(1))
+}
+
+pub fn on_current_question(shell: &Shell, card: &Card) -> bool {
+    match &card.figure {
+        Figure::Steps { steps, .. } if card.chip == Chip::Guide => {
+            shown_step(shell, card, steps) == current_step(steps)
+        }
+        _ => true,
+    }
+}
+
+pub fn question(shell: &Shell, card: &Card, steps: &[Step]) -> AnyElement {
+    let shown = shown_step(shell, card, steps);
+    let answer = match shell.deck.answer(&card.id) {
+        Some(Answer::Choice(index)) => card.choices.get(index).cloned(),
+        _ => None,
+    };
+    let rows = steps.iter().enumerate().map(|(index, step)| {
+        let status = answer
+            .clone()
+            .filter(|_| index == current_step(steps))
+            .unwrap_or_else(|| "Not answered".to_owned());
+        let color = if index == shown {
+            theme::accent()
+        } else {
+            theme::hairline()
+        };
+        label(("question", index), step.spoken())
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .px(px(10.0))
+            .py(px(7.0))
+            .rounded(px(10.0))
+            .border_1()
+            .border_color(color)
+            .bg(if index == shown {
+                theme::accent_wash()
+            } else {
+                theme::clear()
+            })
+            .child(mono((index + 1).to_string(), 12.0).text_color(theme::quiet()))
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(size_of(13.0))
+                    .child(step.label.clone()),
+            )
+            .child(div().size(px(6.0)).rounded_full().bg(
+                if answer.is_some() && index == current_step(steps) {
+                    theme::accent()
+                } else {
+                    theme::hairline_strong()
+                },
+            ))
+            .child(
+                label(("status", index), format!("{}: {status}", step.label))
+                    .text_size(size_of(11.5))
+                    .text_color(theme::muted())
+                    .child(status),
+            )
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(4.0))
+        .children(rows)
+        .into_any_element()
+}
+
+pub fn stepper(shell: &Shell, card: &Card, steps: &[Step], cx: &mut Context<Shell>) -> AnyElement {
+    let shown = shown_step(shell, card, steps);
+    let total = steps.len();
+    let turn =
+        |id: &'static str, name: &'static str, glyph: &str, to: usize, cx: &mut Context<Shell>| {
+            let card = card.id.clone();
+            button(id, name)
+                .p(px(4.0))
+                .child(keycap(glyph.to_owned()))
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.deck.set_step(&card, to);
+                    cx.notify();
+                }))
+        };
+    let count = format!("Question {} of {total}", shown + 1);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(turn(
+            "previous-question",
+            "Previous question",
+            "‹",
+            shown.saturating_sub(1),
+            cx,
+        ))
+        .child(
+            label("question-count", count.clone())
+                .text_size(size_of(12.5))
+                .text_color(theme::muted())
+                .child(count),
+        )
+        .child(turn(
+            "next-question",
+            "Next question",
+            "›",
+            (shown + 1).min(total.saturating_sub(1)),
+            cx,
+        ))
+        .into_any_element()
+}
+
+pub fn recommended(card: &Card) -> Option<usize> {
+    let primary = card.primary_action()?;
+    card.choices
+        .iter()
+        .position(|choice| primary.label.ends_with(choice.as_str()))
+}
+
+pub fn trait_of(card: &Card, index: usize) -> Option<AnyElement> {
+    let Figure::Tradeoff { options, .. } = &card.figure else {
+        return None;
+    };
+    let note = options.get(index)?.note.clone();
+    Some(
+        label(("trait", index), format!("Trait: {note}"))
+            .text_size(size_of(11.5))
+            .text_color(theme::quiet())
+            .child(note)
+            .into_any_element(),
+    )
+}
+
+pub fn tradeoff_map(card: &Card, x: &str, y: &str, options: &[Spot]) -> AnyElement {
+    let best = recommended(card).and_then(|index| card.choices.get(index));
+    let spots = options.iter().enumerate().map(|(index, spot)| {
+        let lit = best == Some(&spot.label);
+        let values = format!("{x} {} · {y} {}", spot.x, spot.y);
+        let name = if lit {
+            format!(
+                "Recommended: {}, {x} {}, {y} {}",
+                spot.label, spot.x, spot.y
+            )
+        } else {
+            format!("Option: {}", spot.label)
+        };
+        let color = if lit { theme::accent() } else { theme::muted() };
+        label(("spot", index), name)
+            .absolute()
+            .left(relative(spot.x * 0.72))
+            .top(px((1.0 - spot.y) * 110.0))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(5.0))
+                    .child(
+                        div()
+                            .size(px(if lit { 10.0 } else { 7.0 }))
+                            .rounded_full()
+                            .bg(color),
+                    )
+                    .child(
+                        div()
+                            .text_size(size_of(12.0))
+                            .text_color(color)
+                            .child(spot.label.clone()),
+                    ),
+            )
+            .children(lit.then(|| mono(values, 11.0).text_color(theme::accent())))
+    });
+    let axis = |id: &'static str, name: &str, arrow: &str| {
+        label(id, format!("Axis: {name}"))
+            .text_size(size_of(11.0))
+            .text_color(theme::quiet())
+            .child(format!("{name} {arrow}"))
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(3.0))
+        .child(axis("axis-y", y, "↑"))
+        .child(
+            div()
+                .relative()
+                .h(px(150.0))
+                .border_l_1()
+                .border_b_1()
+                .border_color(theme::hairline_strong())
+                .children(spots),
+        )
+        .child(div().flex().justify_end().child(axis("axis-x", x, "→")))
+        .into_any_element()
+}
+
+pub fn allowance_bars(rows: &[Fact]) -> Vec<AnyElement> {
+    rows.iter()
+        .enumerate()
+        .map(|(index, fact)| {
+            let (share, note) = fact.value.split_once('%').unwrap_or_default();
+            let filled = share.parse::<f32>().unwrap_or(0.0).clamp(0.0, 100.0) / 100.0;
+            let color = if fact.tone == Tone::Lava {
+                tone_color(fact.tone)
+            } else {
+                theme::accent()
+            };
+            let value = format!("{share}% · {}", note.trim_start_matches(", "));
+            label(("figure-line", index), fact.spoken())
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .w(px(60.0))
+                        .text_size(size_of(13.0))
+                        .child(fact.label.clone()),
+                )
+                .child(
+                    control(
+                        ("allowance", index),
+                        Role::Meter,
+                        format!("Allowance bar: {}", fact.label),
+                    )
+                    .flex_1()
+                    .h(px(8.0))
+                    .rounded_full()
+                    .bg(theme::hover())
+                    .child(div().h_full().w(relative(filled)).rounded_full().bg(color)),
+                )
+                .child(mono(value, 11.5).text_color(color))
+                .into_any_element()
+        })
+        .collect()
+}
+
+pub fn command_box(shell: &str, cx: &mut Context<Shell>) -> AnyElement {
+    let command = shell.to_owned();
+    let shown = mask(shell);
+    div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(mono("$".to_owned(), 12.5).text_color(theme::accent()))
+        .child(
+            label("command", shown.clone())
+                .flex_1()
+                .min_w_0()
+                .font_family(theme::MONO)
+                .text_size(size_of(12.5))
+                .child(shown),
+        )
+        .child(
+            button("copy-command", "Copy command")
+                .px(px(8.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .text_size(size_of(12.0))
+                .child("Copy")
+                .on_click(cx.listener(move |_, _, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                })),
+        )
+        .into_any_element()
+}
+
+fn row_label(text: &str) -> gpui::Div {
+    div()
+        .w(px(70.0))
+        .flex_none()
+        .text_size(size_of(10.5))
+        .text_color(theme::quiet())
+        .child(text.to_uppercase())
+}
+
+fn place(value: &str) -> gpui::Div {
+    let value = mask(value);
+    let (before, folder) = value
+        .split_once("folder ")
+        .map_or((value.as_str(), None), |(before, folder)| {
+            (before, Some(folder.to_owned()))
+        });
+    let before = before.replacen(", ", " · ", 1);
+    let mut letters = before.chars();
+    let words = letters.next().map_or_else(String::new, |first| {
+        first.to_uppercase().chain(letters).collect()
+    });
+    div()
+        .flex()
+        .gap(px(4.0))
+        .child(match folder {
+            Some(_) => format!("{words}folder"),
+            None => words,
+        })
+        .children(folder.map(|folder| mono(folder, 12.5)))
+}
+
+pub fn required_lead(card: &Card) -> AnyElement {
+    let lead = mask(&card.lead);
+    let (head, why) = lead
+        .split_once(". ")
+        .map_or((lead.clone(), None), |(head, why)| {
+            (format!("{head}."), Some(why.to_owned()))
+        });
+    let why = why.map(|why| {
+        label("why-you", format!("Why you: {why}"))
+            .flex()
+            .gap(px(8.0))
+            .child(row_label("Why you"))
+            .child(div().flex_1().min_w_0().child(why))
+    });
+    let targets = card.facts.iter().enumerate().map(|(index, fact)| {
+        label(("fact", index), fact.spoken())
+            .flex()
+            .gap(px(8.0))
+            .child(row_label(&fact.label))
+            .child(place(&fact.value))
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(6.0))
+        .text_size(size_of(13.0))
+        .child(
+            label("lead", lead)
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(icon("alert", 14.0, theme::ember()))
+                .child(head),
+        )
+        .children(why)
+        .children(targets)
+        .into_any_element()
+}
+
+pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    card.details
+        .iter()
+        .enumerate()
+        .skip(1)
+        .map(|(index, detail)| {
+            let yours = detail.label.ends_with("you need to");
+            let glyph = if yours {
+                "alert"
+            } else if detail.label.starts_with("Steps only") {
+                "secrets"
+            } else {
+                "crew"
+            };
+            let tone = if yours {
+                theme::ember()
+            } else {
+                theme::quiet()
+            };
+            let rows = detail.lines.iter().enumerate().map(|(position, text)| {
+                let id = index * 100 + position;
+                let command = text.strip_prefix("Run ").map(str::to_owned);
+                let text = mask(text);
+                let note = detail.notes.get(position).filter(|note| !note.is_empty());
+                let run = command.clone().map(|command| {
+                    button(("run", id), "Run in Terminal")
+                        .gap(px(5.0))
+                        .px(px(8.0))
+                        .border_1()
+                        .border_color(theme::hairline())
+                        .text_size(size_of(12.0))
+                        .child(icon("terminal", 12.0, theme::text()))
+                        .child("Run in Terminal")
+                        .on_click(cx.listener(move |shell, _, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                            shell.set_notice(Some(format!("Copied {command}")), cx);
+                        }))
+                });
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.0))
+                    .child(icon(
+                        if command.is_some() { "terminal" } else { glyph },
+                        13.0,
+                        tone,
+                    ))
+                    .child(
+                        label(("detail-line", id), text.clone())
+                            .flex_1()
+                            .min_w_0()
+                            .text_size(size_of(13.0))
+                            .child(text),
+                    )
+                    .children(note.map(|note| {
+                        label(("note", id), note.clone())
+                            .font_family(theme::MONO)
+                            .text_size(size_of(11.0))
+                            .text_color(theme::quiet())
+                            .child(note.clone())
+                    }))
+                    .children(run)
+            });
+            div()
+                .flex()
+                .flex_col()
+                .flex_none()
+                .gap(px(5.0))
+                .p(px(10.0))
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(if yours {
+                    theme::ember().opacity(0.5)
+                } else {
+                    theme::hairline()
+                })
+                .child(
+                    control(("strip", index), Role::Heading, detail.label.clone())
+                        .text_size(size_of(10.5))
+                        .text_color(tone)
+                        .child(detail.label.to_uppercase()),
+                )
+                .children(rows)
+                .into_any_element()
+        })
+        .collect()
+}

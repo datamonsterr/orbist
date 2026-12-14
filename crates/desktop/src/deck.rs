@@ -30,6 +30,39 @@ pub enum Answer {
     Free,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum CardSize {
+    #[default]
+    Usual,
+    Wide,
+    Full,
+    Maximized,
+}
+
+impl CardSize {
+    pub const ALL: [Self; 4] = [Self::Usual, Self::Wide, Self::Full, Self::Maximized];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Usual => "Usual",
+            Self::Wide => "Wide",
+            Self::Full => "Full",
+            Self::Maximized => "Maximized",
+        }
+    }
+
+    #[must_use]
+    pub const fn width(self) -> f32 {
+        match self {
+            Self::Usual => 680.0,
+            Self::Wide => 820.0,
+            Self::Full => 1000.0,
+            Self::Maximized => f32::MAX,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default)]
 pub struct Deck {
     pub view: CardView,
@@ -40,7 +73,8 @@ pub struct Deck {
     open_details: HashSet<(String, usize)>,
     aside: HashSet<String>,
     seen: HashSet<String>,
-    maximized: bool,
+    size: CardSize,
+    steps: HashMap<String, usize>,
 }
 
 impl Deck {
@@ -185,10 +219,32 @@ impl Deck {
 
     #[must_use]
     pub fn maximized(&self) -> bool {
-        self.maximized
+        self.size == CardSize::Maximized
     }
 
     pub fn toggle_maximized(&mut self) {
-        self.maximized = !self.maximized;
+        self.size = if self.maximized() {
+            CardSize::Usual
+        } else {
+            CardSize::Maximized
+        };
+    }
+
+    #[must_use]
+    pub fn size(&self) -> CardSize {
+        self.size
+    }
+
+    pub fn set_size(&mut self, size: CardSize) {
+        self.size = size;
+    }
+
+    #[must_use]
+    pub fn step(&self, id: &str) -> Option<usize> {
+        self.steps.get(id).copied()
+    }
+
+    pub fn set_step(&mut self, id: &str, step: usize) {
+        self.steps.insert(id.to_owned(), step);
     }
 }

@@ -60,6 +60,7 @@ embedded![
     "icons/pulse.svg",
     "icons/runbooks.svg",
     "icons/search.svg",
+    "icons/send.svg",
     "icons/secrets.svg",
     "icons/server.svg",
     "icons/sliders.svg",

@@ -70,7 +70,6 @@ async fn retain_window_evidence() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E30"]
 async fn filter_before_ranking() -> Result {
     for (key, value) in [
         ("enabled", "false"),
@@ -108,7 +107,6 @@ async fn filter_before_ranking() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E31"]
 async fn protect_reserved_accounts() -> Result {
     for (task, mode, winner) in [
         ("crew", "Auto", "b"),

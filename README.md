@@ -2,7 +2,7 @@
 
 Use Global for a briefing across projects. Switch tabs to continue a project’s own conversation. Pair a worker over Tailscale, set what it may run, and let the first mate place work. Routine progress stays on the board. Decisions that need you come back to the conversation.
 
-**Foundation stage.** This repository contains Rust libraries, compatibility tests, the GPUI design and both native [mobile apps](docs/mobile.md) imported from the pinned fork. Start with the local sample on iPhone/iPad (iOS 18+, SwiftUI) or Android (10+, Kotlin/Compose). Live use needs the Rust coordinator. The desktop, coordinator transport, configuration sync and agent execution remain to be built.
+**Foundation stage.** Try the [local sample](docs/mobile.md#run-the-sample) on iPhone or iPad (iOS 18+) or Android 10+. On Unix, [pair with the Rust companion](docs/mobile.md#pair-with-a-computer) to exchange messages, answer questions and annotate notes. A person replies from the terminal. The GPUI desktop, production coordinator, configuration sync and agent execution remain to be built.
 
 [Product requirements](docs/product.md) · [Migration inventory](docs/infinitary-coverage.md) · [GPUI design](design/gpui-redesign/design.md) · [Interactive reference](design/gpui-redesign/orbist.html) · [Brand and mark](design/gpui-redesign/canvas/Brand.dc.html)
 

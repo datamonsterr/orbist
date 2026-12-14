@@ -54,7 +54,7 @@ pub use registry::{
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
 pub use spec::{
     Layout, Published, SpecError, layout, maintenance, private_instructions, publish_spec,
-    record_outcome, save_instructions, set_maintenance, spec_digest,
+    record_outcome, replace_spec, save_instructions, set_maintenance, spec_digest,
 };
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,

@@ -5391,6 +5391,7 @@ dependencies = [
  "orbist-policy",
  "orbist-protocol",
  "orbist-store",
+ "rustix",
  "secrecy",
  "serde",
  "serde_json",

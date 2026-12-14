@@ -4,7 +4,7 @@ mod support;
 
 use std::{fs, sync::atomic::Ordering};
 
-use orbist_engine::work::{Published, SpecError, publish_spec, spec_digest};
+use orbist_engine::work::{Published, SpecError, publish_spec, replace_spec, spec_digest};
 use support::{DIE_BEFORE_ACKNOWLEDGMENT, DIE_BEFORE_COMMIT, boot, scratch};
 
 #[test]
@@ -65,4 +65,41 @@ fn protect_spec_edits_when_the_disk_refuses_the_write() {
     );
     let mode = fs::metadata(&spec).unwrap().permissions().mode();
     assert_eq!(mode & 0o777, 0o640);
+}
+
+#[test]
+fn a_write_after_the_last_check_is_never_overwritten() {
+    let path = scratch("spec-race");
+    let spec = path.join("spec.md");
+    let base = spec_digest("old\n");
+    fs::write(&spec, "human\n").unwrap();
+
+    assert!(matches!(
+        replace_spec(&spec, &base, "new\n"),
+        Err(SpecError::Conflict)
+    ));
+    assert_eq!(fs::read_to_string(&spec).unwrap(), "human\n");
+    assert!(matches!(
+        replace_spec(&spec, &spec_digest(""), "new\n"),
+        Err(SpecError::Conflict)
+    ));
+    assert_eq!(fs::read_to_string(&spec).unwrap(), "human\n");
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
+
+    replace_spec(&spec, &spec_digest("human\n"), "merged\n").unwrap();
+    assert_eq!(fs::read_to_string(&spec).unwrap(), "merged\n");
+    assert_eq!(fs::read_dir(&path).unwrap().count(), 1);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_new_spec_gets_ordinary_permissions() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let path = scratch("spec-new");
+    let (spec, plain) = (path.join("spec.md"), path.join("plain.md"));
+    replace_spec(&spec, &spec_digest(""), "new\n").unwrap();
+    fs::write(&plain, "new\n").unwrap();
+    let mode = |file| fs::metadata(file).unwrap().permissions().mode();
+    assert_eq!(mode(&spec), mode(&plain));
 }

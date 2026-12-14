@@ -1,0 +1,16 @@
+#![allow(clippy::expect_used)]
+
+use std::process::Command;
+
+#[test]
+fn the_installed_binary_runs_headless_as_installers_say() {
+    let ran = Command::new(env!("CARGO_BIN_EXE_orbist"))
+        .args(["--headless", "--help"])
+        .env_remove("DISPLAY")
+        .env_remove("WAYLAND_DISPLAY")
+        .output()
+        .expect("the binary runs");
+    let text = String::from_utf8_lossy(&ran.stdout);
+    assert!(ran.status.success(), "{ran:?}");
+    assert!(text.contains("coordinator"), "{text}");
+}

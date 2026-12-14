@@ -91,7 +91,23 @@ fn run_window(home: Rc<Home>) {
     });
 }
 
+fn headless() -> Option<ExitCode> {
+    let mut arguments = std::env::args_os().skip(1);
+    if arguments.next()? != "--headless" {
+        return None;
+    }
+    let mut rest: Vec<_> = arguments.collect();
+    if rest.is_empty() {
+        rest.push("coordinator".into());
+    }
+    let program = std::iter::once("orbist --headless".into());
+    Some(orbist_headless::start(program.chain(rest)))
+}
+
 fn main() -> ExitCode {
+    if let Some(ran) = headless() {
+        return ran;
+    }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments
         .iter()

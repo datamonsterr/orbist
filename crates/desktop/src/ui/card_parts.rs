@@ -106,12 +106,11 @@ pub fn question(
             .then(|| choices.take())
             .flatten()
             .unwrap_or_default();
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(4.0))
-            .child(row)
-            .children(under.into_iter().map(|choice| div().pl(px(22.0)).child(choice)))
+        div().flex().flex_col().gap(px(4.0)).child(row).children(
+            under
+                .into_iter()
+                .map(|choice| div().pl(px(22.0)).child(choice)),
+        )
     });
     div()
         .flex()

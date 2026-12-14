@@ -20,6 +20,7 @@ gpui-component = "0.13"
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "wayland", "x11"] }
 orbist-domain = { path = "../domain" }
 orbist-engine = { path = "../engine" }
+orbist-headless = { path = "../headless" }
 orbist-fleet = { path = "../fleet" }
 orbist-protocol = { path = "../protocol" }
 orbist-store = { path = "../store" }

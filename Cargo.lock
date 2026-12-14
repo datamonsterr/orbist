@@ -3442,6 +3442,7 @@ dependencies = [
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",
+ "orbist-headless",
  "orbist-protocol",
  "orbist-store",
  "qrcodegen",

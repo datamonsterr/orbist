@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use orbist_engine::execution::{Refused, Request, Scrubber, payload, redeem, setting};
+use orbist_engine::execution::{Refused, Request, Scrubber, held_reason, payload, redeem, setting};
 use orbist_fleet::{CONSENT_GATE, CustodyError, Handle, approvals};
 use orbist_net::Transport;
 use orbist_policy::Permission;
@@ -15,6 +15,7 @@ use crate::{
 mod briefs;
 pub(crate) mod execution;
 mod notices;
+pub(crate) mod operations;
 pub(crate) mod recovery;
 pub(crate) mod settings;
 mod work;
@@ -314,6 +315,40 @@ impl Sim {
         Ok(redeemed.chain(payload.cloned()).collect())
     }
 
+    fn coordinate(&mut self, device: &str, action: Action<'_>) -> Result<bool, Unsupported> {
+        match action {
+            Action::Invoke(task, effect)
+                if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? => {}
+            Action::CreateProject(name, summary) => self.create_project(name, summary)?,
+            Action::Brief(_) => self.brief(device)?,
+            Action::Dispatch(project, task) => self.dispatch(device, project, task)?,
+            Action::Fault(fault) => self.fault(device, fault)?,
+            Action::Restrict(subject, reason)
+                if !self.world.gated.contains(subject)
+                    && (operations::consent(reason).is_none()
+                        || self.world.is_project(subject)) =>
+            {
+                self.restrict_project(subject, reason)?;
+            }
+            Action::Grant(subject, capability) => {
+                self.grant_subject(subject, capability)?;
+                return Ok(false);
+            }
+            Action::Start(task, worker) => self.start(task, worker)?,
+            Action::Publish(id, _) => {
+                self.publish(device, id);
+            }
+            Action::Follow(tab, task, notice) => self.follow(device, tab, task, notice)?,
+            Action::Back => self.back(device)?,
+            Action::Block(task, question) => self.block(task, question)?,
+            Action::Resolve(id, event) if self.settle_notice(id, event)? => {}
+            Action::Close(_) => {}
+            Action::Reply(task, question) => self.reply(task, question)?,
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         let revoked = self.nodes.get(device).is_some_and(|node| {
@@ -322,32 +357,8 @@ impl Sim {
         if revoked {
             self.world.revoked.insert(device.to_owned());
         }
-        match action {
-            Action::Invoke(task, effect)
-                if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? =>
-            {
-                return Ok(());
-            }
-            Action::CreateProject(name, summary) => return self.create_project(name, summary),
-            Action::Brief(_) => return self.brief(device),
-            Action::Dispatch(project, task) => return self.dispatch(device, project, task),
-            Action::Fault(fault) => return self.fault(device, fault),
-            Action::Restrict(subject, reason) if !self.world.gated.contains(subject) => {
-                return self.restrict_project(subject, reason);
-            }
-            Action::Grant(subject, capability) => self.grant_subject(subject, capability)?,
-            Action::Start(task, worker) => return self.start(task, worker),
-            Action::Publish(id, _) => {
-                self.publish(device, id);
-                return Ok(());
-            }
-            Action::Follow(tab, task, notice) => return self.follow(device, tab, task, notice),
-            Action::Back => return self.back(device),
-            Action::Block(task, question) => return self.block(task, question),
-            Action::Resolve(id, event) if self.settle_notice(id, event)? => return Ok(()),
-            Action::Close(_) => return Ok(()),
-            Action::Reply(task, question) => return self.reply(task, question),
-            _ => {}
+        if self.coordinate(device, action)? {
+            return Ok(());
         }
         let world = &mut self.world;
         match action {
@@ -392,21 +403,28 @@ impl Sim {
                 let payload =
                     payload(&journal, &self.coordinator, device, task).map_err(|_| FAILED)?;
                 world.payloads.insert(device.to_owned(), payload);
-                execution::invoke(world, device, effect)
+                execution::invoke(world, device, task, effect)
             }
             Action::Grant(task, capability) => {
                 world.bound.insert(capability.to_owned(), task.to_owned());
                 world.grant(device, capability, task)
             }
-            Action::Restrict(effect, change) => execution::restrict(world, device, effect, change),
+            Action::Restrict(effect, change) => match operations::consent(change) {
+                Some(outcome) => world.withhold(device, effect, outcome),
+                None => execution::restrict(world, device, effect, change),
+            },
+            Action::Mutate(effect, change) => {
+                world.mutate(effect, change);
+                Ok(())
+            }
             Action::IdentityFault(fault) => {
                 world.faults.insert(device.to_owned(), fault.to_owned());
                 Ok(())
             }
             Action::Reconcile(effect) => execution::settle(world, device, effect),
             Action::RaceCalls(effect, first, second) => {
-                execution::invoke(world, first, effect)?;
-                execution::invoke(world, second, effect)
+                execution::invoke(world, first, "t", effect)?;
+                execution::invoke(world, second, "t", effect)
             }
             _ => Err(Unsupported("action")),
         }
@@ -448,6 +466,10 @@ impl Sim {
             Record::Writers => Ok(world.writers(device)),
             Record::PeakWriters => Ok(vec![world.peak_writers.to_string()]),
             Record::Recovery("promotion") => Ok(world.promotion.clone()),
+            Record::Recovery(task) => Ok(held_reason(&world.journal(device)?, task)
+                .map_err(|_| FAILED)?
+                .into_iter()
+                .collect()),
             Record::Refusals => listed(&world.refusals),
             Record::Results => listed(&world.results),
             Record::Requests => world.request_texts(device),
@@ -461,7 +483,7 @@ impl Sim {
             Record::Disclosures => self.disclosures(device),
             Record::Logs => Ok(world.log.clone()),
             Record::Effects => Ok(world.service.effects(device, &world.home)),
-            Record::Prompts => Ok(Vec::new()),
+            Record::Prompts => Ok(world.prompts.clone()),
             _ => Err(Unsupported("history")),
         }
     }

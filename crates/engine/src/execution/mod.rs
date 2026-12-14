@@ -14,7 +14,10 @@ pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
 };
-pub use gate::{Refused, Request, approve, commit, queue, queued, redeem, scope_of};
+pub use gate::{
+    Consent, Refused, Request, approve, commit, held_reason, hold, queue, queued, redeem, scope_of,
+    withhold,
+};
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};

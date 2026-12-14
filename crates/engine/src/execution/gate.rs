@@ -2,9 +2,10 @@ use orbist_fleet::{
     Admission, Coordinator, Custodian, CustodyError, Durable, EffectError, EffectRecord, Handle,
     OrderError, ReplicaError, commit_intent, effect, spending, standing,
 };
-use orbist_policy::{Operation, Permission};
+use orbist_policy::{Grant, Lifetime, Operation, Permission};
 use orbist_protocol::{PeerIdentity, Timestamp};
 use secrecy::SecretString;
+use serde::{Deserialize, Serialize};
 
 use crate::journal;
 
@@ -17,12 +18,26 @@ pub struct Request<'a> {
     pub verified: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, thiserror::Error)]
+pub enum Consent {
+    #[error("withheld")]
+    Withheld,
+    #[error("denied")]
+    Denied,
+    #[error("timeout")]
+    Timeout,
+    #[error("unavailable")]
+    Unavailable,
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Refused {
     #[error("policy denies this operation")]
     Denied,
     #[error("authority could not be verified at invocation")]
     Unverifiable,
+    #[error("consent was {0}")]
+    Consent(Consent),
     #[error(transparent)]
     Custody(#[from] CustodyError),
     #[error(transparent)]
@@ -37,8 +52,56 @@ pub fn scope_of(operation: &Operation) -> Result<String, serde_json::Error> {
     serde_json::to_string(operation)
 }
 
-pub fn approve(journal: &mut impl Durable, effect: &str, scope: &str) -> Result<(), ReplicaError> {
-    orbist_fleet::approve(journal, effect, scope)
+fn consent_key(effect: &str) -> String {
+    format!("consent/{effect}")
+}
+
+fn always_key(scope: &str) -> String {
+    format!("always:{scope}")
+}
+
+pub fn approve(
+    journal: &mut impl Durable,
+    effect: &str,
+    grant: &Grant,
+) -> Result<(), ReplicaError> {
+    let scope = scope_of(grant.operation())?;
+    let approval = match grant.lifetime() {
+        Lifetime::Once => effect.to_owned(),
+        Lifetime::Always => always_key(&scope),
+    };
+    orbist_fleet::approve(journal, &approval, &scope)?;
+    journal.record(&[journal::delete(consent_key(effect))])
+}
+
+pub fn withhold(
+    journal: &mut impl Durable,
+    effect: &str,
+    outcome: Consent,
+) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(consent_key(effect), &outcome)?])
+}
+
+pub fn hold(
+    journal: &mut impl Durable,
+    task: &str,
+    effect: &str,
+    outcome: Consent,
+) -> Result<(), ReplicaError> {
+    journal.record(&[
+        journal::delete(queued_key(effect)),
+        journal::put(journal::held_key(task), &(task, outcome.to_string()))?,
+    ])
+}
+
+pub fn held_reason(journal: &impl Durable, task: &str) -> Result<Option<String>, ReplicaError> {
+    let held: Option<(String, String)> = journal::read(journal, &journal::held_key(task))?;
+    Ok(held.map(|(_, reason)| reason))
+}
+
+fn allowed_always(journal: &impl Durable, request: &Request<'_>) -> bool {
+    let approval = always_key(request.scope);
+    standing(journal, &approval, request.scope, request.now).is_ok()
 }
 
 fn admissible(request: &Request<'_>) -> Result<(), Refused> {
@@ -71,10 +134,13 @@ pub fn queued(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
 
 pub fn commit(journal: &mut impl Durable, request: &Request<'_>) -> Result<Admission, Refused> {
     admissible(request)?;
+    if let Some(outcome) = journal::read(journal, &consent_key(request.effect))? {
+        return Err(Refused::Consent(outcome));
+    }
     let recorded = effect(journal, request.effect)?;
     let retry = recorded.as_ref().is_some_and(EffectRecord::awaits_retry);
     let mut alongside = Vec::new();
-    if request.permission == Permission::Ask {
+    if request.permission == Permission::Ask && !allowed_always(journal, request) {
         if retry {
             standing(journal, request.effect, request.scope, request.now)?;
         } else {
@@ -107,7 +173,7 @@ pub fn redeem<'a>(
     handle: &Handle,
 ) -> Result<&'a SecretString, Refused> {
     admissible(request)?;
-    if request.permission == Permission::Ask {
+    if request.permission == Permission::Ask && !allowed_always(journal, request) {
         standing(journal, request.effect, request.scope, request.now)?;
     }
     let now = Timestamp(request.now);

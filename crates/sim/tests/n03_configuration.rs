@@ -220,7 +220,6 @@ async fn prevent_assignment_reuse() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E18"]
 async fn hold_unapproved_change() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["withheld", "denied", "timeout", "unavailable"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
@@ -237,7 +236,6 @@ async fn hold_unapproved_change() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E19"]
 async fn invalidate_grant_before_effect() -> Result<(), Box<dyn std::error::Error>> {
     for change in ["policy", "input", "target"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

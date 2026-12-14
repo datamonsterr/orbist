@@ -15,6 +15,7 @@ use secrecy::SecretString;
 use crate::journey::{
     Unsupported,
     execution::Service,
+    operations::Operations,
     recovery::Checkpoints,
     settings::{Machine, Settings},
 };
@@ -72,6 +73,8 @@ pub(crate) struct World {
     pub(crate) payloads: BTreeMap<String, Vec<String>>,
     pub(crate) log: Vec<String>,
     pub(crate) revoked: BTreeSet<String>,
+    pub(crate) operations: Operations,
+    pub(crate) prompts: Vec<String>,
     pub(crate) machines: BTreeMap<String, Machine>,
     pub(crate) refusals: BTreeMap<String, Vec<String>>,
     pub(crate) results: BTreeMap<String, Vec<String>>,
@@ -256,6 +259,10 @@ impl World {
                 .cloned()
                 .unwrap_or_default(),
         }
+    }
+
+    pub(crate) fn is_project(&self, subject: &str) -> bool {
+        self.projects.iter().any(|known| known == subject)
     }
 
     pub(crate) fn order(&self, device: &str, task: &str) -> Option<&TaskOrder> {

@@ -216,8 +216,7 @@ impl World {
         if self.service.crashed_at([device, device], "before approval") {
             return Ok(());
         }
-        let mut journal = self.journal(device)?;
-        tolerate_unacknowledged(&approve(&mut journal, approval, mode))
+        self.approve(device, approval, mode)
     }
 
     pub(super) fn consume(&mut self, device: &str, approval: &str) -> Result<(), Unsupported> {
@@ -265,7 +264,7 @@ impl World {
 
     pub(super) fn replay(&mut self, device: &str, id: &str) -> Result<(), Unsupported> {
         if self.gated.contains(id) || execution::journaled(self, device, id)? {
-            execution::invoke(self, device, id)
+            execution::invoke(self, device, "t", id)
         } else {
             self.consume(device, id)
         }
@@ -365,7 +364,11 @@ impl World {
             .map_err(|_| FAILED)?
             .into_iter()
             .filter(|(approval, _)| approval == id)
-            .map(|(_, approval)| approval.scope)
+            .map(|(_, approval)| {
+                self.operations
+                    .mode(id)
+                    .map_or(approval.scope, str::to_owned)
+            })
             .collect())
     }
 

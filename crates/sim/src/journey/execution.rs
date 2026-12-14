@@ -104,7 +104,12 @@ fn system(machine: &mut Machine) -> SystemInstall<'_, Machine> {
     }
 }
 
-pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Unsupported> {
+pub(super) fn invoke(
+    world: &mut World,
+    device: &str,
+    task: &str,
+    id: &str,
+) -> Result<(), Unsupported> {
     let writer = world.writer(device)?;
     let mut journal = world.journal(device)?;
     let _unavailable = execution::queue(&mut journal, id).is_err();
@@ -116,9 +121,12 @@ pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Un
         .into_iter()
         .find(|(approval, _)| approval == id)
         .map(|(_, approval)| approval.scope);
+    let scope = world
+        .operations
+        .scope(id, approved.unwrap_or_else(|| id.to_owned()))?;
     let request = Request {
         effect: id,
-        scope: approved.as_deref().unwrap_or(id),
+        scope: &scope,
         permission: if world.gated.contains(id) {
             Permission::Ask
         } else {
@@ -144,7 +152,13 @@ pub(super) fn invoke(world: &mut World, device: &str, id: &str) -> Result<(), Un
             }
         }
         Err(Refused::Unverifiable) => return world.refuse(device, "unverifiable"),
+        Err(Refused::Consent(outcome)) => {
+            return execution::hold(&mut journal, task, id, outcome).map_err(|_| FAILED);
+        }
         Err(Refused::Order(refusal)) => {
+            if matches!(refusal, OrderError::OutOfScope) {
+                world.prompts.push(id.to_owned());
+            }
             return match refusal {
                 OrderError::Unknown => Ok(()),
                 refusal => world.settle_order(device, &Err(refusal)),

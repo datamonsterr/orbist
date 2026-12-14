@@ -12,6 +12,7 @@ orbist-domain = { path = "../domain" }
 orbist-engine = { path = "../engine" }
 orbist-fleet = { path = "../fleet" }
 orbist-net = { path = "../net" }
+orbist-policy = { path = "../policy" }
 orbist-protocol = { path = "../protocol" }
 orbist-store = { path = "../store" }
 serde_json = "1"

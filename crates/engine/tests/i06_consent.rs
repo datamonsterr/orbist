@@ -7,10 +7,12 @@ use std::{error::Error, fmt};
 
 use orbist_domain::recovery::EffectOutcome;
 use orbist_engine::execution::{
-    Answer, Channel, Hook, HookError, Outbound, PreviewStore, Scrubbed, Scrubber, Settings,
-    Surface, Surfaces, Withheld, bracket, deliver, post_failures, prepare, preview, submit,
+    Answer, Channel, Hook, HookError, Outbound, PreviewStore, Refused, Request, Scrubbed, Scrubber,
+    Settings, Surface, Surfaces, Withheld, approve, bracket, commit, deliver, post_failures,
+    prepare, preview, submit,
 };
-use orbist_fleet::{ExternalService, perform};
+use orbist_fleet::{Admission, ExternalService, OrderError, approvals, effect, perform};
+use orbist_policy::Permission;
 use orbist_store::Store;
 use secrecy::SecretString;
 use serde_json::{Map, Value, json};
@@ -281,4 +283,46 @@ fn bracket_effect_hooks() {
     assert!(failures[0].contains("notify failed"));
     assert!(!failures[0].contains(CANARY));
     assert_eq!(tool.0, ["allowed"]);
+}
+
+#[test]
+fn spend_and_intent_commit_together() {
+    let path = support::scratch("gate");
+    let mut journal = Store::open(&path.join("orbist.redb")).unwrap();
+    let request = Request {
+        effect: "export",
+        scope: "report to forge",
+        permission: Permission::Ask,
+    };
+    assert!(commit(&mut journal, &request).is_err());
+    approve(&mut journal, "export", request.scope).unwrap();
+    let changed = Request {
+        scope: "report elsewhere",
+        ..request
+    };
+    assert!(matches!(
+        commit(&mut journal, &changed),
+        Err(Refused::Order(OrderError::OutOfScope))
+    ));
+    let denied = Request {
+        permission: Permission::Deny,
+        ..request
+    };
+    assert!(matches!(
+        commit(&mut journal, &denied),
+        Err(Refused::Denied)
+    ));
+    assert!(matches!(
+        commit(&mut journal, &request),
+        Ok(Admission::Invoke(_))
+    ));
+    drop(journal);
+
+    let mut journal = Store::open(&path.join("orbist.redb")).unwrap();
+    assert!(approvals(&journal).unwrap()[0].1.spent);
+    assert!(effect(&journal, "export").unwrap().is_some());
+    assert!(matches!(
+        commit(&mut journal, &request),
+        Err(Refused::Order(OrderError::Spent))
+    ));
 }

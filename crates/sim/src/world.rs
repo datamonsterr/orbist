@@ -54,6 +54,7 @@ pub(crate) struct World {
     projects: Vec<String>,
     pub(crate) checkpoints: Checkpoints,
     pub(crate) service: Service,
+    pub(crate) gated: BTreeSet<String>,
     pub(crate) refusals: BTreeMap<String, Vec<String>>,
     pub(crate) results: BTreeMap<String, Vec<String>>,
     pub(crate) fence: Option<Fence>,

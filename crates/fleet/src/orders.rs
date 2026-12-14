@@ -1,4 +1,4 @@
-use orbist_store::Scope;
+use orbist_store::{Change, Scope};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -68,18 +68,33 @@ pub fn revoke(log: &mut impl Durable, approval: &str) -> Result<(), OrderError> 
     Ok(save(log, approval, &record)?)
 }
 
-pub fn spend(log: &mut impl Durable, approval: &str, operation: &str) -> Result<(), OrderError> {
-    let mut record = load(log, approval)?;
+pub fn standing(
+    log: &impl Durable,
+    approval: &str,
+    operation: &str,
+) -> Result<Approval, OrderError> {
+    let record = load(log, approval)?;
     if record.revoked {
         Err(OrderError::Revoked)
-    } else if record.spent {
-        Err(OrderError::Spent)
     } else if record.scope != operation {
         Err(OrderError::OutOfScope)
     } else {
-        record.spent = true;
-        Ok(save(log, approval, &record)?)
+        Ok(record)
     }
+}
+
+pub fn spending(log: &impl Durable, approval: &str, operation: &str) -> Result<Change, OrderError> {
+    let mut record = standing(log, approval, operation)?;
+    if record.spent {
+        return Err(OrderError::Spent);
+    }
+    record.spent = true;
+    Ok(put(Scope::Approvals, approval, &record, 0)?)
+}
+
+pub fn spend(log: &mut impl Durable, approval: &str, operation: &str) -> Result<(), OrderError> {
+    let change = spending(log, approval, operation)?;
+    Ok(log.record(&[change])?)
 }
 
 fn load(log: &impl Durable, approval: &str) -> Result<Approval, OrderError> {

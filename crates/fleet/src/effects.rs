@@ -1,5 +1,5 @@
 use orbist_domain::recovery::{EffectDecision, EffectOutcome, recover_effect};
-use orbist_store::Scope;
+use orbist_store::{Change, Scope};
 use serde::{Deserialize, Serialize};
 
 use crate::{
@@ -37,10 +37,86 @@ pub struct EffectRecord {
     pub operation: String,
     pub trail: Vec<EffectPhase>,
     pub result: Option<String>,
+    #[serde(default)]
+    pub retrying: bool,
+}
+
+impl EffectRecord {
+    #[must_use]
+    pub fn awaits_retry(&self) -> bool {
+        self.result.is_none() && !self.retrying && self.trail.last() == Some(&EffectPhase::Absent)
+    }
+}
+
+#[derive(Debug)]
+#[must_use]
+pub struct Committed {
+    id: String,
+    record: EffectRecord,
+}
+
+#[derive(Debug)]
+pub enum Admission {
+    Invoke(Committed),
+    Recorded(String),
 }
 
 pub fn effect(journal: &impl Durable, id: &str) -> Result<Option<EffectRecord>, ReplicaError> {
     find(journal, Scope::Effects, id)
+}
+
+pub fn commit_intent(
+    journal: &mut impl Durable,
+    id: &str,
+    operation: &str,
+    alongside: &[Change],
+) -> Result<Admission, EffectError> {
+    let record = match effect(journal, id)? {
+        None => {
+            let record = EffectRecord {
+                operation: operation.to_owned(),
+                trail: vec![EffectPhase::Intent],
+                result: None,
+                retrying: false,
+            };
+            let mut changes = vec![put(Scope::Effects, id, &record, 0)?];
+            changes.extend_from_slice(alongside);
+            journal.record(&changes)?;
+            record
+        }
+        Some(record) if record.operation != operation => return Err(EffectError::Changed),
+        Some(_) if !alongside.is_empty() => return Err(EffectError::Held),
+        Some(EffectRecord {
+            result: Some(result),
+            ..
+        }) => return Ok(Admission::Recorded(result)),
+        Some(record) if record.awaits_retry() => {
+            let record = EffectRecord {
+                retrying: true,
+                ..record
+            };
+            save(journal, id, &record)?;
+            record
+        }
+        Some(_) => return Err(EffectError::Held),
+    };
+    Ok(Admission::Invoke(Committed {
+        id: id.to_owned(),
+        record,
+    }))
+}
+
+pub fn invoke(
+    journal: &mut impl Durable,
+    service: &mut impl ExternalService,
+    committed: Committed,
+) -> Result<String, EffectError> {
+    let Committed { id, record } = committed;
+    let result = service
+        .invoke(&id, &record.operation)
+        .ok_or(EffectError::Held)?;
+    confirm(journal, &id, record, result.clone())?;
+    Ok(result)
 }
 
 pub fn perform(
@@ -49,27 +125,10 @@ pub fn perform(
     id: &str,
     operation: &str,
 ) -> Result<String, EffectError> {
-    let record = match effect(journal, id)? {
-        None => {
-            let record = EffectRecord {
-                operation: operation.to_owned(),
-                trail: vec![EffectPhase::Intent],
-                result: None,
-            };
-            save(journal, id, &record)?;
-            record
-        }
-        Some(record) if record.operation != operation => return Err(EffectError::Changed),
-        Some(EffectRecord {
-            result: Some(result),
-            ..
-        }) => return Ok(result),
-        Some(record) if record.trail.last() == Some(&EffectPhase::Absent) => record,
-        Some(_) => return Err(EffectError::Held),
-    };
-    let result = service.invoke(id, operation).ok_or(EffectError::Held)?;
-    confirm(journal, id, record, result.clone())?;
-    Ok(result)
+    match commit_intent(journal, id, operation, &[])? {
+        Admission::Invoke(committed) => invoke(journal, service, committed),
+        Admission::Recorded(result) => Ok(result),
+    }
 }
 
 pub fn reconcile(
@@ -86,8 +145,9 @@ pub fn reconcile(
         (EffectDecision::MayAttempt, _) => {
             if record.trail.last() != Some(&EffectPhase::Absent) {
                 record.trail.push(EffectPhase::Absent);
-                save(journal, id, &record)?;
             }
+            record.retrying = false;
+            save(journal, id, &record)?;
             Ok(())
         }
         (EffectDecision::PreserveSuccess, Some(result)) => {

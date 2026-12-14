@@ -212,6 +212,10 @@ impl World {
         approval: &str,
         mode: &str,
     ) -> Result<(), Unsupported> {
+        self.gated.insert(approval.to_owned());
+        if self.service.crashed_at([device, device], "before approval") {
+            return Ok(());
+        }
         let mut journal = self.journal(device)?;
         tolerate_unacknowledged(&approve(&mut journal, approval, mode))
     }
@@ -234,7 +238,7 @@ impl World {
         self.settle_order(device, &outcome)
     }
 
-    fn settle_order(
+    pub(super) fn settle_order(
         &mut self,
         device: &str,
         outcome: &Result<(), OrderError>,
@@ -255,7 +259,7 @@ impl World {
     }
 
     pub(super) fn replay(&mut self, device: &str, id: &str) -> Result<(), Unsupported> {
-        if execution::journaled(self, device, id)? {
+        if self.gated.contains(id) || execution::journaled(self, device, id)? {
             execution::invoke(self, device, id)
         } else {
             self.consume(device, id)

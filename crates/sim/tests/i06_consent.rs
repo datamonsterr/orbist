@@ -28,7 +28,6 @@ async fn gate_every_adapter() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I06-E04"]
 async fn consume_once_concurrently() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Approve("export", "once"))?;
@@ -63,7 +62,6 @@ async fn revoke_before_launch() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I06-E08"]
 async fn recover_consent_commit() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["before approval", "after consumption", "after effect"] {
         let mut sim =

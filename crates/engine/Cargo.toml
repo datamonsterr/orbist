@@ -11,6 +11,7 @@ workspace = true
 aho-corasick = "1"
 orbist-domain = { path = "../domain" }
 orbist-fleet = { path = "../fleet" }
+orbist-policy = { path = "../policy" }
 orbist-protocol = { path = "../protocol" }
 orbist-store = { path = "../store" }
 secrecy = "0.10"

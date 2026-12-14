@@ -273,7 +273,7 @@ impl Sim {
             Record::Consumed => world.consumed(device),
             Record::Held => world.held(device),
             Record::Journal(effect) => world.trail(device, effect),
-            Record::Effects => Ok(world.service.effects(device)),
+            Record::Effects => Ok(world.service.effects(device, &world.home)),
             Record::Prompts | Record::Launches => Ok(Vec::new()),
             _ => Err(Unsupported("history")),
         }

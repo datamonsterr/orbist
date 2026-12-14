@@ -18,12 +18,14 @@ pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, Membe
 pub use device::Device;
 pub use durable::{Durable, Replicated};
 pub use effects::{
-    EffectError, EffectPhase, EffectRecord, ExternalService, effect, perform, reconcile,
+    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, commit_intent,
+    effect, invoke, perform, reconcile,
 };
 pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{
     Approval, OrderError, accept_request, approvals, approve, request, requests, revoke, spend,
+    spending, standing,
 };
 pub use replica::{Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};

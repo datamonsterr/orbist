@@ -210,6 +210,11 @@ impl Sim {
                 work::ask(world, &mut self.coordinator, device, tab, kind, text)
             }
             Action::Draft(tab, text) => work::save_draft(world, &mut self.coordinator, tab, text),
+            Action::Instruct(tab, reference) => {
+                work::instruct(world, &mut self.coordinator, tab, reference)
+            }
+            Action::Select(tab) => work::select(world, &mut self.coordinator, device, tab),
+            Action::ReplaceSession(tab) => work::replace_session(world, &mut self.coordinator, tab),
             Action::Workspace(kind, _) => world.checkpoints.create(device, kind == "git"),
             Action::Edit(name, content) => world.checkpoints.edit(device, name, content),
             Action::Delete(name) => world.checkpoints.delete(device, name),
@@ -247,6 +252,9 @@ impl Sim {
             Ok(values.get(device).cloned().unwrap_or_default())
         };
         match record {
+            Record::Instructions(tab) => work::instructions(world, &self.coordinator, tab),
+            Record::Session(tab) => work::session(world, &self.coordinator, tab),
+            Record::Focus => work::focus(world, &self.coordinator, device),
             Record::Draft(tab) => work::draft(world, &self.coordinator, tab),
             Record::Tasks(tab) => work::tasks(world, &self.coordinator, tab),
             Record::Conversation(tab) => work::conversation(world, &self.coordinator, tab),

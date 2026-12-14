@@ -225,6 +225,17 @@ impl World {
         NavigationTarget::Project(ProjectId(index as u64))
     }
 
+    pub(crate) fn name(&self, target: NavigationTarget) -> String {
+        match target {
+            NavigationTarget::Global => "global".to_owned(),
+            NavigationTarget::Project(project) => usize::try_from(project.0)
+                .ok()
+                .and_then(|index| self.projects.get(index))
+                .cloned()
+                .unwrap_or_default(),
+        }
+    }
+
     pub(crate) fn open_project(&mut self, name: &str) -> NavigationTarget {
         if name != "global" && !self.projects.iter().any(|known| known == name) {
             self.projects.push(name.to_owned());

@@ -84,3 +84,63 @@ pub(super) fn conversation(
         })
         .collect())
 }
+
+pub(super) fn instruct(
+    world: &mut World,
+    home: &mut Coordinator,
+    tab: &str,
+    reference: &str,
+) -> Result<(), Unsupported> {
+    let target = world.open_project(tab);
+    work::instruct(home, target, reference).map_err(|_| FAILED)
+}
+
+pub(super) fn select(
+    world: &mut World,
+    home: &mut Coordinator,
+    device: &str,
+    tab: &str,
+) -> Result<(), Unsupported> {
+    let target = world.open_project(tab);
+    work::select(home, device, target).map_err(|_| FAILED)
+}
+
+pub(super) fn replace_session(
+    world: &mut World,
+    home: &mut Coordinator,
+    tab: &str,
+) -> Result<(), Unsupported> {
+    let target = world.open_project(tab);
+    work::replace_session(home, target)
+        .map(drop)
+        .map_err(|_| FAILED)
+}
+
+pub(super) fn instructions(
+    world: &World,
+    home: &Coordinator,
+    tab: &str,
+) -> Result<Vec<String>, Unsupported> {
+    work::instructions(home, world.target(tab)).map_err(|_| FAILED)
+}
+
+pub(super) fn session(
+    world: &World,
+    home: &Coordinator,
+    tab: &str,
+) -> Result<Vec<String>, Unsupported> {
+    let session = work::session(home, world.target(tab)).map_err(|_| FAILED)?;
+    Ok(vec![session.reference])
+}
+
+pub(super) fn focus(
+    world: &World,
+    home: &Coordinator,
+    device: &str,
+) -> Result<Vec<String>, Unsupported> {
+    Ok(work::selected(home, device)
+        .map_err(|_| FAILED)?
+        .map(|target| world.name(target))
+        .into_iter()
+        .collect())
+}

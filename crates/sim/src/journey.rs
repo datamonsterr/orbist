@@ -6,6 +6,7 @@ pub struct Unsupported(pub &'static str);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action<'a> {
+    Answer(&'a str, &'a str),
     Ask(&'a str, &'a str, &'a str),
     Batch(&'a str),
     Block(&'a str, &'a str),
@@ -15,9 +16,12 @@ pub enum Action<'a> {
     ExpireSession(&'a str),
     IdentityFault(&'a str),
     OpenHistory(&'a str),
+    Publish(&'a str, &'a str),
+    RaceAnswers(&'a str, &'a str, &'a str),
     Replay(&'a str),
     Reply(&'a str, &'a str),
     Restrict(&'a str, &'a str),
+    Seen(&'a str, &'a str),
     Slots(&'a str, &'a str),
     Start(&'a str, &'a str),
     Steer(&'a str, &'a str),
@@ -30,15 +34,19 @@ pub enum Record<'a> {
     Blocked(&'a str),
     Completed,
     Conversation(&'a str),
+    Decisions,
     Disclosures,
+    Effects,
     File(&'a str),
     Inbox(&'a str),
     Queue,
+    Receipts(&'a str),
     Recovery(&'a str),
     Refusals,
     Resumes(&'a str),
     Running,
     Tasks(&'a str),
+    Unread,
 }
 
 impl Sim {

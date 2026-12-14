@@ -6,6 +6,7 @@ use gpui::{
 use gpui_component::TitleBar;
 
 use super::Shell;
+use super::boards::{self, Head};
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::settings_blocks;
 use crate::keys::Command;
@@ -594,6 +595,12 @@ fn header(cx: &mut Context<Shell>) -> TitleBar {
             .flex()
             .items_center()
             .gap(px(10.0))
+            .child(
+                button("leave-settings", "Back to the workspace")
+                    .p(px(4.0))
+                    .child(icon("back", 14.0, theme::muted()))
+                    .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
+            )
             .child(div().text_size(size_of(13.0)).child("Settings"))
             .child(
                 button("close-settings", Command::Dismiss.accessible_label())
@@ -630,25 +637,59 @@ fn general(shell: &Shell) -> Vec<AnyElement> {
     std::iter::once(organization()).chain(sections).collect()
 }
 
+fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
+    let back = head.back.map(|(name, intent)| {
+        boards::act(format!("Back: {name}"), intent, cx)
+            .justify_start()
+            .gap(px(6.0))
+            .text_size(size_of(12.5))
+            .text_color(theme::muted())
+            .child(icon("back", 12.0, theme::quiet()))
+            .child(name)
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.0))
+        .children(back)
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    control("settings-title", Role::Heading, "Settings page")
+                        .flex_1()
+                        .text_size(size_of(28.0))
+                        .child(head.title),
+                )
+                .children(head.actions),
+        )
+        .child(
+            div()
+                .text_size(size_of(13.0))
+                .text_color(theme::quiet())
+                .child(head.lede),
+        )
+}
+
 pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
     let narrow = window.viewport_size().width < px(900.0);
-    let built = pages::build(shell.sources(), &shell.pages);
-    let (title, lede, body) = match built {
+    let drawn = boards::view(shell, &shell.pages, cx);
+    let (head, body) = drawn.unwrap_or_else(|| match pages::build(shell.sources(), &shell.pages) {
         Some(page) => {
             let body = settings_blocks::blocks(shell, &page, cx);
-            (page.title, page.lede, body)
+            (Head::new(page.title, &page.lede), body)
         }
         None if shell.pages.tab == SettingsTab::Keyboard => (
-            "Keyboard".to_owned(),
-            "Change, remove or reset any shortcut.".to_owned(),
+            Head::new("Keyboard", "Change, remove or reset any shortcut."),
             vec![keyboard(shell, cx)],
         ),
         None => (
-            "General".to_owned(),
-            "How Orbist starts, talks and keeps its files.".to_owned(),
+            Head::new("General", "How Orbist starts, talks and keeps its files."),
             general(shell),
         ),
-    };
+    });
     let content = div()
         .flex()
         .flex_col()
@@ -660,23 +701,7 @@ pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEleme
                 content.w(px(760.0))
             }
         })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(6.0))
-                .child(
-                    control("settings-title", Role::Heading, "Settings page")
-                        .text_size(size_of(28.0))
-                        .child(title),
-                )
-                .child(
-                    div()
-                        .text_size(size_of(13.0))
-                        .text_color(theme::quiet())
-                        .child(lede),
-                ),
-        )
+        .child(heading_of(head, cx))
         .children(body);
     div()
         .size_full()

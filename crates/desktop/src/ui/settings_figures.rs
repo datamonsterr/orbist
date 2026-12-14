@@ -1,13 +1,12 @@
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, relative,
+    AnyElement, IntoElement, ParentElement, Role, SharedString, Styled, canvas, div,
+    prelude::FluentBuilder, px, relative,
 };
 
-use super::Shell;
-use super::common::{button, control, heading, icon, mono, size_of};
+use super::common::{control, heading, icon, mono, size_of};
 use super::draw::Brush;
-use crate::pages::{Figure, Intent, WEEK};
-use crate::sources::{Spend, THEMES, Visibility};
+use crate::pages::{Figure, WEEK};
+use crate::sources::{Spend, Visibility};
 use crate::theme;
 
 pub fn meter(share: u8, tick: Option<u8>, alert: bool) -> impl IntoElement {
@@ -65,71 +64,6 @@ fn boxed() -> gpui::Div {
         .border_1()
         .border_color(theme::hairline())
         .bg(theme::surface())
-}
-
-fn themes(picked: usize, cx: &mut Context<Shell>) -> AnyElement {
-    let swatches = [
-        (0x05_07_0d, 0x7f_dc_ff),
-        (0xf2_f5_fb, 0x2b_8f_c0),
-        (0x1a_1b_26, 0x7a_a2_f7),
-        (0x28_2a_36, 0xbd_93_f9),
-        (0x1e_1e_2e, 0x89_b4_fa),
-        (0x6b_73_85, 0x7f_dc_ff),
-    ];
-    let tiles = THEMES
-        .iter()
-        .zip(swatches)
-        .enumerate()
-        .map(|(index, (name, (back, mark)))| {
-            let current = index == picked;
-            button(("theme", index), format!("Theme: {name}"))
-                .flex_col()
-                .items_start()
-                .gap(px(8.0))
-                .w(px(244.0))
-                .p(px(10.0))
-                .rounded(px(12.0))
-                .border_1()
-                .border_color(if current {
-                    theme::accent()
-                } else {
-                    theme::hairline()
-                })
-                .child(
-                    div()
-                        .w_full()
-                        .h(px(72.0))
-                        .rounded(px(8.0))
-                        .bg(gpui::rgb(back))
-                        .flex()
-                        .flex_col()
-                        .justify_end()
-                        .p(px(10.0))
-                        .child(
-                            div()
-                                .w(px(56.0))
-                                .h(px(6.0))
-                                .rounded_full()
-                                .bg(gpui::rgb(mark)),
-                        ),
-                )
-                .child(div().text_size(size_of(13.0)).child(*name))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.run_setting(&Intent::Theme(index), window, cx);
-                }))
-        });
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.0))
-        .child(div().flex().flex_wrap().gap(px(8.0)).children(tiles))
-        .child(
-            div()
-                .text_size(size_of(12.5))
-                .text_color(theme::quiet())
-                .child("Dark is the only theme drawn so far"),
-        )
-        .into_any_element()
 }
 
 fn readouts(values: &[(String, String)]) -> AnyElement {
@@ -404,9 +338,8 @@ fn window(left: &[Visibility], right: &[Visibility]) -> AnyElement {
         .into_any_element()
 }
 
-pub fn figure(figure: &Figure, cx: &mut Context<Shell>) -> AnyElement {
+pub fn figure(figure: &Figure) -> AnyElement {
     match figure {
-        Figure::Themes(picked) => themes(*picked, cx),
         Figure::Readouts(values) => readouts(values),
         Figure::Days(spends) => days(spends),
         Figure::Shares(spends) => shares(spends),

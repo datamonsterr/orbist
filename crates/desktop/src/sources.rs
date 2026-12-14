@@ -27,7 +27,20 @@ pub struct Appearance {
     pub keep_maximized: bool,
     pub pause_when_away: bool,
     pub notice_sound: bool,
+    pub card_size: usize,
+    pub group_crew: bool,
+    pub app_font: usize,
+    pub reading_font: usize,
+    pub code_font: usize,
+    pub style: usize,
 }
+
+pub const CARD_SIZES: [&str; 4] = ["Usual", "Wide", "Full", "Maximized"];
+pub const APP_FONTS: [&str; 2] = ["Space Grotesk", "System"];
+pub const READING_FONTS: [&str; 3] = ["Same as the app font", "Source Serif", "System"];
+pub const CODE_FONTS: [&str; 3] = ["JetBrains Mono", "Fira Code", "System mono"];
+pub const STYLES: [&str; 3] = ["Orbist", "Deep field", "Rain"];
+pub const LANGUAGES: [&str; 1] = ["English"];
 
 pub trait AppearanceSource {
     fn appearance(&self) -> Appearance;

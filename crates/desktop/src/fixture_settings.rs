@@ -298,6 +298,12 @@ impl Default for FixtureSettings {
                 keep_maximized: false,
                 pause_when_away: true,
                 notice_sound: true,
+                card_size: 0,
+                group_crew: true,
+                app_font: 0,
+                reading_font: 0,
+                code_font: 0,
+                style: 0,
             }),
             voice: RefCell::new(Voice {
                 download: Download::Ready,

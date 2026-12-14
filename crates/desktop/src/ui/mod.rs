@@ -1,3 +1,4 @@
+mod boards;
 mod card_parts;
 mod cards;
 mod chrome;
@@ -870,6 +871,12 @@ impl Shell {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
             Effect::None => {}
+        }
+        if let Intent::Ask(text) = intent {
+            self.dismiss(window, cx);
+            let text = text.clone();
+            self.composer
+                .update(cx, |input, cx| input.set_value(text, window, cx));
         }
         if matches!(intent, Intent::Theme(_)) {
             self.apply_theme(window, cx);

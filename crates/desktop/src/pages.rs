@@ -4,8 +4,8 @@ use crate::flows::{
 };
 use crate::model::Provider;
 use crate::sources::{
-    AUTONOMY, Appearance, DELIVERIES, PERIODS, ROUTING_MODES, SIZES, Server, SettingsSources,
-    Spend, Visibility,
+    APP_FONTS, AUTONOMY, Appearance, CODE_FONTS, DELIVERIES, LANGUAGES, PERIODS, READING_FONTS,
+    ROUTING_MODES, STYLES, Server, SettingsSources, Spend, Visibility,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -49,6 +49,7 @@ pub enum Flag {
     KeepMaximized,
     PauseWhenAway,
     NoticeSound,
+    GroupCrew,
     Mute,
     Music,
 }
@@ -57,6 +58,11 @@ pub enum Flag {
 pub enum Intent {
     Open(SettingsTab),
     Theme(usize),
+    CardSize(usize),
+    NextFont(usize),
+    NextStyle,
+    NextLanguage,
+    Ask(String),
     Size(u16),
     Toggle(Flag),
     Wash(i8),
@@ -150,12 +156,6 @@ impl Row {
         self
     }
 
-    fn steps(mut self, share: u8) -> Self {
-        self.share = Some(share);
-        self.stepped = true;
-        self
-    }
-
     fn alert(mut self) -> Self {
         self.alert = true;
         self
@@ -173,7 +173,6 @@ impl Row {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Figure {
-    Themes(usize),
     Readouts(Vec<(String, String)>),
     Days(Vec<Spend>),
     Shares(Vec<Spend>),
@@ -293,6 +292,7 @@ fn toggle(sources: &dyn SettingsSources, flag: Flag) -> Effect {
         Flag::KeepMaximized => appearance.keep_maximized = !appearance.keep_maximized,
         Flag::PauseWhenAway => appearance.pause_when_away = !appearance.pause_when_away,
         Flag::NoticeSound => appearance.notice_sound = !appearance.notice_sound,
+        Flag::GroupCrew => appearance.group_crew = !appearance.group_crew,
         Flag::Mute | Flag::Music => {}
     });
     if flag == Flag::ReducedMotion {
@@ -324,6 +324,22 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
     match intent {
         Intent::Open(tab) => state.tab = *tab,
         Intent::Theme(theme) => change(sources, |appearance| appearance.theme = *theme),
+        Intent::CardSize(size) => change(sources, |appearance| appearance.card_size = *size),
+        Intent::NextFont(slot) => change(sources, |appearance| match slot {
+            0 => appearance.app_font = (appearance.app_font + 1) % APP_FONTS.len(),
+            1 => appearance.reading_font = (appearance.reading_font + 1) % READING_FONTS.len(),
+            _ => appearance.code_font = (appearance.code_font + 1) % CODE_FONTS.len(),
+        }),
+        Intent::NextStyle => change(sources, |appearance| {
+            appearance.style = (appearance.style + 1) % STYLES.len();
+        }),
+        Intent::NextLanguage => change(sources, |appearance| {
+            let next = LANGUAGES
+                .iter()
+                .position(|name| *name == appearance.language)
+                .map_or(0, |at| (at + 1) % LANGUAGES.len());
+            appearance.language = LANGUAGES.get(next).copied().unwrap_or("English").to_owned();
+        }),
         Intent::Size(size) => {
             change(sources, |appearance| appearance.scale = *size);
             return Effect::Size(Scale::clamped(*size));
@@ -376,7 +392,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
-        Intent::AddProject => {}
+        Intent::AddProject | Intent::Ask(_) => {}
     }
     Effect::None
 }
@@ -384,8 +400,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
 #[must_use]
 pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
     Some(match state.tab {
-        SettingsTab::General | SettingsTab::Keyboard => return None,
-        SettingsTab::Appearance => appearance(sources),
+        SettingsTab::General | SettingsTab::Appearance | SettingsTab::Keyboard => return None,
         SettingsTab::Panels => panels(sources),
         SettingsTab::Projects => projects(sources),
         SettingsTab::ProjectPage(index) => project_page(sources, index)?,
@@ -433,90 +448,6 @@ fn named(names: &[&str], intent: impl Fn(usize) -> Intent, picked: usize) -> Con
             .map(|(index, name)| ((*name).to_owned(), intent(index)))
             .collect(),
         picked,
-    )
-}
-
-fn stepper(row: Row, intent: fn(i8) -> Intent) -> Row {
-    row.button("Less", intent(-10)).button("More", intent(10))
-}
-
-fn appearance(sources: &dyn SettingsSources) -> Page {
-    let now = sources.appearance();
-    let voice = sources.voice();
-    let switch = |icon, label: &str, on, flag| {
-        Row::new(icon, label, "").control(Control::Switch(on, Intent::Toggle(flag)))
-    };
-    page(
-        "Appearance",
-        "How Orbist looks and sounds on this computer.",
-        vec![
-            drawn("Theme", Figure::Themes(now.theme)),
-            list(
-                "Look",
-                vec![
-                    Row::new("doc", "Language", now.language).hint("No translations exist yet"),
-                    Row::new("usage", "Size", "").control(choice(
-                        &SIZES,
-                        |size| format!("{size}%"),
-                        Intent::Size,
-                        now.scale,
-                    )),
-                    switch(
-                        "activity",
-                        "Reduce motion",
-                        now.reduced_motion,
-                        Flag::ReducedMotion,
-                    ),
-                    stepper(
-                        Row::new("monitor", "Translucency", format!("{}%", now.wash))
-                            .steps(now.wash),
-                        Intent::Wash,
-                    ),
-                ],
-            ),
-            list(
-                "Audio",
-                vec![
-                    stepper(
-                        Row::new("mic", "Volume", format!("{}%", now.volume)).steps(now.volume),
-                        Intent::Volume,
-                    ),
-                    Row::new("mic", "Voice model", voice.notice()),
-                    switch("mic", "Mute", voice.muted, Flag::Mute),
-                    switch("mic", "Music", voice.music, Flag::Music),
-                ],
-            ),
-            list(
-                "Voices and notices",
-                vec![
-                    switch(
-                        "crew",
-                        "Model names on crewmates",
-                        now.crew_model_names,
-                        Flag::CrewModelNames,
-                    ),
-                    switch(
-                        "board",
-                        "Cards side by side",
-                        now.side_by_side,
-                        Flag::SideBySide,
-                    ),
-                    switch(
-                        "doc",
-                        "Keep cards maximized",
-                        now.keep_maximized,
-                        Flag::KeepMaximized,
-                    ),
-                    switch(
-                        "clock",
-                        "Pause voices when away",
-                        now.pause_when_away,
-                        Flag::PauseWhenAway,
-                    ),
-                    switch("alert", "Notice sound", now.notice_sound, Flag::NoticeSound),
-                ],
-            ),
-        ],
     )
 }
 

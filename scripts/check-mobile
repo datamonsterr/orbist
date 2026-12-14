@@ -5,6 +5,8 @@ import json
 import os
 import plistlib
 import re
+import shutil
+import subprocess
 import unittest
 import xml.etree.ElementTree as ET
 from pathlib import Path
@@ -47,6 +49,24 @@ class Mobile(unittest.TestCase):
             original = (Path("notices") / name).read_bytes()
             for folder in (APP / "Notices", ASSETS / "licenses"):
                 self.assertTrue(original and original == (folder / name).read_bytes(), str(folder / name))
+
+    @unittest.skipUnless(shutil.which("node"), "Node required to render frame bridge scripts")
+    def test_frame_bridge_csp(self):
+        # Evaluate the bundle through template interpolation, before browser setup.
+        render = """
+            const source = require('fs').readFileSync(process.argv[1], 'utf8');
+            const prefix = source.split('const FRAME_BRIDGE_SHA256 =')[0];
+            const bridge = require('vm').runInNewContext(
+                prefix + 'return FRAME_BRIDGE_SCRIPT;})();', {TextEncoder, TextDecoder, URL});
+            console.log(require('crypto').createHash('sha256').update(bridge).digest('base64'));
+        """
+        for name in ("CardHost.generated.js", "PanelHost.generated.js"):
+            with self.subTest(name=name):
+                path = ASSETS / "cards" / name
+                digest = subprocess.check_output(["node", "-e", render, path], text=True).strip()
+                pin = re.search(r'const FRAME_BRIDGE_SHA256 = "([^"]+)"', path.read_text())
+                self.assertIsNotNone(pin)
+                self.assertEqual(pin[1], f"sha256-{digest}")
 
     def test_fixtures(self):
         scene = "CinchTraces CrewGroups FixedStars FocusLight LargeFleet MeteorsTraces OrbitSeats SceneTraces SupernovaTraces"

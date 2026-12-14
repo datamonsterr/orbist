@@ -112,8 +112,8 @@ tokens! {
 }
 
 veils! {
-    hairline = 0x96b4_ff1f / 0x3c50_8033,
-    hairline_strong = 0x96b4_ff3d / 0x3c50_8059,
+    hairline = 0x96b4_ff1f / 0x3c50_804d,
+    hairline_strong = 0x96b4_ff3d / 0x3c50_8073,
     hairline_faint = 0x96b4_ff1a / 0x3c50_8029,
     ring_front = 0x96b4_ff38 / 0x3c50_8052,
     accent_wash = 0x7fdc_ff12 / 0x2b8f_c01a,

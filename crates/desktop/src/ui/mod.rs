@@ -1,4 +1,5 @@
 mod boards;
+mod card_figures;
 mod card_parts;
 mod cards;
 mod chrome;

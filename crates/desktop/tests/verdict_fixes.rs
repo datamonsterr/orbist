@@ -270,3 +270,37 @@ fn greeting_offers_three_starts(cx: &mut TestAppContext) {
     let text = cx.update(|_, cx| shell.read(cx).composer_text(cx));
     assert_eq!(text, "Build something new");
 }
+
+#[gpui::test]
+fn each_attention_card_draws_its_figure_and_its_fix(cx: &mut TestAppContext) {
+    for (card, figure, actions) in [
+        (
+            cases::sign_in(),
+            "Figure: sign-in",
+            &["Sign in", "Keep waiting"][..],
+        ),
+        (
+            cases::turn_failed(),
+            "Figure: log",
+            &["Retry", "Discard"][..],
+        ),
+        (
+            cases::stalled(),
+            "Figure: timeline",
+            &["Nudge", "Discard", "Back to backlog"][..],
+        ),
+    ] {
+        let labels: Vec<_> = card
+            .actions
+            .iter()
+            .map(|action| action.label.as_str())
+            .collect();
+        assert_eq!(labels.len(), actions.len(), "{}", card.id);
+        for action in actions {
+            assert!(labels.contains(action), "{} {action}", card.id);
+        }
+        let lead = card.lead.clone();
+        let (_, cx) = open_cards(cx, vec![card]);
+        assert_seen(cx, &[figure, &lead]);
+    }
+}

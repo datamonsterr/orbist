@@ -7,8 +7,8 @@ use std::{
 };
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
-use orbist_engine::execution::Custodian;
 use orbist_engine::execution::Need;
+use orbist_engine::execution::{Custodian, Judge};
 use orbist_fleet::{Fence, Link, Replica, Replicated, Topology};
 use orbist_protocol::{PeerIdentity, Role, TaskOrder};
 use orbist_store::Store;
@@ -70,6 +70,7 @@ pub(crate) struct World {
     pub(crate) unverifiable: BTreeSet<String>,
     pub(crate) faults: BTreeMap<String, String>,
     pub(crate) custodian: Custodian,
+    pub(crate) small: SmallModel,
     pub(crate) now: u64,
     pub(crate) settings: Settings,
     pub(crate) orders: Vec<(String, TaskOrder)>,
@@ -96,6 +97,21 @@ pub(crate) struct World {
     pub(crate) fence: Option<Fence>,
     pub(crate) promotion: Vec<String>,
     pub(crate) peak_writers: usize,
+}
+
+#[derive(Default)]
+pub(crate) struct SmallModel {
+    pub(crate) preference: Option<String>,
+    pub(crate) asked: u32,
+}
+
+impl Judge for SmallModel {
+    fn choose(&mut self, _subject: &str, choices: &[&str]) -> Option<String> {
+        self.asked += 1;
+        self.preference
+            .clone()
+            .or_else(|| choices.first().map(|choice| (*choice).to_owned()))
+    }
 }
 
 fn pair(first: &str, second: &str) -> (String, String) {

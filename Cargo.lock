@@ -5476,6 +5476,9 @@ dependencies = [
 [[package]]
 name = "orbist-routing"
 version = "0.1.0"
+dependencies = [
+ "serde",
+]
 
 [[package]]
 name = "orbist-sim"

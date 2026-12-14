@@ -12,6 +12,7 @@ mod placement;
 mod profile;
 mod provision;
 mod quota;
+mod routing;
 mod scrub;
 mod settings;
 mod system;
@@ -40,12 +41,18 @@ pub use gate::{
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub use quota::{
     Allowance, QuotaError, QuotaReader, Sample, allowance, charges, record_usage, refresh_quota,
     report_quota, spend, unresolved_usage,
+};
+pub use routing::{
+    Blocked, Capacity, Context, Demand, Gauge, Launch, Routed, Station, Telemetry, Terms, capacity,
+    claim, context, demand, release, reservations, route, routed, set_capacity, set_context,
+    set_demand, set_telemetry, set_terms, telemetry, terms,
 };
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{

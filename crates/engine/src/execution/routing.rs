@@ -1,0 +1,621 @@
+use std::collections::{BTreeMap, BTreeSet};
+
+use orbist_fleet::{Coordinator, Durable, ReplicaError};
+use orbist_protocol::PeerIdentity;
+use orbist_routing::{
+    Connection, HoldReason, Priority, Resources, Slots, Task, WorkKind, Worker,
+    budget::Budget,
+    forecast::{Quota, Subscription, estimate, plan},
+    presets::{Dimension, Limits, Preset, Reading, admission},
+    rank,
+    reuse::{Offer, Session, leaders},
+};
+use orbist_store::Change;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+
+use super::{
+    gate::{policy_revision, queued_key},
+    judgment::{Judge, judge},
+    models::{Model, SlotError, launch_model},
+    placement::{Machine, Need, Unplaced, place},
+    quota::{Allowance, allowance, costs},
+};
+use crate::journal;
+
+const PERMISSIONS: &[&str] = &[];
+const CONFIG: &str = "";
+const POLICY: &str = "launch";
+const SAMPLES: usize = 3;
+const BORROWING: u64 = 1 << 32;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Gauge {
+    Cpu,
+    Ram,
+    Disk,
+    Network,
+    Gpu,
+}
+
+impl Gauge {
+    pub const ALL: [Self; 5] = [Self::Cpu, Self::Ram, Self::Disk, Self::Network, Self::Gpu];
+
+    #[must_use]
+    pub fn of(self, resources: &Resources) -> u64 {
+        match self {
+            Self::Cpu => resources.cpu_millicores,
+            Self::Ram => resources.ram_mib,
+            Self::Disk => resources.disk_mib,
+            Self::Network => resources.network_kbps,
+            Self::Gpu => resources.gpu_milli_devices,
+        }
+    }
+
+    pub fn set(self, resources: &mut Resources, amount: u64) {
+        *match self {
+            Self::Cpu => &mut resources.cpu_millicores,
+            Self::Ram => &mut resources.ram_mib,
+            Self::Disk => &mut resources.disk_mib,
+            Self::Network => &mut resources.network_kbps,
+            Self::Gpu => &mut resources.gpu_milli_devices,
+        } = amount;
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Capacity {
+    pub preset: Preset,
+    pub agents: u32,
+    pub builds: u32,
+    pub reserve: u32,
+    pub caps: BTreeMap<Gauge, u64>,
+    pub min_battery_percent: u8,
+    pub max_celsius: u8,
+    pub hours: Option<(u8, u8)>,
+}
+
+impl Default for Capacity {
+    fn default() -> Self {
+        Self {
+            preset: Preset::Dedicated,
+            agents: u32::MAX,
+            builds: u32::MAX,
+            reserve: 0,
+            caps: BTreeMap::new(),
+            min_battery_percent: 0,
+            max_celsius: u8::MAX,
+            hours: None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Telemetry {
+    pub used: Resources,
+    pub battery_percent: Option<u8>,
+    pub celsius: u8,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct Demand {
+    pub kind: WorkKind,
+    pub priority: Priority,
+    pub resources: Resources,
+    pub tokens: u64,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Terms {
+    pub budget: Option<u64>,
+    pub resets_in: Option<u64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+pub struct Context {
+    pub authorized: bool,
+    pub local_files: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Routed {
+    pub machine: String,
+    pub borrowed: Vec<String>,
+    pub account: Option<String>,
+    pub model: Option<Model>,
+    pub reuse_session: bool,
+    pub kind: WorkKind,
+    pub resources: Resources,
+    pub released: bool,
+}
+
+#[derive(Debug, Clone)]
+pub struct Station<'a> {
+    pub machine: Machine<'a>,
+    pub peer: &'a PeerIdentity,
+    pub online: bool,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Launch<'a> {
+    pub task: &'a str,
+    pub needs: &'a [Need],
+    pub portable: &'a BTreeSet<String>,
+    pub pinned: Option<&'a str>,
+    pub hour: u8,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Blocked {
+    #[error("already running")]
+    Running,
+    #[error(transparent)]
+    Unplaced(#[from] Unplaced),
+    #[error("{}", held(*.0))]
+    Held(HoldReason),
+    #[error("over budget")]
+    OverBudget,
+    #[error("quota shortfall")]
+    Shortage,
+    #[error(transparent)]
+    Model(#[from] SlotError),
+    #[error(transparent)]
+    Journal(#[from] ReplicaError),
+}
+
+fn held(reason: HoldReason) -> &'static str {
+    match reason {
+        HoldReason::NoWorkers => "no machine",
+        HoldReason::UnknownPin => "unknown pin",
+        HoldReason::Untrusted => "untrusted",
+        HoldReason::PermissionDenied => "permission denied",
+        HoldReason::IncompatibleConfig => "incompatible",
+        HoldReason::Offline => "offline",
+        HoldReason::TailscaleDisconnected => "tailscale disconnected",
+        HoldReason::Paused => "paused",
+        HoldReason::BackgroundNotOptedIn => "backlog not enabled",
+        HoldReason::Battery => "battery",
+        HoldReason::Thermal => "thermal",
+        HoldReason::OutsideSchedule => "outside schedule",
+        HoldReason::CpuLimit => "cpu limit",
+        HoldReason::RamLimit => "ram limit",
+        HoldReason::DiskLimit => "disk limit",
+        HoldReason::NetworkLimit => "network limit",
+        HoldReason::GpuLimit => "gpu limit",
+        HoldReason::AtCapacity => "at capacity",
+        HoldReason::InteractiveReserve => "interactive reserve",
+    }
+}
+
+fn stored<V: DeserializeOwned + Default>(
+    journal: &impl Durable,
+    key: &str,
+) -> Result<V, ReplicaError> {
+    Ok(journal::read(journal, key)?.unwrap_or_default())
+}
+
+fn store<V: Serialize>(
+    journal: &mut impl Durable,
+    key: String,
+    value: &V,
+) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(key, value)?])
+}
+
+fn capacity_key(machine: &str) -> String {
+    format!("capacity/{machine}")
+}
+
+fn telemetry_key(machine: &str) -> String {
+    format!("telemetry/{machine}")
+}
+
+fn demand_key(task: &str) -> String {
+    format!("demand/{task}")
+}
+
+fn terms_key(account: &str) -> String {
+    format!("terms/{account}")
+}
+
+fn context_key(task: &str, machine: &str) -> String {
+    format!("context/{task}/{machine}")
+}
+
+fn reservation_key(task: &str) -> String {
+    format!("reservation/{task}")
+}
+
+pub fn capacity(journal: &impl Durable, machine: &str) -> Result<Capacity, ReplicaError> {
+    stored(journal, &capacity_key(machine))
+}
+
+pub fn set_capacity(
+    journal: &mut impl Durable,
+    machine: &str,
+    capacity: &Capacity,
+) -> Result<(), ReplicaError> {
+    store(journal, capacity_key(machine), capacity)
+}
+
+pub fn telemetry(journal: &impl Durable, machine: &str) -> Result<Telemetry, ReplicaError> {
+    stored(journal, &telemetry_key(machine))
+}
+
+pub fn set_telemetry(
+    journal: &mut impl Durable,
+    machine: &str,
+    telemetry: &Telemetry,
+) -> Result<(), ReplicaError> {
+    store(journal, telemetry_key(machine), telemetry)
+}
+
+pub fn demand(journal: &impl Durable, task: &str) -> Result<Demand, ReplicaError> {
+    stored(journal, &demand_key(task))
+}
+
+pub fn set_demand(
+    journal: &mut impl Durable,
+    task: &str,
+    demand: &Demand,
+) -> Result<(), ReplicaError> {
+    store(journal, demand_key(task), demand)
+}
+
+pub fn terms(journal: &impl Durable, account: &str) -> Result<Terms, ReplicaError> {
+    stored(journal, &terms_key(account))
+}
+
+pub fn set_terms(
+    journal: &mut impl Durable,
+    account: &str,
+    terms: Terms,
+) -> Result<(), ReplicaError> {
+    store(journal, terms_key(account), &terms)
+}
+
+pub fn context(journal: &impl Durable, task: &str, machine: &str) -> Result<Context, ReplicaError> {
+    stored(journal, &context_key(task, machine))
+}
+
+pub fn set_context(
+    journal: &mut impl Durable,
+    task: &str,
+    machine: &str,
+    context: Context,
+) -> Result<(), ReplicaError> {
+    store(journal, context_key(task, machine), &context)
+}
+
+pub fn routed(journal: &impl Durable, task: &str) -> Result<Option<Routed>, ReplicaError> {
+    journal::read(journal, &reservation_key(task))
+}
+
+pub fn reservations(journal: &impl Durable) -> Result<Vec<Routed>, ReplicaError> {
+    let mut held: Vec<Routed> = journal::scan(journal, "reservation/")?;
+    held.retain(|reservation| !reservation.released);
+    Ok(held)
+}
+
+pub fn claim(task: &str, routed: &Routed) -> Result<Vec<Change>, ReplicaError> {
+    Ok(vec![
+        journal::put(reservation_key(task), routed)?,
+        journal::delete(queued_key(task)),
+    ])
+}
+
+pub fn release(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    match routed(journal, task)? {
+        Some(held) if !held.released => store(
+            journal,
+            reservation_key(task),
+            &Routed {
+                released: true,
+                ..held
+            },
+        ),
+        _ => Ok(()),
+    }
+}
+
+struct Load {
+    agents: u32,
+    builds: u32,
+    resources: Resources,
+}
+
+fn load(held: &[Routed], machine: &str) -> Load {
+    let mut load = Load {
+        agents: 0,
+        builds: 0,
+        resources: Resources::default(),
+    };
+    for reservation in held.iter().filter(|held| held.machine == machine) {
+        match reservation.kind {
+            WorkKind::Agent => load.agents += 1,
+            WorkKind::Build => load.builds += 1,
+        }
+        for gauge in Gauge::ALL {
+            let total = gauge
+                .of(&load.resources)
+                .saturating_add(gauge.of(&reservation.resources));
+            gauge.set(&mut load.resources, total);
+        }
+    }
+    load
+}
+
+fn worker(
+    journal: &impl Durable,
+    home: &Coordinator,
+    station: &Station<'_>,
+    held: &[Routed],
+    hour: u8,
+) -> Result<Worker<'static>, ReplicaError> {
+    let machine = station.machine.id;
+    let capacity = capacity(journal, machine)?;
+    let telemetry = telemetry(journal, machine)?;
+    let load = load(held, machine);
+    let dimension = |gauge: Gauge| Dimension {
+        used: gauge.of(&telemetry.used).max(gauge.of(&load.resources)),
+        total: u64::MAX,
+        cap: capacity.caps.get(&gauge).copied(),
+    };
+    let reading = Reading {
+        preset: capacity.preset,
+        cpu: dimension(Gauge::Cpu),
+        ram: dimension(Gauge::Ram),
+        disk: dimension(Gauge::Disk),
+        network: dimension(Gauge::Network),
+        gpu: dimension(Gauge::Gpu),
+        battery_percent: telemetry.battery_percent,
+        celsius: telemetry.celsius,
+        hour,
+    };
+    let limits = Limits {
+        min_battery_percent: capacity.min_battery_percent,
+        max_celsius: capacity.max_celsius,
+        hours: capacity.hours,
+    };
+    let slots = |active, most| Slots {
+        active,
+        capacity: most,
+        interactive_reserve: capacity.reserve,
+    };
+    Ok(Worker {
+        permissions: PERMISSIONS,
+        config: Some(CONFIG),
+        trusted: home.confirms(station.peer).is_ok(),
+        connection: Connection::Remote {
+            online: station.online,
+            tailscale_connected: station.online,
+        },
+        agent_slots: slots(load.agents, capacity.agents),
+        build_slots: slots(load.builds, capacity.builds),
+        admission: admission(&reading, &limits),
+        quality: u32::from(telemetry.battery_percent.is_none()),
+    })
+}
+
+fn account(
+    journal: &impl Durable,
+    candidates: &[&str],
+    tokens: u64,
+) -> Result<Option<String>, Blocked> {
+    if candidates.is_empty() {
+        return Ok(None);
+    }
+    let mut fitting = Vec::new();
+    let mut refusal = Blocked::Shortage;
+    for &name in candidates {
+        let terms = terms(journal, name)?;
+        let spent = costs(journal, name)?;
+        let needed = if tokens > 0 {
+            tokens
+        } else {
+            estimate(&spent, SAMPLES, 0)
+        };
+        if let Some(limit) = terms.budget {
+            let budget = Budget {
+                limit,
+                spent: spent.iter().sum(),
+                reset: terms.resets_in,
+            };
+            if budget.admit(needed).is_err() {
+                refusal = Blocked::OverBudget;
+                continue;
+            }
+        }
+        let subscription = Subscription {
+            account: name,
+            quota: match allowance(journal, name)? {
+                Allowance::Unknown => Quota::Unknown,
+                Allowance::Stale(left) => Quota::Stale(left),
+                Allowance::Fresh(left) => Quota::Fresh(left),
+            },
+            resets_in: terms.resets_in,
+        };
+        let fits = if needed > 0 {
+            plan(needed, &[subscription]).is_ok()
+        } else {
+            !matches!(subscription.quota, Quota::Fresh(0) | Quota::Stale(0))
+        };
+        if fits {
+            fitting.push(subscription);
+        }
+    }
+    let chosen = fitting.iter().min_by_key(|known| {
+        (
+            !matches!(known.quota, Quota::Fresh(_)),
+            known.resets_in.unwrap_or(u64::MAX),
+            known.account,
+        )
+    });
+    chosen.map_or(Err(refusal), |known| Ok(Some(known.account.to_owned())))
+}
+
+struct Eligible<'a> {
+    workers: BTreeMap<&'a str, Worker<'static>>,
+    placed: BTreeMap<&'a str, (&'a Station<'a>, Vec<String>)>,
+}
+
+fn eligible<'a>(
+    journal: &impl Durable,
+    home: &Coordinator,
+    launch: &Launch<'_>,
+    stations: &'a [Station<'a>],
+) -> Result<Eligible<'a>, Blocked> {
+    let held = reservations(journal)?;
+    let mut unplaced = Unplaced::NoMachine;
+    let mut found = Eligible {
+        workers: BTreeMap::new(),
+        placed: BTreeMap::new(),
+    };
+    for station in stations {
+        let id = station.machine.id;
+        if launch.pinned.is_some_and(|pin| pin != id) {
+            continue;
+        }
+        let only = BTreeMap::from([(id, station.machine.clone())]);
+        match place(launch.task, launch.needs, launch.portable, &only, None) {
+            Ok(placement) => {
+                let worker = worker(journal, home, station, &held, launch.hour)?;
+                found.workers.insert(id, worker);
+                found.placed.insert(id, (station, placement.borrowed));
+            }
+            Err(reason) => unplaced = unplaced.max(reason),
+        }
+    }
+    if found.workers.is_empty() {
+        return Err(unplaced.into());
+    }
+    Ok(found)
+}
+
+struct Choices<'a> {
+    offers: Vec<Offer<'a>>,
+    accounts: BTreeMap<&'a str, Option<String>>,
+    refusal: Option<Blocked>,
+}
+
+fn choices<'a>(
+    journal: &impl Durable,
+    launch: &Launch<'_>,
+    demand: &Demand,
+    wanted: &[&str],
+    ranked: Vec<&'a str>,
+    eligible: &Eligible<'a>,
+) -> Result<Choices<'a>, Blocked> {
+    let mut choices = Choices {
+        offers: Vec::new(),
+        accounts: BTreeMap::new(),
+        refusal: None,
+    };
+    for id in ranked {
+        let (Some((station, borrowed)), Some(worker)) =
+            (eligible.placed.get(id), eligible.workers.get(id))
+        else {
+            continue;
+        };
+        let signed_in: Vec<&str> = station
+            .machine
+            .signed_in
+            .iter()
+            .map(String::as_str)
+            .collect();
+        let candidates = if wanted.is_empty() {
+            &signed_in
+        } else {
+            wanted
+        };
+        match account(journal, candidates, demand.tokens) {
+            Ok(chosen) => {
+                choices.accounts.insert(id, chosen);
+            }
+            Err(Blocked::Journal(error)) => return Err(error.into()),
+            Err(blocked) => {
+                choices.refusal.get_or_insert(blocked);
+                continue;
+            }
+        }
+        let known = context(journal, launch.task, id)?;
+        let active = worker
+            .agent_slots
+            .active
+            .saturating_add(worker.build_slots.active);
+        let borrowing = u64::try_from(borrowed.len()).unwrap_or(u64::MAX);
+        choices.offers.push(Offer {
+            id,
+            quality: worker.quality,
+            expected_retries: 0,
+            cost: borrowing
+                .saturating_mul(BORROWING)
+                .saturating_add(u64::from(active)),
+            warm: known.authorized.then_some(Session::Authorized),
+            local_files: known.local_files,
+        });
+    }
+    Ok(choices)
+}
+
+pub fn route(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    launch: &Launch<'_>,
+    stations: &[Station<'_>],
+    small: &mut dyn Judge,
+) -> Result<Routed, Blocked> {
+    if routed(journal, launch.task)?.is_some_and(|held| !held.released) {
+        return Err(Blocked::Running);
+    }
+    let demand = demand(journal, launch.task)?;
+    let mut eligible = eligible(journal, home, launch, stations)?;
+    let task = Task {
+        required_permissions: PERMISSIONS,
+        config: CONFIG,
+        pinned_machine: launch.pinned,
+        kind: demand.kind,
+        priority: demand.priority,
+        demand: demand.resources,
+    };
+    let ranked = rank(&task, &eligible.workers).map_err(Blocked::Held)?;
+    let wanted: Vec<&str> = launch
+        .needs
+        .iter()
+        .filter_map(|need| match need {
+            Need::Account(account) => Some(account.as_str()),
+            Need::Capability(_) => None,
+        })
+        .collect();
+    let Choices {
+        offers,
+        mut accounts,
+        refusal,
+    } = choices(journal, launch, &demand, &wanted, ranked, &eligible)?;
+    let tied = leaders(&offers);
+    let ids: Vec<&str> = tied.iter().map(|pick| pick.id).collect();
+    let subject =
+        serde_json::to_string(&(launch.task, &wanted, &demand)).map_err(ReplicaError::from)?;
+    let revision = policy_revision(journal, POLICY)?;
+    let chosen = judge(journal, small, &subject, revision, &ids)?;
+    let Some(pick) = tied.into_iter().find(|pick| Some(pick.id) == chosen) else {
+        return Err(refusal.unwrap_or(Blocked::Held(HoldReason::NoWorkers)));
+    };
+    let account = accounts.remove(pick.id).flatten();
+    let model = match account.as_deref().map(|slot| launch_model(journal, slot)) {
+        None | Some(Err(SlotError::Unselected)) => None,
+        Some(chosen) => Some(chosen?),
+    };
+    Ok(Routed {
+        machine: pick.id.to_owned(),
+        borrowed: eligible
+            .placed
+            .remove(pick.id)
+            .map_or_else(Vec::new, |(_, borrowed)| borrowed),
+        account,
+        model,
+        reuse_session: pick.reuse_session,
+        kind: demand.kind,
+        resources: demand.resources,
+        released: false,
+    })
+}

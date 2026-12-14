@@ -17,19 +17,23 @@ pub struct Task<'a> {
     pub demand: Resources,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WorkKind {
+    #[default]
     Agent,
     Build,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Priority {
+    #[default]
     Interactive,
-    Background { opted_in: bool },
+    Background {
+        opted_in: bool,
+    },
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Resources {
     pub cpu_millicores: u64,
     pub ram_mib: u64,

@@ -31,6 +31,8 @@ struct Ledger {
     charges: Vec<String>,
     #[serde(default)]
     unresolved: BTreeSet<String>,
+    #[serde(default)]
+    costs: Vec<u64>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -119,6 +121,7 @@ fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64) -> bool {
         return false;
     }
     ledger.charges.push(charge.to_owned());
+    ledger.costs.push(amount);
     ledger.unresolved.remove(charge);
     if let Some(sample) = &mut ledger.sample {
         sample.remaining = sample.remaining.saturating_sub(amount);
@@ -163,4 +166,8 @@ pub fn unresolved_usage(
     account: &str,
 ) -> Result<Vec<String>, ReplicaError> {
     Ok(ledger(journal, account)?.unresolved.into_iter().collect())
+}
+
+pub(crate) fn costs(journal: &impl Durable, account: &str) -> Result<Vec<u64>, ReplicaError> {
+    Ok(ledger(journal, account)?.costs)
 }

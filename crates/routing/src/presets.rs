@@ -1,7 +1,8 @@
 use crate::{Admission, ResourceBudget};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Preset {
+    #[default]
     Dedicated,
     Balanced,
     Background,

@@ -18,6 +18,7 @@ use crate::{
 
 mod briefs;
 mod browsers;
+mod capacity;
 mod context;
 pub(crate) mod execution;
 pub(crate) mod fixes;
@@ -143,6 +144,7 @@ pub enum Action<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Record<'a> {
+    Account(&'a str),
     Accounts,
     Acknowledged,
     Applied(&'a str),
@@ -172,12 +174,14 @@ pub enum Record<'a> {
     Held,
     Inbox(&'a str),
     Inputs(&'a str),
+    Judgments,
     Instructions(&'a str),
     Journal(&'a str),
     LastConfirmed,
     LastContact,
     Launches,
     Logs,
+    Model(&'a str),
     MoveStage,
     Nearby,
     Notice,
@@ -198,6 +202,7 @@ pub enum Record<'a> {
     Remaining(&'a str),
     Replicated,
     Requests,
+    Reused(&'a str),
     Reserved(&'a str),
     Results,
     Resumes(&'a str),
@@ -347,7 +352,10 @@ impl Sim {
             {
                 self.check_task(device, task, result)?;
             }
-            Action::Finish(task) => self.finish(device, task)?,
+            Action::Finish(task) => {
+                self.finish(device, task)?;
+                self.release(task)?;
+            }
             Action::Reconcile(task) if self.resume_fix(task)? => {}
             Action::Edit(name, content) if self.assigned_task(device).is_some() => {
                 let task = self.assigned_task(device).ok_or(FAILED)?;
@@ -378,8 +386,6 @@ impl Sim {
             }
             Action::Browse(task, site) => self.browse(device, task, site)?,
             Action::SignIn(account, "accept") => self.sign_in(device, account),
-            Action::Launch(task) if self.needs_access(task) => self.launch(task, None)?,
-            Action::Place(task, machine) => self.launch(task, Some(machine))?,
             Action::Revoke(machine) if self.nodes.contains_key(machine) => {
                 orbist_engine::work::revoke_grants(&mut self.coordinator, machine)
                     .map_err(|_| FAILED)?;
@@ -391,7 +397,6 @@ impl Sim {
             Action::RaceAnswers(task, first, second) => self.race_answers(task, first, second)?,
             Action::Replay(task) if self.answer_again(device, task)? => {}
             Action::Hold(task, _) => self.hold_task(task)?,
-            Action::Launch(_) if !self.may_launch()? => {}
             Action::Quota(account, window, remaining) => {
                 self.report_allowance(device, account, window, remaining)?;
             }
@@ -445,7 +450,7 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
-        if self.coordinate(device, action)? {
+        if self.allocate(device, action)? || self.coordinate(device, action)? {
             return Ok(());
         }
         let world = &mut self.world;
@@ -541,6 +546,10 @@ impl Sim {
             Record::Cookies(task) => self.browser_record(device, task, true),
             Record::Frames(task) => self.browser_record(device, task, false),
             Record::Owner(task) => Ok(self.owners(task)),
+            Record::Account(task) => self.chosen(task, "account"),
+            Record::Model(task) => self.chosen(task, "model"),
+            Record::Reused(task) => self.chosen(task, "session"),
+            Record::Judgments => Ok(vec![world.small.asked.to_string()]),
             Record::Running => Ok(self.running_on(device)),
             Record::Decisions => {
                 orbist_engine::work::spent_decisions(&self.coordinator).map_err(|_| FAILED)

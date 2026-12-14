@@ -222,7 +222,7 @@ fn cleared(
     })
 }
 
-fn queued_key(id: &str) -> String {
+pub(super) fn queued_key(id: &str) -> String {
     format!("queued/{id}")
 }
 

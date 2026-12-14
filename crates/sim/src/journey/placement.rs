@@ -1,10 +1,11 @@
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 use orbist_domain::tasks::TaskId;
 use orbist_engine::{
-    execution::{self, Machine, Need, place},
+    execution::{self, Blocked, Launch, Machine, Need, Station, claim, route},
     work,
 };
+use orbist_net::Transport;
 
 use super::Unsupported;
 use crate::{Sim, world::FAILED};
@@ -36,7 +37,7 @@ impl Sim {
 
     pub(super) fn launch(&mut self, task: &str, pinned: Option<&str>) -> Result<(), Unsupported> {
         let needs = self.world.needs.get(task).cloned().unwrap_or_default();
-        let journal = self.world.journal(&self.world.home)?;
+        let mut journal = self.world.journal(&self.world.home)?;
         let mut portable = BTreeSet::new();
         for need in &needs {
             if let Need::Account(account) = need {
@@ -47,7 +48,7 @@ impl Sim {
             }
         }
         let names: Vec<String> = self.nodes.keys().cloned().collect();
-        let mut machines = BTreeMap::new();
+        let mut fleet = Vec::new();
         for name in names.iter().filter(|name| **name != self.home) {
             let grants = work::grants(&self.coordinator, name).map_err(|_| FAILED)?;
             let machine = Machine {
@@ -61,25 +62,54 @@ impl Sim {
                     .map(|(_, account)| account.clone())
                     .collect(),
             };
-            machines.insert(name.as_str(), machine);
+            let peer = self
+                .nodes
+                .get(name)
+                .map(|node| node.transport.local_identity().clone())
+                .ok_or(FAILED)?;
+            let online = self.world.running(name) && self.world.connected(name, &self.home);
+            fleet.push((machine, peer, online));
         }
-        let placed = match place(task, &needs, &portable, &machines, pinned) {
-            Ok(placed) => placed,
-            Err(reason) => {
-                let mut journal = self.world.journal(&self.world.home)?;
+        let stations: Vec<Station<'_>> = fleet
+            .iter()
+            .map(|(machine, peer, online)| Station {
+                machine: machine.clone(),
+                peer,
+                online: *online,
+            })
+            .collect();
+        let request = Launch {
+            task,
+            needs: &needs,
+            portable: &portable,
+            pinned,
+            hour: u8::try_from(self.now / 3600 % 24).map_err(|_| FAILED)?,
+        };
+        let routed = match route(
+            &mut journal,
+            &self.coordinator,
+            &request,
+            &stations,
+            &mut self.world.small,
+        ) {
+            Ok(routed) => routed,
+            Err(Blocked::Running) => return Ok(()),
+            Err(Blocked::Journal(_)) => return Err(FAILED),
+            Err(blocked) => {
                 execution::queue(&mut journal, task).map_err(|_| FAILED)?;
-                return self.world.refuse(&self.home, &reason.to_string());
+                return self.world.refuse(&self.home, &blocked.to_string());
             }
         };
-        let key = self.node_key(placed.id)?;
+        let key = self.node_key(&routed.machine)?;
         let order = work::assign_placed(
             &mut self.coordinator,
             &TaskId(task.to_owned()),
             &key,
-            placed.borrowed,
+            routed.borrowed.clone(),
+            claim(task, &routed).map_err(|_| FAILED)?,
         )
         .map_err(|_| FAILED)?;
-        self.world.orders.push((placed.id.to_owned(), order));
+        self.world.orders.push((routed.machine, order));
         Ok(())
     }
 

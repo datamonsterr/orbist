@@ -60,3 +60,5 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - An Always grant releases work held on an identical operation.
 - The effect journal lives in the engine behind the gate; only gate commit writes an intent, and an unexecuted effect runs only on the operation's pinned device.
 - Task commands, heavy tasks, integration calls and browser sign-ins execute through the effect gate.
+- A launch is routed once, from journaled facts, to a machine, account and model; the reservation commits with the task order.
+- The small model breaks only ties among equally ranked machines, and its valid choice is reused until the task, choices or policy change.

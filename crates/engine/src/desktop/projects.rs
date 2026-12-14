@@ -1,0 +1,133 @@
+use std::path::PathBuf;
+
+use orbist_domain::{
+    projects::{NavigationTarget, ProjectId},
+    tasks::TaskId,
+};
+use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_protocol::NodeKey;
+use serde::{Deserialize, Serialize};
+
+use crate::{journal, work};
+
+const EXTRAS: &str = "desktop/project/";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Settings {
+    pub name: String,
+    pub goal: String,
+    pub tags: Vec<String>,
+    pub delivery: usize,
+    pub autonomy: usize,
+    pub rigor: usize,
+    pub cost_limit: usize,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Project {
+    pub id: ProjectId,
+    pub folder: PathBuf,
+    pub summary: String,
+    pub settings: Settings,
+}
+
+#[derive(Deserialize)]
+struct Registered {
+    id: u64,
+    folder: PathBuf,
+}
+
+#[derive(Deserialize)]
+struct Summarized {
+    summary: Option<String>,
+}
+
+fn extras_key(id: u64) -> String {
+    format!("{EXTRAS}{id:020}")
+}
+
+pub fn projects(home: &Coordinator) -> Result<Vec<Project>, ReplicaError> {
+    journal::list::<Registered>(home, "registration/")?
+        .into_iter()
+        .map(|registered| {
+            let summary =
+                journal::get::<Summarized>(home, &format!("project/{:020}", registered.id))?
+                    .and_then(|project| project.summary)
+                    .unwrap_or_default();
+            let saved = journal::get(home, &extras_key(registered.id))?;
+            let settings = saved.unwrap_or_else(|| Settings {
+                name: registered.folder.file_name().map_or_else(
+                    || registered.folder.display().to_string(),
+                    |name| name.to_string_lossy().into_owned(),
+                ),
+                goal: summary.clone(),
+                tags: Vec::new(),
+                delivery: 0,
+                autonomy: 1,
+                rigor: 1,
+                cost_limit: 0,
+            });
+            Ok(Project {
+                id: ProjectId(registered.id),
+                folder: registered.folder,
+                summary,
+                settings,
+            })
+        })
+        .collect()
+}
+
+pub fn save_project(
+    home: &mut Coordinator,
+    id: ProjectId,
+    settings: &Settings,
+) -> Result<(), ReplicaError> {
+    let change = journal::put(extras_key(id.0), settings)?;
+    home.commit_with(None, &[change])
+        .map_err(|_| ReplicaError::Unreplicated)
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum AssignError {
+    #[error("the project has no such task")]
+    UnknownTask,
+    #[error(transparent)]
+    Journal(#[from] ReplicaError),
+}
+
+#[derive(Deserialize)]
+struct Queued {
+    id: TaskId,
+    input: String,
+}
+
+pub fn assign(
+    home: &mut Coordinator,
+    principal: &str,
+    project: ProjectId,
+    task: &TaskId,
+    worker: &NodeKey,
+) -> Result<work::Dispatched, AssignError> {
+    let target = NavigationTarget::Project(project);
+    if !work::tasks(home, target)?
+        .iter()
+        .any(|known| known.id == *task)
+    {
+        return Err(AssignError::UnknownTask);
+    }
+    let dispatch = work::Dispatch {
+        principal,
+        project,
+        task: task.clone(),
+        worker,
+    };
+    let outcome = work::dispatch_task(home, &dispatch)?;
+    let repeated: Vec<_> = journal::entries::<Queued>(home, "task/")?
+        .into_iter()
+        .filter(|(_, queued)| queued.id == *task && queued.input.is_empty())
+        .map(|(key, _)| journal::delete(key))
+        .collect();
+    home.commit_with(None, &repeated)
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    Ok(outcome)
+}

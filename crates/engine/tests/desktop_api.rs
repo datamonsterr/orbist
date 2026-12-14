@@ -1,0 +1,344 @@
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use orbist_domain::{projects::ProjectId, tasks::TaskId};
+use orbist_engine::desktop::{
+    AccountChange, Journal, Rule, Secret, Settings, accounts, answer, assign, change_account,
+    decisions, integrations, jobs, members, projects, record_decision, remove_integration,
+    remove_job, remove_rule, remove_secret, rules, runbooks, save_project, save_rule, save_secret,
+    secrets, slots, spends, traces,
+};
+use orbist_engine::execution::{
+    Authentication, Harness, Host, Method, Model, Probe, Scrubber, connect, held_reason,
+    refresh_models, select_model, spend,
+};
+use orbist_engine::work::{self, Integration};
+use orbist_fleet::{Device, Identity, Job, SessionError, exchange, register_job};
+use orbist_net::{MemoryNetwork, MemoryTransport};
+use orbist_protocol::{
+    Capture, Command, DeviceKey, NodeKey, PeerIdentity, RequestId, Role, TailnetId, Timestamp,
+};
+use secrecy::SecretString;
+
+use support::{home, scratch};
+
+fn ask(home: &mut orbist_fleet::Coordinator, project: ProjectId, text: &str) -> TaskId {
+    let command = Command::Ask {
+        request: RequestId(text.to_owned()),
+        target: orbist_domain::projects::NavigationTarget::Project(project),
+        capture: Capture::Typed(text.to_owned()),
+    };
+    work::submit(home, "captain", &command)
+        .unwrap()
+        .unwrap()
+        .task
+}
+
+fn folder(root: &std::path::Path, name: &str) -> PathBuf {
+    let folder = root.join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn project(home: &mut orbist_fleet::Coordinator, root: &std::path::Path, goal: &str) -> ProjectId {
+    let id = work::register(home, &folder(root, "rail"), &[]).unwrap();
+    work::finish_setup(home, id).unwrap();
+    work::create_project(home, id, goal).unwrap();
+    id
+}
+
+#[test]
+fn a_decision_keeps_the_update_the_view_saw_and_the_answer_across_reconnect() {
+    let path = scratch("desktop-decision");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let task = ask(&mut engine, id, "Fix login").0;
+    work::block(&mut engine, &task, "Which key?").unwrap();
+
+    let stale = answer(&mut engine, &task, "Which door?", "the red one");
+    assert_eq!(stale, Err(work::ReplyError::Stale));
+    assert_eq!(decisions(&engine).unwrap(), []);
+
+    answer(&mut engine, &task, "Which key?", "the old one").unwrap();
+    record_decision(&mut engine, "other", "rev-7", "Approve").unwrap();
+    drop(engine);
+
+    let engine = home(&path);
+    let seen: Vec<_> = decisions(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|decision| (decision.card, decision.update, decision.answer))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (task.clone(), "Which key?".into(), "the old one".into()),
+            ("other".into(), "rev-7".into(), "Approve".into()),
+        ]
+    );
+    assert_eq!(work::resumed(&engine, &task).unwrap(), ["Which key?"]);
+}
+
+#[test]
+fn projects_keep_their_settings_beside_the_registration() {
+    let path = scratch("desktop-projects");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship the rail");
+
+    let listed = projects(&engine).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].folder, path.join("rail"));
+    assert_eq!(listed[0].summary, "Ship the rail");
+    assert_eq!(listed[0].settings.name, "rail");
+    assert_eq!(listed[0].settings.goal, "Ship the rail");
+
+    let settings = Settings {
+        name: "Rail".into(),
+        goal: "Ship it".into(),
+        tags: vec!["work".into()],
+        delivery: 2,
+        autonomy: 0,
+        rigor: 2,
+        cost_limit: 1,
+    };
+    save_project(&mut engine, id, &settings).unwrap();
+    drop(engine);
+
+    let mut engine = home(&path);
+    assert_eq!(projects(&engine).unwrap()[0].settings, settings);
+    let scope = work::removal_scope(&engine, id).unwrap();
+    work::remove_project(&mut engine, id, &scope).unwrap();
+    assert_eq!(projects(&engine).unwrap(), []);
+}
+
+fn identity(name: &str) -> PeerIdentity {
+    PeerIdentity {
+        node_key: NodeKey(format!("node-{name}")),
+        tailnet_id: TailnetId("team".into()),
+        device_name: name.to_owned(),
+    }
+}
+
+async fn enroll(engine: &mut orbist_fleet::Coordinator, name: &str) -> NodeKey {
+    let network = MemoryNetwork::new();
+    let home_address: SocketAddr = ([100, 64, 0, 1], 4100).into();
+    let address: SocketAddr = ([100, 64, 0, 9], 4100).into();
+    let home_transport: MemoryTransport = network.bind(engine.identity().clone(), home_address);
+    let transport = network.bind(identity(name), address);
+    let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    let offer = engine
+        .issue_offer(name, Role::Worker, Timestamp(1_000_000))
+        .unwrap();
+    device.accept_offer(offer);
+    let outcome: Result<(), SessionError> = exchange(
+        engine,
+        &home_transport,
+        &mut device,
+        &transport,
+        Timestamp(10),
+    )
+    .await;
+    outcome.unwrap();
+    identity(name).node_key
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn tasks_are_assigned_only_through_the_dispatch_gate() {
+    let path = scratch("desktop-assign");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let task = ask(&mut engine, id, "Fix login");
+    let target = orbist_domain::projects::NavigationTarget::Project(id);
+
+    let local = engine.identity().node_key.clone();
+    let held = assign(&mut engine, "captain", id, &task, &local).unwrap();
+    assert_eq!(held, work::Dispatched::Held(work::Hold::Unsupported));
+    assert!(
+        held_reason(&Journal(&mut engine), &task.0)
+            .unwrap()
+            .is_some()
+    );
+
+    let worker = enroll(&mut engine, "mini").await;
+    let launched = assign(&mut engine, "captain", id, &task, &worker).unwrap();
+    assert!(matches!(launched, work::Dispatched::Launched(_)));
+    let listed: Vec<_> = work::tasks(&engine, target)
+        .unwrap()
+        .into_iter()
+        .map(|task| task.input)
+        .collect();
+    assert_eq!(listed, ["Fix login"]);
+
+    assert!(assign(&mut engine, "captain", id, &TaskId("t99".into()), &worker).is_err());
+
+    let listed = members(&engine).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].node, worker);
+    assert_eq!(listed[0].status.role, Role::Worker);
+    engine.revoke(&worker).unwrap();
+    assert_eq!(members(&engine).unwrap().len(), 0);
+}
+
+struct Installed;
+
+impl Host for Installed {
+    fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+        Some(Probe {
+            version: "2".into(),
+            methods: vec![Method::Subscription],
+        })
+    }
+
+    fn authenticate(&mut self, harness: Harness, _method: Method) -> Authentication {
+        Authentication::Identity(format!("{harness:?}-team"))
+    }
+}
+
+#[test]
+fn accounts_usage_and_models_are_listed_and_changed() {
+    let path = scratch("desktop-accounts");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let task = ask(&mut engine, id, "Fix login");
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
+    let model = Model {
+        name: "claude-sonnet-5-5".into(),
+        reasoning: Some("high".into()),
+        speed: None,
+    };
+    {
+        let journal = &mut Journal(&mut engine);
+        for harness in [Harness::Claude, Harness::Codex] {
+            connect(
+                journal,
+                &mut Installed,
+                &scrubber,
+                harness,
+                Method::Subscription,
+            )
+            .unwrap();
+        }
+        refresh_models(journal, Harness::Claude, std::slice::from_ref(&model)).unwrap();
+        select_model(journal, "Deep", Harness::Claude, &model).unwrap();
+        spend(journal, "Claude-team", &task.0, 40).unwrap();
+    }
+    assert_eq!(slots(&engine).unwrap()[0].model, model);
+    let listed = accounts(&engine).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].sign_in.identity, "Claude-team");
+    assert!(!listed[0].paused);
+
+    change_account(&mut engine, "Claude-team", AccountChange::Pause).unwrap();
+    change_account(&mut engine, "Codex-team", AccountChange::FirstMate).unwrap();
+    let listed = accounts(&engine).unwrap();
+    assert!(listed[0].paused);
+    assert!(listed[1].first_mate);
+    change_account(&mut engine, "Claude-team", AccountChange::Activate).unwrap();
+    assert!(!accounts(&engine).unwrap()[0].paused);
+    change_account(&mut engine, "Codex-team", AccountChange::Disconnect).unwrap();
+    assert_eq!(accounts(&engine).unwrap().len(), 1);
+
+    let spent = spends(&engine).unwrap();
+    assert_eq!(spent.len(), 1);
+    assert_eq!(
+        (
+            spent[0].account.as_str(),
+            spent[0].charge.as_str(),
+            spent[0].cost
+        ),
+        ("Claude-team", task.0.as_str(), 40)
+    );
+
+    let traced = traces(&mut engine).unwrap();
+    assert_eq!(traced.len(), 1);
+    assert_eq!(traced[0].task.input, "Fix login");
+    assert_eq!(traced[0].tokens, 40);
+}
+
+#[test]
+fn integrations_runbooks_and_jobs_are_listed_and_removed() {
+    let path = scratch("desktop-catalog");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let github = Integration {
+        name: "github".into(),
+        external: true,
+        actions: vec!["push".into(), "read".into()],
+    };
+    work::configure_integration(&mut engine, &github).unwrap();
+    work::enable_action(&mut engine, "github", "push", false).unwrap();
+    work::save_runbook(&mut engine, id, "release", "tag, then publish").unwrap();
+    work::enable_runbook(&mut engine, id, "release", false).unwrap();
+    let job = Job {
+        pid: 41,
+        identity: Identity {
+            started: 1,
+            command: "npm run dev".into(),
+        },
+        scope: "desk".into(),
+    };
+    register_job(&mut Journal(&mut engine), &job).unwrap();
+
+    let listed = integrations(&engine).unwrap();
+    assert_eq!(listed[0].integration, github);
+    assert!(listed[0].enabled);
+    assert!(listed[0].disabled_actions.contains("push"));
+    let books = runbooks(&engine).unwrap();
+    assert_eq!(books[0].name, "release");
+    assert_eq!(books[0].steps, "tag, then publish");
+    assert_eq!((books[0].project, books[0].enabled), (id, false));
+    assert_eq!(jobs(&engine).unwrap(), [job]);
+
+    remove_integration(&mut engine, "github").unwrap();
+    remove_job(&mut engine, "desk", 41).unwrap();
+    assert_eq!(integrations(&engine).unwrap().len(), 0);
+    assert_eq!(jobs(&engine).unwrap(), []);
+}
+
+#[test]
+fn secrets_are_references_and_rules_survive_a_restart() {
+    let path = scratch("desktop-rules");
+    let mut engine = home(&path);
+    let secret = Secret {
+        name: "DEPLOY_KEY".into(),
+        use_note: "Deploys".into(),
+        protected: true,
+    };
+    save_secret(&mut engine, &secret).unwrap();
+    let rule = Rule {
+        id: 0,
+        name: "Standup".into(),
+        project: None,
+        when: "every day at 09:00".into(),
+        what: "write the notes.".into(),
+        only_if: String::new(),
+        minutes: 5,
+        zone: "UTC".into(),
+        approved: None,
+    };
+    let saved = save_rule(&mut engine, &rule).unwrap();
+    save_rule(
+        &mut engine,
+        &Rule {
+            id: saved,
+            approved: Some("yes".into()),
+            ..rule.clone()
+        },
+    )
+    .unwrap();
+    drop(engine);
+
+    let mut engine = home(&path);
+    assert_eq!(secrets(&engine).unwrap(), [secret]);
+    let kept = rules(&engine).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].approved.as_deref(), Some("yes"));
+    remove_secret(&mut engine, "DEPLOY_KEY").unwrap();
+    remove_rule(&mut engine, saved).unwrap();
+    assert_eq!(secrets(&engine).unwrap(), []);
+    assert_eq!(rules(&engine).unwrap(), []);
+}

@@ -14,7 +14,7 @@ The app icon puts it on the void colour in a rounded square; below 32 px the inn
 The menu bar and tray use a one-colour template of the core and its orbit.
 The wordmark is "orbist" in Space Grotesk Light, lowercase.
 
-Board: `Brand`.
+Board: `Brand`. The drawn assets are in `crates/desktop/assets/brand`; packaging and the tray do not use them yet.
 
 ## What stays
 

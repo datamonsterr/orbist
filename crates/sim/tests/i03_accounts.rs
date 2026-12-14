@@ -75,3 +75,215 @@ async fn reject_foreign_reader() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I03-E16"]
+async fn bind_antigravity_roles() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    for account in ["personal", "team"] {
+        sim.act("home", Action::Account(account, "worker"))?;
+    }
+    let roles = [
+        "global:first mate",
+        "alpha:first mate",
+        "beta:first mate",
+        "alpha:crew",
+    ];
+    for role in roles {
+        sim.act(
+            "home",
+            Action::BindRole(role, "agy acp", "personal", "gemini"),
+        )?;
+        sim.act("home", Action::Launch(role))?;
+        assert_eq!(
+            sim.history("worker", Record::Selection(role))?,
+            ["worker", "personal", "gemini"]
+        );
+    }
+    sim.act(
+        "home",
+        Action::BindRole("alpha:first mate", "agy acp", "team", "gemini"),
+    )?;
+    sim.act("home", Action::Turn("alpha:first mate", "continue"))?;
+    for role in roles {
+        let account = if role == "alpha:first mate" {
+            "team"
+        } else {
+            "personal"
+        };
+        assert_eq!(
+            sim.history("home", Record::RoleBinding(role))?,
+            ["agy acp", account, "gemini"]
+        );
+        assert_eq!(
+            sim.history("worker", Record::Selection(role))?,
+            ["worker", account, "gemini"]
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I03-E17"]
+async fn recheck_project_scope() -> Result<(), Box<dyn std::error::Error>> {
+    for (project, narrow) in [("alpha", false), ("beta", false), ("alpha", true)] {
+        let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+        sim.act("home", Action::Account("pro", "worker"))?;
+        sim.act("home", Action::Account("spare", "worker"))?;
+        sim.act("home", Action::UseOn("pro", "alpha"))?;
+        sim.act("home", Action::ProjectTask("t", project))?;
+        sim.act("home", Action::Pin("t", "worker", "pro", "large"))?;
+        sim.act("home", Action::Prepare("t"))?;
+        if narrow {
+            sim.act("home", Action::UseOn("pro", "beta"))?;
+        }
+        sim.restart("home");
+        sim.act("home", Action::Launch("t"))?;
+        if project == "alpha" && !narrow {
+            assert_eq!(sim.executions("worker"), 1);
+            assert_eq!(
+                sim.history("worker", Record::Selection("t"))?,
+                ["worker", "pro", "large"]
+            );
+        } else {
+            assert_eq!(sim.executions("worker"), 0);
+            assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
+            assert!(sim.history("worker", Record::Disclosures)?.is_empty());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I03-E18"]
+async fn isolate_model_refresh() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    for account in ["old", "new"] {
+        sim.act("home", Action::Account(account, "worker"))?;
+    }
+    sim.act("home", Action::ModelList("old", "large"))?;
+    sim.act("home", Action::Pin("t", "worker", "old", "large"))?;
+    sim.act("home", Action::Pin("t", "worker", "new", "large"))?;
+    sim.act("home", Action::ModelList("new", "small"))?;
+    sim.act("home", Action::ModelList("old", "large"))?;
+    sim.act("home", Action::Launch("t"))?;
+    assert_eq!(
+        sim.history("home", Record::AvailableModels("new"))?,
+        ["small"]
+    );
+    assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
+    assert_eq!(sim.executions("worker"), 0);
+    sim.act("home", Action::SwitchModel("t", "small"))?;
+    sim.act("home", Action::Launch("t"))?;
+    assert_eq!(
+        sim.history("worker", Record::Selection("t"))?,
+        ["worker", "new", "small"]
+    );
+    sim.act("worker", Action::Spend("new", "t", "1"))?;
+    assert_eq!(sim.history("home", Record::Charges("new"))?, ["t"]);
+    assert!(sim.history("home", Record::Charges("old"))?.is_empty());
+    Ok(())
+}
+
+async fn route_fixture(mode: &str) -> Result<orbist_sim::Sim, Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    for (source, account, model) in [
+        ("local", "team", "large"),
+        ("upstream", "personal", "medium"),
+        ("local", "disabled", "cheap"),
+    ] {
+        sim.act("home", Action::Account(account, "worker"))?;
+        sim.act("home", Action::RouteOption(source, account, model))?;
+    }
+    sim.act("home", Action::Restrict("disabled", "disabled"))?;
+    sim.act("home", Action::RouteJob("t", mode, "high", "build"))?;
+    Ok(sim)
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I03-E19"]
+async fn explain_each_mode() -> Result<(), Box<dyn std::error::Error>> {
+    for (mode, account, model) in [
+        ("Active", "team", "large"),
+        ("Preview", "personal", "medium"),
+        ("Upstream", "personal", "medium"),
+    ] {
+        for (sample, certainty) in [
+            ("unknown", "unknown"),
+            ("stale", "stale"),
+            ("0", "exhausted"),
+        ] {
+            let mut sim = route_fixture(mode).await?;
+            sim.act("home", Action::Quota(account, "now", sample))?;
+            sim.act("home", Action::Prepare("t"))?;
+            let explanation = sim.history("home", Record::RouteExplanation("t"))?;
+            for field in [
+                mode,
+                account,
+                model,
+                "high",
+                "build",
+                "skipped:disabled",
+                certainty,
+                "wait:quota",
+            ] {
+                assert!(
+                    explanation.iter().any(|value| value == field),
+                    "{explanation:?} missing {field}"
+                );
+            }
+            assert_eq!(
+                explanation
+                    .iter()
+                    .any(|value| value == "comparison:team:large"),
+                mode == "Preview"
+            );
+            assert_eq!(sim.executions("worker"), 0);
+            sim.act("home", Action::Quota(account, "reset", "100"))?;
+            sim.act("home", Action::Prepare("t"))?;
+            let ready = sim.history("home", Record::RouteExplanation("t"))?;
+            assert!(ready.iter().any(|value| value == "known:100"));
+            assert!(!ready.iter().any(|value| value.starts_with("wait:")));
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I03-E20"]
+async fn compare_route_usage() -> Result<(), Box<dyn std::error::Error>> {
+    for (mode, account, model) in [
+        ("Active", "team", "large"),
+        ("Preview", "personal", "medium"),
+        ("Upstream", "personal", "medium"),
+    ] {
+        for estimate in ["9", "10", "11"] {
+            let mut sim = route_fixture(mode).await?;
+            sim.act("home", Action::Quota(account, "now", "100"))?;
+            sim.act("home", Action::Limit("t", "budget", "10"))?;
+            sim.act("home", Action::Estimate("t", estimate))?;
+            sim.act("home", Action::Launch("t"))?;
+            if estimate == "11" {
+                assert_eq!(sim.executions("worker"), 0);
+                assert_eq!(
+                    sim.history("home", Record::Blocked("t"))?,
+                    ["budget", "11", "10"]
+                );
+                assert!(sim.history("home", Record::UsageReport)?.is_empty());
+            } else {
+                assert_eq!(sim.executions("worker"), 1);
+                assert_eq!(
+                    sim.history("worker", Record::Selection("t"))?,
+                    ["worker", account, model]
+                );
+                sim.act("worker", Action::Spend(account, "t", "8"))?;
+                sim.act("worker", Action::Replay("t"))?;
+                assert_eq!(
+                    sim.history("home", Record::UsageReport)?,
+                    [format!("t:{account}:{model}:8")]
+                );
+            }
+        }
+    }
+    Ok(())
+}

@@ -1,14 +1,13 @@
 # stage-knowledge
 
 Verdict: pass
-Score: 82
-Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
+Score: 80
+Majors: 0
+Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
 
-Previous verdict (graph, inspector, header, controls absent) is fixed: wire-dot graph with one lit cyan node, inspector with tabs, SOURCES/USED/LINKS, "Ask about this" with Enter keycap, Reset view with 0 keycap, drag hint.
-
-1. Header (board: tabs inside one pill, Find as a search field with "/" and an "All projects" dropdown, close X; design.md Knowledge browser): tabs are separate chips, Find is a plain chip with "/" keycap, project chip reads "Orbist", Esc keycap instead of X, counts read "1 direction, 5 tasks" (sample data). Severity: minor.
-2. Inspector (board: description paragraph under tabs, concept kind in cyan, USED "4x"): no description text, "DIRECTION" label is muted not cyan, large empty space. Severity: minor.
-3. Graph (board: 16+ wire dots, most unlabelled): six labelled nodes only; labels overlap edges at Audit device grants. Sample-data difference mostly. Severity: minor.
-4. Left rail (board: knowledge icon has a selected tile): no selected tile. Window controls absent (headless). Severity: minor.
+1. Header (Stg-Knowledge board; design.md Knowledge browser): tabs are separate chips not one pill; Find is a chip with "/" keycap, not a search field; project chip reads "Orbist" without the All projects dropdown or folder icon; Esc keycap in place of the X. Severity: minor.
+2. Inspector (board: cyan kind label, description paragraph, USED "4x"): "DIRECTION" label is muted, no description, USED shows "4", empty lower panel. Severity: minor.
+3. Graph (board: ~16 wire dots, most unlabelled, labelled nodes with ring marks): six labelled nodes only, labels sit on edges at Audit device grants. Sample-data difference mostly. Severity: minor.
+4. Left rail (board: knowledge icon has a selected tile): no selected tile. Severity: minor.
 5. Reset view lacks the reset glyph. Severity: minor.
-6. Matches: tokens, Space Grotesk words, Mono counts, sentence case, no emoji.
+6. Matches: lit cyan node, inspector tabs, SOURCES/USED/LINKS tiles, Ask about this on Enter keycap, Reset view 0 keycap, drag hint, tokens, Space Grotesk words with Mono counts, sentence case, no emoji. Previous minors unchanged, no regression.

@@ -2,12 +2,12 @@
 
 Verdict: pass
 Score: 82
-Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
+Majors: 0
+Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
 
-Previous blocker and majors fixed: one chrome row with back, forward, reload, address with 'Not secure', Take control, Stop browser; page content area with the crewmate pointer chip; header pod, state pill and tab row; footer with Back to the card on Esc and status line.
-
-1. Chrome row (board: icons on Take control and Stop browser, ⌘L keycap in the address, overflow button, path in address): text-only buttons, no keycap, no overflow, address shows host only. Severity: minor.
-2. Tab (board: 'Browser · localhost:5173'): tab reads 'Browser 7'. Severity: minor.
-3. Page body (board: app frame with sidebar, glowing target card): simpler skeleton; pointer chip is ember and labelled 'Codex' without the pointer glyph. Severity: minor.
-4. Footer (board: back chevron and a state dot before the status): both absent. Severity: minor.
-5. Tokens, fonts, keycaps match; no emoji.
+No blockers or majors. One chrome row (back, forward, reload, address with "Not secure", Take control, Stop browser), skeleton page with highlighted target card and crewmate pointer chip, Back to the card on Esc with status line.
+1. Chrome row (board: icons on Take control and Stop browser, Cmd+L keycap in the address, overflow button, path in address): text-only buttons, no keycap, no overflow, host only. Severity: minor.
+2. Tab (board: "Browser · localhost:5173"): reads "Browser 7". Severity: minor.
+3. Page body (board: app frame with top bar and sidebar, glowing target card with a button): simpler skeleton; pointer chip lacks the pointer glyph. Severity: minor.
+4. Footer (board: back chevron and an ember state dot before the status): both absent. Severity: minor.
+5. Header pill truncated as in stage-record. Severity: minor.

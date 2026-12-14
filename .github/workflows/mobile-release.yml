@@ -31,6 +31,7 @@ concurrency:
 
 env:
   PLATFORM: ${{ inputs.platform || 'all' }}
+  VERSION: ${{ startsWith(github.ref, 'refs/tags/mobile-v') && github.ref_name || format('0.0.{0}', github.run_number) }}
   TRACK: ${{ inputs.track || 'internal' }}
 
 jobs:
@@ -46,6 +47,9 @@ jobs:
           IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 != '' }}
           IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD != '' }}
           IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 != '' }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID != '' }}
+          IOS_WIDGET_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_PROFILE_BASE64 != '' }}
+          IOS_NOTIFICATIONS_PROFILE_BASE64: ${{ secrets.IOS_NOTIFICATIONS_PROFILE_BASE64 != '' }}
           APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 != '' }}
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
@@ -54,22 +58,22 @@ jobs:
           GOOGLE_PLAY_JSON_BASE64: ${{ secrets.GOOGLE_PLAY_JSON_BASE64 != '' }}
         shell: bash
         run: |
-          ready=true
-          check() {
-            local app=$1 project=$2
-            shift 2
-            echo "### $app"
-            if [[ ! -d $app ]]; then
-              echo "- Add $app/ first."
-              ready=false
-            else
-              for path in "$app/$project" "$app/Gemfile" "$app/Gemfile.lock"; do
-                if [[ ! -e $path ]]; then
-                  echo "- Add $path."
-                  ready=false
-                fi
-              done
+          if [[ $DRY_RUN != true && ! $GITHUB_REF =~ ^refs/tags/mobile-v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            if [[ $GITHUB_REF != refs/heads/main || $TRACK == production ]]; then
+              echo "::error::Use main for test tracks or mobile-vX.Y.Z for any track. Production requires a release tag."
+              exit 1
             fi
+          fi
+          ready=true
+          files() {
+            for path in "$@"; do
+              if [[ ! -f $path ]]; then
+                echo "- Add $path."
+                ready=false
+              fi
+            done
+          }
+          credentials() {
             for key in "$@"; do
               if [[ ${!key} != true ]]; then
                 echo "- Set repository secret $key."
@@ -79,19 +83,29 @@ jobs:
           }
           {
             echo "## Mobile readiness ($PLATFORM, $TRACK, dry_run=$DRY_RUN)"
+            files Gemfile Gemfile.lock
+            if [[ $GITHUB_REF == refs/tags/mobile-v* ]]; then
+              files "release-notes/releases/${GITHUB_REF_NAME#mobile-}.json"
+            fi
             if [[ $PLATFORM != android ]]; then
-              check ios Orbist.xcodeproj/project.pbxproj IOS_CERTIFICATE_BASE64 \
-                IOS_CERTIFICATE_PASSWORD IOS_PROFILE_BASE64 APP_STORE_CONNECT_API_KEY_BASE64
+              echo "### ios"
+              project=ios/Infinitary/Infinitary.xcodeproj
+              files "$project/project.pbxproj" "$project/xcshareddata/xcschemes/Infinitary.xcscheme" ios/ExportOptions.plist
+              credentials IOS_TEAM_ID IOS_CERTIFICATE_BASE64 \
+                IOS_CERTIFICATE_PASSWORD IOS_PROFILE_BASE64 IOS_WIDGET_PROFILE_BASE64 \
+                IOS_NOTIFICATIONS_PROFILE_BASE64 APP_STORE_CONNECT_API_KEY_BASE64
             fi
             if [[ $PLATFORM != ios ]]; then
-              check android gradlew ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD \
+              echo "### android"
+              files android/gradlew android/app/build.gradle.kts android/tailscale/go.mod
+              credentials ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD \
                 ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_PLAY_JSON_BASE64
             fi
             echo "Ready to build: $ready"
           } > "$RUNNER_TEMP/readiness.md"
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/readiness.md"
           if [[ $ready != true && $DRY_RUN != true ]]; then
-            echo "::error::Resolve missing projects and secrets listed above. See packaging/{app-store,play-store}/README.md."
+            echo "::error::Resolve missing files and secrets listed above. See packaging/{app-store,play-store}/README.md."
             exit 1
           fi
       - name: Generate store notes
@@ -121,10 +135,9 @@ jobs:
   ios:
     needs: preflight
     if: ${{ !inputs.dry_run && inputs.platform != 'android' }}
-    runs-on: macos-15
-    defaults:
-      run:
-        working-directory: ios
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -135,16 +148,31 @@ jobs:
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: '3.3'
-          working-directory: ios
           bundler-cache: true
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Test InfinitaryKit on macOS
+        run: |
+          xcodebuild -version
+          swift test --package-path ios/Infinitary/InfinitaryKit
+      - name: Build embedded Tailscale
+        run: |
+          lib="$RUNNER_TEMP/libtailscale"
+          scripts/build-phone-tailscale.sh --target ios --out "$lib"
       - name: Sign and export IPA
         env:
           CERT: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
           PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
-          PROFILE: ${{ secrets.IOS_PROFILE_BASE64 }}
+          IOS_TEAM_ID: ${{ secrets.IOS_TEAM_ID }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+          IOS_WIDGET_PROFILE_BASE64: ${{ secrets.IOS_WIDGET_PROFILE_BASE64 }}
+          IOS_NOTIFICATIONS_PROFILE_BASE64: ${{ secrets.IOS_NOTIFICATIONS_PROFILE_BASE64 }}
         run: |
           umask 077
           keychain="$RUNNER_TEMP/signing.keychain-db"
+          trap 'security delete-keychain "$keychain"; rm -f "$RUNNER_TEMP/dist.p12"' EXIT
           pass=$(openssl rand -hex 32)
           security create-keychain -p "$pass" "$keychain"
           security unlock-keychain -p "$pass" "$keychain"
@@ -152,27 +180,63 @@ jobs:
           echo "$CERT" | base64 -D > "$RUNNER_TEMP/dist.p12"
           security import "$RUNNER_TEMP/dist.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain"
-          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-          mkdir -p "$profiles"
-          echo "$PROFILE" | base64 -D > "$profiles/Orbist.mobileprovision"
-          bundle exec fastlane gym --project Orbist.xcodeproj --scheme Orbist \
-            --configuration Release --export_method app-store --output_name Orbist.ipa
+          unset CERT PASSWORD
+          python3 - <<'PYTHON'
+          import base64, os, pathlib, plistlib, subprocess
+
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          profiles = pathlib.Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+          profiles.mkdir(parents=True, exist_ok=True)
+          options = plistlib.loads(pathlib.Path("ios/ExportOptions.plist").read_bytes())
+          options.update(signingStyle="manual", teamID=os.environ["IOS_TEAM_ID"], provisioningProfiles={})
+          settings = ["PROVISIONING_PROFILE_SPECIFIER = $(PROFILE_$(TARGET_NAME))"]
+          for suffix in ("", "Widget", "Notifications"):
+              key = "IOS_" + (suffix.upper() + "_" if suffix else "") + "PROFILE_BASE64"
+              data = base64.b64decode(os.environ[key])
+              profile = plistlib.loads(subprocess.check_output(["security", "cms", "-D"], input=data))
+              bundle = "dev.orbist.ios" + ("." + suffix.lower() if suffix else "")
+              if (profile["TeamIdentifier"][0] != options["teamID"] or
+                      profile["Entitlements"]["application-identifier"].split(".", 1)[1] != bundle):
+                  raise SystemExit(f"Wrong team or bundle for {key}")
+              uuid = profile["UUID"]
+              (profiles / f"{uuid}.mobileprovision").write_bytes(data)
+              settings.append(f"PROFILE_Infinitary{suffix} = {uuid}")
+              options["provisioningProfiles"][bundle] = uuid
+          (temp / "Signing.xcconfig").write_text("\n".join(settings) + "\n")
+          (temp / "ExportOptions.plist").write_bytes(plistlib.dumps(options))
+          PYTHON
+          unset IOS_PROFILE_BASE64 IOS_WIDGET_PROFILE_BASE64 IOS_NOTIFICATIONS_PROFILE_BASE64
+          lib="$RUNNER_TEMP/libtailscale"
+          archive="$RUNNER_TEMP/Orbist.xcarchive"
+          xcodebuild archive -project ios/Infinitary/Infinitary.xcodeproj -scheme Infinitary \
+            -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
+            -onlyUsePackageVersionsFromResolvedFile -xcconfig "$RUNNER_TEMP/Signing.xcconfig" \
+            CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
+            MARKETING_VERSION="${VERSION#mobile-v}" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited) INFINITARY_LIBTAILSCALE" \
+            LIBRARY_SEARCH_PATHS="\$(inherited) \"$lib\"" \
+            OTHER_LDFLAGS="\$(inherited) -ltailscale_ios -lresolv"
+          xcodebuild -exportArchive -archivePath "$archive" -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          mv "$RUNNER_TEMP/export/"*.ipa Orbist.ipa
       - name: Upload to App Store Connect
         env:
           API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
         run: |
+          trap 'rm -f "$RUNNER_TEMP/api.json"' EXIT
           umask 077
           echo "$API_KEY" | base64 -D > "$RUNNER_TEMP/api.json"
           args=(--api_key_path "$RUNNER_TEMP/api.json" --app_identifier dev.orbist.ios --ipa Orbist.ipa)
           if [[ $TRACK == production ]]; then
-            metadata=../packaging/app-store/metadata
+            metadata=packaging/app-store/metadata
             mkdir -p "$metadata/en-US"
-            cp ../store-notes.txt "$metadata/en-US/release_notes.txt"
+            cp store-notes.txt "$metadata/en-US/release_notes.txt"
             bundle exec fastlane deliver "${args[@]}" --metadata_path "$metadata" \
-              --screenshots_path ../packaging/app-store/screenshots --force --submit_for_review
+              --screenshots_path packaging/app-store/screenshots --force --submit_for_review
           else
             export PILOT_CHANGELOG
-            PILOT_CHANGELOG="$(cat ../store-notes.txt)"
+            PILOT_CHANGELOG="$(cat store-notes.txt)"
             bundle exec fastlane pilot upload "${args[@]}"
           fi
 
@@ -180,9 +244,6 @@ jobs:
     needs: preflight
     if: ${{ !inputs.dry_run && inputs.platform != 'ios' }}
     runs-on: ubuntu-24.04
-    defaults:
-      run:
-        working-directory: android
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,35 +251,53 @@ jobs:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mobile-notes
-      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
         with:
           distribution: temurin
-          java-version: '17'
+          java-version: '21'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: android/tailscale/go.mod
+          cache-dependency-path: android/tailscale/go.sum
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: true
+      - name: Install Android platform and pinned NDK
+        run: |
+          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
+      - name: Run JVM and Robolectric tests
+        working-directory: android
+        run: ./gradlew --no-daemon :kit:test :app:testDebugUnitTest
       - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
         with:
           ruby-version: '3.3'
-          working-directory: android
           bundler-cache: true
       - name: Sign release bundle
+        working-directory: android
         env:
           KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
           ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
         run: |
+          trap 'rm -f "$RUNNER_TEMP/upload.jks"' EXIT
           umask 077
           export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/upload.jks"
           echo "$KEYSTORE" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
-          ./gradlew --no-daemon :app:bundleRelease
+          unset KEYSTORE
+          ./gradlew --no-daemon :app:bundleRelease \
+            "-Porbist.versionCode=$GITHUB_RUN_NUMBER" "-Porbist.versionName=${VERSION#mobile-v}"
       - name: Upload to Google Play
         env:
           SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_JSON_BASE64 }}
         run: |
+          trap 'rm -f "$RUNNER_TEMP/play.json"' EXIT
           umask 077
           echo "$SERVICE_ACCOUNT" | base64 --decode > "$RUNNER_TEMP/play.json"
-          metadata=../packaging/play-store/metadata
+          metadata=packaging/play-store/metadata
           mkdir -p "$metadata/en-US/changelogs"
-          cp ../store-notes.txt "$metadata/en-US/changelogs/default.txt"
+          cp store-notes.txt "$metadata/en-US/changelogs/default.txt"
           track=$TRACK
           if [[ $track == testflight ]]; then track=internal; fi
           flags=()
@@ -227,4 +306,4 @@ jobs:
           fi
           bundle exec fastlane supply "${flags[@]}" --package_name dev.orbist.android \
             --json_key "$RUNNER_TEMP/play.json" --track "$track" --release_status completed \
-            --aab app/build/outputs/bundle/release/app-release.aab --metadata_path "$metadata"
+            --aab android/app/build/outputs/bundle/release/app-release.aab --metadata_path "$metadata"

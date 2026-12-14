@@ -689,7 +689,8 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
             .child(icon("back", 12.0, theme::quiet()))
             .child(name)
     });
-    div()
+    let actions = head.actions;
+    let text = div()
         .flex()
         .flex_col()
         .gap(px(8.0))
@@ -704,16 +705,20 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
                         .text_size(size_of(28.0))
                         .child(head.title),
                 )
-                .children(head.beside)
-                .child(div().flex_1())
-                .children(head.actions),
+                .children(head.beside),
         )
         .children((!head.lede.is_empty()).then(|| {
             div()
                 .text_size(size_of(13.0))
                 .text_color(theme::quiet())
                 .child(head.lede)
-        }))
+        }));
+    div()
+        .flex()
+        .items_end()
+        .gap(px(12.0))
+        .child(text.flex_1().min_w_0())
+        .children(actions)
 }
 
 pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {

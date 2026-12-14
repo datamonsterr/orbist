@@ -29,7 +29,7 @@ fn repositories(count: usize) -> String {
 fn square(child: impl IntoElement) -> gpui::Div {
     div()
         .flex_none()
-        .size(px(32.0))
+        .size(px(40.0))
         .flex()
         .items_center()
         .justify_center()
@@ -198,7 +198,7 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
                 .flex_col()
                 .gap(px(2.0))
                 .child(div().text_size(size_of(12.5)).child(tr!("Task key")))
-                .child(field(tr!("Task key"), &shell.forms.task_key)),
+                .child(field(tr!("Task key"), &shell.forms.task_key).font_family(theme::mono())),
         )
         .into_any_element();
     let open = state.menu.as_deref() == Some(FOLDER_FORM);

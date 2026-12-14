@@ -7,7 +7,7 @@ use gpui::{
 
 use super::Shell;
 use super::common::mark;
-use super::common::{button, control, heading, icon, keycap, mono, size_of};
+use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::Brush;
 use super::stage::{crew_pod, state_color};
 use super::views::{crew, group_count};
@@ -176,7 +176,20 @@ fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElem
     ]
     .into_iter()
     .enumerate()
-    .map(|(index, name)| chip(name, name.to_owned(), index == 0));
+    .map(|(index, name)| {
+        let count = match index {
+            0 => Some(total),
+            2 => Some(
+                crew(shell)
+                    .iter()
+                    .filter(|crew| crew.state == CrewState::Landed)
+                    .count(),
+            ),
+            _ => None,
+        };
+        chip(name, name.to_owned(), index == 0)
+            .children(count.map(|count| mono(count.to_string(), 10.5).text_color(theme::quiet())))
+    });
     div()
         .flex()
         .flex_col()
@@ -237,12 +250,19 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
             div()
                 .flex()
                 .justify_between()
-                .child(group_count(
-                    "board",
-                    tr!("Waiting"),
-                    tr!("Waiting on you"),
-                    waiting.len(),
-                ))
+                .child(
+                    control(
+                        "board-Waiting",
+                        Role::Heading,
+                        format!("{}: {}", tr!("Waiting"), waiting.len()),
+                    )
+                    .flex()
+                    .gap(px(6.0))
+                    .text_size(size_of(10.5))
+                    .text_color(theme::accent())
+                    .child(tr!("Waiting on you").to_uppercase())
+                    .child(mono(waiting.len().to_string(), 10.5).text_color(theme::quiet())),
+                )
                 .child(
                     button("show-all", labelled(tr!("Show all"), tr!("W")))
                         .px(px(8.0))
@@ -279,7 +299,14 @@ fn board_columns(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
             .flex()
             .flex_col()
             .gap(px(8.0))
-            .child(group_count("board", name, shown, tiles.len()))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(dot(state_color(state), 6.0))
+                    .child(group_count("board", name, shown, tiles.len())),
+            )
             .children(tiles)
     });
     div()
@@ -306,15 +333,31 @@ pub fn board(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .py(px(10.0))
         .border_t_1()
         .border_color(theme::hairline())
-        .child(chip(tr!("Dropped"), tr!("Dropped · 0").to_owned(), false))
-        .child(mono(tr!("1-{a0} of {a0}", a0 = 0), 11.5).text_color(theme::quiet()))
+        .child(
+            chip(tr!("Dropped"), tr!("Dropped · 0").to_owned(), false).child(icon(
+                "trash",
+                12.0,
+                theme::muted(),
+            )),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(icon("prev", 13.0, theme::idle()))
+                .child(
+                    mono(tr!("1-{a0} of {a0}", a0 = members.len()), 11.5)
+                        .text_color(theme::quiet()),
+                )
+                .child(icon("next", 13.0, theme::idle())),
+        )
         .into_any_element();
     frame(vec![header, band, body, footer])
 }
 
 fn state_pill(crew: &Crewmate) -> AnyElement {
     let color = state_color(crew.state);
-    let text = format!("{}, {}", sentence(crew.state), crew.note);
     control(
         "state-pill",
         Role::Label,
@@ -330,7 +373,18 @@ fn state_pill(crew: &Crewmate) -> AnyElement {
     .bg(color.opacity(0.12))
     .text_size(size_of(12.0))
     .child(div().size(px(6.0)).flex_none().rounded_full().bg(color))
-    .child(div().truncate().text_color(theme::muted()).child(text))
+    .child(
+        div()
+            .flex_none()
+            .text_color(color)
+            .child(sentence(crew.state)),
+    )
+    .child(
+        div()
+            .truncate()
+            .text_color(theme::muted())
+            .child(crew.note.clone()),
+    )
     .into_any_element()
 }
 
@@ -381,6 +435,13 @@ fn record_head(
             let label = labelled(name, &number);
             move || label
         })
+        .children((name == "Files" && !crew.files.is_empty()).then(|| {
+            mono(
+                crew.files.split(' ').next().unwrap_or_default().to_owned(),
+                10.5,
+            )
+            .text_color(theme::quiet())
+        }))
         .child(keycap(number))
         .on_click(cx.listener(move |shell, _, window, cx| {
             if index == BROWSER_TAB {
@@ -481,7 +542,15 @@ fn plan(crew: &Crewmate) -> AnyElement {
                     .flex()
                     .items_center()
                     .gap(px(4.0))
-                    .child(mark(Cue::step(state), fill, 7.0))
+                    .child(mark(
+                        Cue::step(state),
+                        if state == StepState::Waiting {
+                            theme::quiet()
+                        } else {
+                            fill
+                        },
+                        7.0,
+                    ))
                     .child(
                         div()
                             .truncate()
@@ -581,6 +650,7 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             .flex()
             .items_center()
             .justify_between()
+            .gap(px(12.0))
             .px(px(16.0))
             .py(px(10.0))
             .border_t_1()
@@ -594,6 +664,21 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                     .border_color(theme::hairline())
                     .child(icon("trash", 13.0, theme::muted()))
                     .child(tr!("Drop task")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
+                    .text_center()
+                    .text_size(size_of(12.5))
+                    .text_color(theme::muted())
+                    .child(tr!(
+                        "{a0}, step {a1} of {a2}",
+                        a0 = sentence(crew.state),
+                        a1 = (crew.steps_done + 1).min(crew.steps_total),
+                        a2 = crew.steps_total
+                    )),
             )
             .child(
                 button("record-action", labelled(action, &Command::Open.keycap()))

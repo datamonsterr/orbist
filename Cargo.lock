@@ -5452,10 +5452,12 @@ name = "orbist-sim"
 version = "0.1.0"
 dependencies = [
  "orbist-domain",
+ "orbist-engine",
  "orbist-fleet",
  "orbist-net",
  "orbist-protocol",
  "orbist-store",
+ "serde_json",
  "thiserror 2.0.21",
  "tokio",
 ]

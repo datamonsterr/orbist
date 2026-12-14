@@ -49,6 +49,10 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Watchdog**: a replica's count of heartbeat silence; it campaigns when a majority still answers.
 - **Device order**: a restart or update sent to one device over its session and settled by the device's report.
 - **Scenario test**: a multi-device simulation test in `crates/sim/tests/` that runs a spec journey.
+- **Lease**: the one machine allowed to use an imported login, at a given epoch.
+- **Release manifest**: the signed description of one version with its channel, minimum supported version, changes and per-target artifacts.
+- **Drain**: the wait before an update swaps the executable, while no new work is admitted and running work finishes or saves a checkpoint.
+- **Attestation**: a worker's fresh, authenticated report of its installed version and channel.
 
 ## Decisions
 

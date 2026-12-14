@@ -241,6 +241,10 @@ pub trait Workspace {
 
     fn viewing(&self, _mate: &str, _recent: &[String]) {}
 
+    fn picture_details(&self, _name: &str) -> Option<String> {
+        None
+    }
+
     fn finish_first_run(&self) {}
 
     fn decide(&self, _card: &Card, _answer: &str, _replies: bool) -> Result<(), String> {

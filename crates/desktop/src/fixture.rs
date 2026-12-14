@@ -447,6 +447,10 @@ impl FixtureWorkspace {
 }
 
 impl Workspace for FixtureWorkspace {
+    fn picture_details(&self, name: &str) -> Option<String> {
+        (name == "widget.png").then(|| "1600 × 1000 · 184 KB".to_owned())
+    }
+
     fn first_mates(&self) -> &[FirstMate] {
         &self.first_mates
     }

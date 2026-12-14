@@ -144,13 +144,14 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let current = shell.session.panel();
+    let stage = shell.session.stage().clone();
     let entries = shell.sources().panel_entries();
     let buttons = |bottom: bool, cx: &mut Context<Shell>| {
         entries
             .iter()
             .filter(|panel| !panel.right && panel.bottom == bottom)
             .filter(|panel| panel.visibility != Visibility::Hidden)
-            .filter_map(|panel| rail_button(&panel.name, current, cx))
+            .filter_map(|panel| rail_button(&panel.name, current, &stage, cx))
             .collect::<Vec<_>>()
     };
     let top = buttons(false, cx);
@@ -172,14 +173,23 @@ fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn rail_button(name: &str, current: Option<Panel>, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn rail_button(
+    name: &str,
+    current: Option<Panel>,
+    stage: &Stage,
+    cx: &mut Context<Shell>,
+) -> Option<AnyElement> {
     let (id, label, panel) = match name {
         "Activity" => ("activity", tr!("Activity"), Some(Panel::Activity)),
         "Tasks" => ("crew", tr!("Crew"), Some(Panel::Tasks)),
         "Knowledge" => ("knowledge", tr!("Knowledge"), None),
         _ => return None,
     };
-    let chosen = panel.is_some() && current == panel;
+    let chosen = match panel {
+        Some(Panel::Tasks) => current == panel || (current.is_none() && *stage == Stage::Orbit),
+        Some(_) => current == panel,
+        None => *stage == Stage::Knowledge,
+    };
     Some(
         button(id, label)
             .size(px(32.0))

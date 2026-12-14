@@ -34,7 +34,7 @@ const STEPS: [&str; 6] = [
 fn close(cx: &mut Context<Shell>) -> AnyElement {
     button("close-stage", Command::Dismiss.accessible_label())
         .p(px(4.0))
-        .child(keycap(Command::Dismiss.keycap()))
+        .child(icon("close", 14.0, theme::muted()))
         .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx)))
         .into_any_element()
 }
@@ -1038,36 +1038,120 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     frame(vec![header, body])
 }
 
-fn picture(name: &str) -> gpui::Div {
+fn wire_bar(width: f32, height: f32) -> gpui::Div {
+    div()
+        .w(px(width))
+        .h(px(height))
+        .rounded_full()
+        .bg(theme::hairline())
+}
+
+fn wire_button(width: f32, edge: gpui::Hsla) -> gpui::Div {
+    div()
+        .w(px(width))
+        .h(px(30.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(edge)
+}
+
+fn wire_window() -> gpui::Div {
     let rows = [
-        tr!("Contract version matches"),
-        tr!("Notes list every change"),
-        tr!("Docs page named"),
+        (tr!("Contract version matches"), tr!("ok"), theme::accent()),
+        (tr!("Notes list every change"), tr!("ok"), theme::accent()),
+        (tr!("Signing material untouched"), tr!("ok"), theme::accent()),
+        (tr!("Docs page named"), tr!("1 left"), theme::ember()),
+        (tr!("Batch merge"), tr!("waiting"), theme::quiet()),
     ];
+    let header = div()
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .h(px(36.0))
+        .px(px(14.0))
+        .border_b_1()
+        .border_color(theme::hairline())
+        .child(
+            div()
+                .size(px(11.0))
+                .rounded(px(3.0))
+                .border_1()
+                .border_color(theme::accent()),
+        )
+        .child(wire_bar(70.0, 7.0))
+        .child(div().flex_1())
+        .child(wire_bar(40.0, 7.0));
     let card = div()
-        .w(relative(0.5))
+        .w(relative(0.68))
         .flex()
         .flex_col()
-        .gap(px(10.0))
-        .p(px(18.0))
-        .rounded(px(12.0))
+        .gap(px(12.0))
+        .p(px(24.0))
+        .rounded(px(14.0))
         .border_1()
         .border_color(theme::hairline_strong())
         .bg(theme::raised())
-        .child(skeleton(0.6))
-        .children(rows.into_iter().map(|row| {
+        .child(
             div()
                 .flex()
                 .items_center()
+                .gap(px(14.0))
+                .child(
+                    div()
+                        .size(px(40.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(theme::accent())
+                        .bg(theme::accent().opacity(0.14)),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(8.0))
+                        .child(wire_bar(260.0, 12.0))
+                        .child(wire_bar(140.0, 7.0)),
+                ),
+        )
+        .children(rows.into_iter().map(|(row, value, color)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .px(px(12.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .bg(theme::surface())
+                .child(div().size(px(9.0)).rounded_full().bg(color))
+                .child(mono(row, 12.0).flex_1().text_color(theme::muted()))
+                .child(mono(value, 11.0).text_color(theme::quiet()))
+        }))
+        .child(
+            div()
+                .flex()
+                .justify_end()
                 .gap(px(8.0))
-                .child(div().size(px(7.0)).rounded_full().bg(theme::accent()))
-                .child(mono(row, 11.0).text_color(theme::muted()))
-        }));
+                .child(wire_button(90.0, theme::hairline_strong()))
+                .child(wire_button(110.0, theme::accent()).bg(theme::accent().opacity(0.14))),
+        );
+    div()
+        .w(relative(0.78))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::void())
+        .flex()
+        .flex_col()
+        .child(header)
+        .child(div().flex().justify_center().py(px(40.0)).child(card))
+}
+
+fn picture(name: &str) -> gpui::Div {
     let body = if std::path::Path::new(name)
         .extension()
         .is_some_and(|extension| extension.eq_ignore_ascii_case("png"))
     {
-        card
+        wire_window()
     } else {
         div()
             .w(relative(0.6))
@@ -1084,13 +1168,19 @@ fn picture(name: &str) -> gpui::Div {
         .child(body)
 }
 
-fn viewer_button(label: String, text: &str, cap: Option<&str>) -> gpui::Stateful<gpui::Div> {
+fn viewer_button(
+    label: String,
+    text: &str,
+    glyph: Option<&str>,
+    cap: Option<&str>,
+) -> gpui::Stateful<gpui::Div> {
     button(SharedString::from(format!("viewer-{text}")), label)
         .h(px(30.0))
         .px(px(10.0))
         .border_1()
-        .border_color(theme::hairline())
+        .border_color(theme::hairline_strong())
         .text_size(size_of(12.5))
+        .children(glyph.map(|glyph| icon(glyph, 13.0, theme::muted())))
         .child(text.to_owned())
         .children(cap.map(|cap| keycap(cap.to_owned())))
 }
@@ -1114,15 +1204,21 @@ fn viewer_top(
             cx.notify();
         })
     };
-    let zoom_out = viewer_button(tr!("Zoom out, -").to_owned(), "−", None).on_click(zoom_by(-25));
-    let zoom_in = viewer_button(tr!("Zoom in, +").to_owned(), "+", None).on_click(zoom_by(25));
-    let fit = viewer_button(labelled(tr!("Fit"), "0"), tr!("Fit"), Some("0")).on_click(zoom_by(0));
+    let zoom_out = viewer_button(tr!("Zoom out, -").to_owned(), "−", None, None).on_click(zoom_by(-25));
+    let zoom_in = viewer_button(tr!("Zoom in, +").to_owned(), "+", None, None).on_click(zoom_by(25));
+    let fit = viewer_button(labelled(tr!("Fit"), "0"), tr!("Fit"), Some("max"), Some("0")).on_click(zoom_by(0));
     let actual = viewer_button(
         labelled(tr!("Actual size"), "1"),
         tr!("Actual size"),
+        Some("actual"),
         Some("1"),
     )
     .on_click(zoom_by(0));
+    let zoom_toggle = viewer_button(tr!("Zoom").to_owned(), tr!("Zoom"), Some("zoom"), None)
+        .on_click(cx.listener(|shell, _, _, cx| {
+            shell.zoom = if shell.zoom > 100 { 100 } else { 200 };
+            cx.notify();
+        }));
     div()
         .flex()
         .items_center()
@@ -1136,7 +1232,20 @@ fn viewer_top(
                 .text_size(size_of(14.0))
                 .child(name.to_owned()),
         )
-        .child(mono(format!("{} / {}", index + 1, total), 11.0).text_color(theme::quiet()))
+        .children(
+            shell
+                .workspace
+                .picture_details(name)
+                .map(|details| mono(details, 11.0).text_color(theme::quiet())),
+        )
+        .child(
+            mono(format!("{} / {}", index + 1, total), 11.0)
+                .px(px(8.0))
+                .rounded(px(6.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_color(theme::muted()),
+        )
         .child(
             control(
                 "from-card",
@@ -1151,9 +1260,15 @@ fn viewer_top(
         .child(control("zoom", Role::Label, zoom).child(mono(format!("{}%", shell.zoom), 12.0)))
         .child(zoom_out)
         .child(zoom_in)
+        .child(zoom_toggle)
         .child(fit)
         .child(actual)
-        .child(viewer_button(tr!("Save").to_owned(), tr!("Save"), None))
+        .child(viewer_button(
+            tr!("Save").to_owned(),
+            tr!("Save"),
+            Some("download"),
+            None,
+        ))
         .child(close(cx))
         .into_any_element()
 }
@@ -1212,15 +1327,16 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
     let arrow = |id: &'static str, label: &'static str, glyph: &'static str, delta: isize| {
         button(id, label)
             .flex_none()
-            .size(px(36.0))
+            .size(px(40.0))
             .rounded_full()
             .border_1()
             .border_color(theme::hairline_strong())
-            .child(glyph)
+            .bg(theme::raised())
+            .child(icon(glyph, 16.0, theme::text()))
             .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
     };
-    let previous = arrow("previous-picture", tr!("Previous picture"), "←", -1);
-    let next = arrow("next-picture", tr!("Next picture"), "→", 1);
+    let previous = arrow("previous-picture", tr!("Previous picture"), "prev", -1);
+    let next = arrow("next-picture", tr!("Next picture"), "next", 1);
     let shown = if missing {
         div()
             .size_full()
@@ -1277,7 +1393,7 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         .occlude()
         .flex()
         .flex_col()
-        .bg(theme::void())
+        .bg(theme::void().opacity(0.96))
         .child(top)
         .child(stage)
         .child(div().flex().justify_center().gap(px(8.0)).children(strip))

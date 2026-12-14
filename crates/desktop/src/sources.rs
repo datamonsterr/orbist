@@ -2,6 +2,7 @@ use crate::card::Fact;
 use crate::flows::{
     Build, Configuration, Constraint, Enrollment, Placement, Project, Voice, Workload,
 };
+use crate::locale::LOCALES;
 
 pub const THEMES: [&str; 6] = [
     "Dark",
@@ -40,7 +41,7 @@ pub const APP_FONTS: [&str; 2] = ["Space Grotesk", "System"];
 pub const READING_FONTS: [&str; 3] = ["Same as the app font", "Source Serif", "System"];
 pub const CODE_FONTS: [&str; 3] = ["JetBrains Mono", "Fira Code", "System mono"];
 pub const STYLES: [&str; 3] = ["Orbist", "Deep field", "Rain"];
-pub const LANGUAGES: [&str; 1] = ["English"];
+pub const LANGUAGES: [&str; 2] = [LOCALES[0].0, LOCALES[1].0];
 
 pub trait AppearanceSource {
     fn appearance(&self) -> Appearance;
@@ -455,13 +456,23 @@ impl Visibility {
 pub struct PanelEntry {
     pub name: String,
     pub right: bool,
+    pub bottom: bool,
+    pub only: Option<String>,
     pub visibility: Visibility,
     pub empty_note: Option<String>,
 }
 
 pub trait PanelSource {
     fn panel_entries(&self) -> Vec<PanelEntry>;
+    fn panel_visibility(&self, name: &str) -> Visibility {
+        self.panel_entries()
+            .into_iter()
+            .find(|entry| entry.name == name)
+            .map_or(Visibility::Hidden, |entry| entry.visibility)
+    }
     fn cycle_panel(&self, name: &str);
+    fn move_panel(&self, name: &str, right: bool, bottom: bool);
+    fn remove_panel(&self, name: &str);
     fn reset_panels(&self);
 }
 

@@ -14,7 +14,7 @@ The app icon puts it on the void colour in a rounded square; below 32 px the inn
 The menu bar and tray use a one-colour template of the core and its orbit.
 The wordmark is "orbist" in Space Grotesk Light, lowercase.
 
-Board: `Brand`. The drawn assets are in `crates/desktop/assets/brand`; packaging and the tray do not use them yet.
+Board: `Brand`. The drawn assets are in `crates/desktop/assets/brand`. The window icon and the tray use them (the tray template is tinted light where the system does not recolour it); packaging does not use them yet.
 
 ## What stays
 
@@ -77,7 +77,7 @@ The stage holds the first mate, its ring of crew, the shelf of landed work and t
 Clicking a crewmate opens its summary (steps as a track, time, files, tokens, size) with its one main action on ⏎.
 
 Global keeps its own first mate. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
-In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus.
+In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus. The preview also answers the app's card, board, composer and put-aside keys and lists them under Settings; its Settings pages stay a sketch, and the boards in `canvas` show the real ones.
 For a folder without a repository, hide branch, worktree and merge controls. If a project contains several repositories, name the target before a repository action.
 
 Boards: `Main`, `States`, `Marks`.
@@ -198,3 +198,5 @@ The desktop target is Rust and GPUI. These visual choices still need a decision 
 
 Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on five pages (Overview, Settings, Panels, Stage views, Cards and notes).
 The files render inside the canvas editor, which serves the `support.js` they load; open the canvas link above to see and play them.
+
+Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `tests/i02_locales.rs` fails on view text that bypasses it.

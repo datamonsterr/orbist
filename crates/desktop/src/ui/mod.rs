@@ -8,7 +8,6 @@ mod figures;
 mod first_run;
 mod forms;
 mod search_panel;
-mod settings_blocks;
 mod settings_figures;
 mod settings_page;
 mod stage;
@@ -27,7 +26,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
-use crate::sources::ProjectChange;
+use crate::sources::{ProjectChange, Visibility};
 
 use crate::card::{Card, Hotkey};
 use crate::deck::{CardView, Deck};
@@ -244,18 +243,19 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        crate::locale::choose(&workspace.sources().appearance().language);
         let composer = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("give your first mate a task, or hold right ⌥ to talk")
+                .placeholder(tr!("give your first mate a task, or hold right ⌥ to talk"))
         });
         let query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("Search commands, cards and settings")
+            InputState::new(window, cx).placeholder(tr!("Search commands, cards and settings"))
         });
-        let reply = cx.new(|cx| InputState::new(window, cx).placeholder("Your own answer"));
+        let reply = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Your own answer")));
         let new_folder = cx.new(|cx| InputState::new(window, cx).placeholder("~/work/project"));
-        let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder("What it is for"));
-        let wording =
-            cx.new(|cx| InputState::new(window, cx).placeholder("Reword it before you approve"));
+        let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("What it is for")));
+        let wording = cx
+            .new(|cx| InputState::new(window, cx).placeholder(tr!("Reword it before you approve")));
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
         subscriptions.extend([
@@ -686,6 +686,18 @@ impl Shell {
         cx.notify();
     }
 
+    fn follow_panel(&mut self, name: &str, cx: &mut Context<Self>) {
+        let panel = match name {
+            "Activity" => Panel::Activity,
+            "Tasks" => Panel::Tasks,
+            _ => return,
+        };
+        let shown = self.sources().panel_visibility(name) == Visibility::Shown;
+        if shown != (self.session.panel() == Some(panel)) {
+            self.toggle_panel(panel, cx);
+        }
+    }
+
     pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.session.toggle_panel(panel);
         cx.notify();
@@ -815,9 +827,13 @@ impl Shell {
     ) -> Result<(), Command> {
         let previous = self.keymap.clone();
         let outcome = self.keymap.record(command, keystroke);
-        self.collision = outcome
-            .err()
-            .map(|other| format!("{} already runs {}", keycap_for(keystroke), other.name()));
+        self.collision = outcome.err().map(|other| {
+            tr!(
+                "{a0} already runs {a1}",
+                a0 = keycap_for(keystroke),
+                a1 = other.name()
+            )
+        });
         self.rebind(&previous, cx);
         outcome
     }
@@ -889,6 +905,9 @@ impl Shell {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
             Effect::None => {}
+        }
+        if let Intent::CyclePanel(name) | Intent::RemovePanel(name) = intent {
+            self.follow_panel(name, cx);
         }
         if *intent == Intent::Close {
             self.dismiss(window, cx);

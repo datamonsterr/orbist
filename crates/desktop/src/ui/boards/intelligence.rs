@@ -27,23 +27,27 @@ const TABS: [(&str, SettingsTab); 4] = [
 fn tabs(current: SettingsTab, cx: &mut Context<Shell>) -> AnyElement {
     let pills = TABS.map(|(name, tab)| {
         let chosen = tab == current;
-        act(format!("Tab: {name}"), Intent::Open(tab), cx)
-            .h(px(32.0))
-            .px(px(16.0))
-            .rounded_full()
-            .border_1()
-            .border_color(if chosen {
-                theme::accent()
-            } else {
-                theme::hairline()
-            })
-            .text_size(size_of(13.0))
-            .text_color(if chosen {
-                theme::text()
-            } else {
-                theme::quiet()
-            })
-            .child(name)
+        act(
+            tr!("Tab: {name}", name = crate::locale::shown(name)),
+            Intent::Open(tab),
+            cx,
+        )
+        .h(px(32.0))
+        .px(px(16.0))
+        .rounded_full()
+        .border_1()
+        .border_color(if chosen {
+            theme::accent()
+        } else {
+            theme::hairline()
+        })
+        .text_size(size_of(13.0))
+        .text_color(if chosen {
+            theme::text()
+        } else {
+            theme::quiet()
+        })
+        .child(name)
     });
     div().flex().gap(px(6.0)).children(pills).into_any_element()
 }
@@ -110,36 +114,56 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
     let change = |what| Intent::Account(id.clone(), what);
     let ask = |text: &str| Intent::Ask(format!("{text} {id}"));
     let entries = [
-        ("check", "Make active", change(AccountChange::Activate)),
-        ("star", "Prefer for crew work", ask("Prefer for crew work:")),
+        ("check", tr!("Make active"), change(AccountChange::Activate)),
+        (
+            "star",
+            tr!("Prefer for crew work"),
+            ask(tr!("Prefer for crew work:")),
+        ),
         (
             "pause",
-            if account.paused { "Resume" } else { "Paused" },
+            if account.paused {
+                tr!("Resume")
+            } else {
+                tr!("Paused")
+            },
             change(AccountChange::Pause),
         ),
-        ("pencil", "Rename", ask("Rename the account")),
+        ("pencil", tr!("Rename"), ask(tr!("Rename the account"))),
         (
             "refresh",
-            "Check for new models",
-            ask("Check for new models on"),
+            tr!("Check for new models"),
+            ask(tr!("Check for new models on")),
         ),
-        ("grid", "Model slots", ask("Show the model slots of")),
-        ("coin", "Spending budget", ask("Set a spending budget for")),
+        (
+            "grid",
+            tr!("Model slots"),
+            ask(tr!("Show the model slots of")),
+        ),
+        (
+            "coin",
+            tr!("Spending budget"),
+            ask(tr!("Set a spending budget for")),
+        ),
         (
             "gauge",
-            "Allowance reader",
-            ask("Change the allowance reader of"),
+            tr!("Allowance reader"),
+            ask(tr!("Change the allowance reader of")),
         ),
-        ("monitor", "Use on", ask("Choose the computers that use")),
+        (
+            "monitor",
+            tr!("Use on"),
+            ask(tr!("Choose the computers that use")),
+        ),
         (
             "integrations",
-            "Disconnect",
+            tr!("Disconnect"),
             change(AccountChange::Disconnect),
         ),
     ];
     popup(entries.map(|(glyph, name, intent)| {
         item(format!("{id}: {name}"), glyph, name, intent, cx)
-            .when(name == "Disconnect", |line| {
+            .when(name == tr!("Disconnect"), |line| {
                 line.text_color(theme::lava())
                     .border_t_1()
                     .border_color(theme::hairline())
@@ -154,17 +178,21 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
     let reset = account
         .reset
         .clone()
-        .unwrap_or_else(|| "no reset".to_owned());
+        .unwrap_or_else(|| tr!("no reset").to_owned());
     let standing = if account.behind() {
-        "behind"
+        tr!("behind")
     } else {
-        "on pace or ahead"
+        tr!("on pace or ahead")
     };
-    let spoken = format!(
-        "{id} pace: {}% used, {}% expected, {standing}, resets {reset}",
-        account.used, account.expected
+    let spoken = tr!(
+        "{id} pace: {a0}% used, {a1}% expected, {standing}, resets {reset}",
+        id = id,
+        a0 = account.used,
+        a1 = account.expected,
+        standing = standing,
+        reset = reset
     );
-    let menu = format!("menu {id}");
+    let menu = tr!("menu {id}", id = id);
     let open = state.menu.as_deref() == Some(menu.as_str());
     let dim = account.paused;
     row(format!("{id}: {others}"))
@@ -213,9 +241,9 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                 .flex_none()
                 .children(account.active.then(|| {
                     control(
-                        gpui::SharedString::from(format!("active {id}")),
+                        gpui::SharedString::from(tr!("active {id}", id = id)),
                         gpui::Role::Image,
-                        format!("{id}: active"),
+                        tr!("{id}: active", id = id),
                     )
                     .size(px(7.0))
                     .rounded_full()
@@ -227,7 +255,7 @@ fn account_row(account: &Account, state: &PageState, cx: &mut Context<Shell>) ->
                 .relative()
                 .flex_none()
                 .child(
-                    act(format!("{id}: More"), Intent::Menu(menu.clone()), cx)
+                    act(tr!("{id}: More", id = id), Intent::Menu(menu.clone()), cx)
                         .size(px(28.0))
                         .child(icon("dots", 16.0, theme::muted())),
                 )
@@ -248,13 +276,13 @@ fn legend() -> AnyElement {
     control(
         "legend",
         gpui::Role::Image,
-        "Pace legend: pace, on pace or ahead, behind",
+        tr!("Pace legend: pace, on pace or ahead, behind"),
     )
     .flex()
     .gap(px(20.0))
-    .child(key(theme::accent(), 2.0, 14.0, "pace"))
-    .child(key(theme::accent(), 10.0, 5.0, "on pace or ahead"))
-    .child(key(theme::ember(), 10.0, 5.0, "behind"))
+    .child(key(theme::accent(), 2.0, 14.0, tr!("pace")))
+    .child(key(theme::accent(), 10.0, 5.0, tr!("on pace or ahead")))
+    .child(key(theme::ember(), 10.0, 5.0, tr!("behind")))
     .into_any_element()
 }
 
@@ -283,13 +311,13 @@ fn computers(
                     account
                         .machines
                         .first()
-                        .map_or("this computer", String::as_str)
+                        .map_or(tr!("this computer"), String::as_str)
                         == machine
                 })
                 .map(|account| account_row(account, state, cx))
                 .collect();
             let name = if machine == "this computer" {
-                "This computer"
+                tr!("This computer")
             } else {
                 machine
             };
@@ -301,7 +329,7 @@ fn computers(
                     control(
                         gpui::SharedString::from(format!("machine-{name}")),
                         gpui::Role::Heading,
-                        format!("Computer: {name}"),
+                        tr!("Computer: {name}", name = name),
                     )
                     .flex()
                     .items_center()
@@ -317,12 +345,12 @@ fn computers(
 
 fn add_accounts(cx: &mut Context<Shell>) -> AnyElement {
     let chips = [
-        ("Claude", Some(Provider::Claude)),
-        ("Codex", Some(Provider::Codex)),
-        ("Antigravity", Some(Provider::Antigravity)),
-        ("Cursor", Some(Provider::Cursor)),
-        ("Pi", Some(Provider::Pi)),
-        ("Custom API", None),
+        (tr!("Claude"), Some(Provider::Claude)),
+        (tr!("Codex"), Some(Provider::Codex)),
+        (tr!("Antigravity"), Some(Provider::Antigravity)),
+        (tr!("Cursor"), Some(Provider::Cursor)),
+        (tr!("Pi"), Some(Provider::Pi)),
+        (tr!("Custom API"), None),
     ]
     .map(|(name, provider)| {
         let glyph = provider.map_or_else(
@@ -336,8 +364,8 @@ fn add_accounts(cx: &mut Context<Shell>) -> AnyElement {
             },
         );
         act(
-            format!("Add account: {name}"),
-            Intent::Ask(format!("Connect a {name} account")),
+            tr!("Add account: {name}", name = name),
+            Intent::Ask(tr!("Connect a {name} account", name = name)),
             cx,
         )
         .h(px(36.0))
@@ -382,7 +410,7 @@ fn lined(
 
 fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     let model = dropdown(
-        "First mate model",
+        tr!("First mate model"),
         &board.mate_model,
         models_list(&MODELS, ModelSlot::Mate),
         state,
@@ -399,19 +427,25 @@ fn mate(board: &IntelligenceBoard, state: &PageState, cx: &mut Context<Shell>) -
         })
         .collect();
     let account = dropdown(
-        "First mate account",
+        tr!("First mate account"),
         &board.mate_account,
         accounts,
         state,
         cx,
     );
     divided([
-        lined("cpu", "Model", "", "Setting Model".to_owned(), vec![model]),
+        lined(
+            "cpu",
+            tr!("Model"),
+            "",
+            tr!("Setting Model").to_owned(),
+            vec![model],
+        ),
         lined(
             "user",
-            "Account",
+            tr!("Account"),
             "",
-            "Setting Account".to_owned(),
+            tr!("Setting Account").to_owned(),
             vec![account],
         ),
     ])
@@ -424,22 +458,25 @@ fn accounts_tab(
     cx: &mut Context<Shell>,
 ) -> (Head, Vec<AnyElement>) {
     let board = shell.sources().intelligence();
-    let mut head = Head::new("Intelligence", "Your AI subscriptions, by computer.");
+    let mut head = Head::new(
+        tr!("Intelligence"),
+        tr!("Your AI subscriptions, by computer."),
+    );
     head.actions = vec![
-        label(format!("Accounts as of {}", board.as_of))
+        label(tr!("Accounts as of {a0}", a0 = board.as_of))
             .font_family(theme::MONO)
             .text_size(size_of(12.0))
             .text_color(theme::quiet())
-            .child(format!("as of {}", board.as_of))
+            .child(tr!("as of {a0}", a0 = board.as_of))
             .into_any_element(),
-        outline("Refresh", "Refresh", Intent::Refresh, cx)
+        outline(tr!("Refresh"), tr!("Refresh"), Intent::Refresh, cx)
             .child(icon("refresh", 13.0, theme::muted()))
             .into_any_element(),
     ];
     let mut body = vec![tabs(state.tab, cx), legend()];
     body.extend(computers(&board, state, cx));
-    body.push(section("Add account", add_accounts(cx)));
-    body.push(section("First mate", mate(&board, state, cx)));
+    body.push(section(tr!("Add account"), add_accounts(cx)));
+    body.push(section(tr!("First mate"), mate(&board, state, cx)));
     (head, body)
 }
 
@@ -451,14 +488,14 @@ fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> Any
         .map(|(index, level)| {
             let slot = ModelSlot::Level(index);
             let model = dropdown(
-                &format!("{} model", level.name),
+                &tr!("{a0} model", a0 = level.name),
                 &level.preferred,
                 models_list(&MODELS, slot),
                 state,
                 cx,
             );
             let reasoning = segmented(
-                &format!("{} reasoning", level.name),
+                &tr!("{a0} reasoning", a0 = level.name),
                 REASONING
                     .iter()
                     .enumerate()
@@ -479,14 +516,16 @@ fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> Any
             } else {
                 theme::muted()
             };
-            row(format!(
-                "{}: {} first, then {}",
-                level.name, level.fallback, level.preferred
+            row(tr!(
+                "{a0}: {a1} first, then {a2}",
+                a0 = level.name,
+                a1 = level.fallback,
+                a2 = level.preferred
             ))
             .child(icon(glyph, 26.0, color))
             .child(titled(
                 level.name.clone(),
-                format!("Try {} first", level.fallback),
+                tr!("Try {a0} first", a0 = level.fallback),
             ))
             .child(model)
             .child(reasoning)
@@ -498,23 +537,23 @@ fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> Any
 
 fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
     let decisions = dropdown(
-        "Decisions model",
+        tr!("Decisions model"),
         &board.decisions,
         models_list(&MODELS, ModelSlot::Decisions),
         state,
         cx,
     );
     let image = dropdown(
-        "Image model",
+        tr!("Image model"),
         &board.image,
         models_list(&IMAGE_MODELS, ModelSlot::Image),
         state,
         cx,
     );
     let search = link(
-        "Web search: Add search service",
-        "Add search service",
-        Intent::Ask("Add a search service: ".to_owned()),
+        tr!("Web search: Add search service"),
+        tr!("Add search service"),
+        Intent::Ask(tr!("Add a search service: ").to_owned()),
         cx,
     )
     .into_any_element();
@@ -524,23 +563,23 @@ fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> An
     divided([
         lined(
             "cpu",
-            "Decisions",
+            tr!("Decisions"),
             &board.decisions_uses,
-            "Helper: Decisions".to_owned(),
+            tr!("Helper: Decisions").to_owned(),
             vec![decisions],
         ),
         lined(
             "globe",
-            "Web search",
+            tr!("Web search"),
             "",
-            format!("Web search: {}", board.web_search),
+            tr!("Web search: {a0}", a0 = board.web_search),
             vec![built, search],
         ),
         lined(
             "image",
-            "Image generation",
+            tr!("Image generation"),
             "",
-            "Helper: Image generation".to_owned(),
+            tr!("Helper: Image generation").to_owned(),
             vec![image],
         ),
     ])
@@ -549,7 +588,7 @@ fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> An
 
 fn routing(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     let mode = segmented(
-        "Routing mode",
+        tr!("Routing mode"),
         ROUTING_MODES
             .iter()
             .enumerate()
@@ -563,9 +602,9 @@ fn routing(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
             .text_color(theme::quiet())
             .into_any_element(),
         link(
-            "Compare on: Edit",
-            "Edit",
-            Intent::Ask("Change what routing compares on: ".to_owned()),
+            tr!("Compare on: Edit"),
+            tr!("Edit"),
+            Intent::Ask(tr!("Change what routing compares on: ").to_owned()),
             cx,
         )
         .into_any_element(),
@@ -573,16 +612,16 @@ fn routing(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     divided([
         lined(
             "route",
-            "Routing mode",
+            tr!("Routing mode"),
             "",
-            "Setting Routing mode".to_owned(),
+            tr!("Setting Routing mode").to_owned(),
             vec![mode],
         ),
         lined(
             "scale",
-            "Compare on",
+            tr!("Compare on"),
             "",
-            format!("Compare on: {}", board.compare),
+            tr!("Compare on: {a0}", a0 = board.compare),
             compare,
         ),
     ])
@@ -594,9 +633,9 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
         .flex()
         .px(px(16.0))
         .py(px(10.0))
-        .child(div().w(px(200.0)).child(heading("Kind of task")))
-        .child(div().flex_1().child(heading("Preferred model")))
-        .child(div().w(px(150.0)).child(heading("Reasoning")))
+        .child(div().w(px(200.0)).child(heading(tr!("Kind of task"))))
+        .child(div().flex_1().child(heading(tr!("Preferred model"))))
+        .child(div().w(px(150.0)).child(heading(tr!("Reasoning"))))
         .into_any_element();
     let mut rows = vec![header];
     for (index, task) in board.tasks.iter().enumerate() {
@@ -609,14 +648,14 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
             _ => "check",
         };
         let model = dropdown(
-            &format!("{} model", task.kind),
+            &tr!("{a0} model", a0 = task.kind),
             &task.model,
             models_list(&MODELS, slot),
             state,
             cx,
         );
         let reasoning = dropdown(
-            &format!("{} reasoning", task.kind),
+            &tr!("{a0} reasoning", a0 = task.kind),
             &task.reasoning,
             REASONING
                 .iter()
@@ -627,7 +666,7 @@ fn table(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyE
             cx,
         );
         rows.push(
-            row(format!("Task {}", task.kind))
+            row(tr!("Task {a0}", a0 = task.kind))
                 .flex_nowrap()
                 .gap(px(0.0))
                 .child(
@@ -659,8 +698,8 @@ fn route(board: &ModelBoard) -> AnyElement {
 
 fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     let amount = act(
-        format!("Ask before spending more than ${}", board.ask_above),
-        Intent::Ask("Ask me before a task spends more than $".to_owned()),
+        tr!("Ask before spending more than ${a0}", a0 = board.ask_above),
+        Intent::Ask(tr!("Ask me before a task spends more than $").to_owned()),
         cx,
     )
     .h(px(30.0))
@@ -676,7 +715,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     .child(board.ask_above.clone())
     .into_any_element();
     let summarize = segmented(
-        "Summarize at",
+        tr!("Summarize at"),
         SUMMARIZE
             .iter()
             .enumerate()
@@ -686,7 +725,7 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
         cx,
     );
     let reporting = switch(
-        "Usage reporting",
+        tr!("Usage reporting"),
         board.reporting,
         Intent::Reporting(!board.reporting),
         cx,
@@ -696,9 +735,9 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
             .text_color(theme::quiet())
             .into_any_element(),
         link(
-            "Global instructions and skills: Edit",
-            "Edit",
-            Intent::Ask("Edit the global instructions and skills".to_owned()),
+            tr!("Global instructions and skills: Edit"),
+            tr!("Edit"),
+            Intent::Ask(tr!("Edit the global instructions and skills").to_owned()),
             cx,
         )
         .into_any_element(),
@@ -706,33 +745,33 @@ fn limits(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
     divided([
         lined(
             "coin",
-            "Ask before a task spends more than",
+            tr!("Ask before a task spends more than"),
             "",
-            "Setting Spending".to_owned(),
+            tr!("Setting Spending").to_owned(),
             vec![amount],
         ),
         lined(
             "layers",
-            "Summarize long conversations at",
+            tr!("Summarize long conversations at"),
             "",
-            format!(
-                "Summarize at {}",
-                SUMMARIZE.get(board.summarize).copied().unwrap_or("")
+            tr!(
+                "Summarize at {a0}",
+                a0 = SUMMARIZE.get(board.summarize).copied().unwrap_or("")
             ),
             vec![summarize],
         ),
         lined(
             "pulse",
-            "Usage reporting",
+            tr!("Usage reporting"),
             "",
-            "Setting Usage reporting".to_owned(),
+            tr!("Setting Usage reporting").to_owned(),
             vec![reporting],
         ),
         lined(
             "book",
-            "Global instructions and skills",
+            tr!("Global instructions and skills"),
             "",
-            format!("Global instructions and skills: {}", board.skills),
+            tr!("Global instructions and skills: {a0}", a0 = board.skills),
             skills,
         ),
     ])
@@ -745,24 +784,24 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     }
     let board = shell.sources().models();
     let head = Head::new(
-        "Intelligence",
-        "Which model does what, and when to ask you.",
+        tr!("Intelligence"),
+        tr!("Which model does what, and when to ask you."),
     );
     let mut body = vec![tabs(state.tab, cx)];
     let all = state.tab == SettingsTab::Models;
     if all {
-        body.push(section("Levels", levels(&board, state, cx)));
-        body.push(section("Helpers", helpers(&board, state, cx)));
+        body.push(section(tr!("Levels"), levels(&board, state, cx)));
+        body.push(section(tr!("Helpers"), helpers(&board, state, cx)));
     }
     if all || state.tab == SettingsTab::Routing {
-        body.push(section("Task routing", routing(&board, cx)));
+        body.push(section(tr!("Task routing"), routing(&board, cx)));
         body.push(table(&board, state, cx));
     }
     if state.tab == SettingsTab::Routing {
-        body.push(section("The latest route", route(&board)));
+        body.push(section(tr!("The latest route"), route(&board)));
     }
     if all || state.tab == SettingsTab::Limits {
-        body.push(section("Limits", limits(&board, cx)));
+        body.push(section(tr!("Limits"), limits(&board, cx)));
     }
     (head, body)
 }

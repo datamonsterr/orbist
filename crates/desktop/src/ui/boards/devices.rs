@@ -39,7 +39,7 @@ fn banner(glyph: &str, spoken: String, text: String, aside: AnyElement) -> AnyEl
 fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let update = board.update.as_ref().map(|(computer, version)| {
         let go = act(
-            format!("Update {computer}"),
+            tr!("Update {computer}", computer = computer),
             Intent::Device(computer.clone(), DeviceAction::Update),
             cx,
         )
@@ -48,18 +48,22 @@ fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
         .child(mono(version.clone(), 12.0).text_color(theme::quiet()))
         .child(icon("chevron", 11.0, theme::quiet()))
         .into_any_element();
-        let text = format!("An update waits on {computer}");
+        let text = tr!("An update waits on {computer}", computer = computer);
         banner("download", format!("{text}: {version}"), text, go)
     });
     let moving = board.moving.as_ref().map(|(to, progress)| {
         if *progress >= 100 {
-            let spoken = format!("Move to {to}: arrived");
+            let spoken = tr!("Move to {to}: arrived", to = to);
             banner("check", spoken.clone(), spoken, div().into_any_element())
         } else {
-            let spoken = format!("Move to {to}: sending files, {progress}%, stalled");
+            let spoken = tr!(
+                "Move to {to}: sending files, {progress}%, stalled",
+                to = to,
+                progress = progress
+            );
             let retry = outline(
-                format!("Move to {to}: Retry the move"),
-                "Retry the move",
+                tr!("Move to {to}: Retry the move", to = to),
+                tr!("Retry the move"),
                 Intent::RetryMove,
                 cx,
             )
@@ -187,7 +191,7 @@ fn topology(devices: &[Device]) -> AnyElement {
             )
             .child(div().text_size(size_of(11.5)).child(name.to_owned()))
     };
-    let mut marks = vec![node("this computer", CENTER, false, theme::accent())];
+    let mut marks = vec![node(tr!("this computer"), CENTER, false, theme::accent())];
     for (device, spot) in &others {
         marks.push(node(&device.name, *spot, device.phone, theme::muted()));
     }
@@ -205,7 +209,7 @@ fn topology(devices: &[Device]) -> AnyElement {
         })
         .collect();
     let names: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
-    let spoken = format!("Topology: {}", names.join(", "));
+    let spoken = tr!("Topology: {a0}", a0 = names.join(", "));
     div()
         .flex()
         .justify_center()
@@ -229,22 +233,32 @@ fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
     let act_on = |action| Intent::Device(name.clone(), action);
     popup(
         [
-            ("download", "Update app", act_on(DeviceAction::Update)),
-            ("refresh", "Restart Orbist", act_on(DeviceAction::Restart)),
-            ("pencil", "Rename", ask("Rename the computer")),
-            ("globe", "Change address", ask("Change the address of")),
-            ("trash", "Remove", act_on(DeviceAction::Remove)),
+            ("download", tr!("Update app"), act_on(DeviceAction::Update)),
+            (
+                "refresh",
+                tr!("Restart Orbist"),
+                act_on(DeviceAction::Restart),
+            ),
+            ("pencil", tr!("Rename"), ask(tr!("Rename the computer"))),
+            (
+                "globe",
+                tr!("Change address"),
+                ask(tr!("Change the address of")),
+            ),
+            ("trash", tr!("Remove"), act_on(DeviceAction::Remove)),
         ]
         .map(|(glyph, entry, intent)| {
             item(format!("{name}: {entry}"), glyph, entry, intent, cx)
-                .when(entry == "Remove", |line| line.text_color(theme::lava()))
+                .when(entry == tr!("Remove"), |line| {
+                    line.text_color(theme::lava())
+                })
                 .into_any_element()
         }),
     )
 }
 
 fn device_row(device: &Device, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
-    let menu = format!("menu {}", device.name);
+    let menu = tr!("menu {a0}", a0 = device.name);
     let open = state.menu.as_deref() == Some(menu.as_str());
     let color = if device.progress.is_some() {
         theme::ember()
@@ -252,7 +266,7 @@ fn device_row(device: &Device, state: &PageState, cx: &mut Context<Shell>) -> An
         theme::muted()
     };
     let accounts = if device.accounts.is_empty() {
-        "no accounts".to_owned()
+        tr!("no accounts").to_owned()
     } else {
         device.accounts.join(", ")
     };
@@ -294,7 +308,7 @@ fn device_row(device: &Device, state: &PageState, cx: &mut Context<Shell>) -> An
         div()
             .relative()
             .child(
-                act(format!("{}: More", device.name), Intent::Menu(menu), cx)
+                act(tr!("{a0}: More", a0 = device.name), Intent::Menu(menu), cx)
                     .size(px(28.0))
                     .child(icon("dots", 16.0, theme::muted())),
             )
@@ -353,14 +367,18 @@ fn adders(link: &str, cx: &mut Context<Shell>) -> AnyElement {
         .flex_wrap()
         .gap(px(12.0))
         .child(
-            tile("Add a computer: Discover", Intent::Discover, cx)
+            tile(tr!("Add a computer: Discover"), Intent::Discover, cx)
                 .child(icon("monitor", 24.0, theme::muted()))
-                .child("Add a computer"),
+                .child(tr!("Add a computer")),
         )
         .child(
-            tile("Add a phone", Intent::Ask("Pair my phone".to_owned()), cx)
-                .child(code(link))
-                .child("Add a phone"),
+            tile(
+                tr!("Add a phone"),
+                Intent::Ask(tr!("Pair my phone").to_owned()),
+                cx,
+            )
+            .child(code(link))
+            .child(tr!("Add a phone")),
         )
         .into_any_element()
 }
@@ -376,8 +394,8 @@ fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyEl
                 let (name, text) = profile.explain();
                 line(format!("{name}: {text}"), name.to_owned(), text.to_owned())
                     .child(outline(
-                        format!("{name}: Choose"),
-                        "Choose",
+                        tr!("{name}: Choose", name = name),
+                        tr!("Choose"),
                         Intent::Choose(profile),
                         cx,
                     ))
@@ -386,47 +404,56 @@ fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyEl
             .collect(),
         Pairing::Waiting => vec![
             line(
-                "Pairing: waiting for the other computer".to_owned(),
-                "Pairing".to_owned(),
-                "Waiting for the other computer".to_owned(),
+                tr!("Pairing: waiting for the other computer").to_owned(),
+                tr!("Pairing").to_owned(),
+                tr!("Waiting for the other computer").to_owned(),
             )
             .child(outline(
-                "Pairing: Authorize",
-                "Authorize",
+                tr!("Pairing: Authorize"),
+                tr!("Authorize"),
                 Intent::Authorize,
                 cx,
             ))
             .child(outline(
-                "Pairing: Cancel",
-                "Cancel",
+                tr!("Pairing: Cancel"),
+                tr!("Cancel"),
                 Intent::CancelPairing,
                 cx,
             ))
             .into_any_element(),
             line(
-                "Code expires: in 4m 30s".to_owned(),
-                "Code expires".to_owned(),
-                "In 4m 30s".to_owned(),
+                tr!("Code expires: in 4m 30s").to_owned(),
+                tr!("Code expires").to_owned(),
+                tr!("In 4m 30s").to_owned(),
             )
             .into_any_element(),
         ],
         Pairing::Paired => {
-            let text = format!("paired as {}", chosen.unwrap_or("Worker"));
+            let text = tr!("paired as {a0}", a0 = chosen.unwrap_or(tr!("Worker")));
             vec![
-                line(format!("Pairing: {text}"), "Pairing".to_owned(), text)
-                    .child(outline("Pairing: Revoke", "Revoke", Intent::Revoke, cx))
-                    .into_any_element(),
+                line(
+                    tr!("Pairing: {text}", text = text),
+                    tr!("Pairing").to_owned(),
+                    text,
+                )
+                .child(outline(
+                    tr!("Pairing: Revoke"),
+                    tr!("Revoke"),
+                    Intent::Revoke,
+                    cx,
+                ))
+                .into_any_element(),
             ]
         }
         Pairing::Revoked => vec![
             line(
-                "Pairing: access revoked".to_owned(),
-                "Pairing".to_owned(),
-                "Access revoked".to_owned(),
+                tr!("Pairing: access revoked").to_owned(),
+                tr!("Pairing").to_owned(),
+                tr!("Access revoked").to_owned(),
             )
             .child(outline(
-                "Pairing: Discover again",
-                "Discover again",
+                tr!("Pairing: Discover again"),
+                tr!("Discover again"),
                 Intent::Discover,
                 cx,
             ))
@@ -448,7 +475,7 @@ fn connections(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
             )
             .child(
                 act(
-                    format!("{address}: End"),
+                    tr!("{address}: End", address = address),
                     Intent::EndConnection(address.clone()),
                     cx,
                 )
@@ -462,24 +489,28 @@ fn connections(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
 
 fn tailscale(address: Option<&String>) -> AnyElement {
     let state = if address.is_some() {
-        "Connected"
+        tr!("Connected")
     } else {
-        "Not connected"
+        tr!("Not connected")
     };
     let shown = address.cloned().unwrap_or_default();
     card()
         .child(
-            row(format!("Tailscale: {state} {shown}"))
-                .child(div().flex_1().text_size(size_of(14.0)).child(state))
-                .child(mono(shown.clone(), 12.0).text_color(theme::quiet()))
-                .child(dot(
-                    if address.is_some() {
-                        theme::accent()
-                    } else {
-                        theme::idle()
-                    },
-                    7.0,
-                )),
+            row(tr!(
+                "Tailscale: {state} {shown}",
+                state = state,
+                shown = shown
+            ))
+            .child(div().flex_1().text_size(size_of(14.0)).child(state))
+            .child(mono(shown.clone(), 12.0).text_color(theme::quiet()))
+            .child(dot(
+                if address.is_some() {
+                    theme::accent()
+                } else {
+                    theme::idle()
+                },
+                7.0,
+            )),
         )
         .into_any_element()
 }
@@ -503,14 +534,14 @@ fn fact(name: &str, value: &str) -> AnyElement {
 fn standby(board: &DeviceBoard) -> AnyElement {
     let standby = &board.standby;
     let mut rows = vec![
-        fact("Active", &standby.active),
-        fact("Last checkpoint", &standby.checkpoint),
+        fact(tr!("Active"), &standby.active),
+        fact(tr!("Last checkpoint"), &standby.checkpoint),
     ];
     for (name, value) in [
-        ("Standby gap", &standby.gap),
-        ("Witness", &standby.witness),
-        ("Election", &standby.election),
-        ("Remedy", &standby.remedy),
+        (tr!("Standby gap"), &standby.gap),
+        (tr!("Witness"), &standby.witness),
+        (tr!("Election"), &standby.election),
+        (tr!("Remedy"), &standby.remedy),
     ] {
         rows.extend(value.as_ref().map(|value| fact(name, value)));
     }
@@ -528,17 +559,17 @@ fn workload(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
         .iter()
         .map(|workload| (workload.name().to_owned(), Intent::Preset(*workload)))
         .collect();
-    let choose = row("Setting Workload")
+    let choose = row(tr!("Setting Workload"))
         .child(titled(
-            "Workload",
-            format!("{} is recommended", placement.recommended.name()),
+            tr!("Workload"),
+            tr!("{a0} is recommended", a0 = placement.recommended.name()),
         ))
-        .child(segmented("Workload", options, picked, cx))
+        .child(segmented(tr!("Workload"), options, picked, cx))
         .into_any_element();
     let mut rows = vec![
         choose,
-        fact("Access profile", "Worker, set separately"),
-        fact("Advanced", "CPU, memory and crew slots"),
+        fact(tr!("Access profile"), tr!("Worker, set separately")),
+        fact(tr!("Advanced"), tr!("CPU, memory and crew slots")),
     ];
     rows.extend(
         board
@@ -565,28 +596,28 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let board = shell.sources().devices();
     let mut body = banners(&board, cx);
-    body.push(section("Your first mates", mates(&board.mates, cx)));
-    body.push(section("Your devices", yours(&board, state, cx)));
+    body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
+    body.push(section(tr!("Your devices"), yours(&board, state, cx)));
     body.push(adders(&board.phone_link, cx));
     body.extend(pairing(board.enrollment, cx));
     body.push(section(
-        "Connections from other devices",
+        tr!("Connections from other devices"),
         connections(&board, cx),
     ));
     body.push(section(
-        "Tailscale on this computer",
+        tr!("Tailscale on this computer"),
         tailscale(board.tailscale.as_ref()),
     ));
-    body.push(section("Standby", standby(&board)));
+    body.push(section(tr!("Standby"), standby(&board)));
     body.push(section(
-        "How much work this computer takes",
+        tr!("How much work this computer takes"),
         workload(&board, cx),
     ));
-    body.push(section("Settings in effect", in_effect(&board)));
+    body.push(section(tr!("Settings in effect"), in_effect(&board)));
     (
         Head::new(
-            "Devices",
-            "Where your first mates live and which devices reach them.",
+            tr!("Devices"),
+            tr!("Where your first mates live and which devices reach them."),
         ),
         body,
     )

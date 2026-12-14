@@ -18,9 +18,9 @@ const DELIVERY_NOTES: [&str; 3] = ["Opened for review", "Merged here", "Grouped 
 
 fn repositories(count: usize) -> String {
     match count {
-        0 => "no repository".to_owned(),
-        1 => "1 repository".to_owned(),
-        many => format!("{many} repositories"),
+        0 => tr!("no repository").to_owned(),
+        1 => tr!("1 repository").to_owned(),
+        many => tr!("{many} repositories", many = many),
     }
 }
 
@@ -62,11 +62,17 @@ fn project_row(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>
     let delivery = DELIVERY_GLYPHS.get(settings.delivery).copied();
     let delivery = delivery.filter(|_| repos > 0).map(|glyph| {
         let way = DELIVERIES.get(settings.delivery).copied().unwrap_or("");
-        label(format!("{name} delivers {way}")).child(icon(glyph, 15.0, theme::quiet()))
+        label(tr!("{name} delivers {way}", name = name, way = way)).child(icon(
+            glyph,
+            15.0,
+            theme::quiet(),
+        ))
     });
-    let counts = label(format!(
-        "{name}: {} working, {} waiting",
-        settings.working, settings.waiting
+    let counts = label(tr!(
+        "{name}: {a0} working, {a1} waiting",
+        name = name,
+        a0 = settings.working,
+        a1 = settings.waiting
     ))
     .w(px(80.0))
     .flex()
@@ -93,7 +99,7 @@ fn project_row(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>
         .child(counts)
         .child(
             act(
-                format!("{name}: Open"),
+                tr!("{name}: Open", name = name),
                 Intent::Open(SettingsTab::ProjectPage(index)),
                 cx,
             )
@@ -108,7 +114,7 @@ fn choice(
     lead: bool,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    act(format!("Add: {title}"), intent, cx)
+    act(tr!("Add: {title}", title = title), intent, cx)
         .justify_start()
         .w(px(374.0))
         .h(px(68.0))
@@ -142,33 +148,33 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
     let tiles = [
         (
             "search",
-            "Find a repo",
-            "Look through your repos",
-            ask("Find a repository of mine called "),
+            tr!("Find a repo"),
+            tr!("Look through your repos"),
+            ask(tr!("Find a repository of mine called ")),
         ),
         (
             "link",
-            "Paste a GitHub link",
-            "Clone it here",
-            ask("Clone this repository: "),
+            tr!("Paste a GitHub link"),
+            tr!("Clone it here"),
+            ask(tr!("Clone this repository: ")),
         ),
         (
             "folder",
-            "Folder on this computer",
-            "Use what is already there",
+            tr!("Folder on this computer"),
+            tr!("Use what is already there"),
             Intent::Menu(FOLDER_FORM.to_owned()),
         ),
         (
             "spark",
-            "New project",
-            "Start from nothing",
-            ask("Start a new project called "),
+            tr!("New project"),
+            tr!("Start from nothing"),
+            ask(tr!("Start a new project called ")),
         ),
         (
             "move",
-            "Migrate a kunchenguid/firstmate setup",
-            "Bring your projects over",
-            ask("Migrate my kunchenguid/firstmate setup"),
+            tr!("Migrate a kunchenguid/firstmate setup"),
+            tr!("Bring your projects over"),
+            ask(tr!("Migrate my kunchenguid/firstmate setup")),
         ),
     ]
     .into_iter()
@@ -189,8 +195,8 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
                 .flex()
                 .flex_col()
                 .gap(px(2.0))
-                .child(div().text_size(size_of(12.5)).child("Task key"))
-                .child(field("Task key", &shell.forms.task_key)),
+                .child(div().text_size(size_of(12.5)).child(tr!("Task key")))
+                .child(field(tr!("Task key"), &shell.forms.task_key)),
         )
         .into_any_element();
     let open = state.menu.as_deref() == Some(FOLDER_FORM);
@@ -200,11 +206,11 @@ fn add(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyElement 
         .items_center()
         .p(px(12.0))
         .gap(px(10.0))
-        .child(field("Folder to add", &shell.new_folder).flex_1())
-        .child(field("Goal of the project", &shell.new_goal).flex_1())
+        .child(field(tr!("Folder to add"), &shell.new_folder).flex_1())
+        .child(field(tr!("Goal of the project"), &shell.new_goal).flex_1())
         .child(outline(
-            "New project: Add project",
-            "Add project",
+            tr!("New project: Add project"),
+            tr!("Add project"),
             Intent::AddProject,
             cx,
         ));
@@ -234,29 +240,29 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         .collect();
     let home = shell.sources().projects_home();
     let lives = card().child(
-        row(format!("New projects go in {home}"))
+        row(tr!("New projects go in {home}", home = home))
             .child(icon("folder", 16.0, theme::quiet()))
-            .child(titled("New projects go in", ""))
+            .child(titled(tr!("New projects go in"), ""))
             .child(mono(home.clone(), 12.0).text_color(theme::quiet()))
             .child(outline(
-                "Choose folder",
-                "Choose folder",
-                Intent::Ask("Keep new projects in ".to_owned()),
+                tr!("Choose folder"),
+                tr!("Choose folder"),
+                Intent::Ask(tr!("Keep new projects in ").to_owned()),
                 cx,
             ))
             .child(link(
-                "Use default",
-                "Use default",
-                Intent::Ask("Keep new projects in the default folder".to_owned()),
+                tr!("Use default"),
+                tr!("Use default"),
+                Intent::Ask(tr!("Keep new projects in the default folder").to_owned()),
                 cx,
             )),
     );
     let mut head = Head::new(
-        "Projects",
-        "One line each. Open a project for its settings.",
+        tr!("Projects"),
+        tr!("One line each. Open a project for its settings."),
     );
     head.actions = vec![
-        act("Close settings", Intent::Close, cx)
+        act(tr!("Close settings"), Intent::Close, cx)
             .gap(px(8.0))
             .px(px(14.0))
             .h(px(32.0))
@@ -264,15 +270,15 @@ pub fn list(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
             .border_1()
             .border_color(theme::accent())
             .child(icon("x", 12.0, theme::text()))
-            .child(div().text_size(size_of(13.0)).child("Close"))
+            .child(div().text_size(size_of(13.0)).child(tr!("Close")))
             .into_any_element(),
     ];
     (
         head,
         vec![
-            section("Your projects", divided(rows)),
-            section("Add project", add(shell, state, cx)),
-            section("Where they live", lives),
+            section(tr!("Your projects"), divided(rows)),
+            section(tr!("Add project"), add(shell, state, cx)),
+            section(tr!("Where they live"), lives),
         ],
     )
 }
@@ -312,51 +318,63 @@ fn details(
     let renaming = state.menu.as_deref() == Some("rename");
     let value = if renaming {
         vec![
-            field("Project name", &shell.forms.rename)
+            field(tr!("Project name"), &shell.forms.rename)
                 .w(px(220.0))
                 .into_any_element(),
-            outline("Name: Rename", "Rename", Intent::RenameProject(index), cx).into_any_element(),
+            outline(
+                tr!("Name: Rename"),
+                tr!("Rename"),
+                Intent::RenameProject(index),
+                cx,
+            )
+            .into_any_element(),
         ]
     } else {
         vec![
-            act("Name: Edit", Intent::Menu("rename".to_owned()), cx)
+            act(tr!("Name: Edit"), Intent::Menu("rename".to_owned()), cx)
                 .child(mono(project.name.clone(), 12.0).text_color(theme::muted()))
                 .into_any_element(),
         ]
     };
-    let rename = row(format!("Name: {}", project.name))
+    let rename = row(tr!("Name: {a0}", a0 = project.name))
         .child(icon("user", 15.0, theme::quiet()))
-        .child(div().flex_1().text_size(size_of(14.0)).child("Name"))
+        .child(div().flex_1().text_size(size_of(14.0)).child(tr!("Name")))
         .children(value)
         .into_any_element();
     let scope = link(
-        "Scope: Edit",
-        "Edit",
-        Intent::Ask(format!("Change what {} is for: ", project.name)),
+        tr!("Scope: Edit"),
+        tr!("Edit"),
+        Intent::Ask(tr!("Change what {a0} is for: ", a0 = project.name)),
         cx,
     )
     .into_any_element();
     let mut rows = vec![
         rename,
-        spoken_detail("scope", "Goal", "Scope", &project.goal, vec![scope]),
-        detail("folder", "Folder", &project.folder, Vec::new()),
+        spoken_detail(
+            "scope",
+            tr!("Goal"),
+            tr!("Scope"),
+            &project.goal,
+            vec![scope],
+        ),
+        detail("folder", tr!("Folder"), &project.folder, Vec::new()),
     ];
     if !project.repositories.is_empty() {
         rows.push(detail(
             "globe",
-            "Where it lives",
+            tr!("Where it lives"),
             &settings.remote,
             Vec::new(),
         ));
         rows.push(detail(
             "branch",
-            "Working branch",
+            tr!("Working branch"),
             &settings.working_branch,
             Vec::new(),
         ));
         rows.push(detail(
             "branch",
-            "Default branch",
+            tr!("Default branch"),
             &settings.default_branch,
             Vec::new(),
         ));
@@ -370,27 +388,33 @@ fn repository_rows(settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyEl
         .repositories
         .iter()
         .map(|repository| {
-            row(format!("Delivery target: {repository}"))
-                .child(icon("repo", 15.0, theme::quiet()))
-                .child(titled(repository.clone(), ""))
-                .child(mono(project.folder.clone(), 12.0).text_color(theme::muted()))
-                .child(outline(
-                    format!("{repository}: Move"),
-                    "Move",
-                    Intent::Ask(format!("Move the repository {repository} to ")),
-                    cx,
-                ))
-                .into_any_element()
+            row(tr!(
+                "Delivery target: {repository}",
+                repository = repository
+            ))
+            .child(icon("repo", 15.0, theme::quiet()))
+            .child(titled(repository.clone(), ""))
+            .child(mono(project.folder.clone(), 12.0).text_color(theme::muted()))
+            .child(outline(
+                tr!("{repository}: Move", repository = repository),
+                tr!("Move"),
+                Intent::Ask(tr!(
+                    "Move the repository {repository} to ",
+                    repository = repository
+                )),
+                cx,
+            ))
+            .into_any_element()
         })
         .collect();
     rows.push(
-        row("Add a repository")
+        row(tr!("Add a repository"))
             .child(icon("plus", 15.0, theme::quiet()))
-            .child(titled("Add a repository", ""))
+            .child(titled(tr!("Add a repository"), ""))
             .child(outline(
-                "Add a repository: Add",
-                "Add",
-                Intent::Ask(format!("Add a repository to {}: ", project.name)),
+                tr!("Add a repository: Add"),
+                tr!("Add"),
+                Intent::Ask(tr!("Add a repository to {a0}: ", a0 = project.name)),
                 cx,
             ))
             .into_any_element(),
@@ -410,30 +434,33 @@ fn tags(
         .tags
         .iter()
         .map(|tag| {
-            row(format!("Tag: {tag}"))
+            row(tr!("Tag: {tag}", tag = tag))
                 .child(icon("tag", 15.0, theme::quiet()))
                 .child(titled(tag.clone(), settings.tag_note(tag).to_owned()))
                 .child(link(
-                    format!("{tag}: Edit"),
-                    "Edit",
-                    Intent::Ask(format!("Change the tag {tag}: ")),
+                    tr!("{tag}: Edit", tag = tag),
+                    tr!("Edit"),
+                    Intent::Ask(tr!("Change the tag {tag}: ", tag = tag)),
                     cx,
                 ))
                 .into_any_element()
         })
         .collect();
-    let adding = state.menu.as_deref() == Some("add tag");
+    let adding = state.menu.as_deref() == Some(tr!("add tag"));
     let (spoken, intent) = if adding {
-        ("Add a tag: Save", Intent::TagProject(index))
+        (tr!("Add a tag: Save"), Intent::TagProject(index))
     } else {
-        ("Add a tag: Add", Intent::Menu("add tag".to_owned()))
+        (
+            tr!("Add a tag: Add"),
+            Intent::Menu(tr!("add tag").to_owned()),
+        )
     };
     rows.push(
-        row("Add a tag")
+        row(tr!("Add a tag"))
             .child(icon("plus", 15.0, theme::quiet()))
-            .child(titled("Add a tag", ""))
-            .children(adding.then(|| field("New tag", &shell.forms.tag).w(px(220.0))))
-            .child(outline(spoken, "Add", intent, cx))
+            .child(titled(tr!("Add a tag"), ""))
+            .children(adding.then(|| field(tr!("New tag"), &shell.forms.tag).w(px(220.0))))
+            .child(outline(spoken, tr!("Add"), intent, cx))
             .into_any_element(),
     );
     divided(rows).into_any_element()
@@ -483,9 +510,10 @@ fn deliveries(index: usize, picked: usize, cx: &mut Context<Shell>) -> AnyElemen
             .enumerate()
             .map(|(delivery, (name, note))| {
                 let current = delivery == picked;
-                let chosen = if current { ", chosen" } else { "" };
+                let note = crate::locale::shown(note);
+                let chosen = if current { tr!(", chosen") } else { "" };
                 let tile = act(
-                    format!("Delivery: {name}"),
+                    tr!("Delivery: {name}", name = name),
                     Intent::Delivery(index, delivery),
                     cx,
                 )
@@ -559,72 +587,82 @@ fn choices(names: [&str; 3], intent: impl Fn(usize) -> Intent) -> Vec<(String, I
 
 fn rigor(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
     let rigor = segmented(
-        "Rigor",
+        tr!("Rigor"),
         choices(RIGOR, |rigor| {
             Intent::Project(index, ProjectChange::Rigor(rigor))
         }),
         settings.rigor,
         cx,
     );
-    let spoken = format!(
-        "Rigor, {} chosen",
-        RIGOR.get(settings.rigor).copied().unwrap_or("")
+    let spoken = tr!(
+        "Rigor, {a0} chosen",
+        a0 = RIGOR.get(settings.rigor).copied().unwrap_or("")
     );
-    divided([setting("shield", "Rigor", spoken, rigor)]).into_any_element()
+    divided([setting("shield", tr!("Rigor"), spoken, rigor)]).into_any_element()
 }
 
 fn crew(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
     let autonomy = segmented(
-        "Autonomy",
+        tr!("Autonomy"),
         choices(AUTONOMY, |value| Intent::Autonomy(index, value)),
         settings.autonomy,
         cx,
     );
     divided([
-        setting("user", "Autonomy", "Setting Autonomy".to_owned(), autonomy),
-        detail("doc", "Instructions", &settings.instructions, Vec::new()),
-        detail("doc", "Specification", &settings.spec, Vec::new()),
-        detail("usage", "Priority", &settings.priority, Vec::new()),
+        setting(
+            "user",
+            tr!("Autonomy"),
+            tr!("Setting Autonomy").to_owned(),
+            autonomy,
+        ),
+        detail(
+            "doc",
+            tr!("Instructions"),
+            &settings.instructions,
+            Vec::new(),
+        ),
+        detail("doc", tr!("Specification"), &settings.spec, Vec::new()),
+        detail("usage", tr!("Priority"), &settings.priority, Vec::new()),
     ])
     .into_any_element()
 }
 
 fn runs(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
     let change = link(
-        "Runs on: Change",
-        "Change",
-        Intent::Ask("Choose where this project runs".to_owned()),
+        tr!("Runs on: Change"),
+        tr!("Change"),
+        Intent::Ask(tr!("Choose where this project runs").to_owned()),
         cx,
     )
     .into_any_element();
     let manage = link(
-        "Accounts: Manage",
-        "Manage",
+        tr!("Accounts: Manage"),
+        tr!("Manage"),
         Intent::Open(SettingsTab::Intelligence),
         cx,
     )
     .into_any_element();
     let limit = segmented(
-        "Cost limit",
+        tr!("Cost limit"),
         choices(COST_LIMITS, |limit| {
             Intent::Project(index, ProjectChange::CostLimit(limit))
         }),
         settings.cost_limit,
         cx,
     );
-    let spoken = format!(
-        "Cost limit, {} chosen",
-        COST_LIMITS.get(settings.cost_limit).copied().unwrap_or("")
+    let spoken = tr!(
+        "Cost limit, {a0} chosen",
+        a0 = COST_LIMITS.get(settings.cost_limit).copied().unwrap_or("")
     );
     divided([
-        detail("monitor", "Runs on", &settings.runs_on, vec![change]),
+        detail("monitor", tr!("Runs on"), &settings.runs_on, vec![change]),
         detail(
             "user",
-            "Accounts",
-            &format!("{} accounts", settings.accounts),
+            tr!("Accounts"),
+            &tr!("{a0} accounts", a0 = settings.accounts),
             vec![manage],
         ),
-        setting("coin", "Cost limit", spoken, limit),
+        setting("coin", tr!("Cost limit"), spoken, limit),
     ])
     .into_any_element()
 }
@@ -632,21 +670,22 @@ fn runs(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> An
 fn removal(index: usize, name: &str, cx: &mut Context<Shell>) -> AnyElement {
     card()
         .child(
-            row(format!(
-                "Remove {name}: your repositories stay where they are"
+            row(tr!(
+                "Remove {name}: your repositories stay where they are",
+                name = name
             ))
             .child(icon("trash", 15.0, theme::lava()))
             .child(
                 titled(
-                    format!("Remove {name}"),
-                    "Your repositories stay where they are",
+                    tr!("Remove {name}", name = name),
+                    tr!("Your repositories stay where they are"),
                 )
                 .text_color(theme::lava()),
             )
             .child(
                 outline(
-                    format!("{name}: Remove"),
-                    "Remove",
+                    tr!("{name}: Remove", name = name),
+                    tr!("Remove"),
                     Intent::Project(index, ProjectChange::Remove),
                     cx,
                 )
@@ -667,27 +706,33 @@ pub fn page(
     let name = settings.project.name.clone();
     let mut head = Head::new(
         name.clone(),
-        "Where its work lives and how changes leave it.",
+        tr!("Where its work lives and how changes leave it."),
     );
-    head.back = Some(("Projects", Intent::Open(SettingsTab::Projects)));
+    head.back = Some((tr!("Projects"), Intent::Open(SettingsTab::Projects)));
     let mut body = vec![section(
-        "Details",
+        tr!("Details"),
         details(shell, index, &settings, state, cx),
     )];
     let git = !settings.project.repositories.is_empty();
     if git {
-        body.push(section("Repositories", repository_rows(&settings, cx)));
+        body.push(section(tr!("Repositories"), repository_rows(&settings, cx)));
     }
-    body.push(section("Tags", tags(shell, index, &settings, state, cx)));
+    body.push(section(
+        tr!("Tags"),
+        tags(shell, index, &settings, state, cx),
+    ));
     if git {
         body.push(section(
-            "Where changes go",
+            tr!("Where changes go"),
             deliveries(index, settings.delivery, cx),
         ));
     }
-    body.push(section("Rigor", rigor(index, &settings, cx)));
-    body.push(section("Runs on", runs(index, &settings, cx)));
-    body.push(section("How the crew works", crew(index, &settings, cx)));
-    body.push(section("Remove", removal(index, &name, cx)));
+    body.push(section(tr!("Rigor"), rigor(index, &settings, cx)));
+    body.push(section(tr!("Runs on"), runs(index, &settings, cx)));
+    body.push(section(
+        tr!("How the crew works"),
+        crew(index, &settings, cx),
+    ));
+    body.push(section(tr!("Remove"), removal(index, &name, cx)));
     Some((head, body))
 }

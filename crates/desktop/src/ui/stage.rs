@@ -389,7 +389,7 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
             );
         }
     });
-    let mate = control("first-mate", Role::Image, "First mate")
+    let mate = control("first-mate", Role::Image, tr!("First mate"))
         .absolute()
         .left(px(290.0))
         .top(px(160.0))
@@ -456,7 +456,7 @@ fn composer(shell: &Shell, asking: Option<Provider>) -> AnyElement {
         control(
             "replying",
             Role::Image,
-            format!("Replying to {}", provider.name()),
+            tr!("Replying to {a0}", a0 = provider.name()),
         )
         .flex_none()
         .size(px(26.0))
@@ -494,7 +494,7 @@ fn composer(shell: &Shell, asking: Option<Provider>) -> AnyElement {
         )
         .child(keycap("⌥"))
         .child(
-            button("talk", labelled("Talk", "right ⌥"))
+            button("talk", labelled(tr!("Talk"), tr!("right ⌥")))
                 .size(px(32.0))
                 .rounded_full()
                 .child(icon("mic", 16.0, theme::muted())),

@@ -86,21 +86,21 @@ fn chip(id: impl Into<SharedString>, text: String, current: bool) -> gpui::State
 
 fn sentence(state: CrewState) -> &'static str {
     match state {
-        CrewState::Queued => "Queued",
-        CrewState::Working => "Working",
-        CrewState::Asking => "Asking",
-        CrewState::Failed => "Failed",
-        CrewState::Landed => "Landed",
+        CrewState::Queued => tr!("Queued"),
+        CrewState::Working => tr!("Working"),
+        CrewState::Asking => tr!("Asking"),
+        CrewState::Failed => tr!("Failed"),
+        CrewState::Landed => tr!("Landed"),
     }
 }
 
 fn word(state: CrewState) -> &'static str {
     match state {
-        CrewState::Queued => "queued",
-        CrewState::Working => "working",
-        CrewState::Asking => "asking",
-        CrewState::Failed => "failed",
-        CrewState::Landed => "landed",
+        CrewState::Queued => tr!("queued"),
+        CrewState::Working => tr!("working"),
+        CrewState::Asking => tr!("asking"),
+        CrewState::Failed => tr!("failed"),
+        CrewState::Landed => tr!("landed"),
     }
 }
 
@@ -108,7 +108,7 @@ fn tile(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
     let key = crew.key.clone();
     button(
         SharedString::from(format!("board-{}", crew.key)),
-        format!("Open task {} {}", crew.key, crew.title),
+        tr!("Open task {a0} {a1}", a0 = crew.key, a1 = crew.title),
     )
     .justify_start()
     .gap(px(10.0))
@@ -160,15 +160,20 @@ fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElem
     let projects = shell.workspace.first_mates().iter().map(|mate| {
         let current = shell.session.active() == mate.id;
         chip(
-            format!("Project {}", mate.name),
+            tr!("Project {a0}", a0 = mate.name),
             format!("{} {}", mate.name, mate.crew.len()),
             current,
         )
     });
-    let views = ["Board", "Backlog", "Done · 7d", "By tag"]
-        .into_iter()
-        .enumerate()
-        .map(|(index, name)| chip(name, name.to_owned(), index == 0));
+    let views = [
+        tr!("Board"),
+        tr!("Backlog"),
+        tr!("Done · 7d"),
+        tr!("By tag"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, name)| chip(name, name.to_owned(), index == 0));
     div()
         .flex()
         .flex_col()
@@ -179,12 +184,12 @@ fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElem
                 .flex()
                 .items_center()
                 .gap(px(10.0))
-                .child(title("Tasks", "Task board"))
-                .child(mono(format!("{total} tasks"), 11.5).text_color(theme::quiet()))
+                .child(title(tr!("Tasks"), tr!("Task board")))
+                .child(mono(tr!("{total} tasks", total = total), 11.5).text_color(theme::quiet()))
                 .children(projects)
                 .child(div().flex_1())
                 .child(
-                    control("board-find", Role::SearchInput, "Find, /")
+                    control("board-find", Role::SearchInput, tr!("Find, /"))
                         .w(px(180.0))
                         .h(px(28.0))
                         .px(px(8.0))
@@ -200,7 +205,7 @@ fn board_header(shell: &Shell, total: usize, cx: &mut Context<Shell>) -> AnyElem
                                 .flex_1()
                                 .text_size(size_of(12.0))
                                 .text_color(theme::quiet())
-                                .child("Find"),
+                                .child(tr!("Find")),
                         )
                         .child(keycap("/")),
                 )
@@ -231,16 +236,16 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
                 .justify_between()
                 .child(group_count(
                     "board",
-                    "Waiting",
-                    "Waiting on you",
+                    tr!("Waiting"),
+                    tr!("Waiting on you"),
                     waiting.len(),
                 ))
                 .child(
-                    button("show-all", labelled("Show all", "W"))
+                    button("show-all", labelled(tr!("Show all"), tr!("W")))
                         .px(px(8.0))
                         .text_size(size_of(11.5))
-                        .child("Show all")
-                        .child(keycap("W")),
+                        .child(tr!("Show all"))
+                        .child(keycap(tr!("W"))),
                 ),
         )
         .child(
@@ -255,9 +260,9 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
 
 fn board_columns(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
     let columns = [
-        ("Queued", "Queued", CrewState::Queued),
-        ("Working", "Working", CrewState::Working),
-        ("Done", "Done · 7d", CrewState::Landed),
+        (tr!("Queued"), tr!("Queued"), CrewState::Queued),
+        (tr!("Working"), tr!("Working"), CrewState::Working),
+        (tr!("Done"), tr!("Done · 7d"), CrewState::Landed),
     ]
     .map(|(name, shown, state)| {
         let tiles: Vec<_> = members
@@ -298,8 +303,8 @@ pub fn board(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .py(px(10.0))
         .border_t_1()
         .border_color(theme::hairline())
-        .child(chip("Dropped", "Dropped · 0".to_owned(), false))
-        .child(mono(format!("1-{0} of {0}", members.len()), 11.5).text_color(theme::quiet()))
+        .child(chip(tr!("Dropped"), tr!("Dropped · 0").to_owned(), false))
+        .child(mono(tr!("1-{a0} of {a0}", a0 = 0), 11.5).text_color(theme::quiet()))
         .into_any_element();
     frame(vec![header, band, body, footer])
 }
@@ -310,7 +315,7 @@ fn state_pill(crew: &Crewmate) -> AnyElement {
     control(
         "state-pill",
         Role::Label,
-        format!("State {}", word(crew.state)),
+        tr!("State {a0}", a0 = word(crew.state)),
     )
     .flex()
     .items_center()
@@ -363,21 +368,25 @@ fn record_head(
     let tabs = TABS.into_iter().enumerate().map(|(index, name)| {
         let number = (index + 1).to_string();
         let key = key.clone();
-        chip(name, name.to_owned(), index == selected)
-            .aria_label(labelled(name, &number))
-            .debug_selector({
-                let label = labelled(name, &number);
-                move || label
-            })
-            .child(keycap(number))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                if index == BROWSER_TAB {
-                    shell.show_stage(Stage::Browser, window, cx);
-                } else {
-                    shell.show_stage(Stage::Record(key.clone()), window, cx);
-                    shell.views.record_tab = index;
-                }
-            }))
+        chip(
+            name,
+            crate::locale::shown(name).to_owned(),
+            index == selected,
+        )
+        .aria_label(labelled(name, &number))
+        .debug_selector({
+            let label = labelled(name, &number);
+            move || label
+        })
+        .child(keycap(number))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            if index == BROWSER_TAB {
+                shell.show_stage(Stage::Browser, window, cx);
+            } else {
+                shell.show_stage(Stage::Record(key.clone()), window, cx);
+                shell.views.record_tab = index;
+            }
+        }))
     });
     let _ = shell;
     vec![
@@ -399,21 +408,25 @@ fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
         .workspace
         .first_mate(shell.session.active())
         .and_then(|mate| mate.branch.clone())
-        .unwrap_or_else(|| "none".to_owned());
+        .unwrap_or_else(|| tr!("none").to_owned());
     let cells = [
-        ("intelligence", "Model", crew.provider.name().to_owned()),
-        ("usage", "Size", crew.size.letter().to_owned()),
+        (
+            "intelligence",
+            tr!("Model"),
+            crew.provider.name().to_owned(),
+        ),
+        ("usage", tr!("Size"), crew.size.letter().to_owned()),
         (
             "branch",
-            "Branch",
+            tr!("Branch"),
             format!("{}-work", crew.key.to_lowercase()),
         ),
-        ("check", "Status", crew.state.spoken().to_owned()),
-        ("projects", "Delivery", "Pull request".to_owned()),
-        ("clock", "Time", crew.elapsed.clone()),
-        ("monitor", "Runs on", crew.machine.clone()),
-        ("doc", "Files", crew.files.clone()),
-        ("knowledge", "Goes into", target),
+        ("check", tr!("Status"), crew.state.spoken().to_owned()),
+        ("projects", tr!("Delivery"), tr!("Pull request").to_owned()),
+        ("clock", tr!("Time"), crew.elapsed.clone()),
+        ("monitor", tr!("Runs on"), crew.machine.clone()),
+        ("doc", tr!("Files"), crew.files.clone()),
+        ("knowledge", tr!("Goes into"), target),
     ]
     .map(|(glyph, name, value)| {
         control(name, Role::Label, format!("{name}: {value}"))
@@ -466,11 +479,15 @@ fn plan(crew: &Crewmate) -> AnyElement {
                     .truncate()
                     .text_size(size_of(11.5))
                     .text_color(text)
-                    .child(name),
+                    .child(crate::locale::shown(name)),
             )
     });
-    let summary = format!("{} of {} done", crew.steps_done, crew.steps_total);
-    control("plan", Role::Group, "Plan")
+    let summary = tr!(
+        "{a0} of {a1} done",
+        a0 = crew.steps_done,
+        a1 = crew.steps_total
+    );
+    control("plan", Role::Group, tr!("Plan"))
         .flex()
         .flex_col()
         .gap(px(8.0))
@@ -478,7 +495,7 @@ fn plan(crew: &Crewmate) -> AnyElement {
             div()
                 .flex()
                 .gap(px(8.0))
-                .child(heading("Plan"))
+                .child(heading(tr!("Plan")))
                 .child(mono(summary, 11.5).text_color(theme::quiet())),
         )
         .child(div().flex().gap(px(4.0)).children(steps))
@@ -499,14 +516,22 @@ fn tab_body(shell: &Shell, crew: &Crewmate, tab: usize) -> Vec<AnyElement> {
     }
     let name = TABS.get(tab).copied().unwrap_or("Info");
     let text = match name {
-        "Timeline" => format!("Started {} ago on {}", crew.elapsed, crew.machine),
-        "Files" => format!("{} changed", crew.files),
-        "Crewmate" => format!("{}, size {}", crew.provider.name(), crew.size.letter()),
+        "Timeline" => tr!(
+            "Started {a0} ago on {a1}",
+            a0 = crew.elapsed,
+            a1 = crew.machine
+        ),
+        "Files" => tr!("{a0} changed", a0 = crew.files),
+        "Crewmate" => tr!(
+            "{a0}, size {a1}",
+            a0 = crew.provider.name(),
+            a1 = crew.size.letter()
+        ),
         _ => crew.note.clone(),
     };
     vec![
-        control("tab-heading", Role::Heading, name)
-            .child(heading(name))
+        control("tab-heading", Role::Heading, crate::locale::shown(name))
+            .child(heading(crate::locale::shown(name)))
             .into_any_element(),
         div()
             .text_size(size_of(13.0))
@@ -519,15 +544,15 @@ fn tab_body(shell: &Shell, crew: &Crewmate, tab: usize) -> Vec<AnyElement> {
 pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
     let Some(crew) = crew(shell).into_iter().find(|crew| crew.key == key) else {
         return frame(vec![
-            title("Task", "Task record"),
+            title(tr!("Task"), tr!("Task record")),
             div()
-                .child("This task is no longer here.")
+                .child(tr!("This task is no longer here."))
                 .into_any_element(),
             close(cx),
         ]);
     };
     let tab = shell.views.record_tab;
-    let mut parts = record_head(shell, &crew, tab, "Task record", cx);
+    let mut parts = record_head(shell, &crew, tab, tr!("Task record"), cx);
     parts.push(
         div()
             .id("record-body")
@@ -552,14 +577,14 @@ pub fn record(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
             .border_t_1()
             .border_color(theme::hairline())
             .child(
-                button("drop-task", "Drop task")
+                button("drop-task", tr!("Drop task"))
                     .h(px(30.0))
                     .text_size(size_of(12.5))
                     .px(px(12.0))
                     .border_1()
                     .border_color(theme::hairline())
                     .child(icon("trash", 13.0, theme::muted()))
-                    .child("Drop task"),
+                    .child(tr!("Drop task")),
             )
             .child(
                 button("record-action", labelled(action, &Command::Open.keycap()))
@@ -659,9 +684,9 @@ fn tool(label: &str, text: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div>
 
 fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
     let control_label = if held {
-        "Return control"
+        tr!("Return control")
     } else {
-        "Take control"
+        tr!("Take control")
     };
     let tint = if held { theme::violet() } else { theme::text() };
     div()
@@ -670,14 +695,14 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(6.0))
         .px(px(16.0))
         .py(px(8.0))
-        .child(tool("Back", "←", theme::muted()))
-        .child(tool("Forward", "→", theme::muted()))
-        .child(tool("Reload", "↻", theme::muted()))
+        .child(tool(tr!("Back"), "←", theme::muted()))
+        .child(tool(tr!("Forward"), "→", theme::muted()))
+        .child(tool(tr!("Reload"), "↻", theme::muted()))
         .child(
             control(
                 "address",
                 Role::Label,
-                "Address: localhost:5173, not secure",
+                tr!("Address: localhost:5173, not secure"),
             )
             .flex_1()
             .h(px(30.0))
@@ -694,7 +719,7 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
                 div()
                     .text_size(size_of(11.5))
                     .text_color(theme::ember())
-                    .child("Not secure"),
+                    .child(tr!("Not secure")),
             ),
         )
         .child(
@@ -703,7 +728,11 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
                 cx.notify();
             })),
         )
-        .child(tool("Stop browser", "Stop browser", theme::lava()))
+        .child(tool(
+            tr!("Stop browser"),
+            tr!("Stop browser"),
+            theme::lava(),
+        ))
         .into_any_element()
 }
 
@@ -714,8 +743,8 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .find(|crew| crew.state == CrewState::Working)
         .or_else(|| members.first());
     let mut parts = match worker {
-        Some(crew) => record_head(shell, crew, BROWSER_TAB, "Built-in browser", cx),
-        None => vec![title("Browser", "Built-in browser"), close(cx)],
+        Some(crew) => record_head(shell, crew, BROWSER_TAB, tr!("Built-in browser"), cx),
+        None => vec![title(tr!("Browser"), tr!("Built-in browser")), close(cx)],
     };
     let held = shell.views.browser_control;
     parts.push(browser_chrome(held, cx));
@@ -737,11 +766,11 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .into_any_element(),
     );
     let status = if held {
-        "You have the pointer".to_owned()
+        tr!("You have the pointer").to_owned()
     } else {
         worker.map_or_else(
-            || "No crewmate is browsing".to_owned(),
-            |crew| format!("{} is checking the page", crew.provider.name()),
+            || tr!("No crewmate is browsing").to_owned(),
+            |crew| tr!("{a0} is checking the page", a0 = crew.provider.name()),
         )
     };
     parts.push(
@@ -754,14 +783,14 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .child(
                 button(
                     "browser-return",
-                    labelled("Back to the card", &Command::Dismiss.keycap()),
+                    labelled(tr!("Back to the card"), &Command::Dismiss.keycap()),
                 )
                 .h(px(30.0))
                 .px(px(12.0))
                 .text_size(size_of(12.5))
                 .border_1()
                 .border_color(theme::hairline())
-                .child("Back to the card")
+                .child(tr!("Back to the card"))
                 .child(keycap(Command::Dismiss.keycap()))
                 .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             )
@@ -819,7 +848,7 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
             .text_color(theme::muted())
             .child(crew.title.clone())
     });
-    control("graph", Role::Image, "Knowledge graph")
+    control("graph", Role::Image, tr!("Knowledge graph"))
         .relative()
         .w(px(600.0))
         .h(px(420.0))
@@ -840,12 +869,12 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
 
 fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
     let numbers = [
-        ("Sources", members.len()),
+        (tr!("Sources"), members.len()),
         (
-            "Used",
+            tr!("Used"),
             members.iter().filter(|crew| crew.steps_done > 0).count(),
         ),
-        ("Links", members.len()),
+        (tr!("Links"), members.len()),
     ]
     .map(|(label, value)| {
         div()
@@ -860,7 +889,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             .child(heading(label))
             .child(mono(value.to_string(), 16.0))
     });
-    control("inspector", Role::Group, "Inspector")
+    control("inspector", Role::Group, tr!("Inspector"))
         .w(px(300.0))
         .flex_none()
         .h_full()
@@ -870,19 +899,34 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         .p(px(16.0))
         .border_l_1()
         .border_color(theme::hairline())
-        .child(heading("Direction"))
+        .child(heading(tr!("Direction")))
         .child(
-            control("direction", Role::Label, format!("Direction: {purpose}"))
-                .text_size(size_of(16.0))
-                .child(purpose.to_owned()),
+            control(
+                "direction",
+                Role::Label,
+                tr!("Direction: {purpose}", purpose = purpose),
+            )
+            .text_size(size_of(16.0))
+            .child(purpose.to_owned()),
         )
-        .child(mono(format!("{name} · {} links", members.len()), 11.0).text_color(theme::quiet()))
+        .child(
+            mono(
+                tr!("{name} · {a0} links", name = name, a0 = members.len()),
+                11.0,
+            )
+            .text_color(theme::quiet()),
+        )
         .child(
             div().flex().gap(px(4.0)).children(
-                ["Overview", "Evidence", "History", "Used in"]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, tab)| chip(tab, tab.to_owned(), index == 0).px(px(5.0))),
+                [
+                    tr!("Overview"),
+                    tr!("Evidence"),
+                    tr!("History"),
+                    tr!("Used in"),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, tab)| chip(tab, tab.to_owned(), index == 0).px(px(5.0))),
             ),
         )
         .child(div().flex().gap(px(6.0)).children(numbers))
@@ -890,14 +934,14 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         .child(
             button(
                 "ask-about",
-                labelled("Ask about this", &keycap_for("enter")),
+                labelled(tr!("Ask about this"), &keycap_for("enter")),
             )
             .h(px(32.0))
             .text_size(size_of(12.5))
             .border_1()
             .border_color(theme::accent())
             .bg(theme::accent_wash())
-            .child("Ask about this")
+            .child(tr!("Ask about this"))
             .child(keycap(keycap_for("enter"))),
         )
         .into_any_element()
@@ -922,20 +966,20 @@ fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
                 .justify_between()
                 .px(px(14.0))
                 .child(
-                    button("reset-view", labelled("Reset view", "0"))
+                    button("reset-view", labelled(tr!("Reset view"), "0"))
                         .h(px(28.0))
                         .px(px(10.0))
                         .text_size(size_of(12.5))
                         .border_1()
                         .border_color(theme::hairline())
-                        .child("Reset view")
+                        .child(tr!("Reset view"))
                         .child(keycap("0")),
                 )
                 .child(
                     div()
                         .text_size(size_of(11.5))
                         .text_color(theme::quiet())
-                        .child("Drag to turn · scroll to zoom"),
+                        .child(tr!("Drag to turn · scroll to zoom")),
                 ),
         )
         .into_any_element()
@@ -946,12 +990,17 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let purpose = mate.map_or_else(String::new, |mate| mate.purpose.clone());
     let name = mate.map_or_else(String::new, |mate| mate.name.clone());
     let members = crew(shell);
-    let tabs = ["Directions", "Graph", "Concepts", "Findings"]
-        .into_iter()
-        .enumerate()
-        .map(|(index, tab)| {
-            chip(tab, tab.to_owned(), index == 1).child(keycap((index + 1).to_string()))
-        });
+    let tabs = [
+        tr!("Directions"),
+        tr!("Graph"),
+        tr!("Concepts"),
+        tr!("Findings"),
+    ]
+    .into_iter()
+    .enumerate()
+    .map(|(index, tab)| {
+        chip(tab, tab.to_owned(), index == 1).child(keycap((index + 1).to_string()))
+    });
     let header = div()
         .flex()
         .items_center()
@@ -959,13 +1008,14 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .p(px(14.0))
         .border_b_1()
         .border_color(theme::hairline())
-        .child(title("Knowledge", "Project knowledge"))
+        .child(title(tr!("Knowledge"), tr!("Project knowledge")))
         .child(
-            mono(format!("1 direction · {} tasks", members.len()), 11.0).text_color(theme::quiet()),
+            mono(tr!("1 direction · {a0} tasks", a0 = members.len()), 11.0)
+                .text_color(theme::quiet()),
         )
         .child(div().flex_1())
         .children(tabs)
-        .child(chip("knowledge-find", "Find".to_owned(), false).child(keycap("/")))
+        .child(chip("knowledge-find", tr!("Find").to_owned(), false).child(keycap("/")))
         .child(chip("knowledge-project", name.clone(), false))
         .child(close(cx))
         .into_any_element();
@@ -981,9 +1031,9 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn picture(name: &str) -> gpui::Div {
     let rows = [
-        "Contract version matches",
-        "Notes list every change",
-        "Docs page named",
+        tr!("Contract version matches"),
+        tr!("Notes list every change"),
+        tr!("Docs page named"),
     ];
     let card = div()
         .w(relative(0.5))
@@ -1044,7 +1094,7 @@ fn viewer_top(
     from: &str,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
-    let zoom = format!("Zoom {}%", shell.zoom);
+    let zoom = tr!("Zoom {a0}%", a0 = shell.zoom);
     let zoom_by = |delta: i16| {
         cx.listener(move |shell, _, _, cx| {
             shell.zoom = if delta == 0 {
@@ -1055,11 +1105,15 @@ fn viewer_top(
             cx.notify();
         })
     };
-    let zoom_out = viewer_button("Zoom out, -".to_owned(), "−", None).on_click(zoom_by(-25));
-    let zoom_in = viewer_button("Zoom in, +".to_owned(), "+", None).on_click(zoom_by(25));
-    let fit = viewer_button(labelled("Fit", "0"), "Fit", Some("0")).on_click(zoom_by(0));
-    let actual =
-        viewer_button(labelled("Actual size", "1"), "Actual size", Some("1")).on_click(zoom_by(0));
+    let zoom_out = viewer_button(tr!("Zoom out, -").to_owned(), "−", None).on_click(zoom_by(-25));
+    let zoom_in = viewer_button(tr!("Zoom in, +").to_owned(), "+", None).on_click(zoom_by(25));
+    let fit = viewer_button(labelled(tr!("Fit"), "0"), tr!("Fit"), Some("0")).on_click(zoom_by(0));
+    let actual = viewer_button(
+        labelled(tr!("Actual size"), "1"),
+        tr!("Actual size"),
+        Some("1"),
+    )
+    .on_click(zoom_by(0));
     div()
         .flex()
         .items_center()
@@ -1069,16 +1123,20 @@ fn viewer_top(
         .border_b_1()
         .border_color(theme::hairline())
         .child(
-            control("file-name", Role::Heading, "Picture viewer")
+            control("file-name", Role::Heading, tr!("Picture viewer"))
                 .text_size(size_of(14.0))
                 .child(name.to_owned()),
         )
         .child(mono(format!("{} / {}", index + 1, total), 11.0).text_color(theme::quiet()))
         .child(
-            control("from-card", Role::Label, format!("From card {from}"))
-                .text_size(size_of(12.0))
-                .text_color(theme::quiet())
-                .child(format!("From card {from}")),
+            control(
+                "from-card",
+                Role::Label,
+                tr!("From card {from}", from = from),
+            )
+            .text_size(size_of(12.0))
+            .text_color(theme::quiet())
+            .child(tr!("From card {from}", from = from)),
         )
         .child(div().flex_1())
         .child(control("zoom", Role::Label, zoom).child(mono(format!("{}%", shell.zoom), 12.0)))
@@ -1086,7 +1144,7 @@ fn viewer_top(
         .child(zoom_in)
         .child(fit)
         .child(actual)
-        .child(viewer_button("Save".to_owned(), "Save", None))
+        .child(viewer_button(tr!("Save").to_owned(), tr!("Save"), None))
         .child(close(cx))
         .into_any_element()
 }
@@ -1097,7 +1155,7 @@ fn strip_item(
     file: &str,
     cx: &mut Context<Shell>,
 ) -> gpui::Stateful<gpui::Div> {
-    button(("strip", position), format!("Show {file}"))
+    button(("strip", position), tr!("Show {file}", file = file))
         .flex_col()
         .gap(px(5.0))
         .w(px(110.0))
@@ -1132,9 +1190,14 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
     let name = files.get(index).cloned().unwrap_or_default();
     let missing = shell.missing.contains(&name);
     let label = if missing {
-        format!("{name} is missing")
+        tr!("{name} is missing", name = name)
     } else {
-        format!("Evidence {name}, {} of {}", index + 1, files.len())
+        tr!(
+            "Evidence {name}, {a0} of {a1}",
+            name = name,
+            a0 = index + 1,
+            a1 = files.len()
+        )
     };
     let top = viewer_top(shell, index, files.len(), &name, &from, cx);
     let arrow = |id: &'static str, label: &'static str, glyph: &'static str, delta: isize| {
@@ -1147,8 +1210,8 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
             .child(glyph)
             .on_click(cx.listener(move |shell, _, window, cx| shell.move_item(delta, window, cx)))
     };
-    let previous = arrow("previous-picture", "Previous picture", "←", -1);
-    let next = arrow("next-picture", "Next picture", "→", 1);
+    let previous = arrow("previous-picture", tr!("Previous picture"), "←", -1);
+    let next = arrow("next-picture", tr!("Next picture"), "→", 1);
     let shown = if missing {
         div()
             .size_full()
@@ -1186,15 +1249,16 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
         .enumerate()
         .map(|(position, file)| strip_item(position, index, file, cx))
         .collect();
-    let legend = [("← →", "pictures"), ("+ -", "zoom"), ("Esc", "close")].map(|(cap, what)| {
-        div()
-            .flex()
-            .gap(px(6.0))
-            .text_size(size_of(11.5))
-            .text_color(theme::quiet())
-            .child(keycap(cap))
-            .child(what)
-    });
+    let legend =
+        [("← →", "pictures"), ("+ -", "zoom"), (tr!("Esc"), "close")].map(|(cap, what)| {
+            div()
+                .flex()
+                .gap(px(6.0))
+                .text_size(size_of(11.5))
+                .text_color(theme::quiet())
+                .child(keycap(cap))
+                .child(what)
+        });
     div()
         .id("viewer")
         .absolute()

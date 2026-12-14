@@ -13,47 +13,65 @@ use crate::theme;
 const UNUSED: &str = "not in use";
 
 fn keyring(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
-    let state = if board.unlocked { "unlocked" } else { "locked" };
-    let title = if board.unlocked { "Unlocked" } else { "Locked" };
+    let state = if board.unlocked {
+        tr!("unlocked")
+    } else {
+        tr!("locked")
+    };
+    let title = if board.unlocked {
+        tr!("Unlocked")
+    } else {
+        tr!("Locked")
+    };
     card()
         .border_color(theme::accent().opacity(0.4))
         .child(
-            row(format!("Keyring: {} · {state}", board.keyring))
-                .child(
-                    div()
-                        .size(px(36.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(10.0))
-                        .bg(theme::accent_fill())
-                        .child(icon("lock", 18.0, theme::accent())),
-                )
-                .child(titled(
-                    title,
-                    format!("{} · {} secrets", board.keyring, board.secrets.len()),
-                ))
-                .child(dot(
-                    if board.unlocked {
-                        theme::accent()
-                    } else {
-                        theme::ember()
-                    },
-                    8.0,
-                ))
-                .child(
-                    outline("Check again", "Check again", Intent::CheckKeyring, cx).child(icon(
-                        "refresh",
-                        13.0,
-                        theme::muted(),
-                    )),
+            row(tr!(
+                "Keyring: {a0} · {state}",
+                a0 = board.keyring,
+                state = state
+            ))
+            .child(
+                div()
+                    .size(px(36.0))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(10.0))
+                    .bg(theme::accent_fill())
+                    .child(icon("lock", 18.0, theme::accent())),
+            )
+            .child(titled(
+                title,
+                tr!(
+                    "{a0} · {a1} secrets",
+                    a0 = board.keyring,
+                    a1 = board.secrets.len()
                 ),
+            ))
+            .child(dot(
+                if board.unlocked {
+                    theme::accent()
+                } else {
+                    theme::ember()
+                },
+                8.0,
+            ))
+            .child(
+                outline(
+                    tr!("Check again"),
+                    tr!("Check again"),
+                    Intent::CheckKeyring,
+                    cx,
+                )
+                .child(icon("refresh", 13.0, theme::muted())),
+            ),
         )
         .into_any_element()
 }
 
 fn add(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let save = act("Save secret", Intent::SaveSecret, cx)
+    let save = act(tr!("Save secret"), Intent::SaveSecret, cx)
         .flex_none()
         .h(px(34.0))
         .px(px(14.0))
@@ -62,15 +80,15 @@ fn add(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .border_color(theme::accent())
         .bg(theme::accent_fill())
         .text_size(size_of(13.0))
-        .child("Save secret")
+        .child(tr!("Save secret"))
         .child(keycap("⏎"));
     card()
         .p(px(12.0))
         .flex_row()
         .items_center()
         .gap(px(10.0))
-        .child(field("Secret name", &shell.forms.secret_name).w(px(210.0)))
-        .child(field("Secret value", &shell.forms.secret_value).flex_1())
+        .child(field(tr!("Secret name"), &shell.forms.secret_name).w(px(210.0)))
+        .child(field(tr!("Secret value"), &shell.forms.secret_value).flex_1())
         .child(save)
         .into_any_element()
 }
@@ -122,8 +140,8 @@ fn secret(secret: &Secret, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child(
             outline(
-                format!("{name}: Copy value"),
-                "Copy value",
+                tr!("{name}: Copy value", name = name),
+                tr!("Copy value"),
                 Intent::CopySecret(name.clone()),
                 cx,
             )
@@ -131,8 +149,8 @@ fn secret(secret: &Secret, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child(
             outline(
-                format!("{name}: End access"),
-                "End access",
+                tr!("{name}: End access", name = name),
+                tr!("End access"),
                 Intent::EndAccess(name),
                 cx,
             )
@@ -204,12 +222,12 @@ fn history(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .gap(px(12.0))
         .child(
-            label(format!("Reads in 14 days: {total}"))
+            label(tr!("Reads in 14 days: {total}", total = total))
                 .flex_1()
                 .flex()
                 .flex_col()
                 .gap(px(8.0))
-                .child(heading("Reads in 14 days"))
+                .child(heading(tr!("Reads in 14 days")))
                 .child(
                     div()
                         .flex()
@@ -221,17 +239,17 @@ fn history(board: &SecretBoard, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child(
             outline(
-                "Export history",
-                "Export history",
-                Intent::Ask("Export the secret access history".to_owned()),
+                tr!("Export history"),
+                tr!("Export history"),
+                Intent::Ask(tr!("Export the secret access history").to_owned()),
                 cx,
             )
             .child(icon("download", 13.0, theme::muted())),
         )
         .child(
             outline(
-                "Delete history",
-                "Delete history",
+                tr!("Delete history"),
+                tr!("Delete history"),
                 Intent::DeleteHistory,
                 cx,
             )
@@ -263,51 +281,64 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let sites = board
         .sites
         .iter()
-        .map(|(site, logins)| (site.clone(), format!("{site}: {logins} logins")))
+        .map(|(site, logins)| {
+            (
+                site.clone(),
+                tr!("{site}: {logins} logins", site = site, logins = logins),
+            )
+        })
         .collect();
     let guarded = chips(
         "shield",
         protected,
-        "Protected secrets: open".to_owned(),
-        "Show my protected secrets",
+        tr!("Protected secrets: open").to_owned(),
+        tr!("Show my protected secrets"),
         cx,
     );
     let signed = chips(
         "globe",
         sites,
-        "Signed-in sites: open".to_owned(),
-        "Show the signed-in sites",
+        tr!("Signed-in sites: open").to_owned(),
+        tr!("Show the signed-in sites"),
         cx,
     );
     let pair = div()
         .flex()
         .gap(px(16.0))
-        .child(div().flex_1().child(section("Protected secrets", guarded)))
-        .child(div().flex_1().child(section("Signed-in sites", signed)))
+        .child(
+            div()
+                .flex_1()
+                .child(section(tr!("Protected secrets"), guarded)),
+        )
+        .child(
+            div()
+                .flex_1()
+                .child(section(tr!("Signed-in sites"), signed)),
+        )
         .into_any_element();
     let bring = card().child(
-        row("Bring your secrets over")
+        row(tr!("Bring your secrets over"))
             .child(icon("move", 16.0, theme::quiet()))
-            .child(titled("Bring your secrets over", ""))
+            .child(titled(tr!("Bring your secrets over"), ""))
             .child(outline(
-                "Move",
-                "Move",
-                Intent::Ask("Bring my secrets over from ".to_owned()),
+                tr!("Move"),
+                tr!("Move"),
+                Intent::Ask(tr!("Bring my secrets over from ").to_owned()),
                 cx,
             )),
     );
     (
         Head::new(
-            "Secrets",
-            "Keys and sign-ins, kept in the keyring and lent for one task.",
+            tr!("Secrets"),
+            tr!("Keys and sign-ins, kept in the keyring and lent for one task."),
         ),
         vec![
             keyring(&board, cx),
-            section("Add secret", add(shell, cx)),
-            section("Secrets", divided(open)),
+            section(tr!("Add secret"), add(shell, cx)),
+            section(tr!("Secrets"), divided(open)),
             pair,
-            section("Move from another tool", bring),
-            section("Access, history & recovery", history(&board, cx)),
+            section(tr!("Move from another tool"), bring),
+            section(tr!("Access, history & recovery"), history(&board, cx)),
         ],
     )
 }

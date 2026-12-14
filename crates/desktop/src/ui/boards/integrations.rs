@@ -36,17 +36,29 @@ fn spoken(integration: &Integration) -> (String, String) {
     let name = &integration.name;
     match &integration.server {
         Server::Service => integration.signed_in.as_ref().map_or_else(
-            || (format!("{name}: not signed in"), String::new()),
-            |user| (format!("{name}: signed in as {user}"), format!("as {user}")),
+            || (tr!("{name}: not signed in", name = name), String::new()),
+            |user| {
+                (
+                    tr!("{name}: signed in as {user}", name = name, user = user),
+                    tr!("as {user}", user = user),
+                )
+            },
         ),
         Server::Coordinator { command, host } => (
-            format!("{name}: program the coordinator runs on {host}"),
-            format!(
-                "runs {}",
-                command.split_whitespace().next().unwrap_or_default()
+            tr!(
+                "{name}: program the coordinator runs on {host}",
+                name = name,
+                host = host
+            ),
+            tr!(
+                "runs {a0}",
+                a0 = command.split_whitespace().next().unwrap_or_default()
             ),
         ),
-        Server::Addressed { url } => (format!("{name}: server at {url}"), format!("at {url}")),
+        Server::Addressed { url } => (
+            tr!("{name}: server at {url}", name = name, url = url),
+            tr!("at {url}", url = url),
+        ),
         Server::Unknown => (name.clone(), String::new()),
     }
 }
@@ -54,31 +66,37 @@ fn spoken(integration: &Integration) -> (String, String) {
 fn entries(integration: &Integration, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     let name = integration.name.clone();
     let paused = integration.paused;
-    let pause = if paused { "Resume" } else { "Pause" };
+    let pause = if paused { tr!("Resume") } else { tr!("Pause") };
     [
         (
-            "Check now",
+            tr!("Check now"),
             "refresh",
             Intent::CheckIntegration(name.clone()),
         ),
         (pause, "pause", Intent::Pause(name.clone(), !paused)),
         (
-            "Edit command",
+            tr!("Edit command"),
             "pencil",
-            Intent::Ask(format!("Change how {name} is run")),
+            Intent::Ask(tr!("Change how {name} is run", name = name)),
         ),
         (
-            "Sign out and remove",
+            tr!("Sign out and remove"),
             "integrations",
             Intent::RemoveIntegration(name.clone()),
         ),
     ]
     .map(|(entry, glyph, intent)| {
-        item(format!("{name} menu: {entry}"), glyph, entry, intent, cx)
-            .when(entry == "Sign out and remove", |line| {
-                line.text_color(theme::lava())
-            })
-            .into_any_element()
+        item(
+            tr!("{name} menu: {entry}", name = name, entry = entry),
+            glyph,
+            entry,
+            intent,
+            cx,
+        )
+        .when(entry == tr!("Sign out and remove"), |line| {
+            line.text_color(theme::lava())
+        })
+        .into_any_element()
     })
     .into()
 }
@@ -100,11 +118,11 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         theme::ember()
     };
     let health = if integration.paused {
-        "paused"
+        tr!("paused")
     } else if integration.healthy {
-        "healthy"
+        tr!("healthy")
     } else {
-        "failing"
+        tr!("failing")
     };
     let dots = integration
         .actions
@@ -120,13 +138,13 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
             )
         })
         .collect::<Vec<_>>();
-    let menu = format!("menu {name}");
+    let menu = tr!("menu {name}", name = name);
     let open = state.menu.as_deref() == Some(menu.as_str());
     let expanded = state.shown_actions.as_ref() == Some(&name);
     let command = matches!(integration.server, Server::Coordinator { .. }).then(|| {
         link(
-            format!("{name}: Show command"),
-            "Show command",
+            tr!("{name}: Show command", name = name),
+            tr!("Show command"),
             Intent::ShowCommand(name.clone()),
             cx,
         )
@@ -135,7 +153,7 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .flex_nowrap()
         .child(tile(glyph(integration), theme::muted()))
         .child(
-            label(format!("{name} is {health}"))
+            label(tr!("{name} is {health}", name = name, health = health))
                 .size(px(8.0))
                 .rounded_full()
                 .bg(color),
@@ -145,7 +163,7 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         .children(command)
         .child(div().flex().gap(px(4.0)).children(dots))
         .child(
-            mono(format!("{on} of {total}"), 12.0)
+            mono(tr!("{on} of {total}", on = on, total = total), 12.0)
                 .w(px(48.0))
                 .text_color(theme::quiet()),
         )
@@ -153,7 +171,7 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
             div()
                 .relative()
                 .child(
-                    act(format!("{name}: More"), Intent::Menu(menu), cx)
+                    act(tr!("{name}: More", name = name), Intent::Menu(menu), cx)
                         .size(px(28.0))
                         .child(icon("dots", 16.0, theme::muted())),
                 )
@@ -161,7 +179,7 @@ fn summary(integration: &Integration, state: &PageState, cx: &mut Context<Shell>
         )
         .child(
             act(
-                format!("{name}: Actions"),
+                tr!("{name}: Actions", name = name),
                 Intent::ShowActions(name.clone()),
                 cx,
             )
@@ -179,11 +197,11 @@ fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
     let name = integration.name.clone();
     let lines = integration.actions.iter().map(|action| {
         let (spoken, word, color) = if !action.on {
-            ("off", "Off", theme::quiet())
+            (tr!("off"), tr!("Off"), theme::quiet())
         } else if action.ask {
-            ("asks first", "Ask me", theme::ember())
+            (tr!("asks first"), tr!("Ask me"), theme::ember())
         } else {
-            ("always allowed", "Always", theme::quiet())
+            (tr!("always allowed"), tr!("Always"), theme::quiet())
         };
         row(format!("{}: {spoken}", action.name))
             .min_h(px(32.0))
@@ -207,9 +225,9 @@ fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
     });
     let lines: Vec<_> = lines.collect();
     let pause = if integration.paused {
-        "Resume"
+        tr!("Resume")
     } else {
-        "Pause"
+        tr!("Pause")
     };
     let foot = div()
         .flex()
@@ -218,11 +236,11 @@ fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
         .text_size(size_of(13.0))
         .child(
             act(
-                format!("{name}: Check now"),
+                tr!("{name}: Check now", name = name),
                 Intent::CheckIntegration(name.clone()),
                 cx,
             )
-            .child("Check now"),
+            .child(tr!("Check now")),
         )
         .child(
             act(
@@ -234,21 +252,21 @@ fn details(integration: &Integration, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child(
             act(
-                format!("{name}: Edit command"),
-                Intent::Ask(format!("Change how {name} is run")),
+                tr!("{name}: Edit command", name = name),
+                Intent::Ask(tr!("Change how {name} is run", name = name)),
                 cx,
             )
-            .child("Edit command"),
+            .child(tr!("Edit command")),
         )
         .child(div().flex_1())
         .child(
             act(
-                format!("{name}: Sign out and remove"),
+                tr!("{name}: Sign out and remove", name = name),
                 Intent::RemoveIntegration(name.clone()),
                 cx,
             )
             .text_color(theme::lava())
-            .child("Sign out and remove"),
+            .child(tr!("Sign out and remove")),
         );
     div()
         .flex()
@@ -273,7 +291,7 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
             if state.shown_command.as_ref() == Some(&integration.name)
                 && let Server::Coordinator { command, .. } = &integration.server
             {
-                let line = format!("Command: {}", mask(command));
+                let line = tr!("Command: {a0}", a0 = mask(command));
                 block = block.child(
                     label(line.clone())
                         .pl(px(58.0))
@@ -296,8 +314,8 @@ fn connected(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> AnyEl
 fn connect(cx: &mut Context<Shell>) -> AnyElement {
     let tiles = CONNECT.map(|(name, glyph)| {
         act(
-            format!("Connect: {name}"),
-            Intent::Ask(format!("Connect {name}")),
+            tr!("Connect: {name}", name = name),
+            Intent::Ask(tr!("Connect {name}", name = name)),
             cx,
         )
         .justify_start()
@@ -324,47 +342,58 @@ fn connect(cx: &mut Context<Shell>) -> AnyElement {
 fn identity(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
     let (on, all) = who.signed_in_on;
     let edit = outline(
-        "Commit identity: Edit",
-        "Edit",
-        Intent::Ask("Change the name and email on my commits".to_owned()),
+        tr!("Commit identity: Edit"),
+        tr!("Edit"),
+        Intent::Ask(tr!("Change the name and email on my commits").to_owned()),
         cx,
     );
     let mine = divided([
-        row(format!("Commit identity: {}, {}", who.name, who.email))
-            .child(icon("user", 16.0, theme::quiet()))
-            .child(titled(who.name.clone(), who.email.clone()))
-            .child(edit)
-            .into_any_element(),
-        row(format!("GitHub sign-in on other computers: {on} of {all}"))
-            .child(icon("monitor", 16.0, theme::quiet()))
-            .child(titled("GitHub sign-in on other computers", ""))
-            .child(mono(format!("{on} of {all}"), 12.0).text_color(theme::quiet()))
-            .into_any_element(),
+        row(tr!(
+            "Commit identity: {a0}, {a1}",
+            a0 = who.name,
+            a1 = who.email
+        ))
+        .child(icon("user", 16.0, theme::quiet()))
+        .child(titled(who.name.clone(), who.email.clone()))
+        .child(edit)
+        .into_any_element(),
+        row(tr!(
+            "GitHub sign-in on other computers: {on} of {all}",
+            on = on,
+            all = all
+        ))
+        .child(icon("monitor", 16.0, theme::quiet()))
+        .child(titled(tr!("GitHub sign-in on other computers"), ""))
+        .child(mono(tr!("{on} of {all}", on = on, all = all), 12.0).text_color(theme::quiet()))
+        .into_any_element(),
     ]);
-    let notes = format!("{} notes", who.notes);
+    let notes = tr!("{a0} notes", a0 = who.notes);
     let inbox = card().child(
-        row(format!("Notes to yourself: {notes}"))
+        row(tr!("Notes to yourself: {notes}", notes = notes))
             .child(icon("inbox", 16.0, theme::quiet()))
-            .child(titled("Notes to yourself", notes.clone()))
+            .child(titled(tr!("Notes to yourself"), notes.clone()))
             .child(link(
-                "Orbist inbox: Open",
-                "Open",
-                Intent::Ask("Show my notes to myself".to_owned()),
+                tr!("Orbist inbox: Open"),
+                tr!("Open"),
+                Intent::Ask(tr!("Show my notes to myself").to_owned()),
                 cx,
             )),
     );
     div()
         .flex()
         .gap(px(16.0))
-        .child(div().flex_1().child(section("Commit identity", mine)))
-        .child(div().flex_1().child(section("Orbist inbox", inbox)))
+        .child(div().flex_1().child(section(tr!("Commit identity"), mine)))
+        .child(div().flex_1().child(section(tr!("Orbist inbox"), inbox)))
         .into_any_element()
 }
 
 fn data(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
     let rows = [
-        ("Delete Google content", who.google_content.clone()),
-        ("Delete Orbist Inbox notes", format!("{} notes", who.notes)),
+        (tr!("Delete Google content"), who.google_content.clone()),
+        (
+            tr!("Delete Orbist Inbox notes"),
+            tr!("{a0} notes", a0 = who.notes),
+        ),
     ]
     .map(|(name, size)| {
         row(format!("{name}: {size}"))
@@ -372,7 +401,7 @@ fn data(who: &Identity, cx: &mut Context<Shell>) -> AnyElement {
             .child(titled(name, ""))
             .child(mono(size, 12.0).text_color(theme::quiet()))
             .child(
-                outline(name, "Delete", Intent::Ask(name.to_owned()), cx)
+                outline(name, tr!("Delete"), Intent::Ask(name.to_owned()), cx)
                     .border_color(theme::danger_edge())
                     .text_color(theme::lava()),
             )
@@ -385,14 +414,14 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let who = shell.sources().identity();
     (
         Head::new(
-            "Integrations",
-            "What Orbist can reach, and what it may do there.",
+            tr!("Integrations"),
+            tr!("What Orbist can reach, and what it may do there."),
         ),
         vec![
-            section("Connected", connected(shell, state, cx)),
-            section("Connect", connect(cx)),
+            section(tr!("Connected"), connected(shell, state, cx)),
+            section(tr!("Connect"), connect(cx)),
             identity(&who, cx),
-            section("Data", data(&who, cx)),
+            section(tr!("Data"), data(&who, cx)),
         ],
     )
 }

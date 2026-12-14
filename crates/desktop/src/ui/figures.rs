@@ -79,7 +79,7 @@ pub fn radar(card: &Card) -> AnyElement {
     .size_full();
     let labels = (0..5).zip(AXES).map(|(index, name)| {
         let (x, y) = corner(index, 54.0);
-        mono(name, 9.0)
+        mono(crate::locale::shown(name), 9.0)
             .absolute()
             .left(px(x - match index {
                 1 => 14.0,
@@ -92,14 +92,18 @@ pub fn radar(card: &Card) -> AnyElement {
             .justify_center()
             .text_color(theme::quiet())
     });
-    control("radar", Role::Figure, format!("Risk radar: {risk} risk"))
-        .relative()
-        .flex_none()
-        .w(px(200.0))
-        .h(px(124.0))
-        .child(shape)
-        .children(labels)
-        .into_any_element()
+    control(
+        "radar",
+        Role::Figure,
+        tr!("Risk radar: {risk} risk", risk = risk),
+    )
+    .relative()
+    .flex_none()
+    .w(px(200.0))
+    .h(px(124.0))
+    .child(shape)
+    .children(labels)
+    .into_any_element()
 }
 
 fn meter(fact: &Fact) -> AnyElement {
@@ -272,8 +276,10 @@ pub fn before_after() -> AnyElement {
             div()
                 .flex()
                 .justify_between()
-                .child(control("before", Role::Label, "Before").child(mono("Before", 10.5)))
-                .child(control("after", Role::Label, "After").child(mono("After", 10.5))),
+                .child(
+                    control("before", Role::Label, tr!("Before")).child(mono(tr!("Before"), 10.5)),
+                )
+                .child(control("after", Role::Label, tr!("After")).child(mono(tr!("After"), 10.5))),
         )
         .into_any_element()
 }
@@ -319,7 +325,7 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
         .child(falling(shell, millis, cx))
         .into_any_element();
     let stops = SPEEDS.iter().enumerate().map(|(index, speed)| {
-        button(("speed", index), format!("Speed stop {}", speed.1))
+        button(("speed", index), tr!("Speed stop {a0}", a0 = speed.1))
             .flex_1()
             .h(px(20.0))
             .child(
@@ -345,7 +351,7 @@ pub fn preview(shell: &Shell, controls: &[String], cx: &mut Context<Shell>) -> V
             .text_color(theme::quiet())
             .child(text.clone())
     };
-    let value = format!("Speed {}", speed_name(chosen));
+    let value = tr!("Speed {a0}", a0 = speed_name(chosen));
     let scale = div()
         .flex()
         .justify_between()

@@ -12,6 +12,7 @@ use super::views;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Provider};
 use crate::session::{Overlay, Panel, Stage};
+use crate::sources::Visibility;
 use crate::theme;
 
 fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
@@ -30,7 +31,7 @@ fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             };
             button(
                 gpui::SharedString::from(format!("tab-{}", mate.id)),
-                labelled(&format!("{} first mate", mate.name), &switch.keycap()),
+                labelled(&tr!("{a0} first mate", a0 = mate.name), &switch.keycap()),
             )
             .role(Role::Tab)
             .aria_selected(active)
@@ -124,7 +125,7 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(8.0))
                 .child(icon("brand", 20.0, theme::accent()))
                 .children(tabs(shell, cx))
-                .child(tool("add-project", "Add project".to_owned(), "plus"))
+                .child(tool("add-project", tr!("Add project").to_owned(), "plus"))
                 .child(
                     control(
                         "switch-hint",
@@ -140,24 +141,17 @@ pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 
 fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let current = shell.session.panel();
-    let entry = |id: &'static str, label: &'static str, current: bool| {
-        button(id, label)
-            .size(px(32.0))
-            .bg(if current {
-                theme::raised()
-            } else {
-                theme::clear()
-            })
-            .child(icon(
-                id,
-                16.0,
-                if current {
-                    theme::text()
-                } else {
-                    theme::muted()
-                },
-            ))
+    let entries = shell.sources().panel_entries();
+    let buttons = |bottom: bool, cx: &mut Context<Shell>| {
+        entries
+            .iter()
+            .filter(|panel| !panel.right && panel.bottom == bottom)
+            .filter(|panel| panel.visibility != Visibility::Hidden)
+            .filter_map(|panel| rail_button(&panel.name, current, cx))
+            .collect::<Vec<_>>()
     };
+    let top = buttons(false, cx);
+    let bottom = buttons(true, cx);
     div()
         .w(px(52.0))
         .h_full()
@@ -168,21 +162,44 @@ fn left_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex_col()
         .items_center()
         .gap(px(4.0))
-        .pt(px(12.0))
-        .child(
-            entry("activity", "Activity", current == Some(Panel::Activity))
-                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Activity, cx))),
-        )
-        .child(
-            entry("crew", "Crew", current == Some(Panel::Tasks))
-                .on_click(cx.listener(|shell, _, _, cx| shell.toggle_panel(Panel::Tasks, cx))),
-        )
-        .child(entry("knowledge", "Knowledge", false).on_click(cx.listener(
-            |shell, _, window, cx| {
-                shell.show_stage(Stage::Knowledge, window, cx);
-            },
-        )))
+        .py(px(12.0))
+        .children(top)
+        .child(div().flex_1())
+        .children(bottom)
         .into_any_element()
+}
+
+fn rail_button(name: &str, current: Option<Panel>, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let (id, label, panel) = match name {
+        "Activity" => ("activity", tr!("Activity"), Some(Panel::Activity)),
+        "Tasks" => ("crew", tr!("Crew"), Some(Panel::Tasks)),
+        "Knowledge" => ("knowledge", tr!("Knowledge"), None),
+        _ => return None,
+    };
+    let chosen = panel.is_some() && current == panel;
+    Some(
+        button(id, label)
+            .size(px(32.0))
+            .bg(if chosen {
+                theme::raised()
+            } else {
+                theme::clear()
+            })
+            .child(icon(
+                id,
+                16.0,
+                if chosen {
+                    theme::text()
+                } else {
+                    theme::muted()
+                },
+            ))
+            .on_click(cx.listener(move |shell, _, window, cx| match panel {
+                Some(panel) => shell.toggle_panel(panel, cx),
+                None => shell.show_stage(Stage::Knowledge, window, cx),
+            }))
+            .into_any_element(),
+    )
 }
 
 fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
@@ -191,11 +208,11 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .first_mate(shell.session.active())
         .map_or_else(Vec::new, |mate| mate.crew.clone());
     let groups = [
-        (CrewState::Asking, "Asking you"),
-        (CrewState::Failed, "Failed"),
-        (CrewState::Working, "Working"),
-        (CrewState::Queued, "Queued"),
-        (CrewState::Landed, "Landed"),
+        (CrewState::Asking, tr!("Asking you")),
+        (CrewState::Failed, tr!("Failed")),
+        (CrewState::Working, tr!("Working")),
+        (CrewState::Queued, tr!("Queued")),
+        (CrewState::Landed, tr!("Landed")),
     ];
     let mut rail = div()
         .w(px(56.0))
@@ -208,7 +225,8 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .items_center()
         .gap(px(14.0))
         .pt(px(14.0));
-    for (state, label) in groups {
+    let offered = shell.sources().panel_visibility(tr!("Crew")) != Visibility::Hidden;
+    for (state, label) in groups.into_iter().filter(|_| offered) {
         let members: Vec<_> = crew.iter().filter(|crew| crew.state == state).collect();
         if members.is_empty() {
             continue;
@@ -267,7 +285,7 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
         .first_mate(shell.session.active())
         .and_then(|mate| mate.branch.clone());
     let meter = |provider: Provider, used: u8| {
-        let label = format!("{} quota {used}% used", provider.name());
+        let label = tr!("{a0} quota {used}% used", a0 = provider.name(), used = used);
         let color = if used >= 80 {
             theme::ember()
         } else {
@@ -305,19 +323,23 @@ pub fn status_bar(shell: &Shell) -> AnyElement {
     let mut left = div().flex().items_center().gap(px(16.0));
     if let Some(branch) = branch {
         left = left.child(
-            control("branch", Role::Label, format!("Branch {branch}"))
-                .flex()
-                .items_center()
-                .gap(px(6.0))
-                .child(icon("branch", 12.0, theme::quiet()))
-                .child(mono(branch, 11.0)),
+            control(
+                "branch",
+                Role::Label,
+                tr!("Branch {branch}", branch = branch),
+            )
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(icon("branch", 12.0, theme::quiet()))
+            .child(mono(branch, 11.0)),
         );
     }
     left = left.child(
         control(
             "computer",
             Role::Label,
-            format!("Computer {}", shell.workspace.computer()),
+            tr!("Computer {a0}", a0 = shell.workspace.computer()),
         )
         .flex()
         .items_center()

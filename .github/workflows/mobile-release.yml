@@ -1,0 +1,230 @@
+name: Mobile release
+
+on:
+  push:
+    tags: ['mobile-v*']
+  workflow_dispatch:
+    inputs:
+      platform:
+        type: choice
+        options: [all, ios, android]
+        default: all
+        required: true
+      track:
+        description: Test tracks use TestFlight on iOS and internal or beta on Play
+        type: choice
+        options: [internal, testflight, beta, production]
+        default: internal
+        required: true
+      dry_run:
+        description: Check readiness without signing or uploading
+        type: boolean
+        default: true
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mobile-release
+  cancel-in-progress: false
+
+env:
+  PLATFORM: ${{ inputs.platform || 'all' }}
+  TRACK: ${{ inputs.track || 'internal' }}
+
+jobs:
+  preflight:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Report project and credential readiness
+        env:
+          DRY_RUN: ${{ inputs.dry_run || false }}
+          IOS_CERTIFICATE_BASE64: ${{ secrets.IOS_CERTIFICATE_BASE64 != '' }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD != '' }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 != '' }}
+          APP_STORE_CONNECT_API_KEY_BASE64: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 != '' }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 != '' }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD != '' }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS != '' }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD != '' }}
+          GOOGLE_PLAY_JSON_BASE64: ${{ secrets.GOOGLE_PLAY_JSON_BASE64 != '' }}
+        shell: bash
+        run: |
+          ready=true
+          check() {
+            local app=$1 project=$2
+            shift 2
+            echo "### $app"
+            if [[ ! -d $app ]]; then
+              echo "- Add $app/ first."
+              ready=false
+            else
+              for path in "$app/$project" "$app/Gemfile" "$app/Gemfile.lock"; do
+                if [[ ! -e $path ]]; then
+                  echo "- Add $path."
+                  ready=false
+                fi
+              done
+            fi
+            for key in "$@"; do
+              if [[ ${!key} != true ]]; then
+                echo "- Set repository secret $key."
+                ready=false
+              fi
+            done
+          }
+          {
+            echo "## Mobile readiness ($PLATFORM, $TRACK, dry_run=$DRY_RUN)"
+            if [[ $PLATFORM != android ]]; then
+              check ios Orbist.xcodeproj/project.pbxproj IOS_CERTIFICATE_BASE64 \
+                IOS_CERTIFICATE_PASSWORD IOS_PROFILE_BASE64 APP_STORE_CONNECT_API_KEY_BASE64
+            fi
+            if [[ $PLATFORM != ios ]]; then
+              check android gradlew ANDROID_KEYSTORE_BASE64 ANDROID_KEYSTORE_PASSWORD \
+                ANDROID_KEY_ALIAS ANDROID_KEY_PASSWORD GOOGLE_PLAY_JSON_BASE64
+            fi
+            echo "Ready to build: $ready"
+          } > "$RUNNER_TEMP/readiness.md"
+          tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/readiness.md"
+          if [[ $ready != true && $DRY_RUN != true ]]; then
+            echo "::error::Resolve missing projects and secrets listed above. See packaging/{app-store,play-store}/README.md."
+            exit 1
+          fi
+      - name: Generate store notes
+        shell: bash
+        run: |
+          version=()
+          if [[ $GITHUB_REF == refs/tags/mobile-v* ]]; then
+            [[ $GITHUB_REF_NAME =~ ^mobile-v[0-9]+\.[0-9]+\.[0-9]+$ ]] || {
+              echo "::error::Expected mobile-vX.Y.Z"
+              exit 1
+            }
+            version=(--version "${GITHUB_REF_NAME#mobile-}")
+          fi
+          python3 scripts/release-notes.py store-notes "${version[@]}" --max-chars 500 > store-notes.txt
+          if [[ ! -s store-notes.txt ]]; then
+            echo "Add release notes under release-notes/changes/ before publishing." >> "$GITHUB_STEP_SUMMARY"
+            [[ "${{ inputs.dry_run || false }}" == true ]] || exit 1
+          fi
+          sed 's/^/    /' store-notes.txt >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !inputs.dry_run }}
+        with:
+          name: mobile-notes
+          path: store-notes.txt
+          overwrite: true
+
+  ios:
+    needs: preflight
+    if: ${{ !inputs.dry_run && inputs.platform != 'android' }}
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: ios
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: mobile-notes
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: '3.3'
+          working-directory: ios
+          bundler-cache: true
+      - name: Sign and export IPA
+        env:
+          CERT: ${{ secrets.IOS_CERTIFICATE_BASE64 }}
+          PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          PROFILE: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: |
+          umask 077
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          pass=$(openssl rand -hex 32)
+          security create-keychain -p "$pass" "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          echo "$CERT" | base64 -D > "$RUNNER_TEMP/dist.p12"
+          security import "$RUNNER_TEMP/dist.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain"
+          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
+          mkdir -p "$profiles"
+          echo "$PROFILE" | base64 -D > "$profiles/Orbist.mobileprovision"
+          bundle exec fastlane gym --project Orbist.xcodeproj --scheme Orbist \
+            --configuration Release --export_method app-store --output_name Orbist.ipa
+      - name: Upload to App Store Connect
+        env:
+          API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
+        run: |
+          umask 077
+          echo "$API_KEY" | base64 -D > "$RUNNER_TEMP/api.json"
+          args=(--api_key_path "$RUNNER_TEMP/api.json" --app_identifier dev.orbist.ios --ipa Orbist.ipa)
+          if [[ $TRACK == production ]]; then
+            metadata=../packaging/app-store/metadata
+            mkdir -p "$metadata/en-US"
+            cp ../store-notes.txt "$metadata/en-US/release_notes.txt"
+            bundle exec fastlane deliver "${args[@]}" --metadata_path "$metadata" \
+              --screenshots_path ../packaging/app-store/screenshots --force --submit_for_review
+          else
+            export PILOT_CHANGELOG
+            PILOT_CHANGELOG="$(cat ../store-notes.txt)"
+            bundle exec fastlane pilot upload "${args[@]}"
+          fi
+
+  android:
+    needs: preflight
+    if: ${{ !inputs.dry_run && inputs.platform != 'ios' }}
+    runs-on: ubuntu-24.04
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: mobile-notes
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # v1
+        with:
+          ruby-version: '3.3'
+          working-directory: android
+          bundler-cache: true
+      - name: Sign release bundle
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          umask 077
+          export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/upload.jks"
+          echo "$KEYSTORE" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
+          ./gradlew --no-daemon :app:bundleRelease
+      - name: Upload to Google Play
+        env:
+          SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_JSON_BASE64 }}
+        run: |
+          umask 077
+          echo "$SERVICE_ACCOUNT" | base64 --decode > "$RUNNER_TEMP/play.json"
+          metadata=../packaging/play-store/metadata
+          mkdir -p "$metadata/en-US/changelogs"
+          cp ../store-notes.txt "$metadata/en-US/changelogs/default.txt"
+          track=$TRACK
+          if [[ $track == testflight ]]; then track=internal; fi
+          flags=()
+          if [[ $track != production ]]; then
+            flags=(--skip_upload_metadata --skip_upload_images --skip_upload_screenshots)
+          fi
+          bundle exec fastlane supply "${flags[@]}" --package_name dev.orbist.android \
+            --json_key "$RUNNER_TEMP/play.json" --track "$track" --release_status completed \
+            --aab app/build/outputs/bundle/release/app-release.aab --metadata_path "$metadata"

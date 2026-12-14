@@ -8,6 +8,7 @@ use crate::world::{FAILED, World};
 pub(super) fn ask(
     world: &mut World,
     home: &mut Coordinator,
+    device: &str,
     tab: &str,
     kind: &str,
     text: &str,
@@ -22,7 +23,9 @@ pub(super) fn ask(
         target: world.open_project(tab),
         capture,
     };
-    work::submit(home, command).map_err(|_| Unsupported("task intake is not wired yet"))
+    work::submit(home, device, &command)
+        .map(drop)
+        .map_err(|_| FAILED)
 }
 
 pub(super) fn save_draft(
@@ -35,7 +38,9 @@ pub(super) fn save_draft(
         target: world.open_project(tab),
         text: text.to_owned(),
     };
-    work::submit(home, command).map_err(|_| FAILED)
+    work::submit(home, "", &command)
+        .map(drop)
+        .map_err(|_| FAILED)
 }
 
 pub(super) fn draft(

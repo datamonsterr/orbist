@@ -5466,6 +5466,10 @@ dependencies = [
 name = "orbist-store"
 version = "0.1.0"
 dependencies = [
+ "orbist-domain",
+ "orbist-engine",
+ "orbist-fleet",
+ "orbist-protocol",
  "redb",
  "serde",
  "serde_json",

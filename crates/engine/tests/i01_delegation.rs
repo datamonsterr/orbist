@@ -31,7 +31,7 @@ fn reject_empty_capture() {
         target: TARGET,
         text: "half written".into(),
     };
-    work::submit(&mut coordinator, save).unwrap();
+    work::submit(&mut coordinator, "view", &save).unwrap();
     for (capture, reason) in [
         (Capture::Typed(" \n".into()), Unusable::Empty),
         (Capture::Spoken(String::new()), Unusable::Empty),
@@ -44,7 +44,7 @@ fn reject_empty_capture() {
         ),
     ] {
         assert!(matches!(
-            work::submit(&mut coordinator, ask(capture)),
+            work::submit(&mut coordinator, "view", &ask(capture)),
             Err(SubmitError::Unusable(found)) if found == reason
         ));
         assert_eq!(
@@ -55,7 +55,7 @@ fn reject_empty_capture() {
     let partial = Capture::FailedTranscription {
         partial: "fix the".into(),
     };
-    work::submit(&mut coordinator, ask(partial)).unwrap_err();
+    work::submit(&mut coordinator, "view", &ask(partial)).unwrap_err();
     drop(coordinator);
 
     let mut coordinator = home(&path);
@@ -63,14 +63,14 @@ fn reject_empty_capture() {
         work::draft(&coordinator, TARGET).unwrap().as_deref(),
         Some("fix the")
     );
-    assert!(matches!(
-        work::submit(&mut coordinator, ask(Capture::Typed("fix it".into()))),
-        Err(SubmitError::Closed)
-    ));
-    assert_eq!(
-        work::draft(&coordinator, TARGET).unwrap().as_deref(),
-        Some("fix it")
-    );
+    assert_eq!(work::tasks(&coordinator, TARGET).unwrap(), []);
+    work::submit(
+        &mut coordinator,
+        "view",
+        &ask(Capture::Typed("fix it".into())),
+    )
+    .unwrap();
+    assert_eq!(work::draft(&coordinator, TARGET).unwrap(), None);
     assert_eq!(coordinator.assignments().count(), 0);
 }
 

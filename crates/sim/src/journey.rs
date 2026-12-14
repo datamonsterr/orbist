@@ -207,7 +207,7 @@ impl Sim {
         let world = &mut self.world;
         match action {
             Action::Ask(tab, kind, text) => {
-                work::ask(world, &mut self.coordinator, tab, kind, text)
+                work::ask(world, &mut self.coordinator, device, tab, kind, text)
             }
             Action::Draft(tab, text) => work::save_draft(world, &mut self.coordinator, tab, text),
             Action::Workspace(kind, _) => world.checkpoints.create(device, kind == "git"),

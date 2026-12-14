@@ -38,8 +38,8 @@ pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub use quota::{
-    Allowance, QuotaError, QuotaReader, Sample, allowance, charges, refresh_quota, report_quota,
-    spend,
+    Allowance, QuotaError, QuotaReader, Sample, allowance, charges, record_usage, refresh_quota,
+    report_quota, spend, unresolved_usage,
 };
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{

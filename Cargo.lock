@@ -5498,11 +5498,13 @@ dependencies = [
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",
+ "orbist-policy",
  "orbist-protocol",
  "redb",
  "secrecy",
  "serde",
  "serde_json",
+ "tempfile",
  "thiserror 2.0.21",
 ]
 

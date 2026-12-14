@@ -1,3 +1,4 @@
+pub mod budget;
 pub mod routes;
 
 use std::collections::BTreeMap;

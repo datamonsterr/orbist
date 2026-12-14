@@ -2,7 +2,7 @@ use std::f32::consts::TAU;
 
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, canvas, div, px, relative,
+    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px, relative,
 };
 
 use super::Shell;
@@ -878,12 +878,15 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
 
 fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
     let numbers = [
-        (tr!("Sources"), members.len()),
+        (tr!("Sources"), members.len().to_string()),
         (
             tr!("Used"),
-            members.iter().filter(|crew| crew.steps_done > 0).count(),
+            format!(
+                "{}×",
+                members.iter().filter(|crew| crew.steps_done > 0).count()
+            ),
         ),
-        (tr!("Links"), members.len()),
+        (tr!("Links"), members.len().to_string()),
     ]
     .map(|(label, value)| {
         div()
@@ -896,7 +899,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             .flex_col()
             .gap(px(3.0))
             .child(heading(label))
-            .child(mono(value.to_string(), 16.0))
+            .child(mono(value, 16.0))
     });
     control("inspector", Role::Group, tr!("Inspector"))
         .w(px(300.0))
@@ -908,7 +911,12 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
         .p(px(16.0))
         .border_l_1()
         .border_color(theme::hairline())
-        .child(heading(tr!("Direction")))
+        .child(
+            div()
+                .text_size(size_of(11.0))
+                .text_color(theme::accent())
+                .child(tr!("DIRECTION")),
+        )
         .child(
             control(
                 "direction",
@@ -926,17 +934,41 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             .text_color(theme::quiet()),
         )
         .child(
-            div().flex().gap(px(4.0)).children(
-                [
-                    tr!("Overview"),
-                    tr!("Evidence"),
-                    tr!("History"),
-                    tr!("Used in"),
-                ]
-                .into_iter()
-                .enumerate()
-                .map(|(index, tab)| chip(tab, tab.to_owned(), index == 0).px(px(5.0))),
-            ),
+            div()
+                .flex()
+                .gap(px(14.0))
+                .border_b_1()
+                .border_color(theme::hairline())
+                .children(
+                    [
+                        tr!("Overview"),
+                        tr!("Evidence"),
+                        tr!("History"),
+                        tr!("Used in"),
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, tab)| {
+                        button(tab, tab)
+                            .role(Role::Tab)
+                            .aria_selected(index == 0)
+                            .pb(px(6.0))
+                            .rounded_none()
+                            .border_b_2()
+                            .border_color(if index == 0 {
+                                theme::accent()
+                            } else {
+                                theme::clear()
+                            })
+                            .text_size(size_of(12.0))
+                            .text_color(if index == 0 {
+                                theme::text()
+                            } else {
+                                theme::muted()
+                            })
+                            .child(tab)
+                    }),
+                ),
         )
         .child(div().flex().gap(px(6.0)).children(numbers))
         .child(div().flex_1())
@@ -981,6 +1013,7 @@ fn graph_side(purpose: &str, members: &[Crewmate]) -> AnyElement {
                         .text_size(size_of(12.5))
                         .border_1()
                         .border_color(theme::hairline())
+                        .child(icon("refresh", 13.0, theme::muted()))
                         .child(tr!("Reset view"))
                         .child(keycap("0")),
                 )
@@ -1008,8 +1041,32 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     .into_iter()
     .enumerate()
     .map(|(index, tab)| {
-        chip(tab, tab.to_owned(), index == 1).child(keycap((index + 1).to_string()))
+        chip(tab, tab.to_owned(), index == 1)
+            .when(index != 1, |tab| tab.border_color(theme::clear()))
+            .child(keycap((index + 1).to_string()))
     });
+    let tabs = div()
+        .flex()
+        .gap(px(2.0))
+        .p(px(3.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline())
+        .children(tabs);
+    let find = button("knowledge-find", tr!("Find"))
+        .role(Role::SearchInput)
+        .justify_start()
+        .w(px(180.0))
+        .h(px(30.0))
+        .px(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .text_size(size_of(12.5))
+        .text_color(theme::quiet())
+        .child(icon("search", 13.0, theme::quiet()))
+        .child(div().flex_1().child(tr!("Find")))
+        .child(keycap("/"));
     let header = div()
         .flex()
         .items_center()
@@ -1023,9 +1080,13 @@ pub fn knowledge(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .text_color(theme::quiet()),
         )
         .child(div().flex_1())
-        .children(tabs)
-        .child(chip("knowledge-find", tr!("Find").to_owned(), false).child(keycap("/")))
-        .child(chip("knowledge-project", name.clone(), false))
+        .child(tabs)
+        .child(find)
+        .child(chip("knowledge-project", name.clone(), false).child(icon(
+            "folder",
+            13.0,
+            theme::muted(),
+        )))
         .child(close(cx))
         .into_any_element();
     let body = div()

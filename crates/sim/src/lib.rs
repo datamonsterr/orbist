@@ -167,6 +167,7 @@ impl Sim {
             .now
             .saturating_add(u64::try_from(duration.as_millis()).unwrap_or(u64::MAX));
         let names: Vec<String> = self.nodes.keys().cloned().collect();
+        let _unsupervised = self.supervise();
         while self.now < end {
             self.now = end.min(self.now.saturating_add(step));
             for name in &names {
@@ -191,6 +192,9 @@ impl Sim {
     }
 
     pub fn kill(&mut self, name: &str) {
+        if name == self.home && self.expects_supervisor() {
+            self.world.supervised = true;
+        }
         self.world.set_running(name, false);
         if let Some(key) = self.key(name) {
             self.network.set_running(&key, false);

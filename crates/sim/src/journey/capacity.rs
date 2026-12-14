@@ -86,6 +86,9 @@ impl Sim {
                 self.lease_record(device, record)
             }
             Record::LoginHolder(_) | Record::LoginEpoch(_) => self.lease_record(device, record),
+            Record::ServiceStarts | Record::ResumedFrom | Record::ActiveAttempts => {
+                self.service_record(record)
+            }
             Record::DiscoveredDrivers => self.discovered_drivers(),
             Record::RoleBinding(role) => self.role_bound(role),
             Record::AvailableModels(account) => self.available_models(account),

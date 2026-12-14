@@ -36,6 +36,7 @@ mod preferences;
 mod quota;
 pub(crate) mod recovery;
 mod releases;
+mod service;
 pub(crate) mod settings;
 mod spent;
 pub(crate) mod steering;
@@ -539,6 +540,7 @@ impl Sim {
             || self.relocate(device, action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
+            || self.serve(device, action)?
             || self.run_native(device, action)?
             || self.allocate(device, action)?
             || self.control_browser(device, action)?

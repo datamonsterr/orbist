@@ -6,7 +6,6 @@ use std::time::Duration;
 const SETTLE: Duration = Duration::from_secs(30);
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E20"]
 async fn resume_after_process_exit() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     for task in ["build", "lint"] {
@@ -28,7 +27,6 @@ async fn resume_after_process_exit() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E21"]
 async fn reboot_across_publication() -> Result<(), Box<dyn std::error::Error>> {
     for (boundary, expected) in [
         ("before publish", "build:one"),

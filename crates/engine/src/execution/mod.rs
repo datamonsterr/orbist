@@ -20,6 +20,7 @@ mod placement;
 mod profile;
 mod provision;
 mod quota;
+mod recovery;
 mod routing;
 mod scope;
 mod scrub;
@@ -85,6 +86,10 @@ pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
     charges, record_usage, refresh_quota, report_quota, set_price, spend, spend_at, standing,
     take_reading, unresolved_usage,
+};
+pub use recovery::{
+    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, record_start, resumed,
+    save_point, service_starts, start_attempt,
 };
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,

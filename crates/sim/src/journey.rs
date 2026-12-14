@@ -346,6 +346,7 @@ impl Sim {
             Action::Block(task, question) => return self.block(task, question),
             Action::Resolve(id, event) if self.settle_notice(id, event)? => return Ok(()),
             Action::Close(_) => return Ok(()),
+            Action::Reply(task, question) => return self.reply(task, question),
             _ => {}
         }
         let world = &mut self.world;
@@ -426,6 +427,7 @@ impl Sim {
             Record::Applied(name) => world.applied(device, name),
             Record::Conflict(name) => world.conflicts(device, name),
             Record::Brief => self.briefed(device),
+            Record::Resumes(task) => self.resumed(task),
             Record::Version => Ok(world.version(device)),
             Record::Blocked(task) => self.blocked(task),
             Record::Notice => self.noticed(device),

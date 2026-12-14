@@ -41,7 +41,7 @@ pub enum PublishError {
     Refused(#[from] Refusal),
 }
 
-fn notice_key(id: &str) -> String {
+pub(super) fn notice_key(id: &str) -> String {
     format!("notice/{id}")
 }
 

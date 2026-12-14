@@ -61,7 +61,6 @@ async fn steer_durable_inbox() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I01-E08"]
 async fn resume_matching_reply() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("view", Role::Phone),

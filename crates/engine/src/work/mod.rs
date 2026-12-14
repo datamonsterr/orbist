@@ -23,4 +23,4 @@ pub use projects::{
     Brief, Dispatch, Dispatched, Hold, brief, create_project, dispatch_task, grant, grants,
     last_brief, restrict_project, retarget_project, start_task,
 };
-pub use questions::{block, blocked};
+pub use questions::{ReplyError, block, blocked, reply, resumed};

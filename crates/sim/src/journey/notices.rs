@@ -1,5 +1,5 @@
 use orbist_domain::tasks::TaskId;
-use orbist_engine::work::{self, Link, NoticeState};
+use orbist_engine::work::{self, Link, NoticeState, ReplyError};
 use orbist_protocol::{NodeKey, TailnetId};
 
 use super::Unsupported;
@@ -57,6 +57,18 @@ impl Sim {
 
     pub(super) fn block(&mut self, task: &str, question: &str) -> Result<(), Unsupported> {
         work::block(&mut self.coordinator, task, question).map_err(|_| FAILED)
+    }
+
+    pub(super) fn reply(&mut self, task: &str, question: &str) -> Result<(), Unsupported> {
+        match work::reply(&mut self.coordinator, task, question) {
+            Ok(()) => Ok(()),
+            Err(ReplyError::Refused(_)) => Err(FAILED),
+            Err(refusal) => self.world.refuse(&self.home, &refusal.to_string()),
+        }
+    }
+
+    pub(super) fn resumed(&self, task: &str) -> Result<Vec<String>, Unsupported> {
+        work::resumed(&self.coordinator, task).map_err(|_| FAILED)
     }
 
     pub(super) fn blocked(&self, task: &str) -> Result<Vec<String>, Unsupported> {

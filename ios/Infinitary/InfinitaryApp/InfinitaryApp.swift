@@ -68,6 +68,7 @@ import SwiftUI
 struct PhoneView: View {
     @Bindable var model: PhoneModel
     @State private var scanning = false
+    @State private var scannedLink: String?
     @State private var pasting = false
     @State private var addressing = false
     @State private var linkText = ""
@@ -78,7 +79,7 @@ struct PhoneView: View {
     @State private var settings: PhoneSettingsOpening?
     @State private var filtering = false
     @State private var keyboardVisible = false
-    /// The first screen's get-Orbist link or sample row, while a keyboard rings it; nowhere until a key is pressed.
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var firstScreenRing: String?
     @Environment(\.openURL) private var openURL
 
@@ -187,9 +188,13 @@ struct PhoneView: View {
             }) { item in
                 TailscaleSafariSheet(url: item.url)
             }
-            .sheet(isPresented: $scanning) {
+            .sheet(isPresented: $scanning, onDismiss: {
+                guard let scannedLink else { return }
+                self.scannedLink = nil
+                model.propose(scannedLink)
+            }) {
                 NavigationStack {
-                    CodeScanner(scanned: { value in scanning = false; model.propose(value) },
+                    CodeScanner(scanned: { value in scannedLink = value; scanning = false },
                                 failed: { words in scanning = false; model.problem = words })
                         .phoneTitle(PhoneMessages.phoneJoinScanTitle())
                         .toolbar { ToolbarItem(placement: .cancellationAction) { Button(PhoneMessages.phoneCommonCancel()) { scanning = false } } }
@@ -266,25 +271,62 @@ struct PhoneView: View {
         return (PhoneMessages.phoneJoinConfirmTitleNamed(computer: computer), PhoneMessages.phoneJoinConfirmNamed(computer: computer))
     }
 
-    /// The first screen's shape, as the Mac's first launch: the first mate above a heading and the line under it, then its controls.
     private func firstScreen(_ heading: String, _ line: String, @ViewBuilder controls: () -> some View) -> some View {
-        ScrollView {
-            VStack(spacing: PhoneTheme.space5) {
-                PhoneCharacter().frame(width: 150, height: 150)
-                VStack(spacing: PhoneTheme.space3) {
-                    Text(heading).font(PhoneFont.display).foregroundStyle(PhoneTheme.text)
-                    Text(line).font(PhoneFont.callout).foregroundStyle(PhoneTheme.secondary)
-                }.multilineTextAlignment(.center)
-                controls()
-            }.padding(PhoneTheme.space5).frame(maxWidth: 468)
-                .frame(maxWidth: .infinity)
+        let compact = verticalSize == .compact
+        let side: CGFloat = compact ? 48 : 88
+        let actions = controls()
+        return ScrollViewReader { proxy in
+            ScrollView {
+                VStack(spacing: compact ? PhoneTheme.space2 : PhoneTheme.space4) {
+                    OrbitMark(ink: Color(red: 127/255, green: 220/255, blue: 1))
+                        .frame(width: side, height: side)
+                        .background(Color(red: 5/255, green: 7/255, blue: 13/255), in: RoundedRectangle(cornerRadius: side * 0.24))
+                        .accessibilityHidden(true)
+                    VStack(spacing: PhoneTheme.space3) {
+                        Text(heading).font(compact ? PhoneFont.title : PhoneFont.display).foregroundStyle(PhoneTheme.text)
+                            .accessibilityAddTraits(.isHeader)
+                        Text(line).font(PhoneFont.callout).foregroundStyle(PhoneTheme.secondary)
+                    }.multilineTextAlignment(.center)
+                    actions
+                }.padding(compact ? PhoneTheme.space3 : PhoneTheme.space5).frame(maxWidth: 468)
+                    .frame(maxWidth: .infinity)
+            }.onChange(of: firstScreenRing) { _, stop in
+                if let stop { proxy.scrollTo(stop, anchor: .center) }
+            }
         }
     }
 
     // INF-589 item 13: a welcome, in the Mac's first-launch words, rather than a sentence that reads as a fault.
     private var joinScreen: some View {
-        firstScreen(PhoneMessages.phoneJoinWelcomeTitle(), PhoneMessages.phoneJoinWelcomeLine()) {
-            // Without Orbist on a computer there is nothing to join, so the screen says so, and where to get it, first.
+        firstScreen(PhoneMessages.phoneJoinWelcomeTitle(), String(localized: "scanThenConfirm", table: "Pairing")) {
+            if model.busy { ProgressView(PhoneMessages.phoneJoinJoining()).accessibilityIdentifier("joining") }
+            Button { scanning = true } label: {
+                VStack(spacing: 4) {
+                    Label(PhoneMessages.phoneJoinScanTitle(), systemImage: "qrcode.viewfinder").font(PhoneFont.headline)
+                    Text(PhoneMessages.phoneJoinScanLine()).font(PhoneFont.summary)
+                }.multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44)
+            }
+            .buttonStyle(PhoneChoiceStyle(.primary)).disabled(model.busy)
+            .accessibilityIdentifier("scan-code")
+            .phoneStop(Self.scanStop, PhoneStopRing(at: firstScreenRing), outset: 4)
+            // The sample: made-up work the app's own views draw, to look around before any computer is joined.
+            PhoneList {
+                Button { model.openSample() } label: {
+                    PhoneRow(symbol: .cards, title: PhoneMessages.phoneSampleOpenTitle(), line: PhoneMessages.phoneSampleOpenLine(), chevron: true)
+                }.accessibilityIdentifier("open-sample")
+                    .phoneStop(Self.openSampleStop, PhoneStopRing(at: firstScreenRing))
+            }.buttonStyle(PhoneRowStyle()).disabled(model.busy)
+            PhoneList {
+                Button { pasting = true } label: {
+                    PhoneRow(symbol: .link, title: PhoneMessages.phoneJoinPasteTitle(), line: PhoneMessages.phoneJoinPasteLine(), chevron: true)
+                }.accessibilityIdentifier("paste-link")
+                    .phoneStop(Self.pasteStop, PhoneStopRing(at: firstScreenRing))
+                // INF-1183: a computer away from this network, reached by the address its person signs in with.
+                Button { addressing = true } label: {
+                    PhoneRow(symbol: .at, title: PhoneMessages.phoneJoinAddressTitle(), line: PhoneMessages.phoneJoinAddressLine(), chevron: true)
+                }.accessibilityIdentifier("join-by-address")
+                    .phoneStop(Self.addressStop, PhoneStopRing(at: firstScreenRing))
+            }.buttonStyle(PhoneRowStyle()).disabled(model.busy)
             VStack(spacing: PhoneTheme.space2) {
                 Text(PhoneMessages.phoneJoinNeedsComputer()).foregroundStyle(PhoneTheme.secondary)
                 if let downloads = URL(string: PhoneContract.downloadsPage) {
@@ -293,27 +335,6 @@ struct PhoneView: View {
                         .phoneStop(Self.getInfinitaryStop, PhoneStopRing(at: firstScreenRing), outset: 4)
                 }
             }.font(PhoneFont.caption).multilineTextAlignment(.center)
-            if model.busy { ProgressView(PhoneMessages.phoneJoinJoining()).accessibilityIdentifier("joining") }
-            // INF-1312: the three ways in are rows in one list, each with its symbol and one line of guidance.
-            PhoneList {
-                Button { scanning = true } label: {
-                    PhoneRow(symbol: .scan, title: PhoneMessages.phoneJoinScanTitle(), line: PhoneMessages.phoneJoinScanLine(), chevron: true)
-                }.accessibilityIdentifier("scan-code")
-                Button { pasting = true } label: {
-                    PhoneRow(symbol: .link, title: PhoneMessages.phoneJoinPasteTitle(), line: PhoneMessages.phoneJoinPasteLine(), chevron: true)
-                }.accessibilityIdentifier("paste-link")
-                // INF-1183: a computer away from this network, reached by the address its person signs in with.
-                Button { addressing = true } label: {
-                    PhoneRow(symbol: .at, title: PhoneMessages.phoneJoinAddressTitle(), line: PhoneMessages.phoneJoinAddressLine(), chevron: true)
-                }.accessibilityIdentifier("join-by-address")
-            }.buttonStyle(PhoneRowStyle()).disabled(model.busy)
-            // The sample: made-up work the app's own views draw, to look around before any computer is joined.
-            PhoneList {
-                Button { model.openSample() } label: {
-                    PhoneRow(symbol: .cards, title: PhoneMessages.phoneSampleOpenTitle(), line: PhoneMessages.phoneSampleOpenLine(), chevron: true)
-                }.accessibilityIdentifier("open-sample")
-                    .phoneStop(Self.openSampleStop, PhoneStopRing(at: firstScreenRing))
-            }.buttonStyle(PhoneRowStyle()).disabled(model.busy)
             // Nearby is one plain line: the way to find a computer, or each computer announcing Orbist.
             VStack(spacing: 0) {
                 if model.nearby.macs.isEmpty {
@@ -331,12 +352,12 @@ struct PhoneView: View {
                 }
             }.disabled(model.busy)
         }
-        // SwiftUI focus never takes Tab here, so the scene's native keyboard owner walks the link and the sample row, as a
+        // The native keyboard owner walks each action in reading order, as a
         // Settings page walks its stops: Tab or Down puts the ring on the first, then moves it, and Return or Space presses.
         .background {
             PhoneBrowsingKeys(active: !model.busy, returnOpens: true, keys: [.up, .down, .next, .open, .stop],
                               yieldsToPresentations: true) { key in
-                let stops = [Self.getInfinitaryStop, Self.openSampleStop]
+                let stops = [Self.scanStop, Self.openSampleStop, Self.pasteStop, Self.addressStop, Self.getInfinitaryStop]
                     + (model.canOfferTailscaleForJoin ? [Self.turnOnTailscaleStop] : [])
                 let at = firstScreenRing.flatMap { stops.firstIndex(of: $0) }
                 switch key {
@@ -351,12 +372,18 @@ struct PhoneView: View {
         }
     }
 
+    private static let scanStop = "scan-code"
+    private static let pasteStop = "paste-link"
+    private static let addressStop = "join-by-address"
     private static let getInfinitaryStop = "get-orbist" // i18n-exempt: a keyboard stop's name, not shown
     private static let openSampleStop = "open-sample" // i18n-exempt: a keyboard stop's name, not shown
     private static let turnOnTailscaleStop = "turn-on-tailscale" // i18n-exempt: a keyboard stop's name, not shown
 
     private func pressFirstScreen(_ stop: String?) {
         switch stop {
+        case Self.scanStop: scanning = true
+        case Self.pasteStop: pasting = true
+        case Self.addressStop: addressing = true
         case Self.getInfinitaryStop: if let downloads = URL(string: PhoneContract.downloadsPage) { openURL(downloads) }
         case Self.openSampleStop: model.openSample()
         case Self.turnOnTailscaleStop: model.turnOnTailscaleForFailedJoin()

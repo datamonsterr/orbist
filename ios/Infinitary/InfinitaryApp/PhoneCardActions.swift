@@ -237,7 +237,7 @@ extension PhoneCardPane {
     /// The editor's Queue: the note joins the queue, or takes its own place there again; with Command-Return the reply
     /// goes too, with every queued note. A text note leaves no selection behind in the body (INF-3746).
     func queueNote(send: Bool) {
-        guard let picked = pick, !host.changing else { return }
+        guard let picked = pick, picked.fits, !host.changing else { return }
         let queue = PhoneCardNotes.queuing(picked.written, in: notes)
         notes = queue
         noteFailures[PhoneQueuedNotes.id(picked.note)] = nil

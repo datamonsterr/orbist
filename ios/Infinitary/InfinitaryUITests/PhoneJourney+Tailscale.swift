@@ -39,10 +39,8 @@ extension PhoneJourney {
         XCTAssertTrue(turnOnForJoin.waitForPresence(timeout: 15),
                       "Failed join with a Tailscale address while Tailscale is off must offer Turn on Tailscale in this app: \(app.debugDescription)")
         picture("tailscale-join-error")
-        // Reach the join-error Tailscale button from the keyboard (Tab x 3: get-orbist -> open-sample -> turn-on-tailscale, then Return).
-        try await pressKeyThroughHome("tab")
-        try await pressKeyThroughHome("tab")
-        try await pressKeyThroughHome("tab")
+        // Scan, sample, paste, address, download, then Tailscale recovery.
+        for _ in 0..<6 { try await pressKeyThroughHome("tab") }
         try await pressKeyThroughHome("return")
 
         reach("Live over Tailscale", timeout: 25)

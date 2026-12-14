@@ -77,10 +77,15 @@ public enum PhoneSentLine {
         return words
     }
 
-    /// The collapsed thread's cue: the shown words, or for a line that sent only pictures or files, what it sent.
+    /// The collapsed thread's cue: the shown words, or for a line that sent only notes, pictures or files, what it sent.
     public static func cue(_ message: PhoneJSON) -> String {
         let shown = words(message)
         guard shown.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return shown }
+        for note in message["notes"].list {
+            for key in ["comment", "excerpt"] {
+                if let text = note[key].text, !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return text }
+            }
+        }
         if PhoneSentPictures(message["sent"]) != nil { return PhoneMessages.shellLastTurnPictureOnly() }
         return PhoneSentFile.list(message["files"]).first?.shownName ?? shown
     }

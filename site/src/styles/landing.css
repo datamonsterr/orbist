@@ -158,6 +158,14 @@ h2 span, small { font: 400 14px/1.5 var(--sl-font-mono); color: var(--cyan); }
 .installer [data-command]:hover { color: var(--ink); }
 .installer [aria-pressed=true] { background: var(--raised); color: var(--cyan); }
 .command { justify-content: space-between; gap: 16px; margin-top: 12px; }
+@media (min-width: 761px) {
+  .command code {
+    white-space: nowrap;
+    overflow-x: auto;
+    scrollbar-width: thin;
+    padding-block: 4px;
+  }
+}
 code { font: 400 14px/1.6 var(--sl-font-mono); overflow-wrap: anywhere; user-select: all; }
 @media (max-width: 960px) {
   nav, main { width: calc(100% - 48px); }

@@ -32,6 +32,14 @@ for (const [width, height] of [[1440, 900], [1280, 800], [390, 844]]) {
       const [panel, planet, title] = await Promise.all(['#details', '.core', 'h1'].map(s => page.locator(s).boundingBox()));
       assert.ok(panel.y > Math.max(planet.y + planet.height, title.y + title.height));
       assert.ok(planet.x >= title.x + title.width || planet.y > title.y + title.height);
+      if (width > 760 && i === 2) {
+        const lines = await page.locator('#detail1 code').evaluate(code => {
+          const range = document.createRange();
+          range.selectNodeContents(code);
+          return range.getClientRects().length;
+        });
+        assert.equal(lines, 1);
+      }
       if (width > 760) assert.ok(panel.y + panel.height <= height, JSON.stringify(panel));
       assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), width);
     }

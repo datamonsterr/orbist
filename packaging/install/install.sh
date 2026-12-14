@@ -82,9 +82,16 @@ if "$dry"; then
     exit 0
 fi
 if ! "$yes"; then
-    [ -t 0 ] || fail "Run with --yes to install non-interactively."
-    printf 'Install or replace Orbist? [y/N] '
-    read -r answer
+    prompt() {
+        printf 'Install or replace Orbist? [y/N] '
+        read -r answer
+    }
+    if [ -t 0 ]; then
+        prompt || fail "Cancelled"
+    else
+        [ -r /dev/tty ] && [ -w /dev/tty ] && prompt 2>/dev/null </dev/tty >/dev/tty ||
+            fail "Run with --yes to install non-interactively."
+    fi
     case $answer in y|Y|yes|YES) ;; *) fail "Cancelled" ;; esac
 fi
 

@@ -7,7 +7,7 @@ use std::{
     time::Duration,
 };
 
-use orbist_net::{Connection, NetError, Transport};
+use orbist_net::{Connection, MAX_FRAME_BYTES, NetError, Transport};
 use orbist_protocol::NodeKey;
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
@@ -17,6 +17,45 @@ use crate::{
     Link,
     consensus::{Append, AppendReply, FenceReceipt, VoteReply, VoteRequest},
 };
+
+const LARGEST_REQUEST: usize = 512 << 20;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Split {
+    split: usize,
+}
+
+async fn send_whole(connection: &mut impl Connection, frame: Vec<u8>) -> Result<(), NetError> {
+    if frame.len() <= MAX_FRAME_BYTES {
+        return connection.send(frame).await;
+    }
+    let header = serde_json::to_vec(&Split { split: frame.len() }).map_err(io::Error::from)?;
+    connection.send(header).await?;
+    for part in frame.chunks(MAX_FRAME_BYTES) {
+        connection.send(part.to_vec()).await?;
+    }
+    Ok(())
+}
+
+async fn receive_whole(connection: &mut impl Connection) -> Result<Vec<u8>, NetError> {
+    let first = connection.receive().await?;
+    let Ok(Split { split }) = serde_json::from_slice::<Split>(&first) else {
+        return Ok(first);
+    };
+    if split > LARGEST_REQUEST {
+        return Err(NetError::FrameTooLarge(split));
+    }
+    let mut frame = Vec::new();
+    while frame.len() < split {
+        let part = connection.receive().await?;
+        if part.is_empty() {
+            return Err(NetError::Closed);
+        }
+        frame.extend(part);
+    }
+    Ok(frame)
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub enum Request {
@@ -124,13 +163,14 @@ pub async fn serve_replica<T>(
 }
 
 async fn converse(mut connection: impl Connection, replica: Link, admits: Admits) {
-    let Ok(Ok(frame)) = tokio::time::timeout(REQUEST_DEADLINE, connection.receive()).await else {
+    if !admits(&connection.peer().device_name) {
+        return;
+    }
+    let received = tokio::time::timeout(REQUEST_DEADLINE, receive_whole(&mut connection));
+    let Ok(Ok(frame)) = received.await else {
         return;
     };
-    let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) else {
-        return;
-    };
-    if admits(&connection.peer().device_name) {
+    if let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) {
         answer(&mut connection, replica, envelope.replication).await;
     }
 }
@@ -152,7 +192,7 @@ pub async fn route<C: Connection>(
     if !admits(&connection.peer().device_name) {
         return Ok(Some(connection));
     }
-    let frame = connection.receive().await?;
+    let frame = receive_whole(&mut connection).await?;
     if let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) {
         answer(&mut connection, replica.clone(), envelope.replication).await;
     }
@@ -209,7 +249,7 @@ async fn exchange<T: Transport>(
     {
         return Err(NetError::Unreachable(address));
     }
-    connection.send(frame).await?;
+    send_whole(&mut connection, frame).await?;
     connection.receive().await
 }
 
@@ -230,7 +270,9 @@ where
         let (answered, answer) = mpsc::channel();
         let transport = Arc::clone(&self.transport);
         let name = self.id.clone();
-        let (address, deadline) = (self.address, self.deadline);
+        let address = self.address;
+        let parts = u64::try_from(frame.len() / MAX_FRAME_BYTES).unwrap_or(u64::MAX);
+        let deadline = self.deadline + Duration::from_secs(parts);
         let pinned = self.pinned.clone();
         self.relay.spawn(async move {
             let exchanged = exchange(transport.as_ref(), &name, pinned.as_ref(), address, frame);

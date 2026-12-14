@@ -175,3 +175,19 @@ fn a_lost_peer_stops_the_move_without_moving_authority() {
         fleet.drive(&mut moving).unwrap();
     }
 }
+
+#[test]
+fn a_move_carries_a_file_larger_than_a_frame() {
+    let fleet = Fleet::new("large");
+    fleet.accept();
+    let content: Vec<u8> = (0..3 * orbist_net::MAX_FRAME_BYTES)
+        .map(|index| u8::try_from(index % 251).unwrap())
+        .collect();
+    fs::write(fleet.source.join("src/large"), &content).unwrap();
+    HomeMove::start(&mut fleet.home(), "m1", "desk", "server").unwrap();
+    while fleet.desk.lock().authority().is_some() {
+        let mut moving = HomeMove::load(&fleet.home(), "m1").unwrap().unwrap();
+        fleet.drive(&mut moving).unwrap();
+    }
+    assert!(fs::read(fleet.staging.join("m1/app/src/large")).unwrap() == content);
+}

@@ -33,8 +33,8 @@ Orbist owns task identity, placement, consent and recovery. An execution adapter
 | [Infinitary fork](https://github.com/datamonsterr/infinitary-apps/tree/9a264649d50f83aa83a28be23c86149672cfe161) | Product behavior and wire contracts. See [original notices](notices/). |
 | [Orbist redesign](https://github.com/datamonsterr/infinitary-apps/tree/bd9e59befa2fc7ddd17a1a6239a2b3c3cd397c38/design/gpui-redesign) | Original canvas, visual tokens and brand. Orbist's current interaction guide records subsequent decisions. |
 | [Sorcar](https://github.com/datamonsterr/sorcar/tree/5c0aa87df5a0759a148f5e8ef49af0a89872bcbe) | Recorded examples and Rust replay. Evaluate the GPUI kit and supervisor client when connecting the desktop. |
-| [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Workspace trust and permission scope. Remote execution requires explicit grants. |
-| [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Separate eligibility from load ranking. Evaluate the supervisor for execution behind the placement contract. |
+| [Orca](https://github.com/stablyai/orca/tree/c19ce4fcc3c412d771d19264180d0866e9598f4f/src/shared/agent-launch/permissions) | Workspace trust, permission scope, worktrees, instant account switching (`Auto`/`Pinned`/`system`), shared Codex session layout across `CODEX_HOME` directories and `agy acp` steering via concurrent `session/prompt` with `session/cancel` fallback. Remote execution requires explicit grants. |
+| [SO](https://github.com/datamonsterr/so/tree/446d988220f8554d493c6517c468e47d2efaf9cf/crates/so-router/src) | Reference only for separating eligibility from ranking and fencing single-holder login leases by epoch. Orbist owns the orchestrator and native drivers and runs without SO. |
 | [rust-anything](https://github.com/erkamyaman/rust-anything/tree/fab11cb103f811d3c2a2870866614c708a5a3df2) | Record deterministic TypeScript results when changing the baseline. |
 
 ## Delivery

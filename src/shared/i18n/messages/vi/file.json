@@ -1,0 +1,13 @@
+{
+  "fileAdd": "Thêm tệp",
+  "fileCancel": "Hủy chuẩn bị {name}",
+  "fileDropHere": "Thả tệp để thêm",
+  "filePathsAnnounce": {
+    "plural": "count",
+    "other": "Đã thêm {count} đường dẫn tệp dưới dạng văn bản"
+  },
+  "filePreparing": "Đang chuẩn bị",
+  "fileReady": "Sẵn sàng",
+  "fileReadyAnnounce": "{name} đã sẵn sàng",
+  "fileStaysOnComputer": "Vẫn ở trên máy tính này"
+}

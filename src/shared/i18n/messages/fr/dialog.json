@@ -1,0 +1,13 @@
+{
+  "dialogAdd": "Ajouter",
+  "dialogAttach": "Joindre",
+  "dialogCancel": "Annuler",
+  "dialogChoose": "Choisir",
+  "dialogExport": "Exporter",
+  "dialogLeaveIt": "Laisser ainsi",
+  "dialogOnceClosedDetail": "Utilisez sa fenêtre. Si aucune fenêtre n’est apparue, il termine peut-être encore son travail, et vous pouvez ouvrir Orbist ici une fois qu’il sera fermé.",
+  "dialogOpenInDock": "Orbist est déjà ouvert.",
+  "dialogOpenInDockDetail": "Cliquez sur Orbist dans le Dock pour afficher sa fenêtre.",
+  "dialogOpenOnceClosed": "Ouvrir ici une fois fermé",
+  "dialogSandboxOffPackageDetail": "Le bac à sable sépare les pages web et les cartes du reste de votre ordinateur. Ce système ne permet pas à Orbist de le créer, comme dans un conteneur, donc Orbist fonctionne sans lui."
+}

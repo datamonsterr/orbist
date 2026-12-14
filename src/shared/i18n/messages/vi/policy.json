@@ -1,0 +1,8 @@
+{
+  "policyAsksFirst": "Hỏi trước",
+  "policyCareBound": "Gộp cục bộ dùng độ kỹ lưỡng Mặc định; mức Cẩn thận vẫn được yêu cầu cho các pull request.",
+  "policyHelper": "Hãy nhờ thuyền phó của bạn thay đổi các cài đặt này cho tác vụ này.",
+  "policySourceParent": "Tác vụ cha",
+  "policySourceProject": "Cài đặt dự án",
+  "policySourceTask": "Tác vụ này"
+}

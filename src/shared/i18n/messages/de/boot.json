@@ -1,0 +1,5 @@
+{
+  "bootOffRunAgain": "Führe dies erneut aus, um es zu beenden.",
+  "bootOffStopRefusedLinux": "Orbist startet nicht mehr beim Hochfahren als {user}, aber systemd hat den laufenden Durchlauf nicht beendet: {reason}",
+  "bootOffStopRefusedMac": "launchd hat den Durchlauf von Orbist nicht beendet, daher startet es weiterhin beim Hochfahren als {user}: {reason}"
+}

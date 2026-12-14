@@ -1,0 +1,21 @@
+{
+  "composerContinueWriting": "繼續輸入",
+  "composerFileOver1gb": "該檔案超過 1 GB，已超出船員可複製的上限。",
+  "composerFilesBudget": "一則訊息的檔案合計最多 {max} MB。",
+  "composerFolderNotProject": "無法將該資料夾加入為專案。",
+  "composerFolderProject": "該資料夾已經是你的專案了。",
+  "composerHintFeedback": "{command}：向 Orbist 的開發者回報問題或提出想法",
+  "composerHintReplaces": "取代 ·",
+  "composerHintSendsAsNew": "作為新訊息送出",
+  "composerLines": {
+    "plural": "count",
+    "other": "{count} 行"
+  },
+  "composerPictureTooBig": "該圖片太大，未新增。每張圖片最大 {max} MB。",
+  "composerPicturesBudget": "一則訊息的圖片合計最多 {max} MB。",
+  "composerReplacesLast": "取代你的上一則訊息",
+  "composerTextTooBig": "該文字太大，未新增。貼上的文字最大 {max} MB。",
+  "composerTooLargeForHome": "這則訊息太長，無法一次傳送到另一台電腦。請少附一些圖片或縮短檔案，或者更新那邊的 Orbist。",
+  "composerTooLongShorten": "太長了，無法傳送。請先縮短。",
+  "composerWordsOnly": "在 Orbist 更新之前只能傳送文字。請移除圖片和檔案後再傳送。"
+}

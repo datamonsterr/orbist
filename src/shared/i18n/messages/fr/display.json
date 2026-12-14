@@ -1,0 +1,7 @@
+{
+  "displayXvfbFailed": "Xvfb est installé sur cet ordinateur, mais il n’a pas pu démarrer, et Orbist en a besoin pour fonctionner sans écran.",
+  "displayXvfbFix": "Corrigez ce qui empêche Xvfb de démarrer, puis relancez cette commande.",
+  "displayXvfbSaid": "Xvfb a dit : {said}",
+  "displayXvfbSilent": "Xvfb s’est arrêté sans dire pourquoi.",
+  "displayXvfbSlow": "Xvfb démarrait encore quand Orbist a cessé de l’attendre."
+}

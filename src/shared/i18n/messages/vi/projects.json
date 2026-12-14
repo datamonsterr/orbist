@@ -1,0 +1,92 @@
+{
+  "projectsAddressDiffers": "Ứng dụng tìm thấy trong thư mục của dự án này một địa chỉ khác với địa chỉ đã lưu.",
+  "projectsAddressKept": "Cho đến khi bạn áp dụng thay đổi, dự án vẫn giữ địa chỉ đã lưu.",
+  "projectsContributionBuildLocally": {
+    "plural": "count",
+    "other": "{count} tác vụ trong {project} hiện xây dựng cục bộ, không tạo pull request."
+  },
+  "projectsHost": "máy chủ dự án",
+  "projectsMoveAfterNew": "Dự án riêng ({key})",
+  "projectsMoveAfterRevive": "Trở lại làm dự án riêng ({key})",
+  "projectsMoveApply": "Áp dụng di chuyển",
+  "projectsMoveAsks": {
+    "plural": "count",
+    "other": "Thuyền phó của bạn đề nghị chuyển kho lưu trữ này. Chưa có gì thay đổi cho đến khi bạn nhấn Áp dụng di chuyển."
+  },
+  "projectsMoveAutomations": {
+    "plural": "count",
+    "other": "{count} tự động hóa về các dự án rời khỏi danh sách sẽ chuyển sang theo dõi {project}."
+  },
+  "projectsMoveColumnAfter": "Sau khi bạn nhấn",
+  "projectsMoveColumnNow": "Dự án hiện tại",
+  "projectsMoveColumnRepository": "Kho lưu trữ",
+  "projectsMoveDirections": "Các chỉ dẫn đã lưu cho bất kỳ kho lưu trữ nào trong {project} sau đó sẽ áp dụng cho mọi kho lưu trữ trong đó, bao gồm cả các kho này.",
+  "projectsMoveFileRules": {
+    "plural": "count",
+    "other": "{count} tự động hóa từ các tệp của kho lưu trữ đang chuyển sẽ sang {project} ở trạng thái tắt; hãy bật lại từng mục ở đó."
+  },
+  "projectsMoveFinishedTasks": {
+    "plural": "count",
+    "other": "{count} tác vụ đã hoàn thành đi theo, giữ nguyên mã."
+  },
+  "projectsMoveKeeps": "Mỗi kho lưu trữ giữ nguyên tên, thư mục và cài đặt của mình.",
+  "projectsMoveLeaves": {
+    "plural": "count",
+    "other": "{count} dự án này rời khỏi danh sách dự án, và không ai có thể dùng lại mã của chúng nữa:"
+  },
+  "projectsMoveListMore": {
+    "plural": "count",
+    "other": "{first} và {count} mục khác"
+  },
+  "projectsMoveListTwo": "{first} và {second}",
+  "projectsMoveNoOpenTask": "Không có tác vụ đang mở nào chuyển theo.",
+  "projectsMoveNoTask": "Không có tác vụ nào chuyển theo.",
+  "projectsMoveNotNow": "Để sau",
+  "projectsMoveOpenTasks": {
+    "plural": "count",
+    "other": "{count} tác vụ đang mở gia nhập {project}, giữ nguyên mã:"
+  },
+  "projectsMoveTitleInto": "Chuyển {repositories} vào {project}?",
+  "projectsMoveTitleOwn": "Chuyển {repositories} thành dự án riêng?",
+  "projectsPickerAll": "Tất cả dự án",
+  "projectsPickerCancel": "Hủy",
+  "projectsPickerClear": "Xóa chọn",
+  "projectsPickerCount": {
+    "plural": "count",
+    "other": "Đã chọn {count}/{total}"
+  },
+  "projectsPickerList": "Dự án",
+  "projectsPickerNoMatch": "Không có dự án nào khớp",
+  "projectsPickerNone": "Chọn ít nhất một dự án",
+  "projectsPickerSave": "Lưu",
+  "projectsPickerSearch": "Tìm theo tên hoặc mã",
+  "projectsPickerSelectShown": "Chọn tất cả đang hiện",
+  "projectsPickerSelected": "Dự án đã chọn",
+  "projectsSetupBatchAdd": "Thêm dự án",
+  "projectsSetupBatchLead": "Thuyền phó của bạn đề nghị thêm các dự án này. Bỏ chọn mục bạn muốn bỏ qua, hoặc mở một dòng để đổi cài đặt. Chưa có gì thay đổi cho đến khi bạn nhấp Thêm dự án.",
+  "projectsSetupBatchListLegend": "Các dự án cần thêm",
+  "projectsSetupBatchSuggested": "Đề xuất",
+  "projectsSetupBatchTitle": {
+    "plural": "count",
+    "other": "Thêm {count} dự án?"
+  },
+  "projectsSetupBatchWork": "Sau khi thêm xong, thuyền phó của bạn sẽ khởi chạy công việc này: {work}",
+  "projectsSetupDeliveryDirectPr": "Pull request",
+  "projectsSetupDeliveryLocalOnly": "Gộp cục bộ",
+  "projectsSetupDeliveryQueuePr": "Pull request theo lô",
+  "projectsSetupLeftFolder": "Thư mục của kho vẫn còn trong thư mục dự án của bạn, nên việc thêm sẽ liên kết tới thư mục đó thay vì clone thêm một bản thứ hai.",
+  "projectsSetupWorkLead": "Bắt đầu sẽ thêm {name} vào các dự án của bạn và một thủy thủ sẽ bắt đầu công việc. Chưa có gì thay đổi cho đến khi bạn nhấp Bắt đầu.",
+  "projectsSetupWorkLeadInto": "Bắt đầu sẽ thêm kho lưu trữ {name} vào {project} (mã {key}) và một thủy thủ sẽ bắt đầu công việc. Chưa có gì thay đổi cho đến khi bạn nhấp Bắt đầu.",
+  "projectsSetupWorkStart": "Bắt đầu",
+  "projectsSetupWorkSuggested": "Cài đặt đề xuất · {delivery} · {autonomy} · {care}",
+  "projectsSetupWorkTitleClone": "{work} trong một bản clone của {name}?",
+  "projectsSetupWorkTitleFolder": "{work} trong {name}?",
+  "projectsSetupWorkTitleNew": "{work} trong một dự án mới?",
+  "projectsTagCount": {
+    "plural": "count",
+    "other": "{count} dự án"
+  },
+  "projectsTagTitle": "Chỉ hiện trong {projects}",
+  "projectsWorkingBranchMissing": "{branch} không phải là một nhánh tại nơi lưu trữ dự án này, nên không thể bắt đầu công việc từ nhánh đó.",
+  "projectsWorkingBranchUpdate": "Cần cập nhật {name} trước khi công việc mới có thể bắt đầu từ {branch}."
+}

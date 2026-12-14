@@ -1,0 +1,13 @@
+{
+  "dialogAdd": "Adicionar",
+  "dialogAttach": "Anexar",
+  "dialogCancel": "Cancelar",
+  "dialogChoose": "Escolher",
+  "dialogExport": "Exportar",
+  "dialogLeaveIt": "Deixar assim",
+  "dialogOnceClosedDetail": "Use a janela dele. Se nenhuma janela apareceu, ele ainda pode estar terminando o trabalho, e você pode abrir o Orbist aqui quando ele fechar.",
+  "dialogOpenInDock": "O Orbist já está aberto.",
+  "dialogOpenInDockDetail": "Clique no Orbist no Dock para mostrar a janela dele.",
+  "dialogOpenOnceClosed": "Abrir aqui quando fechar",
+  "dialogSandboxOffPackageDetail": "O sandbox mantém as páginas da web e os cartões separados do resto do seu computador. Este sistema não deixa o Orbist criá-lo, como acontece em um contêiner, então o Orbist roda sem ele."
+}

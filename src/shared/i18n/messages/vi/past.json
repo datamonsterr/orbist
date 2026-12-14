@@ -1,0 +1,14 @@
+{
+  "pastEndingAnOption": "một lựa chọn",
+  "pastEndingAuthorWithdrawal": "Người tạo đã rút lại",
+  "pastEndingChosenAutomatically": "Đã tự động quyết định: {label}",
+  "pastEndingCrewmateChose": "Thủy thủ đã chọn {label}",
+  "pastEndingDismissed": "Đã đóng mà không chọn",
+  "pastEndingDuplicate": "Đã đóng do trùng lặp",
+  "pastEndingFirstmateChose": "Thuyền phó của bạn đã chọn {label}",
+  "pastEndingHostWithdrawal": "Ứng dụng đã gỡ xuống",
+  "pastEndingSettledByReply": "Đã chốt theo trả lời của bạn",
+  "pastEndingTaskRetired": "Đã gỡ xuống khi tác vụ kết thúc",
+  "pastEndingUnknown": "Đã đóng",
+  "pastEndingYouChose": "Bạn đã chọn {label}"
+}

@@ -1,0 +1,21 @@
+{
+  "composerContinueWriting": "Tiếp tục viết",
+  "composerFileOver1gb": "Tệp đó lớn hơn 1 GB, mức tối đa mà một thủy thủ có thể sao chép.",
+  "composerFilesBudget": "Một tin nhắn nhận tối đa tổng cộng {max} MB tệp.",
+  "composerFolderNotProject": "Không thể thêm thư mục đó làm dự án.",
+  "composerFolderProject": "Thư mục đó đã là một trong các dự án của bạn.",
+  "composerHintFeedback": "{command}: báo cho người tạo Orbist về một vấn đề hoặc ý tưởng",
+  "composerHintReplaces": "thay thế ·",
+  "composerHintSendsAsNew": "gửi như tin mới",
+  "composerLines": {
+    "plural": "count",
+    "other": "{count} dòng"
+  },
+  "composerPictureTooBig": "Ảnh đó quá lớn nên chưa được thêm. Mỗi ảnh tối đa {max} MB.",
+  "composerPicturesBudget": "Một tin nhắn chứa tối đa tổng cộng {max} MB ảnh.",
+  "composerReplacesLast": "Thay thế tin nhắn gần nhất của bạn",
+  "composerTextTooBig": "Văn bản đó quá lớn nên chưa được thêm. Văn bản dán vào tối đa {max} MB.",
+  "composerTooLargeForHome": "Tin nhắn này quá dài để gửi cùng lúc đến máy tính kia. Hãy gửi ít ảnh hơn hoặc tệp ngắn hơn, hoặc cập nhật Orbist trên máy tính đó.",
+  "composerTooLongShorten": "Quá dài để gửi. Hãy rút ngắn trước.",
+  "composerWordsOnly": "Chỉ có thể gửi chữ cho đến khi Orbist được cập nhật. Hãy gỡ ảnh và tệp để gửi tin này."
+}

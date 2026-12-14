@@ -1,0 +1,15 @@
+{
+  "placeAs": "als {user}",
+  "placeHere": "hier",
+  "placeOn": "auf {computer}",
+  "placeOnOther": "auf dem anderen Computer",
+  "placeOther": "Der andere Computer",
+  "placePremiumModelWait": "Wartet: {model}, das für diese Aufgabe genannte Modell, liegt jetzt auf Premium, und Premium wurde nicht angefragt. Bestehende Arbeit bleibt, wo sie begonnen hat.",
+  "placeRunningAs": "Läuft als {user}",
+  "placeSignInWait": "Wartet auf die {provider}-Anmeldung auf diesem Computer, die nicht mehr funktioniert. Sie startet von selbst, sobald die Anmeldung wieder funktioniert.",
+  "placeSourceHomeWait": "Wartet, bis die Arbeit von {task} von {computer} zurückkommt. Sie startet von selbst, sobald diese Arbeit gesichert ist.",
+  "placeTaskWait": "„{title}“: {wait}",
+  "placeThisComputer": "diesem Computer",
+  "placeUseOnNoneHere": "Kein Konto auf diesem Computer darf die Arbeit dieses Projekts ausführen. Füge das Projekt unter Einstellungen → Intelligenz zu „Verwenden für“ eines Kontos hinzu.",
+  "placeUseOnWait": "Wartet: Kein Konto, das sie nutzen könnte, darf {project} ausführen. Füge {project} unter Einstellungen → Intelligenz zu „Verwenden für“ eines Kontos hinzu."
+}

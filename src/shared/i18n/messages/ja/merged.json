@@ -1,0 +1,18 @@
+{
+  "mergedAt": "{at} にマージ",
+  "mergedChangeNewerOn": "{place} で {change} をマージしました。承認後のバージョンへのプッシュも含まれています",
+  "mergedChangeOn": "{place} で {change} をマージしました",
+  "mergedChangeOnHost": "プロジェクトのホストで {change} をマージしました",
+  "mergedChangeSkippedReview": "{place} で {change} をマージしました。{place} はあなたのサインインに {who} へ依頼したレビューの省略を許可しました",
+  "mergedChangeSkippedReviewUnnamed": "{place} で {change} をマージしました。{place} はあなたのサインインに必須レビューの省略を許可しました",
+  "mergedChangeWhereItLives": "プロジェクトの保管先で {change} をマージしました",
+  "mergedFiledNoShownStep": "クリックしたマージカードにはマージ後の手順が書かれていましたが、マージではどれも登録されませんでした: {steps}。一等航海士に伝えました。",
+  "mergedInCommit": "コミット {commit} でマージしました",
+  "mergedInPull": "プルリクエスト {change} でマージしました",
+  "mergedOn": "{place} でマージしました",
+  "mergedOnItsOwnAt": "{at} に自動でマージ",
+  "mergedOutsideNewerOpen": "{place} で {change} の承認済みバージョンをマージしました。後のプッシュがあるため開いたままで、新しいレビューが必要です",
+  "mergedWhereItLives": "プロジェクトの保管先でマージしました",
+  "mergedWithBatchOn": "{place} で一括プルリクエスト {change} と一緒にマージしました",
+  "mergedWithBatchWhereItLives": "プロジェクトの保管先で一括プルリクエスト {change} と一緒にマージしました"
+}

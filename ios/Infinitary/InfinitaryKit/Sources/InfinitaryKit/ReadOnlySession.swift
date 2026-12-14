@@ -322,7 +322,7 @@ import Observation
     /// Whether this is the sample rather than a joined computer.
     public var isSample: Bool { sampleHome != nil }
     @ObservationIgnored private var loop: Task<Void, Never>?
-    @ObservationIgnored private var socket: any PhoneSocket?
+    @ObservationIgnored private var socket: (any PhoneSocket)?
     @ObservationIgnored private var transport: PinnedTransport?
     /// The address the current connection was dialed at: the route it reached once it turns In reach.
     @ObservationIgnored private var serving: String?
@@ -1055,11 +1055,11 @@ import Observation
     @ObservationIgnored private(set) var pausedUntil: ContinuousClock.Instant?
     @ObservationIgnored private var pause: CheckedContinuation<Void, Never>?
     @ObservationIgnored private var pauseTimer: Task<Void, Never>?
-    @ObservationIgnored private var checking: any PhoneSocket?
+    @ObservationIgnored private var checking: (any PhoneSocket)?
     /// The last ping's round trip, which scales the reopen's wait.
     @ObservationIgnored private var roundTrip: Duration = .zero
     /// The kept connection a reopen's ping found unanswered, and the dial of its replacement.
-    @ObservationIgnored private var doubted: any PhoneSocket?
+    @ObservationIgnored private var doubted: (any PhoneSocket)?
     @ObservationIgnored private var replacing: Task<Void, Never>?
     @ObservationIgnored private var replacement: Dialed?
     @ObservationIgnored private var cutting: Cut?

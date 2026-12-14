@@ -131,10 +131,10 @@ pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use units::{Platform, Unit, service_unit};
 pub use updates::{
-    Artifact, Change, InstallError, InstallOwner, InstallStep, Installation, Phase, ReleaseChannel,
-    ReleaseManifest, UpdateError, UpdateHost, UpdateState, check_updates, offer_release,
-    register_install, release_version, scheduled_check, select_channel, set_automatic, update_now,
-    update_state,
+    Artifact, Change, InstallError, InstallOwner, InstallStep, Installation, Phase, Rejection,
+    ReleaseChannel, ReleaseManifest, UpdateError, UpdateHost, UpdateState, check_updates,
+    offer_release, register_install, release_version, scheduled_check, select_channel,
+    set_automatic, update_now, update_state,
 };
 pub use usage::{Reporter, Usage};
 

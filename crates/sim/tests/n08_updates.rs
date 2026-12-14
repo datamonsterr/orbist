@@ -71,7 +71,6 @@ async fn automatic_consent() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E20"]
 async fn compare_channels() -> Result {
     for (current, channel, selection, next, feed, expected) in [
         (
@@ -159,7 +158,6 @@ async fn respect_install_owner() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E22"]
 async fn verify_before_drain() -> Result {
     for fault in [
         "unknown schema",

@@ -1,5 +1,6 @@
 mod install;
 mod manifest;
+mod verify;
 
 use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
@@ -7,6 +8,7 @@ use thiserror::Error;
 
 pub use install::{InstallError, InstallStep, scheduled_check, update_now};
 pub use manifest::{Artifact, Change, ReleaseChannel, ReleaseManifest, release_version};
+pub use verify::Rejection;
 
 use crate::journal;
 
@@ -18,8 +20,8 @@ pub enum UpdateError {
     Manifest(#[from] serde_json::Error),
     #[error("update interrupted")]
     Interrupted,
-    #[error("update payload missing")]
-    Missing,
+    #[error(transparent)]
+    Rejected(#[from] Rejection),
 }
 
 impl From<InstallError> for UpdateError {
@@ -31,6 +33,10 @@ impl From<InstallError> for UpdateError {
 pub trait UpdateHost {
     fn target(&self) -> (String, String);
     fn download(&mut self, url: &str) -> Option<Vec<u8>>;
+    fn metadata_signed(&self, manifest: &str) -> bool;
+    fn platform_signed(&self, payload: &[u8]) -> bool;
+    fn free_bytes(&self) -> u64;
+    fn reads_current_data(&self, version: &str) -> bool;
     fn apply(&mut self, version: &str, step: InstallStep<'_>) -> Result<(), InstallError>;
 }
 
@@ -113,6 +119,11 @@ impl UpdateState {
     fn enter(&mut self, phase: Phase) {
         self.phase = phase;
         self.events.push(phase.name().to_owned());
+    }
+
+    fn reject(&mut self, message: &str) {
+        self.phase = Phase::Idle;
+        self.status = vec![message.to_owned()];
     }
 
     fn manifest(&self) -> Result<Option<ReleaseManifest>, UpdateError> {

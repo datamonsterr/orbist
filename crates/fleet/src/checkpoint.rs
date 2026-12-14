@@ -335,7 +335,8 @@ fn bundle_key(base: &str) -> String {
     format!("bundle-{base}")
 }
 
-fn hex(bytes: &[u8]) -> String {
+#[must_use]
+pub fn hex(bytes: &[u8]) -> String {
     bytes
         .iter()
         .flat_map(|byte| [byte >> 4, byte & 0x0f])

@@ -1,6 +1,11 @@
 use orbist_fleet::Durable;
 
-use super::{Phase, UpdateError, UpdateHost, UpdateState, load, manifest::ReleaseManifest, save};
+use super::{
+    Phase, UpdateError, UpdateHost, UpdateState, load,
+    manifest::ReleaseManifest,
+    save,
+    verify::{fetch, verify},
+};
 
 #[derive(Debug, Clone, Copy)]
 pub enum InstallStep<'a> {
@@ -30,6 +35,11 @@ pub fn update_now(
     };
     machine.enter(Phase::Downloading);
     machine.enter(Phase::Verifying);
+    let raw = machine.offered.clone().unwrap_or_default();
+    if let Err(rejection) = verify(&raw, &offered, &machine.installation.version, host) {
+        machine.reject(&rejection.to_string());
+        return save(journal, name, &machine);
+    }
     machine.enter(Phase::Draining);
     machine.target = machine.offered.clone();
     save(journal, name, &machine)?;
@@ -50,15 +60,6 @@ pub fn scheduled_check(
     Ok(())
 }
 
-fn payload(offered: &ReleaseManifest, host: &mut impl UpdateHost) -> Option<Vec<u8>> {
-    let (os, arch) = host.target();
-    let artifact = offered
-        .artifacts
-        .iter()
-        .find(|artifact| artifact.os == os && artifact.arch == arch)?;
-    host.download(&artifact.url)
-}
-
 fn commit(
     journal: &mut impl Durable,
     name: &str,
@@ -66,7 +67,7 @@ fn commit(
     offered: &ReleaseManifest,
     host: &mut impl UpdateHost,
 ) -> Result<(), UpdateError> {
-    let bytes = payload(offered, host).ok_or(UpdateError::Missing)?;
+    let bytes = fetch(offered, host)?;
     host.apply(&offered.version, InstallStep::Stage(&bytes))?;
     machine.enter(Phase::Staged);
     machine.enter(Phase::Restarting);

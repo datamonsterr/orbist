@@ -581,3 +581,24 @@ fn revoke_browser_sign_in() {
     assert!(!shown.contains("hunter2"), "{shown}");
     assert!(!shown.contains("private mail"), "{shown}");
 }
+
+#[test]
+fn input_queued_before_a_takeover_is_never_typed() {
+    let mut home = home(&scratch("takeover"));
+    let person = home.identity().clone();
+    let task = TaskId("a".to_owned());
+    work::queue_input(&mut home, &task, "agent").unwrap();
+    work::take_control(&mut home, &task, &person).unwrap();
+    work::queue_input(&mut home, &task, "during").unwrap();
+    work::return_control(&mut home, &task, &person).unwrap();
+    assert_eq!(
+        work::deliver_input(&mut home, &task).unwrap(),
+        Vec::<String>::new()
+    );
+    assert!(matches!(
+        work::return_control(&mut home, &task, &person),
+        Err(BrowserError::Refused(_))
+    ));
+    work::queue_input(&mut home, &task, "resumed").unwrap();
+    assert_eq!(work::deliver_input(&mut home, &task).unwrap(), ["resumed"]);
+}

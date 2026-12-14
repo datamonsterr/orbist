@@ -450,7 +450,10 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
-        if self.allocate(device, action)? || self.coordinate(device, action)? {
+        if self.allocate(device, action)?
+            || self.control_browser(device, action)?
+            || self.coordinate(device, action)?
+        {
             return Ok(());
         }
         let world = &mut self.world;
@@ -545,7 +548,10 @@ impl Sim {
             Record::Evidence(task) => self.evidence(task),
             Record::Cookies(task) => self.browser_record(device, task, true),
             Record::Frames(task) => self.browser_record(device, task, false),
-            Record::Owner(task) => Ok(self.owners(task)),
+            Record::Owner(task) => Ok(self
+                .controller(task)?
+                .map_or_else(|| self.owners(task), |holder| vec![holder])),
+            Record::Inputs(task) => Ok(world.typed.get(task).cloned().unwrap_or_default()),
             Record::Account(task) => self.chosen(task, "account"),
             Record::Model(task) => self.chosen(task, "model"),
             Record::Reused(task) => self.chosen(task, "session"),

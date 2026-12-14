@@ -28,7 +28,6 @@ async fn isolate_task_browsers() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I05-E03"]
 async fn race_control_return() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("view", Role::Phone),

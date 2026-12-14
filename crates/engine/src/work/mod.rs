@@ -25,8 +25,9 @@ pub use advice::{
     Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
 };
 pub use browsers::{
-    Browser, BrowserError, BrowserState, Page, browse, browser_state, complete_sign_in, grant_site,
-    revoke_site,
+    Browser, BrowserError, BrowserState, Page, browse, browser_holder, browser_state,
+    complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,
+    take_control,
 };
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,

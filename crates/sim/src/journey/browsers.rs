@@ -5,10 +5,11 @@ use orbist_engine::{
     execution::{Request, permit, policy_revision},
     work::{self, Browser, BrowserError, Page},
 };
+use orbist_net::Transport;
 use orbist_policy::{Operation, Permission};
 use secrecy::{ExposeSecret, SecretString};
 
-use super::Unsupported;
+use super::{Action, Unsupported};
 use crate::{
     Sim,
     world::{FAILED, SECRET},
@@ -102,6 +103,76 @@ impl Sim {
         }
     }
 
+    pub(super) fn control_browser(
+        &mut self,
+        device: &str,
+        action: Action<'_>,
+    ) -> Result<bool, Unsupported> {
+        match action {
+            Action::Take(task) if self.browses(task) => {
+                let viewer = self.sender(device)?;
+                if self.world.connected(device, &self.home) {
+                    refused(&work::take_control(
+                        &mut self.coordinator,
+                        &TaskId(task.to_owned()),
+                        &viewer,
+                    ))?;
+                }
+            }
+            Action::Return(task) if self.browses(task) => {
+                let viewer = self.sender(device)?;
+                if self.world.connected(device, &self.home) {
+                    refused(&work::return_control(
+                        &mut self.coordinator,
+                        &TaskId(task.to_owned()),
+                        &viewer,
+                    ))?;
+                }
+            }
+            Action::QueueInput(task, text) if self.browses(task) => {
+                work::queue_input(&mut self.coordinator, &TaskId(task.to_owned()), text)
+                    .map_err(|_| FAILED)?;
+            }
+            Action::Deliver(task) if self.browses(task) => {
+                let typed = work::deliver_input(&mut self.coordinator, &TaskId(task.to_owned()))
+                    .map_err(|_| FAILED)?;
+                self.world
+                    .typed
+                    .entry(task.to_owned())
+                    .or_default()
+                    .extend(typed);
+            }
+            _ => return Ok(false),
+        }
+        Ok(true)
+    }
+
+    fn browses(&self, task: &str) -> bool {
+        self.world.browsing.iter().any(|(_, known)| known == task)
+    }
+
+    pub(super) fn controller(&self, task: &str) -> Result<Option<String>, Unsupported> {
+        if !self.browses(task) {
+            return Ok(None);
+        }
+        let holder = work::browser_holder(&self.coordinator, &TaskId(task.to_owned()))
+            .map_err(|_| FAILED)?;
+        let name = match holder {
+            None => self
+                .world
+                .browsing
+                .iter()
+                .find(|(_, known)| known == task)
+                .map(|(device, _)| device.clone()),
+            Some(key) => self
+                .nodes
+                .iter()
+                .find(|(_, node)| node.transport.local_identity().node_key == key)
+                .map(|(name, _)| name.clone()),
+        };
+        Ok(name)
+    }
+
     pub(super) fn browser_record(
         &self,
         device: &str,
@@ -119,5 +190,12 @@ impl Sim {
         } else {
             state.frames.into_iter().map(|(_, frame)| frame).collect()
         })
+    }
+}
+
+fn refused(outcome: &Result<(), BrowserError>) -> Result<(), Unsupported> {
+    match outcome {
+        Ok(()) | Err(BrowserError::Refused(_)) => Ok(()),
+        Err(_) => Err(FAILED),
     }
 }

@@ -577,8 +577,17 @@ fn key_tools() -> gpui::Div {
         .px(px(16.0))
         .py(px(10.0))
         .child(heading(tr!("Preset")))
-        .child(preset(tr!("Orbist"), true))
-        .child(preset(tr!("Tmux"), false))
+        .child(
+            div()
+                .flex()
+                .gap(px(2.0))
+                .p(px(2.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .child(preset(tr!("Orbist"), true))
+                .child(preset(tr!("Tmux"), false)),
+        )
         .child(div().flex_1())
         .child(
             control("key-search", Role::SearchInput, tr!("Search keys"))

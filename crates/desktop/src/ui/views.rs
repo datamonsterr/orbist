@@ -320,7 +320,7 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> gpui::Stat
     let members = crew(shell);
     let (label, title, glyph) = match panel {
         Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
-        Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "board"),
+        Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "list"),
     };
     let chevron = button("collapse-panel", tr!("Collapse {title}", title = title))
         .size(px(20.0))

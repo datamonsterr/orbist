@@ -559,11 +559,12 @@ fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let tasks = offers(shell, "Tasks").then(|| views::panel(shell, Panel::Tasks, cx));
     let knowledge = offers(shell, "Knowledge").then(|| {
         let items = views::crew(shell).len() + 1;
-        headed("open-knowledge", "knowledge", tr!("Knowledge"), Some(items)).on_click(cx.listener(
-            |shell, _, window, cx| {
+        headed("open-knowledge", "knowledge", tr!("Knowledge"), None)
+            .child(icon("arrow-up-right", 11.0, theme::muted()))
+            .child(mono(items.to_string(), 11.0))
+            .on_click(cx.listener(|shell, _, window, cx| {
                 shell.show_stage(Stage::Knowledge, window, cx);
-            },
-        ))
+            }))
     });
     let rules = shell.sources().rules();
     let paused = rules.iter().filter(|rule| rule.paused).count();

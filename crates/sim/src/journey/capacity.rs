@@ -1,8 +1,12 @@
 use orbist_engine::execution::{
-    self, Context, Gauge, Harness, Model, Preset, Priority, WorkKind, capacity, context, demand,
-    refresh_models, routed, select_model, set_capacity, set_context, set_demand, set_telemetry,
-    set_terms, telemetry, terms,
+    self, Blocked, Context, Gauge, Harness, Model, Preset, Priority, TELEMETRY_FRESH_SECS,
+    TELEMETRY_PROTOCOL, TelemetryReport, WorkKind, capacity, context, demand, refresh_models,
+    report_telemetry, reservations, routed, select_model, set_capacity, set_context, set_demand,
+    set_terms, terms,
 };
+
+use orbist_net::Transport;
+use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 
 use super::{Action, Record, Unsupported};
 use crate::{Sim, world::FAILED};
@@ -51,6 +55,7 @@ impl Sim {
             Record::Account(task) => self.chosen(task, "account"),
             Record::Model(task) => self.chosen(task, "model"),
             Record::Reused(task) => self.chosen(task, "session"),
+            Record::Reserved(resource) => self.reserved(device, resource),
             Record::Judgments => Ok(vec![world.small.asked.to_string()]),
             Record::Pending => world.pending_settings(),
             Record::File(task) if world.openers.contains(device) => Ok(world
@@ -90,6 +95,7 @@ impl Sim {
             Action::Limit(subject, resource, value) => self.limit(subject, resource, value)?,
             Action::Demand(task, resource, value) => self.require_demand(task, resource, value)?,
             Action::Measure(kind, value) => self.measure(device, kind, value)?,
+            Action::Replay("capacity") => self.send_reading(device)?,
             _ => return Ok(false),
         }
         Ok(true)
@@ -180,16 +186,91 @@ impl Sim {
             }
             return set_context(&mut journal, value, device, known).map_err(|_| FAILED);
         }
-        let mut known = telemetry(&journal, device).map_err(|_| FAILED)?;
-        if kind == "battery" {
-            known.battery_percent =
-                Some(u8::try_from(number(value)?).map_err(|_| Unsupported("amount"))?);
-        } else {
-            let gauge = gauge(kind).ok_or(Unsupported("measurement"))?;
-            let used = if value == "idle" { 0 } else { number(value)? };
-            gauge.set(&mut known.used, used);
+        let mut known = self.world.readings.get(device).cloned().unwrap_or_default();
+        match kind {
+            "battery" => {
+                known.battery_percent =
+                    Some(u8::try_from(number(value)?).map_err(|_| Unsupported("amount"))?);
+            }
+            "power" => known.on_battery = value == "battery",
+            "capacity" => {}
+            _ => {
+                let gauge = gauge(kind).ok_or(Unsupported("measurement"))?;
+                let used = match value {
+                    "idle" => 0,
+                    "busy" => 1,
+                    other => number(other)?,
+                };
+                gauge.set(&mut known.used, used);
+            }
         }
-        set_telemetry(&mut journal, device, &known).map_err(|_| FAILED)
+        self.world.readings.insert(device.to_owned(), known);
+        if self.world.connected(device, &self.home) {
+            self.send_reading(device)?;
+        }
+        Ok(())
+    }
+
+    fn send_reading(&mut self, device: &str) -> Result<(), Unsupported> {
+        let fault = self.world.faults.get(device).cloned();
+        let peer = self.claimed(device)?;
+        let report = TelemetryReport {
+            protocol: if fault.as_deref() == Some("incompatible") {
+                TELEMETRY_PROTOCOL + 1
+            } else {
+                TELEMETRY_PROTOCOL
+            },
+            observed_at: self.now,
+            telemetry: self.world.readings.get(device).cloned().unwrap_or_default(),
+        };
+        let received = if fault.as_deref() == Some("stale") {
+            self.now + TELEMETRY_FRESH_SECS + 1
+        } else {
+            self.now
+        };
+        let mut journal = self.world.journal(&self.world.home)?;
+        match report_telemetry(&mut journal, &self.coordinator, &peer, &report, received) {
+            Ok(()) | Err(Blocked::Distrusted(_)) => Ok(()),
+            Err(_) => Err(FAILED),
+        }
+    }
+
+    pub(super) fn claimed(&mut self, device: &str) -> Result<PeerIdentity, Unsupported> {
+        let mut peer = self
+            .nodes
+            .get(device)
+            .map(|node| node.transport.local_identity().clone())
+            .ok_or(Unsupported("unknown device"))?;
+        match self.world.faults.get(device).map(String::as_str) {
+            Some("revoked") => {
+                self.coordinator
+                    .revoke(&peer.node_key)
+                    .map_err(|_| FAILED)?;
+            }
+            Some("wrong pin") => peer.node_key = NodeKey("node-impostor".to_owned()),
+            Some("foreign tailnet") => peer.tailnet_id = TailnetId("other".to_owned()),
+            _ => {}
+        }
+        Ok(peer)
+    }
+
+    pub(super) fn reserved(
+        &self,
+        device: &str,
+        resource: &str,
+    ) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        let held = reservations(&journal).map_err(|_| FAILED)?;
+        let held = held.iter().filter(|held| held.machine == device);
+        let total: u64 = match resource {
+            "agents" => held.filter(|held| held.kind == WorkKind::Agent).count() as u64,
+            "builds" => held.filter(|held| held.kind == WorkKind::Build).count() as u64,
+            other => {
+                let gauge = gauge(other).ok_or(Unsupported("resource"))?;
+                held.map(|held| gauge.of(&held.resources)).sum()
+            }
+        };
+        Ok(vec![total.to_string()])
     }
 
     pub(super) fn batch(&mut self, tasks: &str) -> Result<(), Unsupported> {

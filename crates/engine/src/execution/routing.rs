@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
-use orbist_protocol::PeerIdentity;
+use orbist_protocol::{NodeKey, PeerIdentity, Refusal};
 use orbist_routing::{
     Connection, HoldReason, Priority, Resources, Slots, Task, WorkKind, Worker,
     budget::Budget,
@@ -27,6 +27,8 @@ const PERMISSIONS: &[&str] = &[];
 const CONFIG: &str = "";
 const POLICY: &str = "launch";
 const SAMPLES: usize = 3;
+pub const TELEMETRY_PROTOCOL: u32 = 1;
+pub const TELEMETRY_FRESH_SECS: u64 = 60;
 const BORROWING: u64 = 1 << 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -94,7 +96,37 @@ impl Default for Capacity {
 pub struct Telemetry {
     pub used: Resources,
     pub battery_percent: Option<u8>,
+    pub on_battery: bool,
     pub celsius: u8,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct TelemetryReport {
+    pub protocol: u32,
+    pub observed_at: u64,
+    pub telemetry: Telemetry,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Doubt {
+    Foreign,
+    Revoked,
+    Unpinned,
+    Stale,
+    Incompatible,
+}
+
+impl Doubt {
+    #[must_use]
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Foreign => "foreign tailnet",
+            Self::Revoked => "revoked",
+            Self::Unpinned => "wrong pin",
+            Self::Stale => "stale",
+            Self::Incompatible => "incompatible",
+        }
+    }
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
@@ -153,6 +185,8 @@ pub enum Blocked {
     Unplaced(#[from] Unplaced),
     #[error("{}", held(*.0))]
     Held(HoldReason),
+    #[error("{}", .0.reason())]
+    Distrusted(Doubt),
     #[error("over budget")]
     OverBudget,
     #[error("quota shortfall")]
@@ -206,8 +240,12 @@ fn capacity_key(machine: &str) -> String {
     format!("capacity/{machine}")
 }
 
-fn telemetry_key(machine: &str) -> String {
-    format!("telemetry/{machine}")
+fn telemetry_key(node: &NodeKey) -> String {
+    format!("telemetry/{}", node.0)
+}
+
+fn doubt_key(node: &NodeKey) -> String {
+    format!("doubt/{}", node.0)
 }
 
 fn demand_key(task: &str) -> String {
@@ -238,16 +276,47 @@ pub fn set_capacity(
     store(journal, capacity_key(machine), capacity)
 }
 
-pub fn telemetry(journal: &impl Durable, machine: &str) -> Result<Telemetry, ReplicaError> {
-    stored(journal, &telemetry_key(machine))
+pub fn telemetry(journal: &impl Durable, node: &NodeKey) -> Result<Telemetry, ReplicaError> {
+    stored(journal, &telemetry_key(node))
 }
 
-pub fn set_telemetry(
+fn identified(home: &Coordinator, peer: &PeerIdentity) -> Result<(), Doubt> {
+    if peer == home.identity() {
+        return Ok(());
+    }
+    home.confirms(peer).map_err(|refusal| match refusal {
+        Refusal::ForeignTailnet => Doubt::Foreign,
+        Refusal::Revoked => Doubt::Revoked,
+        _ => Doubt::Unpinned,
+    })
+}
+
+pub fn report_telemetry(
     journal: &mut impl Durable,
-    machine: &str,
-    telemetry: &Telemetry,
-) -> Result<(), ReplicaError> {
-    store(journal, telemetry_key(machine), telemetry)
+    home: &Coordinator,
+    peer: &PeerIdentity,
+    report: &TelemetryReport,
+    now: u64,
+) -> Result<(), Blocked> {
+    identified(home, peer).map_err(Blocked::Distrusted)?;
+    let node = &peer.node_key;
+    let doubt = if report.protocol != TELEMETRY_PROTOCOL {
+        Some(Doubt::Incompatible)
+    } else if now.saturating_sub(report.observed_at) > TELEMETRY_FRESH_SECS {
+        Some(Doubt::Stale)
+    } else {
+        None
+    };
+    if let Some(doubt) = doubt {
+        store(journal, doubt_key(node), &doubt)?;
+        return Err(Blocked::Distrusted(doubt));
+    }
+    journal
+        .record(&[
+            journal::put(telemetry_key(node), &report.telemetry)?,
+            journal::delete(doubt_key(node)),
+        ])
+        .map_err(Into::into)
 }
 
 pub fn demand(journal: &impl Durable, task: &str) -> Result<Demand, ReplicaError> {
@@ -347,14 +416,13 @@ fn load(held: &[Routed], machine: &str) -> Load {
 
 fn worker(
     journal: &impl Durable,
-    home: &Coordinator,
     station: &Station<'_>,
     held: &[Routed],
     hour: u8,
 ) -> Result<Worker<'static>, ReplicaError> {
     let machine = station.machine.id;
     let capacity = capacity(journal, machine)?;
-    let telemetry = telemetry(journal, machine)?;
+    let telemetry = telemetry(journal, &station.peer.node_key)?;
     let load = load(held, machine);
     let dimension = |gauge: Gauge| Dimension {
         used: gauge.of(&telemetry.used).max(gauge.of(&load.resources)),
@@ -385,7 +453,7 @@ fn worker(
     Ok(Worker {
         permissions: PERMISSIONS,
         config: Some(CONFIG),
-        trusted: home.confirms(station.peer).is_ok(),
+        trusted: true,
         connection: Connection::Remote {
             online: station.online,
             tailscale_connected: station.online,
@@ -393,7 +461,7 @@ fn worker(
         agent_slots: slots(load.agents, capacity.agents),
         build_slots: slots(load.builds, capacity.builds),
         admission: admission(&reading, &limits),
-        quality: u32::from(telemetry.battery_percent.is_none()),
+        quality: u32::from(!telemetry.on_battery),
     })
 }
 
@@ -467,6 +535,7 @@ fn eligible<'a>(
 ) -> Result<Eligible<'a>, Blocked> {
     let held = reservations(journal)?;
     let mut unplaced = Unplaced::NoMachine;
+    let mut doubted = None;
     let mut found = Eligible {
         workers: BTreeMap::new(),
         placed: BTreeMap::new(),
@@ -474,6 +543,11 @@ fn eligible<'a>(
     for station in stations {
         let id = station.machine.id;
         if launch.pinned.is_some_and(|pin| pin != id) {
+            continue;
+        }
+        let doubt = journal::read(journal, &doubt_key(&station.peer.node_key))?;
+        if let Some(doubt) = identified(home, station.peer).err().or(doubt) {
+            doubted.get_or_insert(doubt);
             continue;
         }
         let known = compatibility(journal, id)?;
@@ -485,7 +559,7 @@ fn eligible<'a>(
         let only = BTreeMap::from([(id, machine)]);
         match place(launch.task, launch.needs, launch.portable, &only, None) {
             Ok(placement) => {
-                let worker = worker(journal, home, station, &held, launch.hour)?;
+                let worker = worker(journal, station, &held, launch.hour)?;
                 found.workers.insert(id, worker);
                 found.placed.insert(id, (station, placement.borrowed));
             }
@@ -493,7 +567,7 @@ fn eligible<'a>(
         }
     }
     if found.workers.is_empty() {
-        return Err(unplaced.into());
+        return Err(doubted.map_or_else(|| unplaced.into(), Blocked::Distrusted));
     }
     Ok(found)
 }

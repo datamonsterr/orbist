@@ -8,7 +8,7 @@ use std::{
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::Need;
-use orbist_engine::execution::{Custodian, Judge};
+use orbist_engine::execution::{Custodian, Judge, Telemetry};
 use orbist_fleet::{Fence, Link, Replica, Replicated, Topology};
 use orbist_protocol::{PeerIdentity, Role, TaskOrder};
 use orbist_store::Store;
@@ -71,6 +71,7 @@ pub(crate) struct World {
     pub(crate) faults: BTreeMap<String, String>,
     pub(crate) custodian: Custodian,
     pub(crate) small: SmallModel,
+    pub(crate) readings: BTreeMap<String, Telemetry>,
     pub(crate) folders: BTreeMap<String, Scratch>,
     pub(crate) openers: BTreeSet<String>,
     pub(crate) transfers: BTreeMap<String, (String, String)>,

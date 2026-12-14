@@ -42,7 +42,6 @@ async fn reserve_build_and_agent() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E10"]
 async fn admit_small_server_work() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("small", Role::Worker), ("large", Role::Worker)]).await?;
     sim.act("home", Action::Limit("small", "ram", "4"))?;
@@ -57,7 +56,6 @@ async fn admit_small_server_work() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E11"]
 async fn prefer_powered_worker() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("laptop", Role::Worker), ("worker", Role::Worker)]).await?;
     sim.act("laptop", Action::Measure("power", "battery"))?;
@@ -164,7 +162,6 @@ async fn restore_reservations() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E20"]
 async fn reject_untrusted_capacity() -> Result<(), Box<dyn std::error::Error>> {
     for fault in [
         "stale",

@@ -5,7 +5,6 @@ use orbist_engine::{
     execution::{self, Blocked, Launch, Machine, Need, Station, claim, route},
     work,
 };
-use orbist_net::Transport;
 
 use super::Unsupported;
 use crate::{Sim, world::FAILED};
@@ -78,7 +77,8 @@ impl Sim {
         }
         let names: Vec<String> = self.nodes.keys().cloned().collect();
         let mut fleet = Vec::new();
-        for name in names.iter().filter(|name| **name != self.home) {
+        let home = self.home.clone();
+        for name in names.iter().filter(|name| **name != home) {
             let grants = work::grants(&self.coordinator, name).map_err(|_| FAILED)?;
             let machine = Machine {
                 id: name.as_str(),
@@ -93,11 +93,7 @@ impl Sim {
                 applied: BTreeMap::new(),
                 unsupported: BTreeSet::new(),
             };
-            let peer = self
-                .nodes
-                .get(name)
-                .map(|node| node.transport.local_identity().clone())
-                .ok_or(FAILED)?;
+            let peer = self.claimed(name)?;
             let online = self.world.running(name) && self.world.connected(name, &self.home);
             fleet.push((machine, peer, online));
         }

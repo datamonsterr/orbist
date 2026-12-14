@@ -100,6 +100,8 @@ impl Sim {
     fn holds_worktree(&self, device: &str) -> bool {
         device != self.home
             && self.world.orders.is_empty()
+            && !self.world.folders.contains_key(device)
+            && !self.world.checkpoints.has(device)
             && self.world.assigned.values().any(|worker| worker == device)
     }
 
@@ -250,6 +252,15 @@ impl Sim {
         device: &str,
         record: Record<'_>,
     ) -> Option<Result<Vec<String>, Unsupported>> {
+        self.device_record(device, record)
+            .or_else(|| self.copied_record(device, record))
+    }
+
+    fn device_record(
+        &self,
+        device: &str,
+        record: Record<'_>,
+    ) -> Option<Result<Vec<String>, Unsupported>> {
         let devices = &self.world.devices;
         match record {
             Record::File(name) => devices.worktrees.get(device).map(|worktree| {
@@ -292,7 +303,7 @@ impl Sim {
                 .fenced
                 .get(device)
                 .map(|prior| Ok(vec![prior.clone()])),
-            _ => self.copied_record(device, record),
+            _ => None,
         }
     }
 

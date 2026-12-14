@@ -1,0 +1,13 @@
+{
+  "entries": [
+    {
+      "id": "mobile-local-sample",
+      "kind": "feature",
+      "area": "mobile",
+      "title": "Explore a sample on iOS and Android",
+      "body": "Choose Look around a sample on the join screen to browse tasks and answer cards locally without pairing a computer.",
+      "docsPages": []
+    }
+  ],
+  "exclusions": []
+}

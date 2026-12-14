@@ -101,7 +101,7 @@ struct PhonePushTests {
             <?xml version="1.0" encoding="UTF-8"?>
             <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
             <plist version="1.0"><dict><key>AppIDName</key><string>Orbist</string>
-            <key>Entitlements</key><dict><key>application-identifier</key><string>ORBISTTEST.com.orbist.app</string>
+            <key>Entitlements</key><dict><key>application-identifier</key><string>ORBISTTEST.dev.orbist.ios</string>
             <key>aps-environment</key><string>\(aps)</string></dict></dict></plist>
             """.utf8) + Data([0xa0, 0x82, 0x0e, 0x01])
         }

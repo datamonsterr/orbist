@@ -5,9 +5,10 @@ plugins {
     alias(libs.plugins.baselineprofile)
 }
 
-// Release signing is opt-in with a PKCS12 upload key.
+// Play signing takes precedence over the optional PKCS12 upload key.
 val releaseVersionCode = providers.gradleProperty("orbist.versionCode").map(String::toInt)
 val releaseVersionName = providers.gradleProperty("orbist.versionName")
+val playKeystore = providers.environmentVariable("ANDROID_KEYSTORE_PATH")
 val uploadKeystore = providers.environmentVariable("ORBIST_UPLOAD_KEYSTORE")
 val uploadKeyPassword = providers.environmentVariable("ORBIST_UPLOAD_KEY_PASSWORD")
 
@@ -19,7 +20,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "com.orbist.app"
+        applicationId = "dev.orbist.android"
         minSdk = 29
         // Play requires apps to target API level 36 from August 31, 2026.
         targetSdk = 36
@@ -31,7 +32,15 @@ android {
     buildFeatures { compose = true }
 
     signingConfigs {
-        if (uploadKeystore.isPresent) {
+        if (playKeystore.isPresent) {
+            create("upload") {
+                storeFile = file(playKeystore.get())
+                storeType = "JKS"
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").get()
+            }
+        } else if (uploadKeystore.isPresent) {
             create("upload") {
                 storeFile = file(uploadKeystore.get())
                 storeType = "pkcs12"

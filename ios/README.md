@@ -24,6 +24,6 @@ LIBRARY_SEARCH_PATHS="\$(inherited) \"$PWD/ts\"" \
 OTHER_LDFLAGS='$(inherited) -ltailscale_ios -lresolv'
 ```
 
-Signing defaults to off. For a signed archive, pass `CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM="$TEAM_ID"` with a team provisioned for `com.orbist.app`, its `.widget` and `.notifications` extensions and the shared Keychain groups in their entitlements. Device builds use the provisioning prefix. The simulator test configuration embeds disposable identifiers.
+Signing defaults to off. For a signed archive, pass `CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM="$TEAM_ID"` with a team provisioned for `dev.orbist.ios`, its `.widget` and `.notifications` extensions and the shared Keychain groups in their entitlements. Device builds use the provisioning prefix. The simulator test configuration embeds disposable identifiers.
 
 Production push stays off while `PhoneContract.pushRelay` uses the reserved .invalid domain. To deploy push, configure the Orbist HTTPS relay, enable Push Notifications on the app ID, add the corresponding `aps-environment` entitlement to the app and provision it. Isolated simulator push tests use their supplied relay.

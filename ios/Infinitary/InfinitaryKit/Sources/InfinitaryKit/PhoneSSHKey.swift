@@ -8,7 +8,7 @@ import Security
 /// key in this phone's own Keychain, this device only, never synchronized. Only its public line
 /// is ever shown or sent.
 public struct PhoneSSHKey: Sendable {
-    static let service = "com.orbist.app.phone-ssh-key"
+    static let service = "dev.orbist.ios.phone-ssh-key"
     let key: NIOSSHPrivateKey
     init(_ key: NIOSSHPrivateKey) { self.key = key }
 

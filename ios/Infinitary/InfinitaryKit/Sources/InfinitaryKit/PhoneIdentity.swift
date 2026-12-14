@@ -7,7 +7,7 @@ import X509
 public struct PhoneIdentity: @unchecked Sendable {
     public let identity: SecIdentity
     public let certificate: SecCertificate
-    static let label = "com.orbist.app.phone-identity"
+    static let label = "dev.orbist.ios.phone-identity"
 
     public static func loadOrCreate() throws -> PhoneIdentity {
         #if os(iOS)

@@ -153,8 +153,8 @@ struct AddressJoin: Equatable {
     }
 
     // i18n-exempt: system notification names, never shown
-    nonisolated static let standInPathLost = "com.orbist.app.test.path-lost"
-    nonisolated static let standInPathBack = "com.orbist.app.test.path-back"
+    nonisolated static let standInPathLost = "dev.orbist.ios.test.path-lost"
+    nonisolated static let standInPathBack = "dev.orbist.ios.test.path-back"
 
     private func networkChanged(_ seen: String, usable: Bool) {
         // The monitor's first answer is the network the app started on, not a change.

@@ -10,7 +10,7 @@ import os
 struct PhoneColorThemeTrait: UITraitDefinition {
     static let defaultValue: String? = nil
     static let affectsColorAppearance = true
-    static let identifier = "com.orbist.app.color-theme"
+    static let identifier = "dev.orbist.ios.color-theme"
 }
 
 private struct PhoneColorThemeKey: UITraitBridgedEnvironmentKey {

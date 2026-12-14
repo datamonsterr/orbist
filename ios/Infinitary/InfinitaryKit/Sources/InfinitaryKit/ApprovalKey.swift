@@ -37,7 +37,7 @@ public struct ApprovalKey: Sendable, Equatable {
         }
     }
 
-    static let service = "com.orbist.app.secrets-approval"
+    static let service = "dev.orbist.ios.secrets-approval"
     static let account = "approval-key"
     private struct Stored: Codable { let device: String; let key: Data; let enclave: Bool }
 

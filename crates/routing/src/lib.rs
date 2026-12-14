@@ -1,7 +1,7 @@
 pub mod budget;
 pub mod routes;
 
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Task<'a> {
@@ -54,9 +54,9 @@ pub struct Slots {
 }
 
 impl Slots {
-    fn has_lower_utilization_than(self, other: Self) -> bool {
-        u64::from(self.active) * u64::from(other.capacity)
-            < u64::from(other.active) * u64::from(self.capacity)
+    fn compare_utilization(self, other: Self) -> Ordering {
+        (u64::from(self.active) * u64::from(other.capacity))
+            .cmp(&(u64::from(other.active) * u64::from(self.capacity)))
     }
 }
 
@@ -147,33 +147,44 @@ pub enum HoldReason {
 }
 
 #[allow(clippy::missing_errors_doc)]
+pub fn rank<'id>(
+    task: &Task<'_>,
+    workers: &BTreeMap<&'id str, Worker<'_>>,
+) -> Result<Vec<&'id str>, HoldReason> {
+    if let Some(pin) = task.pinned_machine {
+        let (&id, worker) = workers.get_key_value(pin).ok_or(HoldReason::UnknownPin)?;
+        check_eligibility(task, worker)?;
+        return Ok(vec![id]);
+    }
+
+    let mut furthest_hold = HoldReason::NoWorkers;
+    let mut eligible = Vec::new();
+    for (&id, worker) in workers {
+        match check_eligibility(task, worker) {
+            Ok(slots) => eligible.push((id, worker.quality, slots)),
+            Err(reason) => furthest_hold = furthest_hold.max(reason),
+        }
+    }
+    if eligible.is_empty() {
+        return Err(furthest_hold);
+    }
+    eligible.sort_by(|(_, quality, slots), (_, other_quality, other_slots)| {
+        other_quality
+            .cmp(quality)
+            .then_with(|| slots.compare_utilization(*other_slots))
+    });
+    Ok(eligible.into_iter().map(|(id, _, _)| id).collect())
+}
+
+#[allow(clippy::missing_errors_doc)]
 pub fn select_machine<'id>(
     task: &Task<'_>,
     workers: &BTreeMap<&'id str, Worker<'_>>,
 ) -> Result<&'id str, HoldReason> {
-    if let Some(pin) = task.pinned_machine {
-        let (&id, worker) = workers.get_key_value(pin).ok_or(HoldReason::UnknownPin)?;
-        check_eligibility(task, worker)?;
-        return Ok(id);
-    }
-
-    let mut furthest_hold = HoldReason::NoWorkers;
-    let mut selected: Option<(&str, u32, Slots)> = None;
-    for (&id, worker) in workers {
-        match check_eligibility(task, worker) {
-            Ok(slots) => {
-                if selected.is_none_or(|(_, best_quality, best_slots)| {
-                    worker.quality > best_quality
-                        || (worker.quality == best_quality
-                            && slots.has_lower_utilization_than(best_slots))
-                }) {
-                    selected = Some((id, worker.quality, slots));
-                }
-            }
-            Err(reason) => furthest_hold = furthest_hold.max(reason),
-        }
-    }
-    selected.map(|(id, _, _)| id).ok_or(furthest_hold)
+    rank(task, workers)?
+        .into_iter()
+        .next()
+        .ok_or(HoldReason::NoWorkers)
 }
 
 fn check_eligibility(task: &Task<'_>, worker: &Worker<'_>) -> Result<Slots, HoldReason> {

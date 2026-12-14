@@ -130,6 +130,7 @@ pub enum Record<'a> {
     Draft(&'a str),
     Effects,
     Evidence(&'a str),
+    Fallbacks,
     Fenced,
     File(&'a str),
     Focus,
@@ -187,6 +188,9 @@ pub enum Backend {
 
 impl Sim {
     pub fn live(_backend: Backend) -> Result<Self, Unsupported> {
+        if std::env::var("ORBIST_TAILNET").as_deref() != Ok("1") {
+            return Err(Unsupported("tailnet disabled"));
+        }
         Err(Unsupported("live tailnet fleet"))
     }
 }

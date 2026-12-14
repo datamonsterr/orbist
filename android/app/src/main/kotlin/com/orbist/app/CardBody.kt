@@ -7,7 +7,11 @@ import android.graphics.RectF
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.view.ActionMode
+import android.view.Menu
+import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.View
 import android.view.ViewConfiguration
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -113,6 +117,7 @@ class CardBody(
         fun questioned(top: Double, height: Double) {}
         /** The body stopped answering while shown; the card removes it and offers Retry. */
         fun stopped() {}
+        fun picked(note: JsonObject) {}
     }
 
     private val main = Handler(Looper.getMainLooper())
@@ -229,6 +234,75 @@ class CardBody(
         return super.onTouchEvent(event)
     }
 
+    private var annotations: JsonObject? = null
+    private var selectionMode: ActionMode? = null
+
+    // Android clears the selection on finish. Let the frame capture its range first.
+    override fun startActionMode(callback: ActionMode.Callback, type: Int): ActionMode? {
+        if (type != ActionMode.TYPE_FLOATING || annotations == null) return super.startActionMode(callback, type)
+        // Install during preparation, before Android measures the floating toolbar. WebView can rebuild it as handles move.
+        return super.startActionMode(object : ActionMode.Callback2() {
+            private var item: MenuItem? = null
+
+            override fun onCreateActionMode(mode: ActionMode, menu: Menu) = callback.onCreateActionMode(mode, menu)
+
+            override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
+                val changed = callback.onPrepareActionMode(mode, menu)
+                if ((0 until menu.size()).any { menu.getItem(it) === item }) return changed
+                item = menu.add(PhoneCardWords.annotate)
+                return true
+            }
+
+            override fun onActionItemClicked(mode: ActionMode, clicked: MenuItem): Boolean {
+                if (clicked !== item) return callback.onActionItemClicked(mode, clicked)
+                if (!closed && annotations != null) {
+                    selectionMode = mode
+                    evaluateJavascript("window.phoneCard?.annotateSelection()", null)
+                }
+                return true
+            }
+
+            override fun onGetContentRect(mode: ActionMode, view: View, outRect: Rect) {
+                if (callback is ActionMode.Callback2) callback.onGetContentRect(mode, view, outRect)
+                else super.onGetContentRect(mode, view, outRect)
+            }
+
+            override fun onDestroyActionMode(mode: ActionMode) {
+                if (selectionMode === mode) selectionMode = null
+                callback.onDestroyActionMode(mode)
+            }
+        }, type)
+    }
+
+    fun annotate(enabled: Boolean, pointing: Boolean, queued: List<JsonElement>, current: JsonElement?) {
+        val state = if (enabled) PhoneJson.obj(
+            "mode" to JsonPrimitive(pointing && current == null), "queued" to JsonArray(queued), "current" to (current ?: JsonNull),
+        ) else null
+        if (closed || state == annotations) return
+        val clear = annotations?.get("current")?.get("span") != null && current == null
+        annotations = state
+        syncAnnotations(clear)
+    }
+
+    private fun syncAnnotations(clear: Boolean = false) {
+        if (!ready || closed) return
+        val state = JsonObject(annotations.orEmpty() + ("clear" to JsonPrimitive(clear)))
+        evaluateJavascript("window.phoneCard?.annotate(${PhoneJson.write(state)})", null)
+    }
+
+    private var revealId = 0
+    private var onReveal: ((String?) -> Unit)? = null
+
+    fun reveal(note: JsonElement, result: (String?) -> Unit) {
+        if (closed || !ready) return result(PhoneCardWords.unavailableNote)
+        val seq = ++revealId
+        onReveal = result
+        evaluateJavascript(
+            "window.phoneCard.reveal(${PhoneJson.write(note)}).then(where => " +
+                "window.webkit.messageHandlers.cardHost.postMessage({type:'revealed', seq:$seq, where}))", null,
+        )
+    }
+
     fun close() {
         closed = true
         hearing?.let(session::stopHearingReads)
@@ -241,6 +315,9 @@ class CardBody(
 
     /** Parks the body out of sight: it keeps running and drawing, and its card page hears nothing until `rebind`. */
     fun park() {
+        onReveal = null
+        selectionMode = null
+        annotate(false, false, emptyList(), null)
         events = Parked
     }
 
@@ -408,7 +485,33 @@ class CardBody(
                 }
             }
             "mac-only" -> { events.notice(PhoneMessages.`phoneCardsDoThisOn`(`computer` = PhoneMessages.`phoneJoinYourComputer`())); answer(null) }
-            "ready" -> { ready = true; watch.bodyReady(); answer(null) }
+            "ready" -> { ready = true; watch.bodyReady(); if (annotations != null) syncAnnotations(); answer(null) }
+            "annotation-idle" -> { syncAnnotations(); answer(null) }
+            "annotate" -> {
+                val note = payload["note"] as? JsonObject
+                val requested = if (note?.get("span") != null) selectionMode != null else annotations?.get("mode").bool == true
+                if (requested && annotations != null && note != null && note["key"].text != null && note["start"].numeric != null) {
+                    selectionMode?.finish()
+                    selectionMode = null
+                    events.picked(note)
+                }
+                answer(null)
+            }
+            "revealed" -> {
+                if (payload["seq"].numeric == revealId.toDouble()) {
+                    val where = payload["where"]
+                    val top = where["top"].numeric
+                    val height = where["height"].numeric
+                    val callback = onReveal
+                    onReveal = null
+                    if (callback != null) when {
+                        top != null && height != null -> { events.questioned(top, height); callback(null) }
+                        where.text == "missing" -> callback(PhoneCardWords.staleNote)
+                        else -> callback(PhoneCardWords.unavailableNote)
+                    }
+                }
+                answer(null)
+            }
             "claims" -> {
                 // Rectangles alone, which the body's own scripts could post too; that gives a body nothing a canvas over
                 // its whole page does not.

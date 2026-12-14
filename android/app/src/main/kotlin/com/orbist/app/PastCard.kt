@@ -82,7 +82,7 @@ internal fun PastCarried(session: PhoneSession, card: PhoneCard) {
         val notes = carried["notes"].list
         if (notes.isNotEmpty()) {
             Column(Modifier.fillMaxWidth().testTag("past-sent-notes"), verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2)) {
-                notes.forEach { PastNote(it) }
+                notes.forEach { CardNoteRow(it) }
             }
         }
         val names = carried["pictures"].list.mapNotNull { it.text }
@@ -95,15 +95,15 @@ internal fun PastCarried(session: PhoneSession, card: PhoneCard) {
     }
 }
 
-/** One note the choice carried: a bar, the line naming what it points at, then its comment, as a sent note reads in its thread. */
+/** One queued or sent note. A queued preview leaves room for Edit and Remove. */
 @Composable
-private fun PastNote(note: JsonElement) {
+internal fun CardNoteRow(note: JsonElement, queued: Boolean = false, modifier: Modifier = Modifier) {
     val palette = LocalPalette.current
-    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
-        Box(Modifier.width(2.dp).fillMaxHeight().background(palette.lineStrong, RoundedCornerShape(1.dp)))
+    Row(modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Box(Modifier.width(2.dp).fillMaxHeight().background(if (queued) palette.accent else palette.lineStrong, RoundedCornerShape(1.dp)))
         Column(Modifier.padding(start = PhoneTheme.space3), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(PhoneCardWords.noteLabel(note["kind"].text.orEmpty(), note["excerpt"].text.orEmpty()), style = PhoneFonts.caption, color = palette.secondary)
-            Text(note["comment"].text?.takeIf { it.isNotEmpty() } ?: PhoneCardWords.emptyNote, style = PhoneFonts.caption, color = palette.text)
+            Text(noteLabel(note), style = PhoneFonts.caption, color = palette.secondary, maxLines = if (queued) 1 else Int.MAX_VALUE)
+            Text(noteComment(note), style = PhoneFonts.caption, color = palette.text, maxLines = if (queued) 2 else Int.MAX_VALUE)
         }
     }
 }

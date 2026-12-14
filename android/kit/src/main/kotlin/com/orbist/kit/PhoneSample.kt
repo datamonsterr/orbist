@@ -48,7 +48,7 @@ class PhoneSampleHome(now: Long = System.currentTimeMillis(), private val wall: 
                     "t" to JsonPrimitive("welcome"), "epoch" to JsonPrimitive("sample"), "seq" to JsonPrimitive(sequence),
                     "catchUp" to JsonPrimitive("reload"), "access" to JsonPrimitive("full"),
                     "protocolVersion" to JsonPrimitive(PhoneContract.version), "name" to JsonPrimitive(mac.name),
-                    "changes" to JsonArray(emptyList()),
+                    "changes" to JsonArray(listOf(JsonPrimitive(PhoneContract.cardAnnotations))),
                 ))
                 "invoke" -> {
                     val id = frame["id"].whole
@@ -109,7 +109,8 @@ class PhoneSampleHome(now: Long = System.currentTimeMillis(), private val wall: 
                 val words = args.getOrNull(1)["text"].text.orEmpty()
                 val at = JsonPrimitive(wall())
                 threads[card] = threads[card].orEmpty() + listOf(
-                    PhoneJson.obj("who" to JsonPrimitive("captain"), "text" to JsonPrimitive(words), "at" to at),
+                    PhoneJson.obj("who" to JsonPrimitive("captain"), "text" to JsonPrimitive(words), "at" to at,
+                        "notes" to args.getOrNull(1)["notes"]),
                     PhoneJson.obj("who" to JsonPrimitive("firstmate"), "text" to JsonPrimitive(PhoneMessages.`phoneSampleReply`()), "at" to at),
                 )
                 return listOf(result(none), push("inf:cards:thread", thread(card)))

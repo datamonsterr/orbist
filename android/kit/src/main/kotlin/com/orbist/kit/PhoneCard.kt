@@ -123,7 +123,7 @@ class PhoneCard private constructor(val value: JsonObject) {
             "panelCard" to PhoneJson.obj("panel" to JsonPrimitive(entry.panel), "id" to JsonPrimitive(entry.id), "revision" to JsonPrimitive(entry.revision)),
         ))
 
-        fun canSendReply(text: String): Boolean = text.isNotBlank() && text.length <= PhoneLimits.reply
+        fun canSendReply(text: String, hasNotes: Boolean = false): Boolean = (hasNotes || text.isNotBlank()) && text.length <= PhoneLimits.reply
 
         /**
          * A plan card's Critique (#426): its press starts a critique and leaves the card up for its choice, so it is

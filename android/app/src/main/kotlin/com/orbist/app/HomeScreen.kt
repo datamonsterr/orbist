@@ -75,6 +75,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.onPlaced
 import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
@@ -108,7 +109,6 @@ import com.orbist.kit.PhoneCatchUp
 import com.orbist.kit.PhoneDraftSync
 import com.orbist.kit.PhoneError
 import com.orbist.kit.PhoneIntent
-import com.orbist.kit.PhoneIntentLedger
 import com.orbist.kit.PhoneJson
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhoneNewWalk
@@ -184,7 +184,7 @@ fun HomeStage(
         }
     }
     // An empty stage is the crew's: the scene draws under the whole window and this frame lines it up (`CrewStage`).
-    if (stage.isEmpty()) CrewStage(session, scene, focus, modifier.fillMaxWidth(), frosted, openTask) else CardRow(session, stage, bodies, modifier, panels, pagerKeys, keeper, typing, pagerAside, snug, inView, onHidePast)
+    if (stage.isEmpty()) CrewStage(session, scene, focus, modifier.fillMaxWidth(), frosted, openTask) else CardRow(session, stage, focus, bodies, modifier, panels, pagerKeys, keeper, typing, pagerAside, snug, inView, onHidePast)
 }
 
 /** The stage's rule: cards awaiting their author leave it unless sent back, and cards put aside wait on their task's row. */
@@ -285,7 +285,7 @@ class PagerKeys {
  */
 @Composable
 private fun CardRow(
-    session: PhoneSession, stage: List<PhoneCard>, bodies: MutableMap<String, Int>, modifier: Modifier, panels: PanelsModel?, pagerKeys: PagerKeys?, keeper: CardBodyKeeper?,
+    session: PhoneSession, stage: List<PhoneCard>, project: String?, bodies: MutableMap<String, Int>, modifier: Modifier, panels: PanelsModel?, pagerKeys: PagerKeys?, keeper: CardBodyKeeper?,
     typing: CardTyping?, pagerAside: Boolean, snug: Boolean, inView: (PhoneCard?) -> Unit, onHidePast: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -377,7 +377,7 @@ private fun CardRow(
                 // A panel's card is drawn by its panel's card view, and only while it is the card shown.
                 if (card.panelEntryId != null && panels != null) PanelCardPage(panels, card.id, shown = pager.currentPage == index)
                 else CardPage(
-                    session, card, shown = pager.currentPage == index, keepsBody = abs(pager.currentPage - index) <= neighbours, bodies, keeper, typing, snug,
+                    session, card, project, shown = pager.currentPage == index, keepsBody = abs(pager.currentPage - index) <= neighbours, bodies, keeper, typing, snug,
                     atRest = !departing && pager.settledPage == index && !pager.isScrollInProgress, onRead = { walk = walk.reading(card) }, onHidePast = onHidePast,
                 )
             }
@@ -448,7 +448,7 @@ private fun NewCards(count: Int, onPress: () -> Unit) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun CardPage(
-    session: PhoneSession, card: PhoneCard, shown: Boolean, keepsBody: Boolean, bodies: MutableMap<String, Int>, keeper: CardBodyKeeper?, typing: CardTyping?, snug: Boolean,
+    session: PhoneSession, card: PhoneCard, project: String?, shown: Boolean, keepsBody: Boolean, bodies: MutableMap<String, Int>, keeper: CardBodyKeeper?, typing: CardTyping?, snug: Boolean,
     atRest: Boolean = shown, onRead: () -> Unit = {}, onHidePast: () -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -538,6 +538,22 @@ private fun CardPage(
     val ticks = bring?.let { b -> bringTicked?.takeIf { it.first == b.pass }?.second ?: b.ticked }.orEmpty()
     // The reply to a crewmate's ask is typed only after Chat, never in a plain field beside the masked one.
     var chatting by remember(card.id) { mutableStateOf(false) }
+    val queued by drafts.notes.collectAsState()
+    val notes = if (card.isPast) emptyList() else queued[card.id].orEmpty()
+    val takesReply = !card.isPast && (ask == null || chatting)
+    val canAnnotate = takesReply && session.cardNotes && drawsBody
+    val focusManager = LocalFocusManager.current
+    var pointing by remember(card.lifecycleId, card.offerId) { mutableStateOf(false) }
+    var pick by remember(card.lifecycleId) { mutableStateOf<JsonObject?>(null) }
+    val pickNote by rememberUpdatedState<(JsonObject) -> Unit> { note ->
+        if (shown && canAnnotate && pick == null && !busy) {
+            pick = note
+            pointing = false
+        }
+    }
+    fun reveal(note: JsonElement, result: (String?) -> Unit) {
+        drewBody?.reveal(note, result) ?: result(PhoneCardWords.unavailableNote)
+    }
     val chatFocus = remember { FocusRequester() }
     var problem by remember(card.id) { mutableStateOf<String?>(null) }
 
@@ -742,19 +758,10 @@ private fun CardPage(
 
     fun send() {
         val text = reply.trim()
-        if (!PhoneCard.canSendReply(text) || unread()) return
-        val before = PhoneIntentLedger.captainMessages(threads[card.id])
-        drafts.type(card.id, "")
-        session.launch {
-            runCatching {
-                session.change(
-                    PhoneIntent.Kind.Reply(card.id, text, before), PhoneCardRequest.`reply`,
-                    listOf(JsonPrimitive(card.id), PhoneJson.obj("text" to JsonPrimitive(text), "answers" to JsonArray(answers())),
-                        submission(), JsonPrimitive(false)),
-                    restore = { drafts.type(card.id, text) }, taps = true,
-                )
-            }
-        }
+        if (!PhoneCard.canSendReply(text, notes.isNotEmpty()) || unread() || refusal != null) return
+        if (notes.isNotEmpty() && !session.cardNotes) return
+        pointing = false
+        session.sendCardReply(card, reply, answers(), project, notes, submission())
     }
 
     fun putAside() {
@@ -822,6 +829,14 @@ private fun CardPage(
             }
         }
         if (card.isPast) PastEnding(card)
+        if (canAnnotate) {
+            Box(Modifier.padding(horizontal = PhoneTheme.space4)) {
+                PhoneButton(PhoneCardWords.pointAt, chosen = pointing, enabled = !busy && drewBody != null, tag = "point-at") {
+                    pointing = !pointing
+                    if (pointing) focusManager.clearFocus()
+                }
+            }
+        }
         val bodyHeight = if (height > 0) height.dp else 48.dp
         // A revision keeps the card's id, and the body is built with the card it mounts and the offer its own choices
         // send. The computer gives a card a new offer whenever anything it shows changes, so a new offer, lifecycle,
@@ -846,6 +861,7 @@ private fun CardPage(
                         bodyRead(reading)
                         if (!card.isPast) reading["answers"]?.let { drafts.read(card.id, it) }
                     }
+                    override fun picked(note: JsonObject) { pickNote(note) }
                     override fun draft(text: String) { drafts.type(card.id, text) }
                     override fun link(uri: android.net.Uri) { runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, uri)) } }
                     override fun notice(words: String) { session.say(words, card.id) }
@@ -881,7 +897,11 @@ private fun CardPage(
             },
             // A card its author ended keeps its offer, so the same body stays and only stops its live reads. A body's
             // watchdog counts only while its card is at the front.
-            update = { it.declare(card); it.front = front },
+            update = {
+                it.declare(card)
+                it.front = front
+                it.annotate(canAnnotate && shown && !busy, pointing, notes, pick)
+            },
             onRelease = { body ->
                 if (drewBody === body) drewBody = null
                 drawnBody.compareAndSet(body, null)
@@ -905,7 +925,7 @@ private fun CardPage(
             ApprovalFoot(card, use, secrets, computer, enabled, ::decide)
         } else {
             CardChoices(
-                card, reading, enabled = enabled, onChoose = ::choose, onNoteDone = ::noteDone,
+                card, reading, enabled = enabled && notes.isEmpty(), onChoose = ::choose, onNoteDone = ::noteDone,
                 waiting = if (bring != null && ticks.isEmpty()) card.actions.filter(PhoneSecretBring::isBring).mapNotNull { it["id"].text }.toSet() else emptySet(),
                 leading = if (ask != null && !chatting) {
                     { PhoneButton(PhoneCardWords.chat, enabled = refusal == null, tag = "card-chat") { chatting = true } }
@@ -917,15 +937,31 @@ private fun CardPage(
             Text(it, style = PhoneFonts.callout, color = palette.warning,
                 modifier = Modifier.padding(horizontal = PhoneTheme.space4, vertical = PhoneTheme.space2).testTag("card-error"))
         }
-        if (!card.isPast && (ask == null || chatting)) {
+        if (takesReply) {
+            if (notes.isNotEmpty()) {
+                Text(if (session.cardNotes) PhoneMessages.shellCardNotesFirst() else PhoneCardWords.unavailableNote,
+                    style = PhoneFonts.caption, color = palette.secondary, modifier = Modifier.padding(horizontal = PhoneTheme.space4))
+                QueuedNotes(notes, canAnnotate && !busy, ::reveal, edit = { note ->
+                    if (note in drafts.notes.value[card.id].orEmpty()) pickNote(note)
+                }, remove = { note -> drafts.note(card.id, drafts.notes.value[card.id].orEmpty() - note) })
+            }
             ReplyRow(
-                reply, refusal, onType = { drafts.type(card.id, it) }, onSend = ::send, focus = chatFocus,
+                reply, refusal, canSend = PhoneCard.canSendReply(reply.trim(), notes.isNotEmpty()) && (notes.isEmpty() || session.cardNotes),
+                onType = { drafts.type(card.id, it) }, onSend = ::send, focus = chatFocus,
                 onFocus = { replyFocused = it }, onPlaced = { placed -> placedIn(placed)?.let { replyAt = it } }, room = replyRoom,
             )
             if (ask != null) LaunchedEffect(Unit) { chatFocus.requestFocus() }
         }
-        (if (card.isPast) card.value else threads[card.id])?.let { Thread(session, it) }
+        (if (card.isPast) card.value else threads[card.id])?.let { Thread(session, it, if (card.isPast) null else ::reveal) }
         Spacer(Modifier.height(PhoneTheme.space3 + if (runsFurther) PhoneTheme.space4 else 0.dp))
+    }
+    if (shown && takesReply) pick?.let { note ->
+        val target = notes.firstOrNull { sameTarget(it, note) }
+        val original = remember(note) { target }
+        NoteEditor(note, changed = target != original, cancel = { pick = null }) { written ->
+            drafts.note(card.id, drafts.notes.value[card.id].orEmpty().queuing(written))
+            pick = null
+        }
     }
     presentation?.let { CardPresentation(it, session) { presentation = null } }
     expansion?.let { opened ->
@@ -1008,7 +1044,7 @@ internal fun CardChoices(
  */
 @Composable
 private fun ReplyRow(
-    words: String, refusal: String?, onType: (String) -> Unit, onSend: () -> Unit, focus: FocusRequester,
+    words: String, refusal: String?, canSend: Boolean, onType: (String) -> Unit, onSend: () -> Unit, focus: FocusRequester,
     onFocus: (Boolean) -> Unit, onPlaced: (LayoutCoordinates) -> Unit, room: Dp,
 ) {
     val palette = LocalPalette.current
@@ -1019,14 +1055,14 @@ private fun ReplyRow(
                 modifier = Modifier.padding(end = 0.dp).heightIn(max = room).focusRequester(focus).onFocusChanged { onFocus(it.isFocused) },
             )
             IconButton(
-                onClick = onSend, enabled = refusal == null && words.isNotBlank(),
+                onClick = onSend, enabled = refusal == null && canSend,
                 modifier = Modifier.align(Alignment.CenterEnd).size(48.dp).testTag("card-send")
                     .semantics { contentDescription = PhoneMessages.`phoneCardsSendReply`() },
             ) {
                 Box(
-                    Modifier.size(32.dp).background(if (words.isNotBlank()) palette.accent else palette.line, CircleShape),
+                    Modifier.size(32.dp).background(if (canSend) palette.accent else palette.line, CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { Icon(PhoneIcons.send, contentDescription = null, tint = if (words.isNotBlank()) palette.onAccent else palette.muted, modifier = Modifier.size(16.dp)) }
+                ) { Icon(PhoneIcons.send, contentDescription = null, tint = if (canSend) palette.onAccent else palette.muted, modifier = Modifier.size(16.dp)) }
             }
         }
         refusal?.let { Text(it, style = PhoneFonts.caption, color = palette.secondary, modifier = Modifier.padding(top = 4.dp).testTag("changes-off")) }
@@ -1035,7 +1071,7 @@ private fun ReplyRow(
 
 /** The card's thread: the person's words at the trailing side, marked Sending until the computer's thread carries them. */
 @Composable
-private fun Thread(session: PhoneSession, thread: JsonElement) {
+private fun Thread(session: PhoneSession, thread: JsonElement, reveal: ((JsonElement, (String?) -> Unit) -> Unit)?) {
     val palette = LocalPalette.current
     val messages = thread["messages"].list
     if (messages.isEmpty()) return
@@ -1043,19 +1079,26 @@ private fun Thread(session: PhoneSession, thread: JsonElement) {
         Text(PhoneMessages.`cardThreadLabel`(), style = PhoneFonts.micro, color = palette.secondary)
         for (message in messages) {
             val mine = message["who"].text == "captain"
-            if (message["text"].text == null) continue
+            val notes = message["notes"].list
+            if (message["text"].text == null && notes.isEmpty()) continue
             // A captain's line shows their own words, with what they sent drawn apart (`sent-pictures`, `sent-files`).
             val sent = if (mine) PhoneSentPictures.of(message["sent"]) else null
             val files = if (mine) PhoneSentFile.list(message["files"]) else emptyList()
             val text = PhoneSentLine.words(message)
             Column(Modifier.fillMaxWidth().padding(top = PhoneTheme.space2), horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
                 verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                if (text.isNotEmpty() || (sent == null && files.isEmpty())) Text(
+                if (text.isNotEmpty() || (sent == null && files.isEmpty() && notes.isEmpty())) Text(
                     text, style = PhoneFonts.callout, color = palette.text,
                     modifier = Modifier.widthIn(max = 420.dp)
                         .background(if (mine) palette.accentDim else palette.panel, RoundedCornerShape(PhoneTheme.controlRadius))
                         .padding(horizontal = PhoneTheme.space3, vertical = PhoneTheme.space2),
                 )
+                for (note in notes) {
+                    var error by remember(note) { mutableStateOf<String?>(null) }
+                    CardNoteRow(note, modifier = if (reveal == null) Modifier else Modifier.testTag("thread-note").heightIn(min = 48.dp)
+                        .clickable { reveal(note) { error = it } })
+                    error?.let { Text(it, style = PhoneFonts.caption, color = palette.warning) }
+                }
                 SentRows(session, sent, files)
                 if (message["sending"].flag) Text(PhoneMessages.`phoneCommonSending`(), style = PhoneFonts.micro, color = palette.muted)
             }

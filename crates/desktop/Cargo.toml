@@ -9,15 +9,17 @@ name = "orbist"
 path = "src/main.rs"
 
 [features]
-snapshot = ["gpui/test-support", "gpui_platform/test-support", "dep:image"]
+snapshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
 anyhow = "1"
 gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui-component = "0.13"
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "wayland", "x11"] }
-image = { version = "0.25", default-features = false, features = ["png"], optional = true }
+image = { version = "0.25", default-features = false, features = ["png"] }
 qrcodegen = "1.8"
+resvg = { version = "0.49", default-features = false }
+tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [dev-dependencies]
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }

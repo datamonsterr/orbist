@@ -1,6 +1,7 @@
 #![allow(clippy::missing_errors_doc)]
 
 pub mod assets;
+pub mod brand;
 pub mod card;
 pub mod cases;
 pub mod deck;

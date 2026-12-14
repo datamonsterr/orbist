@@ -13,12 +13,12 @@ use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Device,
-    DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
+    Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
     IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend,
     ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings, ProjectSource,
     REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
-    SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, UsageBoard, UsageSource,
+    SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource,
     WorkShare, cycle_panel, default_panels, move_panel,
 };
 
@@ -189,6 +189,32 @@ impl Home {
         )
         .into_iter()
         .next()
+    }
+
+    fn turns(&self, task: &str) -> Vec<Turn> {
+        let observed = report(
+            desktop::turns(&self.coordinator(), task),
+            "read the observed turns",
+        );
+        let total: u64 = observed.iter().map(|turn| turn.tokens).sum();
+        observed
+            .into_iter()
+            .map(|turn| Turn {
+                tokens: turn.tokens.to_string(),
+                share: share(turn.tokens, total),
+                message: turn.message,
+                calls: turn
+                    .calls
+                    .into_iter()
+                    .map(|call| Call {
+                        tool: call.tool,
+                        args: call.arguments,
+                        cost: String::new(),
+                        failed: call.failed,
+                    })
+                    .collect(),
+            })
+            .collect()
     }
 
     fn integration(&self, name: &str) -> Option<desktop::Listed> {
@@ -663,9 +689,8 @@ impl IntegrationSource for Home {
             desktop::identity_of(&self.coordinator()),
             "read the commit identity",
         );
-        let (name, email) = author.map_or_else(Default::default, |author| {
-            (author.name, author.email)
-        });
+        let (name, email) =
+            author.map_or_else(Default::default, |author| (author.name, author.email));
         Identity {
             name,
             email,
@@ -929,6 +954,7 @@ impl ObserveSource for Home {
         traced
             .into_iter()
             .map(|trace| {
+                let turns = self.turns(&trace.task.id.0);
                 let routed = trace.routed;
                 Trace {
                     key: trace.task.id.0,
@@ -942,7 +968,7 @@ impl ObserveSource for Home {
                     duration: String::new(),
                     input: trace.task.input,
                     output: trace.evidence.join("\n"),
-                    turns: Vec::new(),
+                    turns,
                     done: trace.finished.then(|| tr!("Finished").to_owned()),
                 }
             })

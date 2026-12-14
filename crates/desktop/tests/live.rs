@@ -14,8 +14,8 @@ use orbist_desktop::live::{Home, LiveWorkspace};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{
-    AutomationSource, IntegrationSource, ModelSource, ProjectSource, RunbookSource, SecretSource,
-    UsageSource,
+    AutomationSource, IntegrationSource, ModelSource, ObserveSource, ProjectSource, RunbookSource,
+    SecretSource, UsageSource,
 };
 use orbist_desktop::ui::Shell;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
@@ -395,4 +395,60 @@ fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
     first.dismiss_proposal();
     assert_eq!(first.proposal(), None);
     assert_eq!(first.runbooks().len(), 1);
+}
+
+#[test]
+fn a_trace_lists_the_turns_the_engine_observed() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    assert!(LiveWorkspace::new(Rc::clone(&first)).ask(&notes, "index the field notes"));
+    let task = work::tasks(
+        &first.coordinator(),
+        NavigationTarget::Project(ProjectId(1)),
+    )
+    .expect("readable tasks")
+    .remove(0)
+    .id
+    .0;
+    {
+        let mut engine = first.coordinator();
+        spend(
+            &mut desktop::Journal(&mut engine),
+            "work account",
+            &task,
+            400,
+        )
+        .expect("a charge");
+        for (message, tokens) in [("reading the notes", 100), ("writing the index", 300)] {
+            let turn = desktop::Turn {
+                message: message.into(),
+                tokens,
+                calls: vec![desktop::Call {
+                    tool: "read".into(),
+                    arguments: "notes.md".into(),
+                    failed: tokens == 300,
+                }],
+            };
+            desktop::record_turn(&mut engine, &task, &turn).expect("a turn");
+        }
+    }
+    let trace = first.traces().remove(0);
+    let turns: Vec<_> = trace
+        .turns
+        .iter()
+        .map(|turn| (turn.message.as_str(), turn.tokens.as_str(), turn.share))
+        .collect();
+    assert_eq!(
+        turns,
+        [
+            ("reading the notes", "100", 25),
+            ("writing the index", "300", 75)
+        ]
+    );
+    let call = &trace.turns[1].calls[0];
+    assert_eq!(
+        (call.tool.as_str(), call.args.as_str(), call.failed),
+        ("read", "notes.md", true)
+    );
 }

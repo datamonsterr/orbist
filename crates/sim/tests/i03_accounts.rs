@@ -77,7 +77,6 @@ async fn reject_foreign_reader() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E16"]
 async fn bind_antigravity_roles() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     for account in ["personal", "team"] {
@@ -124,7 +123,6 @@ async fn bind_antigravity_roles() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E17"]
 async fn recheck_project_scope() -> Result<(), Box<dyn std::error::Error>> {
     for (project, narrow) in [("alpha", false), ("beta", false), ("alpha", true)] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
@@ -158,7 +156,6 @@ async fn recheck_project_scope() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I03-E18"]
 async fn isolate_model_refresh() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     for account in ["old", "new"] {

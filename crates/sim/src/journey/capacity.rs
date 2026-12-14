@@ -70,6 +70,8 @@ impl Sim {
                 .collect()),
             Record::Selection(task) => self.selected(device, task),
             Record::DiscoveredDrivers => self.discovered_drivers(),
+            Record::RoleBinding(role) => self.role_bound(role),
+            Record::AvailableModels(account) => self.available_models(account),
             Record::Driver(agent) => self.driver_command_of(agent),
             Record::ExternalProcesses => self.external_processes(device),
             Record::Journal(task) => return self.bound_trail(task).transpose(),

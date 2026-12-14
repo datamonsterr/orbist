@@ -20,6 +20,7 @@ mod profile;
 mod provision;
 mod quota;
 mod routing;
+mod scope;
 mod scrub;
 mod settings;
 mod system;
@@ -84,6 +85,10 @@ pub use routing::{
     report_telemetry, reservations, route, routed, selection, set_backlog, set_capacity,
     set_context, set_demand, set_selection, set_terms, shortfall, telemetry, terms,
     withdraw_account,
+};
+pub use scope::{
+    RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
+    set_task_project, set_use_on,
 };
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{

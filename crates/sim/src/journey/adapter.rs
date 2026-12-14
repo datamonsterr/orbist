@@ -52,10 +52,12 @@ fn refusal(error: BindError) -> Result<String, Unsupported> {
 }
 
 impl Sim {
-    fn adapts(&self) -> Result<bool, Unsupported> {
+    fn adapts(&self, task: &str) -> Result<bool, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
         let adapter = setting(&journal, "adapter").map_err(|_| FAILED)?;
-        Ok(adapter.value.as_deref() == Some("SO") || self.native_driver()?.is_some())
+        Ok(adapter.value.as_deref() == Some("SO")
+            || self.native_driver()?.is_some()
+            || selection(&journal, task).map_err(|_| FAILED)?.is_some())
     }
 
     fn offered(&mut self, machine: &str) -> Result<Offer, Unsupported> {
@@ -79,7 +81,7 @@ impl Sim {
         task: &str,
         pinned: Option<&str>,
     ) -> Result<Option<String>, Unsupported> {
-        if !self.adapts()? {
+        if !self.adapts(task)? {
             return Ok(None);
         }
         let journal = self.world.journal(&self.world.home)?;
@@ -98,7 +100,7 @@ impl Sim {
         task: &str,
         routed: &Routed,
     ) -> Result<Result<Vec<Change>, String>, Unsupported> {
-        if !self.adapts()? {
+        if !self.adapts(task)? {
             return Ok(Ok(Vec::new()));
         }
         if let Some(refused) = self.incompatible(&routed.machine)? {
@@ -126,7 +128,7 @@ impl Sim {
         task: &str,
         machine: &str,
     ) -> Result<Option<String>, Unsupported> {
-        if !self.adapts()? {
+        if !self.adapts(task)? {
             return Ok(None);
         }
         let offer = self.offered(machine)?;

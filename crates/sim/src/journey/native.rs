@@ -1,8 +1,9 @@
 use std::path::Path;
 
 use orbist_engine::execution::{
-    Harness, Installed, agent_launches, discovered, driver_name, launch_agent, record_discovery,
-    record_login, setting,
+    Harness, Installed, RoleBinding, Selection, account_models, agent_launches, bind_role,
+    discovered, driver_name, launch_agent, list_account_models, record_discovery, record_login,
+    role_binding, selection, set_selection, set_task_project, set_use_on, setting,
 };
 
 use super::{Action, Unsupported};
@@ -48,6 +49,38 @@ impl Sim {
                 let mut journal = self.world.journal(&self.world.home)?;
                 launch_agent(&mut journal, Path::new(""), agent, account).map_err(|_| FAILED)?;
             }
+            Action::BindRole(role, driver, account, model) => {
+                self.bind(role, driver, account, model)?;
+            }
+            Action::Turn(role, _) if self.bound_role(role)?.is_some() => {
+                self.release(role)?;
+                self.launch(role, None)?;
+            }
+            Action::UseOn(account, project) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                set_use_on(&mut journal, account, &[project]).map_err(|_| FAILED)?;
+            }
+            Action::ProjectTask(task, project) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                set_task_project(&mut journal, task, project).map_err(|_| FAILED)?;
+            }
+            Action::ModelList(account, model) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                list_account_models(&mut journal, account, &[model]).map_err(|_| FAILED)?;
+            }
+            Action::SwitchModel(task, model) if self.owners(task).is_empty() => {
+                let journal = self.world.journal(&self.world.home)?;
+                let Some(chosen) = selection(&journal, task).map_err(|_| FAILED)? else {
+                    return Ok(false);
+                };
+                self.tune(&format!("model:{}", chosen.account), model)?;
+                let mut journal = self.world.journal(&self.world.home)?;
+                let chosen = Selection {
+                    model: model.to_owned(),
+                    ..chosen
+                };
+                set_selection(&mut journal, task, &chosen).map_err(|_| FAILED)?;
+            }
             _ => return Ok(false),
         }
         Ok(true)
@@ -70,6 +103,54 @@ impl Sim {
         }
         listed.sort();
         Ok(listed)
+    }
+
+    fn bound_role(&self, role: &str) -> Result<Option<RoleBinding>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        role_binding(&journal, role).map_err(|_| FAILED)
+    }
+
+    fn bind(
+        &mut self,
+        role: &str,
+        driver: &str,
+        account: &str,
+        model: &str,
+    ) -> Result<(), Unsupported> {
+        let machine = self
+            .world
+            .signed_in
+            .iter()
+            .find(|(_, known)| known == account)
+            .map(|(machine, _)| machine.clone())
+            .ok_or(Unsupported("signed-out account"))?;
+        self.tune(&format!("model:{account}"), model)?;
+        let mut journal = self.world.journal(&self.world.home)?;
+        let binding = RoleBinding {
+            driver: driver.to_owned(),
+            account: account.to_owned(),
+            model: model.to_owned(),
+        };
+        bind_role(&mut journal, role, &binding).map_err(|_| FAILED)?;
+        let chosen = Selection {
+            machine,
+            account: account.to_owned(),
+            model: model.to_owned(),
+        };
+        set_selection(&mut journal, role, &chosen).map_err(|_| FAILED)
+    }
+
+    pub(super) fn role_bound(&self, role: &str) -> Result<Vec<String>, Unsupported> {
+        Ok(self.bound_role(role)?.map_or_else(Vec::new, |bound| {
+            vec![bound.driver, bound.account, bound.model]
+        }))
+    }
+
+    pub(super) fn available_models(&self, account: &str) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        Ok(account_models(&journal, account)
+            .map_err(|_| FAILED)?
+            .unwrap_or_default())
     }
 
     pub(super) fn driver_command_of(&self, agent: &str) -> Result<Vec<String>, Unsupported> {

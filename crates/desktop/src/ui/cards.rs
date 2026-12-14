@@ -1192,12 +1192,12 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
         .width()
         .max(least)
         .min(f32::from(viewport.width) - 24.0);
-    let top = match (shell.deck.maximized(), wide) {
-        (true, _) => 24.0,
-        (false, true) => 40.0,
+    let top = match (wide, shell.deck.maximized()) {
+        (true, _) => 8.0,
+        (false, true) => 24.0,
         (false, false) => 64.0,
     };
-    let reserve = top + 166.0;
+    let reserve = top + 176.0;
     let height = (f32::from(viewport.height) - reserve).max(240.0);
     let trailing = match (current, view) {
         (Some(_), CardView::List) => Some(put_every(shell, cx).into_any_element()),

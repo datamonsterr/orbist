@@ -1,6 +1,6 @@
 # Orbist release plan
 
-[Product case N08](product.md#n08) covers distribution and upgrades. Foundation releases contain Rust library source. There is no desktop executable, native phone app, deployed site or running updater in this checkout.
+[Product case N08](product.md#n08) covers distribution and upgrades. Foundation releases ship source. This checkout includes [native iOS and Android apps and a Rust companion](mobile.md). Desktop binaries, site deployment and automatic updates remain pending.
 
 Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins, staged store testing, crew drain and channel protections. Orbist uses one Python 3 standard-library generator for every audience. One Astro site serves the landing page and docs. Verified installers cover desktop and headless machines. Automatic installation requires a separate opt-in.
 
@@ -26,7 +26,7 @@ CI runs `scripts/release-notes.py whats-new-md --out site/src/content/docs/docs/
 
 ## Pillar 3 · Installation and phones
 
-After the first Pages deployment from `main`, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) will support these commands. Review the scripts before granting execution. For non-interactive automation, pipe to `sh -s -- --yes` or invoke the downloaded PowerShell script with `-Yes`. Today run the local files with `--dry-run` or `-DryRun`. For a library build clone the repository, enter it and run `cargo build --locked --workspace`.
+After the first Pages deployment from `main`, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) will support these commands. Review the scripts before granting execution. For non-interactive automation, pipe to `sh -s -- --yes` or invoke the downloaded PowerShell script with `-Yes`. Today run the local files with `--dry-run` or `-DryRun`. For a Rust workspace build clone the repository, enter it and run `cargo build --locked --workspace`.
 
 ```sh
 curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh

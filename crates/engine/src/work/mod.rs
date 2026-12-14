@@ -6,6 +6,7 @@ mod notifications;
 mod projects;
 mod questions;
 mod retention;
+mod turns;
 
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
@@ -30,3 +31,6 @@ pub use projects::{
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
+pub use turns::{
+    Attached, Binding, attach, checkpoint_turn, expire_session, finish_turn, turn_completed,
+};

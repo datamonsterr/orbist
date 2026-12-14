@@ -1,6 +1,7 @@
 use std::collections::BTreeMap;
 
 use orbist_engine::execution::{Refused, Request, Scrubber, held_reason, payload, redeem, setting};
+use orbist_engine::work::Attached;
 use orbist_fleet::{CONSENT_GATE, CustodyError, Handle, approvals};
 use orbist_net::Transport;
 use orbist_policy::Permission;
@@ -19,6 +20,7 @@ pub(crate) mod operations;
 pub(crate) mod recovery;
 pub(crate) mod settings;
 pub(crate) mod steering;
+mod turns;
 mod work;
 
 #[derive(Debug, thiserror::Error)]
@@ -321,6 +323,8 @@ impl Sim {
             Action::Invoke(task, effect)
                 if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? => {}
             Action::CreateProject(name, summary) => self.create_project(name, summary)?,
+            Action::Turn(task, text) => self.turn(device, task, text)?,
+            Action::ExpireSession(actor) => self.expire_session(actor)?,
             Action::Steer(task, text) => self.steer(device, task, text)?,
             Action::Deliver(task) => self.deliver_steering(task)?,
             Action::SwitchModel(task, _) => self.switch_model(task)?,
@@ -454,6 +458,19 @@ impl Sim {
             Record::Applied(name) => world.applied(device, name),
             Record::Conflict(name) => world.conflicts(device, name),
             Record::Brief => self.briefed(device),
+            Record::Completed => self.completed(),
+            Record::Conversation(task) if world.turns.contains_key(task) => {
+                Ok(match self.attached(task)? {
+                    Some(Attached::Warm(history)) => history,
+                    _ => Vec::new(),
+                })
+            }
+            Record::Recovery(task) if world.turns.contains_key(task) => {
+                Ok(match self.attached(task)? {
+                    Some(Attached::Gap(gap)) => gap,
+                    _ => Vec::new(),
+                })
+            }
             Record::Inbox(task) => self.inbox(device, task),
             Record::Resumes(task) => self.resumed(task),
             Record::Version => Ok(world.version(device)),

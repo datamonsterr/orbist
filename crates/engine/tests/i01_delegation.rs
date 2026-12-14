@@ -243,3 +243,62 @@ fn steering_mail_is_taken_once_and_in_order() {
         ["one", "two", "after switch"]
     );
 }
+
+#[test]
+fn warm_attach_requires_the_checkpointed_identity() {
+    let path = support::scratch("turns");
+    let mut journal = orbist_store::Store::open(&path.join("orbist.redb")).unwrap();
+    let task = orbist_domain::tasks::TaskId("t".to_owned());
+    let bound = work::Binding {
+        nonce: "n1".into(),
+        account: "personal".into(),
+        session: "s1".into(),
+        workspace: "/work/alpha".into(),
+        generation: 1,
+    };
+    let gap = |reason: &str| work::Attached::Gap(vec![reason.into(), "reconstruct".into()]);
+    assert_eq!(
+        work::attach(&journal, &task, &bound).unwrap(),
+        gap("no checkpoint")
+    );
+    work::checkpoint_turn(&mut journal, &task, &bound, "draft").unwrap();
+    assert_eq!(
+        work::attach(&journal, &task, &bound).unwrap(),
+        work::Attached::Warm(vec!["draft".into()])
+    );
+    for changed in [
+        work::Binding {
+            nonce: "n2".into(),
+            ..bound.clone()
+        },
+        work::Binding {
+            account: "work".into(),
+            ..bound.clone()
+        },
+        work::Binding {
+            session: "s2".into(),
+            ..bound.clone()
+        },
+        work::Binding {
+            workspace: "/work/beta".into(),
+            ..bound.clone()
+        },
+        work::Binding {
+            generation: 2,
+            ..bound.clone()
+        },
+    ] {
+        assert_eq!(
+            work::attach(&journal, &task, &changed).unwrap(),
+            gap("identity mismatch")
+        );
+    }
+    assert!(!work::turn_completed(&journal, &task).unwrap());
+    work::expire_session(&mut journal, &task).unwrap();
+    assert_eq!(
+        work::attach(&journal, &task, &bound).unwrap(),
+        gap("session expired")
+    );
+    work::finish_turn(&mut journal, &task).unwrap();
+    assert!(work::turn_completed(&journal, &task).unwrap());
+}

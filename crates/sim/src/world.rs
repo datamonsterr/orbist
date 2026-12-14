@@ -74,6 +74,7 @@ pub(crate) struct World {
     pub(crate) payloads: BTreeMap<String, Vec<String>>,
     pub(crate) log: Vec<String>,
     pub(crate) revoked: BTreeSet<String>,
+    pub(crate) turns: BTreeMap<String, String>,
     pub(crate) assigned: BTreeMap<String, String>,
     pub(crate) unsent: Vec<Unsent>,
     pub(crate) operations: Operations,

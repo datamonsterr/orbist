@@ -87,7 +87,6 @@ async fn resume_matching_reply() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I01-E11"]
 async fn recover_interrupted_turns() -> Result<(), Box<dyn std::error::Error>> {
     for actor in ["home", "worker"] {
         for available in [true, false] {

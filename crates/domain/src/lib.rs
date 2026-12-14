@@ -1,3 +1,4 @@
+pub mod plan;
 pub mod projects;
 pub mod recovery;
 pub mod tasks;

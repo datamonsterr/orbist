@@ -77,7 +77,6 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.orbist.kit.JoinLink
-import com.orbist.kit.PhoneContract
 import com.orbist.kit.PhoneMessages
 import com.google.zxing.BarcodeFormat
 import com.google.zxing.BinaryBitmap
@@ -127,7 +126,7 @@ fun JoinScreen(home: PhoneHome) {
 
     androidx.activity.compose.BackHandler(enabled = adding && !joining, onBack = home::cancelAdding)
     // The screen itself holds focus as it opens, as the workspace does, so a hardware keyboard's first Tab moves to the
-    // first control in reading order, the downloads link; with nothing focused, Compose's first Tab skipped past it.
+    // first control in reading order, the pairing guide; with nothing focused, Compose's first Tab skipped past it.
     val start = remember { FocusRequester() }
     LaunchedEffect(Unit) { runCatching { start.requestFocus() } }
     // The Joining and problem lines sit last, under the ways in and Nearby, which fill a small screen or large type: the
@@ -153,14 +152,13 @@ fun JoinScreen(home: PhoneHome) {
                 Text(PhoneMessages.`phoneJoinWelcomeTitle`(), style = PhoneFonts.display, color = palette.text,
                     textAlign = TextAlign.Center, modifier = Modifier.semantics { heading() })
                 Spacer(Modifier.size(PhoneTheme.space2))
-                // Without Orbist on a computer there is nothing to join, so the screen says so, and where to get it, first.
-                Text(PhoneMessages.`phoneJoinNeedsComputer`(), style = PhoneFonts.callout, color = palette.secondary, textAlign = TextAlign.Center)
+                Text(stringResource(R.string.pairing_command), style = PhoneFonts.callout, color = palette.secondary, textAlign = TextAlign.Center)
                 // A phone with no app for https links makes openUri throw, as a card link would; the press then does nothing.
                 val links = LocalUriHandler.current
                 Text(
-                    PhoneMessages.`phoneJoinGetInfinitary`(), style = PhoneFonts.caption, color = palette.accent, textAlign = TextAlign.Center,
+                    stringResource(R.string.pairing_guide), style = PhoneFonts.caption, color = palette.accent, textAlign = TextAlign.Center,
                     modifier = Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(PhoneTheme.controlRadius))
-                        .clickable(role = Role.Button) { runCatching { links.openUri(PhoneContract.downloadsPage) } }
+                        .clickable(role = Role.Button) { runCatching { links.openUri("https://github.com/datamonsterr/orbist/blob/main/docs/mobile.md#pair-with-a-computer") } }
                         .padding(horizontal = PhoneTheme.space2, vertical = PhoneTheme.space3)
                         .wrapContentHeight(Alignment.CenterVertically).testTag("get-orbist"),
                 )
@@ -174,7 +172,7 @@ fun JoinScreen(home: PhoneHome) {
             Column(
                 Modifier.fillMaxWidth().clip(shape).background(palette.panel).border(1.dp, palette.line, shape),
             ) {
-                WayIn(PhoneIcons.clipboard, PhoneMessages.`phoneJoinPasteTitle`(), PhoneMessages.`phoneJoinPasteLine`(), "join-paste", enabled = !joining) { pasting = true }
+                WayIn(PhoneIcons.clipboard, PhoneMessages.`phoneJoinPasteTitle`(), stringResource(R.string.pairing_paste), "join-paste", enabled = !joining) { pasting = true }
                 HorizontalDivider(color = palette.line, modifier = Modifier.padding(start = 52.dp))
                 // A computer away from this network, reached by the address its person signs in with.
                 WayIn(PhoneIcons.at, PhoneMessages.`phoneJoinAddressTitle`(), PhoneMessages.`phoneJoinAddressLine`(), "join-by-address", enabled = !joining) { addressing = true }
@@ -241,7 +239,7 @@ private fun NearbyLine(found: List<NearbyComputer>, refused: Boolean, enabled: B
     val palette = LocalPalette.current
     if (found.isEmpty()) {
         Text(
-            if (refused) PhoneMessages.`phoneJoinNearbyRefused`() else PhoneMessages.`phoneJoinNearbyEmpty`(),
+            if (refused) PhoneMessages.`phoneJoinNearbyRefused`() else stringResource(R.string.pairing_nearby),
             style = PhoneFonts.caption, color = palette.secondary, textAlign = TextAlign.Center, modifier = Modifier.testTag("join-nearby"),
         )
         return
@@ -288,7 +286,7 @@ private fun PasteSheet(onLink: (String) -> Unit, onClose: () -> Unit) {
         Column(Modifier.fillMaxWidth().imePadding().verticalScroll(rememberScrollState()).padding(horizontal = PhoneTheme.space4).padding(bottom = PhoneTheme.space5)) {
             Text(PhoneMessages.`phoneJoinPasteTitle`(), style = PhoneFonts.headline, color = palette.text)
             Spacer(Modifier.size(PhoneTheme.space2))
-            Text(PhoneMessages.`phoneJoinPasteHelp`(), style = PhoneFonts.callout, color = palette.secondary)
+            Text(stringResource(R.string.pairing_paste), style = PhoneFonts.callout, color = palette.secondary)
             Spacer(Modifier.size(PhoneTheme.space3))
             PhoneField(text, { text = it }, PhoneMessages.`phoneJoinPasteField`(), tag = "join-paste-field", singleLine = true)
             Spacer(Modifier.size(PhoneTheme.space3))
@@ -334,7 +332,7 @@ private fun ScanScreen(onCode: (String) -> Unit, onPaste: () -> Unit, onClose: (
                 Text(PhoneMessages.`phoneJoinScanTitle`(), style = PhoneFonts.headline, color = palette.text)
                 val line = when {
                     failed -> PhoneMessages.`phoneJoinCameraFailed`()
-                    preview -> PhoneMessages.`phoneJoinScanLine`()
+                    preview -> stringResource(R.string.pairing_command)
                     asked -> PhoneMessages.`phoneJoinCameraNotAllowed`()
                     else -> null
                 }

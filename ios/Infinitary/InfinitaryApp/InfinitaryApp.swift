@@ -204,7 +204,7 @@ struct PhoneView: View {
                 NavigationStack {
                     ScrollView {
                         VStack(alignment: .leading, spacing: PhoneTheme.space4) {
-                            Text(PhoneMessages.phoneJoinPasteHelp())
+                            Text(String(localized: "pairingPaste", table: "Pairing"))
                                 .font(PhoneFont.callout).foregroundStyle(PhoneTheme.secondary)
                             TextField(PhoneMessages.phoneJoinPasteField(), text: $linkText, axis: .vertical)
                                 .textFieldStyle(.phone)
@@ -298,12 +298,12 @@ struct PhoneView: View {
 
     // INF-589 item 13: a welcome, in the Mac's first-launch words, rather than a sentence that reads as a fault.
     private var joinScreen: some View {
-        firstScreen(PhoneMessages.phoneJoinWelcomeTitle(), String(localized: "scanThenConfirm", table: "Pairing")) {
+        firstScreen(PhoneMessages.phoneJoinWelcomeTitle(), String(localized: "pairingCommand", table: "Pairing")) {
             if model.busy { ProgressView(PhoneMessages.phoneJoinJoining()).accessibilityIdentifier("joining") }
             Button { scanning = true } label: {
                 VStack(spacing: 4) {
                     Label(PhoneMessages.phoneJoinScanTitle(), systemImage: "qrcode.viewfinder").font(PhoneFont.headline)
-                    Text(PhoneMessages.phoneJoinScanLine()).font(PhoneFont.summary)
+                    Text(String(localized: "scanThenConfirm", table: "Pairing")).font(PhoneFont.summary)
                 }.multilineTextAlignment(.center).frame(maxWidth: .infinity, minHeight: 44)
             }
             .buttonStyle(PhoneChoiceStyle(.primary)).disabled(model.busy)
@@ -318,7 +318,7 @@ struct PhoneView: View {
             }.buttonStyle(PhoneRowStyle()).disabled(model.busy)
             PhoneList {
                 Button { pasting = true } label: {
-                    PhoneRow(symbol: .link, title: PhoneMessages.phoneJoinPasteTitle(), line: PhoneMessages.phoneJoinPasteLine(), chevron: true)
+                    PhoneRow(symbol: .link, title: PhoneMessages.phoneJoinPasteTitle(), line: String(localized: "pairingPaste", table: "Pairing"), chevron: true)
                 }.accessibilityIdentifier("paste-link")
                     .phoneStop(Self.pasteStop, PhoneStopRing(at: firstScreenRing))
                 // INF-1183: a computer away from this network, reached by the address its person signs in with.
@@ -329,8 +329,8 @@ struct PhoneView: View {
             }.buttonStyle(PhoneRowStyle()).disabled(model.busy)
             VStack(spacing: PhoneTheme.space2) {
                 Text(PhoneMessages.phoneJoinNeedsComputer()).foregroundStyle(PhoneTheme.secondary)
-                if let downloads = URL(string: PhoneContract.downloadsPage) {
-                    Link(PhoneMessages.phoneJoinGetInfinitary(), destination: downloads)
+                if let guide = Self.pairingGuide {
+                    Link(String(localized: "pairingGuide", table: "Pairing"), destination: guide)
                         .foregroundStyle(PhoneTheme.accent).frame(minHeight: 44).accessibilityIdentifier("get-orbist")
                         .phoneStop(Self.getInfinitaryStop, PhoneStopRing(at: firstScreenRing), outset: 4)
                 }
@@ -338,7 +338,7 @@ struct PhoneView: View {
             // Nearby is one plain line: the way to find a computer, or each computer announcing Orbist.
             VStack(spacing: 0) {
                 if model.nearby.macs.isEmpty {
-                    Text(model.nearby.problem ?? PhoneMessages.phoneJoinNearbyEmpty())
+                    Text(model.nearby.problem ?? String(localized: "pairingNearby", table: "Pairing"))
                         .font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary).multilineTextAlignment(.center)
                 }
                 ForEach(model.nearby.macs) { mac in
@@ -375,6 +375,7 @@ struct PhoneView: View {
     private static let scanStop = "scan-code"
     private static let pasteStop = "paste-link"
     private static let addressStop = "join-by-address"
+    private static let pairingGuide = URL(string: "https://github.com/datamonsterr/orbist/blob/main/docs/mobile.md#pair-with-a-computer")
     private static let getInfinitaryStop = "get-orbist" // i18n-exempt: a keyboard stop's name, not shown
     private static let openSampleStop = "open-sample" // i18n-exempt: a keyboard stop's name, not shown
     private static let turnOnTailscaleStop = "turn-on-tailscale" // i18n-exempt: a keyboard stop's name, not shown
@@ -384,7 +385,7 @@ struct PhoneView: View {
         case Self.scanStop: scanning = true
         case Self.pasteStop: pasting = true
         case Self.addressStop: addressing = true
-        case Self.getInfinitaryStop: if let downloads = URL(string: PhoneContract.downloadsPage) { openURL(downloads) }
+        case Self.getInfinitaryStop: if let guide = Self.pairingGuide { openURL(guide) }
         case Self.openSampleStop: model.openSample()
         case Self.turnOnTailscaleStop: model.turnOnTailscaleForFailedJoin()
         default: break

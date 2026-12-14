@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pairing_scan_once">Scannez le code QR une seule fois, puis confirmez votre ordinateur.</string>
+    <string name="pairing_command">Sur votre ordinateur, tapez pair dans l’assistant Orbist en cours d’exécution pour afficher le code QR.</string>
+    <string name="pairing_nearby">Aucun ordinateur à proximité. Vous pouvez quand même scanner le code QR.</string>
+    <string name="pairing_paste">Impossible de scanner ? Collez le lien de connexion à usage unique de votre ordinateur.</string>
+    <string name="pairing_guide">Comment jumeler un ordinateur</string>
 </resources>

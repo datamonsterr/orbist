@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pairing_scan_once">掃描一次 QR 碼，然後確認你的電腦。</string>
+    <string name="pairing_command">在電腦上執行中的 Orbist 小幫手輸入 pair 即可顯示 QR 碼。</string>
+    <string name="pairing_nearby">找不到附近的電腦。你仍可掃描 QR 碼。</string>
+    <string name="pairing_paste">無法掃描？請貼上電腦上的一次性加入連結。</string>
+    <string name="pairing_guide">如何與電腦配對</string>
 </resources>

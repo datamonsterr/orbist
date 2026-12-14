@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pairing_scan_once">امسح رمز QR مرة واحدة، ثم أكّد حاسوبك.</string>
+    <string name="pairing_command">على الكمبيوتر، اكتب ⁦pair⁩ في برنامج Orbist المرافق أثناء تشغيله لعرض رمز QR.</string>
+    <string name="pairing_nearby">لم يتم العثور على كمبيوتر قريب. لا يزال بإمكانك مسح رمز QR.</string>
+    <string name="pairing_paste">تعذّر المسح؟ الصق رابط الانضمام من الكمبيوتر صالح الاستخدام مرة واحدة.</string>
+    <string name="pairing_guide">كيفية الاقتران بكمبيوتر</string>
 </resources>

@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pairing_scan_once">扫描一次二维码，然后确认你的电脑。</string>
+    <string name="pairing_command">在电脑上运行的 Orbist 助手中输入 pair 即可显示二维码。</string>
+    <string name="pairing_nearby">未找到附近的电脑。你仍可扫描二维码。</string>
+    <string name="pairing_paste">无法扫码？请粘贴电脑上的一次性加入链接。</string>
+    <string name="pairing_guide">如何与电脑配对</string>
 </resources>

@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pairing_scan_once">Scanne den QR-Code einmal und bestätige dann deinen Computer.</string>
+    <string name="pairing_command">Gib im laufenden Orbist-Begleitprogramm auf deinem Computer pair ein, um den QR-Code anzuzeigen.</string>
+    <string name="pairing_nearby">Kein Computer in der Nähe gefunden. Du kannst den QR-Code trotzdem scannen.</string>
+    <string name="pairing_paste">Scannen klappt nicht? Füge den einmaligen Beitrittslink von deinem Computer ein.</string>
+    <string name="pairing_guide">So koppelst du einen Computer</string>
 </resources>

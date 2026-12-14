@@ -1,4 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="pairing_scan_once">Escaneie o código QR uma vez e confirme seu computador.</string>
+    <string name="pairing_command">No computador, digite pair no aplicativo auxiliar do Orbist em execução para ver o código QR.</string>
+    <string name="pairing_nearby">Nenhum computador por perto. Você ainda pode escanear o código QR.</string>
+    <string name="pairing_paste">Não consegue escanear? Cole o link de acesso de uso único do computador.</string>
+    <string name="pairing_guide">Como parear com um computador</string>
 </resources>

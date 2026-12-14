@@ -5,7 +5,7 @@ use gpui::{
 use gpui_component::input::Input;
 
 use super::Shell;
-use super::common::{button, control, heading, keycap, mono};
+use super::common::{button, control, heading, icon, keycap, mono, size_of};
 use crate::keys::{Command, labelled};
 use crate::theme;
 
@@ -30,7 +30,7 @@ fn hints() -> gpui::Div {
             .child(keycap(keys))
             .child(
                 div()
-                    .text_size(px(12.0))
+                    .text_size(size_of(12.0))
                     .text_color(theme::quiet())
                     .child(text),
             )
@@ -46,6 +46,14 @@ fn hints() -> gpui::Div {
         .child(hint("↑ ↓".to_owned(), "move"))
         .child(hint(Command::Open.keycap(), "open"))
         .child(hint(Command::Dismiss.keycap(), "close"))
+        .child(
+            div()
+                .flex_1()
+                .text_right()
+                .text_size(size_of(12.0))
+                .text_color(theme::quiet())
+                .child("Click a row to select it"),
+        )
 }
 
 fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
@@ -65,17 +73,24 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
             div()
                 .flex_none()
                 .px(px(10.0))
-                .pt(px(10.0))
-                .pb(px(4.0))
+                .pt(px(6.0))
+                .pb(px(2.0))
                 .child(heading(group.title)),
         );
         for entry in group.entries {
             let position = index;
             index += 1;
             let selected = position == shell.selected_result;
-            let label = match &entry.keycap {
-                Some(keys) => labelled(&entry.title, keys),
-                None => entry.title.clone(),
+            let label = match (&entry.keycap, &entry.refused) {
+                (Some(keys), _) => labelled(&entry.title, keys),
+                (None, Some(reason)) => labelled(&entry.title, reason),
+                (None, None) => entry.title.clone(),
+            };
+            let glyph = match group.title {
+                "Commands" => "zap",
+                "Cards" => "doc",
+                "Settings" => "sliders",
+                _ => "board",
             };
             let chosen = entry.clone();
             let mut row = button(("result", position), label)
@@ -83,9 +98,9 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
                 .aria_selected(selected)
                 .justify_between()
                 .flex_none()
-                .h(px(34.0))
+                .h(px(30.0))
                 .px(px(10.0))
-                .text_size(px(13.5))
+                .text_size(size_of(13.5))
                 .bg(if selected {
                     theme::hover()
                 } else {
@@ -94,6 +109,7 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run_entry(&chosen, window, cx);
                 }))
+                .child(icon(glyph, 14.0, theme::quiet()))
                 .child(
                     div()
                         .flex_1()
@@ -109,7 +125,7 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
             if let Some(reason) = &entry.refused {
                 row = row.child(
                     div()
-                        .text_size(px(12.0))
+                        .text_size(size_of(12.0))
                         .text_color(theme::ember())
                         .child(reason.clone()),
                 );
@@ -145,6 +161,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .px(px(16.0))
                 .border_b_1()
                 .border_color(theme::hairline())
+                .child(icon("search", 15.0, theme::accent()))
                 .child(
                     div()
                         .flex_1()

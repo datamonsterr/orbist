@@ -5,6 +5,7 @@ use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
 use orbist_desktop::assets::{Assets, load_fonts};
 use orbist_desktop::fixture::FixtureWorkspace;
+use orbist_desktop::os_motion::reduced_motion;
 use orbist_desktop::ui::{self, Motion, Shell};
 
 fn run_window() {
@@ -13,6 +14,7 @@ fn run_window() {
             eprintln!("Cannot load the embedded fonts: {error}");
         }
         ui::init(cx);
+        cx.set_reduce_motion(reduced_motion());
         let bounds = Bounds::centered(None, size(px(1440.0), px(900.0)), cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),

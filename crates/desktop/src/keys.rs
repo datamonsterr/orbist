@@ -1,25 +1,41 @@
-const APPLE: bool = cfg!(target_os = "macos");
+use std::collections::HashMap;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Command {
     Search,
     Cards,
+    Board,
+    FindTask,
     Settings,
     SwitchFirstMate,
     PreviousCrew,
     NextCrew,
+    PreviousCard,
+    NextCard,
+    PutAside,
+    FindInCard,
+    PointAt,
+    MainMessage,
     Open,
     Dismiss,
 }
 
 impl Command {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 16] = [
         Self::Search,
         Self::Cards,
+        Self::Board,
+        Self::FindTask,
         Self::Settings,
         Self::SwitchFirstMate,
         Self::PreviousCrew,
         Self::NextCrew,
+        Self::PreviousCard,
+        Self::NextCard,
+        Self::PutAside,
+        Self::FindInCard,
+        Self::PointAt,
+        Self::MainMessage,
         Self::Open,
         Self::Dismiss,
     ];
@@ -29,27 +45,42 @@ impl Command {
         match self {
             Self::Search => "Search",
             Self::Cards => "Open cards",
+            Self::Board => "Task board",
+            Self::FindTask => "Find a task",
             Self::Settings => "Settings",
             Self::SwitchFirstMate => "Switch first mate",
             Self::PreviousCrew => "Previous crewmate",
             Self::NextCrew => "Next crewmate",
+            Self::PreviousCard => "Previous card",
+            Self::NextCard => "Next card",
+            Self::PutAside => "Put card aside",
+            Self::FindInCard => "Find in this card",
+            Self::PointAt => "Point at a part",
+            Self::MainMessage => "Main message",
             Self::Open => "Open",
             Self::Dismiss => "Close",
         }
     }
 
     #[must_use]
-    pub const fn keystroke(self) -> &'static str {
+    pub fn default_keystroke(self) -> &'static str {
+        let mac = cfg!(target_os = "macos");
+        let pick = |cmd, ctrl| if mac { cmd } else { ctrl };
         match self {
-            Self::Search if APPLE => "cmd-k",
-            Self::Search => "ctrl-k",
-            Self::Cards if APPLE => "cmd-j",
-            Self::Cards => "ctrl-j",
-            Self::Settings if APPLE => "cmd-,",
-            Self::Settings => "ctrl-,",
+            Self::Search => pick("cmd-k", "ctrl-k"),
+            Self::Cards => pick("cmd-j", "ctrl-j"),
+            Self::Board => pick("cmd-b", "ctrl-b"),
+            Self::FindTask => pick("cmd-shift-f", "ctrl-shift-f"),
+            Self::Settings => pick("cmd-,", "ctrl-,"),
             Self::SwitchFirstMate => "ctrl-tab",
             Self::PreviousCrew => "alt-left",
             Self::NextCrew => "alt-right",
+            Self::PreviousCard => pick("cmd-shift-[", "ctrl-shift-["),
+            Self::NextCard => pick("cmd-shift-]", "ctrl-shift-]"),
+            Self::PutAside => pick("cmd-shift-m", "ctrl-shift-m"),
+            Self::FindInCard => pick("cmd-f", "ctrl-f"),
+            Self::PointAt => pick("cmd-shift-a", "ctrl-shift-a"),
+            Self::MainMessage => pick("cmd-l", "ctrl-l"),
             Self::Open => "enter",
             Self::Dismiss => "escape",
         }
@@ -57,17 +88,7 @@ impl Command {
 
     #[must_use]
     pub fn keycap(self) -> String {
-        let primary = if APPLE { "⌘" } else { "Ctrl+" };
-        match self {
-            Self::Search => format!("{primary}K"),
-            Self::Cards => format!("{primary}J"),
-            Self::Settings => format!("{primary},"),
-            Self::SwitchFirstMate => "Ctrl+Tab".to_owned(),
-            Self::PreviousCrew => "Alt+←".to_owned(),
-            Self::NextCrew => "Alt+→".to_owned(),
-            Self::Open => "⏎".to_owned(),
-            Self::Dismiss => "Esc".to_owned(),
-        }
+        keycap_for(self.default_keystroke())
     }
 
     #[must_use]
@@ -77,6 +98,87 @@ impl Command {
 }
 
 #[must_use]
+pub fn keycap_for(keystroke: &str) -> String {
+    let mac = cfg!(target_os = "macos");
+    let parts: Vec<String> = keystroke
+        .split('-')
+        .map(|part| match part {
+            "cmd" => "⌘".to_owned(),
+            "ctrl" if mac && !keystroke.ends_with("tab") => "⌃".to_owned(),
+            "ctrl" => "Ctrl".to_owned(),
+            "shift" if mac => "⇧".to_owned(),
+            "shift" => "Shift".to_owned(),
+            "alt" if mac => "⌥".to_owned(),
+            "alt" => "Alt".to_owned(),
+            "enter" => "⏎".to_owned(),
+            "escape" => "Esc".to_owned(),
+            "tab" => "Tab".to_owned(),
+            "left" => "←".to_owned(),
+            "right" => "→".to_owned(),
+            other => other.to_uppercase(),
+        })
+        .collect();
+    parts.join(if mac { "" } else { "+" })
+}
+
+#[must_use]
+pub fn primary_keystroke(key: &str) -> String {
+    let modifier = if cfg!(target_os = "macos") {
+        "cmd"
+    } else {
+        "ctrl"
+    };
+    format!("{modifier}-{key}")
+}
+
+#[must_use]
 pub fn labelled(name: &str, keycap: &str) -> String {
     format!("{name}, {keycap}")
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Keymap {
+    changes: HashMap<Command, Option<String>>,
+}
+
+impl Keymap {
+    pub const SCOPE: &'static str = "Everywhere in Orbist, also while typing";
+
+    #[must_use]
+    pub fn keystroke(&self, command: Command) -> Option<String> {
+        self.changes.get(&command).map_or_else(
+            || Some(command.default_keystroke().to_owned()),
+            Clone::clone,
+        )
+    }
+
+    #[must_use]
+    pub fn keycap(&self, command: Command) -> String {
+        self.keystroke(command)
+            .map_or_else(|| "unbound".to_owned(), |stroke| keycap_for(&stroke))
+    }
+
+    pub fn record(&mut self, command: Command, keystroke: &str) -> Result<(), Command> {
+        if let Some(other) = Command::ALL
+            .into_iter()
+            .find(|other| *other != command && self.keystroke(*other).as_deref() == Some(keystroke))
+        {
+            return Err(other);
+        }
+        self.changes.insert(command, Some(keystroke.to_owned()));
+        Ok(())
+    }
+
+    pub fn remove(&mut self, command: Command) {
+        self.changes.insert(command, None);
+    }
+
+    pub fn reset(&mut self, command: Command) {
+        self.changes.remove(&command);
+    }
+
+    #[must_use]
+    pub fn changed(&self, command: Command) -> bool {
+        self.changes.contains_key(&command)
+    }
 }

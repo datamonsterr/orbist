@@ -3,42 +3,126 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use anyhow::{Context as _, bail};
-use gpui::{AppContext, HeadlessAppContext, px, size};
+use gpui::{AppContext, Context, HeadlessAppContext, Window, px, size};
 use gpui_component::Root;
 
 use crate::assets::{Assets, load_fonts};
+use crate::card::Card;
+use crate::cases;
+use crate::deck::CardView;
 use crate::fixture::FixtureWorkspace;
-use crate::session::Overlay;
+use crate::session::{Overlay, Panel, Stage};
 use crate::ui::{self, Motion, Shell};
+
+type Prepare = fn(&mut Shell, &mut Window, &mut Context<Shell>);
 
 struct State {
     workspace: FixtureWorkspace,
     motion: Motion,
     reduce_motion: bool,
     overlay: Option<Overlay>,
+    prepare: Option<Prepare>,
 }
 
-fn state(name: &str) -> anyhow::Result<State> {
-    let main = |overlay| State {
+fn main_state() -> State {
+    State {
         workspace: FixtureWorkspace::every_state(),
         motion: Motion::Frozen(0.35),
         reduce_motion: false,
-        overlay,
-    };
+        overlay: None,
+        prepare: None,
+    }
+}
+
+fn open(overlay: Overlay) -> State {
+    State {
+        overlay: Some(overlay),
+        ..main_state()
+    }
+}
+
+fn cards(cards: Vec<Card>, prepare: Option<Prepare>) -> State {
+    State {
+        workspace: FixtureWorkspace::with_cards(cards),
+        prepare,
+        ..open(Overlay::Cards)
+    }
+}
+
+fn prepared(prepare: Prepare) -> State {
+    State {
+        prepare: Some(prepare),
+        ..main_state()
+    }
+}
+
+fn details(shell: &mut Shell, _: &mut Window, cx: &mut Context<Shell>) {
+    shell.toggle_detail(0, cx);
+    shell.toggle_detail(1, cx);
+}
+
+fn card_state(name: &str) -> Option<State> {
+    Some(match name {
+        "stack-open" => open(Overlay::Cards),
+        "cards-list" => State {
+            prepare: Some(|shell, _, cx| shell.show_cards_as(CardView::List, cx)),
+            ..open(Overlay::Cards)
+        },
+        "cards-conversation" => State {
+            prepare: Some(|shell, _, cx| shell.show_cards_as(CardView::Conversation, cx)),
+            ..open(Overlay::Cards)
+        },
+        "card-attention" => cards(vec![cases::allowance(), cases::sign_in()], None),
+        "card-action" => cards(vec![cases::required_action(), cases::consent()], None),
+        "card-merge" => cards(vec![cases::merge()], Some(details)),
+        "card-guide" => cards(vec![cases::questions()], None),
+        "card-tradeoff" => cards(vec![cases::tradeoff()], None),
+        "card-preview" => cards(vec![cases::prototype()], None),
+        "card-note" => cards(cases::notes(), None),
+        _ => return None,
+    })
+}
+
+fn state(name: &str) -> anyhow::Result<State> {
+    if let Some(state) = card_state(name) {
+        return Ok(state);
+    }
     Ok(match name {
-        "main-rest" => main(None),
+        "main-rest" => main_state(),
         "main-reduced-motion" => State {
             motion: Motion::Live,
             reduce_motion: true,
-            ..main(None)
+            ..main_state()
         },
-        "stack-open" => main(Some(Overlay::Cards)),
-        "search-open" => main(Some(Overlay::Search)),
+        "search-open" => open(Overlay::Search),
         "first-run" => State {
             workspace: FixtureWorkspace::first_run(),
-            ..main(None)
+            ..main_state()
         },
-        "settings-general" => main(Some(Overlay::Settings)),
+        "settings-general" => open(Overlay::Settings),
+        "settings-keyboard" => State {
+            prepare: Some(|shell, _, cx| shell.show_keyboard_page(cx)),
+            ..open(Overlay::Settings)
+        },
+        "stage-board" => prepared(|shell, window, cx| shell.show_stage(Stage::Board, window, cx)),
+        "stage-record" => prepared(|shell, window, cx| {
+            shell.show_stage(Stage::Record("ORB-26".to_owned()), window, cx);
+        }),
+        "stage-browser" => {
+            prepared(|shell, window, cx| shell.show_stage(Stage::Browser, window, cx))
+        }
+        "stage-knowledge" => {
+            prepared(|shell, window, cx| shell.show_stage(Stage::Knowledge, window, cx))
+        }
+        "stage-viewer" => cards(
+            vec![cases::evidence_card()],
+            Some(|shell, window, cx| shell.show_stage(Stage::Viewer(0), window, cx)),
+        ),
+        "greeting" => State {
+            workspace: FixtureWorkspace::greeting(),
+            ..main_state()
+        },
+        "panel-tasks" => prepared(|shell, _, cx| shell.toggle_panel(Panel::Tasks, cx)),
         _ => bail!("unknown fixture state {name}"),
     })
 }
@@ -65,11 +149,17 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
             } else {
                 view.sync_focus(window, cx);
             }
+            if let Some(prepare) = state.prepare {
+                prepare(view, window, cx);
+            }
         });
         cx.new(|cx| Root::new(view, window, cx))
     })?;
     cx.run_until_parked();
-    cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))?;
+    cx.update_window(window.into(), |_, window, cx| {
+        window.activate_window();
+        window.draw(cx).clear(cx);
+    })?;
     cx.run_until_parked();
     let image = cx.capture_screenshot(window.into())?;
     if let Some(parent) = output.parent() {

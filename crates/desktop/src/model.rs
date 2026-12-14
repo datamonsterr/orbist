@@ -1,3 +1,5 @@
+use crate::card::Card;
+use crate::cases::crew_card;
 use crate::settings::SettingsSection;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -209,6 +211,14 @@ pub trait Workspace {
     fn computer(&self) -> &str;
     fn needs_first_run(&self) -> bool;
     fn general_settings(&self) -> &[SettingsSection];
+
+    fn legacy_installs(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn deck(&self, id: &str) -> Vec<Card> {
+        self.cards(id).into_iter().map(crew_card).collect()
+    }
 
     fn first_mate(&self, id: &str) -> Option<&FirstMate> {
         self.first_mates().iter().find(|mate| mate.id == id)

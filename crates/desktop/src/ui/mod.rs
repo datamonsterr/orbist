@@ -6,21 +6,26 @@ mod first_run;
 mod search_panel;
 mod settings_page;
 mod stage;
+mod views;
 
+use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, ModifiersChangedEvent, ParentElement, Render, ScrollHandle, Styled, Subscription,
-    Window, actions, div,
+    KeyBinding, KeyDownEvent, Keystroke, ModifiersChangedEvent, NoAction, ParentElement, Render,
+    ScrollHandle, Styled, Subscription, Window, actions, div, px,
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
-use crate::keys::Command;
-use crate::model::Workspace;
+use crate::card::{Card, Hotkey};
+use crate::deck::{CardView, Deck};
+use crate::flows::{Event, Inbox, Scale};
+use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
+use crate::model::{PodSize, Workspace};
 use crate::search::{SearchEntry, search};
-use crate::session::{Focus, Overlay, Session};
+use crate::session::{Focus, Overlay, Panel, Session, Stage};
 use crate::theme;
 
 actions!(
@@ -38,6 +43,15 @@ actions!(
         NextItem,
         PreviousChoice,
         NextChoice,
+        OpenBoard,
+        FindTask,
+        MainMessage,
+        PreviousCard,
+        NextCard,
+        PutAside,
+        ListView,
+        StackView,
+        ConversationView,
     ]
 );
 
@@ -50,29 +64,61 @@ pub enum Motion {
 const ROOT: &str = "Orbist";
 const IN_INPUT: &str = "Orbist > Input";
 
-fn bindings() -> Vec<KeyBinding> {
+fn spelled(keystroke: &Keystroke) -> String {
+    let modifiers = keystroke.modifiers;
+    [
+        (modifiers.control, "ctrl-"),
+        (modifiers.platform, "cmd-"),
+        (modifiers.alt, "alt-"),
+        (modifiers.shift, "shift-"),
+    ]
+    .into_iter()
+    .filter_map(|(held, name)| held.then_some(name))
+    .chain([keystroke.key.as_str()])
+    .collect()
+}
+
+fn keep(keystroke: &str) -> &'static str {
+    Box::leak(keystroke.to_owned().into_boxed_str())
+}
+
+fn app_binding(command: Command, keystroke: &str, context: &str) -> Option<KeyBinding> {
+    let keystroke = keep(keystroke);
+    let context = Some(context);
+    Some(match command {
+        Command::Search => KeyBinding::new(keystroke, OpenSearch, context),
+        Command::Cards => KeyBinding::new(keystroke, OpenCards, context),
+        Command::Board => KeyBinding::new(keystroke, OpenBoard, context),
+        Command::FindTask => KeyBinding::new(keystroke, FindTask, context),
+        Command::Settings => KeyBinding::new(keystroke, OpenSettings, context),
+        Command::SwitchFirstMate => KeyBinding::new(keystroke, SwitchFirstMate, context),
+        Command::PreviousCrew => KeyBinding::new(keystroke, PreviousCrew, context),
+        Command::NextCrew => KeyBinding::new(keystroke, NextCrew, context),
+        Command::PreviousCard => KeyBinding::new(keystroke, PreviousCard, context),
+        Command::NextCard => KeyBinding::new(keystroke, NextCard, context),
+        Command::PutAside => KeyBinding::new(keystroke, PutAside, context),
+        Command::MainMessage => KeyBinding::new(keystroke, MainMessage, context),
+        Command::Dismiss => KeyBinding::new(keystroke, Dismiss, context),
+        Command::FindInCard | Command::PointAt | Command::Open => return None,
+    })
+}
+
+fn bindings(keymap: &Keymap) -> Vec<KeyBinding> {
     let mut bindings = Vec::new();
     for context in [ROOT, IN_INPUT] {
+        bindings.extend(
+            Command::ALL
+                .into_iter()
+                .filter_map(|command| app_binding(command, &keymap.keystroke(command)?, context)),
+        );
         bindings.extend([
-            KeyBinding::new(Command::Search.keystroke(), OpenSearch, Some(context)),
-            KeyBinding::new(Command::Cards.keystroke(), OpenCards, Some(context)),
-            KeyBinding::new(Command::Settings.keystroke(), OpenSettings, Some(context)),
-            KeyBinding::new(
-                Command::SwitchFirstMate.keystroke(),
-                SwitchFirstMate,
-                Some(context),
-            ),
-            KeyBinding::new(
-                Command::PreviousCrew.keystroke(),
-                PreviousCrew,
-                Some(context),
-            ),
-            KeyBinding::new(Command::NextCrew.keystroke(), NextCrew, Some(context)),
-            KeyBinding::new(Command::Dismiss.keystroke(), Dismiss, Some(context)),
+            KeyBinding::new("alt-1", ListView, Some(context)),
+            KeyBinding::new("alt-2", StackView, Some(context)),
+            KeyBinding::new("alt-3", ConversationView, Some(context)),
         ]);
     }
     bindings.extend([
-        KeyBinding::new(Command::Open.keystroke(), Open, Some(ROOT)),
+        KeyBinding::new(Command::Open.default_keystroke(), Open, Some(ROOT)),
         KeyBinding::new("left", PreviousItem, Some(ROOT)),
         KeyBinding::new("right", NextItem, Some(ROOT)),
         KeyBinding::new("up", PreviousChoice, Some(IN_INPUT)),
@@ -95,7 +141,21 @@ pub fn init(cx: &mut App) {
     shared.colors.title_bar = theme::void();
     shared.colors.title_bar_border = theme::hairline();
     shared.colors.selection = theme::accent_fill();
-    cx.bind_keys(bindings());
+    cx.bind_keys(bindings(&Keymap::default()));
+}
+
+pub const CLOCK_FPS: f32 = 30.0;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Change {
+    Grew { from: f32, revision: u32 },
+    Landed { from: (f32, f32), revision: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRequest {
+    project: String,
+    query: String,
 }
 
 pub struct Shell {
@@ -107,7 +167,20 @@ pub struct Shell {
     root_focus: FocusHandle,
     selected_result: usize,
     results_scroll: ScrollHandle,
-    card_index: usize,
+    deck: Deck,
+    reply: Entity<InputState>,
+    keymap: Keymap,
+    keyboard_page: bool,
+    recording: Option<Command>,
+    collision: Option<String>,
+    scale: Scale,
+    inbox: Inbox,
+    notice: Option<String>,
+    zoom: u16,
+    missing: HashSet<String>,
+    changes: HashMap<String, Change>,
+    revision: u32,
+    found: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
 
@@ -125,7 +198,29 @@ impl Shell {
         let query = cx.new(|cx| {
             InputState::new(window, cx).placeholder("Search commands, cards and settings")
         });
+        let reply = cx.new(|cx| InputState::new(window, cx).placeholder("Your own answer"));
         let subscriptions = vec![
+            cx.subscribe_in(
+                &reply,
+                window,
+                |shell, state, event, window, cx| match event {
+                    InputEvent::Change => {
+                        if let Some(card) = shell.current_card() {
+                            let draft = state.read(cx).value().to_string();
+                            shell.deck.set_draft(&card.id, draft);
+                        }
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        if let Some(card) = shell.current_card()
+                            && shell.deck.reply(&card)
+                        {
+                            shell.root_focus.focus(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            ),
             cx.subscribe_in(&composer, window, |shell, state, event, _, cx| {
                 if matches!(event, InputEvent::Change) {
                     shell.session.set_draft(state.read(cx).value().to_string());
@@ -154,7 +249,20 @@ impl Shell {
             root_focus: cx.focus_handle(),
             selected_result: 0,
             results_scroll: ScrollHandle::new(),
-            card_index: 0,
+            deck: Deck::default(),
+            reply,
+            keymap: Keymap::default(),
+            keyboard_page: false,
+            recording: None,
+            collision: None,
+            scale: Scale::Percent(100),
+            inbox: Inbox::default(),
+            notice: None,
+            zoom: 100,
+            missing: HashSet::new(),
+            changes: HashMap::new(),
+            revision: 0,
+            found: Vec::new(),
             _subscriptions: subscriptions,
         }
     }
@@ -184,15 +292,23 @@ impl Shell {
                 self.query
                     .update(cx, |query, cx| query.set_value("", window, cx));
             }
-            Overlay::Cards => self.card_index = 0,
-            Overlay::Settings | Overlay::TaskDetail(_) => {}
+            Overlay::Cards => {
+                let cards = self.cards();
+                let position = self.deck.position(&cards);
+                self.deck.select(&cards, position);
+                self.load_reply(window, cx);
+            }
+            Overlay::Settings => self.keyboard_page = false,
+            Overlay::TaskDetail(_) => {}
         }
         self.session.open(overlay);
         self.sync_focus(window, cx);
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.recording = None;
         self.session.dismiss();
+        self.session.repair_focus(self.workspace.as_ref());
         self.sync_focus(window, cx);
     }
 
@@ -272,29 +388,388 @@ impl Shell {
     fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             self.session.finish_first_run();
-        } else if self.session.overlay() == Some(&Overlay::Cards) {
-            let key = self
+        } else if matches!(self.session.stage(), Stage::Board) {
+            let first = self
                 .workspace
-                .cards(self.session.active())
-                .get(self.card_index)
-                .map(|card| card.key.clone());
-            if let Some(key) = key {
-                self.session.open(Overlay::TaskDetail(key));
+                .first_mate(self.session.active())
+                .and_then(|mate| mate.crew.first())
+                .map(|crew| crew.key.clone());
+            if let Some(key) = first {
+                self.show_stage(Stage::Record(key), window, cx);
+                return;
             }
+        } else if self.session.overlay() == Some(&Overlay::Cards) {
+            self.press(Hotkey::Enter, window, cx);
+            return;
         } else if self.session.overlay().is_none() {
             self.session.open_selected_detail();
         }
         self.sync_focus(window, cx);
     }
 
-    fn move_item(&mut self, delta: isize, cx: &mut Context<Self>) {
+    fn move_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             self.session.move_first_run_choice(delta);
+        } else if let Stage::Viewer(index) = *self.session.stage() {
+            let length = self.current_card().map_or(0, |card| card.evidence.len());
+            self.session
+                .show_stage(Stage::Viewer(wrap(index, delta, length)));
         } else if self.session.overlay() == Some(&Overlay::Cards) {
-            let length = self.workspace.cards(self.session.active()).len();
-            self.card_index = wrap(self.card_index, delta, length);
+            self.turn_card(delta, window, cx);
         }
         cx.notify();
+    }
+
+    #[must_use]
+    pub fn cards(&self) -> Vec<Card> {
+        self.workspace.deck(self.session.active())
+    }
+
+    #[must_use]
+    pub fn current_card(&self) -> Option<Card> {
+        let cards = self.cards();
+        self.deck.current(&cards).cloned()
+    }
+
+    #[must_use]
+    pub fn deck(&self) -> &Deck {
+        &self.deck
+    }
+
+    #[must_use]
+    pub fn inbox(&self) -> &Inbox {
+        &self.inbox
+    }
+
+    fn load_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self
+            .current_card()
+            .map_or_else(String::new, |card| self.deck.draft(&card.id).to_owned());
+        self.reply
+            .update(cx, |reply, cx| reply.set_value(draft, window, cx));
+    }
+
+    pub fn focus_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reply.focus_handle(cx).focus(window, cx);
+    }
+
+    pub fn turn_card(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() != Some(&Overlay::Cards) {
+            return;
+        }
+        let cards = self.cards();
+        let typing = self.reply.focus_handle(cx).is_focused(window);
+        self.deck.turn(&cards, delta);
+        self.load_reply(window, cx);
+        if !typing
+            || self
+                .current_card()
+                .is_none_or(|card| self.deck.inert(&card))
+        {
+            self.root_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn select_card(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let cards = self.cards();
+        self.deck.select(&cards, index);
+        self.load_reply(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn show_cards_as(&mut self, view: CardView, cx: &mut Context<Self>) {
+        self.deck.view = view;
+        cx.notify();
+    }
+
+    fn choose(&mut self, choice: usize, cx: &mut Context<Self>) {
+        if let Some(card) = self.current_card() {
+            self.deck.choose(&card, choice);
+        }
+        cx.notify();
+    }
+
+    fn act(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.current_card() else {
+            return;
+        };
+        let Some(chosen) = card.actions.get(action) else {
+            return;
+        };
+        if chosen.hotkey == Hotkey::Escape {
+            self.dismiss(window, cx);
+        } else if chosen.primary && !card.evidence.is_empty() {
+            self.show_stage(Stage::Viewer(0), window, cx);
+        } else if chosen.primary && chosen.label == "Answer" {
+            if !self.deck.reply(&card) {
+                self.focus_reply(window, cx);
+            }
+        } else {
+            self.deck.act(&card, action);
+        }
+        cx.notify();
+    }
+
+    fn press(&mut self, hotkey: Hotkey, window: &mut Window, cx: &mut Context<Self>) {
+        let action = self.current_card().and_then(|card| {
+            card.actions
+                .iter()
+                .position(|action| action.hotkey == hotkey)
+        });
+        if let Some(action) = action {
+            self.act(action, window, cx);
+        }
+    }
+
+    pub fn toggle_detail(&mut self, detail: usize, cx: &mut Context<Self>) {
+        if let Some(card) = self.current_card() {
+            self.deck.toggle_detail(&card.id, detail);
+        }
+        cx.notify();
+    }
+
+    pub fn put_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() != Some(&Overlay::Cards) {
+            return;
+        }
+        if let Some(card) = self.current_card() {
+            self.deck.put_aside(&card.id);
+        }
+        self.load_reply(window, cx);
+        cx.notify();
+    }
+
+    pub fn restore_card(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.deck.restore(id);
+        self.load_reply(window, cx);
+        cx.notify();
+    }
+
+    pub fn show_stage(&mut self, stage: Stage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.in_first_run() {
+            return;
+        }
+        self.session.show_stage(stage);
+        self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.session.toggle_panel(panel);
+        cx.notify();
+    }
+
+    pub fn remove_source(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.missing.insert(name.to_owned());
+        self.sync_focus(window, cx);
+    }
+
+    #[must_use]
+    pub fn begin_task_search(&mut self, query: &str) -> TaskRequest {
+        TaskRequest {
+            project: self.session.active().to_owned(),
+            query: query.to_owned(),
+        }
+    }
+
+    pub fn deliver_task_search(&mut self, request: &TaskRequest, found: Vec<String>) -> bool {
+        let current = request.project == self.session.active() && !request.query.is_empty();
+        if current {
+            self.found = found;
+        }
+        current
+    }
+
+    pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        self.notice = notice;
+        cx.notify();
+    }
+
+    pub fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
+        self.inbox.receive(event);
+        cx.notify();
+    }
+
+    pub fn set_scale(&mut self, scale: Scale, window: &mut Window, cx: &mut Context<Self>) {
+        self.scale = scale;
+        let size = px(16.0 * scale.factor());
+        Theme::global_mut(cx).font_size = size;
+        window.set_rem_size(size);
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn clock_paused(&self) -> bool {
+        matches!(self.session.overlay(), Some(overlay) if *overlay != Overlay::Settings)
+    }
+
+    #[must_use]
+    pub fn grew(&self, key: &str) -> bool {
+        matches!(self.changes.get(key), Some(Change::Grew { .. }))
+    }
+
+    pub fn replace_workspace(
+        &mut self,
+        workspace: Rc<dyn Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active = self.session.active().to_owned();
+        let crew_of = |source: &dyn Workspace| {
+            source
+                .first_mate(&active)
+                .map_or_else(Vec::new, |mate| mate.crew.clone())
+        };
+        let before = crew_of(self.workspace.as_ref());
+        let placed = crate::layout::orbit(&before, 0.0);
+        self.revision += 1;
+        self.changes.clear();
+        for crew in crew_of(workspace.as_ref()) {
+            let Some(old) = before.iter().find(|old| old.key == crew.key) else {
+                continue;
+            };
+            let landed = crew.state == crate::model::CrewState::Landed && old.state != crew.state;
+            let grew = diameter(crew.size) > diameter(old.size);
+            let from = placed.iter().find(|placement| placement.key == crew.key);
+            let change = match from {
+                Some(placement) if landed => Some(Change::Landed {
+                    from: (
+                        placement.x - placement.diameter / 2.0,
+                        placement.y - placement.diameter / 2.0,
+                    ),
+                    revision: self.revision,
+                }),
+                _ => grew.then(|| Change::Grew {
+                    from: diameter(old.size),
+                    revision: self.revision,
+                }),
+            };
+            if let Some(change) = change {
+                self.changes.insert(crew.key.clone(), change);
+            }
+        }
+        self.workspace = workspace;
+        self.session.repair_focus(self.workspace.as_ref());
+        window.refresh();
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    fn rebind(&mut self, previous: &Keymap, cx: &mut Context<Self>) {
+        let released = Command::ALL.into_iter().filter_map(|command| {
+            let old = previous.keystroke(command)?;
+            (self.keymap.keystroke(command).as_deref() != Some(old.as_str())).then_some(old)
+        });
+        let mut changed = Vec::new();
+        for old in released {
+            changed.push(KeyBinding::new(keep(&old), NoAction, Some(ROOT)));
+            changed.push(KeyBinding::new(keep(&old), NoAction, Some(IN_INPUT)));
+        }
+        changed.extend(bindings(&self.keymap));
+        cx.bind_keys(changed);
+        cx.notify();
+    }
+
+    pub fn record_key(
+        &mut self,
+        command: Command,
+        keystroke: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Command> {
+        let previous = self.keymap.clone();
+        let outcome = self.keymap.record(command, keystroke);
+        self.collision = outcome
+            .err()
+            .map(|other| format!("{} already runs {}", keycap_for(keystroke), other.name()));
+        self.rebind(&previous, cx);
+        outcome
+    }
+
+    pub fn remove_key(&mut self, command: Command, _: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.keymap.clone();
+        self.keymap.remove(command);
+        self.rebind(&previous, cx);
+    }
+
+    pub fn reset_key(
+        &mut self,
+        command: Command,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Command> {
+        let previous = self.keymap.clone();
+        self.keymap.reset(command);
+        self.collision = None;
+        self.rebind(&previous, cx);
+        Ok(())
+    }
+
+    pub fn show_keyboard_page(&mut self, cx: &mut Context<Self>) {
+        self.keyboard_page = true;
+        cx.notify();
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        if let Some(command) = self.recording.take() {
+            if matches!(
+                keystroke.key.as_str(),
+                "control" | "shift" | "alt" | "platform"
+            ) {
+                self.recording = Some(command);
+            } else {
+                let stroke = spelled(keystroke);
+                let _collision_is_shown = self.record_key(command, &stroke, window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if matches!(self.session.stage(), Stage::Viewer(_)) {
+            match keystroke.key.as_str() {
+                "+" | "=" => self.zoom = (self.zoom + 25).min(400),
+                "-" => self.zoom = self.zoom.saturating_sub(25).max(25),
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
+        if self.session.overlay() != Some(&Overlay::Cards) {
+            return;
+        }
+        let stroke = spelled(keystroke);
+        for number in 1..=4_usize {
+            if stroke == primary_keystroke(&number.to_string()) {
+                if self
+                    .current_card()
+                    .is_some_and(|card| !card.choices.is_empty())
+                {
+                    self.choose(number - 1, cx);
+                } else {
+                    self.press_primary_key(&stroke, window, cx);
+                }
+                return;
+            }
+        }
+        self.press_primary_key(&stroke, window, cx);
+    }
+
+    fn press_primary_key(&mut self, stroke: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let pressed = self.current_card().and_then(|card| {
+            card.actions.iter().position(|action| match action.hotkey {
+                Hotkey::Primary(key) => primary_keystroke(key) == stroke,
+                Hotkey::PrimaryEnter => primary_keystroke("enter") == stroke,
+                Hotkey::None | Hotkey::Enter | Hotkey::Escape => false,
+            })
+        });
+        if let Some(action) = pressed {
+            self.act(action, window, cx);
+        }
     }
 
     fn move_result(&mut self, delta: isize, cx: &mut Context<Self>) {
@@ -320,11 +795,15 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if !event.modifiers.control {
+        if !event.modifiers.modified() {
             self.session.end_switch();
             self.sync_focus(window, cx);
         }
     }
+}
+
+fn diameter(size: PodSize) -> f32 {
+    size.diameter()
 }
 
 fn wrap(index: usize, delta: isize, length: usize) -> usize {
@@ -345,7 +824,12 @@ impl Render for Shell {
         };
         let overlay = match self.session.overlay() {
             Some(Overlay::Search) => Some(search_panel::view(self, cx)),
-            Some(Overlay::Cards) => Some(cards::stack(self, cx)),
+            Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,
+            Some(Overlay::Cards) => Some(cards::stack(
+                self,
+                f32::from(window.viewport_size().width),
+                cx,
+            )),
             Some(Overlay::TaskDetail(key)) => Some(cards::detail(self, &key.clone(), cx)),
             Some(Overlay::Settings) | None => None,
         };
@@ -382,12 +866,45 @@ impl Render for Shell {
             }))
             .on_action(cx.listener(|shell, _: &Open, window, cx| shell.open_focused(window, cx)))
             .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.dismiss(window, cx)))
-            .on_action(cx.listener(|shell, _: &PreviousItem, _, cx| shell.move_item(-1, cx)))
-            .on_action(cx.listener(|shell, _: &NextItem, _, cx| shell.move_item(1, cx)))
+            .on_action(cx.listener(|shell, _: &PreviousItem, window, cx| {
+                shell.move_item(-1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NextItem, window, cx| {
+                shell.move_item(1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenBoard, window, cx| {
+                shell.show_stage(Stage::Board, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &FindTask, _, cx| {
+                if shell.session.panel() != Some(Panel::Tasks) {
+                    shell.toggle_panel(Panel::Tasks, cx);
+                }
+            }))
+            .on_action(cx.listener(|shell, _: &MainMessage, window, cx| {
+                shell.composer.focus_handle(cx).focus(window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &PreviousCard, window, cx| {
+                shell.turn_card(-1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NextCard, window, cx| {
+                shell.turn_card(1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &PutAside, window, cx| shell.put_aside(window, cx)))
+            .on_action(cx.listener(|shell, _: &ListView, _, cx| {
+                shell.show_cards_as(CardView::List, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &StackView, _, cx| {
+                shell.show_cards_as(CardView::Stack, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &ConversationView, _, cx| {
+                shell.show_cards_as(CardView::Conversation, cx);
+            }))
+            .on_key_down(cx.listener(Shell::key_down))
             .on_action(cx.listener(|shell, _: &PreviousChoice, _, cx| shell.move_result(-1, cx)))
             .on_action(cx.listener(|shell, _: &NextChoice, _, cx| shell.move_result(1, cx)))
             .on_modifiers_changed(cx.listener(Shell::modifiers_changed))
             .child(body)
             .children(overlay)
+            .children(views::notices(self))
     }
 }

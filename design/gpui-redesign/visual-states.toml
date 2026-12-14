@@ -73,3 +73,190 @@ design = "Settings"
 file = "Set-General.dc.html"
 width = 1280
 height = 1560
+
+[[state]]
+name = "cards-list"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "cards-conversation"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "card-attention"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
+name = "card-action"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Actions.dc.html"
+width = 1440
+height = 1500
+
+[[state]]
+name = "card-merge"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
+name = "card-guide"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Guides.dc.html"
+width = 1440
+height = 1500
+
+[[state]]
+name = "card-tradeoff"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Viz.dc.html"
+width = 1440
+height = 800
+
+[[state]]
+name = "card-preview"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Kinds.dc.html"
+width = 1440
+height = 1850
+
+[[state]]
+name = "card-note"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Notes.dc.html"
+width = 960
+height = 1040
+
+[[state]]
+name = "stage-board"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Board.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-record"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Record.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-browser"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Browser.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-knowledge"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Knowledge.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-viewer"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Viewer.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "greeting"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Greeting.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "panel-tasks"
+width = 1440
+height = 900
+design = "Panels"
+
+[[state.board]]
+file = "Pan-Rails.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-keyboard"
+width = 1280
+height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Keyboard.dc.html"
+width = 1280
+height = 1900

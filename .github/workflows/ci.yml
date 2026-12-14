@@ -43,6 +43,11 @@ jobs:
           CHECK_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
         run: scripts/check
 
+      - name: Check dependency licenses
+        run: |
+          cargo install --locked cargo-deny --version 0.22.3
+          cargo deny --locked --all-features check licenses
+
       - name: Package and verify source
         if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         shell: bash

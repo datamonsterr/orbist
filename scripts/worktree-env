@@ -1,0 +1,132 @@
+#!/usr/bin/env python3
+"""Install a repo-local hook that copies .env into trusted new worktrees."""
+
+import argparse
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+
+TRUSTED_ROOTS = None
+ENV_FILE = ".env"
+TEMP_PREFIX = ".env.worktree-"
+
+
+def git(*args, check=True, **kwargs):
+    return subprocess.run(
+        ("git", *args), stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+        check=check, **kwargs,
+    )
+
+
+def common_dir():
+    result = git("rev-parse", "--path-format=absolute", "--git-common-dir")
+    return Path(os.fsdecode(result.stdout.removesuffix(b"\n"))).resolve(strict=True)
+
+
+def primary_checkout():
+    first = git("worktree", "list", "--porcelain", "-z").stdout.split(b"\0\0", 1)[0]
+    name, *fields = first.split(b"\0")
+    if name.startswith(b"worktree ") and b"bare" not in fields:
+        return Path(os.fsdecode(name[len(b"worktree "):]))
+    return None
+
+
+def install():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "root", nargs="+", type=Path, metavar="TRUSTED_ROOT",
+        help="existing directory whose descendants may receive .env",
+    )
+    args = parser.parse_args()
+    try:
+        roots = tuple(str(root.resolve(strict=True)) for root in args.root)
+        if any(not Path(root).is_dir() for root in roots):
+            parser.error("trusted roots must be directories")
+        if primary_checkout() is None:
+            parser.error("a primary checkout is required")
+        if git("config", "--get", "core.hooksPath", check=False).returncode != 1:
+            parser.error("installation requires Git's default hooks path")
+        hooks = common_dir() / "hooks"
+        hooks.mkdir(exist_ok=True)
+        if hooks.is_symlink():
+            parser.error("the Git hooks directory is a symlink")
+        destination = hooks / "post-checkout"
+        if os.path.lexists(destination):
+            parser.error("post-checkout already exists")
+
+        script = Path(__file__).read_text(encoding="utf-8")
+        script = script.replace("TRUSTED_ROOTS = None", f"TRUSTED_ROOTS = {roots!r}", 1)
+        # Publish the complete hook without replacing an existing directory entry.
+        with tempfile.NamedTemporaryFile(dir=hooks, mode="w", encoding="utf-8") as hook:
+            hook.write(script)
+            hook.flush()
+            os.fchmod(hook.fileno(), 0o700)
+            os.link(hook.name, destination, follow_symlinks=False)
+    except FileExistsError:
+        parser.error("a Git hooks path already exists")
+    except (OSError, RuntimeError, subprocess.CalledProcessError):
+        parser.error("could not install the Git post-checkout hook")
+
+
+def copy_env(source):
+    try:
+        if not stat.S_ISREG(source.lstat().st_mode):
+            return
+        with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as env:
+            if not stat.S_ISREG(os.fstat(env.fileno()).st_mode):
+                return
+            # Keep partial copies private and ignored even during a concurrent git add.
+            with tempfile.NamedTemporaryFile(dir=".", prefix=TEMP_PREFIX) as pending:
+                ignored = git("check-ignore", "-q", "--", Path(pending.name).name, check=False)
+                if ignored.returncode != 0:
+                    return
+                os.fchmod(pending.fileno(), 0o600)
+                shutil.copyfileobj(env, pending)
+                pending.flush()
+                os.link(pending.name, ENV_FILE, follow_symlinks=False)
+    except (FileNotFoundError, FileExistsError):
+        return
+
+
+def post_checkout(args):
+    if len(args) != 3 or args[2] != "1" or not args[0] or args[0].strip("0"):
+        return
+    target = Path.cwd()
+    if not any(Path(root) in target.parents for root in TRUSTED_ROOTS):
+        return
+    if os.path.lexists(ENV_FILE):
+        return
+    if common_dir() != Path(__file__).resolve().parent.parent:
+        return
+    worktree = git("rev-parse", "--show-toplevel").stdout.removesuffix(b"\n")
+    if Path(os.fsdecode(worktree)).resolve(strict=True) != target:
+        return
+    primary = primary_checkout()
+    if primary is None or primary.resolve(strict=True) == target:
+        return
+    if git("ls-files", "-z", "--", ENV_FILE).stdout:
+        return
+    if git("check-ignore", "-q", "--", ENV_FILE, check=False).returncode != 0:
+        return
+
+    # Check the primary index independently of any Git variables from the hook.
+    local_vars = git("rev-parse", "--local-env-vars").stdout.decode().splitlines()
+    source_env = {key: value for key, value in os.environ.items() if key not in local_vars}
+    if git("ls-files", "-z", "--", ENV_FILE, cwd=primary, env=source_env).stdout:
+        return
+    copy_env(primary / ENV_FILE)
+
+
+if __name__ == "__main__":
+    if TRUSTED_ROOTS is None:
+        install()
+    else:
+        try:
+            post_checkout(sys.argv[1:])
+        except (OSError, RuntimeError, subprocess.CalledProcessError):
+            print("Orbist worktree hook could not copy .env", file=sys.stderr)

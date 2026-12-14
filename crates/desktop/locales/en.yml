@@ -437,6 +437,7 @@ _version: 1
 "Put every card aside": "Put every card aside"
 "Question {a0} of {total}": "Question {a0} of {total}"
 "Queued": "Queued"
+"Quit": "Quit"
 "Read the task": "Read the task"
 "Reading font": "Reading font"
 "Reads in 14 days": "Reads in 14 days"

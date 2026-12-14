@@ -9,7 +9,9 @@ use orbist_desktop::assets::{Assets, load_fonts};
 use orbist_desktop::brand;
 use orbist_desktop::live::{self, Home, LiveWorkspace};
 use orbist_desktop::os_motion::reduced_motion;
+use orbist_desktop::tray::TrayAction;
 use orbist_desktop::ui::{self, Motion, Shell};
+use tray_icon::menu::{Menu, MenuEvent, MenuItem};
 use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
 
 struct Tray {
@@ -18,11 +20,26 @@ struct Tray {
 
 impl Global for Tray {}
 
+fn menu() -> anyhow::Result<Menu> {
+    let menu = Menu::new();
+    for action in TrayAction::ALL {
+        menu.append(&MenuItem::with_id(action.id(), action.label(), true, None))?;
+    }
+    Ok(menu)
+}
+
+fn chosen() -> Option<TrayAction> {
+    let event = MenuEvent::receiver().try_recv().ok()?;
+    TrayAction::from_id(&event.id.0)
+}
+
 fn tray() -> anyhow::Result<TrayIcon> {
     let template = brand::tray_icon(32, [233, 238, 248]).context("cannot draw the icon")?;
     let (width, height) = template.dimensions();
     let icon = Icon::from_rgba(template.into_raw(), width, height)?;
-    let builder = TrayIconBuilder::new().with_tooltip("Orbist");
+    let builder = TrayIconBuilder::new()
+        .with_tooltip("Orbist")
+        .with_menu(Box::new(menu()?));
     #[cfg(target_os = "macos")]
     let builder = builder.with_icon_templated(icon);
     #[cfg(not(target_os = "macos"))]
@@ -49,7 +66,10 @@ fn run_window(home: Rc<Home>) {
         let opened = cx.open_window(options, |window, cx| {
             let shell = cx
                 .new(|cx| Shell::new(Rc::new(LiveWorkspace::new(home)), Motion::Live, window, cx));
-            shell.update(cx, |shell, cx| shell.sync_focus(window, cx));
+            shell.update(cx, |shell, cx| {
+                shell.sync_focus(window, cx);
+                shell.watch_tray(chosen, window, cx);
+            });
             cx.new(|cx| Root::new(shell, window, cx))
         });
         match tray() {

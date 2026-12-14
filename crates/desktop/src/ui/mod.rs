@@ -16,6 +16,7 @@ mod views;
 
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gpui::{
     App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
@@ -38,6 +39,7 @@ use crate::search::{SearchEntry, search};
 use crate::session::{Focus, Overlay, Panel, Session, Stage};
 use crate::sources::SettingsSources;
 use crate::theme;
+use crate::tray::TrayAction;
 
 actions!(
     orbist,
@@ -496,6 +498,41 @@ impl Shell {
         self.query
             .update(cx, |query, cx| query.set_value(text, window, cx));
         cx.notify();
+    }
+
+    pub fn tray(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            TrayAction::Open => {
+                window.activate_window();
+                cx.activate(true);
+            }
+            TrayAction::PauseAll => self.run_setting(&Intent::PauseAll, window, cx),
+            TrayAction::Quit => cx.quit(),
+        }
+    }
+
+    pub fn watch_tray(
+        &self,
+        next: impl Fn() -> Option<TrayAction> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |shell, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                while let Some(action) = next() {
+                    let run = shell.update_in(cx, |shell, window, cx| {
+                        shell.tray(action, window, cx);
+                    });
+                    if run.is_err() {
+                        return;
+                    }
+                }
+            }
+        })
+        .detach();
     }
 
     pub fn follow_notice(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {

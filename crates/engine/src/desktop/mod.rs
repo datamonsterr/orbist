@@ -3,6 +3,7 @@ mod catalog;
 mod decisions;
 mod journal;
 mod projects;
+mod records;
 mod runner;
 
 pub use activity::{
@@ -16,6 +17,10 @@ pub use catalog::{
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub use journal::Journal;
 pub use projects::{AssignError, Project, Settings, assign, projects, save_project};
+pub use records::{
+    Author, Call, Proposal, Turn, approve_proposal, dismiss_proposal, identity_of,
+    pending_proposals, propose_runbook, record_turn, save_identity, turns,
+};
 pub use runner::{
     RuleEvent, RuleRun, RunnerError, note_run, pause_runner_rule, rule_runs, run_rules,
 };

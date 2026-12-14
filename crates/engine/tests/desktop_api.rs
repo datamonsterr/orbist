@@ -7,11 +7,12 @@ use std::path::PathBuf;
 
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_engine::desktop::{
-    AccountChange, Journal, Rule, RuleEvent, Secret, Settings, accounts, answer, assign,
-    change_account, decisions, integrations, jobs, members, note_run, pause_runner_rule, projects,
-    record_decision, remove_integration, remove_job, remove_rule, remove_secret, rule_runs, rules,
-    run_rules, runbooks, save_project, save_rule, save_secret, secrets, slots, spends, traces,
-    usage_by_day,
+    AccountChange, Author, Call, Journal, Proposal, Rule, RuleEvent, Secret, Settings, Turn,
+    accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
+    identity_of, integrations, jobs, members, note_run, pause_runner_rule, pending_proposals,
+    projects, propose_runbook, record_decision, record_turn, remove_integration, remove_job,
+    remove_rule, remove_secret, rule_runs, rules, run_rules, runbooks, save_identity, save_project,
+    save_rule, save_secret, secrets, slots, spends, traces, turns, usage_by_day,
 };
 use orbist_engine::execution::{
     Authentication, Harness, Host, Method, Model, Probe, Scrubber, connect, held_reason,
@@ -485,4 +486,54 @@ fn probing_records_the_status_of_each_configured_integration() {
             ("off".to_owned(), work::Health::Disabled, 7),
         ]
     );
+}
+
+#[test]
+fn identity_proposals_and_turns_are_recorded_for_the_views() {
+    let path = scratch("desktop-records");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let author = Author {
+        name: "Ada".into(),
+        email: "ada@example.invalid".into(),
+    };
+    save_identity(&mut engine, &author).unwrap();
+    let proposal = Proposal {
+        project: id,
+        name: "release".into(),
+        steps: "tag, then publish".into(),
+    };
+    propose_runbook(&mut engine, &proposal).unwrap();
+    let turn = Turn {
+        message: "Read the failing test".into(),
+        tokens: 900,
+        calls: vec![Call {
+            tool: "read".into(),
+            arguments: "tests/a.rs".into(),
+            failed: false,
+        }],
+    };
+    record_turn(&mut engine, "t1", &turn).unwrap();
+    record_turn(&mut engine, "t1", &turn).unwrap();
+    drop(engine);
+
+    let mut engine = home(&path);
+    assert_eq!(identity_of(&engine).unwrap(), Some(author));
+    assert_eq!(turns(&engine, "t1").unwrap(), [turn.clone(), turn]);
+    assert_eq!(pending_proposals(&engine).unwrap(), [proposal]);
+    approve_proposal(&mut engine, "release", Some("tag, sign, publish")).unwrap();
+    assert_eq!(pending_proposals(&engine).unwrap(), []);
+    assert_eq!(runbooks(&engine).unwrap()[0].steps, "tag, sign, publish");
+    propose_runbook(
+        &mut engine,
+        &Proposal {
+            project: id,
+            name: "cleanup".into(),
+            steps: "delete branches".into(),
+        },
+    )
+    .unwrap();
+    dismiss_proposal(&mut engine, "cleanup").unwrap();
+    assert_eq!(pending_proposals(&engine).unwrap(), []);
+    assert_eq!(runbooks(&engine).unwrap().len(), 1);
 }

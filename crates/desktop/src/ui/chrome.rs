@@ -480,22 +480,31 @@ fn docked_left(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
 fn docked_right(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let tasks = offers(shell, "Tasks").then(|| views::panel(shell, Panel::Tasks, cx));
     let knowledge = offers(shell, "Knowledge").then(|| {
-        headed("open-knowledge", "knowledge", tr!("Knowledge"), None).on_click(cx.listener(
+        let items = views::crew(shell).len() + 1;
+        headed("open-knowledge", "knowledge", tr!("Knowledge"), Some(items)).on_click(cx.listener(
             |shell, _, window, cx| {
                 shell.show_stage(Stage::Knowledge, window, cx);
             },
         ))
     });
-    let rules = shell.sources().rules().len();
-    let automation = headed(
-        "open-automation",
-        "automation",
-        tr!("Automation"),
-        Some(rules),
-    )
-    .on_click(cx.listener(|shell, _, window, cx| {
-        shell.show_settings(SettingsTab::Automation, window, cx);
-    }));
+    let rules = shell.sources().rules();
+    let paused = rules.iter().filter(|rule| rule.paused).count();
+    let marks = [("refresh", rules.len() - paused), ("pause", paused)]
+        .into_iter()
+        .filter(|(_, count)| *count > 0)
+        .map(|(glyph, count)| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(4.0))
+                .child(icon(glyph, 11.0, theme::muted()))
+                .child(mono(count.to_string(), 11.0))
+        });
+    let automation = headed("open-automation", "automation", tr!("Automation"), None)
+        .children(marks)
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.show_settings(SettingsTab::Automation, window, cx);
+        }));
     column()
         .border_l_1()
         .children(tasks)

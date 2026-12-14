@@ -6,7 +6,7 @@ use gpui_component::input::Input;
 
 use super::Shell;
 use super::common::mark;
-use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
+use super::common::{button, control, dot, heading, heading_in, icon, keycap, mono, size_of};
 use super::draw::tesseract;
 use super::stage::{crew_pod, glow, state_color};
 use super::stages;
@@ -67,7 +67,11 @@ pub fn group_count(id: &'static str, name: &str, shown: &str, count: usize) -> A
     )
     .flex()
     .gap(px(6.0))
-    .child(heading(shown))
+    .child(match (id, name) {
+        ("panel", "Waiting") => heading_in(shown, theme::accent()),
+        ("panel", "Working") => heading_in(shown, theme::ember()),
+        _ => heading(shown),
+    })
     .child(mono(count.to_string(), 10.5).text_color(theme::quiet()))
     .into_any_element()
 }

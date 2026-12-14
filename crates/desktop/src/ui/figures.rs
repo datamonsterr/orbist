@@ -124,6 +124,26 @@ fn meter(fact: &Fact) -> AnyElement {
             }))
             .into_any_element();
     }
+    if let Some(level) = ["Low", "Medium", "High"]
+        .iter()
+        .position(|name| fact.label == "Risk" && fact.value == *name)
+    {
+        return div()
+            .flex()
+            .gap(px(3.0))
+            .children((0..3).map(|index| {
+                div()
+                    .flex_1()
+                    .h(px(4.0))
+                    .rounded(px(2.0))
+                    .bg(if index <= level {
+                        tone_color(fact.tone)
+                    } else {
+                        theme::track()
+                    })
+            }))
+            .into_any_element();
+    }
     match counts(&fact.value) {
         Some((added, removed)) if removed > 0.0 => {
             split_bar(added, removed, added + removed, false)
@@ -198,6 +218,18 @@ fn split_bar(added: f32, removed: f32, scale: f32, lit: bool) -> AnyElement {
         .into_any_element()
 }
 
+fn path(label: &str) -> gpui::Div {
+    let split = label.rfind('/').map_or(0, |at| at + 1);
+    let (folder, name) = label.split_at(split);
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .gap(px(4.0))
+        .child(mono(folder.to_string(), 11.5).text_color(theme::quiet()))
+        .child(mono(name.to_string(), 11.5).min_w_0().truncate())
+}
+
 pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
     let scale = rows
         .iter()
@@ -213,7 +245,7 @@ pub fn diff_map(rows: &[Fact]) -> Vec<AnyElement> {
                 .items_center()
                 .gap(px(10.0))
                 .h(px(20.0))
-                .child(mono(fact.label.clone(), 11.5).flex_1().min_w_0().truncate())
+                .child(path(&fact.label))
                 .child(div().w(px(56.0)).flex_none().child(split_bar(
                     added,
                     removed,

@@ -5,7 +5,7 @@ use crate::flows::{
 use crate::model::Provider;
 use crate::sources::{
     APP_FONTS, AUTONOMY, AccountChange, Appearance, CODE_FONTS, DELIVERIES, LANGUAGES, ModelSlot,
-    READING_FONTS, RuleChoice, RuleDraft, STYLES, Server, SettingsSources, Visibility,
+    READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, Visibility,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -94,6 +94,14 @@ pub enum Intent {
     UsageModel(usize),
     MoreTasks,
     EndAccess(String),
+    SetAction(String, String, bool),
+    CheckIntegration(String),
+    RemoveIntegration(String),
+    CopySecret(String),
+    SaveSecret,
+    AddSecret(String, String),
+    CheckKeyring,
+    DeleteHistory,
     Pause(String, bool),
     ShowCommand(String),
     ShowActions(String),
@@ -434,6 +442,12 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::UsageModel(model) => state.usage.model = *model,
         Intent::MoreTasks => state.usage.all = !state.usage.all,
         Intent::EndAccess(name) => sources.end_access(name),
+        Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
+        Intent::CheckIntegration(name) => sources.check_integration(name),
+        Intent::RemoveIntegration(name) => sources.remove_integration(name),
+        Intent::AddSecret(name, value) => sources.add_secret(name, value),
+        Intent::CheckKeyring => sources.check_keyring(),
+        Intent::DeleteHistory => sources.delete_history(),
         Intent::Pause(name, paused) => sources.set_paused(name, *paused),
         Intent::ShowCommand(name) => {
             state.shown_command = match state.shown_command.take() {
@@ -474,7 +488,9 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Ask(_)
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
-        | Intent::TurnOn(_) => {}
+        | Intent::TurnOn(_)
+        | Intent::CopySecret(_)
+        | Intent::SaveSecret => {}
     }
     Effect::None
 }
@@ -492,12 +508,12 @@ pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
         | SettingsTab::Usage
         | SettingsTab::Runbooks
         | SettingsTab::Automation
-        | SettingsTab::AutomationRule(_) => return None,
+        | SettingsTab::AutomationRule(_)
+        | SettingsTab::Integrations
+        | SettingsTab::Secrets => return None,
         SettingsTab::Panels => panels(sources),
         SettingsTab::Projects => projects(sources),
         SettingsTab::ProjectPage(index) => project_page(sources, index)?,
-        SettingsTab::Integrations => integrations(sources, state),
-        SettingsTab::Secrets => secrets(sources),
         SettingsTab::Devices => devices(sources),
         SettingsTab::Observe => {
             if !observe_shown(sources) {
@@ -662,106 +678,6 @@ fn project_page(sources: &dyn SettingsSources, index: usize) -> Option<Page> {
             ),
         ],
     ))
-}
-
-fn integrations(sources: &dyn SettingsSources, state: &PageState) -> Page {
-    let mut rows = Vec::new();
-    for integration in sources.integrations() {
-        let name = integration.name.clone();
-        let (value, command) = match integration.server {
-            Server::Service => (
-                integration.signed_in.map_or_else(
-                    || "not signed in".to_owned(),
-                    |user| format!("signed in as {user}"),
-                ),
-                None,
-            ),
-            Server::Coordinator { command, host } => (
-                format!("program the coordinator runs on {host}"),
-                Some(command),
-            ),
-            Server::Addressed { url } => (format!("server at {url}"), None),
-            Server::Unknown => (String::new(), None),
-        };
-        let allowed = integration
-            .actions
-            .iter()
-            .filter(|(_, always)| *always)
-            .count();
-        let health = if integration.healthy {
-            "healthy"
-        } else {
-            "failing"
-        };
-        let mut row = Row::new("knowledge", &name, value)
-            .hint(format!(
-                "{health}, {allowed} of {} actions always allowed",
-                integration.actions.len()
-            ))
-            .control(Control::Switch(
-                !integration.paused,
-                Intent::Pause(name.clone(), !integration.paused),
-            ));
-        row.health = Some(integration.healthy && !integration.paused);
-        if command.is_some() {
-            row = row.button("Show command", Intent::ShowCommand(name.clone()));
-        }
-        if !integration.actions.is_empty() {
-            row = row.button("Actions", Intent::ShowActions(name.clone()));
-        }
-        rows.push(row);
-        if state.shown_actions.as_ref() == Some(&name) {
-            rows.extend(integration.actions.iter().map(|(action, always)| {
-                let allowed = if *always {
-                    "always allowed"
-                } else {
-                    "asks first"
-                };
-                Row::new("check", action, allowed)
-            }));
-        }
-        if let Some(command) = command.filter(|_| state.shown_command.as_ref() == Some(&name)) {
-            rows.push(Row::new("doc", "Command", mask(&command)));
-        }
-    }
-    page(
-        "Integrations",
-        "Services and tools the crew can reach.",
-        vec![list("Connected", rows)],
-    )
-}
-
-fn secrets(sources: &dyn SettingsSources) -> Page {
-    let board = sources.secrets();
-    let rows = board
-        .secrets
-        .into_iter()
-        .map(|secret| {
-            let used = secret.use_note != "not in use";
-            let mut row = Row::new("doc", &secret.name, secret.use_note);
-            if secret.protected {
-                row = row.hint("Protected: asks every time");
-            }
-            if used {
-                row = row.button("End access", Intent::EndAccess(secret.name));
-            }
-            row
-        })
-        .collect();
-    let sites = board
-        .sites
-        .into_iter()
-        .map(|(site, logins)| Row::new("globe", site, format!("{logins} logins")))
-        .collect();
-    page(
-        "Secrets",
-        "Values never appear here, only names and who may use them.",
-        vec![
-            list("Vault", vec![Row::new("check", "Keyring", board.keyring)]),
-            list("Secrets", rows),
-            list("Browser sign-ins", sites),
-        ],
-    )
 }
 
 fn enrollment(current: Option<Enrollment>) -> Vec<Row> {

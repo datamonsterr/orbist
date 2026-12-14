@@ -6,8 +6,8 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Amount, Appearance, AppearanceSource, AutomationSource, Day, Device,
-    DeviceBoard, DeviceSource, Integration, IntegrationSource, IntelligenceBoard,
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Day,
+    Device, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource, IntelligenceBoard,
     IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource,
     PanelEntry, PanelSource, Process, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice,
     RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage,
@@ -103,7 +103,7 @@ fn integration(
     name: &str,
     signed_in: Option<&str>,
     server: Server,
-    actions: &[(&str, bool)],
+    actions: &[(&str, bool, bool)],
 ) -> Integration {
     Integration {
         name: name.to_owned(),
@@ -113,23 +113,52 @@ fn integration(
         server,
         actions: actions
             .iter()
-            .map(|(action, always)| ((*action).to_owned(), *always))
+            .map(|&(name, ask, on)| Action {
+                name: name.to_owned(),
+                ask,
+                on,
+            })
             .collect(),
     }
 }
 
 fn integrations() -> Vec<Integration> {
+    let mut slack = integration(
+        "Slack",
+        Some("#crew"),
+        Server::Service,
+        &[
+            ("Read channels", false, true),
+            ("Post messages", true, false),
+            ("Read threads", false, true),
+        ],
+    );
+    slack.healthy = false;
     vec![
         integration(
             "GitHub",
             Some("octo-example"),
             Server::Service,
             &[
-                ("Read repositories", true),
-                ("Open pull requests", true),
-                ("Merge pull requests", false),
+                ("Read repositories", false, true),
+                ("Open pull requests", true, true),
+                ("Merge pull requests", true, true),
+                ("Create issues", true, false),
+                ("Delete branches", true, false),
             ],
         ),
+        integration(
+            "Google",
+            Some("octo@example.com"),
+            Server::Service,
+            &[
+                ("Read mail", false, true),
+                ("Send mail", true, false),
+                ("Read calendar", false, true),
+                ("Change calendar", true, false),
+            ],
+        ),
+        slack,
         integration(
             "mcp-files",
             None,
@@ -137,7 +166,7 @@ fn integrations() -> Vec<Integration> {
                 command: "./tools/mcp-files --API_TOKEN=abc123".to_owned(),
                 host: "home-server".to_owned(),
             },
-            &[("List files", true), ("Write files", false)],
+            &[("List files", false, true), ("Write files", true, true)],
         ),
         integration(
             "Team search",
@@ -145,7 +174,7 @@ fn integrations() -> Vec<Integration> {
             Server::Addressed {
                 url: "mcp.example.invalid".to_owned(),
             },
-            &[("Search", true)],
+            &[("Search", false, true)],
         ),
         integration("Old computer tool", None, Server::Unknown, &[]),
     ]
@@ -500,14 +529,18 @@ impl Default for FixtureSettings {
             models: RefCell::new(models()),
             intelligence: RefCell::new(intelligence()),
             secrets: RefCell::new(SecretBoard {
-                keyring: "system keyring · unlocked".to_owned(),
+                keyring: "system keyring".to_owned(),
+                unlocked: true,
                 secrets: vec![
+                    secret("NPM_TOKEN", "codex may use it for FM3K-121", false),
                     secret("STRIPE_TEST_KEY", "codex may use it for FM3K-112", false),
                     secret("SENTRY_DSN", "claude may use it for FM3K-108", false),
                     secret("OPENAI_API_KEY", "not in use", false),
                     secret("DEPLOY_SSH_KEY", "not in use", true),
+                    secret("PROD_DB_URL", "not in use", true),
                 ],
                 sites: vec![("linear.app".to_owned(), 2), ("vercel.com".to_owned(), 3)],
+                reads: vec![8, 3, 14, 6, 4, 19, 11, 2, 7, 16, 5, 9, 4, 13],
             }),
             integrations: RefCell::new(integrations()),
             panels: RefCell::new(panels()),
@@ -880,11 +913,67 @@ impl SecretSource for FixtureSettings {
             }
         }
     }
+    fn add_secret(&self, name: &str, _: &str) {
+        let mut board = self.secrets.borrow_mut();
+        if board.secrets.iter().all(|secret| secret.name != name) {
+            board.secrets.push(Secret {
+                name: name.to_owned(),
+                use_note: "not in use".to_owned(),
+                protected: false,
+            });
+        }
+    }
+    fn secret_value(&self, name: &str) -> Option<String> {
+        self.secrets
+            .borrow()
+            .secrets
+            .iter()
+            .any(|secret| secret.name == name)
+            .then(|| "fixture-value".to_owned())
+    }
+    fn check_keyring(&self) {
+        self.secrets.borrow_mut().unlocked = true;
+    }
+    fn delete_history(&self) {
+        self.secrets.borrow_mut().reads.clear();
+    }
 }
 
 impl IntegrationSource for FixtureSettings {
     fn integrations(&self) -> Vec<Integration> {
         self.integrations.borrow().clone()
+    }
+    fn set_action(&self, name: &str, action: &str, on: bool) {
+        for integration in self.integrations.borrow_mut().iter_mut() {
+            if integration.name == name {
+                for entry in &mut integration.actions {
+                    if entry.name == action {
+                        entry.on = on;
+                    }
+                }
+            }
+        }
+    }
+    fn check_integration(&self, name: &str) {
+        for integration in self.integrations.borrow_mut().iter_mut() {
+            if integration.name == name {
+                integration.healthy = true;
+            }
+        }
+    }
+    fn remove_integration(&self, name: &str) {
+        self.integrations
+            .borrow_mut()
+            .retain(|integration| integration.name != name);
+    }
+    fn identity(&self) -> Identity {
+        Identity {
+            name: "octo-example".to_owned(),
+            email: "octo@example.com".to_owned(),
+            signed_in_on: (2, 3),
+            notes: 12,
+            google_content: "1.2 GB".to_owned(),
+        }
     }
     fn set_paused(&self, name: &str, paused: bool) {
         for integration in self.integrations.borrow_mut().iter_mut() {

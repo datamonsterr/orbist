@@ -261,13 +261,19 @@ pub struct Secret {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SecretBoard {
     pub keyring: String,
+    pub unlocked: bool,
     pub secrets: Vec<Secret>,
     pub sites: Vec<(String, u8)>,
+    pub reads: Vec<u8>,
 }
 
 pub trait SecretSource {
     fn secrets(&self) -> SecretBoard;
     fn end_access(&self, name: &str);
+    fn add_secret(&self, name: &str, value: &str);
+    fn secret_value(&self, name: &str) -> Option<String>;
+    fn check_keyring(&self);
+    fn delete_history(&self);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -285,12 +291,32 @@ pub struct Integration {
     pub healthy: bool,
     pub paused: bool,
     pub server: Server,
-    pub actions: Vec<(String, bool)>,
+    pub actions: Vec<Action>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Action {
+    pub name: String,
+    pub ask: bool,
+    pub on: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Identity {
+    pub name: String,
+    pub email: String,
+    pub signed_in_on: (u8, u8),
+    pub notes: u32,
+    pub google_content: String,
 }
 
 pub trait IntegrationSource {
     fn integrations(&self) -> Vec<Integration>;
     fn set_paused(&self, name: &str, paused: bool);
+    fn set_action(&self, name: &str, action: &str, on: bool);
+    fn check_integration(&self, name: &str);
+    fn remove_integration(&self, name: &str);
+    fn identity(&self) -> Identity;
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

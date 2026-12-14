@@ -1,7 +1,9 @@
 mod appearance;
 mod automation;
+mod integrations;
 mod intelligence;
 mod runbooks;
+mod secrets;
 mod usage;
 
 use gpui::{
@@ -51,6 +53,8 @@ pub fn view(
         SettingsTab::Runbooks => Some(runbooks::view(shell, cx)),
         SettingsTab::Automation => Some(automation::list(shell, cx)),
         SettingsTab::AutomationRule(index) => automation::rule(shell, index, state, cx),
+        SettingsTab::Integrations => Some(integrations::view(shell, state, cx)),
+        SettingsTab::Secrets => Some(secrets::view(shell, cx)),
         _ => None,
     }
 }
@@ -176,10 +180,6 @@ pub fn field(label: &'static str, state: &Entity<InputState>) -> Stateful<Div> {
     control(label, Role::Group, label).child(Input::new(state))
 }
 
-pub fn said(id: impl Into<SharedString>, spoken: impl Into<SharedString>) -> Stateful<Div> {
-    control(id.into(), Role::Group, spoken)
-}
-
 pub fn label(spoken: impl Into<SharedString>) -> Stateful<Div> {
     let spoken: SharedString = spoken.into();
     control(spoken.clone(), Role::Label, spoken)
@@ -270,12 +270,6 @@ pub fn tile(glyph: &str, color: gpui::Hsla) -> AnyElement {
         .bg(theme::raised())
         .child(icon(glyph, 15.0, color))
         .into_any_element()
-}
-
-pub fn lede_row(glyph: &str, title: &str, sub: &str, spoken: &str) -> Stateful<Div> {
-    row(spoken.to_owned())
-        .child(tile(glyph, theme::muted()))
-        .child(titled(title.to_owned(), sub.to_owned()))
 }
 
 pub fn popup(items: impl IntoIterator<Item = AnyElement>) -> AnyElement {

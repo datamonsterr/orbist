@@ -216,3 +216,57 @@ fn automation_rule_is_an_editable_form(cx: &mut TestAppContext) {
     click(cx, "Back: Automation");
     assert_seen(cx, &["Morning review: Open"]);
 }
+
+#[gpui::test]
+fn integrations_expand_to_permissions_and_offer_more(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::Integrations,
+    );
+    assert_seen(
+        cx,
+        &[
+            "Connect: Atlassian",
+            "Slack is failing",
+            "Commit identity: octo-example, octo@example.com",
+            "Notes to yourself: 12 notes",
+            "Delete Google content: 1.2 GB",
+        ],
+    );
+    click(cx, "GitHub: Actions");
+    assert_seen(cx, &["GitHub Create issues, off"]);
+    click(cx, "GitHub Create issues, off");
+    assert_seen(
+        cx,
+        &["GitHub Create issues, on", "Create issues: asks first"],
+    );
+    click(cx, "GitHub: Sign out and remove");
+    assert!(!seen(cx, "GitHub is healthy"));
+}
+
+#[gpui::test]
+fn secrets_are_added_and_copied_without_being_shown(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Secrets);
+    assert_seen(
+        cx,
+        &[
+            "Check again",
+            "PROD_DB_URL: not in use",
+            "linear.app: 2 logins",
+            "Bring your secrets over",
+            "Export history",
+            "Delete history",
+        ],
+    );
+    click(cx, "OPENAI_API_KEY: Copy value");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("fixture-value"));
+    click(cx, "Secret name");
+    type_into(cx, "DEMO_TOKEN");
+    click(cx, "Secret value");
+    type_into(cx, "abc123");
+    click(cx, "Save secret");
+    assert_seen(cx, &["DEMO_TOKEN: not in use"]);
+    assert!(!seen(cx, "abc123"));
+}

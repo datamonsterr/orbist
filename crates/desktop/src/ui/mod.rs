@@ -881,7 +881,8 @@ impl Shell {
         }
         let reworded = self
             .reworded(intent, window, cx)
-            .or_else(|| self.drafted(intent, cx));
+            .or_else(|| self.drafted(intent, cx))
+            .or_else(|| self.secret_entry(intent, window, cx));
         let intent = reworded.as_ref().unwrap_or(intent);
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),

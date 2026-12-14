@@ -1,11 +1,11 @@
 use std::collections::BTreeMap;
 
 use orbist_domain::recovery::EffectOutcome;
-use orbist_engine::execution::{self, Refused, Request, SystemInstall};
-use orbist_fleet::{
-    Admission, Coordinator, EffectError, ExternalService, Installer, OrderError, effect, expire,
+use orbist_engine::execution::{
+    self, Admission, EffectError, ExternalService, Refused, Request, SystemInstall, effect,
     reconcile,
 };
+use orbist_fleet::{Coordinator, Installer, OrderError, expire};
 use orbist_policy::Permission;
 use orbist_protocol::NodeKey;
 
@@ -129,8 +129,9 @@ pub(super) fn invoke(
     };
     operations::tolerated(&execution::permit(&mut journal, id, permission))?;
     let revision = execution::policy_revision(&journal, id).map_err(|_| FAILED)?;
-    let operation = world.operations.operation(id, revision);
     let mut peer = world.peers.get(device).cloned().ok_or(FAILED)?;
+    world.operations.pin(id, &peer.node_key.0);
+    let operation = world.operations.operation(id, revision);
     if world.unverifiable.contains(id) {
         peer.node_key = NodeKey("node-unverified".to_owned());
     }
@@ -150,13 +151,14 @@ pub(super) fn invoke(
                 return Ok(());
             }
             let mut service = caller(world, device, &writer);
-            match orbist_fleet::invoke(&mut journal, &mut service, committed) {
+            match execution::invoke(&mut journal, &mut service, committed) {
                 Ok(result) => result,
                 Err(EffectError::Held | EffectError::Journal(_)) => return Ok(()),
                 Err(_) => return Err(FAILED),
             }
         }
         Err(Refused::Unverifiable) => return world.refuse(device, "unverifiable"),
+        Err(Refused::Pin) => return world.refuse(device, "wrong pin"),
         Err(Refused::Consent(outcome)) => {
             return execution::hold(&mut journal, task, id, &operation, outcome)
                 .map_err(|_| FAILED);

@@ -259,6 +259,7 @@ impl Sim {
         self.log_redemption(task)?;
         let journal = self.world.journal(device)?;
         let revision = policy_revision(&journal, effect).map_err(|_| FAILED)?;
+        self.world.operations.pin(effect, &peer.node_key.0);
         let operation = self.world.operations.operation(effect, revision);
         let request = Request {
             effect,

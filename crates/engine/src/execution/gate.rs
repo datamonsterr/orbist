@@ -1,12 +1,13 @@
 use orbist_fleet::{
-    Admission, Coordinator, Custodian, CustodyError, Durable, EffectError, EffectRecord, Handle,
-    OrderError, ReplicaError, commit_intent, effect, spending, standing,
+    Coordinator, Custodian, CustodyError, Durable, Handle, OrderError, ReplicaError, spending,
+    standing,
 };
 use orbist_policy::{Grant, Lifetime, Operation, Permission};
 use orbist_protocol::{PeerIdentity, Refusal, Timestamp};
 use secrecy::SecretString;
 use serde::{Deserialize, Serialize};
 
+use super::effects::{Admission, EffectError, EffectRecord, commit_intent, effect};
 use crate::journal;
 
 #[derive(Debug, Clone, Copy)]
@@ -56,6 +57,8 @@ pub enum Refused {
     Denied,
     #[error("authority could not be verified at invocation")]
     Unverifiable,
+    #[error("the operation is pinned to another device")]
+    Pin,
     #[error("the policy changed since this operation was built")]
     Stale,
     #[error("consent was {0}")]
@@ -188,10 +191,14 @@ fn cleared(
     journal: &impl Durable,
     home: &Coordinator,
     request: &Request<'_>,
+    executes: bool,
 ) -> Result<Cleared, Refused> {
     let peer = request.peer;
     if peer != home.identity() && home.confirms(peer).is_err() {
         return Err(Refused::Unverifiable);
+    }
+    if executes && request.operation.pin != peer.node_key.0 {
+        return Err(Refused::Pin);
     }
     let ruling = ruling(journal, &request.operation.action)?;
     if ruling.permission == Permission::Deny {
@@ -236,8 +243,11 @@ pub fn commit(
     home: &Coordinator,
     request: &Request<'_>,
 ) -> Result<Admission, Refused> {
-    let cleared = cleared(journal, home, request)?;
     let recorded = effect(journal, request.effect)?;
+    let executes = recorded
+        .as_ref()
+        .is_none_or(|record| record.result.is_none());
+    let cleared = cleared(journal, home, request, executes)?;
     let retry = recorded.as_ref().is_some_and(EffectRecord::awaits_retry);
     let mut alongside = Vec::new();
     if cleared.needs_approval {
@@ -278,7 +288,7 @@ pub fn redeem<'a>(
                 _ => CustodyError::Enrollment,
             })?;
     }
-    let cleared = cleared(journal, home, request)?;
+    let cleared = cleared(journal, home, request, true)?;
     if cleared.needs_approval {
         standing(journal, request.effect, &cleared.scope, cleared.now)?;
     }

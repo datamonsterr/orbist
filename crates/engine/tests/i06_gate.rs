@@ -6,12 +6,12 @@ use std::collections::BTreeMap;
 
 use orbist_domain::recovery::EffectOutcome;
 use orbist_engine::execution::{
-    Consent, Hook, Refused, Request, Scrubber, SystemInstall, approve, bracket, commit,
-    held_reason, hold, permit, queue, queued, redeem, revise_policy, revoke_always, withhold,
+    Admission, Consent, EffectError, ExternalService, Hook, Refused, Request, Scrubber,
+    SystemInstall, approve, bracket, commit, effect, held_reason, hold, invoke, permit, queue,
+    queued, reconcile, redeem, revise_policy, revoke_always, withhold,
 };
 use orbist_fleet::{
-    Admission, Coordinator, Custodian, CustodyError, EffectError, ExternalService, Handle,
-    Installer, OrderError, effect, expire, invoke, reconcile, revoke,
+    Coordinator, Custodian, CustodyError, Handle, Installer, OrderError, expire, revoke,
 };
 use orbist_policy::{Lifetime, Operation, Permission, Review};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId, Timestamp};
@@ -87,9 +87,10 @@ enum Spoil {
     Consent(Consent),
     Stranger,
     Foreign,
+    Repinned,
 }
 
-const SPOILS: [Spoil; 11] = [
+const SPOILS: [Spoil; 12] = [
     Spoil::Revoked,
     Spoil::Expired,
     Spoil::PolicyRevised,
@@ -101,6 +102,7 @@ const SPOILS: [Spoil; 11] = [
     Spoil::Consent(Consent::Unavailable),
     Spoil::Stranger,
     Spoil::Foreign,
+    Spoil::Repinned,
 ];
 
 struct World {
@@ -165,6 +167,7 @@ impl World {
                 revise_policy(&mut self.journal, ACTION).unwrap();
             }
             Spoil::ScopeChanged => "elsewhere".clone_into(&mut self.operation.destination),
+            Spoil::Repinned => "node-elsewhere".clone_into(&mut self.operation.pin),
             Spoil::Denied => permit(&mut self.journal, ACTION, Permission::Deny).unwrap(),
             Spoil::Consent(outcome) => {
                 withhold(&mut self.journal, "effect", outcome).unwrap();
@@ -261,6 +264,7 @@ impl World {
 
 fn expected(adapter: Adapter, spoil: Spoil, refusal: &Refused) -> bool {
     match spoil {
+        Spoil::Repinned => matches!(refusal, Refused::Pin),
         Spoil::Revoked => matches!(refusal, Refused::Order(OrderError::Revoked)),
         Spoil::Expired => matches!(refusal, Refused::Order(OrderError::Expired)),
         Spoil::PolicyRevised => matches!(refusal, Refused::Stale),

@@ -54,3 +54,4 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - [ADR 0005](docs/adr/0005-replication.md): replicated log, elections, fencing, effect journal and checkpoints.
 - The effect gate derives permission, staleness, scope and peer trust itself; callers supply only the effect, operation, peer and time.
 - An Always grant releases work held on an identical operation.
+- The effect journal lives in the engine behind the gate; only gate commit writes an intent, and an unexecuted effect runs only on the operation's pinned device.

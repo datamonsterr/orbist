@@ -1,5 +1,7 @@
 use orbist_domain::recovery::EffectOutcome;
-use orbist_fleet::{ExternalService, Installer};
+use orbist_fleet::Installer;
+
+use super::effects::ExternalService;
 
 pub struct SystemInstall<'a, I> {
     pub installer: &'a mut I,

@@ -1,6 +1,7 @@
 mod adapters;
 mod comparison;
 mod disclosure;
+mod effects;
 mod endpoints;
 mod gate;
 mod hooks;
@@ -22,6 +23,10 @@ pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compar
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
+};
+pub use effects::{
+    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, effect, invoke,
+    reconcile,
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use gate::{

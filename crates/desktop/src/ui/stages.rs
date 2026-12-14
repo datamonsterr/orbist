@@ -252,7 +252,7 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
                 .justify_between()
                 .child(
                     control(
-                        "board-Waiting",
+                        "board-waiting",
                         Role::Heading,
                         format!("{}: {}", tr!("Waiting"), waiting.len()),
                     )
@@ -720,6 +720,7 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
             } else {
                 theme::hairline()
             })
+            .when(lit, |tile| tile.bg(theme::ember().opacity(0.06)))
             .child(skeleton(0.5))
             .child(skeleton(0.9))
             .child(skeleton(0.7))
@@ -732,6 +733,7 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
             .flex()
             .items_center()
             .gap(px(4.0))
+            .child(icon("pick", 14.0, theme::ember()))
             .child(
                 gpui::svg()
                     .path(crew.provider.mark_path())
@@ -740,9 +742,33 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
             )
             .child(mono(crew.provider.name(), 10.5).text_color(theme::ember()))
     });
-    div()
+    let bar = div()
+        .flex()
+        .items_center()
+        .gap(px(14.0))
+        .px(px(16.0))
+        .h(px(36.0))
+        .flex_none()
+        .border_b_1()
+        .border_color(theme::hairline())
+        .child(div().size(px(18.0)).rounded(px(5.0)).bg(theme::hover()))
+        .child(div().w(px(80.0)).child(skeleton(1.0)))
+        .child(div().w(px(50.0)).child(skeleton(1.0)))
+        .child(div().w(px(50.0)).child(skeleton(1.0)));
+    let side = div()
+        .w(px(150.0))
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .p(px(14.0))
+        .border_r_1()
+        .border_color(theme::hairline())
+        .children([0.9, 0.7, 1.0, 0.6, 0.8].map(skeleton));
+    let body = div()
         .relative()
-        .size_full()
+        .flex_1()
+        .min_w_0()
         .flex()
         .flex_col()
         .gap(px(14.0))
@@ -759,10 +785,25 @@ fn page_picture(pointer: Option<&Crewmate>) -> gpui::Div {
         )
         .child(skeleton(0.95))
         .child(skeleton(0.8))
-        .children(mark)
+        .children(mark);
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(bar)
+        .child(div().flex_1().min_h_0().flex().child(side).child(body))
 }
 
-fn tool(label: &str, text: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
+fn nav(label: &str, glyph: &str) -> gpui::Stateful<gpui::Div> {
+    button(
+        SharedString::from(format!("browser-{label}")),
+        label.to_owned(),
+    )
+    .size(px(30.0))
+    .child(icon(glyph, 14.0, theme::muted()))
+}
+
+fn tool(label: &str, glyph: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div> {
     button(
         SharedString::from(format!("browser-{label}")),
         label.to_owned(),
@@ -773,7 +814,9 @@ fn tool(label: &str, text: &str, color: gpui::Hsla) -> gpui::Stateful<gpui::Div>
     .border_color(color.opacity(0.4))
     .text_size(size_of(12.5))
     .text_color(color)
-    .child(text.to_owned())
+    .gap(px(6.0))
+    .child(icon(glyph, 13.0, color))
+    .child(label.to_owned())
 }
 
 fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
@@ -789,9 +832,9 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(6.0))
         .px(px(16.0))
         .py(px(8.0))
-        .child(tool(tr!("Back"), "←", theme::muted()))
-        .child(tool(tr!("Forward"), "→", theme::muted()))
-        .child(tool(tr!("Reload"), "↻", theme::muted()))
+        .child(nav(tr!("Back"), "prev"))
+        .child(nav(tr!("Forward"), "next"))
+        .child(nav(tr!("Reload"), "refresh"))
         .child(
             control(
                 "address",
@@ -817,16 +860,12 @@ fn browser_chrome(held: bool, cx: &mut Context<Shell>) -> AnyElement {
             ),
         )
         .child(
-            tool(control_label, control_label, tint).on_click(cx.listener(|shell, _, _, cx| {
+            tool(control_label, "pick", tint).on_click(cx.listener(|shell, _, _, cx| {
                 shell.views.browser_control = !shell.views.browser_control;
                 cx.notify();
             })),
         )
-        .child(tool(
-            tr!("Stop browser"),
-            tr!("Stop browser"),
-            theme::lava(),
-        ))
+        .child(tool(tr!("Stop browser"), "stop", theme::lava()))
         .into_any_element()
 }
 
@@ -884,12 +923,18 @@ pub fn browser(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .text_size(size_of(12.5))
                 .border_1()
                 .border_color(theme::hairline())
+                .gap(px(6.0))
+                .child(icon("prev", 12.0, theme::muted()))
                 .child(tr!("Back to the card"))
                 .child(keycap(Command::Dismiss.keycap()))
                 .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
             )
             .child(
                 control("browser-status", Role::Status, status.clone())
+                    .flex()
+                    .items_center()
+                    .gap(px(6.0))
+                    .child(dot(theme::ember(), 6.0))
                     .text_size(size_of(12.0))
                     .text_color(theme::muted())
                     .child(status),
@@ -961,6 +1006,44 @@ fn graph(purpose: &str, members: &[Crewmate]) -> AnyElement {
         .into_any_element()
 }
 
+fn inspector_tabs() -> gpui::Div {
+    div()
+        .flex()
+        .gap(px(14.0))
+        .border_b_1()
+        .border_color(theme::hairline())
+        .children(
+            [
+                tr!("Overview"),
+                tr!("Evidence"),
+                tr!("History"),
+                tr!("Used in"),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(index, tab)| {
+                button(tab, tab)
+                    .role(Role::Tab)
+                    .aria_selected(index == 0)
+                    .pb(px(6.0))
+                    .rounded_none()
+                    .border_b_2()
+                    .border_color(if index == 0 {
+                        theme::accent()
+                    } else {
+                        theme::clear()
+                    })
+                    .text_size(size_of(12.0))
+                    .text_color(if index == 0 {
+                        theme::text()
+                    } else {
+                        theme::muted()
+                    })
+                    .child(tab)
+            }),
+        )
+}
+
 fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
     let numbers = [
         (tr!("Sources"), members.len().to_string()),
@@ -1018,43 +1101,7 @@ fn inspector(name: &str, purpose: &str, members: &[Crewmate]) -> AnyElement {
             )
             .text_color(theme::quiet()),
         )
-        .child(
-            div()
-                .flex()
-                .gap(px(14.0))
-                .border_b_1()
-                .border_color(theme::hairline())
-                .children(
-                    [
-                        tr!("Overview"),
-                        tr!("Evidence"),
-                        tr!("History"),
-                        tr!("Used in"),
-                    ]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(index, tab)| {
-                        button(tab, tab)
-                            .role(Role::Tab)
-                            .aria_selected(index == 0)
-                            .pb(px(6.0))
-                            .rounded_none()
-                            .border_b_2()
-                            .border_color(if index == 0 {
-                                theme::accent()
-                            } else {
-                                theme::clear()
-                            })
-                            .text_size(size_of(12.0))
-                            .text_color(if index == 0 {
-                                theme::text()
-                            } else {
-                                theme::muted()
-                            })
-                            .child(tab)
-                    }),
-                ),
-        )
+        .child(inspector_tabs())
         .child(div().flex().gap(px(6.0)).children(numbers))
         .child(div().flex_1())
         .child(

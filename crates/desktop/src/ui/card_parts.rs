@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, px, relative,
+    StatefulInteractiveElement, Styled, div, px, relative, svg,
 };
 
 use super::Shell;
@@ -8,6 +8,7 @@ use super::common::{button, control, icon, keycap, mono, size_of};
 use super::figures::tone_color;
 use crate::card::{Card, Chip, Fact, Figure, Spot, Step, StepState, Tone, mask};
 use crate::deck::Answer;
+use crate::model::Provider;
 use crate::theme;
 
 fn label(id: impl Into<gpui::ElementId>, text: String) -> gpui::Stateful<gpui::Div> {
@@ -264,8 +265,23 @@ pub fn allowance_bars(rows: &[Fact]) -> Vec<AnyElement> {
                 .gap(px(10.0))
                 .child(
                     div()
-                        .w(px(60.0))
+                        .w(px(80.0))
+                        .flex()
+                        .items_center()
+                        .gap(px(6.0))
                         .text_size(size_of(13.0))
+                        .children(
+                            Provider::ALL
+                                .into_iter()
+                                .find(|known| known.name() == fact.label)
+                                .map(|known| {
+                                    svg()
+                                        .path(known.mark_path())
+                                        .size(px(14.0))
+                                        .flex_none()
+                                        .text_color(theme::muted())
+                                }),
+                        )
                         .child(fact.label.clone()),
                 )
                 .child(
@@ -293,6 +309,11 @@ pub fn command_box(shell: &str, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.0))
+        .p(px(10.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::void())
         .child(mono("$".to_owned(), 12.5).text_color(theme::accent()))
         .child(
             label("command", shown.clone())
@@ -308,6 +329,7 @@ pub fn command_box(shell: &str, cx: &mut Context<Shell>) -> AnyElement {
                 .border_1()
                 .border_color(theme::hairline())
                 .text_size(size_of(12.0))
+                .child(icon("copy", 12.0, theme::muted()))
                 .child(tr!("Copy"))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));

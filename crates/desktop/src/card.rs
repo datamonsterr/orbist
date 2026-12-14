@@ -288,6 +288,7 @@ pub struct Action {
 pub fn glyph(label: &str) -> Option<&'static str> {
     match label {
         "Run in Terminal" => Some("terminal"),
+        "Open settings" => Some("general"),
         "Sign in" => Some("user"),
         "Retry" => Some("reset"),
         "Nudge" => Some("bolt"),

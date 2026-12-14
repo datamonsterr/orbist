@@ -1,12 +1,13 @@
 use gpui::{
     AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, StatefulInteractiveElement,
-    Styled, canvas, div, px, svg,
+    Styled, canvas, div, prelude::FluentBuilder as _, px, svg,
 };
 
 use super::Shell;
 use super::chrome::{status_bar, title_bar};
-use super::common::{button, control, heading, icon, keycap, size_of};
+use super::common::{button, control, dot, heading, icon, keycap, size_of};
 use super::draw::tesseract;
+use super::stage::glow;
 use crate::keys::{Command, labelled};
 use crate::model::Provider;
 use crate::theme;
@@ -18,12 +19,12 @@ const CHOICES: [(&str, &str, &str); 3] = [
         "Sign in to a subscription here. I live and work on this computer.",
     ),
     (
-        "server",
+        "monitor",
         "Another computer",
         "Let me run on another computer. You control me from here.",
     ),
     (
-        "network",
+        "pulse",
         "One already running",
         "Connect to me where I already run on another computer, and control me from here.",
     ),
@@ -52,6 +53,9 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(18.0))
                 .rounded(px(16.0))
                 .bg(theme::raised())
+                .when(chosen, |card| {
+                    card.shadow(glow(theme::accent().opacity(0.25), 24.0))
+                })
                 .border_1()
                 .border_color(if chosen {
                     theme::accent().opacity(0.7)
@@ -96,6 +100,35 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
+fn check_again() -> gpui::Stateful<gpui::Div> {
+    control("check-again", Role::Button, tr!("Check Claude again, ⏎"))
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(10.0))
+        .px(px(12.0))
+        .py(px(8.0))
+        .rounded(px(10.0))
+        .border_1()
+        .border_color(theme::ember().opacity(0.5))
+        .bg(theme::ember().opacity(0.08))
+        .text_size(size_of(12.5))
+        .child(dot(theme::ember(), 6.0))
+        .child(tr!("Check Claude again to begin"))
+        .child(
+            div()
+                .flex()
+                .gap(px(6.0))
+                .px(px(10.0))
+                .py(px(4.0))
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::accent().opacity(0.6))
+                .child(tr!("Check again"))
+                .child(keycap(Command::Open.keycap())),
+        )
+}
+
 fn sign_in() -> AnyElement {
     let chips = Provider::ALL.map(|provider| {
         control(
@@ -106,8 +139,8 @@ fn sign_in() -> AnyElement {
         .flex()
         .items_center()
         .gap(px(8.0))
-        .h(px(34.0))
-        .px(px(12.0))
+        .h(px(28.0))
+        .px(px(10.0))
         .rounded_full()
         .border_1()
         .border_color(if provider == Provider::Claude {
@@ -118,22 +151,22 @@ fn sign_in() -> AnyElement {
         .child(
             svg()
                 .path(provider.mark_path())
-                .size(px(16.0))
+                .size(px(13.0))
                 .text_color(theme::muted()),
         )
-        .child(div().text_size(size_of(13.0)).child(provider.name()))
+        .child(div().text_size(size_of(11.5)).child(provider.name()))
     });
     let card = div()
         .flex()
         .flex_col()
+        .items_center()
         .gap(px(12.0))
         .p(px(24.0))
         .rounded(px(16.0))
         .border_1()
         .border_color(theme::hairline_strong())
         .bg(theme::surface())
-        .child(heading(tr!("Next step · sign in")))
-        .child(mono_back())
+        .child(div().w_full().child(mono_back()))
         .child(
             div().size(px(56.0)).child(
                 canvas(
@@ -144,46 +177,28 @@ fn sign_in() -> AnyElement {
             ),
         )
         .child(
-            control("sign-in-title", Role::Heading, tr!("Sign in to Claude"))
+            control("sign-in-title", Role::Heading, tr!("Sign in to begin"))
                 .text_size(size_of(20.0))
-                .child(tr!("Sign in to Claude")),
+                .child(tr!("Sign in to begin")),
         )
         .child(
             div()
-                .text_size(size_of(13.0))
+                .text_size(size_of(11.5))
+                .text_center()
                 .text_color(theme::muted())
                 .child(tr!(
                     "Your first mate runs on a model subscription you already have."
                 )),
         )
-        .child(div().flex().flex_wrap().gap(px(10.0)).children(chips))
         .child(
-            control("check-again", Role::Button, tr!("Check Claude again, ⏎"))
+            div()
                 .flex()
-                .items_center()
-                .justify_between()
                 .flex_wrap()
+                .justify_center()
                 .gap(px(8.0))
-                .p(px(12.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::ember().opacity(0.5))
-                .bg(theme::ember().opacity(0.08))
-                .text_size(size_of(13.0))
-                .child(tr!("Check Claude again to begin"))
-                .child(
-                    div()
-                        .flex()
-                        .gap(px(8.0))
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(8.0))
-                        .border_1()
-                        .border_color(theme::hairline_strong())
-                        .child(tr!("Check again"))
-                        .child(keycap(Command::Open.keycap())),
-                ),
+                .children(chips),
         )
+        .child(check_again())
         .into_any_element();
     div()
         .w(px(420.0))
@@ -192,23 +207,31 @@ fn sign_in() -> AnyElement {
         .flex()
         .flex_col()
         .justify_center()
+        .gap(px(8.0))
         .px(px(28.0))
         .border_l_1()
         .border_color(theme::hairline())
+        .child(heading(tr!("Next step · sign in")))
         .child(card)
         .into_any_element()
 }
 
 fn mono_back() -> gpui::Div {
     div()
+        .flex()
+        .items_center()
+        .gap(px(6.0))
         .text_size(size_of(12.0))
         .text_color(theme::quiet())
-        .child(tr!("← Where I live"))
+        .child(icon("prev", 12.0, theme::quiet()))
+        .child(tr!("Where I live"))
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let mark = control("first-mate", Role::Image, tr!("First mate"))
         .size(px(200.0))
+        .rounded_full()
+        .shadow(glow(theme::accent().opacity(0.15), 60.0))
         .child(
             canvas(
                 |_, _, _| (),

@@ -1,11 +1,14 @@
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder as _, px,
 };
 use gpui_component::input::Input;
 
 use super::Shell;
 use super::common::{button, control, heading, icon, keycap, mono, size_of};
+use super::settings_page::command_icon;
+use super::stage::crew_pod;
+use super::views::crew;
 use crate::keys::{Command, labelled};
 use crate::theme;
 
@@ -56,8 +59,17 @@ fn hints() -> gpui::Div {
         )
 }
 
+fn split_keys(keys: &str) -> gpui::Div {
+    div().flex().gap(px(3.0)).children(
+        keys.split('+')
+            .filter(|key| !key.is_empty())
+            .map(|key| keycap(key.to_owned())),
+    )
+}
+
 fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> {
     let mut index = 0;
+    let members = crew(shell);
     let mut list = div()
         .id("search-results")
         .flex()
@@ -86,12 +98,19 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
                 (None, Some(reason)) => labelled(&entry.title, reason),
                 (None, None) => entry.title.clone(),
             };
-            let glyph = match group.title {
-                "Commands" => "zap",
-                "Cards" => "doc",
-                "Settings" => "sliders",
-                _ => "board",
-            };
+            let member = members.iter().find(|crew| crew.key == entry.detail);
+            let glyph = Command::ALL
+                .into_iter()
+                .find(|command| command.name() == entry.title)
+                .map_or_else(
+                    || match group.title {
+                        "Commands" => "stop",
+                        "Cards" => "doc",
+                        "Settings" => "sliders",
+                        _ => "board",
+                    },
+                    command_icon,
+                );
             let chosen = entry.clone();
             let mut row = button(("result", position), label)
                 .role(Role::ListBoxOption)
@@ -109,7 +128,11 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
                 .on_click(cx.listener(move |shell, _, window, cx| {
                     shell.run_entry(&chosen, window, cx);
                 }))
-                .child(icon(glyph, 14.0, theme::quiet()))
+                .when(entry.refused.is_some(), |row| row.opacity(0.6))
+                .child(member.map_or_else(
+                    || icon(glyph, 14.0, theme::quiet()).into_any_element(),
+                    |crew| crew_pod(crew.provider, crew.state, 16.0),
+                ))
                 .child(
                     div()
                         .flex_1()
@@ -131,7 +154,7 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
                 );
             }
             if let Some(keys) = &entry.keycap {
-                row = row.child(keycap(keys.clone()));
+                row = row.child(split_keys(keys));
             }
             list = list.child(row);
         }
@@ -141,7 +164,7 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let panel = control("search-panel", Role::Dialog, tr!("Search"))
-        .w(px(760.0))
+        .w(px(640.0))
         .mt(px(96.0))
         .max_h(px(720.0))
         .overflow_hidden()

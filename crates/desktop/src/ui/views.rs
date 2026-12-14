@@ -177,26 +177,8 @@ fn hint(caps: &[&str], text: &str) -> gpui::Div {
         .child(text.to_owned())
 }
 
-pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let starts = STARTS
-        .iter()
-        .enumerate()
-        .map(|(index, (text, glyph))| start_tile(index, text, glyph, cx));
-    let tiles = div().flex().gap(px(10.0)).children(starts);
-    let migrate = button("migrate", tr!("Move my projects over"))
-        .gap(px(6.0))
-        .px(px(12.0))
-        .h(px(30.0))
-        .rounded_full()
-        .border_1()
-        .border_color(theme::hairline())
-        .text_size(size_of(12.5))
-        .text_color(theme::muted())
-        .child(tr!("→ Move my projects over"))
-        .on_click(cx.listener(|shell, _, window, cx| {
-            shell.start_with(tr!("Move my projects over"), window, cx);
-        }));
-    let composer = div()
+fn greeting_composer(shell: &Shell) -> AnyElement {
+    div()
         .w(px(560.0))
         .h(px(48.0))
         .rounded_full()
@@ -219,7 +201,29 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .size(px(32.0))
                 .rounded_full()
                 .child(icon("mic", 16.0, theme::muted())),
-        );
+        )
+        .into_any_element()
+}
+
+pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let starts = STARTS
+        .iter()
+        .enumerate()
+        .map(|(index, (text, glyph))| start_tile(index, text, glyph, cx));
+    let tiles = div().flex().gap(px(10.0)).children(starts);
+    let migrate = button("migrate", tr!("Move my projects over"))
+        .gap(px(6.0))
+        .px(px(12.0))
+        .h(px(30.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline())
+        .text_size(size_of(12.5))
+        .text_color(theme::muted())
+        .child(tr!("→ Move my projects over"))
+        .on_click(cx.listener(|shell, _, window, cx| {
+            shell.start_with(tr!("Move my projects over"), window, cx);
+        }));
     let hero = control("first-mate-hero", Role::Image, tr!("First mate"))
         .size(px(150.0))
         .rounded_full()
@@ -275,7 +279,7 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(8.0))
         .pb(px(8.0))
         .child(middle)
-        .child(composer)
+        .child(greeting_composer(shell))
         .child(
             div()
                 .flex()

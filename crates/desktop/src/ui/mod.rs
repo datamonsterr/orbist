@@ -256,6 +256,10 @@ fn restored(
     session
 }
 
+fn hinted(text: &'static str, window: &mut Window, cx: &mut Context<Shell>) -> Entity<InputState> {
+    cx.new(|cx| InputState::new(window, cx).placeholder(text))
+}
+
 impl Shell {
     pub fn new(
         workspace: Rc<dyn Workspace>,
@@ -271,12 +275,10 @@ impl Shell {
         let query = cx.new(|cx| {
             InputState::new(window, cx).placeholder(tr!("Search commands, cards and settings"))
         });
-        let reply =
-            cx.new(|cx| InputState::new(window, cx).placeholder(tr!("Reply to your first mate…")));
-        let new_folder = cx.new(|cx| InputState::new(window, cx).placeholder("~/work/project"));
-        let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder(tr!("What it is for")));
-        let wording = cx
-            .new(|cx| InputState::new(window, cx).placeholder(tr!("Reword it before you approve")));
+        let reply = hinted(tr!("Reply to your first mate…"), window, cx);
+        let new_folder = hinted("~/work/project", window, cx);
+        let new_goal = hinted(tr!("What it is for"), window, cx);
+        let wording = hinted(tr!("Reword it before you approve"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
         subscriptions.extend([

@@ -379,14 +379,14 @@ const KEY_GROUPS: [(&str, &[Command]); 4] = [
     ("Windows", &[Command::Settings, Command::Dismiss]),
 ];
 
-fn command_icon(command: Command) -> &'static str {
+pub(super) fn command_icon(command: Command) -> &'static str {
     match command {
-        Command::Search => "search",
+        Command::Search | Command::FindTask => "search",
         Command::MainMessage => "msg",
         Command::SwitchFirstMate => "route",
         Command::Cards => "cards",
         Command::PreviousCard => "prev",
-        Command::NextCard => "next",
+        Command::NextCard | Command::NextCrew => "next",
         Command::PutAside => "inbox",
         Command::PutAllAside => "layers",
         Command::Maximize => "max",
@@ -394,9 +394,7 @@ fn command_icon(command: Command) -> &'static str {
         Command::PointAt => "pick",
         Command::Open => "check",
         Command::Board => "board",
-        Command::FindTask => "search",
         Command::PreviousCrew => "back",
-        Command::NextCrew => "next",
         Command::Settings => "general",
         Command::Dismiss => "close",
     }

@@ -45,7 +45,7 @@ fn conversation_shows_compact_rows(cx: &mut TestAppContext) {
         &[
             "Everything",
             "Cards only",
-            "A few questions before the plan, Chose 'Linux first'",
+            "A few questions before the plan, Chose ‘Linux first’",
         ],
     );
     assert!(!seen(cx, "Figure: steps"));

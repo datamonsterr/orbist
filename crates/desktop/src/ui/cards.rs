@@ -38,7 +38,6 @@ pub fn takes_reply(card: &Card) -> bool {
 fn chip_color(chip: Chip) -> gpui::Hsla {
     match chip {
         Chip::Attention => theme::lava(),
-        Chip::RequiredAction => theme::ember(),
         Chip::Note | Chip::Ended | Chip::Past => theme::muted(),
         _ => theme::accent(),
     }
@@ -46,14 +45,15 @@ fn chip_color(chip: Chip) -> gpui::Hsla {
 
 fn kind_icon(chip: Chip) -> &'static str {
     match chip {
-        Chip::Attention | Chip::RequiredAction => "alert",
+        Chip::Attention => "alert",
+        Chip::RequiredAction => "terminal",
         Chip::Note => "doc",
         Chip::Merge => "branch",
         Chip::Secrets => "secrets",
         Chip::Setup => "sliders",
         Chip::Guide => "runbooks",
         Chip::Ended | Chip::Past => "clock",
-        Chip::Decision | Chip::QuickAnswer => "crew",
+        Chip::Decision | Chip::QuickAnswer => "hexagon",
     }
 }
 
@@ -227,10 +227,12 @@ fn figure(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Option<AnyElem
     if card.figure.holds_the_lead() {
         return Some(drawn(card));
     }
-    let captioned = !matches!(
-        card.figure,
-        Figure::Command { .. } | Figure::BeforeAfter { .. } | Figure::Tradeoff { .. }
-    );
+    let guide = card.chip == Chip::Guide && matches!(card.figure, Figure::Steps { .. });
+    let captioned = !guide
+        && !matches!(
+            card.figure,
+            Figure::Command { .. } | Figure::BeforeAfter { .. } | Figure::Tradeoff { .. }
+        );
     let body = match &card.figure {
         Figure::Steps { steps, .. } if card.chip == Chip::Guide => {
             vec![question(shell, card, steps)]
@@ -247,10 +249,13 @@ fn figure(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Option<AnyElem
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .p(px(10.0))
-        .rounded(px(10.0))
-        .border_1()
-        .border_color(theme::hairline())
+        .when(!guide, |figure| {
+            figure
+                .p(px(10.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme::hairline())
+        })
         .children(captioned.then(|| line("caption", caption).text_color(theme::quiet())))
         .children(body)
         .into_any_element(),
@@ -488,6 +493,7 @@ fn footer(shell: &Shell, card: &Card, inert: bool, cx: &mut Context<Shell>) -> g
         (_, Chip::Merge) if actions.len() > 2 => Some(actions.remove(0)),
         (Figure::Command { done_when, .. }, _) => Some(
             line("done-when", done_when.clone())
+                .max_w(px(260.0))
                 .text_color(theme::quiet())
                 .into_any_element(),
         ),
@@ -624,6 +630,12 @@ fn segment(
         .aria_selected(current)
         .h(px(26.0))
         .px(px(10.0))
+        .border_1()
+        .border_color(if current {
+            theme::accent()
+        } else {
+            theme::clear()
+        })
         .bg(if current {
             theme::hover()
         } else {
@@ -685,6 +697,7 @@ fn body(
     });
     let required = card.chip == Chip::RequiredAction && !card.facts.is_empty();
     let spoken_by_figure = card.figure.holds_the_lead();
+    let bars_first = matches!(&card.figure, Figure::Rows { rows, .. } if rows.iter().all(|row| row.value.contains('%')));
     let lead = (!card.lead.is_empty() && !merge && !required && !spoken_by_figure).then(|| {
         div()
             .flex()
@@ -705,6 +718,11 @@ fn body(
     } else {
         figure(shell, card, cx).into_iter().collect()
     };
+    let (early, late) = if bars_first {
+        (None, lead)
+    } else {
+        (lead, None)
+    };
     let choices = choices(shell, card, chosen, cx);
     let details = details(shell, card, cx);
     let footer = footer(shell, card, inert, cx);
@@ -716,13 +734,14 @@ fn body(
         .max_h(px(height))
         .overflow_y_scroll()
         .child(head(card))
-        .children(lead)
+        .children(early)
         .children(required.then(|| required_lead(card)))
         .children(banded.then(|| figures::stats(card)))
         .children(
             (!banded && !required).then(|| div().flex().flex_wrap().gap(px(12.0)).children(facts)),
         )
         .children(middle)
+        .children(late)
         .children(choices)
         .children((!inert && takes_reply(card)).then(|| reply(shell)))
         .children(details)
@@ -897,13 +916,13 @@ fn list(shell: &Shell, cards: &[Card], cx: &mut Context<Shell>) -> gpui::Statefu
 fn replied(shell: &Shell, card: &Card) -> String {
     match shell.deck.answer(&card.id) {
         Some(Answer::Choice(index)) => card.choices.get(index).map_or_else(String::new, |choice| {
-            tr!("Chose '{choice}'", choice = choice)
+            tr!("Chose ‘{choice}’", choice = choice)
         }),
         Some(Answer::Action(index)) => card
             .actions
             .get(index)
-            .map_or_else(String::new, |action| tr!("Chose '{a0}'", a0 = action.label)),
-        Some(Answer::Free) => tr!("You replied '{a0}'", a0 = shell.deck.draft(&card.id)),
+            .map_or_else(String::new, |action| tr!("Chose ‘{a0}’", a0 = action.label)),
+        Some(Answer::Free) => tr!("You replied ‘{a0}’", a0 = shell.deck.draft(&card.id)),
         None => tr!("Waiting on you").to_owned(),
     }
 }
@@ -1056,7 +1075,7 @@ pub fn stack(shell: &Shell, viewport: Size<Pixels>, cx: &mut Context<Shell>) -> 
                     .child(keycap(shell.keymap.keycap(Command::PutAllAside)))
                     .on_click(cx.listener(|shell, _, window, cx| shell.put_all_aside(window, cx)));
                 sheet(width)
-                    .child(div().flex().justify_between().child(close(cx)).child(every))
+                    .child(div().flex().justify_end().child(every))
                     .child(list(shell, &cards, cx))
                     .children(aside_row(shell, &cards, cx))
             }

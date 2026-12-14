@@ -194,7 +194,7 @@ fn themes(picked: usize, cx: &mut Context<Shell>) -> AnyElement {
             tr!("Follow the system theme"),
             "",
             vec![switch(
-                &tr!("Theme: {name}", name = "System"),
+                &tr!("Theme: {name}", name = tr!("System")),
                 follow,
                 Intent::Theme(if follow { 0 } else { theme::SYSTEM }),
                 cx,

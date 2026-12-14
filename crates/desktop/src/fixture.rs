@@ -321,13 +321,13 @@ fn general() -> Vec<SettingsSection> {
             "Claude Code policy",
             vec![
                 hinted(
-                    "intelligence",
+                    "claude",
                     "Claude crewmates",
                     "Claude Code's reviewer checks each action",
                     value("Auto mode"),
                 ),
                 hinted(
-                    "intelligence",
+                    "claude",
                     "Claude first mate",
                     "Its tools are refused; choose a model that is not Claude",
                     value("Stopped"),

@@ -67,7 +67,7 @@ fn choosing_a_theme_repaints(cx: &mut TestAppContext) {
     assert!(!theme::is_light());
     click(cx, "Theme: Light");
     assert!(theme::is_light());
-    assert_seen(cx, &["Theme: System"]);
+    assert_seen(cx, &["Theme: System, off"]);
     click(cx, "Theme: Dark");
     assert!(!theme::is_light());
 }

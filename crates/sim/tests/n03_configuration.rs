@@ -198,8 +198,14 @@ async fn prevent_assignment_reuse() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["different task", "wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
         sim.act("home", Action::Grant("t", "secret+env"))?;
-        sim.act("worker", Action::IdentityFault(reason))?;
-        sim.act("worker", Action::Invoke("other", "secret+env"))?;
+        sim.act("home", Action::Configure("env", "canary"))?;
+        let task = if reason == "different task" {
+            "other"
+        } else {
+            sim.act("worker", Action::IdentityFault(reason))?;
+            "t"
+        };
+        sim.act("worker", Action::Invoke(task, "secret+env"))?;
         assert_eq!(
             sim.history("worker", Record::Disclosures)?,
             Vec::<String>::new()

@@ -248,6 +248,26 @@ pub fn start_task(
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
+pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Refusal> {
+    let (prior, latest) = home
+        .assignments()
+        .filter(|(attempt, _)| attempt.task_id == *task)
+        .fold((None, 0), |(live, latest), (attempt, assignment)| {
+            let number = attempt.attempt_id.0.parse().unwrap_or(0);
+            let live = if assignment.state.is_final() {
+                live
+            } else {
+                Some(attempt.clone())
+            };
+            (live, latest.max(number))
+        });
+    let next = AttemptRef {
+        task_id: task.clone(),
+        attempt_id: AttemptId((latest + 1_u64).to_string()),
+    };
+    home.supersede(&prior.ok_or(Refusal::OutOfScope)?, worker, next, &[])
+}
+
 pub fn task_summary(home: &Coordinator, task: &TaskId) -> Result<Option<String>, ReplicaError> {
     let order: Option<TaskOrder> = journal::get(home, &format!("order/{}", task.0))?;
     let Some(NavigationTarget::Project(project)) = order.map(|order| order.target) else {

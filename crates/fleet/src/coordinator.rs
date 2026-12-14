@@ -15,9 +15,11 @@ use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    CAPABILITIES, Durable, PROGRESS_STEPS, ReplicaError,
+    ATTEMPT_WITHDRAWAL, CAPABILITIES, Durable, PROGRESS_STEPS, ReplicaError,
     persisted::{self, Member, OfferRecord},
 };
+
+const MOVED: &str = "moved";
 
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -206,6 +208,7 @@ impl Coordinator {
             | Message::Challenge { .. }
             | Message::Welcome { .. }
             | Message::Refused { .. }
+            | Message::AssignmentWithdrawn { .. }
             | Message::AssignmentOffer { .. }
             | Message::ReconcileRequest { .. }
             | Message::Idle => Err(Refusal::Unauthenticated),
@@ -251,6 +254,27 @@ impl Coordinator {
             self.assignments.insert(attempt.clone(), previous);
         }
         result
+    }
+
+    pub fn supersede(
+        &mut self,
+        prior: &AttemptRef,
+        node: &NodeKey,
+        attempt: AttemptRef,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        let mut withdrawn = self
+            .assignments
+            .get(prior)
+            .filter(|held| !held.state.is_final())
+            .ok_or(Refusal::OutOfScope)?
+            .clone();
+        withdrawn.state = AttemptState::Failed {
+            reason: MOVED.to_owned(),
+        };
+        let mut changed = self.bind(node, attempt)?;
+        changed.push((prior.clone(), withdrawn));
+        self.put_assignments(changed, records)
     }
 
     pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
@@ -670,11 +694,33 @@ impl Coordinator {
         Ok(Message::ProgressReport { attempt, progress })
     }
 
+    fn withdrawn_from(&self, session: &Session) -> Option<AttemptRef> {
+        if !session.capabilities.contains(ATTEMPT_WITHDRAWAL) {
+            return None;
+        }
+        let member = self.members.get(&session.peer.node_key)?;
+        member
+            .running
+            .iter()
+            .find(|attempt| {
+                !session.offered.contains(attempt)
+                    && self.assignments.get(attempt).is_some_and(|held| {
+                        held.node == session.peer.node_key
+                            && matches!(&held.state, AttemptState::Failed { reason } if reason == MOVED)
+                    })
+            })
+            .cloned()
+    }
+
     fn next_for(&mut self, session: &mut Session) -> Message {
         if !session.reconcile.is_empty() {
             return Message::ReconcileRequest {
                 attempts: std::mem::take(&mut session.reconcile).into_iter().collect(),
             };
+        }
+        if let Some(attempt) = self.withdrawn_from(session) {
+            session.offered.insert(attempt.clone());
+            return Message::AssignmentWithdrawn { attempt };
         }
         let pending = self
             .unfinished(&session.peer.node_key)

@@ -38,11 +38,13 @@ pub use replica::{Election, Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};
 
 const PROGRESS_STEPS: &str = "progress-steps";
+const ATTEMPT_WITHDRAWAL: &str = "attempt-withdrawal";
 const CAPABILITIES: &[&str] = &[
     "assignment",
     "heartbeat",
     "reconcile",
     PROGRESS_STEPS,
+    ATTEMPT_WITHDRAWAL,
     orbist_protocol::PROJECT_GRANTS,
     CONSENT_GATE,
     orbist_protocol::STEERING,

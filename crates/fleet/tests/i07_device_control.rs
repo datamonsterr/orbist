@@ -4,6 +4,7 @@ mod common;
 
 use std::net::SocketAddr;
 
+use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
 use orbist_fleet::{ControlState, Coordinator, Device, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
 use orbist_protocol::{
@@ -65,4 +66,67 @@ async fn a_failed_update_is_reported_and_can_be_retried() {
             Some(expected)
         );
     }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_moved_attempt_is_withdrawn_from_its_old_device() {
+    let network = MemoryNetwork::new();
+    let home = bind(&network, "home", 1);
+    let old = bind(&network, "left", 2);
+    let new = bind(&network, "right", 3);
+    let store = Store::open(&common::scratch("withdraw").join("orbist.redb")).unwrap();
+    let mut coordinator =
+        Coordinator::restore(home.local_identity().clone(), home.local_address(), store).unwrap();
+    let mut devices = Vec::new();
+    for (name, transport) in [("left", &old), ("right", &new)] {
+        let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+        device.accept_offer(
+            coordinator
+                .issue_offer(name, Role::Worker, Timestamp(1_000_000))
+                .unwrap(),
+        );
+        exchange(
+            &mut coordinator,
+            &home,
+            &mut device,
+            transport,
+            Timestamp(0),
+        )
+        .await
+        .unwrap();
+        devices.push(device);
+    }
+    let attempt = |number: &str| AttemptRef {
+        task_id: TaskId("t".to_owned()),
+        attempt_id: AttemptId(number.to_owned()),
+    };
+    let left = old.local_identity().node_key.clone();
+    let right = new.local_identity().node_key.clone();
+    coordinator.assign(&left, attempt("1")).unwrap();
+    exchange(&mut coordinator, &home, &mut devices[0], &old, Timestamp(1))
+        .await
+        .unwrap();
+    coordinator
+        .supersede(&attempt("1"), &right, attempt("2"), &[])
+        .unwrap();
+
+    for time in [2, 3] {
+        exchange(
+            &mut coordinator,
+            &home,
+            &mut devices[0],
+            &old,
+            Timestamp(time),
+        )
+        .await
+        .unwrap();
+    }
+
+    let held = coordinator.status(&left, Timestamp(3)).unwrap();
+    assert_eq!(held.running, Vec::<AttemptRef>::new());
+    assert!(
+        coordinator
+            .supersede(&attempt("1"), &right, attempt("3"), &[])
+            .is_err()
+    );
 }

@@ -144,6 +144,7 @@ pub enum Record<'a> {
     LastConfirmed,
     LastContact,
     Launches,
+    Logs,
     MoveStage,
     Nearby,
     Notice,

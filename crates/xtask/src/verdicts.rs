@@ -18,6 +18,7 @@ struct State {
 #[derive(Debug, PartialEq, Eq)]
 struct Verdict {
     passed: bool,
+    majors: u32,
     tree: Option<String>,
 }
 
@@ -36,8 +37,16 @@ fn parse(source: &str) -> Result<Verdict, String> {
         Some(value) => return Err(format!("unknown verdict {value:?}")),
         None => return Err("no \"Verdict:\" line".to_owned()),
     };
+    let majors = field(source, "Majors")
+        .ok_or("no \"Majors:\" line")?
+        .parse()
+        .map_err(|error| format!("unreadable Majors count: {error}"))?;
     let tree = field(source, "Desktop tree").map(|value| value.trim_matches('`').to_owned());
-    Ok(Verdict { passed, tree })
+    Ok(Verdict {
+        passed,
+        majors,
+        tree,
+    })
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<String, String> {
@@ -73,7 +82,14 @@ fn judge(source: Option<&str>, tree: Option<&str>) -> (bool, String) {
             let result = if verdict.passed { "pass" } else { "fail" };
             let stale = verdict.tree.is_none() || verdict.tree.as_deref() != tree;
             let note = if stale { ", stale" } else { "" };
-            (verdict.passed, format!("{result}{note}"))
+            let majors = match verdict.majors {
+                0 => String::new(),
+                count => format!(", {count} majors"),
+            };
+            (
+                verdict.passed && verdict.majors == 0,
+                format!("{result}{majors}{note}"),
+            )
         }
     }
 }
@@ -103,16 +119,17 @@ mod tests {
 
     #[test]
     fn reads_the_verdict_and_tree_lines() {
-        let source = "# x\n\nVerdict: pass\nScore: 90\nDesktop tree: `abc123`\n";
+        let source = "# x\n\nVerdict: pass\nScore: 90\nMajors: 0\nDesktop tree: `abc123`\n";
         assert_eq!(
             parse(source),
             Ok(Verdict {
                 passed: true,
+                majors: 0,
                 tree: Some("abc123".to_owned())
             })
         );
         assert_eq!(
-            parse("Verdict: fail").map(|verdict| verdict.passed),
+            parse("Verdict: fail\nMajors: 1").map(|verdict| verdict.passed),
             Ok(false)
         );
     }
@@ -120,7 +137,9 @@ mod tests {
     #[test]
     fn rejects_unreadable_verdicts() {
         assert!(parse("Score: 90").is_err());
-        assert!(parse("Verdict: maybe").is_err());
+        assert!(parse("Verdict: maybe\nMajors: 0").is_err());
+        assert!(parse("Verdict: pass").is_err());
+        assert!(parse("Verdict: pass\nMajors: none").is_err());
     }
 
     #[test]
@@ -129,18 +148,23 @@ mod tests {
             judge(None, Some("a")),
             (false, "missing verdict".to_owned())
         );
-        assert!(!judge(Some("Verdict: fail\nDesktop tree: a"), Some("a")).0);
+        assert!(!judge(Some("Verdict: fail\nMajors: 0\nDesktop tree: a"), Some("a")).0);
         assert_eq!(
-            judge(Some("Verdict: pass\nDesktop tree: a"), Some("a")),
+            judge(Some("Verdict: pass\nMajors: 0\nDesktop tree: a"), Some("a")),
             (true, "pass".to_owned())
         );
         assert_eq!(
-            judge(Some("Verdict: pass\nDesktop tree: a"), Some("b")),
+            judge(Some("Verdict: pass\nMajors: 0\nDesktop tree: a"), Some("b")),
             (true, "pass, stale".to_owned())
         );
         assert_eq!(
-            judge(Some("Verdict: pass"), None),
+            judge(Some("Verdict: pass\nMajors: 0"), None),
             (true, "pass, stale".to_owned())
         );
+        assert_eq!(
+            judge(Some("Verdict: pass\nMajors: 2\nDesktop tree: a"), Some("a")),
+            (false, "pass, 2 majors".to_owned())
+        );
+        assert!(!judge(Some("Verdict: pass\nDesktop tree: a"), Some("a")).0);
     }
 }

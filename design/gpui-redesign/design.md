@@ -182,6 +182,9 @@ Boards: `Crd-*`, `Notes`, `Viz`.
 
 Under reduced motion every animation takes a zero duration; state still reads from place and shape.
 
+The native shell uses `gpui_component::input::Input` for the composer: sorcar's ui-kit targets `gpui` 0.3.0, while gpui-component 0.13 is built on `gpui-pre` 0.3.16, so their types do not mix.
+Ctrl+J (⌘J) opens the card stack; arrows move between cards and Alt+arrows select a crewmate on the orbit.
+
 ## Open decisions
 
 The desktop target is Rust and GPUI. These visual choices still need a decision before shipping the affected assets or motion.

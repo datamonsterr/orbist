@@ -1,0 +1,82 @@
+use gpui::{
+    AnyElement, Div, ElementId, FontWeight, InteractiveElement, IntoElement, ParentElement, Role,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, div, px, svg,
+};
+
+use crate::theme;
+
+pub fn control(
+    id: impl Into<ElementId>,
+    role: Role,
+    label: impl Into<SharedString>,
+) -> Stateful<Div> {
+    let label: SharedString = label.into();
+    let selector = label.to_string();
+    div()
+        .id(id)
+        .role(role)
+        .aria_label(label)
+        .debug_selector(move || selector)
+}
+
+pub fn button(id: impl Into<ElementId>, label: impl Into<SharedString>) -> Stateful<Div> {
+    control(id, Role::Button, label)
+        .flex()
+        .items_center()
+        .justify_center()
+        .gap(px(8.0))
+        .rounded(px(6.0))
+        .cursor_pointer()
+        .hover(|style| style.bg(theme::hover()))
+}
+
+pub fn icon(name: &str, size: f32, color: gpui::Hsla) -> AnyElement {
+    svg()
+        .path(format!("icons/{name}.svg"))
+        .size(px(size))
+        .flex_none()
+        .text_color(color)
+        .into_any_element()
+}
+
+pub fn keycap(text: impl Into<SharedString>) -> AnyElement {
+    div()
+        .flex_none()
+        .px(px(5.0))
+        .py(px(1.0))
+        .rounded(px(4.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .font_family(theme::MONO)
+        .font_weight(FontWeight::MEDIUM)
+        .text_size(px(10.5))
+        .line_height(px(13.0))
+        .text_color(theme::muted())
+        .child(text.into())
+        .into_any_element()
+}
+
+pub fn heading(text: &str) -> AnyElement {
+    div()
+        .text_size(px(10.5))
+        .font_weight(FontWeight::MEDIUM)
+        .text_color(theme::quiet())
+        .child(SharedString::from(text.to_uppercase()))
+        .into_any_element()
+}
+
+pub fn dot(color: gpui::Hsla, size: f32) -> AnyElement {
+    div()
+        .flex_none()
+        .size(px(size))
+        .rounded_full()
+        .bg(color)
+        .into_any_element()
+}
+
+pub fn mono(text: impl Into<SharedString>, size: f32) -> Div {
+    div()
+        .font_family(theme::MONO)
+        .text_size(px(size))
+        .child(text.into())
+}

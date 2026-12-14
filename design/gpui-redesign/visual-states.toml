@@ -1,0 +1,75 @@
+[[state]]
+name = "main-rest"
+width = 1440
+height = 900
+design = "The main screen"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "main-reduced-motion"
+width = 1440
+height = 900
+design = "The crew's state language"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state.board]]
+file = "States.dc.html"
+width = 960
+height = 900
+
+[[state]]
+name = "stack-open"
+width = 1440
+height = 1080
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "search-open"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Search.dc.html"
+width = 1440
+height = 900
+state = {sel=0}
+
+[[state]]
+name = "first-run"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-FirstRun.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-general"
+width = 1280
+height = 1560
+design = "Settings"
+
+[[state.board]]
+file = "Set-General.dc.html"
+width = 1280
+height = 1560

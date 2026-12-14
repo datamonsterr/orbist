@@ -1,0 +1,206 @@
+use gpui::{
+    AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, StatefulInteractiveElement,
+    Styled, canvas, div, px, svg,
+};
+
+use super::Shell;
+use super::chrome::{status_bar, title_bar};
+use super::common::{button, control, heading, icon, keycap};
+use super::draw::tesseract;
+use crate::keys::{Command, labelled};
+use crate::model::Provider;
+use crate::theme;
+
+const CHOICES: [(&str, &str, &str); 3] = [
+    (
+        "laptop",
+        "This computer",
+        "Sign in to a subscription here. I live and work on this computer.",
+    ),
+    (
+        "server",
+        "Another computer",
+        "Let me run on another computer. You control me from here.",
+    ),
+    (
+        "network",
+        "One already running",
+        "Connect to me where I already run on another computer, and control me from here.",
+    ),
+];
+
+fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let cards = CHOICES
+        .into_iter()
+        .enumerate()
+        .map(|(index, (glyph, title, text))| {
+            let chosen = shell.session.first_run_choice() == index;
+            let color = if chosen {
+                theme::accent()
+            } else {
+                theme::quiet()
+            };
+            button(("choice", index), labelled(title, &Command::Open.keycap()))
+                .role(Role::RadioButton)
+                .aria_selected(chosen)
+                .flex_col()
+                .w(px(240.0))
+                .h(px(244.0))
+                .p(px(20.0))
+                .gap(px(18.0))
+                .rounded(px(16.0))
+                .bg(theme::raised())
+                .border_1()
+                .border_color(if chosen {
+                    theme::accent().opacity(0.7)
+                } else {
+                    theme::hairline()
+                })
+                .child(icon(glyph, 44.0, color))
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .items_center()
+                        .gap(px(6.0))
+                        .child(
+                            div()
+                                .text_size(px(16.0))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(title),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .text_center()
+                                .text_color(theme::muted())
+                                .child(text),
+                        ),
+                )
+                .child(
+                    div()
+                        .h(px(17.0))
+                        .children(chosen.then(|| keycap(Command::Open.keycap()))),
+                )
+                .on_click(cx.listener(move |shell, _, _, cx| {
+                    shell.session.choose_first_run(index);
+                    cx.notify();
+                }))
+        });
+    div()
+        .flex()
+        .gap(px(16.0))
+        .children(cards)
+        .into_any_element()
+}
+
+fn sign_in() -> AnyElement {
+    let chips = Provider::ALL.map(|provider| {
+        control(
+            gpui::SharedString::from(format!("agent-{}", provider.name())),
+            Role::Image,
+            provider.name(),
+        )
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .h(px(34.0))
+        .px(px(12.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .child(
+            svg()
+                .path(provider.mark_path())
+                .size(px(16.0))
+                .text_color(theme::muted()),
+        )
+        .child(div().text_size(px(13.0)).child(provider.name()))
+    });
+    div()
+        .flex_1()
+        .h_full()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(12.0))
+        .px(px(40.0))
+        .border_l_1()
+        .border_color(theme::hairline())
+        .child(heading("Next step · sign in"))
+        .child(div().text_size(px(20.0)).child("Sign in to begin"))
+        .child(
+            div()
+                .text_size(px(13.0))
+                .text_color(theme::muted())
+                .child("Your first mate runs on a model subscription you already have."),
+        )
+        .child(div().flex().flex_wrap().gap(px(10.0)).children(chips))
+        .into_any_element()
+}
+
+pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let mark = control("first-mate", Role::Image, "First mate")
+        .size(px(200.0))
+        .child(
+            canvas(
+                |_, _, _| (),
+                |bounds, (), window, _| tesseract(bounds.origin, 200.0, 0.0, window),
+            )
+            .size_full(),
+        );
+    let question = div()
+        .w(px(960.0))
+        .h_full()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .items_center()
+        .justify_center()
+        .gap(px(14.0))
+        .child(mark)
+        .child(
+            div()
+                .text_size(px(40.0))
+                .font_weight(FontWeight::LIGHT)
+                .child("Welcome aboard Orbist, Captain"),
+        )
+        .child(
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.0))
+                .mb(px(18.0))
+                .child(div().text_size(px(22.0)).child("Where should I live?"))
+                .child(
+                    div()
+                        .text_size(px(14.0))
+                        .text_color(theme::muted())
+                        .child("Pick a computer that stays on as much as possible."),
+                ),
+        )
+        .child(choices(shell, cx))
+        .child(
+            div()
+                .mt(px(18.0))
+                .text_size(px(12.5))
+                .text_color(theme::quiet())
+                .child("You can move me to another computer later, in Settings → Devices."),
+        );
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(title_bar(shell, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(question)
+                .child(sign_in()),
+        )
+        .child(status_bar(shell))
+        .into_any_element()
+}

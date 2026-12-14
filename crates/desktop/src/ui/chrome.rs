@@ -1,0 +1,327 @@
+use gpui::{
+    AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, StatefulInteractiveElement,
+    Styled, Window, div, px,
+};
+use gpui_component::TitleBar;
+use gpui_component::status_bar::StatusBar;
+
+use super::Shell;
+use super::common::{button, control, dot, icon, keycap, mono};
+use super::stage::{self, state_color};
+use crate::keys::{Command, labelled};
+use crate::model::{CrewState, Provider};
+use crate::session::Overlay;
+use crate::theme;
+
+fn tabs(shell: &Shell, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    let switch = Command::SwitchFirstMate;
+    shell
+        .workspace
+        .first_mates()
+        .iter()
+        .map(|mate| {
+            let id = mate.id.clone();
+            let active = shell.session.active() == mate.id;
+            let glyph = if mate.folder.is_none() {
+                "pin"
+            } else {
+                "folder"
+            };
+            button(
+                gpui::SharedString::from(format!("tab-{}", mate.id)),
+                labelled(&format!("{} first mate", mate.name), &switch.keycap()),
+            )
+            .role(Role::Tab)
+            .aria_selected(active)
+            .h(px(28.0))
+            .px(px(10.0))
+            .text_size(px(12.5))
+            .font_weight(FontWeight::MEDIUM)
+            .text_color(if active {
+                theme::text()
+            } else {
+                theme::quiet()
+            })
+            .bg(if active {
+                theme::raised()
+            } else {
+                theme::clear()
+            })
+            .child(icon(
+                glyph,
+                14.0,
+                if active {
+                    theme::accent()
+                } else {
+                    theme::quiet()
+                },
+            ))
+            .child(mate.name.clone())
+            .on_click(cx.listener(move |shell, _, window, cx| shell.activate(&id, window, cx)))
+            .into_any_element()
+        })
+        .collect()
+}
+
+fn open(
+    overlay: Overlay,
+    cx: &mut Context<Shell>,
+) -> impl Fn(&gpui::ClickEvent, &mut Window, &mut gpui::App) + 'static {
+    cx.listener(move |shell: &mut Shell, _: &gpui::ClickEvent, window, cx| {
+        shell.open_overlay(overlay.clone(), window, cx);
+    })
+}
+
+pub fn title_bar(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let tool = |id: &'static str, label: String, glyph: &str| {
+        button(id, label)
+            .h(px(32.0))
+            .min_w(px(32.0))
+            .child(icon(glyph, 15.0, theme::muted()))
+    };
+    let tool_row = div()
+        .flex()
+        .items_center()
+        .gap(px(8.0))
+        .child(
+            tool("search", Command::Search.accessible_label(), "search")
+                .px(px(8.0))
+                .child(keycap(Command::Search.keycap()))
+                .on_click(open(Overlay::Search, cx)),
+        )
+        .child(
+            tool("cards", Command::Cards.accessible_label(), "board")
+                .px(px(8.0))
+                .child(keycap(Command::Cards.keycap()))
+                .on_click(open(Overlay::Cards, cx)),
+        )
+        .child(
+            tool("settings", Command::Settings.accessible_label(), "sliders")
+                .px(px(8.0))
+                .child(keycap(Command::Settings.keycap()))
+                .on_click(open(Overlay::Settings, cx)),
+        );
+    TitleBar::new()
+        .h(px(40.0))
+        .pl(px(14.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .child(icon("brand", 20.0, theme::accent()))
+                .children(tabs(shell, cx))
+                .child(tool("add-project", "Add project".to_owned(), "plus"))
+                .child(
+                    control(
+                        "switch-hint",
+                        Role::Group,
+                        Command::SwitchFirstMate.accessible_label(),
+                    )
+                    .child(keycap(Command::SwitchFirstMate.keycap())),
+                ),
+        )
+        .child(tool_row.pr(px(8.0)))
+        .into_any_element()
+}
+
+fn left_rail() -> AnyElement {
+    let entry = |id: &'static str, label: &'static str, current: bool| {
+        button(id, label)
+            .size(px(32.0))
+            .bg(if current {
+                theme::raised()
+            } else {
+                theme::clear()
+            })
+            .child(icon(
+                id,
+                16.0,
+                if current {
+                    theme::text()
+                } else {
+                    theme::muted()
+                },
+            ))
+    };
+    div()
+        .w(px(52.0))
+        .h_full()
+        .flex_none()
+        .border_r_1()
+        .border_color(theme::hairline())
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(4.0))
+        .pt(px(12.0))
+        .child(entry("activity", "Activity", false))
+        .child(entry("crew", "Crew", true))
+        .child(entry("knowledge", "Knowledge", false))
+        .into_any_element()
+}
+
+fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let crew = shell
+        .workspace
+        .first_mate(shell.session.active())
+        .map_or_else(Vec::new, |mate| mate.crew.clone());
+    let groups = [
+        (CrewState::Asking, "Asking you"),
+        (CrewState::Failed, "Failed"),
+        (CrewState::Working, "Working"),
+        (CrewState::Queued, "Queued"),
+        (CrewState::Landed, "Landed"),
+    ];
+    let mut rail = div()
+        .w(px(56.0))
+        .h_full()
+        .flex_none()
+        .border_l_1()
+        .border_color(theme::hairline())
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(14.0))
+        .pt(px(14.0));
+    for (state, label) in groups {
+        let members: Vec<_> = crew.iter().filter(|crew| crew.state == state).collect();
+        if members.is_empty() {
+            continue;
+        }
+        let color = if state == CrewState::Landed {
+            theme::muted()
+        } else {
+            state_color(state)
+        };
+        let marks = members.into_iter().map(|member| {
+            let key = member.key.clone();
+            button(
+                gpui::SharedString::from(format!("rail-{}", member.key)),
+                format!("{label}: {}", member.accessible_label()),
+            )
+            .size(px(28.0))
+            .child(
+                gpui::svg()
+                    .path(member.provider.mark_path())
+                    .size(px(16.0))
+                    .text_color(color),
+            )
+            .on_click(cx.listener(move |shell, _, window, cx| {
+                shell.session.focus_crew(&key);
+                shell.sync_focus(window, cx);
+            }))
+        });
+        rail = rail.child(
+            div()
+                .w(px(36.0))
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(7.0))
+                .pb(px(14.0))
+                .border_b_1()
+                .border_color(theme::hairline_faint())
+                .child(dot(color, 8.0))
+                .children(marks),
+        );
+    }
+    rail.into_any_element()
+}
+
+pub fn status_bar(shell: &Shell) -> AnyElement {
+    let branch = shell
+        .workspace
+        .first_mate(shell.session.active())
+        .and_then(|mate| mate.branch.clone());
+    let meter = |provider: Provider, used: u8| {
+        let label = format!("{} quota {used}% used", provider.name());
+        let color = if used >= 80 {
+            theme::ember()
+        } else {
+            theme::accent()
+        };
+        control(
+            gpui::SharedString::from(format!("quota-{}", provider.name())),
+            Role::Meter,
+            label,
+        )
+        .flex()
+        .items_center()
+        .gap(px(6.0))
+        .child(
+            gpui::svg()
+                .path(provider.mark_path())
+                .size(px(12.0))
+                .text_color(theme::muted()),
+        )
+        .child(
+            div()
+                .w(px(40.0))
+                .h(px(3.0))
+                .rounded(px(2.0))
+                .bg(theme::hover())
+                .child(
+                    div()
+                        .h(px(3.0))
+                        .rounded(px(2.0))
+                        .w(px(0.4 * f32::from(used)))
+                        .bg(color),
+                ),
+        )
+    };
+    let mut left = div().flex().items_center().gap(px(16.0));
+    if let Some(branch) = branch {
+        left = left.child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.0))
+                .child(icon("branch", 12.0, theme::quiet()))
+                .child(mono(branch, 11.0)),
+        );
+    }
+    left = left.child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(6.0))
+            .child(dot(theme::accent(), 6.0))
+            .child(mono(shell.workspace.computer().to_owned(), 11.0)),
+    );
+    let right = div().flex().items_center().gap(px(16.0)).children(
+        shell
+            .workspace
+            .quotas()
+            .iter()
+            .map(|quota| meter(quota.provider, quota.used_percent)),
+    );
+    StatusBar::new()
+        .left(left)
+        .right(right)
+        .h(px(28.0))
+        .px(px(14.0))
+        .bg(theme::void())
+        .border_color(theme::hairline())
+        .text_color(theme::quiet())
+        .into_any_element()
+}
+
+pub fn main_view(shell: &Shell, _: &mut Window, cx: &mut Context<Shell>) -> AnyElement {
+    div()
+        .size_full()
+        .flex()
+        .flex_col()
+        .child(title_bar(shell, cx))
+        .child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .child(left_rail())
+                .child(stage::view(shell, cx))
+                .child(right_rail(shell, cx)),
+        )
+        .child(status_bar(shell))
+        .into_any_element()
+}

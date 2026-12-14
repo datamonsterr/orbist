@@ -42,7 +42,7 @@ fn reach_stage_views(cx: &mut TestAppContext) {
     ] {
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
-                shell.show_stage(expected.clone(), window, cx)
+                shell.show_stage(expected.clone(), window, cx);
             });
         });
         assert_eq!(stage(&shell, cx), expected, "{button}");
@@ -83,7 +83,7 @@ fn inspect_media(cx: &mut TestAppContext) {
     assert_seen(cx, &["Zoom 150%", "Evidence journey.log, 2 of 3"]);
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.remove_source("journey.log", window, cx)
+            shell.remove_source("journey.log", window, cx);
         });
     });
     assert_seen(cx, &["journey.log is missing"]);
@@ -273,7 +273,7 @@ fn remap_shortcuts(cx: &mut TestAppContext) {
     assert!(composer_focused(&shell, cx));
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
-            shell.remove_key(Command::Search, window, cx)
+            shell.remove_key(Command::Search, window, cx);
         });
     });
     press(cx, &primary_key("y"));
@@ -326,7 +326,7 @@ fn accessible_appearance(cx: &mut TestAppContext) {
     for percent in [80, 150] {
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
-                shell.set_scale(Scale::clamped(percent), window, cx)
+                shell.set_scale(Scale::clamped(percent), window, cx);
             });
         });
         let merge = format!("Merge, {}", keycap("enter"));

@@ -351,7 +351,7 @@ fn verify_type_and_motion(cx: &mut TestAppContext) {
     for percent in [80, 150] {
         cx.update(|window, cx| {
             shell.update(cx, |shell, cx| {
-                shell.set_scale(Scale::clamped(percent), window, cx)
+                shell.set_scale(Scale::clamped(percent), window, cx);
             });
         });
         assert!(!shell.read_with(cx, |shell, _| shell.clock_paused()));

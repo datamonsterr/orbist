@@ -37,7 +37,7 @@ fn run(args: &[OsString]) -> Result<bool, String> {
             scenarios::check(&root, false, true)
         }
         [command] if command == "snapshot" => snapshot::capture(&root),
-[command] if command == "verdicts" => verdicts::check(&root),
+        [command] if command == "verdicts" => verdicts::check(&root),
         _ => Err(
             "Usage: cargo xtask no-comments | scenarios [--require-all | --no-pending] | snapshot | verdicts"
                 .to_owned(),

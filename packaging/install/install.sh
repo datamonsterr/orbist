@@ -1,0 +1,170 @@
+#!/bin/sh
+set -eu
+
+fail() { printf '%s\n' "$*" >&2; exit 1; }
+
+channel=stable
+version=
+prefix=${HOME}/.local
+base=https://github.com/datamonsterr/orbist/releases
+headless=false
+dry=false
+yes=false
+while [ "$#" -gt 0 ]; do
+    case $1 in
+        --channel|--version|--prefix|--base-url)
+            case ${2-} in ''|--*) fail "Missing value for $1" ;; esac
+            case $1 in
+                --channel) channel=$2 ;;
+                --version) version=$2 ;;
+                --prefix) prefix=$2 ;;
+                --base-url) base=${2%/} ;;
+            esac
+            shift ;;
+        --dry-run) dry=true ;;
+        --headless) headless=true ;;
+        --yes) yes=true ;;
+        --help)
+            cat <<'EOF'
+Usage: install.sh [--channel stable|alpha] [--version vX.Y.Z] [--headless]
+                  [--prefix DIR] [--base-url URL] [--dry-run] [--yes] [--help]
+Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
+Alpha requires --version vX.Y.Z or vX.Y.Z-alpha.N.
+Use a releases base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
+Requires curl, Python 3 and sha256sum or shasum. --yes skips confirmation.
+EOF
+            exit ;;
+        *) fail "Unknown option $1. Try --help." ;;
+    esac
+    shift
+done
+
+case $channel in
+    stable) ;;
+    alpha) [ -n "$version" ] || fail "Alpha requires --version vX.Y.Z" ;;
+    *) fail "Expected --channel stable or alpha" ;;
+esac
+release=latest/download
+if [ -n "$version" ]; then
+    pattern='^v[0-9]+\.[0-9]+\.[0-9]+'
+    if [ "$channel" = alpha ]; then pattern="$pattern(-alpha\.[0-9]+)?"; fi
+    case $version in *[!v0-9.alph-]*) fail "Invalid version" ;; esac
+    printf '%s\n' "$version" | grep -Eq "${pattern}$" || fail "Invalid version for $channel"
+    release=download/$version
+fi
+case $(uname -s) in
+    Darwin) os=macos ;;
+    Linux) os=linux ;;
+    *) fail "Requires macOS, Linux or WSL" ;;
+esac
+case $(uname -m) in
+    x86_64|amd64) arch=x86_64 ;;
+    arm64|aarch64) arch=arm64 ;;
+    *) fail "Requires x86_64 or arm64" ;;
+esac
+case $prefix in /*) ;; *) prefix=$PWD/$prefix ;; esac
+manifest=${ORBIST_MANIFEST_URL:-$base/$release/update-manifest.json}
+target=$prefix/bin/orbist
+printf 'Orbist %s %s/%s headless=%s\nManifest: %s\nInstall to: %s\n' "$channel" "$os" "$arch" "$headless" "$manifest" "$target"
+headless_help() {
+    "$headless" || return 0
+    quoted=$(printf '%s' "$target" | sed "s/'/'\\\\''/g")
+    printf "Run '%s' --headless\\n" "$quoted"
+    if [ "$os" = linux ]; then
+        echo "With systemd, start a transient user service with"
+        printf "systemd-run --user --unit=orbist '%s' --headless\n" "$quoted"
+        echo "Check with systemctl --user status orbist.service"
+    fi
+}
+if "$dry"; then
+    echo 'Dry run. Would download, verify SHA256 and install.'
+    headless_help
+    exit 0
+fi
+if ! "$yes"; then
+    [ -t 0 ] || fail "Run with --yes to install non-interactively."
+    printf 'Install or replace Orbist? [y/N] '
+    read -r answer
+    case $answer in y|Y|yes|YES) ;; *) fail "Cancelled" ;; esac
+fi
+
+command -v python3 >/dev/null || fail "Install Python 3 to read the manifest and archive."
+command -v curl >/dev/null || fail "Install curl to download Orbist."
+work=$(mktemp -d)
+stage=
+trap 'rm -rf "$work"; if [ -n "$stage" ]; then rm -f "$stage"; fi' EXIT
+trap 'exit 1' HUP INT TERM
+
+fetch() {
+    case $1 in
+        https://*) curl -q -fsSL --proto '=https' -o "$2" -- "$1" ;;
+        file://*) case $manifest in
+            file://*) curl -q -fsS --proto '=file' -o "$2" -- "$1" ;;
+            *) fail "Remote manifest cannot select a local file" ;;
+        esac ;;
+        *) fail "Use HTTPS or file:// for offline testing." ;;
+    esac
+}
+guidance="Foundation has no published binary yet. Run git clone https://github.com/datamonsterr/orbist.git then cd orbist && cargo build --workspace to build the Rust libraries."
+fetch "$manifest" "$work/manifest" || fail "Manifest unavailable. $guidance"
+python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" > "$work/artifact" <<'PY' || fail "$guidance"
+import json, re, sys
+
+path, channel, version, system, arch = sys.argv[1:]
+with open(path, encoding="utf-8") as source:
+    data = json.load(source)
+pattern = r"v[0-9]+\.[0-9]+\.[0-9]+"
+if channel == "alpha":
+    pattern += r"(-alpha\.[0-9]+)?"
+if (type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 1
+        or data.get("channel") != channel or not re.fullmatch(pattern, data.get("version", ""))
+        or version and data["version"] != version or not isinstance(data.get("artifacts"), list)):
+    sys.exit("Unexpected manifest schema, channel or version")
+matches = [item for item in data["artifacts"] if item.get("os") == system and item.get("arch") == arch]
+if len(matches) != 1:
+    sys.exit("Expected exactly one matching artifact")
+artifact = matches[0]
+if not re.fullmatch(r"[0-9a-fA-F]{64}", artifact.get("sha256", "")) or not re.fullmatch(r"[^\x00-\x1f\x7f]+", artifact.get("url", "")):
+    sys.exit("Invalid SHA256 or URL")
+print(artifact["sha256"].lower())
+print(artifact["url"])
+PY
+{
+    read -r expected
+    IFS= read -r url
+} < "$work/artifact"
+fetch "$url" "$work/archive" || fail "Artifact unavailable. $guidance"
+if command -v sha256sum >/dev/null; then
+    digest=$(sha256sum < "$work/archive")
+else
+    digest=$(shasum -a 256 < "$work/archive")
+fi
+[ "${digest%% *}" = "$expected" ] || fail "SHA256 mismatch. Refusing to extract."
+
+# Stream only the executable. Never unpack archive paths or links.
+python3 - "$work/archive" > "$work/orbist" <<'PY'
+import shutil, sys, tarfile, zipfile
+
+path = sys.argv[1]
+if zipfile.is_zipfile(path):
+    with zipfile.ZipFile(path) as archive:
+        entry, = [e for e in archive.infolist() if e.filename.split("/")[-1] == "orbist"]
+        if (entry.external_attr >> 16) & 0o170000 not in (0, 0o100000):
+            sys.exit("Expected a regular orbist file")
+        shutil.copyfileobj(archive.open(entry), sys.stdout.buffer)
+else:
+    with tarfile.open(path, "r:gz") as archive:
+        entry, = [e for e in archive if e.name.split("/")[-1] == "orbist"]
+        if not entry.isfile():
+            sys.exit("Expected a regular orbist file")
+        shutil.copyfileobj(archive.extractfile(entry), sys.stdout.buffer)
+PY
+[ -s "$work/orbist" ] || fail "Empty executable"
+mkdir -p "$prefix/bin"
+[ ! -d "$target" ] || fail "Destination is a directory"
+stage=$(mktemp "$prefix/bin/.orbist.XXXXXX")
+cat "$work/orbist" > "$stage"
+chmod 755 "$stage"
+mv -f "$stage" "$target"
+echo "Installed $target"
+headless_help

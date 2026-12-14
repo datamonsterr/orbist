@@ -164,6 +164,10 @@ impl Checkpoints {
             .collect())
     }
 
+    pub(super) fn copied(&self) -> bool {
+        self.copy.is_some() || !self.restored.is_empty()
+    }
+
     pub(super) fn transfers(&self) -> Vec<String> {
         self.transfers.clone()
     }
@@ -291,7 +295,14 @@ impl World {
         let candidate = self.replica(device)?;
         if self.voters() > 2 {
             let mut peers = self.peers(device);
-            candidate.lock().campaign(&mut peers).map_err(|_| FAILED)?;
+            let outcome = candidate.lock().campaign(&mut peers);
+            match outcome {
+                Ok(_) => {}
+                Err(ReplicaError::Blocked(_)) => {
+                    self.promotion = self.lost.iter().cloned().collect();
+                }
+                Err(_) => return Err(FAILED),
+            }
         } else if self.running(&self.home) && self.connected(device, &self.home) {
             let home = self.replica(&self.home)?;
             let mut target = self.follower(&self.home, device)?;

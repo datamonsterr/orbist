@@ -15,7 +15,8 @@ mod session;
 mod wire;
 
 pub use checkpoint::{
-    Captured, Checkpoint, CheckpointError, RECOVERY_TARGET, TurnEvidence, capture, hex, restore,
+    CHECKPOINT_FORMAT, Captured, Checkpoint, CheckpointError, Package, RECOVERY_TARGET,
+    TurnEvidence, capture, hex, receive, received, restore,
 };
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use control::{ControlState, Controlled};

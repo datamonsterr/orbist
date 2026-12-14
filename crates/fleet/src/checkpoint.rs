@@ -69,6 +69,105 @@ impl Checkpoint {
     ) -> Result<Option<Self>, ReplicaError> {
         find(source, Scope::Checkpoints, &attempt.0)
     }
+
+    fn contents(&self) -> BTreeSet<String> {
+        self.files
+            .values()
+            .chain(self.staged.values())
+            .cloned()
+            .chain(self.base.as_deref().map(bundle_key))
+            .collect()
+    }
+}
+
+pub const CHECKPOINT_FORMAT: u32 = 1;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Package {
+    pub format: u32,
+    pub checkpoint: Checkpoint,
+    pub blobs: BTreeMap<String, String>,
+}
+
+impl Package {
+    pub fn latest(
+        source: &impl Durable,
+        attempt: &AttemptId,
+    ) -> Result<Option<Self>, CheckpointError> {
+        let Some(checkpoint) = Checkpoint::latest(source, attempt)? else {
+            return Ok(None);
+        };
+        let wanted = checkpoint.contents();
+        let blobs = source
+            .records(Scope::Blobs)?
+            .into_iter()
+            .filter(|record| wanted.contains(&record.key))
+            .filter_map(|record| Some((record.key, record.value.as_str()?.to_owned())))
+            .collect();
+        Ok(Some(Self {
+            format: CHECKPOINT_FORMAT,
+            checkpoint,
+            blobs,
+        }))
+    }
+}
+
+pub fn receive(target: &mut impl Durable, package: &Package) -> Result<(), CheckpointError> {
+    if package.format != CHECKPOINT_FORMAT {
+        return Err(CheckpointError::Invalid(format!(
+            "unsupported checkpoint format {}",
+            package.format
+        )));
+    }
+    let checkpoint = &package.checkpoint;
+    let attempt = &checkpoint.evidence.attempt;
+    if Checkpoint::latest(target, attempt)?
+        .is_some_and(|held| held.captured_at >= checkpoint.captured_at)
+    {
+        return Ok(());
+    }
+    let held: BTreeSet<String> = target
+        .records(Scope::Blobs)?
+        .into_iter()
+        .map(|record| record.key)
+        .collect();
+    let mut changes = Vec::new();
+    for key in checkpoint.contents() {
+        match package.blobs.get(&key) {
+            Some(encoded) => {
+                let intact = key.starts_with(BUNDLE)
+                    || STANDARD
+                        .decode(encoded)
+                        .is_ok_and(|content| hex(&Sha256::digest(&content)) == key);
+                if !intact {
+                    return Err(CheckpointError::Invalid(format!("corrupt content {key}")));
+                }
+                changes.push(put(Scope::Blobs, &key, encoded, 0)?);
+            }
+            None if held.contains(&key) => {}
+            None => return Err(CheckpointError::Invalid(format!("missing content {key}"))),
+        }
+    }
+    let now = checkpoint.captured_at;
+    changes.push(put(Scope::Checkpoints, &attempt.0, checkpoint, now)?);
+    let kept = format!("{}@{now:020}", attempt.0);
+    changes.push(put(Scope::Checkpoints, &kept, checkpoint, now)?);
+    Ok(target.record(&changes)?)
+}
+
+pub fn received(
+    target: &impl Durable,
+    attempt: &AttemptId,
+) -> Result<Vec<Checkpoint>, ReplicaError> {
+    let prefix = format!("{}@", attempt.0);
+    let mut kept: Vec<Checkpoint> = target
+        .records(Scope::Checkpoints)?
+        .into_iter()
+        .filter(|record| record.key.starts_with(&prefix))
+        .map(|record| serde_json::from_value(record.value))
+        .collect::<Result<_, _>>()?;
+    kept.sort_by_key(|checkpoint| checkpoint.captured_at);
+    Ok(kept)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -331,8 +430,10 @@ fn git_text(root: &Path, arguments: &[&str]) -> Result<String, CheckpointError> 
         .to_owned())
 }
 
+const BUNDLE: &str = "bundle-";
+
 fn bundle_key(base: &str) -> String {
-    format!("bundle-{base}")
+    format!("{BUNDLE}{base}")
 }
 
 #[must_use]

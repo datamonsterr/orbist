@@ -24,6 +24,7 @@ mod briefs;
 mod browsers;
 mod capacity;
 mod context;
+pub(crate) mod copies;
 pub(crate) mod execution;
 mod explain;
 pub(crate) mod fixes;
@@ -45,6 +46,7 @@ pub(crate) mod steering;
 mod tools;
 mod turns;
 pub(crate) mod updates;
+mod voting;
 mod work;
 
 #[derive(Debug, thiserror::Error)]
@@ -537,10 +539,15 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
+        if matches!(action, Action::Require(..)) {
+            self.follow_leader(device);
+        }
         if self.updating(device, action)?
             || self.tool(device, action)?
             || self.outside(device, action)?
             || self.recover_launch(action)?
+            || self.copying(device, action)?
+            || self.vote(device, action)?
             || self.relocate(device, action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
@@ -631,6 +638,8 @@ impl Sim {
     pub fn history(&self, device: &str, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
         if let Some(found) = self
             .update_record(device, record)
+            .or_else(|| self.copied_record(device, record))
+            .or_else(|| self.voted(device, record))
             .or_else(|| self.delivered(record))
             .or_else(|| self.allocated(device, record))
             .or_else(|| self.relocated(device, record))

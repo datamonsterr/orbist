@@ -62,8 +62,8 @@ pub use drivers::{
     record_discovery,
 };
 pub use effects::{
-    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, effect, invoke,
-    reconcile,
+    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,
+    effect, invoke, reconcile,
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use explain::{

@@ -57,8 +57,8 @@ pub use delivery::{
 };
 pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
-    Resume, evidence, finish_task, finish_verified, finished_tasks, intend_edit, record_check,
-    require, resume_point,
+    Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
+    record_check, require, resume_point,
 };
 pub use heavy::{
     HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,

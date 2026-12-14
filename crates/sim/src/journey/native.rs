@@ -625,6 +625,9 @@ impl Sim {
         let journal = self.world.journal(&self.world.home)?;
         let launched = agent_launches(&journal).map_err(|_| FAILED)?;
         if launched.is_empty() {
+            if self.role(device) == Some(orbist_protocol::Role::Phone) {
+                return Ok(self.world.assigned.keys().cloned().collect());
+            }
             return Ok(self.running_on(device));
         }
         Ok(launched.into_iter().map(|launch| launch.agent).collect())

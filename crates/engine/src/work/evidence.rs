@@ -53,6 +53,10 @@ pub fn require(home: &mut Coordinator, task: &TaskId, criterion: &str) -> Result
     })
 }
 
+pub fn criteria(home: &Coordinator, task: &TaskId) -> Result<Vec<String>, ReplicaError> {
+    Ok(trail(home, task)?.criteria)
+}
+
 pub fn intend_edit(home: &mut Coordinator, task: &TaskId, digest: &str) -> Result<(), Refusal> {
     update(home, task, |trail| trail.intended = Some(digest.to_owned()))
 }

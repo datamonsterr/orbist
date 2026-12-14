@@ -1,3 +1,4 @@
+use super::effects::unknown_key;
 use orbist_domain::recovery::EffectOutcome;
 use orbist_fleet::{Coordinator, Durable, OrderError, ReplicaError, spending, standing};
 use orbist_policy::{Grant, Lifetime, Operation, Permission};
@@ -189,7 +190,10 @@ pub fn hold(
 
 pub fn held_reason(journal: &impl Durable, task: &str) -> Result<Option<String>, ReplicaError> {
     let held: Option<(String, String)> = journal::read(journal, &journal::held_key(task))?;
-    Ok(held.map(|(_, reason)| reason))
+    match held {
+        Some((_, reason)) => Ok(Some(reason)),
+        None => Ok(journal::read(journal, &unknown_key(task))?),
+    }
 }
 
 fn cleared(

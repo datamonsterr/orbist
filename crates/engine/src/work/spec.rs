@@ -1,11 +1,15 @@
 use std::{
-    fs, io,
+    fmt::Write as _,
+    fs,
+    io::{self, Write as _},
     path::{Path, PathBuf},
 };
 
 use orbist_domain::projects::ProjectId;
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::Refusal;
+use sha2::{Digest, Sha256};
+use tempfile::NamedTempFile;
 
 use crate::journal;
 
@@ -23,6 +27,8 @@ pub struct Layout {
 
 #[derive(Debug, thiserror::Error)]
 pub enum SpecError {
+    #[error("the file changed since this update was prepared")]
+    Conflict,
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -82,11 +88,73 @@ fn read(path: &Path) -> io::Result<String> {
     }
 }
 
-fn write(path: &Path, content: &str) -> io::Result<()> {
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
+fn stage(path: &Path, content: &str) -> io::Result<NamedTempFile> {
+    let parent = path.parent().unwrap_or(Path::new("."));
+    fs::create_dir_all(parent)?;
+    let mut staged = NamedTempFile::new_in(parent)?;
+    staged.write_all(content.as_bytes())?;
+    match fs::metadata(path) {
+        Ok(existing) => staged.as_file().set_permissions(existing.permissions())?,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error),
     }
-    fs::write(path, content)
+    staged.as_file().sync_all()?;
+    Ok(staged)
+}
+
+fn publish(staged: NamedTempFile, path: &Path) -> io::Result<()> {
+    staged.persist(path).map_err(|failed| failed.error)?;
+    Ok(())
+}
+
+fn write(path: &Path, content: &str) -> io::Result<()> {
+    publish(stage(path, content)?, path)
+}
+
+#[must_use]
+pub fn spec_digest(content: &str) -> String {
+    Sha256::digest(content.as_bytes())
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _infallible = write!(hex, "{byte:02x}").is_ok();
+            hex
+        })
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Published {
+    Written,
+    Already,
+}
+
+pub fn publish_spec(
+    home: &mut Coordinator,
+    update: &str,
+    file: &Path,
+    base: &str,
+    content: &str,
+) -> Result<Published, SpecError> {
+    let receipt = format!("spec-published/{update}");
+    let wanted = spec_digest(content);
+    if journal::get::<String>(home, &receipt)?.is_some_and(|done| done == wanted) {
+        return Ok(Published::Already);
+    }
+    let current = spec_digest(&read(file)?);
+    let outcome = if current == wanted {
+        Published::Already
+    } else {
+        if current != base {
+            return Err(SpecError::Conflict);
+        }
+        let staged = stage(file, content)?;
+        if spec_digest(&read(file)?) != base {
+            return Err(SpecError::Conflict);
+        }
+        publish(staged, file)?;
+        Published::Written
+    };
+    save(home, receipt, &wanted)?;
+    Ok(outcome)
 }
 
 pub fn record_outcome(

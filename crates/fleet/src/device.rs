@@ -13,7 +13,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     CAPABILITIES, DRIVER_DISCOVERY, PROGRESS_STEPS, ReplicaError, SessionError,
-    consensus::admits_generation, durable::put,
+    consensus::admits_generation,
+    delivery::{on_offer, on_withdrawal},
+    durable::put,
 };
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
@@ -327,8 +329,8 @@ impl Device {
     }
 
     fn start(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
-        if !self.attempts.contains_key(&attempt) {
-            self.note_attempt(&attempt, AttemptState::Running)?;
+        if let Some(state) = on_offer(self.attempts.get(&attempt)) {
+            self.note_attempt(&attempt, state)?;
             self.executions += 1;
         }
         Ok(Message::AssignmentAck {
@@ -338,10 +340,9 @@ impl Device {
     }
 
     fn withdraw(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
-        let state = AttemptState::Failed {
-            reason: "withdrawn by home".to_owned(),
-        };
-        self.note_attempt(&attempt, state)?;
+        if let Some(state) = on_withdrawal(self.attempts.get(&attempt)) {
+            self.note_attempt(&attempt, state)?;
+        }
         Ok(Message::AssignmentAck {
             attempt,
             accepted: false,

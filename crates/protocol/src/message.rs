@@ -26,7 +26,7 @@ pub struct Heartbeat {
     pub running: Vec<AttemptRef>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum AttemptState {
     Pending,

@@ -30,3 +30,5 @@ A two-machine takeover relies on the operator's statement that the old home is o
 - The log is never compacted and checkpoint content is replicated through it.
 - Every write scans its scope's records. This fits current fleet sizes.
 - Checkpoints skip ignored files, symlinks and submodules, and bundle the whole history of a new base.
+
+Assignment delivery is a second sans-I/O pair, `orbist_fleet::delivery`, that the device runs and [a second model](../../crates/fleet/tests/model_delivery.rs) drives with offers and withdrawals that are lost, duplicated and reordered: an attempt starts at most once, a withdrawn attempt never runs again and a late withdrawal keeps a completed result.

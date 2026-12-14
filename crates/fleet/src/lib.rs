@@ -2,6 +2,7 @@ mod checkpoint;
 pub mod consensus;
 mod control;
 mod coordinator;
+pub mod delivery;
 mod device;
 mod durable;
 mod election;

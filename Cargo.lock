@@ -3468,6 +3468,7 @@ name = "orbist-engine"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
+ "jiff 0.2.46",
  "keyring",
  "orbist-domain",
  "orbist-fleet",

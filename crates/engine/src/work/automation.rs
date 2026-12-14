@@ -48,7 +48,7 @@ fn schedules(home: &Coordinator) -> Result<Vec<Schedule>, ReplicaError> {
     Ok(found)
 }
 
-fn all_paused(home: &Coordinator) -> Result<bool, ReplicaError> {
+pub(crate) fn all_paused(home: &Coordinator) -> Result<bool, ReplicaError> {
     Ok(journal::get(home, PAUSED)?.unwrap_or_default())
 }
 

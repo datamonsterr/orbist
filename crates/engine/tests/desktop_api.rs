@@ -7,10 +7,11 @@ use std::path::PathBuf;
 
 use orbist_domain::{projects::ProjectId, tasks::TaskId};
 use orbist_engine::desktop::{
-    AccountChange, Journal, Rule, Secret, Settings, accounts, answer, assign, change_account,
-    decisions, integrations, jobs, members, projects, record_decision, remove_integration,
-    remove_job, remove_rule, remove_secret, rules, runbooks, save_project, save_rule, save_secret,
-    secrets, slots, spends, traces, usage_by_day,
+    AccountChange, Journal, Rule, RuleEvent, Secret, Settings, accounts, answer, assign,
+    change_account, decisions, integrations, jobs, members, note_run, pause_runner_rule, projects,
+    record_decision, remove_integration, remove_job, remove_rule, remove_secret, rule_runs, rules,
+    run_rules, runbooks, save_project, save_rule, save_secret, secrets, slots, spends, traces,
+    usage_by_day,
 };
 use orbist_engine::execution::{
     Authentication, Harness, Host, Method, Model, Probe, Scrubber, connect, held_reason,
@@ -380,5 +381,76 @@ fn usage_carries_time_and_price_by_day_and_task() {
     assert_eq!(
         days,
         [(0, 500_000, Some(2_000_000)), (1, 250_100, Some(1_000_000))]
+    );
+}
+
+#[test]
+fn approved_rules_run_on_time_and_on_events_once() {
+    let path = scratch("desktop-rule-runner");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let monday = 1_767_571_200_000;
+    let hour = 3_600_000;
+    let day = 24 * hour;
+    let rule = |name: &str, when: &str, approved: bool| Rule {
+        id: 0,
+        name: name.to_owned(),
+        project: Some(id.0),
+        when: when.to_owned(),
+        what: format!("Do {name}"),
+        only_if: String::new(),
+        minutes: 8 * 60 + 30,
+        zone: "Europe/Berlin".to_owned(),
+        approved: approved.then(|| "text".to_owned()),
+    };
+    let morning = save_rule(&mut engine, &rule("review", "every day at 08:30", true)).unwrap();
+    save_rule(&mut engine, &rule("friday", "every Friday at 08:30", true)).unwrap();
+    let reply = save_rule(&mut engine, &rule("reply", "a customer writes", true)).unwrap();
+    save_rule(&mut engine, &rule("draft", "every day at 08:30", false)).unwrap();
+    let ran = |engine: &mut orbist_fleet::Coordinator, now: u64, events: &[RuleEvent]| {
+        run_rules(engine, now, events)
+            .unwrap()
+            .into_iter()
+            .map(|run| (run.rule, run.at))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(ran(&mut engine, monday, &[]), []);
+    assert_eq!(ran(&mut engine, monday + 7 * hour, &[]), []);
+    let first = monday + 7 * hour + hour / 2;
+    assert_eq!(ran(&mut engine, first + 1, &[]), [(morning, first)]);
+    drop(engine);
+    let mut engine = home(&path);
+    assert_eq!(ran(&mut engine, first + 2, &[]), []);
+
+    pause_runner_rule(&mut engine, morning, true).unwrap();
+    assert_eq!(ran(&mut engine, first + day, &[]), []);
+    pause_runner_rule(&mut engine, morning, false).unwrap();
+    assert_eq!(ran(&mut engine, first + day + 1, &[]), []);
+    assert_eq!(
+        ran(&mut engine, first + 2 * day, &[]),
+        [(morning, first + 2 * day)]
+    );
+
+    let written = [RuleEvent {
+        name: "a customer writes".to_owned(),
+        id: "mail-1".to_owned(),
+    }];
+    let later = first + 2 * day + 1;
+    assert_eq!(ran(&mut engine, later, &written), [(reply, later)]);
+    assert_eq!(ran(&mut engine, later + 1, &written), []);
+
+    note_run(&mut engine, morning, first, "nothing landed").unwrap();
+    let history: Vec<_> = rule_runs(&engine, morning)
+        .unwrap()
+        .into_iter()
+        .map(|run| (run.at, run.note, run.task.is_some()))
+        .collect();
+    assert_eq!(
+        history,
+        [
+            (first, Some("nothing landed".to_owned()), true),
+            (first + 2 * day, None, true),
+        ]
     );
 }

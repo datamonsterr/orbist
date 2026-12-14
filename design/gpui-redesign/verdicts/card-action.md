@@ -1,12 +1,14 @@
 # card-action
 
 Verdict: pass
-Score: 60
-Desktop tree: `8fb8fb133b0acc7371fdc357952e6b4127f5d5b8`
+Score: 66
+Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
 
-1. Footer (board Crd-Actions required action; design.md "lead with the consequence ... then the keys"): expected "Run in Terminal" as the primary (cyan outline, Ctrl+R) with "I ran it" secondary. Actual: "I ran it" is the primary with the Enter-style outline and "Run in Terminal" is secondary; the likely action is demoted. Severity: major.
-2. Header: no agent/terminal tile; chip "REQUIRED ACTION" is bare text, board has a pill. Severity: major.
-3. Command box (board: "$ pnpm codesign:local" with a Copy button on the right, "Done when..." sits in the footer left): actual has a bar accent, no "$", no Copy button, and "Done when" inside the box. Severity: minor.
-4. Consequence lead (board: warning icon line, then WHY YOU and TARGET label rows): actual is one sentence plus a mono "Target:" sentence in JetBrains Mono; words belong in Space Grotesk. Severity: minor.
-5. "Your own answer" input on an action card is not on the board. Severity: minor.
-6. Keycap "Ctrl+." for the I ran it key reads as a stray dot; board uses a command-dot glyph. Severity: minor.
+Fixed since last verdict: agent tile, filled Required action pill, command in a code box, keycaps on both buttons.
+
+1. Lead (board Crd-Actions: warning-icon line "FM3K-115 waits on this step.", then WHY YOU and TARGET label rows, only "orbist" in mono): actual is one running sentence with no icon or label rows, and the "Target" value "this computer, in the folder orbist" is entirely JetBrains Mono (words belong in Space Grotesk). Severity: major.
+2. Primary action (board: Run in Terminal on Cmd+R is the filled primary at right, I ran it secondary left): actual makes "I ran it" the primary and Run in Terminal secondary, reversing the fix-on-Enter rule in design.md "Cards and notes". Severity: major.
+3. Command box (board: "$" prompt and Copy button): neither present; a cyan accent bar replaces them. Severity: minor.
+4. Pill and tile colour (board: cyan terminal tile and cyan pill): ember warning tile and ember pill. Defensible as needs-you, but differs from board. Severity: minor.
+5. "Done when ..." line (board: footer left): sits inside the command box. Severity: minor.
+6. "Your own answer" row is not on the board. Severity: minor.

@@ -1,12 +1,14 @@
 # stage-board
 
-Verdict: fail
-Score: 38
-Desktop tree: `8fb8fb133b0acc7371fdc357952e6b4127f5d5b8`
+Verdict: pass
+Score: 80
+Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
 
-1. Whole view (design.md "Stage views and functions", Task board: each tile is the crewmate's pod, size = complexity, ring = state, with key, title and one word; Waiting on you sits on top; board Stg-Board): app shows plain rows with a small mark, key and title. No pod rings, no size scaling, no one-word state. Severity: blocker.
-2. Waiting on you (board: highlighted band above the columns with Show all and W keycap): app makes Waiting just a first column, nothing sits on top. Severity: major.
-3. Header and controls (board: count, project chips, tag chips, Board/Backlog/Done/By tag switch, Find with "/" keycap, close, pager, Dropped): none present. Only "Tasks" and an Esc keycap. Severity: major.
-4. Working and queued columns lose the state marks (spinning arc, dashed ring) that carry state without colour. Colour dots exist only in the right rail. Severity: major.
-5. Frame (board: raised hairline overlay panel over a dimmed stage): app fills the stage with no panel; most of the screen is empty void. Severity: minor.
-6. Matches: Space Grotesk titles, JetBrains Mono keys and column labels, uppercase sentence-case labels, Esc keycap, tokens and chrome per main-rest (tabs win over board project pill).
+Previous blocker and majors fixed: pod tiles with state rings and one word, Waiting on you band with Show all on W, project chips, Board/Backlog/Done/By tag switch, Find with / keycap, Dropped and pager footer, raised panel frame.
+
+1. Frame (board: panel fills most of the stage, tiles scale with content): panel is full height with a large empty void under five tiles; acceptable sample-data effect. Severity: minor.
+2. Header (board: tag chips row, counts on the view switch, All project chip, close icon): tag row and switch counts absent; close is an Esc keycap; pager has no arrows. Severity: minor.
+3. Waiting band (board: heading in cyan accent, pod ring on tile): heading is muted grey and band tiles are two large cards; ring glyphs are readable. Severity: minor.
+4. Column heads (board: state dot beside label): no dots, and no Backlog column shown. Severity: minor.
+5. Pod size scaling (design.md size = complexity) is subtle: pods are near uniform. Severity: minor.
+6. Tokens, type, keycaps, no emoji match; marks carry state without colour (dashed ring, arc, tick).

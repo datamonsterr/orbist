@@ -1,4 +1,5 @@
 pub mod budget;
+pub mod forecast;
 pub mod presets;
 pub mod routes;
 

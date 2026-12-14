@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 
 use orbist_routing::{
     Admission, Connection, HoldReason, Priority, Resources, Slots, Task, WorkKind, Worker,
+    forecast::{Quota, Shortage, Subscription, estimate, plan},
     presets::{Dimension, Limits, Preset, Reading, admission},
     rank, select_machine,
 };
@@ -199,4 +200,63 @@ fn constrain_power_hours() {
     };
     assert_eq!(fits(None, 40, 8, day), Err(HoldReason::OutsideSchedule));
     assert_eq!(fits(None, 40, 9, day), Ok(()));
+}
+
+fn subscription(account: &str, quota: Quota, resets_in: Option<u64>) -> Subscription<'_> {
+    Subscription {
+        account,
+        quota,
+        resets_in,
+    }
+}
+
+#[test]
+fn forecast_subscription_fit() {
+    let plans = [
+        subscription("later", Quota::Fresh(100), Some(900)),
+        subscription("sooner", Quota::Fresh(60), Some(100)),
+        subscription("stale", Quota::Stale(1000), Some(1)),
+        subscription("unknown", Quota::Unknown, None),
+    ];
+    assert_eq!(plan(50, &plans), Ok("sooner"));
+    assert_eq!(plan(60, &plans), Ok("sooner"));
+    assert_eq!(plan(61, &plans), Ok("later"));
+    assert_eq!(
+        plan(101, &plans),
+        Err(Shortage {
+            demand: 101,
+            resets_in: Some(100),
+        })
+    );
+    assert_eq!(
+        plan(1, &plans[2..]),
+        Err(Shortage {
+            demand: 1,
+            resets_in: None,
+        })
+    );
+    assert_eq!(
+        plan(1, &plans[3..]),
+        Err(Shortage {
+            demand: 1,
+            resets_in: None,
+        })
+    );
+}
+
+#[test]
+fn require_local_samples() {
+    let plans = [
+        subscription("small", Quota::Fresh(20), Some(10)),
+        subscription("large", Quota::Fresh(100), Some(90)),
+    ];
+    let history = [50, 52, 9000, 48, 51];
+    let demand = |samples: usize| estimate(&history[..samples], 5, 10);
+
+    assert_eq!(demand(0), 10);
+    assert_eq!(demand(4), 10);
+    assert_eq!(plan(demand(4), &plans), Ok("small"));
+    assert_eq!(demand(5), 51);
+    assert_eq!(plan(demand(5), &plans), Ok("large"));
+    assert_eq!(estimate(&[], 0, 10), 10);
 }

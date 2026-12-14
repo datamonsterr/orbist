@@ -16,6 +16,12 @@ The shared Git post-checkout hook copies to new worktrees below these roots, inc
 
 On the configured Linux workstation, Cargo uses separate targets and a shared sccache. The two `heavy` slots each allow six CPU cores. The user timers `disk-clean.timer` and `cargo-target-prune.timer` handle idle build output, clean merged SO worktrees and stale incremental cache. Check `disk-clean clean --dry-run` before manual cleanup.
 
+## Desktop
+
+`cargo run -p orbist-desktop` opens the native shell over fixture data.
+`cargo xtask snapshot` renders every state in [visual-states.toml](../design/gpui-redesign/visual-states.toml) offscreen to `target/visual/<state>.png` and its canvas boards to `<state>.reference.png`.
+It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binary.
+
 ## Checks by [acceptance case](acceptance.md)
 
 - **I01, I08, R01** — Run `INFINITARY_DIR=/path/to/infinitary-fork scripts/record-parity --check` with Node 24 and npm. The checkout must contain the [pinned commit](../parity/infinitary.lock). This checks task keys only. Session recovery, store migrations and adapter binding still need live journeys.

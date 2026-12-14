@@ -110,7 +110,6 @@ async fn resume_interrupted_copy() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I05-E17"]
 async fn reject_foreign_artifact() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["revoked", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker), ("view", Role::Phone)]).await?;

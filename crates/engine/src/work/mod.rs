@@ -1,4 +1,5 @@
 mod advice;
+mod artifacts;
 mod browsers;
 mod conversations;
 mod crew;
@@ -24,6 +25,7 @@ mod turns;
 pub use advice::{
     Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
 };
+pub use artifacts::{ArtifactError, read_confined, release_artifact, share_artifact};
 pub use browsers::{
     Browser, BrowserError, BrowserState, Page, browse, browser_holder, browser_state,
     complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,

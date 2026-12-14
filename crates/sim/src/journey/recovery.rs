@@ -47,6 +47,10 @@ impl Checkpoints {
         Ok(self.workspace(device)?.directory.path().join(name))
     }
 
+    pub(super) fn has(&self, device: &str) -> bool {
+        self.workspace(device).is_ok()
+    }
+
     pub(super) fn create(&mut self, device: &str, repository: bool) -> Result<(), Unsupported> {
         let directory = Scratch::new()?;
         if repository {

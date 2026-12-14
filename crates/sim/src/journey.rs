@@ -16,6 +16,7 @@ use crate::{
     world::{FAILED, SECRET},
 };
 
+mod artifacts;
 mod briefs;
 mod browsers;
 mod capacity;
@@ -452,6 +453,7 @@ impl Sim {
         self.identify();
         if self.allocate(device, action)?
             || self.control_browser(device, action)?
+            || self.artifact(device, action)?
             || self.coordinate(device, action)?
         {
             return Ok(());
@@ -524,6 +526,9 @@ impl Sim {
     }
 
     pub fn history(&self, device: &str, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
+        if let Some(found) = self.allocated(device, record) {
+            return found;
+        }
         let world = &self.world;
         let listed = |values: &BTreeMap<String, Vec<String>>| {
             Ok(values.get(device).cloned().unwrap_or_default())
@@ -548,14 +553,6 @@ impl Sim {
             Record::Evidence(task) => self.evidence(task),
             Record::Cookies(task) => self.browser_record(device, task, true),
             Record::Frames(task) => self.browser_record(device, task, false),
-            Record::Owner(task) => Ok(self
-                .controller(task)?
-                .map_or_else(|| self.owners(task), |holder| vec![holder])),
-            Record::Inputs(task) => Ok(world.typed.get(task).cloned().unwrap_or_default()),
-            Record::Account(task) => self.chosen(task, "account"),
-            Record::Model(task) => self.chosen(task, "model"),
-            Record::Reused(task) => self.chosen(task, "session"),
-            Record::Judgments => Ok(vec![world.small.asked.to_string()]),
             Record::Running => Ok(self.running_on(device)),
             Record::Decisions => {
                 orbist_engine::work::spent_decisions(&self.coordinator).map_err(|_| FAILED)
@@ -616,7 +613,6 @@ impl Sim {
             Record::Held => world.held(device),
             Record::Journal(effect) => world.trail(device, effect),
             Record::Queue => self.queued_work(device),
-            Record::Pending => world.pending_settings(),
             Record::Disclosures => self.disclosures(device),
             Record::Logs => Ok(world.log.clone()),
             Record::Effects => Ok(world.service.effects(device, &world.home)),

@@ -237,7 +237,11 @@ pub fn replace_spec(path: &Path, base: &str, content: &str) -> Result<(), SpecEr
 
 #[must_use]
 pub fn spec_digest(content: &str) -> String {
-    Sha256::digest(content.as_bytes())
+    content_digest(content.as_bytes())
+}
+
+pub(super) fn content_digest(content: &[u8]) -> String {
+    Sha256::digest(content)
         .iter()
         .fold(String::new(), |mut hex, byte| {
             let _infallible = write!(hex, "{byte:02x}").is_ok();

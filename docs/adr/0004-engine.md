@@ -84,7 +84,7 @@ Approve exact default-branch rule text and supported actions. Recheck at trigger
 ## Tools and context
 
 - Enforce task command repetition limits, attach output and load to the attempt and clean only registered processes with matching scope and start identity. Gate supported hooks and macOS background service controls by platform.
-- Resolve files beneath authorized roots using verified open handles. Snapshot and hash chunks, stage and verify whole copies before atomic publish. Revalidate viewer access. Keep old files intact on interruption.
+- Resolve files beneath authorized roots using verified open handles. Snapshot and hash chunks, stage and verify whole copies before atomic publish. Revalidate viewer access. Keep old files intact on interruption. Reads resolve the target beneath the root and reopen it component by component without following links.
 - Isolate browser cookies, frames and sign-ins per task. Transfer control by ownership generation, discard queued agent inputs on takeover and require current human return even after disconnect. Recheck site grants before login.
 - Distinguish coordinator MCP programs from addressed servers. Reveal masked commands on demand and omit unknown location. Recheck enablement for built-in and external actions, search and image providers. Track usage, panel health, logs, pause, retry, removal and hidden layout. Sandbox authored previews with only card-authorized actions and no parent approval capability.
 - Use first readable home instructions in order `AGENTS.md`, `.claude/CLAUDE.md`, `.codex/AGENTS.md`. Apply managed disables before resolving skills by project, personal (list at most 256), then plugin ID order. Keep knowledge provenance, label missing references and exclude disabled collections.

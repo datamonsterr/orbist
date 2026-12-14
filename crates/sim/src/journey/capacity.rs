@@ -4,7 +4,7 @@ use orbist_engine::execution::{
     set_terms, telemetry, terms,
 };
 
-use super::{Action, Unsupported};
+use super::{Action, Record, Unsupported};
 use crate::{Sim, world::FAILED};
 
 fn gauge(name: &str) -> Option<Gauge> {
@@ -37,6 +37,32 @@ fn count(text: &str) -> Result<u32, Unsupported> {
 }
 
 impl Sim {
+    pub(super) fn allocated(
+        &self,
+        device: &str,
+        record: Record<'_>,
+    ) -> Option<Result<Vec<String>, Unsupported>> {
+        let world = &self.world;
+        Some(match record {
+            Record::Owner(task) => self
+                .controller(task)
+                .map(|held| held.map_or_else(|| self.owners(task), |holder| vec![holder])),
+            Record::Inputs(task) => Ok(world.typed.get(task).cloned().unwrap_or_default()),
+            Record::Account(task) => self.chosen(task, "account"),
+            Record::Model(task) => self.chosen(task, "model"),
+            Record::Reused(task) => self.chosen(task, "session"),
+            Record::Judgments => Ok(vec![world.small.asked.to_string()]),
+            Record::Pending => world.pending_settings(),
+            Record::File(task) if world.openers.contains(device) => Ok(world
+                .viewed
+                .get(&(device.to_owned(), task.to_owned()))
+                .cloned()
+                .into_iter()
+                .collect()),
+            _ => return None,
+        })
+    }
+
     pub(super) fn allocate(
         &mut self,
         device: &str,

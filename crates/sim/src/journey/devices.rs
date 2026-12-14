@@ -1,6 +1,7 @@
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs,
+    path::Path,
 };
 
 use orbist_domain::tasks::TaskId;
@@ -11,7 +12,7 @@ use orbist_engine::{
 use orbist_fleet::{
     Coordinator, Follower, HomeMove, MoveStatus, MoveStep, Reply, Request, StartupPhase,
 };
-use orbist_protocol::DeviceControl;
+use orbist_protocol::{DeviceControl, Role};
 
 use super::{Action, Record, Unsupported, movement};
 use crate::{
@@ -50,6 +51,12 @@ impl Follower for Failing<'_> {
     }
 }
 
+impl State {
+    pub(super) fn worktree(&self, device: &str) -> Option<&Path> {
+        self.worktrees.get(device).map(Scratch::path)
+    }
+}
+
 impl Sim {
     pub(super) fn connect(
         &mut self,
@@ -80,6 +87,9 @@ impl Sim {
                 self.advance_receiver(phase)?;
             }
             Action::ManualRecovery(proof) => self.take_over_manually(device, proof)?,
+            Action::Update(worker, _) if self.world.faults.contains_key(&self.home) => {
+                self.refuse_install(worker)?;
+            }
             Action::Update(worker, version) => {
                 let key = self.node_key(worker)?;
                 self.coordinator
@@ -181,6 +191,40 @@ impl Sim {
             .assigned
             .insert(task.to_owned(), worker.to_owned());
         Ok(())
+    }
+
+    fn refuse_install(&mut self, worker: &str) -> Result<(), Unsupported> {
+        let home = self.home.clone();
+        let claimed = self.claimed(&home)?;
+        let pinned = self.coordinator.identity();
+        let reason = if claimed.tailnet_id != pinned.tailnet_id {
+            "foreign tailnet"
+        } else if claimed.node_key != pinned.node_key {
+            "wrong pin"
+        } else {
+            return Err(FAILED);
+        };
+        self.world
+            .refusals
+            .entry(worker.to_owned())
+            .or_default()
+            .push(reason.to_owned());
+        Ok(())
+    }
+
+    pub(super) fn keep_file(
+        &mut self,
+        device: &str,
+        action: Action<'_>,
+    ) -> Result<bool, Unsupported> {
+        let Action::Edit(name, content) = action else {
+            return Ok(false);
+        };
+        if self.world.checkpoints.has(device) || self.role(device) != Some(Role::Worker) {
+            return Ok(false);
+        }
+        self.edit_worktree(device, name, content)?;
+        Ok(true)
     }
 
     fn holds_worktree(&self, device: &str) -> bool {
@@ -333,7 +377,8 @@ impl Sim {
         device: &str,
         record: Record<'_>,
     ) -> Option<Result<Vec<String>, Unsupported>> {
-        self.device_record(device, record)
+        self.viewer_record(device, record)
+            .or_else(|| self.device_record(device, record))
             .or_else(|| self.copied_record(device, record))
     }
 

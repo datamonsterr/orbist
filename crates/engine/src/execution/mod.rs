@@ -3,6 +3,7 @@ mod agents;
 mod binding;
 mod comparison;
 mod custody;
+mod debug;
 mod disclosure;
 mod drivers;
 mod effects;
@@ -53,6 +54,7 @@ pub use binding::{
 };
 pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
 pub use custody::{Custodian, CustodyError, Disclosure, Handle};
+pub use debug::{DEBUG_VIEW, authorize_debug, identify_debug_viewer};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,

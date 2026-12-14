@@ -149,6 +149,7 @@ pub(crate) struct World {
     pub(crate) receipt: Option<orbist_fleet::Request>,
     pub(crate) authority_events: Vec<String>,
     pub(crate) devices: crate::journey::devices::State,
+    pub(crate) views: crate::journey::viewers::State,
 }
 
 #[derive(Default)]

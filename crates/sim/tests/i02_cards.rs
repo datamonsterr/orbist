@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I02-E07"]
 async fn record_seen_revision() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("tablet", Role::Phone)]).await?;
     sim.act("home", Action::Publish("card", "3"))?;
@@ -23,7 +22,6 @@ async fn record_seen_revision() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I02-E08"]
 async fn race_card_answers() -> Result<(), Box<dyn std::error::Error>> {
     for point in ["before commit", "after commit before push"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("tablet", Role::Phone)]).await?;
@@ -52,7 +50,6 @@ async fn race_card_answers() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I02-E09"]
 async fn reject_old_card_action() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["scope changed", "revoked"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("tablet", Role::Phone)]).await?;
@@ -72,7 +69,6 @@ async fn reject_old_card_action() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I02-E16"]
 async fn isolate_view_receipts() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("tablet", Role::Phone)]).await?;

@@ -2,6 +2,8 @@ mod advice;
 mod artifacts;
 mod automation;
 mod browsers;
+mod cards;
+mod cleanup;
 mod conversations;
 mod copies;
 mod crew;
@@ -43,6 +45,11 @@ pub use browsers::{
     complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,
     take_control,
 };
+pub use cards::{
+    Card, CardDecision, CardError, answer_card, card_decisions, publish_card, seen_card,
+    seen_cards, unread_cards, withhold_cards,
+};
+pub use cleanup::{Target, confirm_cleanup, pending_cleanup, settle_cleanup};
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
 };

@@ -160,6 +160,7 @@ impl Sim {
         if result.is_ok() {
             self.world.apply_settings(name)?;
             self.report_interrupted_update(name);
+            self.deliver_receipts(name)?;
             self.drain()?;
         }
         result

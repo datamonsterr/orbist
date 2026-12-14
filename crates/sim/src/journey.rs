@@ -47,6 +47,7 @@ pub(crate) mod steering;
 mod tools;
 mod turns;
 pub(crate) mod updates;
+pub(crate) mod viewers;
 mod voting;
 mod work;
 
@@ -547,6 +548,7 @@ impl Sim {
             || self.tool(device, action)?
             || self.outside(device, action)?
             || self.recover_launch(action)?
+            || self.view(device, action)?
             || self.connect(device, action)?
             || self.copying(device, action)?
             || self.vote(device, action)?
@@ -561,6 +563,7 @@ impl Sim {
             || self.control_browser(device, action)?
             || self.artifact(device, action)?
             || self.coordinate(device, action)?
+            || self.keep_file(device, action)?
         {
             return Ok(());
         }

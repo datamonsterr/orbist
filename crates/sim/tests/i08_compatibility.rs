@@ -7,7 +7,6 @@ use orbist_sim::journey::{Action, Record};
 use orbist_sim::{Sim, SimError, attempt};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I08-E07"]
 async fn recover_retention_reset() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("left", Action::Edit("kept", "a"))?;
@@ -101,7 +100,6 @@ async fn replay_order_after_restart() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I08-E20"]
 async fn reject_cross_tailnet_upgrade() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

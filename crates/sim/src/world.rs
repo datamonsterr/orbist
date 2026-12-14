@@ -78,6 +78,7 @@ pub(crate) struct World {
     pub(crate) transfers: BTreeMap<String, (String, String)>,
     pub(crate) viewed: BTreeMap<(String, String), String>,
     pub(crate) batch: Vec<String>,
+    pub(crate) releases: std::collections::BTreeMap<String, (String, String)>,
     pub(crate) adapter_launches:
         std::collections::BTreeMap<String, orbist_engine::execution::Binding>,
     pub(crate) waiting: Vec<(String, Option<String>)>,

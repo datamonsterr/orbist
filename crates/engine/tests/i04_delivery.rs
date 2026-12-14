@@ -2,15 +2,22 @@
 
 mod support;
 
-use std::{fs, path::Path, process::Command};
+use std::{collections::BTreeMap, fs, path::Path, process::Command};
 
-use orbist_domain::tasks::TaskId;
+use orbist_domain::{recovery::EffectOutcome, tasks::TaskId};
+use orbist_engine::execution::{
+    Authentication, ExternalService, ForgeError, ForgeHost, ForgeMethod, Request, Scrubber,
+    SignInError, connect_forge, permit, policy_revision, publish, revoke_forge,
+};
 use orbist_engine::work::{
     DeliveryError, RegistryError, Waiting, cancel_setup, finish_setup, grant, mergeable,
     propose_head, record_review, record_verification, register, registered, removal_scope,
     remove_project, request_review, revoke_grants,
 };
 use orbist_fleet::Coordinator;
+use orbist_policy::{Operation, Permission};
+use orbist_store::Store;
+use secrecy::SecretString;
 use support::{home, scratch};
 
 fn init(path: &Path) {
@@ -128,4 +135,100 @@ fn held(home: &Coordinator, task: &TaskId) -> Waiting {
         Err(DeliveryError::Waiting(waiting)) => waiting,
         other => panic!("{other:?}"),
     }
+}
+
+struct Login(Authentication);
+
+impl ForgeHost for Login {
+    fn authenticate(&mut self, _: ForgeMethod) -> Authentication {
+        self.0.clone()
+    }
+}
+
+#[derive(Default)]
+struct Writes(Vec<String>);
+
+impl ExternalService for Writes {
+    fn invoke(&mut self, effect: &str, _: &str) -> Option<String> {
+        self.0.push(effect.to_owned());
+        Some("done".to_owned())
+    }
+
+    fn reconcile(&mut self, _: &str) -> (EffectOutcome, Option<String>) {
+        (EffectOutcome::Uncertain, None)
+    }
+}
+
+fn push(
+    journal: &mut Store,
+    home: &Coordinator,
+    writes: &mut Writes,
+    id: &str,
+) -> Result<String, ForgeError> {
+    permit(journal, "merge", Permission::Allow).unwrap();
+    let peer = home.identity().clone();
+    let operation = Operation {
+        actor: "home".into(),
+        project: "app".into(),
+        task: "app".into(),
+        attempt: "1".into(),
+        step: id.into(),
+        pin: peer.node_key.0.clone(),
+        selection: "octo".into(),
+        action: "merge".into(),
+        command_revision: 1,
+        inputs: BTreeMap::new(),
+        data_version: "1".into(),
+        scope: id.into(),
+        destination: "forge".into(),
+        policy_revision: policy_revision(journal, "merge").unwrap(),
+        config_revision: 1,
+        secrets: BTreeMap::new(),
+    };
+    let request = Request {
+        effect: id,
+        operation: &operation,
+        peer: &peer,
+        now: 0,
+    };
+    publish(journal, home, writes, &request)
+}
+
+#[test]
+fn cancel_forge_identity() {
+    let path = scratch("forge");
+    let mut home = home(&path);
+    grant(&mut home, "app", "merge").unwrap();
+    let mut journal = Store::open(&path.join("forge.db")).unwrap();
+    let mut writes = Writes::default();
+    let secret = "ghp_forge_secret_value";
+    let scrubber = Scrubber::new([SecretString::from(secret.to_owned())]).unwrap();
+
+    for method in [ForgeMethod::Browser, ForgeMethod::Cli, ForgeMethod::Key] {
+        let mut cancelled = Login(Authentication::Cancelled);
+        assert!(matches!(
+            connect_forge(&mut journal, &mut cancelled, &scrubber, method),
+            Err(SignInError::Cancelled)
+        ));
+        let mut failed = Login(Authentication::Failed(format!("bad key {secret}")));
+        let error = connect_forge(&mut journal, &mut failed, &scrubber, method).unwrap_err();
+        assert!(!format!("{error:?}{error}").contains(secret));
+        assert!(matches!(
+            push(&mut journal, &home, &mut writes, "never"),
+            Err(ForgeError::Unidentified)
+        ));
+    }
+
+    let mut accepted = Login(Authentication::Identity("octo".to_owned()));
+    connect_forge(&mut journal, &mut accepted, &scrubber, ForgeMethod::Cli).unwrap();
+    assert_eq!(
+        push(&mut journal, &home, &mut writes, "first").unwrap(),
+        "done"
+    );
+    revoke_forge(&mut journal).unwrap();
+    assert!(matches!(
+        push(&mut journal, &home, &mut writes, "second"),
+        Err(ForgeError::Unidentified)
+    ));
+    assert_eq!(writes.0, ["first"]);
 }

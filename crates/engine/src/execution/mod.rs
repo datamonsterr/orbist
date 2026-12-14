@@ -5,6 +5,7 @@ mod custody;
 mod disclosure;
 mod effects;
 mod endpoints;
+mod forge;
 mod gate;
 mod hooks;
 mod judgment;
@@ -38,6 +39,9 @@ pub use effects::{
     reconcile,
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
+pub use forge::{
+    ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
+};
 pub use gate::{
     Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
     policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,

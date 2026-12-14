@@ -30,6 +30,7 @@ mod placement;
 mod preferences;
 mod quota;
 pub(crate) mod recovery;
+mod releases;
 pub(crate) mod settings;
 mod spent;
 pub(crate) mod steering;
@@ -452,7 +453,8 @@ impl Sim {
     pub fn act(&mut self, device: &str, action: Action<'_>) -> Result<(), Unsupported> {
         self.world.now = self.now;
         self.identify();
-        if self.allocate(device, action)?
+        if self.release_step(device, action)?
+            || self.allocate(device, action)?
             || self.control_browser(device, action)?
             || self.artifact(device, action)?
             || self.coordinate(device, action)?

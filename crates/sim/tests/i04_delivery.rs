@@ -75,7 +75,6 @@ async fn wait_for_deploy_grant() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E08"]
 async fn reconcile_delivery_timeout() -> Result<(), Box<dyn std::error::Error>> {
     for step in ["pr", "merge", "deploy"] {
         for point in ["before intent", "after intent", "after effect"] {
@@ -143,7 +142,6 @@ async fn lose_delivery_worker() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E15"]
 async fn fence_foreign_delivery() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker), ("forge", Role::Worker)]).await?;

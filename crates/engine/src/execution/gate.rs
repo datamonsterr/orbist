@@ -248,10 +248,24 @@ pub fn queue(journal: &mut impl Durable, id: &str) -> Result<(), ReplicaError> {
     {
         return Ok(());
     }
+    await_reconciliation(journal, id)
+}
+
+pub(super) fn await_reconciliation(
+    journal: &mut impl Durable,
+    id: &str,
+) -> Result<(), ReplicaError> {
     let turn = next_turn(journal)?;
     journal.record(&[
         journal::put(queued_key(id), &id)?,
         journal::put(turn_key(id), &turn)?,
+    ])
+}
+
+pub(super) fn settled(journal: &mut impl Durable, id: &str) -> Result<(), ReplicaError> {
+    journal.record(&[
+        journal::delete(queued_key(id)),
+        journal::delete(turn_key(id)),
     ])
 }
 

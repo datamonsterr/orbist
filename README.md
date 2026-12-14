@@ -8,15 +8,9 @@ Use Global for a briefing across projects. Switch tabs to continue a project’s
 
 ## Develop
 
-Open `design/gpui-redesign/orbist.html` in a browser for the standalone design preview with sample data. The [acceptance map](docs/acceptance.md) separates implemented rules from the journeys still needed.
+See [development setup and checks](docs/development.md). Open `design/gpui-redesign/orbist.html` in a browser for the standalone design preview with sample data. The [acceptance map](docs/acceptance.md) separates implemented rules from the journeys still needed.
 
-Install Rust with rustfmt and Clippy. Run from a Git checkout with Bash and Python 3.
-
-```sh
-scripts/check
-```
-
-The gate checks the product and design references, runs tests once and reports independent failures together. A compiler error can prevent affected tests from starting. Use `cargo test -p orbist-routing` to focus on placement while editing. Normal tests replay committed examples without Node, agent logins or a live tailnet.
+The coordinator runs `scripts/check` after edits. Normal tests replay committed examples without Node, agent logins or a live tailnet.
 
 ## Where decisions live
 

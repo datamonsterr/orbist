@@ -14,7 +14,7 @@ The [identity file](../packaging/release-identity.json) records public identifie
 
 ## Pillar 1 · Public entry point
 
-[Pages CI](../.github/workflows/pages.yml) targets https://datamonsterr.github.io/orbist with GitHub Actions as the Pages source. The landing page should show what Global and project first mates do, a real preview, supported platforms, status and links to installation, mobile and docs. Until binaries exist, lead with source and prerequisites.
+[Pages CI](../.github/workflows/pages.yml) targets https://datamonsterr.github.io/orbist with GitHub Actions as the Pages source. The in-repository `site/` contains the Astro landing page and Starlight documentation. Its first deployment to GitHub Pages from `main` is still pending. The landing page should show what Global and project first mates do, a real preview, supported platforms, status and links to installation, mobile and docs. Until binaries exist, lead with source and prerequisites.
 
 PRs build without deploy permissions. A main push or manual dispatch deploys the same static artifact via the github-pages environment. Missing `site/` skips deployment. A partial site must fail its build. Pin pnpm in `site/package.json` via `packageManager` and commit its lockfile. For a custom domain configure DNS, Pages and HTTPS, set `SITE_URL` to the new origin and `SITE_BASE=/`, update the identity base URL and regenerate public links and QR codes. Test both root and nested navigation.
 
@@ -26,15 +26,15 @@ CI runs `scripts/release-notes.py whats-new-md --out site/src/content/docs/docs/
 
 ## Pillar 3 · Installation and phones
 
-After Pages deploys, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) support these commands. Review the scripts before granting execution. Today run the local files with `--dry-run` or `-DryRun`. For a library build clone the repository, enter it and run `cargo build --locked --workspace`.
+After the first Pages deployment from `main`, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) will support these commands. Review the scripts before granting execution. `--yes` and `-Yes` skip confirmation prompts for automation; use them only when the install is intentional. Today run the local files with `--dry-run` or `-DryRun`. For a library build clone the repository, enter it and run `cargo build --locked --workspace`.
 
 ```sh
 curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --yes
-curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --yes --headless
+curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless
 ```
 
 ```powershell
-& ([scriptblock]::Create((Invoke-WebRequest -UseBasicParsing https://datamonsterr.github.io/orbist/install.ps1).Content)) -Yes
+irm https://datamonsterr.github.io/orbist/install.ps1 | iex
 ```
 
 macOS, Linux and WSL require curl, Python 3 and sha256sum or shasum. Windows requires PowerShell 5.1+. Add the prefix's bin directory to PATH. Defaults are `~/.local` and `%LOCALAPPDATA%\Orbist`. Headless mode prints startup instructions including a Linux systemd user service. Pair separately using [N02](product.md#n02).
@@ -81,8 +81,8 @@ After healthy restart, compare the previous successful version with the installe
 
 ## Milestone tracker
 
-- [x] M1 · Foundation tooling. Ledger, CLI tests, source release, installer scripts, Pages workflow and mobile readiness checks.
-- [ ] M1 · Deploy the separate site project and verify navigation and installer URLs. Rehearse a tagged release and inspect checksums.
+- [x] M1 · Foundation tooling and site build. Ledger, CLI tests, source release, installer scripts, Pages workflow, mobile readiness checks and in-repository Astro/Starlight build.
+- [ ] M1 · Deploy the site from `main`; verify live navigation and installer URLs. Rehearse a tagged release and inspect checksums.
 - [ ] M2 · Add GPUI desktop and headless crates, signed archives and clean-machine install tests on every target, including checksum failure and WSL.
 - [ ] M3 · Supply native projects, metadata and credentials. Verify TestFlight and Internal, Closed and production releases, then publish and scan QR links.
 - [ ] M4 · Implement the updater and card. Test opt-in, channel switches, tampering, busy crew, interrupted migration, rollback, offline fleet convergence and notification deduplication.

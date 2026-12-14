@@ -43,7 +43,7 @@ import java.security.KeyStore
 /**
  * The first screen's sample (docs/android.md, "The sample"; the iPhone's `testSample`): made-up cards, tasks and
  * Activity drawn by the app's own views, with no computer joined. Data: the sample's own English words from the
- * catalog. Completion: the first screen says the app needs Orbist on a computer and links the downloads page; a
+ * catalog. Completion: the first screen explains pairing and links the guide; a
  * hardware keyboard opens the sample; a message and a reply get the sample's fixed answer; an answered card leaves and
  * its task is done; a started task's Crewmate tab reads; pinning a task from its row's long press is refused in the
  * sample's words; Settings names the sample; Your computer and the line under the bar each leave to the first screen;
@@ -72,17 +72,15 @@ class SampleJourney {
 
     @Test
     fun testSample() {
-        // The first screen says the app needs Orbist on a computer, and links where to get it.
-        compose.onNodeWithText("This app works with Orbist on your computer.").assertExists()
+        compose.onNodeWithText("On your computer, type pair in the running Orbist companion to show the QR code.").assertExists()
         // Every control is a Tab stop: the link first, which Enter opens, then scan, paste and join by its address, then the
         // sample.
         val viewer = Viewing().also { viewing = it; instrumentation.addMonitor(it) }
         key(KeyEvent.KEYCODE_TAB)
         compose.onNodeWithTag("get-orbist").assertIsFocused()
         key(KeyEvent.KEYCODE_ENTER)
-        waitFor("the downloads link to open the browser") { viewer.address != null }
-        // src/shared/sitePages.ts, DOWNLOADS_PAGE.
-        assertEquals("https://github.com/datamonsterr/orbist/releases", viewer.address)
+        waitFor("the pairing guide to open the browser") { viewer.address != null }
+        assertEquals("https://github.com/datamonsterr/orbist/blob/main/docs/mobile.md#pair-with-a-computer", viewer.address)
         repeat(3) { key(KeyEvent.KEYCODE_TAB) }
         compose.onNodeWithTag("join-by-address").assertIsFocused()
         key(KeyEvent.KEYCODE_TAB)

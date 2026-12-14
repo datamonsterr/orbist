@@ -27,7 +27,8 @@ use orbist_engine::{desktop, work};
 use secrecy::SecretString;
 
 fn home(folder: &Path) -> Rc<Home> {
-    Home::open(&folder.join("home")).expect("a home in a temporary folder")
+    Home::open_with(&folder.join("home"), std::ffi::OsString::new())
+        .expect("a home in a temporary folder")
 }
 
 fn window<'a>(

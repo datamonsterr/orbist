@@ -1,8 +1,8 @@
 use orbist_engine::execution::{
     self, Blocked, Context, Gauge, Harness, Model, Preset, Priority, TELEMETRY_FRESH_SECS,
-    TELEMETRY_PROTOCOL, TelemetryReport, WorkKind, capacity, context, demand, refresh_models,
-    report_telemetry, reservations, routed, select_model, set_capacity, set_context, set_demand,
-    set_terms, terms,
+    TELEMETRY_PROTOCOL, TelemetryReport, Urgency, WorkKind, acknowledge_setting, backlog, capacity,
+    context, demand, pending_setting, refresh_models, report_telemetry, reservations, routed,
+    select_model, set_backlog, set_capacity, set_context, set_demand, set_terms, terms,
 };
 
 use orbist_net::Transport;
@@ -39,6 +39,8 @@ fn number(text: &str) -> Result<u64, Unsupported> {
 fn count(text: &str) -> Result<u32, Unsupported> {
     text.parse().map_err(|_| Unsupported("count"))
 }
+
+const BACKLOG: &str = "backlog";
 
 impl Sim {
     pub(super) fn allocated(
@@ -81,12 +83,22 @@ impl Sim {
         action: Action<'_>,
     ) -> Result<bool, Unsupported> {
         match action {
+            Action::Launch("low") => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                let mut known = demand(&journal, "low").map_err(|_| FAILED)?;
+                known.urgency = Urgency::Low;
+                set_demand(&mut journal, "low", &known).map_err(|_| FAILED)?;
+                self.launch("low", None)?;
+            }
             Action::Launch(task) if self.may_launch()? || self.needs_access(task) => {
                 self.launch(task, None)?;
             }
             Action::Launch(_) => {}
             Action::Place(task, machine) => self.launch(task, Some(machine))?,
             Action::Batch(tasks) => self.batch(tasks)?,
+            Action::Slots(machine, value) => self.slots(machine, value)?,
+            Action::Prepare(task) if device == self.home => self.prepare(task)?,
+            Action::Flood(name) => self.flood(name)?,
             Action::Apply(_) => {
                 self.world.faults.remove(device);
                 self.world.apply_settings(device)?;
@@ -104,7 +116,21 @@ impl Sim {
 
     pub(super) fn tune(&mut self, subject: &str, value: &str) -> Result<bool, Unsupported> {
         let mut journal = self.world.journal(&self.world.home)?;
-        if subject == "judge" {
+        if subject == "reserve" {
+            let names: Vec<String> = self.nodes.keys().cloned().collect();
+            for name in names {
+                let mut known = capacity(&journal, &name).map_err(|_| FAILED)?;
+                known.reserve = count(value)?;
+                set_capacity(&mut journal, &name, &known).map_err(|_| FAILED)?;
+            }
+        } else if subject == BACKLOG {
+            set_backlog(&mut journal, value == "enabled").map_err(|_| FAILED)?;
+            self.drain()?;
+        } else if value == "high priority" {
+            let mut known = demand(&journal, subject).map_err(|_| FAILED)?;
+            known.urgency = Urgency::High;
+            set_demand(&mut journal, subject, &known).map_err(|_| FAILED)?;
+        } else if subject == "judge" {
             self.world.small.preference = Some(value.to_owned());
         } else if let Some(account) = subject.strip_prefix("model:") {
             let model = Model {
@@ -119,7 +145,11 @@ impl Sim {
             let mut known = capacity(&journal, subject).map_err(|_| FAILED)?;
             known.preset = preset;
             set_capacity(&mut journal, subject, &known).map_err(|_| FAILED)?;
-            return Ok(false);
+            self.world.configure(&self.home, subject, value)?;
+            let due = pending_setting(&journal, subject).map_err(|_| FAILED)?;
+            if let Some(due) = due {
+                acknowledge_setting(&mut journal, &due).map_err(|_| FAILED)?;
+            }
         } else {
             return Ok(false);
         }
@@ -256,7 +286,9 @@ impl Sim {
     }
 
     pub(super) fn note_peaks(&mut self, machine: &str) -> Result<(), Unsupported> {
-        for resource in ["agents", "builds", "cpu", "ram", "disk", "network", "gpu"] {
+        for resource in [
+            "agents", "builds", BACKLOG, "cpu", "ram", "disk", "network", "gpu",
+        ] {
             let held = self
                 .reserved(machine, resource)?
                 .first()
@@ -295,12 +327,42 @@ impl Sim {
         let total: u64 = match resource {
             "agents" => held.filter(|held| held.kind == WorkKind::Agent).count() as u64,
             "builds" => held.filter(|held| held.kind == WorkKind::Build).count() as u64,
+            BACKLOG => held.filter(|held| held.background).count() as u64,
             other => {
                 let gauge = gauge(other).ok_or(Unsupported("resource"))?;
                 held.map(|held| gauge.of(&held.resources)).sum()
             }
         };
         Ok(vec![total.to_string()])
+    }
+
+    pub(super) fn slots(&mut self, machine: &str, value: &str) -> Result<(), Unsupported> {
+        self.limit(machine, "agents", value)
+    }
+
+    pub(super) fn prepare(&mut self, task: &str) -> Result<(), Unsupported> {
+        let mut journal = self.world.journal(&self.world.home)?;
+        if backlog(&journal).map_err(|_| FAILED)? {
+            let mut known = demand(&journal, task).map_err(|_| FAILED)?;
+            known.priority = Priority::Background { opted_in: true };
+            set_demand(&mut journal, task, &known).map_err(|_| FAILED)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn flood(&mut self, name: &str) -> Result<(), Unsupported> {
+        if name != BACKLOG {
+            return self.launch(name, None);
+        }
+        let mut journal = self.world.journal(&self.world.home)?;
+        for turn in 1..=3 {
+            let task = format!("{name}{turn}");
+            let mut known = demand(&journal, &task).map_err(|_| FAILED)?;
+            known.priority = Priority::Background { opted_in: false };
+            set_demand(&mut journal, &task, &known).map_err(|_| FAILED)?;
+            self.world.waiting.push((task, None));
+        }
+        self.drain()
     }
 
     pub(super) fn batch(&mut self, tasks: &str) -> Result<(), Unsupported> {

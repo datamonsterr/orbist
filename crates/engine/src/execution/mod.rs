@@ -50,10 +50,10 @@ pub use quota::{
     report_quota, spend, unresolved_usage,
 };
 pub use routing::{
-    Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Station,
-    TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, capacity, claim,
-    context, demand, release, report_telemetry, reservations, route, routed, set_capacity,
-    set_context, set_demand, set_terms, telemetry, terms,
+    AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Station,
+    TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency, backlog,
+    capacity, claim, context, demand, release, report_telemetry, reservations, route, routed,
+    set_backlog, set_capacity, set_context, set_demand, set_terms, telemetry, terms,
 };
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{

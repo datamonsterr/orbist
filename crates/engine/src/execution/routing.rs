@@ -30,6 +30,16 @@ const SAMPLES: usize = 3;
 pub const TELEMETRY_PROTOCOL: u32 = 1;
 pub const TELEMETRY_FRESH_SECS: u64 = 60;
 const BORROWING: u64 = 1 << 32;
+pub const AGED_AFTER_SECS: u64 = 300;
+const BACKLOG: &str = "backlog";
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+pub enum Urgency {
+    Low,
+    #[default]
+    Normal,
+    High,
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Gauge {
@@ -135,6 +145,7 @@ pub struct Demand {
     pub priority: Priority,
     pub resources: Resources,
     pub tokens: u64,
+    pub urgency: Urgency,
 }
 
 #[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
@@ -158,6 +169,8 @@ pub struct Routed {
     pub reuse_session: bool,
     pub kind: WorkKind,
     pub resources: Resources,
+    pub urgency: Urgency,
+    pub background: bool,
     pub released: bool,
 }
 
@@ -174,7 +187,7 @@ pub struct Launch<'a> {
     pub needs: &'a [Need],
     pub portable: &'a BTreeSet<String>,
     pub pinned: Option<&'a str>,
-    pub hour: u8,
+    pub now: u64,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -187,6 +200,8 @@ pub enum Blocked {
     Held(HoldReason),
     #[error("{}", .0.reason())]
     Distrusted(Doubt),
+    #[error("waiting for higher priority")]
+    Yielding,
     #[error("over budget")]
     OverBudget,
     #[error("quota shortfall")]
@@ -356,6 +371,40 @@ pub fn set_context(
     store(journal, context_key(task, machine), &context)
 }
 
+fn since_key(task: &str) -> String {
+    format!("since/{task}")
+}
+
+pub fn backlog(journal: &impl Durable) -> Result<bool, ReplicaError> {
+    stored(journal, BACKLOG)
+}
+
+pub fn set_backlog(journal: &mut impl Durable, enabled: bool) -> Result<(), ReplicaError> {
+    store(journal, BACKLOG.to_owned(), &enabled)
+}
+
+fn yields(
+    journal: &mut impl Durable,
+    launch: &Launch<'_>,
+    urgency: Urgency,
+) -> Result<bool, ReplicaError> {
+    let outranked = urgency == Urgency::Low
+        && reservations(journal)?
+            .iter()
+            .any(|held| held.urgency == Urgency::High);
+    if !outranked {
+        return Ok(false);
+    }
+    let key = since_key(launch.task);
+    let since = if let Some(since) = journal::read(journal, &key)? {
+        since
+    } else {
+        store(journal, key, &launch.now)?;
+        launch.now
+    };
+    Ok(launch.now.saturating_sub(since) < AGED_AFTER_SECS)
+}
+
 pub fn routed(journal: &impl Durable, task: &str) -> Result<Option<Routed>, ReplicaError> {
     journal::read(journal, &reservation_key(task))
 }
@@ -371,6 +420,7 @@ pub fn claim(task: &str, routed: &Routed) -> Result<Vec<Change>, ReplicaError> {
         journal::put(reservation_key(task), routed)?,
         journal::delete(queued_key(task)),
         journal::delete(turn_key(task)),
+        journal::delete(since_key(task)),
     ])
 }
 
@@ -560,7 +610,8 @@ fn eligible<'a>(
         let only = BTreeMap::from([(id, machine)]);
         match place(launch.task, launch.needs, launch.portable, &only, None) {
             Ok(placement) => {
-                let worker = worker(journal, station, &held, launch.hour)?;
+                let hour = u8::try_from(launch.now / 3600 % 24).unwrap_or_default();
+                let worker = worker(journal, station, &held, hour)?;
                 found.workers.insert(id, worker);
                 found.placed.insert(id, (station, placement.borrowed));
             }
@@ -649,7 +700,16 @@ pub fn route(
     if routed(journal, launch.task)?.is_some_and(|held| !held.released) {
         return Err(Blocked::Running);
     }
-    let demand = demand(journal, launch.task)?;
+    let mut demand = demand(journal, launch.task)?;
+    let background = matches!(demand.priority, Priority::Background { .. });
+    if background {
+        demand.priority = Priority::Background {
+            opted_in: backlog(journal)?,
+        };
+    }
+    if yields(journal, launch, demand.urgency)? {
+        return Err(Blocked::Yielding);
+    }
     let mut eligible = eligible(journal, home, launch, stations)?;
     let task = Task {
         required_permissions: PERMISSIONS,
@@ -698,6 +758,8 @@ pub fn route(
         reuse_session: pick.reuse_session,
         kind: demand.kind,
         resources: demand.resources,
+        urgency: demand.urgency,
+        background,
         released: false,
     })
 }

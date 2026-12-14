@@ -42,6 +42,8 @@ impl Sim {
         let Some(refusal) = self.attempt_launch(task, pinned)? else {
             return Ok(());
         };
+        let mut journal = self.world.journal(&self.world.home)?;
+        execution::queue(&mut journal, task).map_err(|_| FAILED)?;
         if !self.world.waiting.iter().any(|(known, _)| known == task) {
             self.world
                 .waiting
@@ -110,7 +112,7 @@ impl Sim {
             needs: &needs,
             portable: &portable,
             pinned,
-            hour: u8::try_from(self.now / 3600 % 24).map_err(|_| FAILED)?,
+            now: self.now,
         };
         let routed = match route(
             &mut journal,
@@ -123,7 +125,6 @@ impl Sim {
             Err(Blocked::Running) => return Ok(None),
             Err(Blocked::Journal(_)) => return Err(FAILED),
             Err(blocked) => {
-                execution::queue(&mut journal, task).map_err(|_| FAILED)?;
                 return Ok(Some(blocked.to_string()));
             }
         };
@@ -151,11 +152,18 @@ impl Sim {
     }
 
     pub(super) fn running_on(&self, device: &str) -> Vec<String> {
-        self.world
-            .orders
-            .iter()
-            .filter(|(worker, _)| worker == device)
-            .map(|(_, order)| order.attempt.task_id.0.clone())
-            .collect()
+        let journal = self.world.journal(&self.world.home);
+        let mut running: Vec<String> = Vec::new();
+        for (worker, order) in &self.world.orders {
+            let task = &order.attempt.task_id.0;
+            let released = journal.as_ref().is_ok_and(|journal| {
+                execution::routed(journal, task)
+                    .is_ok_and(|held| held.is_some_and(|held| held.released))
+            });
+            if (device == self.home || worker == device) && !released && !running.contains(task) {
+                running.push(task.clone());
+            }
+        }
+        running
     }
 }

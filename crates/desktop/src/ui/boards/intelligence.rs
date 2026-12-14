@@ -131,7 +131,11 @@ fn row_menu(account: &Account, cx: &mut Context<Shell>) -> AnyElement {
             ask("Change the allowance reader of"),
         ),
         ("monitor", "Use on", ask("Choose the computers that use")),
-        ("plug", "Disconnect", change(AccountChange::Disconnect)),
+        (
+            "integrations",
+            "Disconnect",
+            change(AccountChange::Disconnect),
+        ),
     ];
     popup(entries.map(|(glyph, name, intent)| {
         item(format!("{id}: {name}"), glyph, name, intent, cx)

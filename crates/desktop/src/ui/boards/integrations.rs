@@ -19,7 +19,7 @@ const CONNECT: [(&str, &str); 10] = [
     ("Bitbucket", "bitbucket"),
     ("Google", "google"),
     ("Slack", "hash"),
-    ("MCP server", "plug"),
+    ("MCP server", "integrations"),
     ("Notion", "notion"),
     ("Linear", "linear"),
     ("Atlassian", "atlassian"),
@@ -29,7 +29,7 @@ fn glyph(integration: &Integration) -> &'static str {
     CONNECT
         .iter()
         .find(|(name, _)| *name == integration.name)
-        .map_or("plug", |(_, glyph)| glyph)
+        .map_or("integrations", |(_, glyph)| glyph)
 }
 
 fn spoken(integration: &Integration) -> (String, String) {
@@ -69,7 +69,7 @@ fn entries(integration: &Integration, cx: &mut Context<Shell>) -> Vec<AnyElement
         ),
         (
             "Sign out and remove",
-            "plug",
+            "integrations",
             Intent::RemoveIntegration(name.clone()),
         ),
     ]

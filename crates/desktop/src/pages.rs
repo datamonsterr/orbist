@@ -1,12 +1,8 @@
-use crate::card::{Fact, mask};
-use crate::flows::{
-    Constraint, Enrollment, Observe, Pairing, Profile, Project, Scale, Workload, observe_available,
-};
+use crate::flows::{Enrollment, Observe, Profile, Scale, Workload, observe_available};
 use crate::model::Provider;
 use crate::sources::{
-    APP_FONTS, AUTONOMY, AccountChange, Appearance, CODE_FONTS, DELIVERIES, DeviceAction,
-    LANGUAGES, ModelSlot, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources,
-    Visibility,
+    APP_FONTS, AccountChange, Appearance, CODE_FONTS, DeviceAction, LANGUAGES, ModelSlot,
+    ProjectChange, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, Visibility,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -71,6 +67,10 @@ pub enum Intent {
     Wash(i8),
     Volume(i8),
     AddProject,
+    Close,
+    Project(usize, ProjectChange),
+    RenameProject(usize),
+    TagProject(usize),
     Delivery(usize, usize),
     Autonomy(usize, usize),
     Preset(Workload),
@@ -188,16 +188,6 @@ impl Row {
         self.control(Control::Button(name.to_owned(), intent))
     }
 
-    fn share(mut self, share: u8) -> Self {
-        self.share = Some(share);
-        self
-    }
-
-    fn alert(mut self) -> Self {
-        self.alert = true;
-        self
-    }
-
     #[must_use]
     pub fn spoken(&self) -> String {
         if self.value.is_empty() {
@@ -225,15 +215,6 @@ fn list(heading: &str, rows: Vec<Row>) -> Block {
     Block {
         heading: heading.to_owned(),
         tiles: false,
-        rows,
-        figure: None,
-    }
-}
-
-fn tiles(heading: &str, rows: Vec<Row>) -> Block {
-    Block {
-        heading: heading.to_owned(),
-        tiles: true,
         rows,
         figure: None,
     }
@@ -367,26 +348,65 @@ fn watch(sources: &dyn SettingsSources, state: &mut PageState, key: &str, index:
     state.observe.switch(key, index);
     if let Some(trace) = sources.traces().into_iter().find(|trace| trace.key == key) {
         for (sequence, turn) in (1_u64..).zip(trace.turns) {
-            let line = turn.lines.join("; ");
+            let line = turn.message;
             state.observe.apply(key, sequence, &line);
         }
     }
 }
 
-pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
-    state.menu = match intent {
-        Intent::Menu(name) => state
-            .menu
-            .take()
-            .filter(|open| open == name)
-            .map_or_else(|| Some(name.clone()), |_| None),
-        _ => None,
-    };
+fn command(intent: &Intent, sources: &dyn SettingsSources) {
     match intent {
-        Intent::Open(tab) => {
-            state.tab = *tab;
-            state.rule = RuleView::default();
+        Intent::RoutingMode(mode) => sources.set_routing_mode(*mode),
+        Intent::Model(slot, model) => sources.set_model(*slot, model),
+        Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
+        Intent::Summarize(choice) => sources.set_summarize(*choice),
+        Intent::Reporting(on) => sources.set_reporting(*on),
+        Intent::EndAccess(name) => sources.end_access(name),
+        Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
+        Intent::CheckIntegration(name) => sources.check_integration(name),
+        Intent::RemoveIntegration(name) => sources.remove_integration(name),
+        Intent::AddSecret(name, value) => sources.add_secret(name, value),
+        Intent::CheckKeyring => sources.check_keyring(),
+        Intent::DeleteHistory => sources.delete_history(),
+        Intent::Pause(name, paused) => sources.set_paused(name, *paused),
+        Intent::CyclePanel(name) => sources.cycle_panel(name),
+        Intent::ResetPanels => sources.reset_panels(),
+        Intent::ToggleRunbook(name) => sources.toggle_runbook(name),
+        Intent::ApproveProposal => sources.approve_proposal(None),
+        Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
+        Intent::DismissProposal => sources.dismiss_proposal(),
+        Intent::PauseAll => sources.pause_all(),
+        Intent::ResumeAll => sources.resume_all(),
+        _ => {}
+    }
+}
+
+fn view(intent: &Intent, state: &mut PageState) {
+    match intent {
+        Intent::Period(days) => state.period = *days,
+        Intent::ShowCost(cost) => state.usage.dollars = *cost,
+        Intent::UsageWork(work) => state.usage.work = *work,
+        Intent::SortByCost(cost) => state.usage.costliest = *cost,
+        Intent::UsageModel(model) => state.usage.model = *model,
+        Intent::MoreTasks => state.usage.all = !state.usage.all,
+        Intent::ShowCommand(name) => {
+            state.shown_command = match state.shown_command.take() {
+                Some(shown) if shown == *name => None,
+                _ => Some(name.clone()),
+            };
         }
+        Intent::ShowActions(name) => {
+            state.shown_actions = match state.shown_actions.take() {
+                Some(shown) if shown == *name => None,
+                _ => Some(name.clone()),
+            };
+        }
+        _ => {}
+    }
+}
+
+fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
+    match intent {
         Intent::Theme(theme) => change(sources, |appearance| appearance.theme = *theme),
         Intent::CardSize(size) => change(sources, |appearance| appearance.card_size = *size),
         Intent::NextFont(slot) => change(sources, |appearance| match slot {
@@ -402,7 +422,11 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
                 .iter()
                 .position(|name| *name == appearance.language)
                 .map_or(0, |at| (at + 1) % LANGUAGES.len());
-            appearance.language = LANGUAGES.get(next).copied().unwrap_or("English").to_owned();
+            LANGUAGES
+                .get(next)
+                .copied()
+                .unwrap_or("English")
+                .clone_into(&mut appearance.language);
         }),
         Intent::Size(size) => {
             change(sources, |appearance| appearance.scale = *size);
@@ -420,6 +444,40 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
             voice.volume = sources.appearance().volume;
             sources.set_voice(voice);
         }
+        _ => {}
+    }
+    Effect::None
+}
+
+pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
+    state.menu = match intent {
+        Intent::Menu(name) => state
+            .menu
+            .take()
+            .filter(|open| open == name)
+            .map_or_else(|| Some(name.clone()), |_| None),
+        _ => None,
+    };
+    match intent {
+        Intent::Open(tab) => {
+            state.tab = *tab;
+            state.rule = RuleView::default();
+        }
+        Intent::Theme(..)
+        | Intent::CardSize(..)
+        | Intent::NextFont(..)
+        | Intent::NextStyle
+        | Intent::NextLanguage
+        | Intent::Size(..)
+        | Intent::Toggle(..)
+        | Intent::Wash(..)
+        | Intent::Volume(..) => return look(intent, sources),
+        Intent::Project(project, change) => {
+            sources.change_project(*project, change);
+            if *change == ProjectChange::Remove {
+                state.tab = SettingsTab::Projects;
+            }
+        }
         Intent::Delivery(project, delivery) => sources.set_delivery(*project, *delivery),
         Intent::Autonomy(project, autonomy) => sources.set_autonomy(*project, *autonomy),
         Intent::Preset(preset) => sources.set_preset(*preset),
@@ -428,51 +486,40 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Authorize => pairing(sources, Enrollment::authorize),
         Intent::CancelPairing => pairing(sources, Enrollment::cancel),
         Intent::Revoke => pairing(sources, Enrollment::revoke),
+        Intent::Period(..)
+        | Intent::ShowCost(..)
+        | Intent::UsageWork(..)
+        | Intent::SortByCost(..)
+        | Intent::UsageModel(..)
+        | Intent::MoreTasks
+        | Intent::ShowCommand(..)
+        | Intent::ShowActions(..) => view(intent, state),
         Intent::RetryMove => sources.retry_move(),
         Intent::Device(name, action) => sources.device_action(name, *action),
         Intent::EndConnection(address) => sources.end_connection(address),
-        Intent::RoutingMode(mode) => sources.set_routing_mode(*mode),
-        Intent::Menu(_) => {}
-        Intent::Model(slot, model) => sources.set_model(*slot, model),
-        Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
-        Intent::Summarize(choice) => sources.set_summarize(*choice),
-        Intent::Reporting(on) => sources.set_reporting(*on),
         Intent::Refresh => sources.refresh_accounts(),
         Intent::Account(id, change) => sources.change_account(id, *change),
-        Intent::Period(days) => state.period = *days,
-        Intent::ShowCost(cost) => state.usage.dollars = *cost,
-        Intent::UsageWork(work) => state.usage.work = *work,
-        Intent::SortByCost(cost) => state.usage.costliest = *cost,
-        Intent::UsageModel(model) => state.usage.model = *model,
-        Intent::MoreTasks => state.usage.all = !state.usage.all,
-        Intent::EndAccess(name) => sources.end_access(name),
-        Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
-        Intent::CheckIntegration(name) => sources.check_integration(name),
-        Intent::RemoveIntegration(name) => sources.remove_integration(name),
-        Intent::AddSecret(name, value) => sources.add_secret(name, value),
-        Intent::CheckKeyring => sources.check_keyring(),
-        Intent::DeleteHistory => sources.delete_history(),
-        Intent::Pause(name, paused) => sources.set_paused(name, *paused),
-        Intent::ShowCommand(name) => {
-            state.shown_command = match state.shown_command.take() {
-                Some(shown) if shown == *name => None,
-                _ => Some(name.clone()),
-            };
-        }
-        Intent::ShowActions(name) => {
-            state.shown_actions = match state.shown_actions.take() {
-                Some(shown) if shown == *name => None,
-                _ => Some(name.clone()),
-            };
-        }
-        Intent::CyclePanel(name) => sources.cycle_panel(name),
-        Intent::ResetPanels => sources.reset_panels(),
-        Intent::ToggleRunbook(name) => sources.toggle_runbook(name),
-        Intent::ApproveProposal => sources.approve_proposal(None),
-        Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
-        Intent::DismissProposal => sources.dismiss_proposal(),
-        Intent::PauseAll => sources.pause_all(),
-        Intent::ResumeAll => sources.resume_all(),
+        Intent::RoutingMode(..)
+        | Intent::Model(..)
+        | Intent::Reasoning(..)
+        | Intent::Summarize(..)
+        | Intent::Reporting(..)
+        | Intent::EndAccess(..)
+        | Intent::SetAction(..)
+        | Intent::CheckIntegration(..)
+        | Intent::RemoveIntegration(..)
+        | Intent::AddSecret(..)
+        | Intent::CheckKeyring
+        | Intent::DeleteHistory
+        | Intent::Pause(..)
+        | Intent::CyclePanel(..)
+        | Intent::ResetPanels
+        | Intent::ToggleRunbook(..)
+        | Intent::ApproveProposal
+        | Intent::ApproveWording(..)
+        | Intent::DismissProposal
+        | Intent::PauseAll
+        | Intent::ResumeAll => command(intent, sources),
         Intent::SetRule(rule, choice) => sources.choose_rule(*rule, choice),
         Intent::RuleTab(tab) => state.rule.tab = *tab,
         Intent::Store(rule, draft) => sources.save_rule(*rule, draft),
@@ -488,7 +535,11 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         }
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
-        Intent::AddProject
+        Intent::Menu(_)
+        | Intent::AddProject
+        | Intent::Close
+        | Intent::RenameProject(_)
+        | Intent::TagProject(_)
         | Intent::Ask(_)
         | Intent::PreviewRule(_)
         | Intent::SaveRule(_)
@@ -515,46 +566,12 @@ pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
         | SettingsTab::AutomationRule(_)
         | SettingsTab::Integrations
         | SettingsTab::Secrets
-        | SettingsTab::Devices => return None,
+        | SettingsTab::Devices
+        | SettingsTab::Projects
+        | SettingsTab::ProjectPage(_)
+        | SettingsTab::Observe => return None,
         SettingsTab::Panels => panels(sources),
-        SettingsTab::Projects => projects(sources),
-        SettingsTab::ProjectPage(index) => project_page(sources, index)?,
-        SettingsTab::Observe => {
-            if !observe_shown(sources) {
-                return None;
-            }
-            observe(sources, state)
-        }
     })
-}
-
-fn choice<T: Copy + PartialEq>(
-    values: &[T],
-    name: impl Fn(T) -> String,
-    intent: impl Fn(T) -> Intent,
-    picked: T,
-) -> Control {
-    Control::Choice(
-        values
-            .iter()
-            .map(|value| (name(*value), intent(*value)))
-            .collect(),
-        values
-            .iter()
-            .position(|value| *value == picked)
-            .unwrap_or(0),
-    )
-}
-
-fn named(names: &[&str], intent: impl Fn(usize) -> Intent, picked: usize) -> Control {
-    Control::Choice(
-        names
-            .iter()
-            .enumerate()
-            .map(|(index, name)| ((*name).to_owned(), intent(index)))
-            .collect(),
-        picked,
-    )
 }
 
 fn panels(sources: &dyn SettingsSources) -> Page {
@@ -598,124 +615,4 @@ fn panels(sources: &dyn SettingsSources) -> Page {
             ),
         ],
     )
-}
-
-fn repositories(count: usize) -> String {
-    match count {
-        0 => "no repository".to_owned(),
-        1 => "1 repository".to_owned(),
-        many => format!("{many} repositories"),
-    }
-}
-
-fn projects(sources: &dyn SettingsSources) -> Page {
-    let rows = sources
-        .projects()
-        .into_iter()
-        .enumerate()
-        .map(|(index, settings)| {
-            let project: Project = settings.project;
-            Row::new(
-                "folder",
-                &project.name,
-                repositories(project.repositories.len()),
-            )
-            .hint(format!(
-                "{} waiting · {} working",
-                settings.waiting, settings.working
-            ))
-            .button("Open", Intent::Open(SettingsTab::ProjectPage(index)))
-        })
-        .collect();
-    page(
-        "Projects",
-        "A folder and a goal. Git settings appear only for repositories.",
-        vec![
-            list("Your projects", rows),
-            list(
-                "Add",
-                vec![
-                    Row::new("folder", "New project", "").button("Add project", Intent::AddProject),
-                ],
-            ),
-        ],
-    )
-}
-
-fn facts(icon: &'static str, rows: Vec<Fact>) -> Vec<Row> {
-    rows.into_iter()
-        .map(|fact| Row::new(icon, fact.label, fact.value))
-        .collect()
-}
-
-fn project_page(sources: &dyn SettingsSources, index: usize) -> Option<Page> {
-    let settings = sources.projects().into_iter().nth(index)?;
-    let mut how = vec![
-        Row::new("doc", "Instructions", &settings.instructions),
-        Row::new("doc", "Specification", &settings.spec),
-        Row::new("crew", "Autonomy", "").control(named(
-            &AUTONOMY,
-            |value| Intent::Autonomy(index, value),
-            settings.autonomy,
-        )),
-        Row::new("usage", "Priority", &settings.priority),
-    ];
-    if !settings.project.repositories.is_empty() {
-        how.push(Row::new("branch", "Delivery", "").control(named(
-            &DELIVERIES,
-            |value| Intent::Delivery(index, value),
-            settings.delivery,
-        )));
-    }
-    Some(page(
-        settings.project.name.clone(),
-        "This project's page.",
-        vec![
-            list("Project", facts("folder", settings.project.rows())),
-            list("How the crew works", how),
-            list(
-                "Back",
-                vec![
-                    Row::new("folder", "All projects", "")
-                        .button("Back", Intent::Open(SettingsTab::Projects)),
-                ],
-            ),
-        ],
-    ))
-}
-
-fn observe(sources: &dyn SettingsSources, state: &PageState) -> Page {
-    let watched = &state.observe;
-    let sessions = sources
-        .traces()
-        .into_iter()
-        .enumerate()
-        .map(|(index, trace)| {
-            let mut row = Row::new("activity", format!("Session {}", trace.key), "");
-            row.hint = trace.agent;
-            row.open = Some(Intent::Watch(trace.key, index));
-            row
-        })
-        .collect();
-    let mut detail = Vec::new();
-    if !watched.session.is_empty() {
-        let name = if watched.paused { "Resume" } else { "Pause" };
-        detail.push(
-            Row::new("activity", "Status", watched.status()).button(name, Intent::PauseWatching),
-        );
-        detail.extend(
-            watched
-                .detail
-                .iter()
-                .enumerate()
-                .map(|(index, line)| Row::new("doc", format!("Turn {}", index + 1), line)),
-        );
-    }
-    let mut shown = page(
-        "Observe",
-        "Developer builds only: what each session was told and answered.",
-        vec![list("Sessions", sessions), list("Detail", detail)],
-    );
-    shown.split = shown.blocks.len() == 2;
-    shown
 }

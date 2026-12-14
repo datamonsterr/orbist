@@ -63,7 +63,7 @@ const PLAIN_TABS: [(&str, SettingsTab); 13] = [
 
 fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let chosen = shell.pages.tab.group();
-    let developer: &[(&str, &str)] = &[("Observe", "activity")];
+    let developer: &[(&str, &str)] = &[("Observe", "flask")];
     let extra = pages::observe_shown(shell.sources()).then_some(("Developer", developer));
     let groups = GROUPS.into_iter().chain(extra).map(|(name, tabs)| {
         let tabs = tabs

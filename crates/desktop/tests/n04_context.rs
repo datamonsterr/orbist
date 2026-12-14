@@ -27,6 +27,7 @@ fn create_folder_projects(cx: &mut TestAppContext) {
 #[gpui::test]
 fn add_a_folder_project_from_settings(cx: &mut TestAppContext) {
     let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Projects);
+    click(cx, "Add: Folder on this computer");
     click(cx, "Folder to add");
     type_into(cx, "~/work/garden");
     click(cx, "Goal of the project");

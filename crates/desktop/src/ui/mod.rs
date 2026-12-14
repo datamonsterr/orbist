@@ -27,6 +27,7 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
+use crate::sources::ProjectChange;
 
 use crate::card::{Card, Hotkey};
 use crate::deck::{CardView, Deck};
@@ -888,6 +889,14 @@ impl Shell {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
             Effect::None => {}
+        }
+        if *intent == Intent::Close {
+            self.dismiss(window, cx);
+        }
+        if matches!(intent, Intent::Project(_, ProjectChange::Tag(_))) {
+            self.forms
+                .tag
+                .update(cx, |input, cx| input.set_value("", window, cx));
         }
         if let Intent::Ask(text) = intent {
             self.dismiss(window, cx);

@@ -1,6 +1,6 @@
 use gpui::{
-    AnyElement, BoxShadow, Context, IntoElement, ParentElement, StatefulInteractiveElement, Styled,
-    div, hsla, point, px,
+    AnyElement, BoxShadow, Context, Div, IntoElement, ParentElement, StatefulInteractiveElement,
+    Styled, div, hsla, point, px,
 };
 
 use super::super::Shell;
@@ -8,7 +8,9 @@ use super::super::common::{button, icon, size_of};
 use super::super::settings_figures::steps;
 use super::{Head, act, divided, label, link, outline, row, section, segmented, switch, titled};
 use crate::pages::{Flag, Intent};
-use crate::sources::{APP_FONTS, CARD_SIZES, CODE_FONTS, READING_FONTS, SIZES, STYLES, THEMES};
+use crate::sources::{
+    APP_FONTS, Appearance, CARD_SIZES, CODE_FONTS, READING_FONTS, SIZES, STYLES, THEMES,
+};
 use crate::theme;
 
 fn value(name: &str, value: &str) -> AnyElement {
@@ -189,18 +191,20 @@ fn font(name: &str, chosen: &str, slot: usize, cx: &mut Context<Shell>) -> AnyEl
     )
 }
 
-pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
-    let now = shell.sources().appearance();
-    let voice = shell.sources().voice();
-    let pick = |names: &[&'static str], index: usize| names.get(index).copied().unwrap_or("");
+fn pick(names: &[&'static str], index: usize) -> &'static str {
+    names.get(index).copied().unwrap_or("")
+}
 
+fn language(now: &Appearance, cx: &mut Context<Shell>) -> Div {
     let change = link("Language: Change", "Change", Intent::NextLanguage, cx).into_any_element();
-    let language = divided([line(
+    divided([line(
         "Language",
         "What Orbist writes its labels in",
         vec![value("Language", &now.language), change],
-    )]);
+    )])
+}
 
+fn looks(now: &Appearance, cx: &mut Context<Shell>) -> Div {
     let sizes = SIZES
         .iter()
         .map(|size| (format!("{size}%"), Intent::Size(*size)))
@@ -220,7 +224,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         .map(|(index, name)| ((*name).to_owned(), Intent::CardSize(index)))
         .collect();
     let card_size = segmented("Default card size", cards, now.card_size, cx);
-    let looks = divided([
+    divided([
         line("Size", "", vec![size]),
         row(format!(
             "Default card size, {} chosen",
@@ -265,9 +269,11 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             Flag::ReducedMotion,
             cx,
         ),
-    ]);
+    ])
+}
 
-    let fonts = divided([
+fn fonts(now: &Appearance, cx: &mut Context<Shell>) -> Div {
+    divided([
         font("App font", pick(&APP_FONTS, now.app_font), 0, cx),
         font(
             "Reading font",
@@ -276,8 +282,10 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             cx,
         ),
         font("Code font", pick(&CODE_FONTS, now.code_font), 2, cx),
-    ]);
+    ])
+}
 
+fn music(now: &Appearance, cx: &mut Context<Shell>) -> Div {
     let style = pick(&STYLES, now.style);
     let next_style = link("Style: Change", "Change", Intent::NextStyle, cx).into_any_element();
     let show = link(
@@ -294,7 +302,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         cx,
     )
     .into_any_element();
-    let music = divided([
+    divided([
         line("Style", "", vec![value("Style", style), next_style]),
         line("Yours", "", vec![value("Yours", "2 styles"), show]),
         line("Your own music", "", vec![describe]),
@@ -306,8 +314,16 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             Flag::PauseWhenAway,
             cx,
         ),
-    ]);
+    ])
+}
 
+pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    let now = shell.sources().appearance();
+    let voice = shell.sources().voice();
+    let language = language(&now, cx);
+    let looks = looks(&now, cx);
+    let fonts = fonts(&now, cx);
+    let music = music(&now, cx);
     let sounds = divided([
         line(
             "Voice model",

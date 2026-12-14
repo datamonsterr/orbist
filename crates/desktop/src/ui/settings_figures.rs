@@ -1,9 +1,6 @@
-use gpui::{
-    AnyElement, IntoElement, ParentElement, Role, SharedString, Styled, div,
-    prelude::FluentBuilder, px, relative,
-};
+use gpui::{AnyElement, IntoElement, ParentElement, Role, SharedString, Styled, div, px, relative};
 
-use super::common::{control, icon, size_of};
+use super::common::{control, icon};
 use crate::pages::Figure;
 use crate::sources::Visibility;
 use crate::theme;

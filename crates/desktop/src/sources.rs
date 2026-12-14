@@ -50,6 +50,8 @@ pub trait AppearanceSource {
 }
 
 pub const DELIVERIES: [&str; 3] = ["As a pull request", "Local merge", "Batched pull request"];
+pub const RIGOR: [&str; 3] = ["Quick", "Default", "Careful"];
+pub const COST_LIMITS: [&str; 3] = ["Follow app", "Own amount", "No limit"];
 pub const AUTONOMY: [&str; 3] = ["Ask first", "Follow app", "Run on its own"];
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -62,6 +64,33 @@ pub struct ProjectSettings {
     pub priority: String,
     pub waiting: u8,
     pub working: u8,
+    pub rigor: usize,
+    pub cost_limit: usize,
+    pub runs_on: String,
+    pub accounts: u8,
+    pub remote: String,
+    pub working_branch: String,
+    pub default_branch: String,
+    pub tag_notes: Vec<(String, String)>,
+}
+
+impl ProjectSettings {
+    #[must_use]
+    pub fn tag_note(&self, tag: &str) -> &str {
+        self.tag_notes
+            .iter()
+            .find(|(name, _)| name == tag)
+            .map_or("", |(_, note)| note)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ProjectChange {
+    Rename(String),
+    Tag(String),
+    Rigor(usize),
+    CostLimit(usize),
+    Remove,
 }
 
 pub trait ProjectSource {
@@ -69,6 +98,10 @@ pub trait ProjectSource {
     fn add_project(&self, folder: &str, goal: &str);
     fn set_delivery(&self, project: usize, delivery: usize);
     fn set_autonomy(&self, project: usize, autonomy: usize);
+    fn change_project(&self, project: usize, change: &ProjectChange);
+    fn projects_home(&self) -> String;
+    fn task_key(&self) -> String;
+    fn set_task_key(&self, key: &str);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -542,17 +575,31 @@ pub trait AutomationSource {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    pub tool: String,
+    pub args: String,
+    pub cost: String,
+    pub failed: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Turn {
-    pub title: String,
     pub tokens: String,
-    pub lines: Vec<String>,
+    pub share: u8,
+    pub message: String,
+    pub calls: Vec<Call>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Trace {
     pub key: String,
-    pub agent: String,
+    pub provider: String,
+    pub model: String,
+    pub duration: String,
+    pub input: String,
+    pub output: String,
     pub turns: Vec<Turn>,
+    pub done: Option<String>,
 }
 
 pub trait ObserveSource {

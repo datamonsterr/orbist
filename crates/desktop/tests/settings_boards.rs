@@ -293,3 +293,74 @@ fn devices_follow_the_board(cx: &mut TestAppContext) {
     click(cx, "100.64.0.21:7421: End");
     assert!(!seen(cx, "100.64.0.21:7421: added 3d ago"));
 }
+
+#[gpui::test]
+fn observe_joins_sessions_and_turns(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Observe);
+    assert_seen(
+        cx,
+        &[
+            "Only in development and alpha builds",
+            "Session first mate",
+            "Turn 2: Plan the change in three steps",
+            "bash pnpm test row.test.ts · exit 1, failed",
+            "Done · landed on the shelf",
+        ],
+    );
+}
+
+#[gpui::test]
+fn projects_show_delivery_and_state_dots(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Projects);
+    assert_seen(
+        cx,
+        &[
+            "orbist: 1 working, 1 waiting",
+            "orbist delivers As a pull request",
+            "Add: Find a repo",
+            "Add: Migrate a kunchenguid/firstmate setup",
+            "Task key",
+            "New projects go in ~/work",
+            "Close settings",
+        ],
+    );
+    click(cx, "Close settings");
+    assert!(!seen(cx, "Settings page"));
+}
+
+#[gpui::test]
+fn project_page_renames_tags_and_sets_rigor(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::ProjectPage(1),
+    );
+    assert_seen(
+        cx,
+        &[
+            "Back: Projects",
+            "Rigor, Default chosen",
+            "As a pull request, chosen",
+            "Cost limit, Follow app chosen",
+        ],
+    );
+    click(cx, "Rigor: Careful");
+    assert_seen(cx, &["Rigor, Careful chosen"]);
+    click(cx, "Add a tag: Add");
+    click(cx, "New tag");
+    type_into(cx, "chore");
+    click(cx, "Add a tag: Save");
+    assert_seen(cx, &["Tag: chore"]);
+    click(cx, "Name: Edit");
+    click(cx, "Project name");
+    cx.simulate_keystrokes("ctrl-a");
+    type_into(cx, "atlas");
+    click(cx, "Name: Rename");
+    let name = shell.read_with(cx, |shell, _| {
+        shell.sources().projects()[1].project.name.clone()
+    });
+    assert_eq!(name, "atlas");
+    click(cx, "atlas: Remove");
+    let count = shell.read_with(cx, |shell, _| shell.sources().projects().len());
+    assert_eq!(count, 2);
+}

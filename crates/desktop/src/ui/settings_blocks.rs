@@ -200,10 +200,7 @@ fn block(shell: &Shell, position: usize, block: &Block, cx: &mut Context<Shell>)
             }
         })
         .collect();
-    let figure = block
-        .figure
-        .as_ref()
-        .map(|figure| settings_figures::figure(figure));
+    let figure = block.figure.as_ref().map(settings_figures::figure);
     let body = if block.tiles {
         div().flex().flex_wrap().gap(px(8.0)).children(rows)
     } else {

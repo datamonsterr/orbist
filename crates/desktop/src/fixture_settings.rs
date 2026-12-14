@@ -6,19 +6,20 @@ use crate::flows::{
     Workload,
 };
 use crate::sources::{
-    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Day,
-    Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
+    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
     IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
-    ModelSpend, ObserveSource, PanelEntry, PanelSource, Process, ProjectSettings, ProjectSource,
-    REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
-    SecretSource, Server, Shortage, Standby, TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard,
-    UsageSource, Visibility, WorkShare,
+    ModelSpend, ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings,
+    ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
+    SecretBoard, SecretSource, Server, Shortage, Standby, TaskRoute, TaskSpend, Tone, Trace, Turn,
+    UsageBoard, UsageSource, Visibility, WorkShare,
 };
 
 pub struct FixtureSettings {
     appearance: RefCell<Appearance>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
+    task_key: RefCell<String>,
     devices: RefCell<DeviceBoard>,
     models: RefCell<ModelBoard>,
     intelligence: RefCell<IntelligenceBoard>,
@@ -36,6 +37,20 @@ fn owned(items: &[&str]) -> Vec<String> {
     items.iter().map(|item| (*item).to_owned()).collect()
 }
 
+fn tagged(mut settings: ProjectSettings) -> ProjectSettings {
+    for (tag, note) in [
+        ("bug", "Something that used to work and is broken now"),
+        (
+            "feature",
+            "Something people can do that they could not before",
+        ),
+    ] {
+        settings.project.tag(tag);
+        settings.tag_notes.push((tag.to_owned(), note.to_owned()));
+    }
+    settings
+}
+
 fn project(folder: &str, goal: &str, repositories: &[&str], counts: (u8, u8)) -> ProjectSettings {
     ProjectSettings {
         project: Project::new(folder, goal, repositories),
@@ -46,6 +61,16 @@ fn project(folder: &str, goal: &str, repositories: &[&str], counts: (u8, u8)) ->
         priority: "Normal".to_owned(),
         waiting: counts.0,
         working: counts.1,
+        rigor: 1,
+        cost_limit: 0,
+        runs_on: "This computer".to_owned(),
+        accounts: 2,
+        remote: repositories.first().map_or_else(String::new, |repository| {
+            format!("github.com/octo-example/{repository}")
+        }),
+        working_branch: "orbist/work".to_owned(),
+        default_branch: "main".to_owned(),
+        tag_notes: Vec::new(),
     }
 }
 
@@ -543,6 +568,7 @@ impl Default for FixtureSettings {
                 music: false,
                 volume: 60,
             }),
+            task_key: RefCell::new("INF".to_owned()),
             projects: RefCell::new(vec![
                 project(
                     "~/work/fieldnotes",
@@ -556,7 +582,12 @@ impl Default for FixtureSettings {
                     &["orbist"],
                     (1, 1),
                 ),
-                project("~/work/apps", "Two apps, one goal", &["ios", "web"], (0, 0)),
+                tagged(project(
+                    "~/work/apps",
+                    "Two apps, one goal",
+                    &["ios", "web"],
+                    (0, 0),
+                )),
             ]),
             devices: RefCell::new(devices()),
             models: RefCell::new(models()),
@@ -617,6 +648,34 @@ impl ProjectSource for FixtureSettings {
     fn set_delivery(&self, index: usize, delivery: usize) {
         if let Some(project) = self.projects.borrow_mut().get_mut(index) {
             project.delivery = delivery;
+        }
+    }
+    fn projects_home(&self) -> String {
+        "~/work".to_owned()
+    }
+    fn task_key(&self) -> String {
+        self.task_key.borrow().clone()
+    }
+    fn set_task_key(&self, key: &str) {
+        key.clone_into(&mut self.task_key.borrow_mut());
+    }
+    fn change_project(&self, index: usize, change: &ProjectChange) {
+        let mut projects = self.projects.borrow_mut();
+        if *change == ProjectChange::Remove {
+            if index < projects.len() {
+                projects.remove(index);
+            }
+            return;
+        }
+        let Some(settings) = projects.get_mut(index) else {
+            return;
+        };
+        match change {
+            ProjectChange::Rename(name) => settings.project.rename(name),
+            ProjectChange::Tag(tag) => settings.project.tag(tag),
+            ProjectChange::Rigor(rigor) => settings.rigor = *rigor,
+            ProjectChange::CostLimit(limit) => settings.cost_limit = *limit,
+            ProjectChange::Remove => {}
         }
     }
     fn set_autonomy(&self, index: usize, autonomy: usize) {
@@ -892,64 +951,7 @@ impl UsageSource for FixtureSettings {
                     ["1.0M", "150k", "480k", "70k"],
                 ),
             ],
-            recent: vec![
-                task_spend(
-                    "FM3K-112",
-                    "Fit routing on one row",
-                    "Codex",
-                    amount("307k", "$1.84"),
-                    307,
-                    Tone::Fine,
-                ),
-                task_spend(
-                    "FM3K-108",
-                    "Compact record routing",
-                    "Claude",
-                    amount("475k", "$2.40"),
-                    475,
-                    Tone::Fine,
-                ),
-                task_spend(
-                    "FM3K-097",
-                    "Fix session copy symlinks",
-                    "Cursor",
-                    amount("77k", "$0.31"),
-                    77,
-                    Tone::Failed,
-                ),
-                task_spend(
-                    "FM3K-121",
-                    "Codex output truncation",
-                    "Codex",
-                    amount("981k", "$0.62"),
-                    981,
-                    Tone::Warning,
-                ),
-                task_spend(
-                    "FM3K-104",
-                    "Linked tool usage",
-                    "Claude",
-                    amount("184k", "$0.95"),
-                    184,
-                    Tone::Fine,
-                ),
-                task_spend(
-                    "FM3K-099",
-                    "Trim the onboarding copy",
-                    "Antigravity",
-                    amount("96k", "$0.22"),
-                    96,
-                    Tone::Fine,
-                ),
-                task_spend(
-                    "FM3K-093",
-                    "Add the export button",
-                    "Claude",
-                    amount("140k", "$0.70"),
-                    140,
-                    Tone::Fine,
-                ),
-            ],
+            recent: recent_tasks(),
             shortages: vec![Shortage {
                 affected: "FM3K-118 and FM3K-120".to_owned(),
                 shortfall: "Claude allowance, about 30 minutes early".to_owned(),
@@ -958,6 +960,67 @@ impl UsageSource for FixtureSettings {
             }],
         }
     }
+}
+
+fn recent_tasks() -> Vec<TaskSpend> {
+    vec![
+        task_spend(
+            "FM3K-112",
+            "Fit routing on one row",
+            "Codex",
+            amount("307k", "$1.84"),
+            307,
+            Tone::Fine,
+        ),
+        task_spend(
+            "FM3K-108",
+            "Compact record routing",
+            "Claude",
+            amount("475k", "$2.40"),
+            475,
+            Tone::Fine,
+        ),
+        task_spend(
+            "FM3K-097",
+            "Fix session copy symlinks",
+            "Cursor",
+            amount("77k", "$0.31"),
+            77,
+            Tone::Failed,
+        ),
+        task_spend(
+            "FM3K-121",
+            "Codex output truncation",
+            "Codex",
+            amount("981k", "$0.62"),
+            981,
+            Tone::Warning,
+        ),
+        task_spend(
+            "FM3K-104",
+            "Linked tool usage",
+            "Claude",
+            amount("184k", "$0.95"),
+            184,
+            Tone::Fine,
+        ),
+        task_spend(
+            "FM3K-099",
+            "Trim the onboarding copy",
+            "Antigravity",
+            amount("96k", "$0.22"),
+            96,
+            Tone::Fine,
+        ),
+        task_spend(
+            "FM3K-093",
+            "Add the export button",
+            "Claude",
+            amount("140k", "$0.70"),
+            140,
+            Tone::Fine,
+        ),
+    ]
 }
 
 impl SecretSource for FixtureSettings {
@@ -1302,6 +1365,100 @@ impl AutomationSource for FixtureSettings {
     }
 }
 
+type Step = (&'static str, &'static str, &'static str, bool);
+
+fn turn(tokens: &str, share: u8, message: &str, calls: &[Step]) -> Turn {
+    Turn {
+        tokens: tokens.to_owned(),
+        share,
+        message: message.to_owned(),
+        calls: calls
+            .iter()
+            .map(|&(tool, args, cost, failed)| Call {
+                tool: tool.to_owned(),
+                args: args.to_owned(),
+                cost: cost.to_owned(),
+                failed,
+            })
+            .collect(),
+    }
+}
+
+fn trace(key: &str, provider: &str, model: &str, duration: &str, turns: Vec<Turn>) -> Trace {
+    Trace {
+        key: key.to_owned(),
+        provider: provider.to_owned(),
+        model: model.to_owned(),
+        duration: duration.to_owned(),
+        input: "41k".to_owned(),
+        output: "9.8k".to_owned(),
+        turns,
+        done: None,
+    }
+}
+
+fn traces() -> Vec<Trace> {
+    let mut first = trace(
+        "FM3K-112",
+        "Codex",
+        "gpt-5.5-codex",
+        "14m 20s",
+        vec![
+            turn(
+                "4.1k / 0.9k",
+                20,
+                "Read the task and the failing test",
+                &[
+                    ("read_file", "src/core/pi/modelRuntime.ts", "1.2k", false),
+                    ("grep", "SessionFactory src/", "0.8k", false),
+                ],
+            ),
+            turn(
+                "9.6k / 2.4k",
+                60,
+                "Plan the change in three steps",
+                &[
+                    (
+                        "edit_file",
+                        "src/renderer/tasks/Row.tsx +18 -4",
+                        "0.9k",
+                        false,
+                    ),
+                    ("bash", "pnpm test row.test.ts · exit 1", "2.0k", true),
+                ],
+            ),
+            turn(
+                "7.0k / 1.7k",
+                44,
+                "Fix the failing assertion",
+                &[
+                    ("edit_file", "tests/row.test.ts +2 -2", "0.4k", false),
+                    ("bash", "pnpm test row.test.ts · exit 0", "1.1k", false),
+                ],
+            ),
+        ],
+    );
+    first.done = Some("Done · landed on the shelf".to_owned());
+    let second = trace(
+        "FM3K-108",
+        "Claude",
+        "claude-sonnet-5-5",
+        "9m 02s",
+        vec![turn("2.2k / 0.4k", 14, "Fix the failing assertion", &[])],
+    );
+    let mut all = vec![first, second];
+    for (key, provider, model, duration) in [
+        ("FM3K-097", "Cursor", "composer-2", "3m 41s"),
+        ("FM3K-121", "Codex", "gpt-5.5-codex", "22m 10s"),
+        ("FM3K-104", "Claude", "claude-sonnet-5-5", "6m 33s"),
+        ("FM3K-099", "Antigravity", "gemini-3-pro", "4m 18s"),
+        ("first mate", "Claude", "claude-opus", "1h 02m"),
+    ] {
+        all.push(trace(key, provider, model, duration, Vec::new()));
+    }
+    all
+}
+
 impl ObserveSource for FixtureSettings {
     fn build(&self) -> Build {
         self.build
@@ -1310,40 +1467,6 @@ impl ObserveSource for FixtureSettings {
         true
     }
     fn traces(&self) -> Vec<Trace> {
-        let turn = |title: &str, tokens: &str, lines: &[&str]| Turn {
-            title: title.to_owned(),
-            tokens: tokens.to_owned(),
-            lines: owned(lines),
-        };
-        vec![
-            Trace {
-                key: "FM3K-112".to_owned(),
-                agent: "codex · gpt-5.5-codex".to_owned(),
-                turns: vec![
-                    turn(
-                        "Turn 1",
-                        "4.1k / 0.9k",
-                        &["Read the task and the failing test"],
-                    ),
-                    turn(
-                        "Turn 2",
-                        "9.6k / 2.4k",
-                        &[
-                            "Plan the change in three steps",
-                            "pnpm test row.test.ts · exit 1",
-                        ],
-                    ),
-                ],
-            },
-            Trace {
-                key: "FM3K-108".to_owned(),
-                agent: "claude · claude-sonnet-5-5".to_owned(),
-                turns: vec![turn(
-                    "Turn 1",
-                    "2.2k / 0.4k",
-                    &["Fix the failing assertion"],
-                )],
-            },
-        ]
+        traces()
     }
 }

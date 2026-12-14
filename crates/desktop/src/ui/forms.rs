@@ -3,7 +3,7 @@ use gpui_component::input::{InputEvent, InputState};
 
 use super::Shell;
 use crate::pages::{Intent, SettingsTab};
-use crate::sources::{RuleDraft, sentence};
+use crate::sources::{ProjectChange, RuleDraft, sentence};
 
 pub struct Forms {
     pub search: Entity<InputState>,
@@ -13,6 +13,9 @@ pub struct Forms {
     pub minutes: Entity<InputState>,
     pub secret_name: Entity<InputState>,
     pub secret_value: Entity<InputState>,
+    pub rename: Entity<InputState>,
+    pub tag: Entity<InputState>,
+    pub task_key: Entity<InputState>,
 }
 
 impl Forms {
@@ -28,6 +31,9 @@ impl Forms {
             minutes: input("30", false),
             secret_name: input("NAME", false),
             secret_value: input("Value", true),
+            rename: input("Project name", false),
+            tag: input("New tag", false),
+            task_key: input("INF", false),
         }
     }
 
@@ -60,6 +66,19 @@ impl Forms {
 
 impl Shell {
     pub(super) fn fill_forms(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.pages.tab == SettingsTab::Projects {
+            let key = self.sources().task_key();
+            self.forms
+                .task_key
+                .update(cx, |input, cx| input.set_value(key, window, cx));
+        }
+        if let SettingsTab::ProjectPage(index) = self.pages.tab
+            && let Some(settings) = self.sources().projects().into_iter().nth(index)
+        {
+            self.forms.rename.update(cx, |input, cx| {
+                input.set_value(settings.project.name, window, cx);
+            });
+        }
         let SettingsTab::AutomationRule(index) = self.pages.tab else {
             return;
         };
@@ -101,6 +120,14 @@ impl Shell {
 
     pub(super) fn drafted(&self, intent: &Intent, cx: &Context<Self>) -> Option<Intent> {
         match intent {
+            Intent::RenameProject(index) => {
+                let name = self.forms.rename.read(cx).value().trim().to_owned();
+                (!name.is_empty()).then_some(Intent::Project(*index, ProjectChange::Rename(name)))
+            }
+            Intent::TagProject(index) => {
+                let tag = self.forms.tag.read(cx).value().trim().to_owned();
+                (!tag.is_empty()).then_some(Intent::Project(*index, ProjectChange::Tag(tag)))
+            }
             Intent::PreviewRule(index) => {
                 let (draft, _) = self.rule_draft(*index, cx)?;
                 Some(Intent::ShowPreview(sentence(

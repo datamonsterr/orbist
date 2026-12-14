@@ -111,6 +111,15 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
     })
 }
 
+fn as_drawn(tab: SettingsTab) -> Option<Intent> {
+    Some(match tab {
+        SettingsTab::Intelligence => Intent::Menu("menu Codex · Work".to_owned()),
+        SettingsTab::Devices => Intent::Menu("menu home-server".to_owned()),
+        SettingsTab::Integrations => Intent::ShowActions("GitHub".to_owned()),
+        _ => return None,
+    })
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
     if let Some(state) = card_state(name) {
         return Ok(state);
@@ -196,10 +205,9 @@ pub fn capture(name: &str, output: &Path, width: f32, height: f32) -> anyhow::Re
             }
             if let Some(tab) = state.tab {
                 view.show_settings(tab, window, cx);
-            }
-            if state.tab == Some(SettingsTab::Observe) {
-                let watch = Intent::Watch("FM3K-112".to_owned(), 0);
-                view.run_setting(&watch, window, cx);
+                if let Some(intent) = as_drawn(tab) {
+                    view.run_setting(&intent, window, cx);
+                }
             }
         });
         cx.new(|cx| Root::new(view, window, cx))

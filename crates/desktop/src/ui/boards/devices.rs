@@ -1,8 +1,8 @@
 use std::f32::consts::{PI, TAU};
 
 use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, Role, SharedString,
-    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder, px,
+    AnyElement, Context, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
+    Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -97,6 +97,50 @@ fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
     .into_any_element()
 }
 
+fn stand(origin: Point<Pixels>, (x, y): (f32, f32), color: Hsla, window: &mut Window) {
+    let brush = Brush::solid(origin, 1.0, color);
+    brush.polyline(&[(x, y + 13.0), (x, y + 19.0)], false, window);
+    brush.polyline(&[(x - 11.0, y + 19.0), (x + 11.0, y + 19.0)], false, window);
+}
+
+fn draw_wires(
+    origin: Point<Pixels>,
+    lines: &[(Device, (f32, f32))],
+    phones: &[bool],
+    colors: (Hsla, Hsla, Hsla, Hsla, Hsla),
+    window: &mut Window,
+) {
+    let (wire, accent, fill, ember, muted) = colors;
+    for (device, spot) in lines {
+        let mut brush = Brush::solid(origin, 1.0, wire);
+        if device.restricted {
+            brush.dashes = &[5.0, 5.0];
+        }
+        brush.polyline(&[CENTER, *spot], false, window);
+        if let Some(progress) = device.progress {
+            Brush::solid(origin, 2.0, wire).circle(*spot, 34.0, window);
+            let end = -PI / 2.0 + TAU * f32::from(progress.min(100)) / 100.0;
+            Brush::solid(origin, 2.5, ember).arc(*spot, (34.0, 34.0), -PI / 2.0, end, window);
+        }
+    }
+    Brush::solid(origin, 1.0, fill).disc(CENTER, 34.0, window);
+    Brush::solid(origin, 1.5, accent).circle(CENTER, 34.0, window);
+    let spots =
+        std::iter::once((CENTER, accent)).chain(lines.iter().map(|(_, spot)| (*spot, muted)));
+    for ((spot, color), phone) in spots.zip(phones) {
+        if !phone {
+            stand(origin, spot, color, window);
+        }
+    }
+    for (device, (x, y)) in lines {
+        if device.progress.is_none() {
+            let color = if device.restricted { wire } else { muted };
+            let right = if device.phone { 17.0 } else { 27.0 };
+            Brush::solid(origin, 1.0, color).disc((x + right, y - 14.0), 4.0, window);
+        }
+    }
+}
+
 fn topology(devices: &[Device]) -> AnyElement {
     let others: Vec<(Device, (f32, f32))> = devices
         .iter()
@@ -110,31 +154,13 @@ fn topology(devices: &[Device]) -> AnyElement {
         theme::accent(),
         theme::accent_fill(),
         theme::ember(),
+        theme::muted(),
     );
+    let phones: Vec<bool> = devices.iter().map(|device| device.phone).collect();
     let wires = canvas(
         |_, _, _| (),
         move |bounds, (), window, _| {
-            let (wire, accent, fill, ember) = colors;
-            for (device, spot) in &lines {
-                let mut brush = Brush::solid(bounds.origin, 1.0, wire);
-                if device.restricted {
-                    brush.dashes = &[5.0, 5.0];
-                }
-                brush.polyline(&[CENTER, *spot], false, window);
-                if let Some(progress) = device.progress {
-                    Brush::solid(bounds.origin, 2.0, wire).circle(*spot, 34.0, window);
-                    let end = -PI / 2.0 + TAU * f32::from(progress.min(100)) / 100.0;
-                    Brush::solid(bounds.origin, 2.5, ember).arc(
-                        *spot,
-                        (34.0, 34.0),
-                        -PI / 2.0,
-                        end,
-                        window,
-                    );
-                }
-            }
-            Brush::solid(bounds.origin, 1.0, fill).disc(CENTER, 34.0, window);
-            Brush::solid(bounds.origin, 1.5, accent).circle(CENTER, 34.0, window);
+            draw_wires(bounds.origin, &lines, &phones, colors, window);
         },
     )
     .absolute()

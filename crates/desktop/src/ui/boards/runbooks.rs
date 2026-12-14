@@ -160,15 +160,15 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .child(count)
             .into_any_element(),
     ];
-    let shelf = |yours: bool, cx: &mut Context<Shell>| {
+    let shelved = |mine: bool, cx: &mut Context<Shell>| {
         books
             .iter()
-            .filter(|book| book.yours == yours)
+            .filter(|book| book.yours == mine)
             .map(|book| tile(book, cx))
             .collect::<Vec<_>>()
     };
-    let built_in = shelf(false, cx);
-    let mut yours = shelf(true, cx);
+    let built_in = shelved(false, cx);
+    let mut yours = shelved(true, cx);
     yours.push(
         act(
             "Make your own",

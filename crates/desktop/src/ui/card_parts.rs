@@ -1,6 +1,6 @@
 use gpui::{
     AnyElement, ClipboardItem, Context, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, px, relative, svg,
+    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative, svg,
 };
 
 use super::Shell;
@@ -39,12 +39,18 @@ pub fn on_current_question(shell: &Shell, card: &Card) -> bool {
     }
 }
 
-pub fn question(shell: &Shell, card: &Card, steps: &[Step]) -> AnyElement {
+pub fn question(
+    shell: &Shell,
+    card: &Card,
+    steps: &[Step],
+    choices: Vec<AnyElement>,
+) -> AnyElement {
     let shown = shown_step(shell, card, steps);
     let answer = match shell.deck.answer(&card.id) {
         Some(Answer::Choice(index)) => card.choices.get(index).cloned(),
         _ => None,
     };
+    let mut choices = Some(choices);
     let rows = steps.iter().enumerate().map(|(index, step)| {
         let status = answer
             .clone()
@@ -55,9 +61,24 @@ pub fn question(shell: &Shell, card: &Card, steps: &[Step]) -> AnyElement {
         } else {
             theme::hairline()
         };
-        label(("question", index), step.spoken())
+        let answered = answer.is_some() && index == current_step(steps);
+        let state = div()
             .flex()
             .items_center()
+            .gap(px(6.0))
+            .child(div().size(px(6.0)).rounded_full().bg(if answered {
+                theme::accent()
+            } else {
+                theme::hairline_strong()
+            }))
+            .child(
+                label(("status", index), format!("{}: {status}", step.label))
+                    .text_size(size_of(11.5))
+                    .text_color(theme::muted())
+                    .child(status),
+            );
+        let row = label(("question", index), step.spoken())
+            .flex()
             .gap(px(10.0))
             .px(px(10.0))
             .py(px(7.0))
@@ -73,22 +94,24 @@ pub fn question(shell: &Shell, card: &Card, steps: &[Step]) -> AnyElement {
             .child(
                 div()
                     .flex_1()
+                    .flex()
+                    .flex_col()
+                    .gap(px(3.0))
                     .text_size(size_of(13.0))
-                    .child(step.label.clone()),
-            )
-            .child(div().size(px(6.0)).rounded_full().bg(
-                if answer.is_some() && index == current_step(steps) {
-                    theme::accent()
-                } else {
-                    theme::hairline_strong()
-                },
-            ))
-            .child(
-                label(("status", index), format!("{}: {status}", step.label))
-                    .text_size(size_of(11.5))
-                    .text_color(theme::muted())
-                    .child(status),
-            )
+                    .when(index != shown, |text| text.text_color(theme::quiet()))
+                    .child(step.label.clone())
+                    .child(state),
+            );
+        let under = (index == shown)
+            .then(|| choices.take())
+            .flatten()
+            .unwrap_or_default();
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(row)
+            .children(under)
     });
     div()
         .flex()

@@ -127,7 +127,14 @@ fn switch_card_views(cx: &mut TestAppContext) {
 fn choose_card_action(cx: &mut TestAppContext) {
     let (shell, cx) = open_cards(cx, vec![cases::questions(), cases::plan(), cases::merge()]);
     let one = format!("Linux first, {}", keycap("1"));
-    assert_seen(cx, &["Platforms, now", &one, "Your own answer"]);
+    assert_seen(
+        cx,
+        &[
+            "Which platforms matter first?, now",
+            &one,
+            "Your own answer",
+        ],
+    );
     press(cx, &primary_key("2"));
     assert_eq!(answer(&shell, cx, "questions"), Some(Answer::Choice(1)));
     assert_seen(cx, &["Chosen: macOS first"]);

@@ -228,14 +228,15 @@ fn figure(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Option<AnyElem
         return Some(drawn(card));
     }
     let guide = card.chip == Chip::Guide && matches!(card.figure, Figure::Steps { .. });
-    let captioned = !guide
+    let bare = guide || matches!(card.figure, Figure::Prototype { .. });
+    let captioned = !bare
         && !matches!(
             card.figure,
             Figure::Command { .. } | Figure::BeforeAfter { .. } | Figure::Tradeoff { .. }
         );
     let body = match &card.figure {
         Figure::Steps { steps, .. } if card.chip == Chip::Guide => {
-            vec![question(shell, card, steps)]
+            vec![question(shell, card, steps, choices(shell, card, cx))]
         }
         Figure::Tradeoff { x, y, options } => vec![tradeoff_map(card, x, y, options)],
         other => figure_body(shell, other, cx),
@@ -249,7 +250,7 @@ fn figure(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Option<AnyElem
         .flex()
         .flex_col()
         .gap(px(6.0))
-        .when(!guide, |figure| {
+        .when(!bare, |figure| {
             figure
                 .p(px(10.0))
                 .rounded(px(10.0))
@@ -346,15 +347,11 @@ fn merge_columns(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> gpui::D
         )
 }
 
-fn choices(
-    shell: &Shell,
-    card: &Card,
-    chosen: Option<Answer>,
-    cx: &mut Context<Shell>,
-) -> Vec<AnyElement> {
+fn choices(shell: &Shell, card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
     if !card_parts::on_current_question(shell, card) {
         return Vec::new();
     }
+    let chosen = shell.deck.answer(&card.id);
     let recommended = card_parts::recommended(card);
     card.choices
         .iter()
@@ -702,21 +699,24 @@ fn body(
     let required = card.chip == Chip::RequiredAction && !card.facts.is_empty();
     let spoken_by_figure = card.figure.holds_the_lead();
     let bars_first = matches!(&card.figure, Figure::Rows { rows, .. } if rows.iter().all(|row| row.value.contains('%')));
-    let lead = (!card.lead.is_empty() && !merge && !required && !spoken_by_figure).then(|| {
-        div()
-            .flex()
-            .items_center()
-            .gap(px(8.0))
-            .children(matches!(card.figure, Figure::Prototype { .. }).then(|| {
-                control("revised", Role::Label, tr!("Revised"))
-                    .px(px(6.0))
-                    .rounded(px(4.0))
-                    .bg(theme::ember().opacity(0.14))
-                    .text_color(theme::ember())
-                    .child(mono(tr!("Revised"), 11.0))
-            }))
-            .child(said(card))
-    });
+    let stepped = card.chip == Chip::Guide && matches!(card.figure, Figure::Steps { .. });
+    let previewed = matches!(card.figure, Figure::Prototype { .. });
+    let lead = (!card.lead.is_empty() && !merge && !required && !spoken_by_figure && !stepped)
+        .then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .children(matches!(card.figure, Figure::Prototype { .. }).then(|| {
+                    control("revised", Role::Label, tr!("Revised"))
+                        .px(px(6.0))
+                        .rounded(px(4.0))
+                        .bg(theme::ember().opacity(0.14))
+                        .text_color(theme::ember())
+                        .child(mono(tr!("Revised"), 11.0))
+                }))
+                .child(said(card))
+        });
     let middle = if merge {
         vec![merge_columns(shell, card, cx).into_any_element()]
     } else {
@@ -727,8 +727,18 @@ fn body(
     } else {
         (lead, None)
     };
-    let choices = choices(shell, card, chosen, cx);
+    let choices = if stepped {
+        Vec::new()
+    } else {
+        choices(shell, card, cx)
+    };
     let details = details(shell, card, cx);
+    let (above, below) = if previewed {
+        (Vec::new(), details)
+    } else {
+        (details, Vec::new())
+    };
+    let answering = !inert && takes_reply(card);
     let footer = footer(shell, card, inert, cx);
     div()
         .id("card-body")
@@ -747,14 +757,16 @@ fn body(
         .children(middle)
         .children(late)
         .children(choices)
-        .children((!inert && takes_reply(card)).then(|| reply(shell)))
-        .children(details)
+        .children((answering && !previewed).then(|| reply(shell)))
+        .children(above)
         .children(outcome.map(|text| line("outcome", text).text_color(theme::accent())))
         .children(inert.then(|| {
             line("inert", tr!("Nothing more to do on this card").to_owned())
                 .text_color(theme::quiet())
         }))
         .child(footer)
+        .children((answering && previewed).then(|| reply(shell)))
+        .children(below)
         .children(merge.then(|| strips(card, cx)).into_iter().flatten())
 }
 

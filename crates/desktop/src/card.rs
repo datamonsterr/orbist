@@ -27,7 +27,7 @@ impl Chip {
             Self::Setup => "Setup",
             Self::Attention => "Attention",
             Self::Merge => "Merge",
-            Self::Guide => "Guide",
+            Self::Guide => "Decision",
         }
     }
 }

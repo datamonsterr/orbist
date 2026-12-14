@@ -237,7 +237,6 @@ async fn fail_over_next_turn() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E35"]
 async fn offer_largest_sibling() -> Result {
     for cause in ["quota", "rate-limit", "auth"] {
         let mut sim = active_turn("Pinned:a").await?;
@@ -257,7 +256,6 @@ async fn offer_largest_sibling() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E36"]
 async fn reject_stale_switch() -> Result {
     let mut sim = active_turn("Pinned:a").await?;
     sim.act("home", Action::CutOff("crew", "quota"))?;

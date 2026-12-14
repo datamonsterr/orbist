@@ -1,0 +1,104 @@
+---
+import '../styles/orbist.css';
+import '../styles/landing.css';
+import Command from '../components/Command.astro';
+import { mobileQR } from '../mobile.mjs';
+
+const base = import.meta.env.BASE_URL.replace(/\/$/, '');
+const docs = base + '/docs/';
+const topics = [
+  ['First mate', 'One quiet desktop stage. Crewmates work in parallel in isolated copies. Decisions return as cards, so you can skip the scrollback.', 'principles', 'Read the principles'],
+  ['Install', 'Choose your system to preview the installer. Only source builds are available today.', 'installation', 'Build from source'],
+  ['Headless', 'Keep your first mate on a Linux server or spare Mac over Tailscale. Close your laptop and work can continue.', 'headless', 'Plan your setup'],
+  ['Mobile', 'Review cards and approve requests away from your desk. Scan to open the guide for the planned native iOS and Android apps.', 'mobile', 'Read the mobile guide'],
+  ['Auto-update', 'Opt in to signed updates. The crew finishes or checkpoints active work before restart. A quiet card shows what changed.', 'updates', 'Explore updates'],
+];
+---
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content="Orbist is a native desktop app in development for solo builders. Delegate work to isolated crewmates and review decisions as cards." />
+    <title>Orbist — One first mate for your projects</title>
+    <link rel="icon" href={base + '/favicon.svg'} />
+  </head>
+  <body>
+    <header>
+      <nav aria-label="Main">
+        <a class="brand" href={base + '/'}><img src={base + '/favicon.svg'} alt="" width="40" height="40"/>orbist</a>
+        <a class="wide" href={docs}>Docs</a>
+        <button class="wide" data-install>Install</button>
+        <a href="https://github.com/datamonsterr/orbist">GitHub</a>
+        <a class="action" href={docs}>Read docs</a>
+      </nav>
+    </header>
+    <main>
+      <div class="hero">
+        <section class="intro">
+          <h1>Why still chat? <br/>Check orbist.</h1>
+          <p>Give one first mate the goal and review the decisions while your crew works.</p>
+          <div class="actions">
+            <button class="action primary" data-install>Install
+              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M8 1v9m-4-4 4 4 4-4M2 11v3h12v-3"/></svg>
+            </button>
+            <a class="action" href={docs}>Read docs</a>
+          </div>
+        </section>
+        <div class="instrument">
+          <div id="orbit" role="tablist" aria-label="Explore Orbist">
+            {[false,true].map(front =>
+              <svg class:list={['arc',{front}]} viewBox="0 0 800 520" aria-hidden="true">
+                <g transform="rotate(-20 400 260)" fill="none" stroke="currentColor">
+                  <path d={`M46 260 A354 118 0 0 ${front ? 0 : 1} 754 260`} stroke-width="1.5"/>
+                  <path d={`M26 260 A374 128 0 0 ${front ? 0 : 1} 774 260`} stroke-dasharray="1 6" opacity=".55" stroke-width="5"/>
+                </g>
+              </svg>
+            )}
+            <img class="core" src={base + '/obsidian.webp'} alt="" draggable="false"/>
+            {topics.map(([name],i) =>
+              <button class="moon" role="tab" id={'moon'+i} aria-controls={'detail'+i}
+                aria-selected={i===0?'true':'false'} tabindex={i===0?0:-1} aria-label={name} title={name}>
+                0{i+1}
+              </button>
+            )}
+          </div>
+          <div class="keys">
+            <button aria-label="Previous planet" data-step="-1">←</button>
+            <button aria-label="Next planet" data-step="1">→</button>
+            Drag or scroll
+            <kbd>1–5</kbd> Select
+          </div>
+        </div>
+      </div>
+      <div id="details" aria-live="polite">
+        {topics.map(([name,description,path,label],i) =>
+          <section id={'detail'+i} role="tabpanel" aria-labelledby={'moon'+i} hidden={i!==0}>
+            <div>
+              <h2><span>0{i+1}</span>{name}</h2>
+              <p>{description}</p>
+              <a href={docs+path+'/'}>{label} →</a>
+            </div>
+            {i===0 && <div class="sample">
+              <small>Decision preview</small>
+              <strong>Merge the navigation fix?</strong>
+              <p>Keyboard checks passed. Deployment needs separate approval.</p>
+            </div>}
+            {(i===1 || i===2) && <Command headless={i===2}/>}
+            {i===3 && <div class="mobile">
+              <Fragment set:html={mobileQR}/>
+              <p>TestFlight → App Store<br/>Google Play<br/><small>Both planned</small></p>
+            </div>}
+            {i===4 && <div class="sample">
+              <small>Card preview</small>
+              <strong>What's new</strong>
+              <p>Source downloads now include SHA-256 checksums.</p>
+              <a href={docs+'whats-new/'}>Release notes →</a>
+            </div>}
+          </section>
+        )}
+      </div>
+    </main>
+    <script src="../orbit.ts"></script>
+  </body>
+</html>

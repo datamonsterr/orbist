@@ -1,0 +1,48 @@
+---
+interface Props { headless: boolean }
+const { headless } = Astro.props;
+const shell = 'curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh';
+const commands = {
+  'macOS / Linux': shell,
+  Windows: 'irm https://datamonsterr.github.io/orbist/install.ps1 | iex',
+  Headless: shell + ' -s -- --headless',
+};
+---
+<div class="installer">
+  {headless ? <small>Headless installer preview</small> :
+    <div role="group" aria-label="Installer">
+      {Object.entries(commands).map(([label,command],i) =>
+        <button data-command={command} aria-pressed={i===0?'true':'false'}>{label}</button>
+      )}
+    </div>}
+  <div class="command">
+    <code>{headless ? commands.Headless : shell}</code>
+    <button class="copy" aria-live="polite">Copy</button>
+  </div>
+</div>
+<script>
+  for (const box of document.querySelectorAll('.installer')) {
+    const copy = box.querySelector('button.copy')!;
+    const code = box.querySelector('code')!;
+    const options = box.querySelectorAll<HTMLButtonElement>('[data-command]');
+    for (const option of options) {
+      option.onclick = () => {
+        for (const item of options) item.ariaPressed = String(item === option);
+        code.textContent = option.dataset.command!;
+        copy.textContent = 'Copy';
+      };
+    }
+    let reset: number;
+    copy.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(code.textContent!);
+        copy.textContent = 'Copied';
+      } catch {
+        window.getSelection()?.selectAllChildren(code);
+        copy.textContent = 'Copy manually';
+      }
+      clearTimeout(reset);
+      reset = window.setTimeout(() => copy.textContent = 'Copy', 2400);
+    });
+  }
+</script>

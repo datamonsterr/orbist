@@ -336,3 +336,63 @@ fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppC
     assert_eq!(active(&shell, cx), notes);
     assert_seen(cx, &["Decision, Add search"]);
 }
+
+#[test]
+fn the_commit_identity_comes_from_the_engine() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    desktop::save_identity(
+        &mut first.coordinator(),
+        &desktop::Author {
+            name: "octo-example".into(),
+            email: "octo@example.com".into(),
+        },
+    )
+    .expect("an identity");
+    let who = first.identity();
+    assert_eq!(
+        (who.name.as_str(), who.email.as_str()),
+        ("octo-example", "octo@example.com")
+    );
+}
+
+#[test]
+fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    project(folder.path(), &first, "notes");
+    let propose = |name: &str| {
+        desktop::propose_runbook(
+            &mut first.coordinator(),
+            &desktop::Proposal {
+                project: ProjectId(1),
+                name: name.into(),
+                steps: "tag, then publish".into(),
+            },
+        )
+        .expect("a proposal");
+    };
+    assert_eq!(first.proposal(), None);
+    propose("release");
+    let facts = first.proposal().expect("a proposal to show");
+    let shown: Vec<_> = facts
+        .iter()
+        .map(|fact| (fact.label.as_str(), fact.value.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Runbook", "release"),
+            ("Steps", "tag, then publish"),
+            ("Scope", "notes"),
+            ("Approval", "needed before it applies"),
+        ]
+    );
+    first.approve_proposal(None);
+    assert_eq!(first.proposal(), None);
+    assert_eq!(first.runbooks()[0].name, "release");
+    propose("rollback");
+    first.dismiss_proposal();
+    assert_eq!(first.proposal(), None);
+    assert_eq!(first.runbooks().len(), 1);
+}

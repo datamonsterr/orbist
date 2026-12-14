@@ -8,7 +8,7 @@ use orbist_fleet::Liveness;
 use secrecy::SecretString;
 
 use super::Home;
-use crate::card::Fact;
+use crate::card::{Fact, fact};
 use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
 };
@@ -180,6 +180,15 @@ impl Home {
             edit(&mut model);
             self.select(&chosen.name, chosen.harness, &model);
         }
+    }
+
+    fn proposed(&self) -> Option<desktop::Proposal> {
+        report(
+            desktop::pending_proposals(&self.coordinator()),
+            "list the proposals",
+        )
+        .into_iter()
+        .next()
     }
 
     fn integration(&self, name: &str) -> Option<desktop::Listed> {
@@ -650,9 +659,16 @@ impl IntegrationSource for Home {
     }
 
     fn identity(&self) -> Identity {
+        let author = report(
+            desktop::identity_of(&self.coordinator()),
+            "read the commit identity",
+        );
+        let (name, email) = author.map_or_else(Default::default, |author| {
+            (author.name, author.email)
+        });
         Identity {
-            name: String::new(),
-            email: String::new(),
+            name,
+            email,
             signed_in_on: (0, 0),
             notes: 0,
             google_content: String::new(),
@@ -745,11 +761,37 @@ impl RunbookSource for Home {
     }
 
     fn proposal(&self) -> Option<Vec<Fact>> {
-        None
+        let proposed = self.proposed()?;
+        let project = self
+            .listed_projects()
+            .into_iter()
+            .find(|project| project.id == proposed.project)
+            .map_or_else(String::new, |project| project.settings.name);
+        Some(vec![
+            fact(tr!("Runbook"), &proposed.name),
+            fact(tr!("Steps"), &proposed.steps),
+            fact(tr!("Scope"), &project),
+            fact("Approval", tr!("needed before it applies")),
+        ])
     }
 
-    fn approve_proposal(&self, _wording: Option<&str>) {}
-    fn dismiss_proposal(&self) {}
+    fn approve_proposal(&self, wording: Option<&str>) {
+        if let Some(proposed) = self.proposed() {
+            report(
+                desktop::approve_proposal(&mut self.coordinator(), &proposed.name, wording),
+                "approve the runbook",
+            );
+        }
+    }
+
+    fn dismiss_proposal(&self) {
+        if let Some(proposed) = self.proposed() {
+            report(
+                desktop::dismiss_proposal(&mut self.coordinator(), &proposed.name),
+                "dismiss the proposal",
+            );
+        }
+    }
 }
 
 impl AutomationSource for Home {

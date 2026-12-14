@@ -181,7 +181,6 @@ async fn compare_entry_contracts() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E14"]
 async fn fence_login_epoch() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("old", Role::Worker),
@@ -257,7 +256,6 @@ async fn switch_codex_session() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E16"]
 async fn steer_native_antigravity() -> Result<(), Box<dyn std::error::Error>> {
     for concurrent in [true, false] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

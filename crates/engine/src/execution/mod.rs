@@ -12,6 +12,7 @@ mod gate;
 mod holds;
 mod hooks;
 mod judgment;
+mod lease;
 mod models;
 mod native;
 mod pi;
@@ -19,11 +20,15 @@ mod placement;
 mod profile;
 mod provision;
 mod quota;
+mod recovery;
 mod routing;
+mod scope;
 mod scrub;
 mod settings;
+mod steering;
 mod system;
 mod tools;
+mod units;
 mod usage;
 mod vault;
 
@@ -33,7 +38,9 @@ pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };
 pub use agents::{
-    AgentError, AgentLaunch, Login, agent_launches, harness_for, launch_agent, login, record_login,
+    AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, agent_launches, finish_agent,
+    harness_for, held_agents, launch_agent, login, logins, record_login, set_instructions,
+    set_toolset, toolset,
 };
 pub use binding::{
     Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,
@@ -64,8 +71,12 @@ pub use gate::{
 pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail};
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge};
+pub use lease::{
+    Lease, LeaseError, authorize_epoch, bar_device, begin_refresh, finish_refresh, import_login,
+    lease, store_lease, transfer_lease,
+};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
-pub use native::{DriveError, NativeLaunch, Process, Turn, Wire, converse, native_launch};
+pub use native::{DriveError, NativeLaunch, Opening, Process, Turn, Wire, converse, native_launch};
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
@@ -77,6 +88,10 @@ pub use quota::{
     charges, record_usage, refresh_quota, report_quota, set_price, spend, spend_at, standing,
     take_reading, unresolved_usage,
 };
+pub use recovery::{
+    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, record_start, resumed,
+    save_point, service_starts, start_attempt,
+};
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
     Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency,
@@ -85,13 +100,19 @@ pub use routing::{
     set_context, set_demand, set_selection, set_terms, shortfall, telemetry, terms,
     withdraw_account,
 };
+pub use scope::{
+    RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
+    set_task_project, set_use_on,
+};
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
     Compatibility, Setting, SettingError, acknowledge_setting, compatibility, edit_setting,
     pending_setting, record_applied, record_unsupported, resolve_setting, setting,
 };
+pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
 pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
+pub use units::{Platform, Unit, service_unit};
 pub use usage::{Reporter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

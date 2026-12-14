@@ -69,7 +69,29 @@ impl Sim {
                 })
                 .collect()),
             Record::Selection(task) => self.selected(device, task),
+            Record::McpTools(_) | Record::ToolBudget(_) | Record::AcpRequests(_) => {
+                self.agent_record(record)
+            }
+            Record::Held | Record::Launches if self.drives_natively().unwrap_or_default() => {
+                self.agent_record(record)
+            }
+            Record::DriverCalls(agent) => self.acp_calls(agent),
+            Record::Conversation(agent)
+                if self.drives_natively().unwrap_or_default()
+                    || self.native_driver().unwrap_or_default().is_some() =>
+            {
+                self.said(agent)
+            }
+            Record::Accounts | Record::LiveTokens(_) | Record::LeaseHolder(_) => {
+                self.lease_record(device, record)
+            }
+            Record::LoginHolder(_) | Record::LoginEpoch(_) => self.lease_record(device, record),
+            Record::ServiceStarts | Record::ResumedFrom | Record::ActiveAttempts => {
+                self.service_record(record)
+            }
             Record::DiscoveredDrivers => self.discovered_drivers(),
+            Record::RoleBinding(role) => self.role_bound(role),
+            Record::AvailableModels(account) => self.available_models(account),
             Record::Driver(agent) => self.driver_command_of(agent),
             Record::ExternalProcesses => self.external_processes(device),
             Record::Journal(task) => return self.bound_trail(task).transpose(),

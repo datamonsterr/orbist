@@ -3495,7 +3495,40 @@ dependencies = [
  "anyhow",
  "axum",
  "base64 0.22.1",
- "futures-util",
+ "orbist-domain",
+ "orbist-net",
+ "orbist-protocol",
+ "orbist-store",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "stateright",
+ "subtle",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "orbist-headless"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "orbist-engine",
+ "orbist-fleet",
+ "orbist-net",
+ "orbist-protocol",
+ "orbist-store",
+ "serde_json",
+ "thiserror 2.0.21",
+ "tokio",
+]
+
+[[package]]
+name = "orbist-net"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "http-body-util",
  "hyper",
  "hyper-util",
  "qrcodegen",

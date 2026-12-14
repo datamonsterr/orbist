@@ -6,7 +6,6 @@ use std::time::Duration;
 const SETTLE: Duration = Duration::from_secs(30);
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E20"]
 async fn resume_after_process_exit() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     for task in ["build", "lint"] {
@@ -28,7 +27,6 @@ async fn resume_after_process_exit() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E21"]
 async fn reboot_across_publication() -> Result<(), Box<dyn std::error::Error>> {
     for (boundary, expected) in [
         ("before publish", "build:one"),
@@ -50,7 +48,6 @@ async fn reboot_across_publication() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E22"]
 async fn deduplicate_recovery() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[]).await?;
     sim.act("home", Action::Launch("done"))?;
@@ -72,7 +69,6 @@ async fn deduplicate_recovery() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E23"]
 async fn hold_effect_across_boot() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("service", Role::Worker)]).await?;
     sim.act("home", Action::CrashAt("after effect"))?;
@@ -96,7 +92,6 @@ async fn hold_effect_across_boot() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E24"]
 async fn continue_without_window() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[]).await?;
     sim.act("home", Action::OpenWindow)?;

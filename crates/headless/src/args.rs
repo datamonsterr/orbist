@@ -24,6 +24,12 @@ pub(crate) enum Command {
     },
     Standby(FollowerArgs),
     Witness(FollowerArgs),
+    ServiceUnit {
+        #[arg(long, value_enum)]
+        platform: ServicePlatform,
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true, required = true)]
+        arguments: Vec<String>,
+    },
     Worker {
         #[command(flatten)]
         node: NodeArgs,
@@ -32,6 +38,13 @@ pub(crate) enum Command {
         #[arg(long)]
         once: bool,
     },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum ServicePlatform {
+    Linux,
+    Macos,
+    Windows,
 }
 
 #[derive(Args)]

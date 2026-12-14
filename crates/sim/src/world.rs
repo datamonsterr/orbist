@@ -112,6 +112,8 @@ pub(crate) struct World {
     pub(crate) browsing: BTreeSet<(String, String)>,
     pub(crate) needs: BTreeMap<String, Vec<Need>>,
     pub(crate) signed_in: BTreeSet<(String, String)>,
+    pub(crate) supervised: bool,
+    pub(crate) crashes_in_recovery: bool,
     pub(crate) answers: BTreeMap<(String, String), String>,
     pub(crate) accounts: BTreeSet<String>,
     pub(crate) charged: BTreeMap<String, (String, String)>,

@@ -65,7 +65,6 @@ async fn route_pi_providers() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E23"]
 async fn append_scoped_instructions() -> Result {
     let mut sim = support::fleet(&[]).await?;
     sim.act("home", Action::ImportLogin("antigravity", "a", "local"))?;
@@ -92,7 +91,6 @@ async fn append_scoped_instructions() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E24"]
 async fn hold_oversized_toolset() -> Result {
     for agent in ["global", "project:A"] {
         let mut sim = support::fleet(&[]).await?;
@@ -114,7 +112,6 @@ async fn hold_oversized_toolset() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E25"]
 async fn steer_active_acp() -> Result {
     for agent in ["global", "project:A", "crew"] {
         for concurrent in [true, false] {
@@ -303,7 +300,6 @@ async fn serialize_provider_accounts() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E31"]
 async fn import_local_only() -> Result {
     for provider in ["codex", "claude", "antigravity"] {
         let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
@@ -339,7 +335,6 @@ async fn portable() -> std::result::Result<orbist_sim::Sim, Box<dyn std::error::
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E32"]
 async fn fence_previous_holder() -> Result {
     let mut sim = portable().await?;
     sim.act("home", Action::TransferLease("a", "left", 1))?;
@@ -366,7 +361,6 @@ async fn fence_previous_holder() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E33"]
 async fn refuse_busy_lease() -> Result {
     for busy in ["execution", "refresh"] {
         let mut sim = portable().await?;
@@ -396,7 +390,6 @@ async fn refuse_busy_lease() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E34"]
 async fn race_idle_transfers() -> Result {
     for (first, second) in [("left", "right"), ("right", "left")] {
         let mut sim = portable().await?;
@@ -419,7 +412,6 @@ async fn race_idle_transfers() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E35"]
 async fn deny_revoked_lease() -> Result {
     let mut sim = portable().await?;
     sim.partition("home", "left");
@@ -439,7 +431,6 @@ async fn deny_revoked_lease() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E36"]
 async fn keep_bound_on_origin() -> Result {
     for kind in ["system", "OS-keychain-only", "enterprise-bound"] {
         let mut sim = support::fleet(&[("origin", Role::Worker), ("other", Role::Worker)]).await?;

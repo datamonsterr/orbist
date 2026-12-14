@@ -9,6 +9,7 @@ workspace = true
 
 [dependencies]
 clap = { version = "4", features = ["derive", "env"] }
+orbist-engine = { path = "../engine" }
 orbist-fleet = { path = "../fleet" }
 orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }

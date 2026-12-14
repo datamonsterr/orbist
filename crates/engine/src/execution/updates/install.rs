@@ -3,6 +3,7 @@ use orbist_fleet::Durable;
 use super::{
     Blocker, Drain, Phase, UpdateError, UpdateHost, UpdateState, load,
     manifest::ReleaseManifest,
+    notice::Upgrade,
     save,
     verify::{fetch, verify},
 };
@@ -143,6 +144,7 @@ fn restart(
     machine.enter(Phase::Admitting);
     machine.installation.version.clone_from(&offered.version);
     machine.installation.channel = offered.channel;
+    machine.history.push(Upgrade::from_manifest(offered));
     machine.target = None;
     machine.status = vec!["healthy".to_owned()];
     save(journal, name, machine)

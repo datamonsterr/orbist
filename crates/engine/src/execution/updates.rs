@@ -1,6 +1,7 @@
 mod fleet;
 mod install;
 mod manifest;
+mod notice;
 mod verify;
 
 use orbist_fleet::{Durable, ReplicaError};
@@ -15,6 +16,7 @@ pub use install::{
     InstallError, InstallStep, advance, cancel, recover, scheduled_check, update_now,
 };
 pub use manifest::{Artifact, Change, ReleaseChannel, ReleaseManifest, release_version};
+pub use notice::{Upgrade, dismiss_whats_new, whats_new};
 pub use verify::Rejection;
 
 use crate::journal;
@@ -154,6 +156,7 @@ pub struct UpdateState {
     blocked: Vec<String>,
     pub rollout: Vec<String>,
     absent: Vec<String>,
+    pub history: Vec<Upgrade>,
 }
 
 impl UpdateState {

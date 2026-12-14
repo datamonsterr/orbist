@@ -464,7 +464,6 @@ fn add_changes(sim: &mut Sim, ranked: bool) -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E31"]
 async fn present_highlights() -> Result {
     let mut sim = offered().await?;
     add_changes(&mut sim, true)?;
@@ -497,7 +496,6 @@ async fn present_highlights() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E32"]
 async fn deduplicate_cards() -> Result {
     let mut sim = offered().await?;
     sim.act("home", Action::UpdateProfile("a", "open"))?;
@@ -543,7 +541,6 @@ async fn deduplicate_cards() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E33"]
 async fn summarize_without_highlights() -> Result {
     let mut sim = offered().await?;
     add_changes(&mut sim, false)?;

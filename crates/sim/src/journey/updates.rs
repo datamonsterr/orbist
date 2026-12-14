@@ -44,6 +44,8 @@ pub(crate) struct Rig {
     backup: Option<String>,
     unopened: bool,
     placed: Vec<String>,
+    changes: Vec<(String, String, String, Option<u32>)>,
+    opens: Vec<String>,
 }
 
 impl UpdateHost for Rig {
@@ -144,6 +146,20 @@ impl Rig {
             "x86_64"
         };
         let artifact = json!({"os": os, "arch": arch, "url": url, "sha256": digest});
+        let changes: Vec<_> = self
+            .changes
+            .iter()
+            .map(|(title, body, page, _)| {
+                json!({"id": title, "title": title, "body": body, "docsPages": [page]})
+            })
+            .collect();
+        let mut ranked: Vec<(u32, &String)> = self
+            .changes
+            .iter()
+            .filter_map(|(title, _, _, rank)| rank.map(|rank| (rank, title)))
+            .collect();
+        ranked.sort();
+        let highlights: Vec<&String> = ranked.into_iter().map(|(_, id)| id).collect();
         let artifacts = if self.has("no artifact") {
             vec![]
         } else if self.has("duplicate target") {
@@ -168,6 +184,8 @@ impl Rig {
                 "channel": channel,
                 "minSupportedVersion": minimum,
                 "releaseNotesUrl": notes,
+                "highlights": highlights,
+                "changes": changes,
                 "artifacts": artifacts,
             })
             .to_string(),
@@ -225,6 +243,57 @@ impl Peers for Crew<'_> {
             authentic: !rig.has("unauthenticated attestation"),
         })
     }
+}
+
+fn read_notice(
+    journal: &mut Store,
+    rig: &mut Rig,
+    device: &str,
+    profile: &str,
+    command: &str,
+) -> Result<(), Unsupported> {
+    if command == "dismiss" {
+        return execution::dismiss_whats_new(journal, device, profile).map_err(|_| FAILED);
+    }
+    let Some(upgrade) = execution::whats_new(journal, device, profile).map_err(|_| FAILED)? else {
+        return Ok(());
+    };
+    match command.strip_prefix("open ") {
+        Some("full notes") => rig.opens.push(upgrade.notes_url),
+        Some(page) => rig.opens.push(upgrade.docs_url(page)),
+        None => {}
+    }
+    Ok(())
+}
+
+fn card(upgrade: execution::Upgrade) -> Vec<String> {
+    let summary = if upgrade.highlights.is_empty() {
+        vec![format!("{} changes", upgrade.changes)]
+    } else {
+        upgrade
+            .highlights
+            .into_iter()
+            .flat_map(|change| {
+                [change.title, change.body]
+                    .into_iter()
+                    .chain(change.docs_pages)
+            })
+            .collect()
+    };
+    [upgrade.version, upgrade.channel.name().to_owned()]
+        .into_iter()
+        .chain(summary)
+        .chain(["What's New".to_owned()])
+        .collect()
+}
+
+fn quiet_command(journal: &mut Store, device: &str, command: &str) -> Result<(), Unsupported> {
+    let outcome = if command == "cancel" {
+        execution::cancel_update(journal, device)
+    } else {
+        execution::check_updates(journal, device)
+    };
+    outcome.map_err(|_| FAILED)
 }
 
 fn survive(outcome: &Result<(), UpdateError>) -> Result<(), Unsupported> {
@@ -311,8 +380,15 @@ impl Sim {
             Action::Updater("continue") => {
                 survive(&execution::advance_update(journal, device, rig))?;
             }
-            Action::Updater("cancel") => {
-                execution::cancel_update(journal, device).map_err(|_| FAILED)?;
+            Action::UpdateChange(title, body, page, rank) => {
+                rig.changes
+                    .push((title.to_owned(), body.to_owned(), page.to_owned(), rank));
+                if let Some(manifest) = rig.manifest() {
+                    execution::offer_release(journal, device, &manifest).map_err(|_| FAILED)?;
+                }
+            }
+            Action::UpdateProfile(profile, command) => {
+                read_notice(journal, rig, device, profile, command)?;
             }
             Action::UpdateFault(fault) => {
                 rig.faults.insert(fault.to_owned());
@@ -325,8 +401,8 @@ impl Sim {
                 let manifest = rig.manifest().ok_or(FAILED)?;
                 execution::offer_release(journal, device, &manifest).map_err(|_| FAILED)?;
             }
-            Action::Updater("check now") => {
-                execution::check_updates(journal, device).map_err(|_| FAILED)?;
+            Action::Updater(command @ ("check now" | "cancel")) => {
+                quiet_command(journal, device, command)?;
             }
             Action::Updater("update now") => {
                 survive(&execution::update_now(journal, device, rig))?;
@@ -334,11 +410,11 @@ impl Sim {
             Action::Updater("scheduled check") => {
                 survive(&execution::scheduled_check(journal, device, rig))?;
             }
-            Action::Updater("enable automatic installation") => {
-                execution::set_automatic(journal, device, true).map_err(|_| FAILED)?;
-            }
-            Action::Updater("disable automatic installation") => {
-                execution::set_automatic(journal, device, false).map_err(|_| FAILED)?;
+            Action::Updater(
+                command @ ("enable automatic installation" | "disable automatic installation"),
+            ) => {
+                let automatic = command.starts_with("enable");
+                execution::set_automatic(journal, device, automatic).map_err(|_| FAILED)?;
             }
             Action::Configure("update channel", selection) => {
                 execution::select_channel(journal, device, channel(selection))
@@ -538,12 +614,37 @@ impl Sim {
                 })
                 .collect()));
         }
+        match record {
+            Record::UpdateCard(profile) => {
+                return Some(
+                    execution::whats_new(&disk.store, device, profile)
+                        .map(|upgrade| upgrade.into_iter().flat_map(card).collect())
+                        .map_err(|_| FAILED),
+                );
+            }
+            Record::UpdateOpens => {
+                return Some(Ok(self
+                    .world
+                    .rigs
+                    .get(device)
+                    .into_iter()
+                    .flat_map(|rig| rig.opens.clone())
+                    .collect()));
+            }
+            _ => {}
+        }
         let field: fn(execution::UpdateState) -> Vec<String> = match record {
             Record::OrbistVersion => |machine| vec![machine.installation.version],
             Record::UpdateStatus => |machine| machine.status,
             Record::UpdateEvents => |machine| machine.events,
             Record::UpdateRollout => |machine| machine.rollout,
-            Record::UpdateCard(_) => |_| Vec::new(),
+            Record::UpdateHistory(_) => |machine| {
+                machine
+                    .history
+                    .into_iter()
+                    .map(|upgrade| upgrade.version)
+                    .collect()
+            },
             _ => return None,
         };
         Some(

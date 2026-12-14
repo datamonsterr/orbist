@@ -5,7 +5,7 @@ use crate::flows::{
 use crate::model::Provider;
 use crate::sources::{
     APP_FONTS, AUTONOMY, AccountChange, Appearance, CODE_FONTS, DELIVERIES, LANGUAGES, ModelSlot,
-    READING_FONTS, STYLES, Server, SettingsSources, Visibility,
+    READING_FONTS, RuleChoice, RuleDraft, STYLES, Server, SettingsSources, Visibility,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -104,6 +104,17 @@ pub enum Intent {
     ApproveWording(String),
     DismissProposal,
     PauseAll,
+    ResumeAll,
+    SetRule(usize, RuleChoice),
+    RuleTab(usize),
+    PreviewRule(usize),
+    SaveRule(usize),
+    TurnOn(usize),
+    Store(usize, RuleDraft),
+    ShowPreview(String),
+    DeleteRule(usize),
+    CheckProcess(String),
+    RemoveProcess(String),
     Approve(usize, String),
     Watch(String, usize),
     PauseWatching,
@@ -188,7 +199,6 @@ impl Row {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Figure {
-    Week(String, [bool; 7]),
     Hub(Vec<(String, String)>),
     Window(Vec<Visibility>, Vec<Visibility>),
 }
@@ -255,6 +265,13 @@ pub struct PageState {
     pub observe: Observe,
     pub menu: Option<String>,
     pub usage: UsageView,
+    pub rule: RuleView,
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct RuleView {
+    pub tab: usize,
+    pub preview: Option<String>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -276,6 +293,7 @@ impl Default for PageState {
             observe: Observe::default(),
             menu: None,
             usage: UsageView::default(),
+            rule: RuleView::default(),
         }
     }
 }
@@ -355,7 +373,10 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         _ => None,
     };
     match intent {
-        Intent::Open(tab) => state.tab = *tab,
+        Intent::Open(tab) => {
+            state.tab = *tab;
+            state.rule = RuleView::default();
+        }
         Intent::Theme(theme) => change(sources, |appearance| appearance.theme = *theme),
         Intent::CardSize(size) => change(sources, |appearance| appearance.card_size = *size),
         Intent::NextFont(slot) => change(sources, |appearance| match slot {
@@ -433,12 +454,27 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
         Intent::DismissProposal => sources.dismiss_proposal(),
         Intent::PauseAll => sources.pause_all(),
+        Intent::ResumeAll => sources.resume_all(),
+        Intent::SetRule(rule, choice) => sources.choose_rule(*rule, choice),
+        Intent::RuleTab(tab) => state.rule.tab = *tab,
+        Intent::Store(rule, draft) => sources.save_rule(*rule, draft),
+        Intent::ShowPreview(text) => state.rule.preview = Some(text.clone()),
+        Intent::DeleteRule(rule) => {
+            sources.delete_rule(*rule);
+            state.tab = SettingsTab::Automation;
+        }
+        Intent::CheckProcess(name) => sources.check_process(name),
+        Intent::RemoveProcess(name) => sources.remove_process(name),
         Intent::Approve(rule, declared) => {
             let _exact = sources.approve(*rule, declared);
         }
         Intent::Watch(key, index) => watch(sources, state, key, *index),
         Intent::PauseWatching => state.observe.paused = !state.observe.paused,
-        Intent::AddProject | Intent::Ask(_) => {}
+        Intent::AddProject
+        | Intent::Ask(_)
+        | Intent::PreviewRule(_)
+        | Intent::SaveRule(_)
+        | Intent::TurnOn(_) => {}
     }
     Effect::None
 }
@@ -454,12 +490,12 @@ pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
         | SettingsTab::Routing
         | SettingsTab::Limits
         | SettingsTab::Usage
-        | SettingsTab::Runbooks => return None,
+        | SettingsTab::Runbooks
+        | SettingsTab::Automation
+        | SettingsTab::AutomationRule(_) => return None,
         SettingsTab::Panels => panels(sources),
         SettingsTab::Projects => projects(sources),
         SettingsTab::ProjectPage(index) => project_page(sources, index)?,
-        SettingsTab::Automation => automation(sources),
-        SettingsTab::AutomationRule(index) => rule(sources, index)?,
         SettingsTab::Integrations => integrations(sources, state),
         SettingsTab::Secrets => secrets(sources),
         SettingsTab::Devices => devices(sources),
@@ -622,88 +658,6 @@ fn project_page(sources: &dyn SettingsSources, index: usize) -> Option<Page> {
                 vec![
                     Row::new("folder", "All projects", "")
                         .button("Back", Intent::Open(SettingsTab::Projects)),
-                ],
-            ),
-        ],
-    ))
-}
-
-fn automation(sources: &dyn SettingsSources) -> Page {
-    let rows = sources
-        .rules()
-        .into_iter()
-        .enumerate()
-        .map(|(index, rule)| {
-            Row::new(
-                "clock",
-                &rule.name,
-                format!("{}, {}, {}", rule.project, rule.next_run, rule.state()),
-            )
-            .button("Open", Intent::Open(SettingsTab::AutomationRule(index)))
-        })
-        .collect();
-    page(
-        "Automation",
-        "Rules run only with the exact text you approved.",
-        vec![
-            list("Rules", rows),
-            list(
-                "All",
-                vec![Row::new("alert", "Every rule", "").button("Pause all", Intent::PauseAll)],
-            ),
-        ],
-    )
-}
-
-pub const WEEK: [&str; 7] = [
-    "Monday",
-    "Tuesday",
-    "Wednesday",
-    "Thursday",
-    "Friday",
-    "Saturday",
-    "Sunday",
-];
-
-fn rule(sources: &dyn SettingsSources, index: usize) -> Option<Page> {
-    let rule = sources.rules().into_iter().nth(index)?;
-    let declared = rule.declared();
-    let state = rule.state();
-    let mut approval = Row::new("check", "State", state);
-    if state != "On" {
-        approval = approval.button(
-            "Approve this text",
-            Intent::Approve(index, declared.clone()),
-        );
-    }
-    let (every, time) = rule
-        .when
-        .split_once(" at ")
-        .unwrap_or((rule.when.as_str(), ""));
-    let days = WEEK.map(|day| every == "every day" || every.ends_with(day));
-    let time = time.to_owned();
-    Some(page(
-        rule.name.clone(),
-        "Read the whole sentence before you approve it.",
-        vec![
-            list(
-                "Setup",
-                vec![
-                    Row::new("clock", "When", rule.when.clone()),
-                    Row::new("intelligence", "What happens", rule.what.clone()),
-                    Row::new("check", "Only if", rule.only_if.clone()),
-                ],
-            ),
-            drawn("Next 7 days", Figure::Week(time, days)),
-            list(
-                "Approval",
-                vec![Row::new("doc", "Exact text", declared), approval],
-            ),
-            list(
-                "Back",
-                vec![
-                    Row::new("clock", "All rules", "")
-                        .button("Back", Intent::Open(SettingsTab::Automation)),
                 ],
             ),
         ],

@@ -659,18 +659,19 @@ fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
                 .gap(px(10.0))
                 .child(
                     control("settings-title", Role::Heading, "Settings page")
-                        .flex_1()
                         .text_size(size_of(28.0))
                         .child(head.title),
                 )
+                .children(head.beside)
+                .child(div().flex_1())
                 .children(head.actions),
         )
-        .child(
+        .children((!head.lede.is_empty()).then(|| {
             div()
                 .text_size(size_of(13.0))
                 .text_color(theme::quiet())
-                .child(head.lede),
-        )
+                .child(head.lede)
+        }))
 }
 
 pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {

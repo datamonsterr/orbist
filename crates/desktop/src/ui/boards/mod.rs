@@ -1,4 +1,5 @@
 mod appearance;
+mod automation;
 mod intelligence;
 mod runbooks;
 mod usage;
@@ -17,6 +18,7 @@ use gpui_component::input::{Input, InputState};
 
 pub struct Head {
     pub title: String,
+    pub beside: Vec<AnyElement>,
     pub lede: String,
     pub back: Option<(&'static str, Intent)>,
     pub actions: Vec<AnyElement>,
@@ -26,6 +28,7 @@ impl Head {
     pub fn new(title: impl Into<String>, lede: &str) -> Self {
         Self {
             title: title.into(),
+            beside: Vec::new(),
             lede: lede.to_owned(),
             back: None,
             actions: Vec::new(),
@@ -46,6 +49,8 @@ pub fn view(
         | SettingsTab::Limits => Some(intelligence::view(shell, state, cx)),
         SettingsTab::Usage => Some(usage::view(shell, state, cx)),
         SettingsTab::Runbooks => Some(runbooks::view(shell, cx)),
+        SettingsTab::Automation => Some(automation::list(shell, cx)),
+        SettingsTab::AutomationRule(index) => automation::rule(shell, index, state, cx),
         _ => None,
     }
 }

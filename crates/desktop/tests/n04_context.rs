@@ -61,7 +61,7 @@ fn automation_rule_needs_its_exact_text(cx: &mut TestAppContext) {
     click(cx, "Morning review: Open");
     let declared = shell.read_with(cx, |shell, _| shell.sources().rules()[0].declared());
     assert_seen(cx, &[&format!("Exact text: {declared}"), "State: Draft"]);
-    click(cx, "State: Approve this text");
+    click(cx, "Turn on");
     assert_seen(cx, &["State: On"]);
     shell.update(cx, |shell, cx| {
         shell.sources().edit_rule(0, "delete old branches.");
@@ -69,7 +69,7 @@ fn automation_rule_needs_its_exact_text(cx: &mut TestAppContext) {
     });
     assert_seen(cx, &["State: Changed, approve again"]);
     show_settings(&shell, cx, SettingsTab::Automation);
-    click(cx, "Every rule: Pause all");
+    click(cx, "Pause all, off");
     assert_seen(cx, &["Dependency sweep: orbist, Mon 09:00, Paused"]);
 }
 

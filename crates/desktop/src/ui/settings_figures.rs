@@ -3,9 +3,9 @@ use gpui::{
     prelude::FluentBuilder, px, relative,
 };
 
-use super::common::{control, heading, icon, mono, size_of};
+use super::common::{control, icon, size_of};
 use super::draw::Brush;
-use crate::pages::{Figure, WEEK};
+use crate::pages::Figure;
 use crate::sources::Visibility;
 use crate::theme;
 
@@ -64,47 +64,6 @@ fn boxed() -> gpui::Div {
         .border_1()
         .border_color(theme::hairline())
         .bg(theme::surface())
-}
-
-fn week(time: &str, chosen: [bool; 7]) -> AnyElement {
-    let runs: Vec<_> = WEEK
-        .iter()
-        .zip(chosen)
-        .filter(|(_, runs)| *runs)
-        .map(|(day, _)| *day)
-        .collect();
-    let spoken = format!("Runs on {} at {time}", runs.join(", "));
-    control("week", Role::Image, spoken)
-        .flex()
-        .gap(px(8.0))
-        .children(WEEK.iter().zip(chosen).map(|(day, runs)| {
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(8.0))
-                .py(px(12.0))
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::hairline())
-                .bg(theme::surface())
-                .child(heading(day.get(..3).unwrap_or(day)))
-                .child(div().size(px(8.0)).rounded_full().bg(if runs {
-                    theme::accent()
-                } else {
-                    theme::hover()
-                }))
-                .child(mono(
-                    if runs {
-                        time.to_owned()
-                    } else {
-                        "–".to_owned()
-                    },
-                    11.0,
-                ))
-        }))
-        .into_any_element()
 }
 
 fn hub(nodes: &[(String, String)]) -> AnyElement {
@@ -239,7 +198,6 @@ fn window(left: &[Visibility], right: &[Visibility]) -> AnyElement {
 
 pub fn figure(figure: &Figure) -> AnyElement {
     match figure {
-        Figure::Week(time, chosen) => week(time, *chosen),
         Figure::Hub(nodes) => hub(nodes),
         Figure::Window(left, right) => window(left, right),
     }

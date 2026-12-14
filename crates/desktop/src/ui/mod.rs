@@ -6,6 +6,7 @@ mod common;
 mod draw;
 mod figures;
 mod first_run;
+mod forms;
 mod search_panel;
 mod settings_blocks;
 mod settings_figures;
@@ -24,6 +25,8 @@ use gpui::{
 };
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
+
+use self::forms::Forms;
 
 use crate::card::{Card, Hotkey};
 use crate::deck::{CardView, Deck};
@@ -219,6 +222,7 @@ pub struct Shell {
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
     wording: Entity<InputState>,
+    forms: Forms,
     recording: Option<Command>,
     collision: Option<String>,
     scale: Scale,
@@ -251,7 +255,9 @@ impl Shell {
         let new_goal = cx.new(|cx| InputState::new(window, cx).placeholder("What it is for"));
         let wording =
             cx.new(|cx| InputState::new(window, cx).placeholder("Reword it before you approve"));
-        let subscriptions = vec![
+        let forms = Forms::new(window, cx);
+        let mut subscriptions = forms.watch(window, cx);
+        subscriptions.extend([
             cx.observe_window_appearance(window, Shell::apply_theme),
             cx.subscribe_in(
                 &reply,
@@ -297,7 +303,7 @@ impl Shell {
                 InputEvent::PressEnter { .. } => shell.run_selected(window, cx),
                 InputEvent::Focus | InputEvent::Blur => {}
             }),
-        ];
+        ]);
         let session = Session::new(workspace.as_ref());
         let mut shell = Self {
             views: Views::default(),
@@ -316,6 +322,7 @@ impl Shell {
             new_folder,
             new_goal,
             wording,
+            forms,
             recording: None,
             collision: None,
             scale: Scale::Percent(100),
@@ -847,6 +854,7 @@ impl Shell {
             self.open_overlay(Overlay::Settings, window, cx);
         }
         self.pages.tab = tab;
+        self.fill_forms(window, cx);
         cx.notify();
     }
 
@@ -871,7 +879,9 @@ impl Shell {
                 }
             }
         }
-        let reworded = self.reworded(intent, window, cx);
+        let reworded = self
+            .reworded(intent, window, cx)
+            .or_else(|| self.drafted(intent, cx));
         let intent = reworded.as_ref().unwrap_or(intent);
         match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
@@ -886,6 +896,9 @@ impl Shell {
         }
         if matches!(intent, Intent::Theme(_)) {
             self.apply_theme(window, cx);
+        }
+        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
+            self.fill_forms(window, cx);
         }
         cx.notify();
     }
@@ -942,6 +955,10 @@ impl Shell {
             if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
                 self.show_record_tab(number - 1, window, cx);
             }
+            return;
+        }
+        if self.session.overlay() == Some(&Overlay::Settings) {
+            self.settings_key(&keystroke.key, window, cx);
             return;
         }
         if self.session.overlay() != Some(&Overlay::Cards) {

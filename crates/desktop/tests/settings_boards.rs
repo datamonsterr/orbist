@@ -155,3 +155,64 @@ fn runbooks_show_the_whole_shelf(cx: &mut TestAppContext) {
         &["Headings use sentence case, on", "18 built in · 3 yours"],
     );
 }
+
+#[gpui::test]
+fn automation_lists_rules_and_kept_processes(cx: &mut TestAppContext) {
+    let (_shell, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Automation);
+    assert_seen(
+        cx,
+        &[
+            "Pause all, off",
+            "Search automations",
+            "New automation",
+            "Release day check: mobile-app, Fri 16:00, Paused",
+            "Build watcher: checked 14m ago, studio-mac",
+        ],
+    );
+    click(cx, "Build watcher: Check");
+    assert_seen(cx, &["Build watcher: checked just now, studio-mac"]);
+    click(cx, "Build watcher: Remove");
+    assert!(!seen(cx, "Build watcher: checked just now, studio-mac"));
+    click(cx, "Search automations");
+    type_into(cx, "sweep");
+    assert!(!seen(cx, "Morning review: Open"));
+    assert_seen(cx, &["Dependency sweep: Open"]);
+}
+
+#[gpui::test]
+fn automation_rule_is_an_editable_form(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::every_state(),
+        SettingsTab::AutomationRule(0),
+    );
+    assert_seen(
+        cx,
+        &[
+            "Back: Automation",
+            "Tab: History",
+            "Frequency: every day",
+            "Time zone: Europe/Berlin",
+            "Project: orbist",
+            "Preview",
+            "Save draft",
+            "Turn on",
+            "Delete",
+        ],
+    );
+    click(cx, "Only if");
+    type_into(cx, "the build is green");
+    click(cx, "Turn on");
+    let rule = shell.read_with(cx, |shell, _| shell.sources().rules()[0].clone());
+    assert_eq!(rule.only_if, "the build is green");
+    assert_eq!(rule.approved, None, "unseen text is never approved");
+    assert_seen(cx, &[&format!("Exact text: {}", rule.declared())]);
+    click(cx, "Turn on");
+    assert_seen(cx, &["State: On"]);
+    click(cx, "Frequency: every day");
+    click(cx, "Frequency option: every Monday");
+    assert_seen(cx, &["State: Changed, approve again"]);
+    click(cx, "Tab: History");
+    click(cx, "Back: Automation");
+    assert_seen(cx, &["Morning review: Open"]);
+}

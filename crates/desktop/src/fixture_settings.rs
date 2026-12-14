@@ -9,9 +9,10 @@ use crate::sources::{
     Account, AccountChange, Amount, Appearance, AppearanceSource, AutomationSource, Day, Device,
     DeviceBoard, DeviceSource, Integration, IntegrationSource, IntelligenceBoard,
     IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend, ObserveSource,
-    PanelEntry, PanelSource, ProjectSettings, ProjectSource, REASONING, Rule, Runbook,
-    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, TaskRoute,
-    TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, Visibility, WorkShare,
+    PanelEntry, PanelSource, Process, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice,
+    RuleDraft, Runbook, RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage,
+    Standby, TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, Visibility,
+    WorkShare,
 };
 
 pub struct FixtureSettings {
@@ -26,6 +27,7 @@ pub struct FixtureSettings {
     panels: RefCell<Vec<PanelEntry>>,
     runbooks: RefCell<Vec<Runbook>>,
     rules: RefCell<Vec<Rule>>,
+    processes: RefCell<Vec<Process>>,
     feedback: RefCell<Feedback>,
     pub build: Build,
 }
@@ -340,43 +342,96 @@ fn runbooks() -> Vec<Runbook> {
         .collect()
 }
 
-fn rule(name: &str, when: &str, what: &str, next_run: &str) -> Rule {
+struct Entry {
+    name: &'static str,
+    project: &'static str,
+    icon: &'static str,
+    when: &'static str,
+    what: &'static str,
+    next_run: &'static str,
+}
+
+fn rule(entry: &Entry, approved: bool) -> Rule {
     let mut rule = Rule {
-        name: name.to_owned(),
-        project: "orbist".to_owned(),
-        when: when.to_owned(),
-        what: what.to_owned(),
-        only_if: "the project is orbist".to_owned(),
-        next_run: next_run.to_owned(),
+        name: entry.name.to_owned(),
+        project: entry.project.to_owned(),
+        when: entry.when.to_owned(),
+        what: entry.what.to_owned(),
+        only_if: String::new(),
+        next_run: entry.next_run.to_owned(),
         approved: None,
         paused: false,
+        icon: entry.icon,
+        minutes: 30,
+        zone: "Europe/Berlin".to_owned(),
     };
-    rule.approved = Some(rule.declared());
+    if approved {
+        rule.approved = Some(rule.declared());
+    }
     rule
 }
 
 fn rules() -> Vec<Rule> {
-    let mut draft = rule(
-        "Morning review",
-        "every day at 08:30",
-        "look over what landed overnight, then tell me what needs me first.",
-        "in 3h · 08:30",
-    );
-    draft.approved = None;
+    let morning = Entry {
+        name: "Morning review",
+        project: "orbist",
+        icon: "clock",
+        when: "every day at 08:30",
+        what: "Look over what landed overnight, then tell me what needs me first.",
+        next_run: "in 3h · 08:30",
+    };
+    let sweep = Entry {
+        name: "Dependency sweep",
+        project: "orbist",
+        icon: "calendar",
+        when: "every Monday at 09:00",
+        what: "Update dependencies and open one pull request.",
+        next_run: "Mon 09:00",
+    };
+    let email = Entry {
+        name: "New email from a customer",
+        project: "support-site",
+        icon: "bolt",
+        when: "a customer writes",
+        what: "Read the message and draft an answer.",
+        next_run: "when it happens",
+    };
+    let release = Entry {
+        name: "Release day check",
+        project: "mobile-app",
+        icon: "check-circle",
+        when: "every Friday at 16:00",
+        what: "Run the release checklist.",
+        next_run: "Fri 16:00",
+    };
+    let changelog = Entry {
+        name: "Weekly changelog",
+        project: "docs",
+        icon: "calendar",
+        when: "every Friday at 15:00",
+        what: "Write the changelog from what merged.",
+        next_run: "Fri 15:00",
+    };
+    let mut release = rule(&release, true);
+    release.paused = true;
     vec![
-        draft,
-        rule(
-            "Dependency sweep",
-            "every Monday at 09:00",
-            "update dependencies and open one pull request.",
-            "Mon 09:00",
-        ),
-        rule(
-            "Weekly changelog",
-            "every Friday at 16:00",
-            "write the changelog from what merged.",
-            "Fri 16:00",
-        ),
+        rule(&morning, false),
+        rule(&sweep, true),
+        rule(&email, true),
+        release,
+        rule(&changelog, false),
+    ]
+}
+
+fn processes() -> Vec<Process> {
+    let process = |name: &str, checked: &str, computer: &str| Process {
+        name: name.to_owned(),
+        checked: checked.to_owned(),
+        computer: computer.to_owned(),
+    };
+    vec![
+        process("Dev server on port 3000", "checked 2m ago", "this computer"),
+        process("Build watcher", "checked 14m ago", "studio-mac"),
     ]
 }
 
@@ -458,6 +513,7 @@ impl Default for FixtureSettings {
             panels: RefCell::new(panels()),
             runbooks: RefCell::new(runbooks()),
             rules: RefCell::new(rules()),
+            processes: RefCell::new(processes()),
             feedback: RefCell::new(feedback()),
             build: if cfg!(debug_assertions) {
                 Build::Development
@@ -1022,6 +1078,11 @@ impl AutomationSource for FixtureSettings {
             rule.paused = true;
         }
     }
+    fn resume_all(&self) {
+        for rule in self.rules.borrow_mut().iter_mut() {
+            rule.paused = false;
+        }
+    }
     fn approve(&self, index: usize, declared: &str) -> bool {
         let mut rules = self.rules.borrow_mut();
         let Some(rule) = rules.get_mut(index) else {
@@ -1038,6 +1099,59 @@ impl AutomationSource for FixtureSettings {
         if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
             what.clone_into(&mut rule.what);
         }
+    }
+    fn save_rule(&self, index: usize, draft: &RuleDraft) {
+        if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
+            draft.when.clone_into(&mut rule.when);
+            draft.what.clone_into(&mut rule.what);
+            draft.only_if.clone_into(&mut rule.only_if);
+            rule.minutes = draft.minutes;
+        }
+    }
+    fn choose_rule(&self, index: usize, choice: &RuleChoice) {
+        if let Some(rule) = self.rules.borrow_mut().get_mut(index) {
+            match choice {
+                RuleChoice::Frequency(frequency) => {
+                    let time = rule.schedule().1.to_owned();
+                    rule.when = format!("{frequency} at {time}");
+                }
+                RuleChoice::Zone(zone) => zone.clone_into(&mut rule.zone),
+                RuleChoice::Project(project) => project.clone_into(&mut rule.project),
+            }
+        }
+    }
+    fn delete_rule(&self, index: usize) {
+        let mut rules = self.rules.borrow_mut();
+        if index < rules.len() {
+            rules.remove(index);
+        }
+    }
+    fn history(&self, index: usize) -> Vec<(String, String)> {
+        match self.rules.borrow().get(index) {
+            Some(rule) if rule.approved.is_some() => vec![
+                ("Dec 14".to_owned(), "Ran, opened one card".to_owned()),
+                ("Dec 13".to_owned(), "Skipped, nothing new".to_owned()),
+            ],
+            _ => Vec::new(),
+        }
+    }
+    fn notes(&self, _: usize) -> String {
+        "Your first mate keeps what it learned from earlier runs here.".to_owned()
+    }
+    fn processes(&self) -> Vec<Process> {
+        self.processes.borrow().clone()
+    }
+    fn check_process(&self, name: &str) {
+        for process in self.processes.borrow_mut().iter_mut() {
+            if process.name == name {
+                "checked just now".clone_into(&mut process.checked);
+            }
+        }
+    }
+    fn remove_process(&self, name: &str) {
+        self.processes
+            .borrow_mut()
+            .retain(|process| process.name != name);
     }
 }
 

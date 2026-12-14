@@ -411,15 +411,15 @@ pub struct Rule {
     pub next_run: String,
     pub approved: Option<String>,
     pub paused: bool,
+    pub icon: &'static str,
+    pub minutes: u16,
+    pub zone: String,
 }
 
 impl Rule {
     #[must_use]
     pub fn declared(&self) -> String {
-        format!(
-            "When {}, {} Only if {}.",
-            self.when, self.what, self.only_if
-        )
+        sentence(&self.when, &self.what, &self.only_if)
     }
 
     #[must_use]
@@ -431,13 +431,63 @@ impl Rule {
             None => "Draft",
         }
     }
+
+    #[must_use]
+    pub fn schedule(&self) -> (&str, &str) {
+        self.when
+            .split_once(" at ")
+            .unwrap_or((self.when.as_str(), ""))
+    }
 }
+
+#[must_use]
+pub fn sentence(when: &str, what: &str, only_if: &str) -> String {
+    if only_if.is_empty() {
+        format!("When {when}, {what}")
+    } else {
+        format!("When {when}, {what} Only if {only_if}.")
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RuleDraft {
+    pub when: String,
+    pub what: String,
+    pub only_if: String,
+    pub minutes: u16,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RuleChoice {
+    Frequency(String),
+    Zone(String),
+    Project(String),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Process {
+    pub name: String,
+    pub checked: String,
+    pub computer: String,
+}
+
+pub const FREQUENCIES: [&str; 3] = ["every day", "every Monday", "every Friday"];
+pub const ZONES: [&str; 3] = ["Europe/Berlin", "UTC", "America/New_York"];
 
 pub trait AutomationSource {
     fn rules(&self) -> Vec<Rule>;
     fn pause_all(&self);
+    fn resume_all(&self);
     fn approve(&self, rule: usize, declared: &str) -> bool;
     fn edit_rule(&self, rule: usize, what: &str);
+    fn save_rule(&self, rule: usize, draft: &RuleDraft);
+    fn choose_rule(&self, rule: usize, choice: &RuleChoice);
+    fn delete_rule(&self, rule: usize);
+    fn history(&self, rule: usize) -> Vec<(String, String)>;
+    fn notes(&self, rule: usize) -> String;
+    fn processes(&self) -> Vec<Process>;
+    fn check_process(&self, name: &str);
+    fn remove_process(&self, name: &str);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

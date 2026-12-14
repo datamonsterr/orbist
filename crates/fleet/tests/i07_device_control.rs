@@ -1,0 +1,68 @@
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+mod common;
+
+use std::net::SocketAddr;
+
+use orbist_fleet::{ControlState, Coordinator, Device, exchange};
+use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
+use orbist_protocol::{
+    DeviceControl, DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp,
+};
+use orbist_store::Store;
+
+fn bind(network: &MemoryNetwork, name: &str, last: u8) -> MemoryTransport {
+    let identity = PeerIdentity {
+        node_key: NodeKey(format!("node-{name}")),
+        tailnet_id: TailnetId("team".to_owned()),
+        device_name: name.to_owned(),
+    };
+    network.bind(identity, SocketAddr::from(([100, 64, 4, last], 4100)))
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_failed_update_is_reported_and_can_be_retried() {
+    let network = MemoryNetwork::new();
+    let home = bind(&network, "home", 1);
+    let worker = bind(&network, "box", 2);
+    let node = worker.local_identity().node_key.clone();
+    let store = Store::open(&common::scratch("control").join("orbist.redb")).unwrap();
+    let mut coordinator =
+        Coordinator::restore(home.local_identity().clone(), home.local_address(), store).unwrap();
+    let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    let offer = coordinator
+        .issue_offer("box", Role::Worker, Timestamp(1_000_000))
+        .unwrap();
+    device.accept_offer(offer);
+    let update = DeviceControl::Update {
+        version: "2.0.0".to_owned(),
+    };
+    exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(0))
+        .await
+        .unwrap();
+
+    for (attempt, failure) in [Some("checksum mismatch".to_owned()), None]
+        .into_iter()
+        .enumerate()
+    {
+        coordinator.order_control(&node, update.clone()).unwrap();
+        exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(1))
+            .await
+            .unwrap();
+        let order = device.take_control().unwrap();
+        assert_eq!(order.action, update, "attempt {attempt}");
+        exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(2))
+            .await
+            .unwrap();
+        assert!(device.take_control().is_none());
+        device.report_control(order.id, failure.clone());
+        exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(3))
+            .await
+            .unwrap();
+        let expected = failure.map_or(ControlState::Done, ControlState::Failed);
+        assert_eq!(
+            coordinator.control(&node).unwrap().map(|known| known.state),
+            Some(expected)
+        );
+    }
+}

@@ -1,5 +1,6 @@
 mod checkpoint;
 pub mod consensus;
+mod control;
 mod coordinator;
 mod device;
 mod durable;
@@ -17,6 +18,7 @@ pub use checkpoint::{
     Captured, Checkpoint, CheckpointError, RECOVERY_TARGET, TurnEvidence, capture, restore,
 };
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
+pub use control::{ControlState, Controlled};
 pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};
 pub use election::{Tick, Watchdog};
 pub use wire::{Follower, Peeked, Relay, Remote, Reply, Request, route, serve_replica};
@@ -44,4 +46,5 @@ const CAPABILITIES: &[&str] = &[
     CONSENT_GATE,
     orbist_protocol::STEERING,
     orbist_protocol::QUOTA_READER,
+    orbist_protocol::DEVICE_CONTROL,
 ];

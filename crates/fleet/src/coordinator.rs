@@ -6,9 +6,9 @@ use std::{
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_protocol::{
-    Advertisement, AttemptReport, AttemptState, Heartbeat, HomePin, IdentityProof, Message,
-    NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress, ProtocolError, ProtocolVersion,
-    Refusal, Role, Timestamp, Transcript, negotiate, nonce,
+    Advertisement, AttemptReport, AttemptState, DEVICE_CONTROL, Heartbeat, HomePin, IdentityProof,
+    Message, NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress, ProtocolError,
+    ProtocolVersion, Refusal, Role, Timestamp, Transcript, negotiate, nonce,
 };
 use orbist_store::{Change, Record, Scope, StoreError};
 use serde::{Deserialize, Serialize};
@@ -195,7 +195,14 @@ impl Coordinator {
                 self.check_session(session)?;
                 self.progress(session, attempt, steps)
             }
+            Message::ControlReport { id, failure } => {
+                self.check_session(session)?;
+                self.settle_control(&session.peer.node_key, id, failure)
+                    .map_err(unavailable)?;
+                Ok(self.next_for(session))
+            }
             Message::ProgressReport { .. }
+            | Message::Control(_)
             | Message::Challenge { .. }
             | Message::Welcome { .. }
             | Message::Refused { .. }
@@ -680,6 +687,9 @@ impl Coordinator {
                 session.offered.insert(attempt.clone());
                 Message::AssignmentOffer { attempt }
             }
+            _ if session.capabilities.contains(DEVICE_CONTROL) => self
+                .send_control(&session.peer.node_key)
+                .map_or(Message::Idle, Message::Control),
             _ => Message::Idle,
         }
     }

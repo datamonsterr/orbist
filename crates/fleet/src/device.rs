@@ -3,8 +3,9 @@ use std::{collections::BTreeMap, time::Duration};
 use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{
-    Advertisement, AttemptReport, AttemptState, DeviceKey, Envelope, Heartbeat, HomePin, Message,
-    PairingAccept, PairingOffer, Progress, ProtocolVersion, Refusal, Role, Transcript,
+    Advertisement, AttemptReport, AttemptState, ControlOrder, DeviceKey, Envelope, Heartbeat,
+    HomePin, Message, PairingAccept, PairingOffer, Progress, ProtocolVersion, Refusal, Role,
+    Transcript,
 };
 
 use orbist_store::{Scope, Store};
@@ -43,6 +44,8 @@ pub struct Device {
     free_slots: u32,
     sequence: u64,
     watched: Option<AttemptRef>,
+    control: Option<ControlOrder>,
+    control_report: Option<(u64, Option<String>)>,
     progress: Option<Progress>,
 }
 
@@ -63,6 +66,8 @@ impl Device {
             free_slots: 1,
             sequence: 0,
             watched: None,
+            control: None,
+            control_report: None,
             progress: None,
         }
     }
@@ -255,11 +260,19 @@ impl Device {
                 .collect(),
         });
         self.send(&mut connection, heartbeat).await?;
+        let mut reported = self.control_report.take();
         loop {
             let reply = match self.receive(&mut connection).await? {
-                Message::Idle => break,
+                Message::Idle => match reported.take() {
+                    Some((id, failure)) => Message::ControlReport { id, failure },
+                    None => break,
+                },
                 Message::AssignmentOffer { attempt } => self.start(attempt)?,
                 Message::ReconcileRequest { attempts } => self.report(attempts),
+                Message::Control(order) => {
+                    self.control = Some(order);
+                    break;
+                }
                 other => return Err(SessionError::from_reply(other)),
             };
             self.send(&mut connection, reply).await?;
@@ -273,6 +286,14 @@ impl Device {
             }
         }
         Ok(())
+    }
+
+    pub fn take_control(&mut self) -> Option<ControlOrder> {
+        self.control.take()
+    }
+
+    pub fn report_control(&mut self, id: u64, failure: Option<String>) {
+        self.control_report = Some((id, failure));
     }
 
     fn advertisement(&self) -> Advertisement {

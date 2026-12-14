@@ -1,4 +1,5 @@
 mod command;
+mod control;
 mod error;
 mod identity;
 mod message;
@@ -8,6 +9,7 @@ mod steering;
 mod version;
 
 pub use command::{Capture, Command, Order, RequestId};
+pub use control::{ControlOrder, DEVICE_CONTROL, DeviceControl};
 pub use error::{ProtocolError, Refusal};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
 pub use message::{

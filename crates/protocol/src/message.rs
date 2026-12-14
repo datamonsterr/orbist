@@ -1,3 +1,4 @@
+use crate::ControlOrder;
 use orbist_domain::tasks::AttemptRef;
 use serde::{Deserialize, Serialize};
 
@@ -96,6 +97,11 @@ pub enum Message {
         reports: Vec<AttemptReport>,
     },
     Idle,
+    Control(ControlOrder),
+    ControlReport {
+        id: u64,
+        failure: Option<String>,
+    },
     ProgressRequest {
         attempt: AttemptRef,
         steps: bool,

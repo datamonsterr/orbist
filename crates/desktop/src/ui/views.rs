@@ -35,7 +35,7 @@ fn task_row(crew: &Crewmate, id: &'static str, cx: &mut Context<Shell>) -> AnyEl
     let key = crew.key.clone();
     button(
         gpui::SharedString::from(format!("{id}-{}", crew.key)),
-        format!("Open task {} {}", crew.key, crew.title),
+        tr!("Open task {a0} {a1}", a0 = crew.key, a1 = crew.title),
     )
     .justify_start()
     .h(px(30.0))
@@ -110,28 +110,45 @@ pub fn start(typed: &str) -> Option<&'static str> {
     STARTS.get(number).map(|(text, _)| *text)
 }
 
+fn start_tile(
+    index: usize,
+    text: &'static str,
+    glyph: &'static str,
+    cx: &mut Context<Shell>,
+) -> impl IntoElement + use<> {
+    let number = (index + 1).to_string();
+    button(
+        ("start", index),
+        labelled(crate::locale::shown(text), &number),
+    )
+    .flex_col()
+    .gap(px(8.0))
+    .w(px(200.0))
+    .h(px(104.0))
+    .p(px(12.0))
+    .rounded(px(14.0))
+    .border_1()
+    .border_color(theme::hairline())
+    .child(icon(glyph, 22.0, theme::accent()))
+    .child(
+        div()
+            .text_size(size_of(12.5))
+            .text_center()
+            .child(crate::locale::shown(text)),
+    )
+    .child(keycap(number))
+    .on_click(cx.listener(move |shell, _, window, cx| {
+        shell.start_with(text, window, cx);
+    }))
+}
+
 pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let starts = STARTS.iter().enumerate().map(|(index, (text, glyph))| {
-        let number = (index + 1).to_string();
-        let text = *text;
-        button(("start", index), labelled(text, &number))
-            .flex_col()
-            .gap(px(8.0))
-            .w(px(200.0))
-            .h(px(104.0))
-            .p(px(12.0))
-            .rounded(px(14.0))
-            .border_1()
-            .border_color(theme::hairline())
-            .child(icon(glyph, 22.0, theme::accent()))
-            .child(div().text_size(size_of(12.5)).text_center().child(text))
-            .child(keycap(number))
-            .on_click(cx.listener(move |shell, _, window, cx| {
-                shell.start_with(text, window, cx);
-            }))
-    });
+    let starts = STARTS
+        .iter()
+        .enumerate()
+        .map(|(index, (text, glyph))| start_tile(index, text, glyph, cx));
     let tiles = div().flex().gap(px(10.0)).children(starts);
-    let migrate = button("migrate", "Move my projects over")
+    let migrate = button("migrate", tr!("Move my projects over"))
         .gap(px(6.0))
         .px(px(12.0))
         .h(px(30.0))
@@ -140,9 +157,9 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .border_color(theme::hairline())
         .text_size(size_of(12.5))
         .text_color(theme::muted())
-        .child("→ Move my projects over")
+        .child(tr!("→ Move my projects over"))
         .on_click(cx.listener(|shell, _, window, cx| {
-            shell.start_with("Move my projects over", window, cx);
+            shell.start_with(tr!("Move my projects over"), window, cx);
         }));
     let composer = div()
         .w(px(560.0))
@@ -161,7 +178,7 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .flex_1()
                 .child(Input::new(&shell.composer).appearance(false)),
         );
-    let hero = control("first-mate-hero", Role::Image, "First mate")
+    let hero = control("first-mate-hero", Role::Image, tr!("First mate"))
         .size(px(88.0))
         .rounded_full()
         .border_1()
@@ -182,20 +199,24 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .gap(px(14.0))
         .child(hero)
         .child(
-            control("greeting", Role::Heading, "What should we work on first?")
-                .text_size(size_of(32.0))
-                .child("What should we work on first?"),
+            control(
+                "greeting",
+                Role::Heading,
+                tr!("What should we work on first?"),
+            )
+            .text_size(size_of(32.0))
+            .child(tr!("What should we work on first?")),
         )
         .child(
             div()
                 .text_color(theme::muted())
-                .child("Tell me in the message box."),
+                .child(tr!("Tell me in the message box.")),
         )
         .child(
             div()
                 .text_size(size_of(11.0))
                 .text_color(theme::quiet())
-                .child("OR START WITH ONE:"),
+                .child(tr!("OR START WITH ONE:")),
         )
         .child(tiles)
         .child(div().w(px(560.0)).h(px(1.0)).bg(theme::hairline()))
@@ -205,7 +226,7 @@ pub fn greeting(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             div()
                 .text_size(size_of(11.5))
                 .text_color(theme::quiet())
-                .child("1–3 pick a start"),
+                .child(tr!("1–3 pick a start")),
         )
         .into_any_element()
 }
@@ -249,10 +270,10 @@ fn crew_pod_dot(state: CrewState) -> AnyElement {
 pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement {
     let members = crew(shell);
     let (label, title, glyph) = match panel {
-        Panel::Activity => ("Activity panel", "Activity", "activity"),
-        Panel::Tasks => ("Tasks panel", "Tasks", "board"),
+        Panel::Activity => (tr!("Activity panel"), tr!("Activity"), "activity"),
+        Panel::Tasks => (tr!("Tasks panel"), tr!("Tasks"), "board"),
     };
-    let chevron = button("collapse-panel", format!("Collapse {title}"))
+    let chevron = button("collapse-panel", tr!("Collapse {title}", title = title))
         .size(px(20.0))
         .text_size(size_of(10.0))
         .child("▾")
@@ -269,9 +290,12 @@ pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement
                 .child(heading(title)),
         );
     if panel == Panel::Tasks {
-        let tooltip = format!("Search tasks, {}", shell.keymap.keycap(Command::FindTask));
+        let tooltip = tr!(
+            "Search tasks, {a0}",
+            a0 = shell.keymap.keycap(Command::FindTask)
+        );
         header = header.children(marks(&members)).child(
-            button("find-task", "Find a task")
+            button("find-task", tr!("Find a task"))
                 .aria_description(tooltip)
                 .size(px(22.0))
                 .child(icon("search", 12.0, theme::quiet()))

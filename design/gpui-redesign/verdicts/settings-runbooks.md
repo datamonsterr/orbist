@@ -1,13 +1,12 @@
 # settings-runbooks
 
-Verdict: fail
-Score: 70
-Majors: 1
-Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
+Verdict: pass
+Score: 92
+Majors: 0
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-1. Folder section (board: Folder heading, Your runbooks folder, ~/Orbist/runbooks, Open folder button at the bottom): not in the frame. The extra Remember this block pushes the page past the 1720 frame, so the Folder section is not shown at all. Major.
-2. Yours (board: Release checklist, Weekly tidy and a dashed Make your own tile, fully visible): capture is cut off mid-card after the card titles, so descriptions, View links and the dashed tile are truncated. Major only in combination with item 1; Minor on its own.
-3. Remember this block (not on board): extra, readable, Approve and Dismiss buttons. Extra, not a defect. It displaces the built-in grid by about 400 px.
-4. Header (board: count 18 built in, 2 yours aligned with the subtitle row): capture puts the count on the title row. Minor.
-5. Icons: Moving from kunchenguid uses a chevron, Advanced architecture and Lessons differ from board glyphs. Minor.
-6. Matches: 18 built-in cards with icon tile, switch top right, title, description, View chevron, experimental badge in ember on Advanced architecture and Formal verification, switch states readable by knob position.
+1. Tile icons for Common workflows, Moving from kunchenguid/firstmate, Advanced architecture and Lessons differ from the board. Minor.
+2. Card text wrap and title widths differ slightly (e.g. Moving from kunchenguid/ firstmate breaks at the slash). Minor.
+3. Header (board: subtitle directly under title, count line at subtitle height): capture puts the count line beside the title and a larger gap before the subtitle. Minor.
+4. Extra Remember this? proposal block below Folder (not on board, allowed by the repeated-feedback suggestion rule in design.md Cards and notes). Not a defect.
+5. Matches: 3-column tile grid with a switch each, View links, experimental tags in ember Mono, Yours tiles with dashed Make your own, Folder row with Open folder.

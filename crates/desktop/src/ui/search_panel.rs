@@ -52,7 +52,7 @@ fn hints() -> gpui::Div {
                 .text_right()
                 .text_size(size_of(12.0))
                 .text_color(theme::quiet())
-                .child("Click a row to select it"),
+                .child(tr!("Click a row to select it")),
         )
 }
 
@@ -75,7 +75,7 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
                 .px(px(10.0))
                 .pt(px(6.0))
                 .pb(px(2.0))
-                .child(heading(group.title)),
+                .child(heading(crate::locale::shown(group.title))),
         );
         for entry in group.entries {
             let position = index;
@@ -140,7 +140,7 @@ fn results(shell: &Shell, cx: &mut Context<Shell>) -> gpui::Stateful<gpui::Div> 
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let panel = control("search-panel", Role::Dialog, "Search")
+    let panel = control("search-panel", Role::Dialog, tr!("Search"))
         .w(px(760.0))
         .mt(px(96.0))
         .max_h(px(720.0))

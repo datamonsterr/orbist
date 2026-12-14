@@ -17,7 +17,7 @@ fn session(index: usize, trace: &Trace, chosen: bool, cx: &mut Context<Shell>) -
         .find(|known| known.name() == trace.provider)
         .map_or("marks/pi.svg", Provider::mark_path);
     act(
-        format!("Session {}", trace.key),
+        tr!("Session {a0}", a0 = trace.key),
         Intent::Watch(trace.key.clone(), index),
         cx,
     )
@@ -62,7 +62,7 @@ fn call(call: &Call) -> AnyElement {
         theme::muted()
     };
     let args = mask(&call.args);
-    let failed = if call.failed { ", failed" } else { "" };
+    let failed = if call.failed { tr!(", failed") } else { "" };
     label(format!("{} {args}{failed}", call.tool))
         .flex()
         .items_center()
@@ -102,7 +102,7 @@ fn turn(number: usize, message: &str, turn: &Turn) -> AnyElement {
                         .flex_1()
                         .text_size(size_of(12.0))
                         .text_color(theme::quiet())
-                        .child(format!("Turn {number}")),
+                        .child(tr!("Turn {number}", number = number)),
                 )
                 .child(
                     div()
@@ -114,12 +114,16 @@ fn turn(number: usize, message: &str, turn: &Turn) -> AnyElement {
                 .child(mono(turn.tokens.clone(), 11.5).text_color(theme::muted())),
         )
         .child(
-            label(format!("Turn {number}: {message}"))
-                .flex()
-                .items_center()
-                .gap(px(8.0))
-                .child(icon("msg", 12.0, theme::muted()))
-                .child(div().text_size(size_of(13.5)).child(message.to_owned())),
+            label(tr!(
+                "Turn {number}: {message}",
+                number = number,
+                message = message
+            ))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(icon("msg", 12.0, theme::muted()))
+            .child(div().text_size(size_of(13.5)).child(message.to_owned())),
         )
         .children(turn.calls.iter().map(call))
         .into_any_element()
@@ -140,13 +144,17 @@ fn detail(trace: &Trace, state: &PageState, cx: &mut Context<Shell>) -> AnyEleme
         .child(mono(trace.key.clone(), 15.0))
         .child(mono(trace.model.clone(), 12.0).text_color(theme::quiet()))
         .child(div().flex_1())
-        .child(mono(format!("{} in", trace.input), 12.0))
-        .child(mono(format!("{} out", trace.output), 12.0))
+        .child(mono(tr!("{a0} in", a0 = trace.input), 12.0))
+        .child(mono(tr!("{a0} out", a0 = trace.output), 12.0))
         .child(mono(trace.duration.clone(), 12.0).text_color(theme::quiet()));
     let status = watching.then(|| {
-        let name = if watched.paused { "Resume" } else { "Pause" };
+        let name = if watched.paused {
+            tr!("Resume")
+        } else {
+            tr!("Pause")
+        };
         let text = watched.status();
-        row(format!("Status: {text}"))
+        row(tr!("Status: {text}", text = text))
             .min_h(px(34.0))
             .py(px(4.0))
             .child(
@@ -157,7 +165,7 @@ fn detail(trace: &Trace, state: &PageState, cx: &mut Context<Shell>) -> AnyEleme
                     .child(text),
             )
             .child(outline(
-                format!("Status: {name}"),
+                tr!("Status: {name}", name = name),
                 name,
                 Intent::PauseWatching,
                 cx,
@@ -233,14 +241,14 @@ pub fn view(
         .map(|(index, trace)| session(index, trace, trace.key == key, cx))
         .collect();
     let notice = card().child(
-        row("Only in development and alpha builds")
+        row(tr!("Only in development and alpha builds"))
             .min_h(px(40.0))
             .child(icon("flask", 15.0, theme::quiet()))
             .child(
                 div()
                     .flex_1()
                     .text_size(size_of(13.0))
-                    .child("Only in development and alpha builds"),
+                    .child(tr!("Only in development and alpha builds")),
             )
             .child(icon("chevron", 11.0, theme::quiet())),
     );
@@ -256,14 +264,14 @@ pub fn view(
                 .p(px(8.0))
                 .border_r_1()
                 .border_color(theme::hairline())
-                .child(div().p(px(6.0)).child(heading("Sessions")))
+                .child(div().p(px(6.0)).child(heading(tr!("Sessions"))))
                 .children(sessions),
         )
         .when_some(current, |joined, trace| {
             joined.child(detail(trace, state, cx))
         });
     Some((
-        Head::new("Observe", "Watch a session turn by turn."),
+        Head::new(tr!("Observe"), tr!("Watch a session turn by turn.")),
         vec![notice.into_any_element(), joined.into_any_element()],
     ))
 }

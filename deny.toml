@@ -14,6 +14,7 @@ allow = [
 exceptions = [
     { crate = "ar_archive_writer", allow = ["Apache-2.0 WITH LLVM-exception"] },
     { crate = "managed", allow = ["0BSD"] },
+    { crate = "ksni", allow = ["Unlicense"] },
     { crate = "smoltcp", allow = ["0BSD"] },
     { crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] },
     { allow = ["0BSD"], crate = "enum-iterator" },

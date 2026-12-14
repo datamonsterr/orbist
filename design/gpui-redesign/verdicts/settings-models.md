@@ -3,11 +3,11 @@
 Verdict: pass
 Score: 93
 Majors: 0
-Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-1. Levels hint copy (board: Mono, e.g. "Try gpt-5.5-mini first"): capture sets the hint in Space Grotesk, though it is model data. Minor.
-2. Premium row (board: title in ice-cyan accent): capture keeps it neutral. Minor.
-3. Task routing table (board: reasoning as borderless text with chevron, wide bordered model dropdowns): capture uses bordered chips sized to content for both. Minor.
-4. Web search value and Compare on trailing action (board: "Built in Add search service" close together): capture spaces them wider and Edit is accented. Minor.
-5. Row icons: Fix, Summarize, Global instructions use different glyphs than the board. Minor.
-6. Matches: tabs with Models active, Levels with dropdowns and Low/Medium/High segmented controls, Helpers, Routing mode segmented, Kind of task table, Limits with dollar field, switch on cyan, Devices ember dot.
+1. Levels hint (board: Mono, e.g. "Try gpt-5.5-mini first"): capture sets hints in Space Grotesk though they carry model names. Minor.
+2. Premium row (board: title in ice-cyan): capture keeps it neutral. Minor.
+3. Task routing table (board: wide bordered model dropdowns, reasoning as borderless text with chevron): capture uses content-sized bordered chips for both. Minor.
+4. Web search and Compare on trailing values (board: value and action close together, Edit neutral): capture spaces them wider and Edit is plain. Minor.
+5. Row icons for Fix, Summarize and Global instructions differ from the board. Minor.
+6. Matches: four level rows with solids, level segmented control, Helpers, Routing mode Active/Preview/Upstream, Limits with Mono 5.00 and switch.

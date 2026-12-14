@@ -1,8 +1,7 @@
 use crate::flows::{Enrollment, Observe, Profile, Scale, Workload, observe_available};
-use crate::model::Provider;
 use crate::sources::{
     APP_FONTS, AccountChange, Appearance, CODE_FONTS, DeviceAction, LANGUAGES, ModelSlot,
-    ProjectChange, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, Visibility,
+    ProjectChange, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -109,6 +108,8 @@ pub enum Intent {
     ShowCommand(String),
     ShowActions(String),
     CyclePanel(String),
+    MovePanel(String, bool, bool),
+    RemovePanel(String),
     ResetPanels,
     ToggleRunbook(String),
     ApproveProposal,
@@ -129,122 +130,6 @@ pub enum Intent {
     Approve(usize, String),
     Watch(String, usize),
     PauseWatching,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Control {
-    Switch(bool, Intent),
-    Choice(Vec<(String, Intent)>, usize),
-    Button(String, Intent),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Row {
-    pub icon: &'static str,
-    pub label: String,
-    pub value: String,
-    pub hint: String,
-    pub controls: Vec<Control>,
-    pub share: Option<u8>,
-    pub stepped: bool,
-    pub tick: Option<u8>,
-    pub pod: Option<Provider>,
-    pub dashed: bool,
-    pub health: Option<bool>,
-    pub alert: bool,
-    pub open: Option<Intent>,
-}
-
-impl Row {
-    fn new(icon: &'static str, label: impl Into<String>, value: impl Into<String>) -> Self {
-        Self {
-            icon,
-            label: label.into(),
-            value: value.into(),
-            hint: String::new(),
-            controls: Vec::new(),
-            share: None,
-            stepped: false,
-            tick: None,
-            pod: None,
-            dashed: false,
-            health: None,
-            alert: false,
-            open: None,
-        }
-    }
-
-    fn hint(mut self, hint: impl Into<String>) -> Self {
-        self.hint = hint.into();
-        self
-    }
-
-    fn control(mut self, control: Control) -> Self {
-        self.controls.push(control);
-        self
-    }
-
-    fn button(self, name: &str, intent: Intent) -> Self {
-        self.control(Control::Button(name.to_owned(), intent))
-    }
-
-    #[must_use]
-    pub fn spoken(&self) -> String {
-        if self.value.is_empty() {
-            self.label.clone()
-        } else {
-            format!("{}: {}", self.label, self.value)
-        }
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Figure {
-    Window(Vec<Visibility>, Vec<Visibility>),
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Block {
-    pub heading: String,
-    pub tiles: bool,
-    pub rows: Vec<Row>,
-    pub figure: Option<Figure>,
-}
-
-fn list(heading: &str, rows: Vec<Row>) -> Block {
-    Block {
-        heading: heading.to_owned(),
-        tiles: false,
-        rows,
-        figure: None,
-    }
-}
-
-fn drawn(heading: &str, figure: Figure) -> Block {
-    Block {
-        figure: Some(figure),
-        ..list(heading, Vec::new())
-    }
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Page {
-    pub title: String,
-    pub lede: String,
-    pub blocks: Vec<Block>,
-    pub split: bool,
-}
-
-fn page(title: impl Into<String>, lede: &str, blocks: Vec<Block>) -> Page {
-    Page {
-        title: title.into(),
-        lede: lede.to_owned(),
-        blocks: blocks
-            .into_iter()
-            .filter(|block| !block.rows.is_empty() || block.figure.is_some())
-            .collect(),
-        split: false,
-    }
 }
 
 #[derive(Clone, Debug)]
@@ -371,6 +256,8 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::Pause(name, paused) => sources.set_paused(name, *paused),
         Intent::CyclePanel(name) => sources.cycle_panel(name),
         Intent::ResetPanels => sources.reset_panels(),
+        Intent::MovePanel(name, right, bottom) => sources.move_panel(name, *right, *bottom),
+        Intent::RemovePanel(name) => sources.remove_panel(name),
         Intent::ToggleRunbook(name) => sources.toggle_runbook(name),
         Intent::ApproveProposal => sources.approve_proposal(None),
         Intent::ApproveWording(wording) => sources.approve_proposal(Some(wording)),
@@ -427,6 +314,7 @@ fn look(intent: &Intent, sources: &dyn SettingsSources) -> Effect {
                 .copied()
                 .unwrap_or("English")
                 .clone_into(&mut appearance.language);
+            crate::locale::choose(&appearance.language);
         }),
         Intent::Size(size) => {
             change(sources, |appearance| appearance.scale = *size);
@@ -514,6 +402,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Pause(..)
         | Intent::CyclePanel(..)
         | Intent::ResetPanels
+        | Intent::MovePanel(..)
+        | Intent::RemovePanel(..)
         | Intent::ToggleRunbook(..)
         | Intent::ApproveProposal
         | Intent::ApproveWording(..)
@@ -548,71 +438,4 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::SaveSecret => {}
     }
     Effect::None
-}
-
-#[must_use]
-pub fn build(sources: &dyn SettingsSources, state: &PageState) -> Option<Page> {
-    Some(match state.tab {
-        SettingsTab::General
-        | SettingsTab::Appearance
-        | SettingsTab::Keyboard
-        | SettingsTab::Intelligence
-        | SettingsTab::Models
-        | SettingsTab::Routing
-        | SettingsTab::Limits
-        | SettingsTab::Usage
-        | SettingsTab::Runbooks
-        | SettingsTab::Automation
-        | SettingsTab::AutomationRule(_)
-        | SettingsTab::Integrations
-        | SettingsTab::Secrets
-        | SettingsTab::Devices
-        | SettingsTab::Projects
-        | SettingsTab::ProjectPage(_)
-        | SettingsTab::Observe => return None,
-        SettingsTab::Panels => panels(sources),
-    })
-}
-
-fn panels(sources: &dyn SettingsSources) -> Page {
-    let entries = sources.panel_entries();
-    let side = |right: bool| {
-        entries
-            .iter()
-            .filter(|panel| panel.right == right)
-            .map(|panel| panel.visibility)
-            .collect::<Vec<_>>()
-    };
-    let rail = |right: bool| {
-        entries
-            .iter()
-            .filter(|panel| panel.right == right)
-            .map(|panel| {
-                let side = if right { "right rail" } else { "left rail" };
-                Row::new(
-                    "monitor",
-                    &panel.name,
-                    format!("{side}, {}", panel.visibility.name()),
-                )
-                .hint(panel.empty_note.clone().unwrap_or_default())
-                .button(
-                    panel.visibility.name(),
-                    Intent::CyclePanel(panel.name.clone()),
-                )
-            })
-            .collect()
-    };
-    page(
-        "Panels",
-        "Choose what stays beside the first mate.",
-        vec![
-            drawn("Window", Figure::Window(side(false), side(true))),
-            list("Left", rail(false)),
-            list("Right", rail(true)),
-            list(
-                "Defaults",
-                vec![Row::new("general", "Layout", "").button("Reset panels", Intent::ResetPanels)],
-            ),
-        ],
-    )
 }

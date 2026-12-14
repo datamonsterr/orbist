@@ -3,11 +3,11 @@
 Verdict: pass
 Score: 85
 Majors: 0
-Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-1. Composer (board: "Reply" field): reads "Your own answer"; conversation view should read Reply. Severity: minor.
-2. User bubble (board: shrink-to-fit, right aligned): bubble is wide, violet-tinted. Severity: minor.
-3. Segmented toggle (board: outlined pill, selected filled): Everything selected with fill only, no outline. Severity: minor.
-4. Outcome quotes are straight, board uses curly. Severity: minor.
-5. Esc keycap below the field has no board counterpart. Severity: minor.
-6. Matches: Everything / Cards toggle, assistant line with mark, card rows with kind icon and mono outcome or "Waiting on you", no embedded card.
+1. View switch and Everything/Cards segment (Stg-Stack, Conversation column): present, Conversation selected with Alt+3. Severity: none.
+2. Thread (board): right-aligned user bubble, first-mate line with its mark, answered or waiting card rows with mono status ('Chose ...', 'Waiting on you'). Present. Severity: none.
+3. Status quotes use straight quotes in mono ('Pair one computer now'); board uses curly quotes. Severity: minor.
+4. Reply row reads 'Your own answer' with Enter keycap; board 'Reply'. Severity: minor.
+5. Esc keycap centred under the reply row instead of the board's absence of one. Severity: minor.
+6. Empty space above the thread is larger than on the board; user bubble has a violet tint like the board. Severity: minor.

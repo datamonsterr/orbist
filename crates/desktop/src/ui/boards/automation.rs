@@ -41,7 +41,7 @@ fn pill(text: &str) -> AnyElement {
 fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
     let on = rule.state() == "On";
     let when = if rule.state() == "Draft" && rule.name != "Morning review" {
-        "Draft".to_owned()
+        tr!("Draft").to_owned()
     } else {
         rule.next_run.clone()
     };
@@ -53,7 +53,7 @@ fn entry(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
         rule.state()
     );
     let open = act(
-        format!("{}: Open", rule.name),
+        tr!("{a0}: Open", a0 = rule.name),
         Intent::Open(SettingsTab::AutomationRule(index)),
         cx,
     )
@@ -100,15 +100,15 @@ fn kept(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .child(titled(process.name.clone(), process.checked.clone()))
             .child(pill(&process.computer))
             .child(outline(
-                format!("{}: Check", process.name),
-                "Check",
+                tr!("{a0}: Check", a0 = process.name),
+                tr!("Check"),
                 Intent::CheckProcess(process.name.clone()),
                 cx,
             ))
             .child(
                 outline(
-                    format!("{}: Remove", process.name),
-                    "Remove",
+                    tr!("{a0}: Remove", a0 = process.name),
+                    tr!("Remove"),
                     Intent::RemoveProcess(process.name),
                     cx,
                 )
@@ -118,13 +118,16 @@ fn kept(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .into_any_element()
         })
         .collect();
-    Some(section("Kept running", divided(rows)))
+    Some(section(tr!("Kept running"), divided(rows)))
 }
 
 pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let rules = shell.sources().rules();
     let all_paused = !rules.is_empty() && rules.iter().all(|rule| rule.paused);
-    let mut head = Head::new("Automation", "Work your first mate starts on its own.");
+    let mut head = Head::new(
+        tr!("Automation"),
+        tr!("Work your first mate starts on its own."),
+    );
     let pause = if all_paused {
         Intent::ResumeAll
     } else {
@@ -134,19 +137,19 @@ pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
         div()
             .text_size(size_of(13.0))
             .text_color(theme::muted())
-            .child("Pause all")
+            .child(tr!("Pause all"))
             .into_any_element(),
-        switch("Pause all", all_paused, pause, cx),
+        switch(tr!("Pause all"), all_paused, pause, cx),
     ];
     let wanted = shell.forms.search.read(cx).value().to_lowercase();
-    let search = field("Search automations", &shell.forms.search)
+    let search = field(tr!("Search automations"), &shell.forms.search)
         .flex_1()
         .flex()
         .items_center()
         .gap(px(8.0));
     let new = act(
-        "New automation",
-        Intent::Ask("Create an automation that ".to_owned()),
+        tr!("New automation"),
+        Intent::Ask(tr!("Create an automation that ").to_owned()),
         cx,
     )
     .h(px(34.0))
@@ -157,7 +160,7 @@ pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     .bg(theme::accent_fill())
     .text_size(size_of(13.0))
     .child(icon("plus", 13.0, theme::text()))
-    .child("New automation")
+    .child(tr!("New automation"))
     .child(keycap("N"));
     let rows: Vec<_> = rules
         .iter()
@@ -172,7 +175,7 @@ pub fn list(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
             .child(search)
             .child(new)
             .into_any_element(),
-        section("Automations", divided(rows)),
+        section(tr!("Automations"), divided(rows)),
     ];
     body.extend(kept(shell, cx));
     (head, body)
@@ -183,23 +186,27 @@ const TABS: [&str; 3] = ["Setup", "History", "Notes"];
 fn tabs(current: usize, cx: &mut Context<Shell>) -> AnyElement {
     let items = TABS.into_iter().enumerate().map(|(index, name)| {
         let chosen = index == current;
-        act(format!("Tab: {name}"), Intent::RuleTab(index), cx)
-            .h(px(34.0))
-            .px(px(4.0))
-            .rounded(px(0.0))
-            .border_b_1()
-            .border_color(if chosen {
-                theme::accent()
-            } else {
-                theme::clear()
-            })
-            .text_size(size_of(14.0))
-            .text_color(if chosen {
-                theme::text()
-            } else {
-                theme::quiet()
-            })
-            .child(name)
+        act(
+            tr!("Tab: {name}", name = crate::locale::shown(name)),
+            Intent::RuleTab(index),
+            cx,
+        )
+        .h(px(34.0))
+        .px(px(4.0))
+        .rounded(px(0.0))
+        .border_b_1()
+        .border_color(if chosen {
+            theme::accent()
+        } else {
+            theme::clear()
+        })
+        .text_size(size_of(14.0))
+        .text_color(if chosen {
+            theme::text()
+        } else {
+            theme::quiet()
+        })
+        .child(name)
     });
     div()
         .flex()
@@ -247,14 +254,14 @@ fn form(
             .collect::<Vec<_>>()
     };
     let every = dropdown(
-        "Frequency",
+        tr!("Frequency"),
         frequency,
         choose(&FREQUENCIES, crate::sources::RuleChoice::Frequency),
         state,
         cx,
     );
     let zone = dropdown(
-        "Time zone",
+        tr!("Time zone"),
         &rule.zone,
         choose(&ZONES, crate::sources::RuleChoice::Zone),
         state,
@@ -268,19 +275,19 @@ fn form(
         .collect();
     let names: Vec<&str> = projects.iter().map(String::as_str).collect();
     let project = dropdown(
-        "Project",
+        tr!("Project"),
         &rule.project,
         choose(&names, crate::sources::RuleChoice::Project),
         state,
         cx,
     );
-    let time = field("Time", &shell.forms.time).w(px(110.0));
+    let time = field(tr!("Time"), &shell.forms.time).w(px(110.0));
     let when = div()
         .flex()
         .items_center()
         .gap(px(10.0))
         .child(every)
-        .child(div().text_color(theme::quiet()).child("at"))
+        .child(div().text_color(theme::quiet()).child(tr!("at")))
         .child(time)
         .child(zone)
         .into_any_element();
@@ -290,27 +297,27 @@ fn form(
         .gap(px(12.0))
         .child(project)
         .child(div().flex_1())
-        .child(heading("Minutes between runs"))
-        .child(field("Minutes between runs", &shell.forms.minutes).w(px(80.0)))
+        .child(heading(tr!("Minutes between runs")))
+        .child(field(tr!("Minutes between runs"), &shell.forms.minutes).w(px(80.0)))
         .into_any_element();
     card()
         .p(px(16.0))
         .gap(px(16.0))
-        .child(formed("When", when))
+        .child(formed(tr!("When"), when))
         .child(formed(
-            "What happens",
-            field("What happens", &shell.forms.what)
+            tr!("What happens"),
+            field(tr!("What happens"), &shell.forms.what)
                 .flex_1()
                 .into_any_element(),
         ))
         .child(formed(
-            "Only if",
-            field("Only if", &shell.forms.only_if)
+            tr!("Only if"),
+            field(tr!("Only if"), &shell.forms.only_if)
                 .flex_1()
                 .into_any_element(),
         ))
         .child(div().h(px(1.0)).bg(theme::hairline()))
-        .child(formed("Project", minutes))
+        .child(formed(tr!("Project"), minutes))
         .into_any_element()
 }
 
@@ -330,7 +337,15 @@ fn week(rule: &Rule) -> AnyElement {
         .into_iter()
         .filter(|day| every == "every day" || every.ends_with(day))
         .collect();
-    let spoken = format!("Runs on {} at {time}", runs.join(", "));
+    let spoken = tr!(
+        "Runs on {a0} at {time}",
+        a0 = runs
+            .iter()
+            .map(|day| crate::locale::shown(day))
+            .collect::<Vec<_>>()
+            .join(", "),
+        time = time
+    );
     let days = WEEK.into_iter().enumerate().map(|(index, day)| {
         let on = runs.contains(&day);
         let today = index == 0;
@@ -348,7 +363,13 @@ fn week(rule: &Rule) -> AnyElement {
                     } else {
                         theme::quiet()
                     })
-                    .child(day.get(..3).unwrap_or(day).to_uppercase()),
+                    .child(
+                        crate::locale::shown(day)
+                            .chars()
+                            .take(3)
+                            .collect::<String>()
+                            .to_uppercase(),
+                    ),
             )
             .child(
                 div()
@@ -408,15 +429,15 @@ fn exact(rule: &Rule, state: &PageState) -> AnyElement {
     card()
         .p(px(16.0))
         .gap(px(10.0))
-        .child(line("Exact text", declared))
-        .children(preview.map(|preview| line("Preview", preview)))
-        .child(line("State", rule.state().to_owned()))
+        .child(line(tr!("Exact text"), declared))
+        .children(preview.map(|preview| line(tr!("Preview"), preview)))
+        .child(line(tr!("State"), rule.state().to_owned()))
         .into_any_element()
 }
 
 fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
     let turn_on = (rule.state() != "On").then(|| {
-        act("Turn on", Intent::TurnOn(index), cx)
+        act(tr!("Turn on"), Intent::TurnOn(index), cx)
             .h(px(34.0))
             .px(px(16.0))
             .rounded(px(10.0))
@@ -424,32 +445,32 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
             .border_color(theme::accent())
             .bg(theme::accent_fill())
             .text_size(size_of(13.0))
-            .child("Turn on…")
+            .child(tr!("Turn on…"))
             .child(keycap(if cfg!(target_os = "macos") {
                 "⌘⏎"
             } else {
-                "Ctrl ⏎"
+                tr!("Ctrl ⏎")
             }))
     });
     div()
         .flex()
         .gap(px(10.0))
         .child(outline(
-            "Preview",
-            "Preview",
+            tr!("Preview"),
+            tr!("Preview"),
             Intent::PreviewRule(index),
             cx,
         ))
         .child(outline(
-            "Save draft",
-            "Save draft",
+            tr!("Save draft"),
+            tr!("Save draft"),
             Intent::SaveRule(index),
             cx,
         ))
         .children(turn_on)
         .child(div().flex_1())
         .child(
-            outline("Delete", "Delete", Intent::DeleteRule(index), cx)
+            outline(tr!("Delete"), tr!("Delete"), Intent::DeleteRule(index), cx)
                 .border_color(theme::danger_edge())
                 .text_color(theme::lava())
                 .child(icon("trash", 13.0, theme::lava())),
@@ -460,10 +481,10 @@ fn actions(index: usize, rule: &Rule, cx: &mut Context<Shell>) -> AnyElement {
 fn history(shell: &Shell, index: usize) -> AnyElement {
     let runs = shell.sources().history(index);
     if runs.is_empty() {
-        return label("No runs yet")
+        return label(tr!("No runs yet"))
             .text_size(size_of(13.0))
             .text_color(theme::quiet())
-            .child("No runs yet")
+            .child(tr!("No runs yet"))
             .into_any_element();
     }
     divided(runs.into_iter().map(|(day, what)| {
@@ -483,7 +504,7 @@ pub fn rule(
 ) -> Option<(Head, Vec<AnyElement>)> {
     let rule = shell.sources().rules().into_iter().nth(index)?;
     let mut head = Head::new(rule.name.clone(), "");
-    head.back = Some(("Automation", Intent::Open(SettingsTab::Automation)));
+    head.back = Some((tr!("Automation"), Intent::Open(SettingsTab::Automation)));
     head.beside = vec![state_dot(&rule), pill(&rule.project)];
     head.actions = vec![
         div()
@@ -506,7 +527,7 @@ pub fn rule(
         }
         _ => {
             body.push(form(shell, index, &rule, state, cx));
-            body.push(section("Next 7 days", week(&rule)));
+            body.push(section(tr!("Next 7 days"), week(&rule)));
             body.push(exact(&rule, state));
             body.push(actions(index, &rule, cx));
         }

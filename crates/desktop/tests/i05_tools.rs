@@ -115,6 +115,6 @@ fn panels_cycle_their_visibility(cx: &mut TestAppContext) {
     assert_seen(cx, &["Standup notes: right rail, Hidden"]);
     click(cx, "Standup notes: Hidden");
     assert_seen(cx, &["Standup notes: right rail, Shown"]);
-    click(cx, "Layout: Reset panels");
+    click(cx, "Reset to defaults: Reset");
     assert_seen(cx, &["Standup notes: right rail, Hidden"]);
 }

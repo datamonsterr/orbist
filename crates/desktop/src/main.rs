@@ -1,12 +1,34 @@
 use std::process::ExitCode;
 use std::rc::Rc;
+use std::sync::Arc;
 
-use gpui::{AppContext, Bounds, WindowBounds, WindowOptions, px, size};
+use anyhow::Context as _;
+use gpui::{AppContext, Bounds, Global, WindowBounds, WindowOptions, px, size};
 use gpui_component::{Root, TitleBar};
 use orbist_desktop::assets::{Assets, load_fonts};
+use orbist_desktop::brand;
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::os_motion::reduced_motion;
 use orbist_desktop::ui::{self, Motion, Shell};
+use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+
+struct Tray {
+    _icon: TrayIcon,
+}
+
+impl Global for Tray {}
+
+fn tray() -> anyhow::Result<TrayIcon> {
+    let template = brand::tray_icon(32, [233, 238, 248]).context("cannot draw the icon")?;
+    let (width, height) = template.dimensions();
+    let icon = Icon::from_rgba(template.into_raw(), width, height)?;
+    let builder = TrayIconBuilder::new().with_tooltip("Orbist");
+    #[cfg(target_os = "macos")]
+    let builder = builder.with_icon_templated(icon);
+    #[cfg(not(target_os = "macos"))]
+    let builder = builder.with_icon(icon);
+    Ok(builder.build()?)
+}
 
 fn run_window() {
     gpui_platform::application().with_assets(Assets).run(|cx| {
@@ -20,6 +42,7 @@ fn run_window() {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitleBar::title_bar_options()),
             window_decorations: Some(gpui::WindowDecorations::Client),
+            icon: brand::app_icon(256).map(Arc::new),
             app_id: Some("orbist".to_owned()),
             ..Default::default()
         };
@@ -35,6 +58,10 @@ fn run_window() {
             shell.update(cx, |shell, cx| shell.sync_focus(window, cx));
             cx.new(|cx| Root::new(shell, window, cx))
         });
+        match tray() {
+            Ok(tray) => cx.set_global(Tray { _icon: tray }),
+            Err(error) => eprintln!("Cannot show the tray icon: {error:#}"),
+        }
         cx.spawn(async move |cx| {
             if let Err(error) = opened.await {
                 eprintln!("Cannot open the window: {error}");

@@ -1,14 +1,12 @@
 # settings-projects
 
 Verdict: pass
-Score: 90
+Score: 88
 Majors: 0
-Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-Previous major resolved: project rows now show the initial tile, Mono path, repository count, delivery icon, and cyan and ember count dots with a chevron.
-
-1. Close (board: accent-outline Close button beside the title, vertically centred on the title block): present, sits higher than the board's subtitle line. Severity: minor.
-2. Add project (board: six tiles): all six present (Find a repo, Paste a GitHub link, Folder on this computer, New project, Migrate, Task key). Find a repo glow matches. Severity: minor (icon box slightly larger).
-3. Where they live (board: New projects go in, ~/code, Choose folder, Use default): present; label is bolder than the board. Severity: minor.
-4. Row geometry: rows slightly taller with different sample data; fieldnotes row has no delivery icon (fixture). Severity: minor.
-5. Matches: tab column with Projects as the one accent, Find a setting, Devices dot, Mono paths and counts, tokens, sentence case, no emoji.
+1. Close button (board: accent-outline Close sitting lower, level with the subtitle): capture sits level with the title. Severity: minor.
+2. Rows (board: four projects with initial tile, Mono path, repo count, delivery icon, cyan and ember dots): capture shows three with the same anatomy; the fieldnotes row has no delivery icon. Fixture data. Severity: minor.
+3. Add project (board: six tiles): all six present in two columns, Find a repo with cyan outline, Task key input with Mono INF. Tile icon boxes slightly smaller. Severity: minor.
+4. Where they live row (board: folder icon, New projects go in, ~/work, Choose folder, Use default): present. Severity: none.
+5. Matches: spaced-caps section labels, nav with Projects accent and Devices ember dot, tokens, Space Grotesk, Mono paths, no emoji. Extra Observe nav item is not a defect.

@@ -1,15 +1,13 @@
 # settings-appearance
 
 Verdict: pass
-Score: 90
+Score: 84
 Majors: 0
-Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-Previous majors resolved: Fonts section (App, Reading, Code with Change), full Ambient music section (Style, Yours, Describe your own, Volume, Pause) and theme preview tiles with tick on Dark and "Make my own" tile are now present.
-
-1. Row icons (board: distinct glyph per row): rows in Language, Appearance, Fonts and Ambient music carry no icons. Severity: minor.
-2. Appearance rows: "Reduce motion" added beyond the board (extra, not a defect); Language row has a hint line and no globe. Severity: minor.
-3. Theme tiles (board: mini window with sidebar on the left, bars below; "Make my own" dashed tile shows empty preview): tiles follow the board; Make my own is a plus and label. Severity: minor.
-4. Values (board: Mono for English, Space Grotesk, Orbist): app uses body type for these values. Severity: minor.
-5. Header lacks window controls (ignored); Devices dot sits beside the label not right-aligned. Severity: minor.
-6. Matches: Language, Appearance, Theme, Fonts, Ambient music order, size and card-size segments, stepped bars, switches, "/" keycap, tokens, sentence case, no emoji.
+1. Row icons (Set-Appearance: each row has a leading icon, Language globe, Size, card, etc.): capture rows have no leading icons. Severity: minor.
+2. Values (board: Mono for English, Space Grotesk, Orbist, Same as the app font): capture sets them in body type. Severity: minor.
+3. Theme grid (board: five tiles then a dashed "Make my own" tile in the sixth slot): capture adds a System tile and wraps "Make my own" to a third row. Dark selected with cyan outline, glow and tick matches. Severity: minor.
+4. Extras (Default card size subtitle, Reduce motion row, Developer/Observe nav item, Language subtitle, -/+ buttons on Window wash and Volume): beyond the board, not defects. "Group crew animation" is on versus off in the board: fixture.
+5. Capture ends at "Pause when you are away" (frame crop). Severity: minor.
+6. Matches: Language, Appearance (Size steps 80-150, Default card size, toggles, Window wash and Volume stepped bars), Theme, Fonts, Ambient music sections all present; tokens, sentence case, no emoji.

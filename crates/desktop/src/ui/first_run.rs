@@ -34,6 +34,8 @@ fn choices(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_iter()
         .enumerate()
         .map(|(index, (glyph, title, text))| {
+            let title = crate::locale::shown(title);
+            let text = crate::locale::shown(text);
             let chosen = shell.session.first_run_choice() == index;
             let color = if chosen {
                 theme::accent()
@@ -130,7 +132,7 @@ fn sign_in() -> AnyElement {
         .border_1()
         .border_color(theme::hairline_strong())
         .bg(theme::surface())
-        .child(heading("Next step · sign in"))
+        .child(heading(tr!("Next step · sign in")))
         .child(mono_back())
         .child(
             div().size(px(56.0)).child(
@@ -142,19 +144,21 @@ fn sign_in() -> AnyElement {
             ),
         )
         .child(
-            control("sign-in-title", Role::Heading, "Sign in to Claude")
+            control("sign-in-title", Role::Heading, tr!("Sign in to Claude"))
                 .text_size(size_of(20.0))
-                .child("Sign in to Claude"),
+                .child(tr!("Sign in to Claude")),
         )
         .child(
             div()
                 .text_size(size_of(13.0))
                 .text_color(theme::muted())
-                .child("Your first mate runs on a model subscription you already have."),
+                .child(tr!(
+                    "Your first mate runs on a model subscription you already have."
+                )),
         )
         .child(div().flex().flex_wrap().gap(px(10.0)).children(chips))
         .child(
-            control("check-again", Role::Button, "Check Claude again, ⏎")
+            control("check-again", Role::Button, tr!("Check Claude again, ⏎"))
                 .flex()
                 .items_center()
                 .justify_between()
@@ -166,7 +170,7 @@ fn sign_in() -> AnyElement {
                 .border_color(theme::ember().opacity(0.5))
                 .bg(theme::ember().opacity(0.08))
                 .text_size(size_of(13.0))
-                .child("Check Claude again to begin")
+                .child(tr!("Check Claude again to begin"))
                 .child(
                     div()
                         .flex()
@@ -176,7 +180,7 @@ fn sign_in() -> AnyElement {
                         .rounded(px(8.0))
                         .border_1()
                         .border_color(theme::hairline_strong())
-                        .child("Check again")
+                        .child(tr!("Check again"))
                         .child(keycap(Command::Open.keycap())),
                 ),
         )
@@ -199,11 +203,11 @@ fn mono_back() -> gpui::Div {
     div()
         .text_size(size_of(12.0))
         .text_color(theme::quiet())
-        .child("← Where I live")
+        .child(tr!("← Where I live"))
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let mark = control("first-mate", Role::Image, "First mate")
+    let mark = control("first-mate", Role::Image, tr!("First mate"))
         .size(px(200.0))
         .child(
             canvas(
@@ -226,7 +230,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             div()
                 .text_size(size_of(40.0))
                 .font_weight(FontWeight::LIGHT)
-                .child("Welcome aboard Orbist, Captain"),
+                .child(tr!("Welcome aboard Orbist, Captain")),
         )
         .child(
             div()
@@ -235,12 +239,16 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .items_center()
                 .gap(px(4.0))
                 .mb(px(18.0))
-                .child(div().text_size(size_of(22.0)).child("Where should I live?"))
+                .child(
+                    div()
+                        .text_size(size_of(22.0))
+                        .child(tr!("Where should I live?")),
+                )
                 .child(
                     div()
                         .text_size(size_of(14.0))
                         .text_color(theme::muted())
-                        .child("Pick a computer that stays on as much as possible."),
+                        .child(tr!("Pick a computer that stays on as much as possible.")),
                 ),
         )
         .child(choices(shell, cx))
@@ -249,7 +257,9 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .mt(px(18.0))
                 .text_size(size_of(12.5))
                 .text_color(theme::quiet())
-                .child("You can move me to another computer later, in Settings → Devices."),
+                .child(tr!(
+                    "You can move me to another computer later, in Settings → Devices."
+                )),
         );
     div()
         .size_full()

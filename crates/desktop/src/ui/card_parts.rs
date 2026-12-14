@@ -48,7 +48,7 @@ pub fn question(shell: &Shell, card: &Card, steps: &[Step]) -> AnyElement {
         let status = answer
             .clone()
             .filter(|_| index == current_step(steps))
-            .unwrap_or_else(|| "Not answered".to_owned());
+            .unwrap_or_else(|| tr!("Not answered").to_owned());
         let color = if index == shown {
             theme::accent()
         } else {
@@ -111,14 +111,14 @@ pub fn stepper(shell: &Shell, card: &Card, steps: &[Step], cx: &mut Context<Shel
                     cx.notify();
                 }))
         };
-    let count = format!("Question {} of {total}", shown + 1);
+    let count = tr!("Question {a0} of {total}", a0 = shown + 1, total = total);
     div()
         .flex()
         .items_center()
         .gap(px(6.0))
         .child(turn(
             "previous-question",
-            "Previous question",
+            tr!("Previous question"),
             "‹",
             shown.saturating_sub(1),
             cx,
@@ -131,7 +131,7 @@ pub fn stepper(shell: &Shell, card: &Card, steps: &[Step], cx: &mut Context<Shel
         )
         .child(turn(
             "next-question",
-            "Next question",
+            tr!("Next question"),
             "›",
             (shown + 1).min(total.saturating_sub(1)),
             cx,
@@ -152,7 +152,7 @@ pub fn trait_of(card: &Card, index: usize) -> Option<AnyElement> {
     };
     let note = options.get(index)?.note.clone();
     Some(
-        label(("trait", index), format!("Trait: {note}"))
+        label(("trait", index), tr!("Trait: {note}", note = note))
             .text_size(size_of(11.5))
             .text_color(theme::quiet())
             .child(note)
@@ -166,12 +166,16 @@ pub fn tradeoff_map(card: &Card, x: &str, y: &str, options: &[Spot]) -> AnyEleme
         let lit = best == Some(&spot.label);
         let values = format!("{x} {} · {y} {}", spot.x, spot.y);
         let name = if lit {
-            format!(
-                "Recommended: {}, {x} {}, {y} {}",
-                spot.label, spot.x, spot.y
+            tr!(
+                "Recommended: {a0}, {x} {a1}, {y} {a2}",
+                a0 = spot.label,
+                x = x,
+                a1 = spot.x,
+                y = y,
+                a2 = spot.y
             )
         } else {
-            format!("Option: {}", spot.label)
+            tr!("Option: {a0}", a0 = spot.label)
         };
         let color = if lit { theme::accent() } else { theme::muted() };
         label(("spot", index), name)
@@ -201,7 +205,7 @@ pub fn tradeoff_map(card: &Card, x: &str, y: &str, options: &[Spot]) -> AnyEleme
             .children(lit.then(|| mono(values, 11.0).text_color(theme::accent())))
     });
     let axis = |id: &'static str, name: &str, arrow: &str| {
-        label(id, format!("Axis: {name}"))
+        label(id, tr!("Axis: {name}", name = name))
             .text_size(size_of(11.0))
             .text_color(theme::quiet())
             .child(format!("{name} {arrow}"))
@@ -250,7 +254,7 @@ pub fn allowance_bars(rows: &[Fact]) -> Vec<AnyElement> {
                     control(
                         ("allowance", index),
                         Role::Meter,
-                        format!("Allowance bar: {}", fact.label),
+                        tr!("Allowance bar: {a0}", a0 = fact.label),
                     )
                     .flex_1()
                     .h(px(8.0))
@@ -281,12 +285,12 @@ pub fn command_box(shell: &str, cx: &mut Context<Shell>) -> AnyElement {
                 .child(shown),
         )
         .child(
-            button("copy-command", "Copy command")
+            button("copy-command", tr!("Copy command"))
                 .px(px(8.0))
                 .border_1()
                 .border_color(theme::hairline())
                 .text_size(size_of(12.0))
-                .child("Copy")
+                .child(tr!("Copy"))
                 .on_click(cx.listener(move |_, _, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
                 })),
@@ -333,10 +337,10 @@ pub fn required_lead(card: &Card) -> AnyElement {
             (format!("{head}."), Some(why.to_owned()))
         });
     let why = why.map(|why| {
-        label("why-you", format!("Why you: {why}"))
+        label("why-you", tr!("Why you: {why}", why = why))
             .flex()
             .gap(px(8.0))
-            .child(row_label("Why you"))
+            .child(row_label(tr!("Why you")))
             .child(div().flex_1().min_w_0().child(why))
     });
     let targets = card.facts.iter().enumerate().map(|(index, fact)| {
@@ -389,17 +393,17 @@ pub fn strips(card: &Card, cx: &mut Context<Shell>) -> Vec<AnyElement> {
                 let text = mask(text);
                 let note = detail.notes.get(position).filter(|note| !note.is_empty());
                 let run = command.clone().map(|command| {
-                    button(("run", id), "Run in Terminal")
+                    button(("run", id), tr!("Run in Terminal"))
                         .gap(px(5.0))
                         .px(px(8.0))
                         .border_1()
                         .border_color(theme::hairline())
                         .text_size(size_of(12.0))
                         .child(icon("terminal", 12.0, theme::text()))
-                        .child("Run in Terminal")
+                        .child(tr!("Run in Terminal"))
                         .on_click(cx.listener(move |shell, _, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
-                            shell.set_notice(Some(format!("Copied {command}")), cx);
+                            shell.set_notice(Some(tr!("Copied {command}", command = command)), cx);
                         }))
                 });
                 div()

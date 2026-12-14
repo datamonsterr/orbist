@@ -1,14 +1,14 @@
 # settings-automation-rule
 
 Verdict: pass
-Score: 90
+Score: 91
 Majors: 0
-Desktop tree: `6c0f79e79b6e1129ed207fc22ccf585ca69c6ddf`
+Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
 
-1. When row (board: 'Every day' in Space Grotesk, time field with clock icon): capture uses lowercase Mono 'every day' and no clock icon. Minor.
-2. What happens (board: multi-line textarea, connector ticks between When, What happens and Only if): capture single-line field, no ticks. Minor.
-3. Minutes between runs (board: right-aligned value at the box's right edge): capture inline beside Project, left aligned. Minor.
-4. Next 7 days tiles (board: a thin axis line through each tile, tall tiles): capture tiles shorter with a centred dot. Minor.
-5. Exact text and State block is not on the board; kept under the exact-text rule. Minor.
-6. Turn on keycap reads 'Ctrl' plus enter glyph; board shows the Cmd glyph. Platform nuance, minor.
-Previous majors (breadcrumb, tabs, editable setup, Preview, Save draft, Turn on with keycap, Delete) are fixed.
+1. When row (board: "Every day" in Space Grotesk, time field with clock icon): capture uses lowercase Mono "every day" and no clock icon. Minor.
+2. What happens (board: multi-line textarea with connector ticks between When, What happens and Only if): capture is a single-line field with no ticks. Minor.
+3. Minutes between runs (board: right-aligned value at the box right edge): capture places it inline beside Project, left aligned. Minor.
+4. Next 7 days tiles (board: taller tiles with a thin axis line through the dot): capture tiles are shorter with a centred dot. Minor.
+5. Exact text and State block is not on the board; kept for the exact-text rule. Minor.
+6. Turn on keycap reads Ctrl plus enter glyph where the board shows the Command glyph. Platform nuance, minor.
+7. Matches: breadcrumb, title with state dot and project chip, Draft at right, Setup/History/Notes tabs, When/What happens/Only if sentence, Preview, Save draft, Turn on with keycap in accent, lava Delete.

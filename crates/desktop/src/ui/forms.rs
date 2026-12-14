@@ -24,16 +24,16 @@ impl Forms {
             cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint))
         };
         Self {
-            search: input("Search automations", false),
-            what: input("What should happen", false),
-            only_if: input("Optional condition", false),
+            search: input(tr!("Search automations"), false),
+            what: input(tr!("What should happen"), false),
+            only_if: input(tr!("Optional condition"), false),
             time: input("08:30", false),
             minutes: input("30", false),
-            secret_name: input("NAME", false),
-            secret_value: input("Value", true),
-            rename: input("Project name", false),
-            tag: input("New tag", false),
-            task_key: input("INF", false),
+            secret_name: input(tr!("NAME"), false),
+            secret_value: input(tr!("Value"), true),
+            rename: input(tr!("Project name"), false),
+            tag: input(tr!("New tag"), false),
+            task_key: input(tr!("INF"), false),
         }
     }
 
@@ -105,7 +105,7 @@ impl Shell {
             when: if time.is_empty() {
                 frequency.to_owned()
             } else {
-                format!("{frequency} at {time}")
+                tr!("{frequency} at {time}", frequency = frequency, time = time)
             },
             what: read(&self.forms.what),
             only_if: read(&self.forms.only_if),
@@ -186,7 +186,7 @@ impl Shell {
         }
         match key {
             "n" => self.run_setting(
-                &Intent::Ask("Create an automation that ".to_owned()),
+                &Intent::Ask(tr!("Create an automation that ").to_owned()),
                 window,
                 cx,
             ),

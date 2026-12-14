@@ -22,7 +22,7 @@ fn value(name: &str, value: &str) -> AnyElement {
 }
 
 fn line(name: &str, hint: &str, controls: Vec<AnyElement>) -> AnyElement {
-    row(format!("Setting {name}"))
+    row(tr!("Setting {name}", name = name))
         .child(titled(name.to_owned(), hint.to_owned()))
         .children(controls)
         .into_any_element()
@@ -37,8 +37,8 @@ fn flag(name: &str, hint: &str, on: bool, which: Flag, cx: &mut Context<Shell>) 
 }
 
 fn level(name: &str, amount: u8, step: fn(i8) -> Intent, cx: &mut Context<Shell>) -> AnyElement {
-    let less = outline(format!("{name}: Less"), "–", step(-10), cx).into_any_element();
-    let more = outline(format!("{name}: More"), "+", step(10), cx).into_any_element();
+    let less = outline(tr!("{name}: Less", name = name), "–", step(-10), cx).into_any_element();
+    let more = outline(tr!("{name}: More", name = name), "+", step(10), cx).into_any_element();
     line(
         name,
         "",
@@ -109,7 +109,7 @@ fn themes(picked: usize, cx: &mut Context<Shell>) -> AnyElement {
         .enumerate()
         .map(|(index, (name, (back, mark)))| {
             let current = index == picked;
-            let tile = button(("theme", index), format!("Theme: {name}"))
+            let tile = button(("theme", index), tr!("Theme: {name}", name = name))
                 .flex_col()
                 .items_start()
                 .gap(px(8.0))
@@ -152,8 +152,8 @@ fn themes(picked: usize, cx: &mut Context<Shell>) -> AnyElement {
         .collect();
     tiles.push(
         act(
-            "Theme: Make my own",
-            Intent::Ask("Make me a theme".to_owned()),
+            tr!("Theme: Make my own"),
+            Intent::Ask(tr!("Make me a theme").to_owned()),
             cx,
         )
         .flex_col()
@@ -166,7 +166,7 @@ fn themes(picked: usize, cx: &mut Context<Shell>) -> AnyElement {
         .text_size(size_of(13.0))
         .text_color(theme::quiet())
         .child(icon("plus", 18.0, theme::quiet()))
-        .child("Make my own")
+        .child(tr!("Make my own"))
         .into_any_element(),
     );
     div()
@@ -179,8 +179,8 @@ fn themes(picked: usize, cx: &mut Context<Shell>) -> AnyElement {
 
 fn font(name: &str, chosen: &str, slot: usize, cx: &mut Context<Shell>) -> AnyElement {
     let change = link(
-        format!("{name}: Change"),
-        "Change",
+        tr!("{name}: Change", name = name),
+        tr!("Change"),
         Intent::NextFont(slot),
         cx,
     );
@@ -196,11 +196,17 @@ fn pick(names: &[&'static str], index: usize) -> &'static str {
 }
 
 fn language(now: &Appearance, cx: &mut Context<Shell>) -> Div {
-    let change = link("Language: Change", "Change", Intent::NextLanguage, cx).into_any_element();
+    let change = link(
+        tr!("Language: Change"),
+        tr!("Change"),
+        Intent::NextLanguage,
+        cx,
+    )
+    .into_any_element();
     divided([line(
-        "Language",
-        "What Orbist writes its labels in",
-        vec![value("Language", &now.language), change],
+        tr!("Language"),
+        tr!("What Orbist writes its labels in"),
+        vec![value(tr!("Language"), &now.language), change],
     )])
 }
 
@@ -210,7 +216,7 @@ fn looks(now: &Appearance, cx: &mut Context<Shell>) -> Div {
         .map(|size| (format!("{size}%"), Intent::Size(*size)))
         .collect();
     let size = segmented(
-        "Size",
+        tr!("Size"),
         sizes,
         SIZES
             .iter()
@@ -223,47 +229,50 @@ fn looks(now: &Appearance, cx: &mut Context<Shell>) -> Div {
         .enumerate()
         .map(|(index, name)| ((*name).to_owned(), Intent::CardSize(index)))
         .collect();
-    let card_size = segmented("Default card size", cards, now.card_size, cx);
+    let card_size = segmented(tr!("Default card size"), cards, now.card_size, cx);
     divided([
-        line("Size", "", vec![size]),
-        row(format!(
-            "Default card size, {} chosen",
-            pick(&CARD_SIZES, now.card_size)
+        line(tr!("Size"), "", vec![size]),
+        row(tr!(
+            "Default card size, {a0} chosen",
+            a0 = pick(&CARD_SIZES, now.card_size)
         ))
-        .child(titled("Default card size", "How large a card opens"))
+        .child(titled(
+            tr!("Default card size"),
+            tr!("How large a card opens"),
+        ))
         .child(card_size)
         .into_any_element(),
         flag(
-            "Keep cards maximized",
+            tr!("Keep cards maximized"),
             "",
             now.keep_maximized,
             Flag::KeepMaximized,
             cx,
         ),
         flag(
-            "Show views side by side on wide windows",
+            tr!("Show views side by side on wide windows"),
             "",
             now.side_by_side,
             Flag::SideBySide,
             cx,
         ),
         flag(
-            "Crew model names",
+            tr!("Crew model names"),
             "",
             now.crew_model_names,
             Flag::CrewModelNames,
             cx,
         ),
         flag(
-            "Group crew animation by project",
+            tr!("Group crew animation by project"),
             "",
             now.group_crew,
             Flag::GroupCrew,
             cx,
         ),
-        level("Window wash", now.wash, Intent::Wash, cx),
+        level(tr!("Window wash"), now.wash, Intent::Wash, cx),
         flag(
-            "Reduce motion",
+            tr!("Reduce motion"),
             "",
             now.reduced_motion,
             Flag::ReducedMotion,
@@ -274,41 +283,50 @@ fn looks(now: &Appearance, cx: &mut Context<Shell>) -> Div {
 
 fn fonts(now: &Appearance, cx: &mut Context<Shell>) -> Div {
     divided([
-        font("App font", pick(&APP_FONTS, now.app_font), 0, cx),
+        font(tr!("App font"), pick(&APP_FONTS, now.app_font), 0, cx),
         font(
-            "Reading font",
+            tr!("Reading font"),
             pick(&READING_FONTS, now.reading_font),
             1,
             cx,
         ),
-        font("Code font", pick(&CODE_FONTS, now.code_font), 2, cx),
+        font(tr!("Code font"), pick(&CODE_FONTS, now.code_font), 2, cx),
     ])
 }
 
 fn music(now: &Appearance, cx: &mut Context<Shell>) -> Div {
     let style = pick(&STYLES, now.style);
-    let next_style = link("Style: Change", "Change", Intent::NextStyle, cx).into_any_element();
+    let next_style =
+        link(tr!("Style: Change"), tr!("Change"), Intent::NextStyle, cx).into_any_element();
     let show = link(
-        "Yours: Show",
-        "Show",
-        Intent::Ask("Show my music styles".to_owned()),
+        tr!("Yours: Show"),
+        tr!("Show"),
+        Intent::Ask(tr!("Show my music styles").to_owned()),
         cx,
     )
     .into_any_element();
     let describe = outline(
-        "Your own music: Describe your own",
-        "Describe your own",
-        Intent::Ask("Make ambient music that sounds like ".to_owned()),
+        tr!("Your own music: Describe your own"),
+        tr!("Describe your own"),
+        Intent::Ask(tr!("Make ambient music that sounds like ").to_owned()),
         cx,
     )
     .into_any_element();
     divided([
-        line("Style", "", vec![value("Style", style), next_style]),
-        line("Yours", "", vec![value("Yours", "2 styles"), show]),
-        line("Your own music", "", vec![describe]),
-        level("Volume", now.volume, Intent::Volume, cx),
+        line(
+            tr!("Style"),
+            "",
+            vec![value(tr!("Style"), style), next_style],
+        ),
+        line(
+            tr!("Yours"),
+            "",
+            vec![value(tr!("Yours"), tr!("2 styles")), show],
+        ),
+        line(tr!("Your own music"), "", vec![describe]),
+        level(tr!("Volume"), now.volume, Intent::Volume, cx),
         flag(
-            "Pause when you're away",
+            tr!("Pause when you're away"),
             "",
             now.pause_when_away,
             Flag::PauseWhenAway,
@@ -326,24 +344,30 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let music = music(&now, cx);
     let sounds = divided([
         line(
-            "Voice model",
+            tr!("Voice model"),
             "",
-            vec![value("Voice model", &voice.notice())],
+            vec![value(tr!("Voice model"), &voice.notice())],
         ),
-        flag("Mute", "", voice.muted, Flag::Mute, cx),
-        flag("Music", "", voice.music, Flag::Music, cx),
-        flag("Notice sound", "", now.notice_sound, Flag::NoticeSound, cx),
+        flag(tr!("Mute"), "", voice.muted, Flag::Mute, cx),
+        flag(tr!("Music"), "", voice.music, Flag::Music, cx),
+        flag(
+            tr!("Notice sound"),
+            "",
+            now.notice_sound,
+            Flag::NoticeSound,
+            cx,
+        ),
     ]);
 
     (
-        Head::new("Appearance", "Size, color, fonts and sound."),
+        Head::new(tr!("Appearance"), tr!("Size, color, fonts and sound.")),
         vec![
-            section("Language", language),
-            section("Appearance", looks),
-            section("Theme", themes(now.theme, cx)),
-            section("Fonts", fonts),
-            section("Ambient music", music),
-            section("Voice and notices", sounds),
+            section(tr!("Language"), language),
+            section(tr!("Appearance"), looks),
+            section(tr!("Theme"), themes(now.theme, cx)),
+            section(tr!("Fonts"), fonts),
+            section(tr!("Ambient music"), music),
+            section(tr!("Voice and notices"), sounds),
         ],
     )
 }

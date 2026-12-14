@@ -42,6 +42,10 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Unresolved usage**: a call without a confirmed result or price; it is listed, never charged.
 - **Preset**: Dedicated, Balanced, Background or Paused share of a machine; caps, battery, temperature and hours only tighten it.
 - **Registered job**: a process recorded with its start time and command; cleanup terminates only an exact match in scope.
+- **Adapter binding**: the journaled machine, account and model an outside launcher must start unchanged; it is confirmed only by a receipt for exactly that tuple.
+- **Unreconciled launch**: a binding without a receipt; the launcher is asked before any new launch and the reservation stays held.
+- **Delivery**: a forge step under a task grant and a connected forge identity; its recorded result is returned on redelivery without another call.
+- **Head**: the latest proposed revision of a change; checks and reviews count only for it, and the author's review never counts.
 - **Scenario test**: a multi-device simulation test in `crates/sim/tests/` that runs a spec journey.
 
 ## Decisions

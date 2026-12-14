@@ -1,6 +1,12 @@
 #![allow(clippy::missing_errors_doc)]
 
+#[macro_use]
+pub mod locale;
+
+rust_i18n::i18n!("locales", fallback = "en");
+
 pub mod assets;
+pub mod brand;
 pub mod card;
 pub mod cases;
 pub mod deck;

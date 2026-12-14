@@ -1,0 +1,549 @@
+use std::f32::consts::{PI, TAU};
+use std::time::Duration;
+
+use gpui::{
+    Animation, AnimationExt, AnyElement, BoxShadow, Context, Hsla, IntoElement, ParentElement,
+    Role, StatefulInteractiveElement, Styled, WeakEntity, canvas, div, point, px, svg,
+};
+use gpui_component::input::Input;
+
+use super::common::{button, control, icon, keycap, mono};
+use super::draw::{Brush, tesseract};
+use super::{Motion, Shell};
+use crate::keys::{Command, labelled};
+use crate::layout::{Placement, RING, STAGE_HEIGHT, STAGE_WIDTH, orbit};
+use crate::model::{CrewState, Crewmate, Provider};
+use crate::session::{Focus, Overlay};
+use crate::theme;
+
+const CLOCK_SECONDS: u16 = 3600;
+const GLOW_BANDS: u8 = 20;
+const GLOW_RADIUS: f32 = 110.0;
+
+#[derive(Clone)]
+struct Scene {
+    crew: Vec<Crewmate>,
+    selected: Option<String>,
+    shell: WeakEntity<Shell>,
+}
+
+pub fn state_color(state: CrewState) -> Hsla {
+    match state {
+        CrewState::Queued => theme::accent().opacity(0.5),
+        CrewState::Working => theme::ember(),
+        CrewState::Asking | CrewState::Landed => theme::accent(),
+        CrewState::Failed => theme::lava(),
+    }
+}
+
+fn breathe(elapsed: f32, period: f32) -> f32 {
+    0.5 - 0.5 * (TAU * elapsed / period).cos()
+}
+
+fn flicker(elapsed: f32) -> f32 {
+    match (elapsed / 5.0).fract() {
+        phase if (0.92..0.94).contains(&phase) => 0.35,
+        phase if (0.96..0.98).contains(&phase) => 0.5,
+        _ => 1.0,
+    }
+}
+
+fn glow(color: Hsla, radius: f32) -> Vec<BoxShadow> {
+    vec![BoxShadow {
+        color,
+        offset: point(px(0.0), px(0.0)),
+        blur_radius: px(radius),
+        spread_radius: px(0.0),
+        inset: false,
+    }]
+}
+
+fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
+    let color = state_color(state);
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            let brush = Brush::solid(bounds.origin, 1.0, color);
+            let middle = (diameter / 2.0, diameter / 2.0);
+            let radius = diameter * 22.0 / 48.0;
+            match state {
+                CrewState::Queued => Brush {
+                    dashes: &[2.0, 5.0],
+                    ..brush
+                }
+                .circle(middle, radius, window),
+                CrewState::Working => {
+                    Brush {
+                        color: color.opacity(0.18),
+                        ..brush
+                    }
+                    .circle(middle, radius, window);
+                    let start = TAU * (elapsed / 1.4).fract();
+                    Brush {
+                        width: 1.6,
+                        ..brush
+                    }
+                    .arc(
+                        middle,
+                        (radius, radius),
+                        start,
+                        start + PI * 0.43,
+                        window,
+                    );
+                }
+                CrewState::Asking => {
+                    let breath = breathe(elapsed, 3.2);
+                    Brush {
+                        color: color.opacity(0.1),
+                        ..brush
+                    }
+                    .disc(middle, radius + 1.0, window);
+                    Brush {
+                        width: 1.5,
+                        color: color.opacity(0.25 + 0.6 * breath),
+                        ..brush
+                    }
+                    .circle(
+                        middle,
+                        radius * (1.0 + 0.06 * breath) + 1.0,
+                        window,
+                    );
+                }
+                CrewState::Failed => Brush {
+                    color: color.opacity(0.7),
+                    dashes: &[9.0, 7.0],
+                    ..brush
+                }
+                .circle(middle, radius, window),
+                CrewState::Landed => {
+                    Brush {
+                        color: color.opacity(0.14),
+                        ..brush
+                    }
+                    .disc(middle, radius, window);
+                    Brush {
+                        color: color.opacity(0.5),
+                        ..brush
+                    }
+                    .circle(middle, radius, window);
+                    let badge = (diameter * 41.0 / 48.0, diameter * 41.0 / 48.0);
+                    Brush {
+                        color: theme::void(),
+                        ..brush
+                    }
+                    .disc(badge, diameter / 6.0, window);
+                    Brush {
+                        width: 1.2,
+                        ..brush
+                    }
+                    .circle(badge, diameter / 6.0, window);
+                    let tick = [(-3.5, 0.0), (-1.0, 2.5), (3.5, -2.5)].map(|(x, y)| {
+                        (badge.0 + x * diameter / 48.0, badge.1 + y * diameter / 48.0)
+                    });
+                    Brush {
+                        width: 1.4,
+                        ..brush
+                    }
+                    .polyline(&tick, false, window);
+                }
+            }
+        },
+    )
+    .size_full()
+    .into_any_element()
+}
+
+fn mark(provider: Provider, broken: bool, size: f32, color: Hsla) -> AnyElement {
+    let path = if broken {
+        provider.mark_path().replace(".svg", "-broken.svg")
+    } else {
+        provider.mark_path().to_owned()
+    };
+    svg()
+        .path(path)
+        .size(px(size))
+        .text_color(color)
+        .into_any_element()
+}
+
+fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyElement {
+    let diameter = placed.diameter;
+    let color = state_color(placed.state);
+    let glyph = match placed.state {
+        CrewState::Working => 0.6 * (1.0 + 0.08 * breathe(elapsed, 1.1)),
+        _ => 0.6,
+    } * diameter;
+    let glyph_color = match placed.state {
+        CrewState::Failed => color.opacity(flicker(elapsed)),
+        _ => color,
+    };
+    let halo = match placed.state {
+        CrewState::Working => Some(glow(theme::ember_glow().opacity(0.14), 12.0)),
+        CrewState::Asking => Some(glow(theme::accent_glow().opacity(0.14), 16.0)),
+        CrewState::Queued | CrewState::Failed | CrewState::Landed => None,
+    };
+    let selected = scene.selected.as_deref() == Some(crew.key.as_str());
+    let shell = scene.shell.clone();
+    let key = crew.key.clone();
+    control(
+        gpui::SharedString::from(format!("pod-{}", crew.key)),
+        Role::Button,
+        crew.accessible_label(),
+    )
+    .absolute()
+    .left(px(placed.x - diameter / 2.0))
+    .top(px(placed.y - diameter / 2.0))
+    .size(px(diameter))
+    .rounded_full()
+    .opacity(placed.opacity)
+    .cursor_pointer()
+    .on_click(move |_, window, cx| {
+        let _ignored_when_closed = shell.update(cx, |shell, cx| {
+            shell.session.focus_crew(&key);
+            shell.sync_focus(window, cx);
+        });
+    })
+    .child(
+        div()
+            .absolute()
+            .size_full()
+            .rounded_full()
+            .children(halo.map(|shadow| {
+                div()
+                    .absolute()
+                    .left(px(diameter * 0.2))
+                    .top(px(diameter * 0.2))
+                    .size(px(diameter * 0.6))
+                    .rounded_full()
+                    .shadow(shadow)
+            }))
+            .child(ring(placed.state, diameter, elapsed)),
+    )
+    .child(
+        div()
+            .absolute()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(mark(
+                crew.provider,
+                placed.state == CrewState::Failed,
+                glyph,
+                glyph_color,
+            )),
+    )
+    .children(selected.then(|| {
+        div()
+            .absolute()
+            .left(px(-5.0))
+            .top(px(-5.0))
+            .size(px(diameter + 10.0))
+            .rounded_full()
+            .border_1()
+            .border_color(theme::accent_glow())
+    }))
+    .into_any_element()
+}
+
+fn layer(paint: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window) + 'static) -> AnyElement {
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| paint(bounds.origin, window),
+    )
+    .absolute()
+    .size_full()
+    .into_any_element()
+}
+
+fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
+    let placements = orbit(&scene.crew, elapsed);
+    let asking = placements
+        .iter()
+        .find(|placed| placed.state == CrewState::Asking)
+        .map(|placed| (placed.x, placed.y + placed.diameter / 2.0 + 2.0));
+    let back = layer(|origin, window| {
+        let center = (RING.center_x, RING.center_y);
+        let radius = (RING.radius_x, RING.radius_y);
+        Brush::solid(origin, 1.0, theme::hairline()).arc(center, radius, PI, TAU, window);
+        Brush {
+            dashes: &[2.0, 4.0],
+            ..Brush::solid(origin, 1.0, theme::hairline_strong())
+        }
+        .curve(
+            (60.0, 440.0),
+            (93.0, 420.0),
+            (127.0, 420.0),
+            (160.0, 440.0),
+            window,
+        );
+    });
+    let halo = layer(|origin, window| {
+        for band in 1..=GLOW_BANDS {
+            Brush::solid(
+                origin,
+                1.0,
+                theme::accent().opacity(0.14 / f32::from(GLOW_BANDS)),
+            )
+            .disc(
+                (RING.center_x, RING.center_y),
+                GLOW_RADIUS * f32::from(band) / f32::from(GLOW_BANDS),
+                window,
+            );
+        }
+    });
+    let mate = control("first-mate", Role::Image, "First mate")
+        .absolute()
+        .left(px(290.0))
+        .top(px(160.0))
+        .size(px(180.0))
+        .child(layer(move |origin, window| {
+            tesseract(origin, 180.0, elapsed, window);
+        }))
+        .into_any_element();
+    let front = layer(move |origin, window| {
+        let center = (RING.center_x, RING.center_y);
+        let radius = (RING.radius_x, RING.radius_y);
+        Brush::solid(origin, 1.0, theme::ring_front()).arc(center, radius, 0.0, PI, window);
+        if let Some((x, y)) = asking {
+            Brush {
+                dashes: &[3.0, 5.0],
+                ..Brush::solid(origin, 1.2, theme::accent().opacity(0.8))
+            }
+            .curve((x, y), (x, 515.0), (128.0, 500.0), (128.0, 562.0), window);
+        }
+    });
+    let pods = |behind: bool| {
+        placements
+            .iter()
+            .filter(move |placed| placed.behind == behind)
+            .filter_map(|placed| {
+                let crew = scene.crew.iter().find(|crew| crew.key == placed.key)?;
+                Some(pod(scene, crew, placed, elapsed))
+            })
+            .collect::<Vec<_>>()
+    };
+    let mut layers = vec![back];
+    layers.extend(pods(true));
+    layers.push(halo);
+    layers.push(mate);
+    layers.push(front);
+    layers.extend(pods(false));
+    layers
+}
+
+fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElement {
+    let base = div().absolute().size_full();
+    let paused = matches!(shell.session.overlay(), Some(overlay) if *overlay != Overlay::Settings);
+    match shell.motion {
+        Motion::Frozen(elapsed) => base.children(scenery(&scene, elapsed)).into_any_element(),
+        Motion::Live if paused || cx.reduce_motion() => {
+            base.children(scenery(&scene, 0.0)).into_any_element()
+        }
+        Motion::Live => base
+            .with_animation(
+                "orbit-clock",
+                Animation::new(Duration::from_secs(u64::from(CLOCK_SECONDS)))
+                    .repeat_synced()
+                    .with_max_fps(30.0),
+                move |element, delta| {
+                    element.children(scenery(&scene, delta * f32::from(CLOCK_SECONDS)))
+                },
+            )
+            .into_any_element(),
+    }
+}
+
+fn composer(shell: &Shell, asking: Option<Provider>) -> AnyElement {
+    let replying = asking.map(|provider| {
+        control(
+            "replying",
+            Role::Image,
+            format!("Replying to {}", provider.name()),
+        )
+        .flex_none()
+        .size(px(26.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::accent())
+        .flex()
+        .items_center()
+        .justify_center()
+        .shadow(glow(theme::accent_glow().opacity(0.12), 10.0))
+        .child(mark(provider, false, 14.0, theme::accent()))
+    });
+    div()
+        .absolute()
+        .left(px(100.0))
+        .top(px(560.0))
+        .w(px(560.0))
+        .h(px(48.0))
+        .rounded_full()
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::composer())
+        .flex()
+        .items_center()
+        .gap(px(10.0))
+        .pl(px(12.0))
+        .pr(px(8.0))
+        .children(replying)
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .text_size(px(13.5))
+                .child(Input::new(&shell.composer).appearance(false)),
+        )
+        .child(keycap("⌥"))
+        .child(
+            button("talk", labelled("Talk", "right ⌥"))
+                .size(px(32.0))
+                .rounded_full()
+                .child(icon("mic", 16.0, theme::muted())),
+        )
+        .into_any_element()
+}
+
+fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
+    let color = state_color(crew.state);
+    let steps = (0..crew.steps_total).map(|step| {
+        let fill = if step < crew.steps_done {
+            theme::accent()
+        } else if step == crew.steps_done && crew.state != CrewState::Landed {
+            color
+        } else {
+            theme::hover()
+        };
+        div().flex_1().h(px(4.0)).rounded(px(2.0)).bg(fill)
+    });
+    let fact = |name: &str, value: &str| {
+        div()
+            .flex()
+            .items_center()
+            .gap(px(5.0))
+            .child(icon(name, 13.0, theme::quiet()))
+            .child(mono(value.to_owned(), 12.0))
+    };
+    let action = crew.state.primary_action();
+    div()
+        .absolute()
+        .top(px(28.0))
+        .right(px(24.0))
+        .w(px(288.0))
+        .bg(theme::raised())
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .rounded(px(16.0))
+        .p(px(16.0))
+        .flex()
+        .flex_col()
+        .gap(px(14.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(10.0))
+                .child(
+                    div()
+                        .flex_none()
+                        .size(px(32.0))
+                        .rounded_full()
+                        .border_1()
+                        .border_color(color)
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(mark(crew.provider, false, 17.0, color)),
+                )
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(px(3.0))
+                        .child(
+                            div()
+                                .text_size(px(14.0))
+                                .truncate()
+                                .child(crew.title.clone()),
+                        )
+                        .child(
+                            mono(format!("{} · {}", crew.key, crew.provider.name()), 11.0)
+                                .text_color(theme::quiet()),
+                        ),
+                )
+                .child(
+                    button("close-summary", Command::Dismiss.accessible_label())
+                        .size(px(24.0))
+                        .child(icon("close", 12.0, theme::muted()))
+                        .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
+                ),
+        )
+        .child(div().flex().gap(px(3.0)).children(steps))
+        .child(
+            div()
+                .flex()
+                .justify_between()
+                .text_color(theme::muted())
+                .child(fact("clock", &crew.elapsed))
+                .child(fact("doc", &crew.files))
+                .child(fact("crew", crew.size.letter())),
+        )
+        .child(
+            button("summary-action", labelled(action, &Command::Open.keycap()))
+                .h(px(34.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(color)
+                .text_size(px(13.0))
+                .child(action)
+                .child(keycap(Command::Open.keycap()))
+                .on_click(cx.listener(|shell, _, window, cx| {
+                    shell.session.open_selected_detail();
+                    shell.sync_focus(window, cx);
+                })),
+        )
+        .into_any_element()
+}
+
+pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let mate = shell.workspace.first_mate(shell.session.active());
+    let crew = mate.map_or_else(Vec::new, |mate| mate.crew.clone());
+    let selected = match shell.session.focus() {
+        Focus::Crew(key) => Some(key.clone()),
+        Focus::Composer | Focus::Overlay => None,
+    };
+    let chosen = crew
+        .iter()
+        .find(|crew| selected.as_deref() == Some(crew.key.as_str()))
+        .cloned();
+    let asking = crew
+        .iter()
+        .find(|crew| crew.state == CrewState::Asking)
+        .map(|crew| crew.provider);
+    let scene = Scene {
+        crew,
+        selected,
+        shell: cx.entity().downgrade(),
+    };
+    let stage = div()
+        .relative()
+        .flex_none()
+        .w(px(STAGE_WIDTH))
+        .h(px(STAGE_HEIGHT))
+        .child(orbit_view(shell, scene, cx))
+        .child(composer(shell, asking));
+    div()
+        .flex_1()
+        .min_w_0()
+        .h_full()
+        .relative()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(stage)
+        .children(chosen.map(|crew| summary(&crew, cx)))
+        .into_any_element()
+}

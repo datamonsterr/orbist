@@ -4,8 +4,8 @@ mod support;
 
 use orbist_domain::tasks::TaskId;
 use orbist_engine::{
-    execution::Scrubber,
-    work::{self, LocalShell},
+    execution::{Hook, Scrubber},
+    work::{self, Load, LoadProbe, LocalShell, Platform},
 };
 use secrecy::SecretString;
 use support::{home, scratch};
@@ -39,4 +39,64 @@ fn run_task_tools() {
     assert_eq!(outputs(&first).len(), 3);
     assert_eq!(outputs(&second).len(), 1);
     assert!(outputs(&second)[0].contains("two"));
+}
+
+struct Probe;
+
+impl LoadProbe for Probe {
+    fn sample(&mut self) -> Load {
+        Load {
+            cpu_percent: 90,
+            ram_mib: 2048,
+        }
+    }
+}
+
+#[derive(Default)]
+struct Gatekeeper {
+    veto: bool,
+    after: u32,
+}
+
+impl Hook for Gatekeeper {
+    fn before(&mut self, _operation: &str) -> Result<(), String> {
+        if self.veto {
+            Err("busy sk-canary-7".into())
+        } else {
+            Ok(())
+        }
+    }
+
+    fn after(&mut self, _operation: &str, _result: &str) -> Result<(), String> {
+        self.after += 1;
+        Err("notify sk-canary-7".into())
+    }
+}
+
+#[test]
+fn report_heavy_tasks() {
+    let folder = scratch("heavy");
+    let scrubber = Scrubber::new([SecretString::from("sk-canary-7".to_owned())]).unwrap();
+    let mut shell = LocalShell { directory: &folder };
+    let mut hooks = Gatekeeper::default();
+
+    let report = work::run_heavy(&mut hooks, &mut Probe, &scrubber, &mut shell, "echo built");
+    assert!(report.ran.as_ref().unwrap().succeeded);
+    assert_eq!(report.load.cpu_percent, 90);
+    assert_eq!(report.hook_failure.as_deref(), Some("notify [masked]"));
+    assert_eq!(hooks.after, 1);
+
+    hooks.veto = true;
+    let vetoed = work::run_heavy(&mut hooks, &mut Probe, &scrubber, &mut shell, "echo built");
+    assert_eq!(vetoed.ran, None);
+    assert_eq!(vetoed.hook_failure.as_deref(), Some("busy [masked]"));
+    assert_eq!(hooks.after, 1);
+
+    for platform in [Platform::MacOs, Platform::Linux, Platform::Windows] {
+        for authorized in [false, true] {
+            let offered = work::service_actions(platform, authorized);
+            let expected = platform == Platform::MacOs && authorized;
+            assert_eq!(!offered.is_empty(), expected, "{platform:?} {authorized}");
+        }
+    }
 }

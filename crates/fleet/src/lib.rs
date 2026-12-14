@@ -5,6 +5,7 @@ mod custody;
 mod device;
 mod durable;
 mod installs;
+mod jobs;
 mod movement;
 mod orders;
 mod persisted;
@@ -20,6 +21,7 @@ pub use custody::{CONSENT_GATE, Custodian, CustodyError, Disclosure, Handle};
 pub use device::Device;
 pub use durable::{Durable, Replicated};
 pub use installs::{Applied, ApplyError, Installer, applied_settings, apply_setting};
+pub use jobs::{Cleanup, Identity, Job, Processes, cleanup_jobs, register_job};
 pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{

@@ -3,6 +3,7 @@ mod conversations;
 mod crew;
 mod drift;
 mod evidence;
+mod heavy;
 mod inbox;
 mod intake;
 mod memory;
@@ -30,6 +31,9 @@ pub use crew::{
 pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
     Resume, evidence, finish_task, finished_tasks, intend_edit, record_check, require, resume_point,
+};
+pub use heavy::{
+    HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,
 };
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,

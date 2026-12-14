@@ -52,6 +52,9 @@ impl Sim {
         device: &str,
         record: Record<'_>,
     ) -> Option<Result<Vec<String>, Unsupported>> {
+        if let Some(found) = self.route_record(record) {
+            return Some(Ok(found));
+        }
         if let Some(found) = self.pool_record(record) {
             return Some(Ok(found));
         }

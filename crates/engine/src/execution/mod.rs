@@ -7,6 +7,7 @@ mod disclosure;
 mod drivers;
 mod effects;
 mod endpoints;
+mod explain;
 mod forge;
 mod gate;
 mod holds;
@@ -64,6 +65,10 @@ pub use effects::{
     reconcile,
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
+pub use explain::{
+    Decision, RouteJob, RouteOption, add_route_option, decide_route, keep_route_job,
+    record_route_usage, route_job, route_options, usage_report,
+};
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
 };
@@ -92,8 +97,8 @@ pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
-    charges, record_usage, refresh_quota, report_quota, set_price, spend, spend_at, standing,
-    take_reading, unresolved_usage,
+    charges, mark_stale, record_usage, refresh_quota, report_quota, reset_allowance, set_price,
+    spend, spend_at, standing, take_reading, unresolved_usage,
 };
 pub use recovery::{
     Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,

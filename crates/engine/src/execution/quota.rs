@@ -166,6 +166,25 @@ pub fn allowance(journal: &impl Durable, account: &str) -> Result<Allowance, Rep
     })
 }
 
+pub fn reset_allowance(
+    journal: &mut impl Durable,
+    account: &str,
+    remaining: u64,
+) -> Result<(), ReplicaError> {
+    let mut ledger = ledger(journal, account)?;
+    let window = ledger
+        .sample
+        .map_or(1, |sample| sample.window.saturating_add(1));
+    accept(&mut ledger, Sample { window, remaining });
+    store(journal, account, &ledger)
+}
+
+pub fn mark_stale(journal: &mut impl Durable, account: &str) -> Result<(), ReplicaError> {
+    let mut ledger = ledger(journal, account)?;
+    ledger.fresh = false;
+    store(journal, account, &ledger)
+}
+
 pub fn take_reading(
     journal: &mut impl Durable,
     reader: &CommandReader,

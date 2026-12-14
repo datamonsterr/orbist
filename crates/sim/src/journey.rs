@@ -25,6 +25,7 @@ mod browsers;
 mod capacity;
 mod context;
 pub(crate) mod execution;
+mod explain;
 pub(crate) mod fixes;
 mod movement;
 mod native;
@@ -541,6 +542,7 @@ impl Sim {
             || self.relocate(device, action)?
             || self.release_step(device, action)?
             || self.change(device, action)?
+            || self.explain(action)?
             || self.pool(action)?
             || self.serve(device, action)?
             || self.run_native(device, action)?

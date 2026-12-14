@@ -113,6 +113,7 @@ pub(crate) struct World {
     pub(crate) needs: BTreeMap<String, Vec<Need>>,
     pub(crate) signed_in: BTreeSet<(String, String)>,
     pub(crate) supervised: bool,
+    pub(crate) over_budget: BTreeMap<String, Vec<String>>,
     pub(crate) fixtures: BTreeSet<(String, String)>,
     pub(crate) shared: BTreeMap<String, Vec<String>>,
     pub(crate) crashes_in_recovery: bool,

@@ -1,0 +1,408 @@
+use std::{
+    ffi::OsStr,
+    path::{Path, PathBuf},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
+use orbist_fleet::{Coordinator, ReplicaError};
+use serde::{Deserialize, Serialize};
+
+use super::{Journal, Turn as Observed, accounts, projects, record_turn, records::commit};
+use crate::{
+    execution::{
+        self, AgentError, DriveError, Harness, NativeLaunch, Opening, Process, Scrubber,
+        SwitchError, Turn, converse, native_launch,
+    },
+    journal, work,
+};
+
+const RUNS: &str = "desktop/run/";
+const MAX_RUNS: usize = 4;
+const NATIVE: [(Harness, &str); 3] = [
+    (Harness::Claude, "claude"),
+    (Harness::Codex, "codex"),
+    (Harness::Antigravity, "antigravity"),
+];
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum RunState {
+    Waiting,
+    Working,
+    Done,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Run {
+    pub task: String,
+    pub state: RunState,
+    pub detail: String,
+    pub account: String,
+    pub provider: String,
+    pub directory: PathBuf,
+    pub started: u64,
+    pub ended: u64,
+}
+
+impl Run {
+    fn waiting(task: &str) -> Self {
+        Self {
+            task: task.to_owned(),
+            state: RunState::Waiting,
+            detail: String::new(),
+            account: String::new(),
+            provider: String::new(),
+            directory: PathBuf::new(),
+            started: 0,
+            ended: 0,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Setup<'a> {
+    pub data: &'a Path,
+    pub search_path: &'a OsStr,
+}
+
+impl Setup<'_> {
+    fn logins(&self) -> PathBuf {
+        self.data.join("logins")
+    }
+
+    fn installed(&self) -> Vec<Harness> {
+        execution::discover(self.search_path)
+            .into_iter()
+            .map(|installed| installed.harness)
+            .collect()
+    }
+}
+
+pub struct Order {
+    pub task: String,
+    harness: Harness,
+    launch: NativeLaunch,
+    directory: PathBuf,
+    instructions: Option<String>,
+    resume: Option<String>,
+    prompt: String,
+}
+
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs())
+}
+
+fn save(home: &mut Coordinator, run: &Run) -> Result<(), ReplicaError> {
+    let change = journal::put(format!("{RUNS}{}", run.task), run)?;
+    commit(home, &[change])
+}
+
+pub fn runs(home: &Coordinator) -> Result<Vec<Run>, ReplicaError> {
+    journal::list(home, RUNS)
+}
+
+fn run_of(home: &Coordinator, task: &str) -> Result<Option<Run>, ReplicaError> {
+    journal::get(home, &format!("{RUNS}{task}"))
+}
+
+pub fn queue_run(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    save(home, &Run::waiting(task))
+}
+
+pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), ReplicaError> {
+    execution::record_start(&mut Journal(home), "desktop")?;
+    let cut: Vec<Run> = runs(home)?
+        .into_iter()
+        .filter(|run| run.state == RunState::Working)
+        .collect();
+    for run in cut {
+        execution::dispatch_recovery(&mut Journal(home), &run.task)?;
+        release(home, setup, &run.task)?;
+        save(home, &Run::waiting(&run.task))?;
+    }
+    Ok(())
+}
+
+fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), ReplicaError> {
+    match execution::finish_agent(&mut Journal(home), &setup.logins(), task) {
+        Err(AgentError::Journal(error)) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+fn register_logins(home: &mut Coordinator, installed: &Vec<Harness>) -> Result<(), ReplicaError> {
+    let held = accounts(home)?;
+    for (harness, provider) in NATIVE {
+        let managed: Vec<_> = held
+            .iter()
+            .filter(|account| account.sign_in.harness == harness && !account.paused)
+            .collect();
+        for account in &managed {
+            remember(home, &account.sign_in.identity, provider)?;
+        }
+        if harness == Harness::Antigravity || !installed.contains(&harness) {
+            continue;
+        }
+        let system = format!("system-{provider}");
+        remember(home, &system, provider)?;
+        if !managed.is_empty() {
+            execution::disown_login(&mut Journal(home), &system)?;
+        }
+    }
+    Ok(())
+}
+
+fn remember(home: &mut Coordinator, account: &str, provider: &str) -> Result<(), ReplicaError> {
+    if execution::login(&Journal(home), account)?.is_some_and(|known| known.owned) {
+        return Ok(());
+    }
+    match execution::record_login(&mut Journal(home), account, provider) {
+        Err(AgentError::Journal(error)) => Err(error),
+        _ => Ok(()),
+    }
+}
+
+pub fn login_mode(home: &mut Coordinator, agent: &str) -> Result<String, ReplicaError> {
+    Ok(execution::agent_session(&Journal(home), agent)?
+        .map_or_else(|| "Auto".to_owned(), |session| session.mode))
+}
+
+pub fn choose_login(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    agent: &str,
+    mode: &str,
+) -> Result<(), SwitchError> {
+    register_logins(home, &setup.installed())?;
+    if execution::agent_session(&Journal(home), agent)?.is_some() {
+        execution::switch_login(&mut Journal(home), agent, mode)?;
+        return Ok(());
+    }
+    let login = execution::resolve_mode(&Journal(home), mode)?;
+    let session = execution::AgentSession {
+        account: login.account,
+        mode: mode.to_owned(),
+        ..execution::AgentSession::default()
+    };
+    execution::keep_session(&mut Journal(home), agent, &session)?;
+    Ok(())
+}
+
+fn workspace(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    task: &work::Task,
+) -> Result<Result<PathBuf, String>, ReplicaError> {
+    let copies = setup.data.join("copies");
+    let folder = match task.target {
+        NavigationTarget::Global => None,
+        NavigationTarget::Project(id) => projects(home)?
+            .into_iter()
+            .find(|project| project.id == id)
+            .map(|project| project.folder),
+    };
+    let Some(folder) = folder else {
+        let own = copies.join(&task.id.0);
+        return Ok(std::fs::create_dir_all(&own)
+            .map(|()| own)
+            .map_err(|error| error.to_string()));
+    };
+    if !folder.join(".git").exists() {
+        return Ok(Ok(folder));
+    }
+    let copy = work::isolate_copy(&folder, &copies, &task.id);
+    let failed = copy.as_ref().err().map(ToString::to_string);
+    let kept = work::prepare_copy(home, &task.id, copy)?;
+    Ok(kept.ok_or_else(|| failed.unwrap_or_default()))
+}
+
+fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, ReplicaError> {
+    let targets = std::iter::once(NavigationTarget::Global).chain(
+        projects(home)?
+            .into_iter()
+            .map(|project| NavigationTarget::Project(project.id)),
+    );
+    for target in targets {
+        if let Some(task) = work::tasks(home, target)?
+            .into_iter()
+            .find(|task| task.id == TaskId(id.to_owned()))
+        {
+            return Ok(Some(task));
+        }
+    }
+    Ok(None)
+}
+
+fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
+    let detail = scrubbed(reason);
+    save(
+        home,
+        &Run {
+            state: RunState::Failed,
+            detail,
+            ended: now(),
+            ..run
+        },
+    )
+}
+
+fn scrubbed(text: &str) -> String {
+    Scrubber::new(Vec::new())
+        .ok()
+        .and_then(|scrubber| scrubber.text(text).value().as_str().map(str::to_owned))
+        .unwrap_or_default()
+}
+
+pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
+    let waiting: Vec<Run> = runs(home)?
+        .into_iter()
+        .filter(|run| run.state == RunState::Waiting)
+        .collect();
+    if waiting.is_empty() {
+        return Ok(Vec::new());
+    }
+    let installed = setup.installed();
+    register_logins(home, &installed)?;
+    let mut orders = Vec::new();
+    for run in waiting {
+        if let Some(order) = prepare(home, setup, &installed, run)? {
+            orders.push(order);
+        }
+    }
+    Ok(orders)
+}
+
+fn prepare(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    installed: &Vec<Harness>,
+    run: Run,
+) -> Result<Option<Order>, ReplicaError> {
+    let busy: Vec<Run> = runs(home)?
+        .into_iter()
+        .filter(|other| other.state == RunState::Working)
+        .collect();
+    if busy.len() >= MAX_RUNS {
+        return Ok(None);
+    }
+    let Some(task) = task_of(home, &run.task)? else {
+        return Ok(None);
+    };
+    let directory = match workspace(home, setup, &task)? {
+        Ok(directory) => directory,
+        Err(reason) => return refuse(home, run, &reason).map(|()| None),
+    };
+    if busy.iter().any(|other| other.directory == directory) {
+        return Ok(None);
+    }
+    let mate = task.target.conversation().0;
+    let mode = login_mode(home, &mate)?;
+    let chosen = mode.strip_prefix("Pinned:").unwrap_or(&mode);
+    let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, chosen);
+    let launch = match launched {
+        Ok(launch) => launch,
+        Err(AgentError::Queued) => return Ok(None),
+        Err(AgentError::Journal(error)) => return Err(error),
+        Err(error) => return refuse(home, run, &error.to_string()).map(|()| None),
+    };
+    let provider = execution::login(&Journal(home), &launch.account)?
+        .map(|login| login.provider)
+        .unwrap_or_default();
+    let harness = execution::harness_for(&provider);
+    let run = Run {
+        account: launch.account.clone(),
+        provider,
+        directory: directory.clone(),
+        ..run
+    };
+    let native = native_launch(harness, &setup.logins().join(&launch.account))
+        .filter(|_| installed.contains(&harness));
+    let Some(mut native) = native else {
+        release(home, setup, &run.task)?;
+        let reason = format!("{} is not installed on this computer", run.provider);
+        return refuse(home, run, &reason).map(|()| None);
+    };
+    if launch.account.starts_with("system-") {
+        native.environment.clear();
+    }
+    if let Some(path) = setup.search_path.to_str() {
+        native.environment.push(("PATH", path.to_owned()));
+    }
+    if let Some(instructions) = &launch.instructions {
+        native = native.instructed(harness, instructions);
+    }
+    let resume =
+        execution::agent_session(&Journal(home), &run.task)?.and_then(|session| session.confirmed);
+    if let Some(session) = &resume {
+        native = native.resuming(harness, session);
+    }
+    execution::start_attempt(&mut Journal(home), &run.task)?;
+    save(
+        home,
+        &Run {
+            state: RunState::Working,
+            started: now(),
+            ..run
+        },
+    )?;
+    Ok(Some(Order {
+        task: task.id.0,
+        harness,
+        launch: native,
+        directory,
+        instructions: launch.instructions,
+        resume,
+        prompt: task.input,
+    }))
+}
+
+pub fn drive(order: &Order) -> Result<Turn, DriveError> {
+    let mut process = Process::spawn(&order.launch, &order.directory)?;
+    let opening = Opening {
+        resume: order.resume.as_deref(),
+        instructions: order.instructions.as_deref(),
+        ..Opening::in_directory(&order.directory)
+    };
+    converse(order.harness, &mut process, &opening, &order.prompt)
+}
+
+pub fn settle_run(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    task: &str,
+    outcome: Result<Turn, String>,
+) -> Result<(), ReplicaError> {
+    let Some(run) = run_of(home, task)? else {
+        return Ok(());
+    };
+    release(home, setup, task)?;
+    let turn = match outcome {
+        Ok(turn) => turn,
+        Err(reason) => return refuse(home, run, &reason),
+    };
+    execution::finish_attempt(&mut Journal(home), task)?;
+    if let Some(mut session) = execution::agent_session(&Journal(home), task)? {
+        session.session.clone_from(&turn.session);
+        session.confirmed = Some(turn.session);
+        execution::keep_session(&mut Journal(home), task, &session)?;
+    }
+    let reply = scrubbed(&turn.reply);
+    let observed = Observed {
+        message: reply.clone(),
+        tokens: 0,
+        calls: Vec::new(),
+    };
+    record_turn(home, task, &observed)?;
+    save(
+        home,
+        &Run {
+            state: RunState::Done,
+            detail: reply,
+            ended: now(),
+            ..run
+        },
+    )
+}

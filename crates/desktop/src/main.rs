@@ -70,6 +70,7 @@ fn run_window(home: Rc<Home>) {
             shell.update(cx, |shell, cx| {
                 shell.sync_focus(window, cx);
                 shell.watch_tray(chosen, window, cx);
+                shell.watch_runs(window, cx);
                 let (post, clicked) = announce::notifier();
                 shell.watch_notices(post, clicked, window, cx);
             });

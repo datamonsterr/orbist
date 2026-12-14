@@ -561,6 +561,25 @@ impl Shell {
         .detach();
     }
 
+    pub fn watch_runs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |shell, cx| {
+            loop {
+                let run = shell.update_in(cx, |shell, window, cx| {
+                    if shell.workspace.pump() {
+                        shell.refresh(window, cx);
+                    }
+                });
+                if run.is_err() {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
     pub fn watch_notices(
         &self,
         post: impl Fn(&Notice) + 'static,

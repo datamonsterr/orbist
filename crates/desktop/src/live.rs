@@ -1,5 +1,6 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::ffi::OsString;
 use std::fs;
 use std::net::SocketAddr;
 use std::path::{Component, Path, PathBuf};
@@ -24,6 +25,7 @@ use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod prefs;
+mod runs;
 mod settings;
 
 use prefs::Prefs;
@@ -106,10 +108,15 @@ pub struct Home {
     computer: String,
     requests: RefCell<u64>,
     custodian: RefCell<Custodian>,
+    host: runs::Host,
 }
 
 impl Home {
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
+        Self::open_with(folder, std::env::var_os("PATH").unwrap_or_default())
+    }
+
+    pub fn open_with(folder: &Path, search_path: OsString) -> anyhow::Result<Rc<Self>> {
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
         let identity = PeerIdentity {
@@ -129,14 +136,18 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
-        Ok(Rc::new(Self {
+        let home = Rc::new(Self {
+            host: runs::Host::new(folder, search_path),
             coordinator: RefCell::new(coordinator),
             desktop,
             prefs: RefCell::new(prefs),
             computer: "This computer".to_owned(),
             requests: RefCell::new(0),
             custodian: RefCell::new(Custodian::default()),
-        }))
+        });
+        desktop::recover_runs(&mut home.coordinator(), home.host.setup())
+            .context("cannot recover the interrupted runs")?;
+        Ok(home)
     }
 
     #[must_use]
@@ -238,6 +249,7 @@ impl LiveWorkspace {
         let id = target.conversation().0;
         let home = self.home.coordinator.borrow();
         let finished = work::finished_tasks(&home).unwrap_or_default();
+        let runs = desktop::runs(&home).unwrap_or_default();
         let mut crew = Vec::new();
         let mut cards = Vec::new();
         for task in work::tasks(&home, target).unwrap_or_default() {
@@ -246,26 +258,20 @@ impl LiveWorkspace {
                 .unwrap_or_default()
                 .into_iter()
                 .next();
-            let state = if question.is_some() {
-                CrewState::Asking
-            } else if finished.contains(&key) {
-                CrewState::Landed
-            } else {
-                CrewState::Queued
-            };
+            let run = runs.iter().find(|run| run.task == key);
+            let state = runs::state_of(question.is_some(), finished.contains(&key), run);
             let title = task.input.lines().next().unwrap_or_default().to_owned();
-            let note = question
-                .clone()
-                .unwrap_or_else(|| tr!("Waiting for a computer to run it").to_owned());
             let mate = Crewmate {
                 key: key.clone(),
                 title,
-                provider: Provider::Claude,
+                provider: run.map_or(Provider::Claude, runs::provider_of),
                 state,
                 size: PodSize::Small,
-                note,
+                note: question
+                    .clone()
+                    .unwrap_or_else(|| runs::note_of(state, run)),
                 machine: self.home.computer.clone(),
-                elapsed: String::new(),
+                elapsed: run.map_or_else(String::new, runs::elapsed_of),
                 files: String::new(),
                 steps_done: 0,
                 steps_total: 0,
@@ -291,7 +297,7 @@ impl LiveWorkspace {
                 cards.push(card);
                 self.updates.insert(key.clone(), question.clone());
             } else {
-                if state == CrewState::Landed {
+                if matches!(state, CrewState::Landed | CrewState::Failed) {
                     cards.push(crew_card(&mate));
                 }
                 self.updates.insert(key.clone(), format!("{key}:{state:?}"));
@@ -396,7 +402,7 @@ impl Workspace for LiveWorkspace {
         };
         let outcome = work::submit(&mut self.home.coordinator(), PRINCIPAL, &command);
         match outcome {
-            Ok(receipt) => receipt.is_some(),
+            Ok(receipt) => receipt.is_some_and(|receipt| self.home.start(&receipt.task.0)),
             Err(error) => {
                 eprintln!("Cannot take the ask: {error}");
                 false
@@ -445,6 +451,10 @@ impl Workspace for LiveWorkspace {
     }
 
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
+        if card.chip == Chip::Attention && answer == "Retry" {
+            self.home.start(&card.id);
+            return Ok(());
+        }
         let seen = self.updates.get(&card.id).cloned().unwrap_or_default();
         let question = self.updates.get(&card.id).filter(|_| replies);
         let mut home = self.home.coordinator();
@@ -475,6 +485,29 @@ impl Workspace for LiveWorkspace {
         };
         work::follow(&mut self.home.coordinator(), PRINCIPAL, &link).ok()?;
         Some((mate.clone(), task.clone()))
+    }
+
+    fn pump(&self) -> bool {
+        self.home.pump()
+    }
+
+    fn login_mode(&self, mate: &str) -> String {
+        desktop::login_mode(&mut self.home.coordinator(), mate)
+            .unwrap_or_else(|_| "Auto".to_owned())
+    }
+
+    fn choose_login(&self, mate: &str, mode: &str) -> Result<(), String> {
+        desktop::choose_login(
+            &mut self.home.coordinator(),
+            self.home.host.setup(),
+            mate,
+            mode,
+        )
+        .map_err(|error| error.to_string())
+    }
+
+    fn tool_budget(&self, key: &str) -> Option<(usize, usize, bool)> {
+        self.home.tool_budget(key)
     }
 
     fn refreshed(&self) -> Option<Rc<dyn Workspace>> {

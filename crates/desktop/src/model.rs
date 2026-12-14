@@ -275,6 +275,22 @@ pub trait Workspace {
         None
     }
 
+    fn pump(&self) -> bool {
+        false
+    }
+
+    fn login_mode(&self, _mate: &str) -> String {
+        "Auto".to_owned()
+    }
+
+    fn choose_login(&self, _mate: &str, _mode: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn tool_budget(&self, _key: &str) -> Option<(usize, usize, bool)> {
+        None
+    }
+
     fn refreshed(&self) -> Option<Rc<dyn Workspace>> {
         None
     }

@@ -5,7 +5,7 @@ use common::{
     primary_key, seen, type_into,
 };
 use gpui::{TestAppContext, VisualTestContext};
-use orbist_desktop::card::{Chip, MASK};
+use orbist_desktop::card::{Card, Chip, MASK};
 use orbist_desktop::cases;
 use orbist_desktop::deck::{Answer, CardView};
 use orbist_desktop::fixture::FixtureWorkspace;
@@ -449,4 +449,23 @@ fn the_board_filters_by_tag_view_and_project(cx: &mut TestAppContext) {
         shell.read_with(cx, |shell, _| shell.session().active().to_owned()),
         "fieldnotes"
     );
+}
+
+#[gpui::test]
+fn the_viewer_saves_the_picture_by_button_or_key(cx: &mut TestAppContext) {
+    let card = Card::new("shot", Chip::Note, "A picture", "fixture").evidence(&["widget.png"]);
+    let (shell, cx) = open_cards(cx, vec![card]);
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.show_stage(Stage::Viewer(0), window, cx);
+        });
+    });
+    cx.run_until_parked();
+    press(cx, &primary_key("s"));
+    assert!(
+        shell
+            .read_with(cx, |shell, _| shell.notice().map(str::to_owned))
+            .is_some_and(|notice| notice.starts_with("Saved to Downloads"))
+    );
+    assert_seen(cx, &[&format!("Save, {}", keycap("s"))]);
 }

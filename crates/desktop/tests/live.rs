@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use common::{assert_seen, click, open_with, press, type_into};
 use gpui::{Entity, TestAppContext, VisualTestContext};
-use orbist_desktop::live::{Home, LiveWorkspace};
+use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{
@@ -567,4 +567,21 @@ fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
     let (_shell, cx) = window(cx, &first);
     press(cx, "enter");
     assert_seen(cx, &["Claude quota 75% used"]);
+}
+
+#[test]
+fn a_saved_artifact_is_copied_and_never_overwrites() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let (project, downloads) = (folder.path().join("notes"), folder.path().join("downloads"));
+    fs::create_dir_all(&project).expect("a project folder");
+    fs::write(project.join("shot.png"), b"one").expect("a picture");
+    let save = |name: &str| save_copy(&project, name, &downloads);
+    assert_eq!(save("shot.png"), Ok(downloads.join("shot.png")));
+    assert_eq!(save("shot.png"), Ok(downloads.join("shot (2).png")));
+    assert_eq!(
+        fs::read(downloads.join("shot (2).png")).expect("a copy"),
+        b"one"
+    );
+    assert!(save("../secret").is_err());
+    assert!(save("missing.png").is_err());
 }

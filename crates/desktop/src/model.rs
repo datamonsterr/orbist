@@ -249,6 +249,10 @@ pub trait Workspace {
         false
     }
 
+    fn save_artifact(&self, _mate: &str, _name: &str) -> Result<std::path::PathBuf, String> {
+        Err(tr!("This file is not on this computer").to_owned())
+    }
+
     fn picture_details(&self, _name: &str) -> Option<String> {
         None
     }

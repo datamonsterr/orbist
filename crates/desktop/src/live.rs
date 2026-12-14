@@ -2,7 +2,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::rc::Rc;
 
 use anyhow::Context as _;
@@ -51,6 +51,52 @@ pub fn data_dir() -> anyhow::Result<PathBuf> {
             None => home()?.join(".local/share/orbist"),
         }
     })
+}
+
+fn downloads() -> anyhow::Result<PathBuf> {
+    if let Some(chosen) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        return Ok(chosen.into());
+    }
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .context("HOME is not set")?;
+    Ok(PathBuf::from(home).join("Downloads"))
+}
+
+pub fn save_copy(folder: &Path, name: &str, into: &Path) -> Result<PathBuf, String> {
+    let inside = Path::new(name)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    let source = folder.join(name);
+    if !inside || !source.is_file() {
+        return Err(tr!("This file is not on this computer").to_owned());
+    }
+    let file = Path::new(source.file_name().unwrap_or_default());
+    let part = |part: Option<&std::ffi::OsStr>| {
+        part.map_or_else(String::new, |part| part.to_string_lossy().into_owned())
+    };
+    let (stem, extension) = (part(file.file_stem()), part(file.extension()));
+    fs::create_dir_all(into).map_err(|error| error.to_string())?;
+    let mut number = 1_u32;
+    loop {
+        let mut name = match number {
+            1 => stem.clone(),
+            _ => format!("{stem} ({number})"),
+        };
+        if !extension.is_empty() {
+            name = format!("{name}.{extension}");
+        }
+        let target = into.join(name);
+        match fs::File::create_new(&target) {
+            Ok(mut made) => {
+                return fs::File::open(&source)
+                    .and_then(|mut read| std::io::copy(&mut read, &mut made))
+                    .map(|_| target)
+                    .map_err(|error| error.to_string());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
 }
 
 pub struct Home {
@@ -385,6 +431,17 @@ impl Workspace for LiveWorkspace {
 
     fn finish_first_run(&self) {
         self.home.change(|prefs| prefs.first_run_done = true);
+    }
+
+    fn save_artifact(&self, mate: &str, name: &str) -> Result<PathBuf, String> {
+        let folder = self
+            .first_mates
+            .iter()
+            .find(|known| known.id == mate)
+            .and_then(|known| known.folder.as_deref())
+            .ok_or_else(|| tr!("This file is not on this computer").to_owned())?;
+        let into = downloads().map_err(|error| error.to_string())?;
+        save_copy(Path::new(folder), name, &into)
     }
 
     fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {

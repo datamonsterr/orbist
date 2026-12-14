@@ -13,7 +13,7 @@ use super::stage::{crew_pod, state_color};
 use super::views::{crew, group_count};
 use crate::card::StepState;
 use crate::cues::Cue;
-use crate::keys::{Command, keycap_for, labelled};
+use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
 use crate::model::{CrewState, Crewmate};
 use crate::session::{Overlay, Stage};
 use crate::theme;
@@ -1655,12 +1655,15 @@ fn viewer_top(
         .child(zoom_toggle)
         .child(fit)
         .child(actual)
-        .child(viewer_button(
-            tr!("Save").to_owned(),
-            tr!("Save"),
-            Some("download"),
-            None,
-        ))
+        .child(
+            viewer_button(
+                labelled(tr!("Save"), &keycap_for(&primary_keystroke("s"))),
+                tr!("Save"),
+                Some("download"),
+                Some(&keycap_for(&primary_keystroke("s"))),
+            )
+            .on_click(cx.listener(|shell, _, _, cx| shell.save_viewed(cx))),
+        )
         .child(close(cx))
         .into_any_element()
 }
@@ -1754,10 +1757,6 @@ pub fn viewer(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> AnyElemen
                 .flex_1()
                 .h_full()
                 .overflow_hidden()
-                .rounded(px(10.0))
-                .border_1()
-                .border_color(theme::hairline_strong())
-                .bg(theme::surface())
                 .child(shown),
         )
         .child(next);

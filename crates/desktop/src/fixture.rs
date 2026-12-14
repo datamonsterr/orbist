@@ -447,6 +447,10 @@ impl FixtureWorkspace {
 }
 
 impl Workspace for FixtureWorkspace {
+    fn save_artifact(&self, _mate: &str, name: &str) -> Result<std::path::PathBuf, String> {
+        Ok(std::path::Path::new("Downloads").join(name))
+    }
+
     fn task_tags(&self, key: &str) -> Vec<String> {
         let tag = match key {
             "ORB-24" | "FLD-10" => "ui",

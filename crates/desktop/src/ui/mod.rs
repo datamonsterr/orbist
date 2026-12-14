@@ -723,6 +723,30 @@ impl Shell {
     }
 
     #[must_use]
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    pub fn save_viewed(&mut self, cx: &mut Context<Self>) {
+        let Stage::Viewer(index) = *self.session.stage() else {
+            return;
+        };
+        let Some(name) = self
+            .current_card()
+            .and_then(|card| card.evidence.get(index).cloned())
+        else {
+            return;
+        };
+        self.notice = Some(
+            match self.workspace.save_artifact(self.session.active(), &name) {
+                Ok(path) => tr!("Saved to {path}", path = path.display()),
+                Err(error) => error,
+            },
+        );
+        cx.notify();
+    }
+
+    #[must_use]
     pub fn deck(&self) -> &Deck {
         &self.deck
     }
@@ -1176,6 +1200,10 @@ impl Shell {
             return;
         }
         if matches!(self.session.stage(), Stage::Viewer(_)) {
+            if spelled(keystroke) == primary_keystroke("s") {
+                self.save_viewed(cx);
+                return;
+            }
             match keystroke.key.as_str() {
                 "+" | "=" => self.zoom = (self.zoom + 25).min(400),
                 "-" => self.zoom = self.zoom.saturating_sub(25).max(25),

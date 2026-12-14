@@ -11,6 +11,7 @@ workspace = true
 orbist-domain = { path = "../domain" }
 orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }
+base64 = "0.22"
 orbist-store = { path = "../store" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

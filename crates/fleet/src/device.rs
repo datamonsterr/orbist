@@ -4,18 +4,36 @@ use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{
     Advertisement, AttemptReport, AttemptState, DeviceKey, Envelope, Heartbeat, HomePin, Message,
-    PairingAccept, PairingOffer, Progress, ProtocolVersion, Role, Transcript,
+    PairingAccept, PairingOffer, Progress, ProtocolVersion, Refusal, Role, Transcript,
 };
 
-use crate::{CAPABILITIES, PROGRESS_STEPS, SessionError};
+use orbist_store::{Scope, Store};
+use serde::{Deserialize, Serialize};
+
+use crate::{CAPABILITIES, PROGRESS_STEPS, ReplicaError, SessionError, durable::put};
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
+
+#[derive(Serialize, Deserialize)]
+enum LedgerEntry {
+    Attempt {
+        attempt: AttemptRef,
+        state: AttemptState,
+    },
+    Homes {
+        generation: u64,
+        standbys: Vec<HomePin>,
+    },
+}
 
 pub struct Device {
     key: DeviceKey,
     role: Role,
     version: ProtocolVersion,
     home: Option<HomePin>,
+    standbys: Vec<HomePin>,
+    generation: u64,
+    ledger: Option<Store>,
     credential: Option<([u8; 32], [u8; 32])>,
     attempts: BTreeMap<AttemptRef, AttemptState>,
     executions: u32,
@@ -33,6 +51,9 @@ impl Device {
             role,
             version: ProtocolVersion::CURRENT,
             home: None,
+            standbys: Vec::new(),
+            generation: 0,
+            ledger: None,
             credential: None,
             attempts: BTreeMap::new(),
             executions: 0,
@@ -41,6 +62,26 @@ impl Device {
             watched: None,
             progress: None,
         }
+    }
+
+    pub fn persistent(key: DeviceKey, role: Role, ledger: Store) -> Result<Self, ReplicaError> {
+        let mut device = Self::new(key, role);
+        for record in ledger.records(Scope::Ledger)? {
+            match serde_json::from_value(record.value)? {
+                LedgerEntry::Attempt { attempt, state } => {
+                    device.attempts.insert(attempt, state);
+                }
+                LedgerEntry::Homes {
+                    generation,
+                    standbys,
+                } => {
+                    device.generation = generation;
+                    device.standbys = standbys;
+                }
+            }
+        }
+        device.ledger = Some(ledger);
+        Ok(device)
     }
 
     #[must_use]
@@ -86,17 +127,72 @@ impl Device {
 
     #[must_use]
     pub fn complete(&mut self, attempt: &AttemptRef, output: &str) -> Option<()> {
-        let state = self.attempts.get_mut(attempt)?;
-        if !state.is_final() {
-            *state = AttemptState::Completed {
-                output: output.to_owned(),
-            };
+        if self.attempts.get(attempt)?.is_final() {
+            return Some(());
         }
-        Some(())
+        let state = AttemptState::Completed {
+            output: output.to_owned(),
+        };
+        self.note_attempt(attempt, state).ok()
+    }
+
+    fn note_attempt(
+        &mut self,
+        attempt: &AttemptRef,
+        state: AttemptState,
+    ) -> Result<(), ReplicaError> {
+        let entry = LedgerEntry::Attempt {
+            attempt: attempt.clone(),
+            state: state.clone(),
+        };
+        self.note(&serde_json::to_string(attempt)?, &entry)?;
+        self.attempts.insert(attempt.clone(), state);
+        Ok(())
+    }
+
+    fn note(&self, key: &str, entry: &LedgerEntry) -> Result<(), ReplicaError> {
+        match &self.ledger {
+            Some(ledger) => Ok(ledger.apply(&[put(Scope::Ledger, key, entry, 0)?])?),
+            None => Ok(()),
+        }
     }
 
     pub async fn sync<T: Transport>(&mut self, transport: &T) -> Result<(), SessionError> {
-        let home = self.home.as_ref().ok_or(SessionError::NotPaired)?;
+        let home = self.home.clone().ok_or(SessionError::NotPaired)?;
+        let mut failure = match self.sync_with(transport, &home).await {
+            Ok(()) => return Ok(()),
+            Err(error) => error,
+        };
+        for standby in self.standbys.clone() {
+            if standby == home || !failure.allows_another_home() {
+                continue;
+            }
+            match self.sync_with(transport, &standby).await {
+                Ok(()) => {
+                    self.standbys.retain(|pin| *pin != standby);
+                    self.standbys.push(home);
+                    self.home = Some(standby);
+                    return Ok(self.remember_homes()?);
+                }
+                Err(error) => failure = error,
+            }
+        }
+        Err(failure)
+    }
+
+    fn remember_homes(&self) -> Result<(), ReplicaError> {
+        let entry = LedgerEntry::Homes {
+            generation: self.generation,
+            standbys: self.standbys.clone(),
+        };
+        self.note("homes", &entry)
+    }
+
+    async fn sync_with<T: Transport>(
+        &mut self,
+        transport: &T,
+        home: &HomePin,
+    ) -> Result<(), SessionError> {
         let mut connection = transport.connect(home.address, &home.identity).await?;
         let nonce = match self.receive(&mut connection).await? {
             Message::Challenge { nonce } => nonce,
@@ -127,7 +223,17 @@ impl Device {
             Message::Welcome {
                 advertisement,
                 role,
+                generation,
+                standbys,
             } => {
+                if generation < self.generation {
+                    return Err(SessionError::Refused(Refusal::StaleGeneration));
+                }
+                self.generation = generation;
+                if !standbys.is_empty() {
+                    self.standbys = standbys;
+                }
+                self.remember_homes()?;
                 self.credential = None;
                 self.role = role;
                 advertisement.capabilities.contains(PROGRESS_STEPS)
@@ -149,7 +255,7 @@ impl Device {
         loop {
             let reply = match self.receive(&mut connection).await? {
                 Message::Idle => break,
-                Message::AssignmentOffer { attempt } => self.start(attempt),
+                Message::AssignmentOffer { attempt } => self.start(attempt)?,
                 Message::ReconcileRequest { attempts } => self.report(attempts),
                 other => return Err(SessionError::from_reply(other)),
             };
@@ -174,15 +280,15 @@ impl Device {
         advertisement
     }
 
-    fn start(&mut self, attempt: AttemptRef) -> Message {
-        self.attempts.entry(attempt.clone()).or_insert_with(|| {
+    fn start(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
+        if !self.attempts.contains_key(&attempt) {
+            self.note_attempt(&attempt, AttemptState::Running)?;
             self.executions += 1;
-            AttemptState::Running
-        });
-        Message::AssignmentAck {
+        }
+        Ok(Message::AssignmentAck {
             attempt,
             accepted: true,
-        }
+        })
     }
 
     fn report(&self, attempts: Vec<AttemptRef>) -> Message {

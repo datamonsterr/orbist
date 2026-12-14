@@ -15,9 +15,15 @@ pub enum SessionError {
     NotPaired,
     #[error("unexpected message {0:?}")]
     Unexpected(Box<Message>),
+    #[error(transparent)]
+    Ledger(#[from] crate::ReplicaError),
 }
 
 impl SessionError {
+    pub(crate) fn allows_another_home(&self) -> bool {
+        matches!(self, Self::Net(_) | Self::Refused(Refusal::StaleGeneration))
+    }
+
     pub(crate) fn from_reply(message: Message) -> Self {
         match message {
             Message::Refused { reason } => Self::Refused(reason),
@@ -35,7 +41,7 @@ pub async fn serve<C: Connection>(
         Ok(session) => session,
         Err(CoordinatorError::Refused(reason)) => return refuse(connection, reason).await,
         Err(CoordinatorError::Failed(error)) => return Err(error.into()),
-        Err(CoordinatorError::Store(_)) => {
+        Err(CoordinatorError::Store(_) | CoordinatorError::Durability(_)) => {
             return refuse(connection, Refusal::StorageUnavailable).await;
         }
     };

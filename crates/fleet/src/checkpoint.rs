@@ -1,0 +1,344 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    fs, io,
+    path::{Component, Path, PathBuf},
+    process::Command,
+    time::Duration,
+};
+
+use base64::{Engine, engine::general_purpose::STANDARD};
+use orbist_domain::tasks::AttemptId;
+use orbist_store::{Change, Scope};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::{
+    Durable, ReplicaError,
+    durable::{find, put},
+};
+
+pub const RECOVERY_TARGET: Duration = Duration::from_secs(10);
+
+const CACHES: &[&str] = &[
+    ".git",
+    "target",
+    "node_modules",
+    "__pycache__",
+    ".cache",
+    ".venv",
+];
+
+#[derive(Debug, thiserror::Error)]
+pub enum CheckpointError {
+    #[error(transparent)]
+    Io(#[from] io::Error),
+    #[error(transparent)]
+    Durability(#[from] ReplicaError),
+    #[error("git failed: {0}")]
+    Git(String),
+    #[error("checkpoint is incomplete or unsafe: {0}")]
+    Invalid(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnEvidence {
+    pub attempt: AttemptId,
+    pub objective: String,
+    pub acceptance: Vec<String>,
+    pub completed: Vec<String>,
+    pub tool_results: Vec<String>,
+    pub provider_session: Option<String>,
+    pub artifacts: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Checkpoint {
+    pub evidence: TurnEvidence,
+    pub base: Option<String>,
+    pub files: BTreeMap<String, String>,
+    pub deleted: Vec<String>,
+    pub staged: BTreeMap<String, String>,
+    pub staged_deletions: Vec<String>,
+    pub captured_at: u64,
+}
+
+impl Checkpoint {
+    pub fn latest(
+        source: &impl Durable,
+        attempt: &AttemptId,
+    ) -> Result<Option<Self>, ReplicaError> {
+        find(source, Scope::Checkpoints, &attempt.0)
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct Captured {
+    pub transferred: Vec<String>,
+}
+
+struct Upload {
+    present: BTreeSet<String>,
+    changes: Vec<Change>,
+    transferred: Vec<String>,
+}
+
+impl Upload {
+    fn add(&mut self, key: &str, content: &[u8]) -> Result<bool, ReplicaError> {
+        let new = self.present.insert(key.to_owned());
+        if new {
+            let encoded = STANDARD.encode(content);
+            self.changes.push(put(Scope::Blobs, key, &encoded, 0)?);
+        }
+        Ok(new)
+    }
+}
+
+pub fn capture(
+    root: &Path,
+    evidence: TurnEvidence,
+    target: &mut impl Durable,
+    now: u64,
+) -> Result<Captured, CheckpointError> {
+    let mut upload = Upload {
+        present: target
+            .records(Scope::Blobs)?
+            .into_iter()
+            .map(|record| record.key)
+            .collect(),
+        changes: Vec::new(),
+        transferred: Vec::new(),
+    };
+    let head = root
+        .join(".git")
+        .exists()
+        .then(|| git_text(root, &["rev-parse", "--verify", "HEAD"]).ok())
+        .flatten();
+    let (base, paths, deleted) = if let Some(base) = head {
+        let key = bundle_key(&base);
+        if !upload.present.contains(&key) {
+            upload.add(&key, &git(root, &["bundle", "create", "-", "HEAD"])?)?;
+        }
+        let (paths, deleted) = changed(root)?;
+        (Some(base), paths, deleted)
+    } else {
+        let mut paths = Vec::new();
+        walk(root, root, &mut paths)?;
+        (None, paths, Vec::new())
+    };
+    let mut files = BTreeMap::new();
+    for path in paths {
+        let content = fs::read(root.join(&path))?;
+        let hash = hex(&Sha256::digest(&content));
+        if upload.add(&hash, &content)? {
+            upload.transferred.push(path.clone());
+        }
+        files.insert(path, hash);
+    }
+    let mut staged = BTreeMap::new();
+    let mut staged_deletions = Vec::new();
+    if base.is_some() {
+        staged_deletions = indexed(root, "D")?;
+        for path in indexed(root, "ACMT")? {
+            let content = git(root, &["cat-file", "blob", &format!(":{path}")])?;
+            let hash = hex(&Sha256::digest(&content));
+            if upload.add(&hash, &content)? && files.get(&path) != Some(&hash) {
+                upload.transferred.push(path.clone());
+            }
+            staged.insert(path, hash);
+        }
+    }
+    let checkpoint = Checkpoint {
+        evidence,
+        base,
+        files,
+        deleted,
+        staged,
+        staged_deletions,
+        captured_at: now,
+    };
+    upload.changes.push(put(
+        Scope::Checkpoints,
+        &checkpoint.evidence.attempt.0,
+        &checkpoint,
+        now,
+    )?);
+    target.record(&upload.changes)?;
+    upload.transferred.sort();
+    Ok(Captured {
+        transferred: upload.transferred,
+    })
+}
+
+pub fn restore(
+    source: &impl Durable,
+    checkpoint: &Checkpoint,
+    destination: &Path,
+) -> Result<(), CheckpointError> {
+    let blobs: BTreeMap<String, serde_json::Value> = source
+        .records(Scope::Blobs)?
+        .into_iter()
+        .map(|record| (record.key, record.value))
+        .collect();
+    let blob = |key: &str| {
+        blobs
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .and_then(|encoded| STANDARD.decode(encoded).ok())
+            .ok_or_else(|| CheckpointError::Invalid(format!("missing content {key}")))
+    };
+    if let Some(base) = &checkpoint.base {
+        let bundle = destination.join(".orbist.bundle");
+        fs::create_dir_all(destination)?;
+        fs::write(&bundle, blob(&bundle_key(base))?)?;
+        git(destination, &["init", "-q"])?;
+        git(destination, &["fetch", "-q", ".orbist.bundle", "HEAD"])?;
+        git(destination, &["checkout", "-q", base])?;
+        fs::remove_file(bundle)?;
+    }
+    for (name, hash) in &checkpoint.staged {
+        write_inside(destination, name, &blob(hash)?)?;
+        git(destination, &["add", "-f", "--", name])?;
+    }
+    for name in &checkpoint.staged_deletions {
+        inside(destination, name)?;
+        git(destination, &["rm", "-q", "--cached", "--", name])?;
+    }
+    for path in &checkpoint.deleted {
+        let path = inside(destination, path)?;
+        if path.symlink_metadata().is_ok() {
+            fs::remove_file(path)?;
+        }
+    }
+    for (name, hash) in &checkpoint.files {
+        write_inside(destination, name, &blob(hash)?)?;
+    }
+    Ok(())
+}
+
+fn write_inside(root: &Path, name: &str, content: &[u8]) -> Result<(), CheckpointError> {
+    let path = inside(root, name)?;
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    Ok(fs::write(path, content)?)
+}
+
+fn indexed(root: &Path, filter: &str) -> Result<Vec<String>, CheckpointError> {
+    let filter = format!("--diff-filter={filter}");
+    git(
+        root,
+        &[
+            "diff",
+            "--cached",
+            "--name-only",
+            "--no-renames",
+            "-z",
+            &filter,
+        ],
+    )?
+    .split(|byte| *byte == 0)
+    .filter(|name| !name.is_empty())
+    .map(|name| {
+        str::from_utf8(name)
+            .map(str::to_owned)
+            .map_err(|_| unreadable_name(Path::new(&*String::from_utf8_lossy(name))))
+    })
+    .collect()
+}
+
+fn inside(root: &Path, name: &str) -> Result<PathBuf, CheckpointError> {
+    let relative = Path::new(name);
+    let safe = relative
+        .components()
+        .all(|part| matches!(part, Component::Normal(part) if part != ".git"));
+    if safe {
+        Ok(root.join(relative))
+    } else {
+        Err(CheckpointError::Invalid(format!("path {name}")))
+    }
+}
+
+fn unreadable_name(path: &Path) -> CheckpointError {
+    CheckpointError::Invalid(format!("path name is not UTF-8: {}", path.display()))
+}
+
+fn walk(root: &Path, directory: &Path, paths: &mut Vec<String>) -> Result<(), CheckpointError> {
+    for entry in fs::read_dir(directory)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            let cache = entry
+                .file_name()
+                .to_str()
+                .is_some_and(|name| CACHES.contains(&name));
+            if !cache {
+                walk(root, &entry.path(), paths)?;
+            }
+        } else if kind.is_file() {
+            let path = entry.path();
+            let name = path
+                .strip_prefix(root)
+                .ok()
+                .and_then(Path::to_str)
+                .ok_or_else(|| unreadable_name(&path))?;
+            paths.push(name.to_owned());
+        }
+    }
+    Ok(())
+}
+
+fn changed(root: &Path) -> Result<(Vec<String>, Vec<String>), CheckpointError> {
+    let status = git(
+        root,
+        &["status", "--porcelain", "-z", "--no-renames", "-uall"],
+    )?;
+    let mut paths = Vec::new();
+    let mut deleted = Vec::new();
+    for entry in status.split(|byte| *byte == 0) {
+        let Some(name) = entry.get(3..) else {
+            continue;
+        };
+        let name = str::from_utf8(name)
+            .map_err(|_| unreadable_name(Path::new(&*String::from_utf8_lossy(name))))?;
+        match fs::symlink_metadata(root.join(name)) {
+            Ok(metadata) if metadata.is_file() => paths.push(name.to_owned()),
+            Ok(_) => {}
+            Err(error) if error.kind() == io::ErrorKind::NotFound => deleted.push(name.to_owned()),
+            Err(error) => return Err(error.into()),
+        }
+    }
+    Ok((paths, deleted))
+}
+
+fn git(root: &Path, arguments: &[&str]) -> Result<Vec<u8>, CheckpointError> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(root)
+        .args(arguments)
+        .output()?;
+    if output.status.success() {
+        Ok(output.stdout)
+    } else {
+        Err(CheckpointError::Git(
+            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+        ))
+    }
+}
+
+fn git_text(root: &Path, arguments: &[&str]) -> Result<String, CheckpointError> {
+    Ok(String::from_utf8_lossy(&git(root, arguments)?)
+        .trim()
+        .to_owned())
+}
+
+fn bundle_key(base: &str) -> String {
+    format!("bundle-{base}")
+}
+
+fn hex(bytes: &[u8]) -> String {
+    bytes
+        .iter()
+        .flat_map(|byte| [byte >> 4, byte & 0x0f])
+        .filter_map(|nibble| char::from_digit(u32::from(nibble), 16))
+        .collect()
+}

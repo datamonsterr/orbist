@@ -38,6 +38,10 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Route table**: rules from task kind, level and stage to an account pool; preview never consumes a turn.
 - **Lesson** and **runbook**: project-scoped taught knowledge; a disabled runbook is not applied automatically.
 - **Suggestion**: advice cited by at least two distinct pieces of evidence; dismissal holds until new evidence arrives.
+- **Preference**: a lasting behavior change that exists only after an explicit approval receipt; undo keeps the receipt so a replay cannot reinstate it, and it never grants authority.
+- **Unresolved usage**: a call without a confirmed result or price; it is listed, never charged.
+- **Preset**: Dedicated, Balanced, Background or Paused share of a machine; caps, battery, temperature and hours only tighten it.
+- **Registered job**: a process recorded with its start time and command; cleanup terminates only an exact match in scope.
 - **Scenario test**: a multi-device simulation test in `crates/sim/tests/` that runs a spec journey.
 
 ## Decisions
@@ -55,3 +59,4 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - The effect gate derives permission, staleness, scope and peer trust itself; callers supply only the effect, operation, peer and time.
 - An Always grant releases work held on an identical operation.
 - The effect journal lives in the engine behind the gate; only gate commit writes an intent, and an unexecuted effect runs only on the operation's pinned device.
+- Task commands, heavy tasks, integration calls and browser sign-ins execute through the effect gate.

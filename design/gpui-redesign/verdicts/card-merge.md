@@ -1,14 +1,14 @@
 # card-merge
 
-Verdict: fail
-Score: 42
-Desktop tree: `8fb8fb133b0acc7371fdc357952e6b4127f5d5b8`
+Verdict: pass
+Score: 76
+Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
 
-1. Risk radar (board Crd-Merge; design.md "Merge ... a risk radar"): absent. The verdict shape is not drawn. Severity: major.
-2. Body (design.md: "three columns (Why, What changed, Before / After)"): actual is a single column with only "What changed" as text lines; no Why column, no change bars, no Before / After comparison. Severity: major.
-3. Stats (board: FILES / LINES / CHECKS / RISK strip with hairline cells): actual is one mono sentence "Files: 6 Lines: +136 -16 ...". Severity: major.
-4. After-merge strips (design.md: "the after-merge strips sit under it, ember first"): actual are disclosure rows inside the card, not separate strips, no ember outline for "you need to", and the "crew starts" strip is collapsed. Severity: major.
-5. Header: no agent tile; chip reads MERGE where the board shows a Decision pill. Severity: minor.
-6. Typography: phrases such as "Sign the helper on your Mac" and "12 of 12 checks passed" are set in JetBrains Mono; they are words and should use Space Grotesk. Severity: minor.
-7. Footer: Discard, Keep for later (Ctrl+Shift+M), Merge (Ctrl+Enter) match the order; label should read "Merge when checks pass" per board. "Your own answer" input is not on the board. Severity: minor.
-8. Pager "Card 1 of 1" with arrows is superfluous for a single card. Severity: minor.
+Fixed since last verdict: risk radar, FILES / LINES / CHECKS / RISK strip with bar and dots, Why / What changed / Before-After columns, ember-outlined "After merging, you need to" strip first, agent tile, Decision pill, no pager for a single card.
+
+1. After-merge strips (board: three separate strips - you need to, the crew starts, steps only you can do - each row with icon and right-aligned mono note, Run in Terminal action in the ember strip): actual has two strips, plain text rows without icons or notes, no third strip, and the "crew starts" strip is clipped at the tools row. Severity: major.
+2. Footer (board: Discard / Keep for later / Merge when checks pass in the card footer, strips below the card): buttons sit mid-card between evidence and strips; label reads "Merge" with a Ctrl+Enter keycap. Severity: minor.
+3. Radar (board: label "Blast rad", polygon clear of labels): "Blast radius" label collides with the polygon and the radar crowds the title. Severity: minor.
+4. Before / After (board: drag handle circle): handle missing; labels fine. Severity: minor.
+5. Extra "Review evidence" disclosure open by default; detail should rest closed (Viz board "detail on rest or open, never by default"). Severity: minor.
+6. Bottom of card: tools row and Esc keycap pushed below the clipped strips; panel is very tall. Severity: minor.

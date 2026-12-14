@@ -1,12 +1,13 @@
 # card-guide
 
 Verdict: pass
-Score: 66
-Desktop tree: `8fb8fb133b0acc7371fdc357952e6b4127f5d5b8`
+Score: 70
+Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
 
-1. Card head (Cards and notes; board Crd-Guides, Notes band 'head: agent pod, title, task key, verdict chip'): expected the agent pod at left of the title. Actual: no pod, title starts at the card edge. Severity: major.
-2. Question stepper (Crd-Guides question stepper): expected numbered step rows with per-step status line (answer or 'Not answered'), the current row highlighted as a filled bordered tile, footer 'Question n of m' with prev/next and the forward button on the same footer bar. Actual: a plain 'Questions' list with a thin accent bar, no numbers or status, footer reads 'Card 1 of 1' (card paging, not question progress, which sits only in the subtitle text), and the question list plus option rows plus 'Your own answer' stack as one long form. Severity: major.
-3. Chip (design.md Cards and notes, chip derived): expected a filled pill chip ('Decision' on the board). Actual: bare cyan uppercase text 'GUIDE', not sentence case. Severity: minor.
-4. Bands (Notes, four bands): expected hairline-divided bands and a footer bar holding the forward action bottom-right. Actual: no dividers; 'Send answers' floats right with tool row and pager beneath. Severity: minor.
-5. Tool row: 'Maximize' has no keycap and the row wraps to a second line ('Put aside' orphaned). Expected keycaps on main actions (design.md What stays, Keyboard first). Severity: minor.
-6. Tokens/type/keycaps: void, ice-cyan, hairlines, Space Grotesk words, JetBrains Mono data and Ctrl+1-3, Ctrl+Enter keycaps all match; no emoji. Positive.
+Fixed since last verdict: agent tile in head, filled Guide pill, "Question 1 of 3" lead, keycaps for options and Send answers, tools row on one line.
+
+1. Question stepper (board Crd-Guides: numbered rows, status line "Not answered" or the answer, current row a filled bordered tile, footer "Question n of m" with prev/next beside the forward button): actual is still a plain "Questions" list with a thin side tick, rows read "Platforms, now / Release window, waiting", no numbers, no filled current row, no prev/next. Severity: major.
+2. Chip (design.md derived chips: Decision, Note, Attention, Ended, Task, Past): reads "Guide", not a listed kind; board uses Decision. Severity: minor.
+3. Bands (board: hairline-divided bands, forward button in footer bar bottom-right): no dividers; Send answers floats above the tool row. Severity: minor.
+4. Esc keycap sits alone on its own line under the tools row. Severity: minor.
+5. Options row duplicates the stepper question list; the board shows only the stepper for the current question. Severity: minor.

@@ -43,6 +43,13 @@ pub struct Unsupported(pub &'static str);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action<'a> {
+    PoolWindow(&'a str, &'a str, &'a str, u64, u64),
+    RateHeader(&'a str, &'a str, u64, u64),
+    AccountMetric(&'a str, &'a str, &'a str),
+    SelectAccount(&'a str, &'a str, &'a str),
+    CutOff(&'a str, &'a str),
+    NextTurn(&'a str),
+    RaceCrew(&'a str, &'a str, &'a str),
     SaveProgress(&'a str, &'a str),
     Reboot,
     CloseWindow,
@@ -152,6 +159,11 @@ pub enum Action<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Record<'a> {
+    PoolWindows(&'a str, &'a str),
+    AccountRank(&'a str),
+    SelectionTokens,
+    SwitchOffers(&'a str),
+    TurnBindings(&'a str),
     ServiceStarts,
     ResumedFrom,
     ActiveAttempts,

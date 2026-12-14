@@ -194,6 +194,9 @@
   .section-head h2 { font-size: 19px; }
   .panel { background: var(--surface); border: 1px solid var(--line); border-radius: 12px; overflow: hidden; min-width: 0; }
   .pad { padding: 15px; }
+  #phone .stack { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+  #phone :is(.button, .field input, select, .option) { min-height: 44px; }
+  #phone .option { align-items: center; }
   .fleet-map { background: radial-gradient(ellipse at 50% 0, #132033 0, transparent 74%), var(--surface); }
   .fleet-map svg { width: 100%; height: auto; }
   .map-keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; margin-top: 4px; }
@@ -495,6 +498,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <p class="eyebrow">Settings</p>
       <button class="plain" type="button" id="back-stage"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>First mate</button>
       <a class="plain" href="#fleet" aria-current="location"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg>Devices</a>
+      <a class="plain" href="#phone"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg>Phone</a>
       <a class="plain" href="#forecast"><svg class="i" aria-hidden="true"><use href="#i-pulse"/></svg>Forecast</a>
       <a class="plain" href="#failover"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>Recovery</a>
     </nav>
@@ -516,6 +520,36 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <div class="device-layout">
           <div class="device-list panel" id="device-list"></div>
           <div class="panel pad stack" id="device-detail"></div>
+        </div>
+      </section>
+      <section class="settings-section" id="phone" aria-labelledby="phone-title">
+        <header class="section-head row spread wrap"><h2 id="phone-title">Pair a phone</h2><span class="quiet small">iOS and Android · Interactive demo</span></header>
+        <div class="device-layout">
+          <div class="panel pad stack">
+            <p class="eyebrow" id="phone-host"></p>
+            <p id="phone-step" class="muted" aria-live="polite"></p>
+            <button class="button" id="phone-pair" type="button"></button>
+            <label class="option" id="phone-alerts" hidden><input type="checkbox" id="phone-opt-in"><span>Connected alerts<br><span class="small muted">Only while connected · Preview only</span></span></label>
+            <p class="history-entry" id="phone-alert" role="status" hidden>Orbist needs your attention.</p>
+          </div>
+          <div class="panel pad stack">
+            <div class="row spread wrap"><strong>Orbist first mate</strong><span class="badge" id="phone-board"></span></div>
+            <div class="stack small" id="phone-turn" aria-live="polite"></div>
+            <form id="phone-ask" class="row">
+              <div class="field grow"><input aria-label="Ask Orbist first mate" placeholder="Ask first mate…" id="phone-message" maxlength="1200" required autocomplete="off"></div>
+              <button class="button primary">Send</button>
+            </form>
+            <div>
+              <p class="eyebrow">ORB-24 · Decision</p>
+              <h3>When should we offer worker pairing?</h3>
+            </div>
+            <form class="stack" id="phone-card">
+              <div class="field"><label for="phone-choice">First-run setup</label><select id="phone-choice"></select></div>
+              <div class="field"><label for="phone-note">Note (optional)</label><textarea rows="2" maxlength="500" id="phone-note"></textarea></div>
+              <button class="button primary">Confirm choice</button>
+            </form>
+            <p class="muted" id="phone-result" tabindex="-1"></p>
+          </div>
         </div>
       </section>
       <section class="settings-section" id="forecast" aria-labelledby="forecast-title">
@@ -625,7 +659,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
   }
 
-  const project = (id = state.active) => state.projects.find(item => item.id === id);
+  const project = (id = state.active, board = state) => board.projects.find(item => item.id === id);
   const task = key => {
     const item = team[key] || state.projects.flatMap(item => item.requests || []).find(item => item.key === key);
     if (key === "ORB-24" && state.decision) {
@@ -715,7 +749,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("workspace").hidden = false;
     $("projectbar").hidden = false;
     $("open-devices").removeAttribute("aria-current");
-    updateFooter();
+    renderStage();
     window.scrollTo(0, 0);
     (previousSettingsFocus || $("tab-" + state.active)).focus();
   }
@@ -752,17 +786,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     event.preventDefault();
     const text = $("composer").value.trim();
     if (!text) return;
-    const mate = project();
+    queueAsk(project(), text);
+    drafts.delete(state.active);
+    renderStage();
+    $("composer").focus();
+    announce("Request queued in " + project().name + ".", true);
+  });
+  function queueAsk(mate, text) {
     mate.requests ||= [];
     const key = (mate.id === "global" ? "GLB" : mate.id.toUpperCase().slice(0, 3)) + "-P" + Date.now().toString(36).toUpperCase();
     mate.requests.push({ key, name: text, agent: "First mate", mark: "pi", state: "queued", size: "S", machine: "Awaiting placement", time: "—", files: "—", note: "The request is recorded in this local simulation. It appears in this conversation and the crew board." });
     mate.history.push(["You", text], ["First mate", `Queued ${key} in this prototype.`]);
-    drafts.delete(mate.id);
     save();
-    renderStage();
-    $("composer").focus();
-    announce("Request queued in " + mate.name + ".", true);
-  });
+  }
 
   /* Dialogs use the browser's modal focus trap and Escape handling. */
   const overlay = $("overlay");
@@ -788,11 +824,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const item = task(key);
     return `<button class="list-row" type="button" data-task="${key}">${icon("agent-" + item.mark)}<span class="grow"><strong>${escape(item.name)}</strong><br><span class="mono quiet">${key} · ${escape(item.agent)}</span></span><span class="badge ${item.state === "waiting" ? "ok" : ""}">${states[item.state]}</span></button>`;
   };
+  const historyEntries = entries => entries.map(([who, text]) =>
+      `<article class="history-entry"><p class="mono">${escape(who)}</p><p>${escape(text)}</p></article>`
+    ).join("");
   function openHistory() {
     const mate = project();
-    modal(mate.name + " conversation", '<div class="stack">' + mate.history.map(([who, text]) =>
-      `<article class="history-entry"><p class="mono">${escape(who)}</p><p>${escape(text)}</p></article>`
-    ).join("") + `<button class="button" type="button" data-action="compose">${icon("arrow")} Back to composer</button></div>`, { label: "First mate", wide: true });
+    modal(mate.name + " conversation", '<div class="stack">' + historyEntries(mate.history) + `<button class="button" type="button" data-action="compose">${icon("arrow")} Back to composer</button></div>`, { label: "First mate", wide: true });
   }
   function openTask(key) {
     if (key === "ORB-24" && !state.decision) return openDecision();
@@ -945,7 +982,70 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("footer-device").textContent = coordinator ? devices[coordinator].name + " · Tailscale" : "Writes held";
     $("footer-dot").className = "dot " + (coordinator ? "cyan" : "ember");
   }
+  const sample = structuredClone(initial);
+  let phoneMode = "sample";
+  const phoneState = () => phoneMode === "paired" ? state : sample;
+  choices.forEach(choice => $("phone-choice").add(new Option(choice, choice)));
+
+  function recordDecision(board, choice, note = "") {
+    board.decision = choice;
+    board.decisionNote = note;
+    project("orbist", board).history.push(
+      ["You", "Pairing decision: " + choice + (note ? "\n" + note : "")], ["First mate", "Choice recorded for ORB-24."]);
+    if (board === state) save();
+  }
+
+  function renderPhone() {
+    const host = devices[fleet().coordinator]?.name;
+    const paired = phoneMode === "paired";
+    const confirming = phoneMode === "confirm";
+    const board = phoneState();
+    const mate = project("orbist", board);
+    $("phone-host").textContent = host || "No active coordinator";
+    $("phone-step").textContent = !host ? "Pairing and shared writes paused until recovery." :
+      paired ? "Connected to the desktop preview. Work runs on your computer." :
+      confirming ? `On your phone, confirm that ${host} is your computer.` :
+      `${host} issues one QR code. Simulate scanning it on your phone. Sample work stays separate.`;
+    $("phone-pair").textContent = paired ? "Disconnect demo" : confirming ? "Confirm computer" : "Simulate QR scan";
+    $("phone-pair").disabled = !paired && !host;
+    $("phone-board").textContent = paired ? host ? "Shared board" : "Writes held" : "Local sample";
+    $("phone-alerts").hidden = !paired || !host;
+    $("phone-alert").hidden = $("phone-alerts").hidden || !$("phone-opt-in").checked || !!board.decision;
+    $("phone-turn").innerHTML = historyEntries(mate.history.slice(-2));
+    $("phone-card").hidden = !!board.decision;
+    $("phone-result").hidden = !board.decision;
+    $("phone-result").textContent = [board.decision, board.decisionNote].filter(Boolean).join(" · ");
+    document.querySelectorAll("#phone form button").forEach(button => button.disabled = paired && !host);
+  }
+  $("phone-pair").onclick = () => {
+    phoneMode = { sample: "confirm", confirm: "paired", paired: "sample" }[phoneMode];
+    if (phoneMode !== "confirm") {
+      $("phone-ask").reset();
+      $("phone-card").reset();
+      $("phone-opt-in").checked = false;
+    }
+    renderPhone();
+  };
+  $("phone-opt-in").onchange = renderPhone;
+  $("phone-ask").onsubmit = event => {
+    event.preventDefault();
+    const text = $("phone-message").value.trim();
+    if (!text) return;
+    if (phoneMode === "paired") queueAsk(project("orbist"), text);
+    else project("orbist", sample).history.push(["You", text], ["First mate", "This is a sample, so your message stayed on this phone."]);
+    $("phone-message").value = "";
+    renderPhone();
+    $("phone-message").focus();
+  };
+  $("phone-card").onsubmit = event => {
+    event.preventDefault();
+    recordDecision(phoneState(), $("phone-choice").value, $("phone-note").value.trim());
+    renderPhone();
+    $("phone-result").focus();
+  };
+
   function renderDevices() {
+    renderPhone();
     const current = fleet();
     const deviceCards = Object.keys(devices);
     const point = [82.5, 247.5, 412.5, 577.5];
@@ -1105,6 +1205,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       save();
     }
     if (field === "scenario") {
+      if (phoneMode === "confirm") phoneMode = "sample";
       scenario = event.target.value;
       reconcilePreferences();
       renderDevices();
@@ -1142,9 +1243,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       announce(name + " added.", true);
     }
     if (form.id === "decision-form") {
-      state.decision = choices[Number(values.get("decision"))];
-      project("orbist").history.push(["You", "Pairing decision: " + state.decision], ["First mate", "Choice recorded for ORB-24."]);
-      save();
+      recordDecision(state, choices[Number(values.get("decision"))]);
       renderStage();
       focusAfterClose($("stage-history"));
       announce("Decision recorded. ORB-24 landed.", true);

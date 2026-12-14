@@ -122,6 +122,14 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 
 Boards: `Set-*`.
 
+### Phones in Devices
+
+Start with an isolated sample on iOS and Android. The computer issues one pairing QR. Scan once and confirm the computer on the phone. The phone opens the same board under existing identity and grant checks. Work stays on the computers.
+
+Keep the latest ask and reply together above the decision card. Let choices and notes wrap at phone widths. Send the answer and optional note back to that conversation. Connected alerts are opt-in and generic, with no project, message or card content.
+
+In the [Devices preview](orbist.html), simulate the scan and confirmation without a credential, camera or system notification. Only the confirmed demo shares the desktop preview’s Orbist conversation and ORB-24.
+
 ### Machines and agent settings
 
 From Devices, discover a computer or copy a one-use headless join command. Explain the Personal, Worker and Restricted profiles before granting access. Show enrollment progress, expiry and an option to revoke access without revealing credentials.

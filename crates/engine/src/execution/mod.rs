@@ -28,6 +28,7 @@ mod settings;
 mod steering;
 mod system;
 mod tools;
+mod units;
 mod usage;
 mod vault;
 
@@ -111,6 +112,7 @@ pub use settings::{
 pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
 pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
+pub use units::{Platform, Unit, service_unit};
 pub use usage::{Reporter, Usage};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

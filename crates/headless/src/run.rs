@@ -5,6 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
+use orbist_engine::execution::{Platform, service_unit};
 use orbist_fleet::{
     Coordinator, CoordinatorError, Device, Durable, Link, Relay, Remote, Replica, ReplicaError,
     Replicated, SessionError, Tick, Topology, Watchdog, route, serve, serve_replica,
@@ -17,7 +18,7 @@ use orbist_protocol::{NodeKey, PairingOffer, PeerIdentity, ProtocolError, Tailne
 use orbist_store::{Store, StoreError};
 
 use crate::{
-    args::{Cli, Command, NodeArgs, NodeKind, Offer, Peer},
+    args::{Cli, Command, NodeArgs, NodeKind, Offer, Peer, ServicePlatform},
     loopback::LoopbackNode,
     state::{self, StateError},
 };
@@ -64,8 +65,25 @@ enum Task {
     },
 }
 
+fn print_unit(platform: ServicePlatform, arguments: &[String]) -> Result<(), RunError> {
+    let platform = match platform {
+        ServicePlatform::Linux => Platform::Linux,
+        ServicePlatform::Macos => Platform::MacOs,
+        ServicePlatform::Windows => Platform::Windows,
+    };
+    let program = std::env::current_exe()?.display().to_string();
+    let unit = service_unit(platform, &program, arguments);
+    eprintln!("save as {} then run: {}", unit.file, unit.enable);
+    print!("{}", unit.contents);
+    Ok(())
+}
+
 pub(crate) async fn run(cli: Cli) -> Result<(), RunError> {
     let (node, task) = match cli.command {
+        Command::ServiceUnit {
+            platform,
+            arguments,
+        } => return print_unit(platform, &arguments),
         Command::Coordinator {
             node,
             offers,

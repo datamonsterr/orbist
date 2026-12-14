@@ -92,7 +92,6 @@ async fn hold_effect_across_boot() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E24"]
 async fn continue_without_window() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[]).await?;
     sim.act("home", Action::OpenWindow)?;

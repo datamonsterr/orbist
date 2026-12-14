@@ -59,7 +59,11 @@ pub(crate) fn listen(
     let (calls, received) = mpsc::channel(QUEUE);
     tokio::spawn(async move {
         loop {
-            let stream = match listener.accept().await {
+            let accepted = tokio::select! {
+                accepted = listener.accept() => accepted,
+                () = calls.closed() => return,
+            };
+            let stream = match accepted {
                 Ok((stream, _)) => stream,
                 Err(error) => {
                     eprintln!("local api: {error}");

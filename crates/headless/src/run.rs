@@ -14,7 +14,7 @@ use orbist_net::{
     Connection, EmbeddedConfig, EmbeddedNode, LocalApi, NetError, SystemNode, TailnetNode,
     TailscaleTransport, Transport,
 };
-use orbist_protocol::{NodeKey, PairingOffer, PeerIdentity, ProtocolError, TailnetId, Timestamp};
+use orbist_protocol::{HomePin, NodeKey, PairingOffer, PeerIdentity, ProtocolError, TailnetId, Timestamp};
 use orbist_store::{Store, StoreError};
 
 use crate::{
@@ -31,6 +31,8 @@ const OFFER_LIFETIME: Duration = Duration::from_secs(600);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
 const REPLICATION_DEADLINE: Duration = Duration::from_secs(5);
+const ELECTION_POLL: Duration = Duration::from_millis(200);
+const PIN_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum RunError {
@@ -193,13 +195,16 @@ where
                     coordinator,
                     directory,
                     programs,
+                    standbys: Vec::new(),
                 };
                 coordinate(transport.as_ref(), home, offers, None).await
             } else {
                 replicate(transport, directory, programs, offers, standbys, witness).await
             }
         }
-        Task::Follow { home, peers } => follow(transport, directory, home, peers).await,
+        Task::Follow { home, peers } => {
+            follow(transport, directory, programs, home, peers).await
+        }
         Task::Work { offer, once } => work(transport.as_ref(), directory, *offer, once).await,
     }
 }
@@ -329,6 +334,7 @@ where
     .map_err(io::Error::other)?;
     let durable = Replicated::new(replica.clone(), peers);
     let coordinator = restore(transport.as_ref(), durable)?;
+    let pinned = standbys.clone();
     tokio::spawn(beat(
         replica.clone(),
         remotes(&relay, &transport, &followers),
@@ -340,19 +346,20 @@ where
         coordinator,
         directory,
         programs,
+        standbys: pinned,
     };
-    coordinate(
-        transport.as_ref(),
-        home,
-        offers,
-        Some((&replica, &admits)),
-    )
-    .await
+    let role = Replicating {
+        link: &replica,
+        admits: &admits,
+        term: None,
+    };
+    coordinate(transport.as_ref(), home, offers, Some(role)).await
 }
 
 async fn follow<T>(
     transport: Arc<T>,
     directory: &Path,
+    programs: Programs,
     home: Peer,
     mut others: Vec<Peer>,
 ) -> Result<(), RunError>
@@ -366,29 +373,102 @@ where
     let peers = remotes(&relay, &transport, &others);
     println!("listening {}", transport.local_address());
     tokio::spawn(beat(replica.clone(), peers, Vec::new(), None));
-    serve_replica(transport, replica, admitted(&others)).await;
-    Ok(())
+    let admits = admitted(&others);
+    loop {
+        let replication =
+            serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
+        let term = tokio::select! {
+            () = replication => return Ok(()),
+            term = elected(&replica) => term,
+        };
+        let voters = replica.lock().topology().data_voters.clone();
+        let standbys = others
+            .iter()
+            .filter(|peer| voters.contains(&peer.name))
+            .cloned()
+            .collect();
+        let durable = Replicated::new(replica.clone(), remotes(&relay, &transport, &others));
+        let promoted = Home {
+            coordinator: restore(transport.as_ref(), durable)?,
+            directory,
+            programs: programs.clone(),
+            standbys,
+        };
+        let role = Replicating {
+            link: &replica,
+            admits: &admits,
+            term: Some(term),
+        };
+        coordinate(transport.as_ref(), promoted, Vec::new(), Some(role)).await?;
+    }
 }
 
-type Admits<'a> = (&'a Link, &'a dyn Fn(&str) -> bool);
+async fn elected(replica: &Link) -> u64 {
+    loop {
+        if let Some(term) = replica.lock().authority() {
+            return term;
+        }
+        tokio::time::sleep(ELECTION_POLL).await;
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Replicating<'a> {
+    link: &'a Link,
+    admits: &'a dyn Fn(&str) -> bool,
+    term: Option<u64>,
+}
+
+impl Replicating<'_> {
+    fn deposed(&self) -> bool {
+        self.term
+            .is_some_and(|term| self.link.lock().authority() != Some(term))
+    }
+}
+
+async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut Vec<HomePin>) {
+    let mut missing = Vec::new();
+    for peer in unpinned.drain(..) {
+        let dialed = tokio::time::timeout(PIN_TIMEOUT, transport.dial_unverified(peer.address));
+        let found = dialed.await.ok().and_then(Result::ok).and_then(|connection| {
+            let identity = connection.peer();
+            (identity.device_name == peer.name
+                && identity.tailnet_id == transport.local_identity().tailnet_id)
+                .then(|| identity.clone())
+        });
+        match found {
+            Some(identity) => pins.push(HomePin {
+                identity,
+                address: peer.address,
+            }),
+            None => missing.push(peer),
+        }
+    }
+    *unpinned = missing;
+}
 
 struct Home<'a> {
     coordinator: Coordinator,
     directory: &'a Path,
     programs: Programs,
+    standbys: Vec<Peer>,
 }
 
 async fn coordinate<T: Transport>(
     transport: &T,
     home: Home<'_>,
     offers: Vec<Offer>,
-    replica: Option<Admits<'_>>,
+    replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
     let Home {
         mut coordinator,
         directory,
         programs,
+        mut standbys,
     } = home;
+    let mut pins = Vec::new();
+    pin(transport, &mut standbys, &mut pins).await;
+    coordinator.set_standbys(pins.clone());
     for offer in offers {
         let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
         let expires_at = Timestamp(now().0.saturating_add(lifetime));
@@ -417,7 +497,15 @@ async fn coordinate<T: Transport>(
                 continue;
             }
             Some(report) = reports.recv() => service.take(&mut coordinator, report),
-            _ = beat.tick() => {}
+            _ = beat.tick() => {
+                if !standbys.is_empty() {
+                    pin(transport, &mut standbys, &mut pins).await;
+                    coordinator.set_standbys(pins.clone());
+                }
+            }
+        }
+        if replica.is_some_and(|role| role.deposed()) {
+            return Ok(());
         }
         service.advance(&mut coordinator);
     }
@@ -426,14 +514,14 @@ async fn coordinate<T: Transport>(
 async fn session<C: Connection>(
     coordinator: &mut Coordinator,
     connection: C,
-    replica: Option<Admits<'_>>,
+    replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
     let name = connection.peer().device_name.clone();
     let exchange = async {
         match replica {
             None => serve(coordinator, &mut { connection }, now()).await,
-            Some((link, admits)) => match route(connection, link, admits).await? {
-                Some(mut session) => serve(coordinator, &mut session, now()).await,
+            Some(role) => match route(connection, role.link, role.admits).await? {
+                Some(mut device) => serve(coordinator, &mut device, now()).await,
                 None => Ok(()),
             },
         }

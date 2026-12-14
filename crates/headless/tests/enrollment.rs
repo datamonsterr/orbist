@@ -169,3 +169,51 @@ fn a_standby_process_takes_over_when_the_coordinator_dies() {
     assert_eq!(standby.line_starting("leading generation "), "2");
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
+    let dir = std::env::temp_dir().join(format!("orbist-takeover-{}", std::process::id()));
+    fs::remove_dir_all(&dir).ok();
+    let [desk, spare, third] = [free_address(), free_address(), free_address()];
+    let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
+    let followers = [
+        ("spare", &spare, format!("third={third}")),
+        ("third", &third, format!("spare={spare}")),
+    ]
+    .map(|(name, address, peer)| {
+        let flags = [
+            "--home".to_owned(),
+            format!("desk={desk}"),
+            "--peer".to_owned(),
+            peer,
+        ];
+        let follower = member("standby", &dir.join(name), name, &port(address), &flags);
+        follower.line_starting("listening ");
+        follower
+    });
+    let flags = [
+        "--standby".to_owned(),
+        format!("spare={spare}"),
+        "--standby".to_owned(),
+        format!("third={third}"),
+        "--offer".to_owned(),
+        "box=worker".to_owned(),
+    ];
+    let home = member("coordinator", &dir.join("desk"), "desk", &port(&desk), &flags);
+    let token = home.line_starting("offer box ");
+    home.line_starting("listening ");
+    let mut worker = headless();
+    worker
+        .args(["worker", "--node", "loopback", "--name", "box"])
+        .args(["--tailnet", "acme", "--join", &token, "--state"])
+        .arg(dir.join("box"));
+    let worker = start(worker);
+    worker.line_starting("enrolled");
+
+    drop(home);
+    let [spare, third] = followers;
+    assert_eq!(spare.line_starting("leading generation "), "2");
+    assert_eq!(spare.line_starting("session box: "), "ok");
+    drop((worker, third));
+    fs::remove_dir_all(&dir).ok();
+}

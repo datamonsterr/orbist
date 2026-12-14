@@ -8,7 +8,7 @@ use std::{
 };
 
 use orbist_net::{Connection, NetError, Transport};
-use orbist_protocol::{NodeKey, PeerIdentity};
+use orbist_protocol::NodeKey;
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -148,40 +148,15 @@ pub async fn route<C: Connection>(
     mut connection: C,
     replica: &Link,
     admits: impl Fn(&str) -> bool,
-) -> Result<Option<Peeked<C>>, NetError> {
+) -> Result<Option<C>, NetError> {
+    if !admits(&connection.peer().device_name) {
+        return Ok(Some(connection));
+    }
     let frame = connection.receive().await?;
-    let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) else {
-        return Ok(Some(Peeked {
-            first: Some(frame),
-            connection,
-        }));
-    };
-    if admits(&connection.peer().device_name) {
+    if let Ok(envelope) = serde_json::from_slice::<Envelope>(&frame) {
         answer(&mut connection, replica.clone(), envelope.replication).await;
     }
     Ok(None)
-}
-
-pub struct Peeked<C> {
-    first: Option<Vec<u8>>,
-    connection: C,
-}
-
-impl<C: Connection> Connection for Peeked<C> {
-    fn peer(&self) -> &PeerIdentity {
-        self.connection.peer()
-    }
-
-    async fn send(&mut self, frame: Vec<u8>) -> Result<(), NetError> {
-        self.connection.send(frame).await
-    }
-
-    async fn receive(&mut self) -> Result<Vec<u8>, NetError> {
-        match self.first.take() {
-            Some(frame) => Ok(frame),
-            None => self.connection.receive().await,
-        }
-    }
 }
 
 pub struct Remote<T> {

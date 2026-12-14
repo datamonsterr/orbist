@@ -404,7 +404,7 @@ fn waiting_band(members: &[Crewmate], cx: &mut Context<Shell>) -> AnyElement {
             div().flex().gap(px(8.0)).children(
                 waiting
                     .iter()
-                    .map(|crew| div().flex_1().min_w_0().child(tile(crew, 44.0, cx))),
+                    .map(|crew| div().flex_1().min_w_0().child(tile(crew, 52.0, cx))),
             ),
         )
         .into_any_element()

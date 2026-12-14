@@ -414,3 +414,27 @@ design = "Settings"
 file = "Set-Observe.dc.html"
 width = 1280
 height = 920
+
+[[state]]
+name = "main-rest-light"
+width = 1440
+height = 900
+design = "The main screen"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "settings-appearance-light"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720

@@ -70,10 +70,11 @@ fn boxed() -> gpui::Div {
 fn themes(picked: usize, cx: &mut Context<Shell>) -> AnyElement {
     let swatches = [
         (0x05_07_0d, 0x7f_dc_ff),
-        (0xf2_f5_fc, 0x2a_90_bd),
+        (0xf2_f5_fb, 0x2b_8f_c0),
         (0x1a_1b_26, 0x7a_a2_f7),
         (0x28_2a_36, 0xbd_93_f9),
         (0x1e_1e_2e, 0x89_b4_fa),
+        (0x6b_73_85, 0x7f_dc_ff),
     ];
     let tiles = THEMES
         .iter()

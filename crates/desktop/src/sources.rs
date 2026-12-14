@@ -3,12 +3,13 @@ use crate::flows::{
     Build, Configuration, Constraint, Enrollment, Placement, Project, Voice, Workload,
 };
 
-pub const THEMES: [&str; 5] = [
+pub const THEMES: [&str; 6] = [
     "Dark",
     "Light",
     "Tokyo Night",
     "Dracula",
     "Catppuccin Mocha",
+    "System",
 ];
 pub const SIZES: [u16; 6] = [80, 90, 100, 110, 125, 150];
 

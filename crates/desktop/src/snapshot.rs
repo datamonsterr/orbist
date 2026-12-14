@@ -59,6 +59,10 @@ fn prepared(prepare: Prepare) -> State {
     }
 }
 
+fn light(shell: &mut Shell, window: &mut Window, cx: &mut Context<Shell>) {
+    shell.run_setting(&Intent::Theme(1), window, cx);
+}
+
 fn card_state(name: &str) -> Option<State> {
     Some(match name {
         "stack-open" => open(Overlay::Cards),
@@ -111,6 +115,13 @@ fn state(name: &str) -> anyhow::Result<State> {
     if let Some(state) = card_state(name) {
         return Ok(state);
     }
+    if name == "settings-appearance-light" {
+        return Ok(State {
+            tab: Some(SettingsTab::Appearance),
+            prepare: Some(light),
+            ..open(Overlay::Settings)
+        });
+    }
     if let Some(tab) = settings_tab(name) {
         return Ok(State {
             tab: Some(tab),
@@ -119,6 +130,7 @@ fn state(name: &str) -> anyhow::Result<State> {
     }
     Ok(match name {
         "main-rest" => main_state(),
+        "main-rest-light" => prepared(light),
         "main-reduced-motion" => State {
             motion: Motion::Live,
             reduce_motion: true,

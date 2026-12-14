@@ -1,13 +1,14 @@
 use gpui::{
-    AnyElement, AppContext, BoxShadow, Context, InteractiveElement, IntoElement, ParentElement,
-    Render, Role, SharedString, StatefulInteractiveElement, Styled, Window, div, point,
-    prelude::FluentBuilder, px,
+    AnyElement, AppContext, BoxShadow, Context, FontWeight, InteractiveElement, IntoElement,
+    ParentElement, Render, Role, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    point, prelude::FluentBuilder, px,
 };
 use gpui_component::StyledExt as _;
 
 use super::super::Shell;
-use super::super::common::{control, dot, heading, icon, size_of};
+use super::super::common::{control, dot, heading, icon, mark, size_of};
 use super::{Head, act, card, label, outline, row, section, titled};
+use crate::cues::Cue;
 use crate::pages::Intent;
 use crate::sources::{PanelEntry, Visibility};
 use crate::theme;
@@ -86,7 +87,7 @@ fn miniature(entries: &[PanelEntry]) -> AnyElement {
                                     .h(px(if panel.visibility == Visibility::Shown {
                                         30.0
                                     } else {
-                                        10.0
+                                        18.0
                                     }))
                                     .rounded(px(6.0))
                                     .border_1()
@@ -151,10 +152,20 @@ fn grip() -> gpui::Div {
 
 fn pill(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
     let state = panel.visibility;
-    let (text, edge, mark) = match state {
-        Visibility::Shown => (theme::text(), theme::accent(), theme::accent()),
-        Visibility::Collapsed => (theme::muted(), theme::hairline_strong(), theme::quiet()),
-        Visibility::Hidden => (theme::quiet(), theme::hairline_strong(), theme::clear()),
+    let (text, edge, cue, tint) = match state {
+        Visibility::Shown => (theme::text(), theme::accent(), Cue::Solid, theme::accent()),
+        Visibility::Collapsed => (
+            theme::muted(),
+            theme::hairline_strong(),
+            Cue::Solid,
+            theme::quiet(),
+        ),
+        Visibility::Hidden => (
+            theme::quiet(),
+            theme::hairline_strong(),
+            Cue::Ring,
+            theme::quiet(),
+        ),
     };
     act(
         format!("{}: {}", panel.name, state.name()),
@@ -170,7 +181,7 @@ fn pill(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
     .border_color(edge)
     .text_size(size_of(11.5))
     .text_color(text)
-    .child(dot(mark, 6.0))
+    .child(mark(cue, tint, 6.0))
     .child(state.name())
     .into_any_element()
 }
@@ -207,7 +218,28 @@ fn panel_row(panel: &PanelEntry, cx: &mut Context<Shell>) -> AnyElement {
         .px(px(12.0))
         .child(handle)
         .child(icon(glyph(&name), 15.0, theme::muted()))
-        .child(titled(name.clone(), note).children(only))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(3.0))
+                .child(
+                    div()
+                        .text_size(size_of(14.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(name.clone()),
+                )
+                .children((!note.is_empty()).then(|| {
+                    div()
+                        .text_size(size_of(11.0))
+                        .whitespace_nowrap()
+                        .text_color(theme::quiet())
+                        .child(note)
+                }))
+                .children(only),
+        )
         .child(pill(panel, cx))
         .child(
             act(
@@ -232,8 +264,23 @@ fn drop_zone(
     let rows: Vec<_> = entries
         .iter()
         .filter(|panel| panel.right == right && panel.bottom == bottom)
-        .map(|panel| panel_row(panel, cx))
+        .enumerate()
+        .map(|(index, panel)| {
+            div()
+                .when(index > 0, |row| {
+                    row.border_t_1().border_color(theme::hairline_faint())
+                })
+                .child(panel_row(panel, cx))
+        })
         .collect();
+    let empty = rows.is_empty().then(|| {
+        div()
+            .px(px(14.0))
+            .pt(px(8.0))
+            .text_size(size_of(12.0))
+            .text_color(theme::quiet())
+            .child(tr!("Drag a panel here"))
+    });
     let spoken = format!("{} {title}", if right { tr!("Right") } else { tr!("Left") });
     label(spoken)
         .flex()
@@ -246,6 +293,7 @@ fn drop_zone(
         .bg(theme::surface())
         .child(div().px(px(14.0)).pt(px(10.0)).child(heading(title)))
         .children(rows)
+        .children(empty)
         .drag_over::<String>(|style, _, _, _| style.border_color(theme::accent()))
         .on_drop(cx.listener(move |shell, name: &String, window, cx| {
             let moved = Intent::MovePanel(name.clone(), right, bottom);

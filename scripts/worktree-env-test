@@ -1,0 +1,179 @@
+#!/usr/bin/env python3
+"""Exercise the checkout hook using disposable Git repositories."""
+
+import os
+from pathlib import Path
+import stat
+import subprocess
+import tempfile
+import unittest
+
+
+INSTALLER = Path(__file__).resolve().with_name("worktree-env")
+IGNORE = (INSTALLER.parent.parent / ".gitignore").read_bytes()
+FIXTURE = b"WORKTREE_TEST=fixture\n"
+
+
+class WorktreeEnvTest(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name).resolve()
+        self.primary = root / "primary checkout"
+        self.orca = root / "Orca workspace"
+        self.so = root / "SO workspace"
+        self.outside = root / "other workspace"
+        for directory in (self.primary, self.orca, self.so, self.outside):
+            directory.mkdir()
+        self.env = {key: value for key, value in os.environ.items() if not key.startswith("GIT_")}
+        self.env.update(GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1", GIT_TEMPLATE_DIR="")
+        self.git("init", "-q", "-b", "main")
+        self.git("config", "user.email", "fixture@example.test")
+        self.git("config", "user.name", "Fixture")
+        self.ignore = self.primary / ".gitignore"
+        self.ignore.write_bytes(IGNORE)
+        self.git("add", ".gitignore")
+        self.git("commit", "-qm", "Initial commit")
+        self.source = self.primary / ".env"
+        self.hooks = self.primary / ".git" / "hooks"
+        self.hook = self.hooks / "post-checkout"
+
+    def command(self, *args, cwd=None, check=True):
+        return subprocess.run(
+            args, cwd=cwd or self.primary, env=self.env, check=check,
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=10,
+        )
+
+    def git(self, *args, **kwargs):
+        return self.command("git", *args, **kwargs).stdout
+
+    def install(self, *, check=True, cwd=None):
+        return self.command(INSTALLER, self.orca, self.so, check=check, cwd=cwd)
+
+    def add_worktree(self, path, revision="HEAD", cwd=None):
+        self.git("worktree", "add", "--detach", path, revision, cwd=cwd)
+        return path / ".env"
+
+    def run_hook(self, worktree):
+        head = self.git("rev-parse", "HEAD", cwd=worktree).decode().strip()
+        self.command(self.hook, "0" * len(head), head, "1", cwd=worktree)
+
+    def test_copy_from_primary_into_both_trusted_roots(self):
+        self.source.write_bytes(FIXTURE)
+        self.source.chmod(0o644)
+        installer_checkout = self.orca / "installer"
+        self.add_worktree(installer_checkout)
+        self.install(cwd=installer_checkout)
+        for base in (self.orca, self.so):
+            with self.subTest(base=base.name):
+                target = self.add_worktree(base / "nested" / "new worktree", cwd=installer_checkout)
+                self.assertEqual(target.read_bytes(), FIXTURE)
+                self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o600)
+                self.assertEqual(list(target.parent.glob(".env.worktree-*")), [])
+                self.git("add", "-A", cwd=target.parent)
+                self.assertEqual(self.git("diff", "--cached", "--name-only", cwd=target.parent), b"")
+        self.assertEqual(self.git("diff", "--cached", "--name-only"), b"")
+        self.assertEqual(stat.S_IMODE(self.source.stat().st_mode), 0o644)
+
+    def test_skip_outside_roots_and_symlink_escape(self):
+        self.source.write_bytes(FIXTURE)
+        self.install()
+        self.assertFalse(self.add_worktree(self.outside / "new").exists())
+        alias = self.orca / "outside-link"
+        alias.symlink_to(self.outside, target_is_directory=True)
+        self.assertFalse(self.add_worktree(alias / "escaped").exists())
+
+    def test_skip_ordinary_checkouts(self):
+        self.install()
+        target = self.add_worktree(self.orca / "new")
+        self.assertFalse(target.exists())
+        self.source.write_bytes(FIXTURE)
+        self.git("checkout", "--", ".gitignore", cwd=target.parent)
+        self.git("switch", "-c", "other", cwd=target.parent)
+        self.assertFalse(target.exists())
+
+    def test_preserve_existing_destination_entries(self):
+        self.install()
+        target = self.add_worktree(self.orca / "new")
+        self.source.write_bytes(FIXTURE)
+        target.write_bytes(b"existing\n")
+        self.run_hook(target.parent)
+        self.assertEqual(target.read_bytes(), b"existing\n")
+        target.unlink()
+        missing = target.parent / "missing"
+        target.symlink_to(missing)
+        self.run_hook(target.parent)
+        self.assertEqual(target.readlink(), missing)
+        self.assertFalse(missing.exists())
+
+    def test_skip_symlink_and_fifo_sources(self):
+        self.install()
+        private = self.primary / "private"
+        private.write_bytes(FIXTURE)
+        self.source.symlink_to(private)
+        self.assertFalse(self.add_worktree(self.orca / "symlink").exists())
+        self.source.unlink()
+        os.mkfifo(self.source)
+        self.assertFalse(self.add_worktree(self.orca / "fifo").exists())
+
+    def test_preserve_tracked_destination(self):
+        self.git("switch", "-c", "tracked")
+        self.source.write_bytes(b"tracked\n")
+        self.git("add", "-f", ".env")
+        self.git("commit", "-qm", "Fixture tracks .env")
+        self.git("switch", "main")
+        self.source.write_bytes(FIXTURE)
+        self.install()
+        target = self.add_worktree(self.orca / "new", "tracked")
+        self.assertEqual(target.read_bytes(), b"tracked\n")
+        target.unlink()
+        self.run_hook(target.parent)
+        self.assertFalse(target.exists())
+
+    def test_skip_tracked_primary_source(self):
+        self.git("branch", "destination")
+        self.source.write_bytes(FIXTURE)
+        self.git("add", "-f", ".env")
+        self.git("commit", "-qm", "Fixture tracks primary .env")
+        self.install()
+        self.assertFalse(self.add_worktree(self.orca / "new", "destination").exists())
+
+    def test_skip_when_ignore_rules_do_not_protect_both_paths(self):
+        self.source.write_bytes(FIXTURE)
+        self.install()
+        for filename, rules in (("no-ignore", b""), ("only-env", b"/.env\n")):
+            with self.subTest(rules=rules):
+                self.ignore.write_bytes(rules)
+                self.git("commit", "-qam", "Change ignore rules")
+                target = self.add_worktree(self.orca / filename)
+                self.assertFalse(target.exists())
+                self.assertEqual(list(target.parent.glob(".env.worktree-*")), [])
+
+    def test_preserve_existing_hook_file_and_symlink(self):
+        self.hooks.mkdir()
+        self.hook.write_bytes(b"existing hook\n")
+        self.hook.chmod(0o644)
+        self.assertNotEqual(self.install(check=False).returncode, 0)
+        self.assertEqual(self.hook.read_bytes(), b"existing hook\n")
+        self.assertEqual(stat.S_IMODE(self.hook.stat().st_mode), 0o644)
+        self.hook.unlink()
+        self.hook.symlink_to("missing")
+        self.assertNotEqual(self.install(check=False).returncode, 0)
+        self.assertEqual(self.hook.readlink(), Path("missing"))
+
+    def test_refuse_configured_hooks_path_and_symlinked_directory(self):
+        custom = self.primary / "custom-hooks"
+        custom.mkdir()
+        self.git("config", "core.hooksPath", custom)
+        self.assertNotEqual(self.install(check=False).returncode, 0)
+        self.assertEqual(self.git("config", "--get", "core.hooksPath").decode().strip(), str(custom))
+        self.assertFalse(self.hooks.exists())
+        self.assertEqual(list(custom.iterdir()), [])
+        self.git("config", "--unset", "core.hooksPath")
+        self.hooks.symlink_to(custom, target_is_directory=True)
+        self.assertNotEqual(self.install(check=False).returncode, 0)
+        self.assertEqual(list(custom.iterdir()), [])
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -101,16 +101,26 @@ pub fn transfer_lease(
     Ok(moved)
 }
 
+pub fn authorize_epoch(
+    journal: &impl Durable,
+    account: &str,
+    device: &str,
+    epoch: u64,
+) -> Result<Lease, LeaseError> {
+    let lease = held(journal, account)?;
+    if lease.holder != device || lease.epoch != epoch {
+        return Err(LeaseError::Stale);
+    }
+    Ok(lease)
+}
+
 pub fn begin_refresh(
     journal: &mut impl Durable,
     account: &str,
     device: &str,
     epoch: u64,
 ) -> Result<(), LeaseError> {
-    let lease = held(journal, account)?;
-    if lease.holder != device || lease.epoch != epoch {
-        return Err(LeaseError::Stale);
-    }
+    let lease = authorize_epoch(journal, account, device, epoch)?;
     if lease.refreshing {
         return Err(LeaseError::Busy);
     }

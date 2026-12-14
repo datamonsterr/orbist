@@ -2,11 +2,11 @@ use std::path::Path;
 
 use orbist_engine::execution::{
     AgentError, Harness, Installed, Lease, LeaseError, ORBIST_ACTIONS, RoleBinding, Selection,
-    Toolset, account_models, agent_launches, begin_refresh, bind_role, discovered, driver_name,
-    finish_agent, finish_refresh, held_agents, import_login, launch_agent, lease,
+    Toolset, account_models, agent_launches, authorize_epoch, begin_refresh, bind_role, discovered,
+    driver_name, finish_agent, finish_refresh, held_agents, import_login, launch_agent, lease,
     list_account_models, logins, prompt_turn, record_discovery, role_binding, selection,
     set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting,
-    steer_turn, toolset, transcript, transfer_lease,
+    steer_turn, store_lease, toolset, transcript, transfer_lease,
 };
 
 use super::{Action, Record, Unsupported};
@@ -45,6 +45,22 @@ impl Sim {
                 self.refused(outcome)?;
             }
             Action::LoginFixture(..) => {}
+            Action::LoginLease(account, holder, epoch) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                let imported = import_login(&mut journal, account, "codex", holder, "local")
+                    .map_err(|_| FAILED)?;
+                store_lease(&mut journal, &Lease { epoch, ..imported }).map_err(|_| FAILED)?;
+            }
+            Action::RaceLeaseTransfers(account, first, second) => {
+                let epoch = self.holder(account)?.ok_or(FAILED)?.epoch;
+                self.transfer(account, first, epoch)?;
+                self.transfer(account, second, epoch)?;
+            }
+            Action::UseLoginEpoch(account, epoch) => {
+                let journal = self.world.journal(&self.world.home)?;
+                let outcome = authorize_epoch(&journal, account, device, epoch);
+                self.refused(outcome)?;
+            }
             Action::Deliver("refresh response") => {
                 let mut journal = self.world.journal(&self.world.home)?;
                 let waiting: Vec<String> = logins(&journal)

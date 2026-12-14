@@ -335,7 +335,6 @@ async fn portable() -> std::result::Result<orbist_sim::Sim, Box<dyn std::error::
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E32"]
 async fn fence_previous_holder() -> Result {
     let mut sim = portable().await?;
     sim.act("home", Action::TransferLease("a", "left", 1))?;
@@ -362,7 +361,6 @@ async fn fence_previous_holder() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E33"]
 async fn refuse_busy_lease() -> Result {
     for busy in ["execution", "refresh"] {
         let mut sim = portable().await?;

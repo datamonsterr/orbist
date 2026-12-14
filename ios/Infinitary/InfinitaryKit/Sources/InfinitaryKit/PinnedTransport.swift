@@ -80,12 +80,17 @@ public final class PinnedTransport: NSObject, URLSessionDelegate, URLSessionTask
     }
 
     public func pair(_ link: JoinLink, name: String, routes: [String]? = nil) async throws -> JoinedMac {
+        try await pair(link, name: name, routes: routes, report: { _ in })
+    }
+
+    func pair(_ link: JoinLink, name: String, routes: [String]? = nil,
+              report: @Sendable (String) -> Void) async throws -> JoinedMac {
         // Preflight is non-mutating: even a timeout here cannot spend the invitation.
         // Once a pinned route answers, the one-use POST is never retried on another route.
         for address in routes ?? link.routes {
             do {
                 let request = URLRequest(url: try JoinLink.url(address, path: PhoneContract.connectionPath))
-                let (_, response) = try await session.data(for: request)
+                let (_, response) = try await pairingData(request, report: report)
                 guard (response as? HTTPURLResponse)?.statusCode == 426 else { continue }
             } catch {
                 if rejectedPin.withLock({ $0 }) { throw PhoneError.wrongMac }
@@ -93,7 +98,7 @@ public final class PinnedTransport: NSObject, URLSessionDelegate, URLSessionTask
                 continue
             }
             answeredPreflight.withLock { $0 = true }
-            do { return try await pair(link, at: address, name: name) }
+            do { return try await pair(link, at: address, name: name, report: report) }
             catch {
                 if rejectedPin.withLock({ $0 }) { throw PhoneError.wrongMac }
                 if let error = error as? PhoneError { throw error }
@@ -125,23 +130,50 @@ public final class PinnedTransport: NSObject, URLSessionDelegate, URLSessionTask
         }
     }
 
-    private func pair(_ link: JoinLink, at address: String, name: String, again: Bool = false) async throws -> JoinedMac {
+    // Never log requests, response bodies, or error descriptions. They can contain the invitation.
+    private func pairingData(_ request: URLRequest, report: @Sendable (String) -> Void) async throws -> (Data, URLResponse) {
+        let method = request.httpMethod == "POST" ? "POST" : "GET"
+        do {
+            let (data, response) = try await session.data(for: request)
+            if let http = response as? HTTPURLResponse { report("\(method) HTTP \(http.statusCode)") }
+            else { report("\(method) non-HTTP response") }
+            return (data, response)
+        } catch {
+            let failure = error as NSError
+            report("\(method) transport error \(failure.domain) \(failure.code)")
+            throw error
+        }
+    }
+
+    private func pair(_ link: JoinLink, at address: String, name: String, again: Bool = false,
+                      report: @Sendable (String) -> Void) async throws -> JoinedMac {
         var request = URLRequest(url: try JoinLink.url(address, path: PhoneContract.pairPath))
         request.httpMethod = "POST"
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         var body: [String: Any] = ["code": link.code, "kind": link.kind, "system": "ios", "name": name]
         if again { body["again"] = true }
         request.httpBody = try JSONSerialization.data(withJSONObject: body)
-        let (data, response) = try await session.data(for: request)
-        guard data.count <= 4096, let response = response as? HTTPURLResponse,
-              let result = try JSONSerialization.jsonObject(with: data) as? [String: Any]
-        else { throw PhoneError.invalidReply }
+        let (data, response) = try await pairingData(request, report: report)
+        guard data.count <= 4096, let response = response as? HTTPURLResponse else {
+            report("POST invalid or oversized response")
+            throw PhoneError.invalidReply
+        }
+        let json: Any
+        do { json = try JSONSerialization.jsonObject(with: data) }
+        catch {
+            report("POST non-JSON response")
+            throw error
+        }
+        guard let result = json as? [String: Any] else {
+            report("POST expected a JSON object")
+            throw PhoneError.invalidReply
+        }
         if response.statusCode != 201 {
             let refusal = result["refused"] as? String
             // This explicit refusal proves the first request did not spend the invitation.
             // A fresh link can recover an earlier join whose success was not kept on this phone.
             if response.statusCode == 409, refusal == "paired", !again {
-                return try await pair(link, at: address, name: name, again: true)
+                return try await pair(link, at: address, name: name, again: true, report: report)
             }
             if refusal == "malformed" {
                 throw PhoneError.refused(PhoneMessages.phonePairUpdateMac())

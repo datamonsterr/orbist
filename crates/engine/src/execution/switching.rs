@@ -1,7 +1,9 @@
 use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 
-use super::{Harness, Login, harness_for, login, logins, routing::withdrawn, shared_state};
+use super::{
+    Harness, Login, agent_launches, harness_for, login, logins, routing::withdrawn, shared_state,
+};
 use crate::journal;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -51,20 +53,28 @@ fn usable(journal: &impl Durable, account: &str) -> Result<Option<Login>, Replic
     })
 }
 
+fn least_loaded(journal: &impl Durable) -> Result<Option<Login>, ReplicaError> {
+    let launched = agent_launches(journal)?;
+    let mut candidates = Vec::new();
+    for known in logins(journal)? {
+        if known.owned && usable(journal, &known.account)?.is_some() {
+            let load = launched
+                .iter()
+                .filter(|launch| launch.account == known.account)
+                .count();
+            candidates.push((load, known));
+        }
+    }
+    candidates
+        .sort_by(|first, second| (first.0, &first.1.account).cmp(&(second.0, &second.1.account)));
+    Ok(candidates.into_iter().next().map(|(_, known)| known))
+}
+
 pub fn resolve_mode(journal: &impl Durable, mode: &str) -> Result<Login, SwitchError> {
     let found = if let Some(account) = mode.strip_prefix("Pinned:") {
         usable(journal, account)?
     } else if mode == "Auto" {
-        let mut known = logins(journal)?;
-        known.sort_by(|first, second| first.account.cmp(&second.account));
-        let mut first = None;
-        for candidate in known {
-            if usable(journal, &candidate.account)?.is_some() {
-                first = Some(candidate);
-                break;
-            }
-        }
-        first
+        least_loaded(journal)?
     } else {
         usable(journal, mode)?
     };

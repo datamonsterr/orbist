@@ -1,7 +1,7 @@
 use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 
-use super::{AgentError, agent_launches, record_login};
+use super::{AgentError, agent_launches, disown_login, record_login};
 use crate::journal;
 
 const BOUND_ORIGINS: [&str; 3] = ["system", "OS-keychain-only", "enterprise-bound"];
@@ -72,6 +72,9 @@ pub fn import_login(
         return Ok(known);
     }
     record_login(journal, account, provider)?;
+    if origin == "other user" {
+        disown_login(journal, account)?;
+    }
     let lease = Lease {
         account: account.to_owned(),
         holder: device.to_owned(),

@@ -102,6 +102,10 @@ impl Sim {
             {
                 self.session_record(record)
             }
+            Record::ProviderMode(_) => self.provider_record(record),
+            Record::Queue if self.drives_natively().unwrap_or_default() => {
+                self.provider_record(record)
+            }
             Record::DiscoveredDrivers => self.discovered_drivers(),
             Record::RoleBinding(role) => self.role_bound(role),
             Record::AvailableModels(account) => self.available_models(account),

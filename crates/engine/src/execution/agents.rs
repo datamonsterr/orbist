@@ -12,6 +12,7 @@ use crate::journal;
 pub struct Login {
     pub account: String,
     pub provider: String,
+    pub owned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +30,8 @@ pub enum AgentError {
     AccountName,
     #[error("no sign-in for this account")]
     NoLogin,
+    #[error("waiting for the provider's active account")]
+    Queued,
     #[error("{tools} tools exceed the runtime limit of {limit}")]
     OverBudget { tools: usize, limit: usize },
     #[error(transparent)]
@@ -38,7 +41,60 @@ pub enum AgentError {
 const LOGINS: &str = "login/";
 const AGENTS: &str = "agent-launch/";
 const HELD: &str = "agent-held/";
+const QUEUED: &str = "agent-queued/";
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Waiting {
+    pub agent: String,
+    pub account: String,
+}
+
+pub fn disown_login(journal: &mut impl Durable, account: &str) -> Result<(), ReplicaError> {
+    match login(journal, account)? {
+        Some(known) => journal.record(&[journal::put(
+            format!("{LOGINS}{account}"),
+            &Login {
+                owned: false,
+                ..known
+            },
+        )?]),
+        None => Ok(()),
+    }
+}
+
+pub fn set_provider_mode(
+    journal: &mut impl Durable,
+    provider: &str,
+    mode: &str,
+) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(format!("provider-mode/{provider}"), &mode)?])
+}
+
+pub fn provider_mode(journal: &impl Durable, provider: &str) -> Result<String, ReplicaError> {
+    Ok(
+        journal::read(journal, &format!("provider-mode/{provider}"))?
+            .unwrap_or_else(|| "spread".to_owned()),
+    )
+}
+
+pub fn queued_agents(journal: &impl Durable) -> Result<Vec<Waiting>, ReplicaError> {
+    journal::scan(journal, QUEUED)
+}
+
+fn another_is_active(journal: &impl Durable, chosen: &Login) -> Result<bool, ReplicaError> {
+    if provider_mode(journal, &chosen.provider)? != "one_active" {
+        return Ok(false);
+    }
+    for launched in agent_launches(journal)? {
+        if launched.account != chosen.account
+            && login(journal, &launched.account)?
+                .is_some_and(|known| known.provider == chosen.provider)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
 pub const ORBIST_ACTIONS: [&str; 8] = [
     "task_create",
     "task_status",
@@ -126,6 +182,7 @@ pub fn record_login(
     let login = Login {
         account: account.to_owned(),
         provider: provider.to_owned(),
+        owned: true,
     };
     journal.record(&[journal::put(format!("{LOGINS}{account}"), &login)?])?;
     Ok(())
@@ -160,8 +217,8 @@ fn command_for(provider: &str, root: &Path) -> Vec<String> {
 }
 
 fn mode_of(account: &str) -> String {
-    if account == "Auto" {
-        account.to_owned()
+    if account == "Auto" || account == "default" {
+        "Auto".to_owned()
     } else {
         format!("Pinned:{account}")
     }
@@ -174,6 +231,14 @@ pub fn launch_agent(
     account: &str,
 ) -> Result<AgentLaunch, AgentError> {
     let login = resolve_mode(journal, &mode_of(account)).map_err(|_| AgentError::NoLogin)?;
+    if another_is_active(journal, &login)? {
+        let waiting = Waiting {
+            agent: agent.to_owned(),
+            account: login.account,
+        };
+        journal.record(&[journal::put(format!("{QUEUED}{agent}"), &waiting)?])?;
+        return Err(AgentError::Queued);
+    }
     let Toolset { tools, limit } = toolset(journal, agent)?;
     let held = format!("{HELD}{agent}");
     if tools.len() > limit {
@@ -193,6 +258,7 @@ pub fn launch_agent(
     journal.record(&[
         journal::put(format!("{AGENTS}{agent}"), &launch)?,
         journal::delete(held),
+        journal::delete(format!("{QUEUED}{agent}")),
     ])?;
     if agent_session(journal, agent)?.is_none() {
         let session = AgentSession {
@@ -206,8 +272,19 @@ pub fn launch_agent(
     Ok(launch)
 }
 
-pub fn finish_agent(journal: &mut impl Durable, agent: &str) -> Result<(), ReplicaError> {
-    journal.record(&[journal::delete(format!("{AGENTS}{agent}"))])
+pub fn finish_agent(
+    journal: &mut impl Durable,
+    roots: &Path,
+    agent: &str,
+) -> Result<(), AgentError> {
+    journal.record(&[journal::delete(format!("{AGENTS}{agent}"))])?;
+    for waiting in queued_agents(journal)? {
+        match launch_agent(journal, roots, &waiting.agent, &waiting.account) {
+            Ok(_) | Err(AgentError::Queued | AgentError::OverBudget { .. }) => {}
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(())
 }
 
 pub fn agent_launches(journal: &impl Durable) -> Result<Vec<AgentLaunch>, ReplicaError> {

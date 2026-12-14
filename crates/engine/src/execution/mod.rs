@@ -41,9 +41,9 @@ pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };
 pub use agents::{
-    AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, agent_launches, finish_agent,
-    harness_for, held_agents, launch_agent, login, logins, record_login, set_instructions,
-    set_toolset, toolset,
+    AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, Waiting, agent_launches, disown_login,
+    finish_agent, harness_for, held_agents, launch_agent, login, logins, provider_mode,
+    queued_agents, record_login, set_instructions, set_provider_mode, set_toolset, toolset,
 };
 pub use binding::{
     Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,

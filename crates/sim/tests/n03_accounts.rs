@@ -245,7 +245,6 @@ async fn require_confirmed_handoff() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E29"]
 async fn spread_owned_logins() -> Result {
     for provider in ["codex", "claude", "antigravity"] {
         let mut sim = support::fleet(&[]).await?;
@@ -270,7 +269,6 @@ async fn spread_owned_logins() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E30"]
 async fn serialize_provider_accounts() -> Result {
     let mut sim = support::fleet(&[]).await?;
     for (provider, account) in [("antigravity", "a"), ("antigravity", "b"), ("codex", "c")] {

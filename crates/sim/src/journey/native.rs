@@ -5,9 +5,10 @@ use orbist_engine::execution::{
     Selection, SwitchError, Toolset, account_models, agent_launches, agent_session,
     authorize_epoch, bar_device, begin_refresh, bind_role, discovered, driver_name, finish_agent,
     finish_refresh, harness_for, held_agents, import_login, keep_session, launch_agent, lease,
-    list_account_models, login, logins, prompt_turn, record_discovery, record_login, role_binding,
-    selection, set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting,
-    shared_state, steer_turn, store_lease, switch_login, toolset, transcript, transfer_lease,
+    list_account_models, login, logins, prompt_turn, provider_mode, queued_agents,
+    record_discovery, record_login, role_binding, selection, set_instructions, set_provider_mode,
+    set_selection, set_task_project, set_toolset, set_use_on, setting, shared_state, steer_turn,
+    store_lease, switch_login, toolset, transcript, transfer_lease,
 };
 
 use super::{Action, Record, Unsupported};
@@ -24,6 +25,21 @@ impl Sim {
     pub(super) fn native_driver(&self) -> Result<Option<String>, Unsupported> {
         let journal = self.world.journal(&self.world.home)?;
         Ok(setting(&journal, "driver").map_err(|_| FAILED)?.value)
+    }
+
+    pub(super) fn provider_record(&self, record: Record<'_>) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        Ok(match record {
+            Record::ProviderMode(provider) => {
+                vec![provider_mode(&journal, provider).map_err(|_| FAILED)?]
+            }
+            Record::Queue => queued_agents(&journal)
+                .map_err(|_| FAILED)?
+                .into_iter()
+                .map(|waiting| waiting.agent)
+                .collect(),
+            _ => return Err(Unsupported("record")),
+        })
     }
 
     fn session_of(&self, agent: &str) -> Result<Option<AgentSession>, Unsupported> {
@@ -240,6 +256,10 @@ impl Sim {
                 }
                 self.refused(device, outcome)?;
             }
+            Action::ProviderMode(provider, mode) => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                set_provider_mode(&mut journal, provider, mode).map_err(|_| FAILED)?;
+            }
             Action::LoginFixture(account, file, _) => {
                 self.world
                     .fixtures
@@ -280,7 +300,7 @@ impl Sim {
             }
             Action::Finish(agent) if self.launched(agent)? => {
                 let mut journal = self.world.journal(&self.world.home)?;
-                finish_agent(&mut journal, agent).map_err(|_| FAILED)?;
+                finish_agent(&mut journal, Path::new(""), agent).map_err(|_| FAILED)?;
             }
             _ => return Ok(false),
         }
@@ -316,7 +336,7 @@ impl Sim {
             Action::LaunchAgent(agent, account) => {
                 let mut journal = self.world.journal(&self.world.home)?;
                 match launch_agent(&mut journal, Path::new(""), agent, account) {
-                    Ok(_) | Err(AgentError::OverBudget { .. }) => {}
+                    Ok(_) | Err(AgentError::Queued | AgentError::OverBudget { .. }) => {}
                     Err(_) => return Err(FAILED),
                 }
             }

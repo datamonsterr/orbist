@@ -133,6 +133,7 @@ pub struct Spot {
     pub label: String,
     pub x: f32,
     pub y: f32,
+    pub note: String,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -289,6 +290,7 @@ impl Action {
 pub struct Detail {
     pub label: String,
     pub lines: Vec<String>,
+    pub notes: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -371,7 +373,16 @@ impl Card {
         self.details.push(Detail {
             label: label.to_owned(),
             lines: lines.iter().map(|line| (*line).to_owned()).collect(),
+            notes: Vec::new(),
         });
+        self
+    }
+
+    #[must_use]
+    pub fn notes(mut self, notes: &[&str]) -> Self {
+        if let Some(detail) = self.details.last_mut() {
+            detail.notes = notes.iter().map(|note| (*note).to_owned()).collect();
+        }
         self
     }
 

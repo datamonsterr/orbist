@@ -1,14 +1,16 @@
 use gpui::{
     AnyElement, Context, InteractiveElement, IntoElement, ParentElement, Role,
-    StatefulInteractiveElement, Styled, div, px,
+    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
 use gpui_component::TitleBar;
 
 use super::Shell;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
+use super::settings_blocks;
 use crate::keys::Command;
 use crate::keys::{Keymap, labelled};
+use crate::pages::{self, Intent, SettingsTab};
 use crate::settings::{Control, SettingsRow};
 use crate::theme;
 
@@ -42,17 +44,35 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
     ("Records", &[("Usage", "usage")]),
 ];
 
+const PLAIN_TABS: [(&str, SettingsTab); 13] = [
+    ("General", SettingsTab::General),
+    ("Appearance", SettingsTab::Appearance),
+    ("Keyboard", SettingsTab::Keyboard),
+    ("Panels", SettingsTab::Panels),
+    ("Projects", SettingsTab::Projects),
+    ("Intelligence", SettingsTab::Intelligence),
+    ("Runbooks", SettingsTab::Runbooks),
+    ("Automation", SettingsTab::Automation),
+    ("Integrations", SettingsTab::Integrations),
+    ("Secrets", SettingsTab::Secrets),
+    ("Devices", SettingsTab::Devices),
+    ("Usage", SettingsTab::Usage),
+    ("Observe", SettingsTab::Observe),
+];
+
 fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
-    let chosen = if shell.keyboard_page {
-        "Keyboard"
-    } else {
-        "General"
-    };
-    let groups = GROUPS.into_iter().map(|(name, tabs)| {
+    let chosen = shell.pages.tab.group();
+    let developer: &[(&str, &str)] = &[("Observe", "activity")];
+    let extra = pages::observe_shown(shell.sources()).then_some(("Developer", developer));
+    let groups = GROUPS.into_iter().chain(extra).map(|(name, tabs)| {
         let tabs = tabs
             .iter()
             .map(|(tab, glyph)| {
-                let current = *tab == chosen;
+                let target = PLAIN_TABS
+                    .iter()
+                    .find(|(label, _)| label == tab)
+                    .map_or(SettingsTab::General, |(_, target)| *target);
+                let current = target == chosen;
                 button(*tab, *tab)
                     .role(Role::Tab)
                     .aria_selected(current)
@@ -82,9 +102,8 @@ fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     ))
                     .child(*tab)
                     .children((*tab == "Devices").then(|| dot(theme::ember(), 6.0)))
-                    .on_click(cx.listener(|shell, _, _, cx| {
-                        shell.keyboard_page = *tab == "Keyboard";
-                        cx.notify();
+                    .on_click(cx.listener(move |shell, _, window, cx| {
+                        shell.run_setting(&Intent::Open(target), window, cx);
                     }))
             })
             .collect::<Vec<_>>();
@@ -569,7 +588,23 @@ fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+fn header(cx: &mut Context<Shell>) -> TitleBar {
+    TitleBar::new().h(px(40.0)).pl(px(14.0)).child(
+        div()
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(div().text_size(size_of(13.0)).child("Settings"))
+            .child(
+                button("close-settings", Command::Dismiss.accessible_label())
+                    .p(px(4.0))
+                    .child(keycap(Command::Dismiss.keycap()))
+                    .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
+            ),
+    )
+}
+
+fn general(shell: &Shell) -> Vec<AnyElement> {
     let sections = shell.workspace.general_settings().iter().map(|section| {
         div()
             .flex()
@@ -590,62 +625,64 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                             .map(|(index, row)| setting(row, index == 0)),
                     ),
             )
+            .into_any_element()
     });
-    let header = TitleBar::new().h(px(40.0)).pl(px(14.0)).child(
-        div()
-            .flex()
-            .items_center()
-            .gap(px(10.0))
-            .child(div().text_size(size_of(13.0)).child("Settings"))
-            .child(
-                button("close-settings", Command::Dismiss.accessible_label())
-                    .p(px(4.0))
-                    .child(keycap(Command::Dismiss.keycap()))
-                    .on_click(cx.listener(|shell, _, window, cx| shell.dismiss(window, cx))),
-            ),
-    );
+    std::iter::once(organization()).chain(sections).collect()
+}
+
+pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyElement {
+    let narrow = window.viewport_size().width < px(900.0);
+    let built = pages::build(shell.sources(), &shell.pages);
+    let (title, lede, body) = match built {
+        Some(page) => {
+            let body = settings_blocks::blocks(shell, &page, cx);
+            (page.title, page.lede, body)
+        }
+        None if shell.pages.tab == SettingsTab::Keyboard => (
+            "Keyboard".to_owned(),
+            "Change, remove or reset any shortcut.".to_owned(),
+            vec![keyboard(shell, cx)],
+        ),
+        None => (
+            "General".to_owned(),
+            "How Orbist starts, talks and keeps its files.".to_owned(),
+            general(shell),
+        ),
+    };
     let content = div()
-        .w(px(760.0))
         .flex()
         .flex_col()
         .gap(px(28.0))
+        .map(|content| {
+            if narrow {
+                content.w_full().px(px(12.0))
+            } else {
+                content.w(px(760.0))
+            }
+        })
         .child(
             div()
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
                 .child(
-                    div()
+                    control("settings-title", Role::Heading, "Settings page")
                         .text_size(size_of(28.0))
-                        .child(if shell.keyboard_page {
-                            "Keyboard"
-                        } else {
-                            "General"
-                        }),
+                        .child(title),
                 )
                 .child(
                     div()
                         .text_size(size_of(13.0))
                         .text_color(theme::quiet())
-                        .child(if shell.keyboard_page {
-                            "Change, remove or reset any shortcut."
-                        } else {
-                            "How Orbist starts, talks and keeps its files."
-                        }),
+                        .child(lede),
                 ),
         )
-        .children(if shell.keyboard_page {
-            vec![keyboard(shell, cx)]
-        } else {
-            std::iter::once(organization())
-                .chain(sections.map(IntoElement::into_any_element))
-                .collect()
-        });
+        .children(body);
     div()
         .size_full()
         .flex()
         .flex_col()
-        .child(header)
+        .child(header(cx))
         .child(
             div()
                 .id("settings-scroll")
@@ -657,7 +694,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .items_start()
                 .gap(px(40.0))
                 .py(px(32.0))
-                .child(navigation(shell, cx))
+                .children((!narrow).then(|| navigation(shell, cx)))
                 .child(content),
         )
         .into_any_element()

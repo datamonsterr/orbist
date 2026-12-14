@@ -2,11 +2,11 @@
 
 Verdict: pass
 Score: 88
-Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
+Majors: 0
+Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
 
-1. Groups (design.md Command search): Commands, Cards, Settings and Tasks all present, each row with an icon and a Mono key or tag; first row highlighted. Severity: none.
-2. Refused command (design.md: stays visible with its reason): "Stop all crewmates" is enabled in this fixture, no reason needed. Severity: minor.
-3. Rows (board: card rows carry the crewmate mark; Task board and knowledge commands): generic document glyph for cards; no Task board command. Severity: minor.
-4. Panel size (board 656-1762 wide; app wider and the Tasks group runs close to the footer). Severity: minor.
-5. Scrim dims tab bar and rails (board differs, tabs win); window controls absent. Severity: minor.
-6. Matches: search glyph, caret, Esc keycap, uppercase muted group labels, footer keys with arrows, Enter and Esc caps, hairline border, tokens.
+1. Groups (design.md Command search): Commands, Cards, Settings and Tasks all present, each row with icon and mono key or tag; first row highlighted; footer move/open/close keycaps and "Click a row to select it". Severity: none.
+2. Refused command (design.md: stays visible with its reason): "Stop all crewmates" enabled in this fixture, so no reason shows. Severity: minor.
+3. Rows (board: card rows carry the crewmate mark; Open task board, Open knowledge commands): generic document glyph for cards; command list differs. Severity: minor.
+4. Panel size (board narrower, 656-1762 wide; app wider, Tasks list runs close to the footer). Severity: minor.
+5. Scrim dims tab bar and rails (tabs win over the board); window controls absent. Severity: minor.

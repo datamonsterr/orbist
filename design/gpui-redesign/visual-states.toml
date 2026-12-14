@@ -260,3 +260,157 @@ design = "Settings"
 file = "Set-Keyboard.dc.html"
 width = 1280
 height = 1900
+
+[[state]]
+name = "settings-appearance"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-panels"
+width = 1280
+height = 1040
+design = "Settings"
+
+[[state.board]]
+file = "Set-Panels.dc.html"
+width = 1280
+height = 1040
+
+[[state]]
+name = "settings-projects"
+width = 1280
+height = 1060
+design = "Settings"
+
+[[state.board]]
+file = "Set-Projects.dc.html"
+width = 1280
+height = 1060
+
+[[state]]
+name = "settings-project-page"
+width = 1280
+height = 1900
+design = "Settings"
+
+[[state.board]]
+file = "Set-ProjectPage.dc.html"
+width = 1280
+height = 1900
+
+[[state]]
+name = "settings-intelligence"
+width = 1280
+height = 1200
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-models"
+width = 1280
+height = 1660
+design = "Settings"
+
+[[state.board]]
+file = "Set-Models.dc.html"
+width = 1280
+height = 1660
+
+[[state]]
+name = "settings-usage"
+width = 1280
+height = 1560
+design = "Settings"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 1560
+
+[[state]]
+name = "settings-runbooks"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Runbooks.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-automation"
+width = 1280
+height = 880
+design = "Settings"
+
+[[state.board]]
+file = "Set-Automation.dc.html"
+width = 1280
+height = 880
+
+[[state]]
+name = "settings-automation-rule"
+width = 1280
+height = 940
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-integrations"
+width = 1280
+height = 1240
+design = "Settings"
+
+[[state.board]]
+file = "Set-Integrations.dc.html"
+width = 1280
+height = 1240
+
+[[state]]
+name = "settings-secrets"
+width = 1280
+height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1280
+height = 1100
+
+[[state]]
+name = "settings-devices"
+width = 1280
+height = 1580
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
+name = "settings-observe"
+width = 1280
+height = 920
+design = "Settings"
+
+[[state.board]]
+file = "Set-Observe.dc.html"
+width = 1280
+height = 920

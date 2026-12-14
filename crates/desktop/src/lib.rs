@@ -12,6 +12,7 @@ pub mod layout;
 pub mod model;
 pub mod motion;
 pub mod os_motion;
+pub mod pages;
 pub mod records;
 pub mod search;
 pub mod session;

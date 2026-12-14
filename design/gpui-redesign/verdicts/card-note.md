@@ -2,11 +2,11 @@
 
 Verdict: pass
 Score: 84
-Desktop tree: `d25572a7eeb0631a8026afc0bc0dbe672c8d6013`
+Majors: 0
+Desktop tree: `08c06d827aa9f103f38ed439b2fda88eed2c1320`
 
-Previous majors fixed: four stat cells with bars and dots, diff-map bars with one lit row and all six files, 'No answer needed' with Got it on Enter, pod in head, verdict line.
-
-1. Head (design.md Notes: head with verdict chip; Notes board 'Ready to merge' with tick): chip is the bare derived 'Note' (Crd-Kinds board agrees), and the title is the figure name 'Diff map' rather than the result. Severity: minor.
-2. Risk cell (board: Low with a segmented bar): value 'Low' is cyan text with no bar. Severity: minor.
-3. File rows (board: dir prefix muted, name bright, chevron to open diff): names only, no chevrons; a 'More' disclosure carries detail. Severity: minor.
-4. Footer carries tool keycaps, pager '5 new' pill and Esc in the card; acceptable additions. Tokens and fonts match; no emoji.
+No blockers or majors. Verdict line "Nothing to decide. Signing untouched.", four stat cells with bar and dots, diff-map with one lit row, "No answer needed" with Got it on Enter.
+1. Head (design.md Notes: head with verdict chip; Notes board "Ready to merge" with tick): chip is the bare derived "Note", and the title is the figure name "Diff map" rather than the result. Severity: minor.
+2. Risk cell (board: Low with segmented bar): cyan "Low" with no bar. Severity: minor.
+3. File rows (board: dir prefix muted, chevron to open diff): bare mono names, no chevrons, no dir prefix; "More" disclosure instead. Severity: minor.
+4. Verdict line has no shield or icon. Severity: minor.

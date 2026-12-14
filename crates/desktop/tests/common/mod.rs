@@ -6,6 +6,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use orbist_desktop::card::{Card, Chip, Fact, primary};
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::model::Workspace;
+use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::session::Overlay;
 use orbist_desktop::ui::{self, Motion, Shell};
 
@@ -105,4 +106,29 @@ pub fn center_of(cx: &mut VisualTestContext, label: &str) -> gpui::Point<gpui::P
     let bounds = cx.debug_bounds(label);
     assert!(bounds.is_some(), "missing {label:?}");
     bounds.map_or_else(gpui::Point::default, |bounds| bounds.center())
+}
+
+pub fn open_settings(
+    cx: &mut TestAppContext,
+    workspace: FixtureWorkspace,
+    tab: SettingsTab,
+) -> (Entity<Shell>, &mut VisualTestContext) {
+    let (shell, cx) = open(cx, workspace);
+    show_settings(&shell, cx, tab);
+    cx.simulate_resize(gpui::size(gpui::px(1440.0), gpui::px(2400.0)));
+    (shell, cx)
+}
+
+pub fn show_settings(shell: &Entity<Shell>, cx: &mut VisualTestContext, tab: SettingsTab) {
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.show_settings(tab, window, cx));
+    });
+    cx.run_until_parked();
+}
+
+#[track_caller]
+pub fn click(cx: &mut VisualTestContext, label: &str) {
+    let at = center_of(cx, label);
+    cx.simulate_click(at, gpui::Modifiers::default());
+    cx.run_until_parked();
 }

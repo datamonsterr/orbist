@@ -1,15 +1,14 @@
 # card-attention
 
 Verdict: pass
-Score: 85
+Score: 86
 Majors: 0
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Desktop tree: `808fe2a6d2a09a855867a07665b5e390c7ea9493`
 
-1. Only the out-of-allowance attention card is in this capture; the sign-in, error and stalled cards are judged in their own states. Severity: minor.
-2. Header (board Attention, out of allowance): lava-ringed agent tile, title, mono subtitle with reset time, "Attention" chip with a triangle. The chip reads by triangle and text. Severity: none.
-3. Figure: the allowance bars carry values as text ("100% · resets in 2h 10m", "38% · has room"), so the lava and cyan fills are backed by text and length. Severity: none.
-4. Board puts the bars above the explanation and gives each bar an agent icon; app puts the sentence first and has plain names. Severity: minor.
-5. Reply row (board: "Reply to your first mate..."): app shows "Your own answer". Severity: minor.
-6. Footer (board: hairline band, Open settings with gear on the left, primary on the right): app groups both buttons at the right, no band, no gear icon. Keycaps on both, Enter on Make Codex active. Severity: minor.
-7. Stack chrome (view tabs, card tools, counter, size steps) wraps the card; board shows the card alone. Severity: minor.
-8. Tokens: lava chip and bar, cyan primary, mono data, Space Grotesk words, sentence case, no emoji. Severity: none.
+1. Header: lava-ringed agent tile, title, mono subtitle with reset time, Attention chip with triangle. Matches the out-of-allowance board. Severity: none.
+2. Figure: allowance bars carry values as text ("100% · resets in 2h 10m", "38% · has room"), so lava and cyan fills are backed by text and length. Severity: none.
+3. Board puts the bars first with agent icons per row and the explanation below; app puts the sentence first, wraps the bars in an "Allowance" box and has plain names without icons. Severity: minor.
+4. Bar tracks differ in length between rows (value text widths differ), so 100% and 38% fills do not compare on one scale. Severity: minor.
+5. Footer: Open settings sits left with a Ctrl+, keycap but no gear icon; Make Codex active with Enter keycap right. Hairline band present. Severity: minor.
+6. Reply row copy ("Your own answer") and stack chrome (view tabs, card tools, pager, "1 new", size steps) differ from the board. Severity: minor.
+7. Tokens: lava chip and bar, cyan primary, mono data, Space Grotesk words, sentence case, no emoji. No defect.

@@ -1,13 +1,12 @@
 # card-attention-error
 
-Verdict: fail
-Score: 62
-Majors: 1
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Verdict: pass
+Score: 90
+Majors: 0
+Desktop tree: `808fe2a6d2a09a855867a07665b5e390c7ea9493`
 
-1. Figure (Crd-Attention error board): board draws a dark mono log box ("$ turn 14 · provider reply", lava "x 503 service unavailable", "the provider asked to try again later") then a shield line "Nothing was lost. The task keeps its place." App shows a bordered "Provider reply" box with two plain text rows ("turn 14: 503 service unavailable" with a lava rule, "Request: Authorization: ••••" with a grey rule); no mono log, no "$" or "x" mark, and the second row is not in the board. Severity: major.
-2. Footer (board: Discard left, Retry with arrow icon right): Discard is missing; the button reads "Try again", no icon. Severity: major.
-3. Reassurance line (board: shield icon, placed under the log): sits at the top without the icon. Severity: minor.
-4. Reply row copy ("Reply to your first mate..." on board vs "Your own answer"). Severity: minor.
-5. Stack chrome wraps the card. Severity: minor.
-6. The lava rule on the first row is backed by the words "503 service unavailable"; no colour-only state. No defect.
+1. Previous majors fixed: dark mono log box with "$ turn 14 · provider reply", lava "x 503 service unavailable" and the grey follow-up line; shield line "Nothing was lost. The task keeps its place." sits under the log; footer has Discard with trash icon left and Retry with icon and Enter keycap right. Severity: none.
+2. Retry icon is a circular refresh arrow; board uses a back-turn arrow. Severity: minor.
+3. Reply row copy: "Your own answer" versus "Reply to your first mate...". Severity: minor.
+4. Stack chrome wraps the card; board shows the card alone. Severity: minor.
+5. State cues: the "x" mark and the words carry the failure, not colour alone. No defect.

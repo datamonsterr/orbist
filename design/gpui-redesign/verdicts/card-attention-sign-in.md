@@ -1,13 +1,13 @@
 # card-attention-sign-in
 
-Verdict: fail
-Score: 62
-Majors: 1
-Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
+Verdict: pass
+Score: 88
+Majors: 0
+Desktop tree: `808fe2a6d2a09a855867a07665b5e390c7ea9493`
 
-1. Figure (Crd-Attention sign-in board; design.md Cards and notes "each draw one figure of what is wrong"): board draws a dashed ring with the Claude mark beside "Its sign-in ran out. 3 tasks are paused." and a "Not signed in on this computer" clock line. App shows only the sentence above a bordered box "Sign-in" holding a text row "Claude: signed out" with a lava left rule; no drawn figure. Severity: major.
-2. Reply row (board: "Reply to your first mate..."): reads "Your own answer". Severity: minor.
-3. Footer (board: hairline band, Keep waiting left, Sign in with person icon right): both buttons sit right, no band, no person icon; Keep waiting carries a Ctrl+Shift+M keycap the board lacks. Sign in is on the Enter keycap. Severity: minor.
-4. Head (board: ember ring with dashed outline on agent mark): solid lava ring. Severity: minor.
-5. Stack chrome (view tabs, card tools, pager, size steps) wraps the card; board shows the card alone. Severity: minor.
-6. State cues: Attention chip has a triangle and the fact is in words, so no colour-only state. No defect.
+1. Previous major (no drawn figure) is fixed: dashed ring with the Claude mark beside "Its sign-in ran out. 3 tasks are paused." and the clock line "Not signed in on this computer", as on the Crd-Attention sign-in board. Severity: none.
+2. Footer: hairline band present, Keep waiting left, Sign in with person icon and Enter keycap right, matching the board. Keep waiting also carries a Ctrl+Shift+M keycap the board lacks. Severity: minor.
+3. Reply row copy: "Your own answer" versus board "Reply to your first mate...". Severity: minor.
+4. Head ring: solid lava ring; board uses an ember-toned ring. Severity: minor.
+5. Stack chrome (view tabs, tools row, size steps) wraps the card; board shows the card alone (design.md stack view). Severity: minor.
+6. State cues: Attention chip has a triangle and the fact is in words; nothing is colour-only. No defect.

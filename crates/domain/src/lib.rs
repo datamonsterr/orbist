@@ -7,7 +7,7 @@ pub struct TaskKeySplit<'a> {
     pub number: &'a str,
 }
 
-/// Splits a whole task key such as `INF-9854`, keeping the hyphen in `number`.
+#[must_use]
 pub fn split_task_key(key: &str) -> Option<TaskKeySplit<'_>> {
     let (project, digits) = key.split_once('-')?;
     if !(2..=4).contains(&project.len())
@@ -19,8 +19,9 @@ pub fn split_task_key(key: &str) -> Option<TaskKeySplit<'_>> {
     {
         return None;
     }
+    let number_with_hyphen = &key[project.len()..];
     Some(TaskKeySplit {
         project,
-        number: &key[project.len()..],
+        number: number_with_hyphen,
     })
 }

@@ -1,9 +1,3 @@
-//! Resolves capability permissions for an agent's execution environment.
-//!
-//! Capability names are identifiers supplied by the caller. The policy takes
-//! no credentials, command arguments, or capability payloads.
-
-/// An exact, case-sensitive capability identifier within its kind.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Capability<'a> {
     Tool(&'a str),
@@ -11,7 +5,6 @@ pub enum Capability<'a> {
     Mcp(&'a str),
 }
 
-/// Decisions are ordered from least to most restrictive.
 #[derive(Clone, Copy, Debug, Default, Eq, Ord, PartialEq, PartialOrd)]
 pub enum Permission {
     Allow,
@@ -20,7 +13,6 @@ pub enum Permission {
     Deny,
 }
 
-/// Trust of the execution location for this project and its worktrees.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ExecutionTrust {
     Local,
@@ -34,7 +26,6 @@ pub struct Rule<'a> {
     pub permission: Permission,
 }
 
-/// Rules for the executing machine, project, and agent.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct Policy<'a> {
     pub machine: &'a [Rule<'a>],
@@ -43,8 +34,6 @@ pub struct Policy<'a> {
 }
 
 impl Policy<'_> {
-    /// The strictest matching rule wins within and across scopes.
-    /// Each scope without a match contributes `Ask`, as does untrusted remote execution.
     #[must_use]
     pub fn resolve(&self, capability: Capability<'_>, trust: ExecutionTrust) -> Permission {
         let trust_limit = match trust {
@@ -60,7 +49,7 @@ impl Policy<'_> {
                     .filter(|rule| rule.capability == capability)
                     .map(|rule| rule.permission)
                     .max()
-                    .unwrap_or_default()
+                    .unwrap_or(Permission::Ask)
             })
             .fold(trust_limit, Permission::max)
     }

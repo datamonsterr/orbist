@@ -72,11 +72,12 @@ Each lights at most one element in accent; ember and lava appear only when somet
 ## The main screen
 
 The window is a GPUI window with a 40 px title bar (app mark, pinned Global tab, project tabs, add project, ⌘K search, task board, Settings) and a 28 px status bar (branch, which computer, one quota meter per signed-in agent).
+Click a meter or focus it and press Enter to switch accounts in place. Choose `Auto` or pin a specific account or the host’s `system` login. The meter adds no extra chrome at rest.
 Both rails start collapsed to icon strips; the right rail shows the crew as agent marks grouped by state, so the rail and the orbit say the same thing.
 The stage holds the first mate, its ring of crew, the shelf of landed work and the input.
 Clicking a crewmate opens its summary (steps as a track, time, files, tokens, size) with its one main action on ⏎.
 
-Global keeps its own first mate. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
+Global keeps its own first mate. Antigravity is available for Global, each project’s first mate and crewmates. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
 In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus.
 For a folder without a repository, hide branch, worktree and merge controls. If a project contains several repositories, name the target before a repository action.
 
@@ -108,7 +109,7 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 | Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. |
 | Projects | One row per project with its delivery icon and waiting and working dots; Add project starts with a folder and goal. A folder can contain zero or more repositories. |
 | A project's page | Show instructions, specification location, quality, autonomy and priority. Show delivery only for repositories. |
-| Intelligence | One row per account with its eligible computers, plan, quota bar, pace tick and one ⋯ menu. |
+| Intelligence | Each row shows the account’s current holder, eligible computers, plan, per-pool quota bars with pace ticks, `Use on`, `Reserve for interactive`, concurrency cap, cooldown and one ⋯ menu. Group rows by provider with a `Spread` / `One at a time` toggle and `Import existing sign-ins`. |
 | Models and routing | The four levels drawn as the crew solids; routing mode Active, Preview, Upstream; limits as inline fields. |
 | Runbooks | Built-in runbooks as a tile grid with a switch each; "Make your own" as a dashed tile. |
 | Automation | One row per rule: trigger icon, name, project, next run, state; Pause all dims every dot. |

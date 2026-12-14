@@ -2,7 +2,7 @@ use super::*;
 use futures_util::{SinkExt, StreamExt};
 use rcgen::CertificateParams;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader},
     net::TcpStream,
 };
 use tokio_rustls::{
@@ -52,7 +52,10 @@ async fn connect(host: &Host, key: Option<&KeyPair>) -> Result<TlsStream<TcpStre
 }
 
 async fn request(host: &Host, key: Option<&KeyPair>, route: &str, body: Value) -> Result<String> {
-    let mut stream = connect(host, key).await?;
+    request_on(connect(host, key).await?, route, body).await
+}
+
+async fn request_on(mut stream: TlsStream<TcpStream>, route: &str, body: Value) -> Result<String> {
     let req = format!(
         "{route} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
         body.to_string().len()
@@ -82,6 +85,36 @@ async fn receive(ws: &mut Socket) -> Result<Value> {
         .await?
         .context("closed")??;
     Ok(serde_json::from_str(msg.to_text()?)?)
+}
+
+#[tokio::test]
+async fn ios_pair_reuses_preflight_connection() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (host, listener) = Host::bind(&dir.path().join("host"), "127.0.0.1:0".parse()?).await?;
+    let task = tokio::spawn(host.clone().serve(listener));
+    let phone = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let link = host.invite()?;
+    let (_, code) = link.split_once("&code=").context("code")?;
+    let mut stream = BufReader::new(connect(&host, Some(&phone)).await?);
+    stream
+        .write_all(b"GET /connection HTTP/1.1\r\nHost: localhost\r\n\r\n")
+        .await?;
+    let mut headers = String::new();
+    while !headers.ends_with("\r\n\r\n") {
+        ensure!(stream.read_line(&mut headers).await? > 0, "missing headers");
+    }
+    assert!(headers.starts_with("HTTP/1.1 426"));
+    assert!(!headers.to_ascii_lowercase().contains("connection: close"));
+    let body = json!({"code":code,"system":"ios","name":"iPhone","kind":"view"});
+    let reply = request_on(stream.into_inner(), "POST /pair", body).await?;
+    assert!(reply.starts_with("HTTP/1.1 201"));
+    let (_, data) = reply.split_once("\r\n\r\n").context("missing body")?;
+    assert_eq!(
+        serde_json::from_str::<Value>(data)?,
+        json!({"kind":"view","deviceId":host.pin})
+    );
+    task.abort();
+    Ok(())
 }
 
 #[tokio::test]

@@ -3,6 +3,7 @@ use axum::{
     Json, Router,
     extract::{
         DefaultBodyLimit,
+        rejection::JsonRejection,
         ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade},
     },
     http::{HeaderMap, StatusCode},
@@ -13,6 +14,13 @@ use hyper_util::{rt::TokioIo, service::TowerToHyperService};
 use tokio::{sync::Semaphore, time::timeout};
 
 const TIMEOUT: Duration = Duration::from_secs(10);
+
+// Never log requests, certificates or error text originating from the peer.
+fn diagnostic(stage: &'static str) {
+    if std::env::var("ORBIST_PHONE_TEST_DIAGNOSTICS").as_deref() == Ok("1") {
+        eprintln!("phone host: {stage}");
+    }
+}
 
 impl Host {
     pub async fn serve(self, listener: TcpListener) -> Result<()> {
@@ -26,8 +34,10 @@ impl Host {
             let (tcp, _) = listener.accept().await?;
             let host = self.clone();
             tokio::spawn(async move {
-                let Ok(Ok(stream)) = timeout(TIMEOUT, host.tls.accept(tcp)).await else {
-                    return;
+                let stream = match timeout(TIMEOUT, host.tls.accept(tcp)).await {
+                    Ok(Ok(stream)) => stream,
+                    Ok(Err(_)) => return diagnostic("TLS handshake failed"),
+                    Err(_) => return diagnostic("TLS handshake timeout"),
                 };
                 let Some(leaf) = stream
                     .get_ref()
@@ -44,8 +54,25 @@ impl Host {
                 let app = Router::new()
                     .route(
                         "/pair",
-                        post(move |Json(body): Json<Value>| async move {
-                            pair_host.pair(pair_pin, body)
+                        post(move |body: Result<Json<Value>, JsonRejection>| async move {
+                            let body = match body {
+                                Ok(Json(body)) => body,
+                                Err(err) => {
+                                    diagnostic(match err.status() {
+                                        StatusCode::UNSUPPORTED_MEDIA_TYPE => {
+                                            "pair missing JSON content type"
+                                        }
+                                        StatusCode::PAYLOAD_TOO_LARGE => "pair body too large",
+                                        _ => "pair JSON extraction failed",
+                                    });
+                                    return err.into_response();
+                                }
+                            };
+                            let reply = pair_host.pair(pair_pin, body);
+                            if !reply.0.is_success() {
+                                diagnostic("pair refused with JSON");
+                            }
+                            reply.into_response()
                         }),
                     )
                     .route(
@@ -79,15 +106,21 @@ impl Host {
                         ),
                     )
                     .layer(DefaultBodyLimit::max(4096));
-                timeout(
+                // URLSession can reuse the authenticated preflight socket for the
+                // one-use POST. Keep the time bound across both requests.
+                match timeout(
                     TIMEOUT,
                     hyper::server::conn::http1::Builder::new()
-                        .keep_alive(false)
                         .serve_connection(TokioIo::new(stream), TowerToHyperService::new(app))
                         .with_upgrades(),
                 )
                 .await
-                .ok();
+                {
+                    Ok(Ok(())) => {}
+                    Ok(Err(err)) if err.is_parse() => diagnostic("HTTP parse failed"),
+                    Ok(Err(_)) => diagnostic("HTTP connection or response write failed"),
+                    Err(_) => diagnostic("HTTP timeout"),
+                }
             });
         }
     }
@@ -132,6 +165,7 @@ impl Host {
         );
         inner.invite = None;
         if inner.commit(next).is_err() {
+            diagnostic("pair state write failed");
             return failed;
         }
         inner.changes.send(Arc::new(Value::Null)).ok();

@@ -37,11 +37,15 @@ fn headless() -> Command {
 }
 
 fn coordinator(state: &Path, offers: &[&str]) -> Running {
+    let programs = state.with_extension("programs");
+    fs::create_dir_all(&programs).unwrap();
     let mut command = headless();
     command
         .args(["coordinator", "--node", "loopback", "--name", "desk"])
         .args(["--tailnet", "acme", "--port", "0", "--state"])
-        .arg(state);
+        .arg(state)
+        .arg("--confine-programs")
+        .arg(programs);
     for offer in offers {
         command.args(["--offer", offer]);
     }
@@ -110,11 +114,15 @@ fn free_address() -> String {
 }
 
 fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String]) -> Running {
+    let programs = state.with_extension("programs");
+    fs::create_dir_all(&programs).unwrap();
     let mut process = headless();
     process
         .args([command, "--node", "loopback", "--name", name])
         .args(["--tailnet", "acme", "--port", port, "--state"])
         .arg(state)
+        .arg("--confine-programs")
+        .arg(programs)
         .args(flags);
     start(process)
 }

@@ -71,6 +71,8 @@ pub(crate) struct NodeArgs {
     pub tailnet: Option<String>,
     #[command(flatten)]
     pub update: UpdateArgs,
+    #[arg(long, hide = true)]
+    pub confine_programs: Option<PathBuf>,
 }
 
 #[derive(Args, Clone)]

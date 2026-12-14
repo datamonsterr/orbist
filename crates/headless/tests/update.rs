@@ -20,10 +20,14 @@ fn a_scheduled_automatic_update_replaces_the_program_and_restarts_it() {
     let new = script("0.2.0", 0);
     let release = publish(&new, false, false);
 
+    let programs = directory.path().join("programs");
+    fs::create_dir_all(&programs).unwrap();
     let mut child = Command::new(&program)
         .args(["coordinator", "--node", "loopback", "--name", "desk"])
         .args(["--tailnet", "acme", "--port", "0", "--state"])
         .arg(directory.path().join("state"))
+        .arg("--confine-programs")
+        .arg(&programs)
         .args(["--update-manifest", &release.url])
         .args(["--update-key", &release.key, "--update-automatic"])
         .stdout(Stdio::piped())

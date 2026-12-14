@@ -1,0 +1,154 @@
+use orbist_domain::projects::NavigationTarget;
+use serde::{Deserialize, Serialize};
+
+use crate::Command;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+pub enum LocalRequest {
+    Submit(Command),
+    Select {
+        target: NavigationTarget,
+    },
+    Answer {
+        task: String,
+        question: String,
+        answer: String,
+    },
+    Decide {
+        card: String,
+        update: String,
+        answer: String,
+    },
+    Approve {
+        approval: String,
+        allow: bool,
+    },
+    Retry {
+        task: String,
+    },
+    ChooseLogin {
+        agent: String,
+        mode: String,
+    },
+    View,
+    Watch,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+pub enum LocalReply {
+    Done,
+    Accepted { task: String },
+    View(Box<LocalView>),
+    Refused { reason: String },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalView {
+    pub selected: NavigationTarget,
+    pub mates: Vec<MateView>,
+    pub cards: Vec<CardView>,
+    pub notices: Vec<NoticeView>,
+    pub runs: Vec<RunView>,
+    pub approvals: Vec<ApprovalView>,
+    pub turns: Vec<TurnView>,
+    pub decisions: Vec<DecisionView>,
+    pub logins: Vec<LoginView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateView {
+    pub id: String,
+    pub target: NavigationTarget,
+    pub name: String,
+    pub login_mode: String,
+    pub draft: Option<String>,
+    pub history: Vec<String>,
+    pub crew: Vec<CrewView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrewStatus {
+    Queued,
+    Asking,
+    Working,
+    Landed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrewView {
+    pub task: String,
+    pub title: String,
+    pub status: CrewStatus,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    Question,
+    Approval,
+    Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardView {
+    pub id: String,
+    pub task: String,
+    pub kind: CardKind,
+    pub lead: String,
+    pub update: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeView {
+    pub id: String,
+    pub task: String,
+    pub mate: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunView {
+    pub task: String,
+    pub status: CrewStatus,
+    pub detail: String,
+    pub account: String,
+    pub provider: String,
+    pub started: u64,
+    pub ended: u64,
+    pub tools: usize,
+    pub tool_limit: usize,
+    pub tools_held: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalView {
+    pub id: String,
+    pub task: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnView {
+    pub task: String,
+    pub message: String,
+    pub tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionView {
+    pub card: String,
+    pub update: String,
+    pub answer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginView {
+    pub account: String,
+    pub harness: String,
+    pub system: bool,
+    pub used_percent: Option<u8>,
+}

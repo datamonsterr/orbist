@@ -1,0 +1,223 @@
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use orbist_domain::projects::NavigationTarget;
+use orbist_engine::{
+    desktop::{self, Approval, Journal, Run, RunState},
+    execution,
+    work::{self, NoticeState},
+};
+use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_protocol::{
+    ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView, LocalView, LoginView,
+    MateView, NoticeView, RunView, TurnView,
+};
+
+pub(crate) const PRINCIPAL: &str = "local";
+const GLOBAL_NAME: &str = "Global";
+
+const fn status(state: RunState) -> CrewStatus {
+    match state {
+        RunState::Waiting => CrewStatus::Queued,
+        RunState::Working => CrewStatus::Working,
+        RunState::Done => CrewStatus::Landed,
+        RunState::Failed => CrewStatus::Failed,
+    }
+}
+
+struct Snapshot {
+    runs: Vec<Run>,
+    approvals: Vec<Approval>,
+    finished: Vec<String>,
+}
+
+pub(crate) fn read(home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
+    let snapshot = Snapshot {
+        runs: desktop::runs(home)?,
+        approvals: desktop::pending_approvals(home)?,
+        finished: work::finished_tasks(home)?,
+    };
+    let mut view = LocalView {
+        selected: work::selected(home, PRINCIPAL)?.unwrap_or(NavigationTarget::Global),
+        mates: Vec::new(),
+        cards: Vec::new(),
+        notices: Vec::new(),
+        runs: Vec::new(),
+        approvals: snapshot
+            .approvals
+            .iter()
+            .map(|approval| ApprovalView {
+                id: approval.id.clone(),
+                task: approval.task.clone(),
+                summary: approval.summary.clone(),
+            })
+            .collect(),
+        turns: Vec::new(),
+        decisions: desktop::decisions(home)?
+            .into_iter()
+            .map(|decision| DecisionView {
+                card: decision.card,
+                update: decision.update,
+                answer: decision.answer,
+            })
+            .collect(),
+        logins: logins(home)?,
+    };
+    let projects = desktop::projects(home)?;
+    mate(
+        home,
+        &snapshot,
+        NavigationTarget::Global,
+        GLOBAL_NAME,
+        &mut view,
+    )?;
+    for project in projects {
+        let target = NavigationTarget::Project(project.id);
+        mate(home, &snapshot, target, &project.settings.name, &mut view)?;
+    }
+    for run in &snapshot.runs {
+        view.runs.push(run_view(home, run));
+        for turn in desktop::turns(home, &run.task)? {
+            view.turns.push(TurnView {
+                task: run.task.clone(),
+                message: turn.message,
+                tokens: turn.tokens,
+            });
+        }
+    }
+    Ok(view)
+}
+
+fn run_view(home: &mut Coordinator, run: &Run) -> RunView {
+    let journal = Journal(home);
+    let toolset = execution::toolset(&journal, &run.task).ok();
+    let held = execution::held_agents(&journal)
+        .unwrap_or_default()
+        .contains(&run.task);
+    RunView {
+        task: run.task.clone(),
+        status: status(run.state),
+        detail: run.detail.clone(),
+        account: run.account.clone(),
+        provider: run.provider.clone(),
+        started: run.started,
+        ended: run.ended,
+        tools: toolset.as_ref().map_or(0, |set| set.tools.len()),
+        tool_limit: toolset.as_ref().map_or(0, |set| set.limit),
+        tools_held: held,
+    }
+}
+
+fn mate(
+    home: &mut Coordinator,
+    snapshot: &Snapshot,
+    target: NavigationTarget,
+    name: &str,
+    view: &mut LocalView,
+) -> Result<(), ReplicaError> {
+    let id = target.conversation().0;
+    let mut crew = Vec::new();
+    for task in work::tasks(home, target)? {
+        let key = task.id.0.clone();
+        let question = work::blocked(home, &key)?.into_iter().next();
+        let approval = snapshot.approvals.iter().find(|found| found.task == key);
+        let run = snapshot.runs.iter().find(|run| run.task == key);
+        let status = if question.is_some() || approval.is_some() {
+            CrewStatus::Asking
+        } else if snapshot.finished.contains(&key) {
+            CrewStatus::Landed
+        } else {
+            run.map_or(CrewStatus::Queued, |run| status(run.state))
+        };
+        let note = question
+            .clone()
+            .or_else(|| approval.map(|approval| approval.summary.clone()))
+            .or_else(|| run.map(|run| run.detail.clone()))
+            .unwrap_or_default();
+        if let Some(question) = question {
+            if work::notice_state(home, &question)? == Some(NoticeState::Open) {
+                view.notices.push(NoticeView {
+                    id: question.clone(),
+                    task: key.clone(),
+                    mate: id.clone(),
+                });
+            }
+            view.cards.push(CardView {
+                id: key.clone(),
+                task: key.clone(),
+                kind: CardKind::Question,
+                lead: question.clone(),
+                update: question,
+            });
+        } else if let Some(approval) = approval {
+            view.cards.push(CardView {
+                id: approval.id.clone(),
+                task: key.clone(),
+                kind: CardKind::Approval,
+                lead: approval.summary.clone(),
+                update: approval.id.clone(),
+            });
+        } else if matches!(status, CrewStatus::Landed | CrewStatus::Failed) {
+            view.cards.push(CardView {
+                id: key.clone(),
+                task: key.clone(),
+                kind: CardKind::Outcome,
+                lead: note.clone(),
+                update: format!("{key}:{status:?}"),
+            });
+        }
+        crew.push(CrewView {
+            title: task.input.lines().next().unwrap_or_default().to_owned(),
+            task: key,
+            status,
+            note,
+        });
+    }
+    view.mates.push(MateView {
+        login_mode: desktop::login_mode(home, &id)?,
+        draft: work::draft(home, target)?,
+        history: work::history(home, target)?
+            .into_iter()
+            .map(|turn| turn.text)
+            .collect(),
+        id,
+        target,
+        name: name.to_owned(),
+        crew,
+    });
+    Ok(())
+}
+
+fn logins(home: &mut Coordinator) -> Result<Vec<LoginView>, ReplicaError> {
+    let mut known: Vec<(String, String, bool)> = desktop::accounts(home)?
+        .into_iter()
+        .filter(|account| !account.paused)
+        .map(|account| {
+            let harness = format!("{:?}", account.sign_in.harness).to_lowercase();
+            (account.sign_in.identity, harness, false)
+        })
+        .collect();
+    for (harness, system) in desktop::system_logins(home) {
+        known.push((system, format!("{harness:?}").to_lowercase(), true));
+    }
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        });
+    let journal = Journal(home);
+    Ok(known
+        .into_iter()
+        .map(|(account, harness, system)| {
+            let used_percent = execution::standing(&journal, &account, now)
+                .ok()
+                .and_then(|standing| standing.percent)
+                .map(|left| 100_u8.saturating_sub(u8::try_from(left).unwrap_or(100)));
+            LoginView {
+                account,
+                harness,
+                system,
+                used_percent,
+            }
+        })
+        .collect())
+}

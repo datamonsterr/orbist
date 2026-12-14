@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use orbist_engine::execution::{Platform, service_unit};
+use orbist_engine::execution::{Platform, Programs, service_unit};
 use orbist_fleet::{
     Coordinator, CoordinatorError, Device, Durable, Link, Relay, Remote, Replica, ReplicaError,
     Replicated, SessionError, Tick, Topology, Watchdog, route, serve, serve_replica,
@@ -19,7 +19,9 @@ use orbist_store::{Store, StoreError};
 
 use crate::{
     args::{Cli, Command, NodeArgs, NodeKind, Offer, Peer, ServicePlatform},
+    local,
     loopback::LoopbackNode,
+    service::Service,
     state::{self, StateError},
     update::{self, Restart},
 };
@@ -127,11 +129,15 @@ pub(crate) async fn run(
     };
     let directory = state::directory(node.state.clone(), role)?;
     update::schedule(node.update.clone(), &directory, restart)?;
+    let programs = node.confine_programs.as_ref().map_or_else(
+        Programs::installed,
+        |root| Programs::confined(root.as_os_str(), root),
+    );
     let port = node.port.unwrap_or(default_port);
     match node.kind {
         NodeKind::System => {
             let system = SystemNode::bind(LocalApi::system(), port).await?;
-            perform(TailscaleTransport::new(system), &directory, task).await
+            perform(TailscaleTransport::new(system), &directory, programs, task).await
         }
         NodeKind::Embedded => {
             let embedded = EmbeddedNode::start(EmbeddedConfig {
@@ -141,11 +147,11 @@ pub(crate) async fn run(
                 port: if port == 0 { DEFAULT_PORT } else { port },
             })
             .await?;
-            perform(TailscaleTransport::new(embedded), &directory, task).await
+            perform(TailscaleTransport::new(embedded), &directory, programs, task).await
         }
         NodeKind::Loopback => {
             let loopback = LoopbackNode::bind(loopback_identity(&node), port).await?;
-            perform(TailscaleTransport::new(loopback), &directory, task).await
+            perform(TailscaleTransport::new(loopback), &directory, programs, task).await
         }
     }
 }
@@ -162,6 +168,7 @@ fn loopback_identity(node: &NodeArgs) -> PeerIdentity {
 async fn perform<N>(
     transport: TailscaleTransport<N>,
     directory: &Path,
+    programs: Programs,
     task: Task,
 ) -> Result<(), RunError>
 where
@@ -178,9 +185,14 @@ where
             if standbys.is_empty() && witness.is_none() {
                 let store = Store::open(&directory.join("orbist.redb"))?;
                 let coordinator = restore(transport.as_ref(), store)?;
-                coordinate(transport.as_ref(), coordinator, offers, None).await
+                let home = Home {
+                    coordinator,
+                    directory,
+                    programs,
+                };
+                coordinate(transport.as_ref(), home, offers, None).await
             } else {
-                replicate(transport, directory, offers, standbys, witness).await
+                replicate(transport, directory, programs, offers, standbys, witness).await
             }
         }
         Task::Follow { home, peers } => follow(transport, directory, home, peers).await,
@@ -289,6 +301,7 @@ async fn beat<T: Transport + 'static>(
 async fn replicate<T>(
     transport: Arc<T>,
     directory: &Path,
+    programs: Programs,
     offers: Vec<Offer>,
     standbys: Vec<Peer>,
     witness: Option<Peer>,
@@ -319,9 +332,14 @@ where
         witness,
     ));
     let admits = admitted(&followers);
+    let home = Home {
+        coordinator,
+        directory,
+        programs,
+    };
     coordinate(
         transport.as_ref(),
-        coordinator,
+        home,
         offers,
         Some((&replica, &admits)),
     )
@@ -350,12 +368,23 @@ where
 
 type Admits<'a> = (&'a Link, &'a dyn Fn(&str) -> bool);
 
+struct Home<'a> {
+    coordinator: Coordinator,
+    directory: &'a Path,
+    programs: Programs,
+}
+
 async fn coordinate<T: Transport>(
     transport: &T,
-    mut coordinator: Coordinator,
+    home: Home<'_>,
     offers: Vec<Offer>,
     replica: Option<Admits<'_>>,
 ) -> Result<(), RunError> {
+    let Home {
+        mut coordinator,
+        directory,
+        programs,
+    } = home;
     for offer in offers {
         let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
         let expires_at = Timestamp(now().0.saturating_add(lifetime));
@@ -364,33 +393,57 @@ async fn coordinate<T: Transport>(
             .to_token()?;
         println!("offer {} {token}", offer.name);
     }
+    let (mut service, mut reports) =
+        Service::start(&mut coordinator, directory.to_owned(), programs)?;
+    let mut calls = local::listen(directory, service.views())?;
     println!("listening {}", transport.local_address());
+    let mut accepting = std::pin::pin!(transport.accept());
+    let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
     loop {
-        let connection = match transport.accept().await {
-            Ok(connection) => connection,
-            Err(error) => {
-                eprintln!("{error}");
+        tokio::select! {
+            accepted = &mut accepting => {
+                accepting.set(transport.accept());
+                match accepted {
+                    Ok(connection) => session(&mut coordinator, connection, replica).await?,
+                    Err(error) => eprintln!("{error}"),
+                }
+            }
+            Some((request, reply)) = calls.recv() => {
+                let answered = service.handle(&mut coordinator, request);
+                service.advance(&mut coordinator);
+                reply.send(answered).ok();
                 continue;
             }
-        };
-        let name = connection.peer().device_name.clone();
-        let session = async {
-            match replica {
-                None => serve(&mut coordinator, &mut { connection }, now()).await,
-                Some((link, admits)) => match route(connection, link, admits).await? {
-                    Some(mut session) => serve(&mut coordinator, &mut session, now()).await,
-                    None => Ok(()),
-                },
-            }
-        };
-        match tokio::time::timeout(SESSION_TIMEOUT, session).await {
-            Ok(Ok(()) | Err(SessionError::Net(NetError::Closed))) => {
-                println!("session {name}: ok");
-            }
-            Ok(Err(error)) => println!("session {name}: {error}"),
-            Err(_) => println!("session {name}: {}", NetError::TimedOut),
+            Some(report) = reports.recv() => service.take(&mut coordinator, report),
+            _ = beat.tick() => {}
         }
+        service.advance(&mut coordinator);
     }
+}
+
+async fn session<C: Connection>(
+    coordinator: &mut Coordinator,
+    connection: C,
+    replica: Option<Admits<'_>>,
+) -> Result<(), RunError> {
+    let name = connection.peer().device_name.clone();
+    let exchange = async {
+        match replica {
+            None => serve(coordinator, &mut { connection }, now()).await,
+            Some((link, admits)) => match route(connection, link, admits).await? {
+                Some(mut session) => serve(coordinator, &mut session, now()).await,
+                None => Ok(()),
+            },
+        }
+    };
+    match tokio::time::timeout(SESSION_TIMEOUT, exchange).await {
+        Ok(Ok(()) | Err(SessionError::Net(NetError::Closed))) => {
+            println!("session {name}: ok");
+        }
+        Ok(Err(error)) => println!("session {name}: {error}"),
+        Err(_) => println!("session {name}: {}", NetError::TimedOut),
+    }
+    Ok(())
 }
 
 async fn work<T: Transport>(

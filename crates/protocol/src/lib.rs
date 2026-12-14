@@ -2,6 +2,7 @@ mod command;
 mod control;
 mod error;
 mod identity;
+mod local;
 mod message;
 mod order;
 mod pairing;
@@ -12,6 +13,10 @@ pub use command::{Capture, Command, Order, RequestId};
 pub use control::{ControlOrder, DEVICE_CONTROL, DeviceControl};
 pub use error::{ProtocolError, Refusal};
 pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, Transcript, nonce};
+pub use local::{
+    ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView, LocalReply, LocalRequest,
+    LocalView, LoginView, MateView, NoticeView, RunView, TurnView,
+};
 pub use message::{
     AttemptReport, AttemptState, Envelope, Heartbeat, Message, PairingAccept, Progress,
     ProgressStep, Timestamp,

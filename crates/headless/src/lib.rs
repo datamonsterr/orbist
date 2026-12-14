@@ -1,8 +1,11 @@
 mod args;
+mod local;
 mod loopback;
 mod run;
+mod service;
 mod state;
 mod update;
+mod view;
 
 use std::ffi::OsString;
 use std::process::ExitCode;

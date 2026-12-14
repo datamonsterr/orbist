@@ -25,4 +25,6 @@ thiserror = "2"
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
+orbist-net = { path = "../net" }
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 trybuild = "1"

@@ -1,11 +1,10 @@
 use orbist_domain::recovery::EffectOutcome;
-use orbist_fleet::{
-    Coordinator, Custodian, CustodyError, Durable, Handle, OrderError, ReplicaError, spending,
-    standing,
-};
+use orbist_fleet::{Coordinator, Durable, OrderError, ReplicaError, spending, standing};
 use orbist_policy::{Grant, Lifetime, Operation, Permission};
 use orbist_protocol::{PeerIdentity, Refusal, Timestamp};
 use secrecy::SecretString;
+
+use super::custody::{Custodian, CustodyError, Handle};
 use serde::{Deserialize, Serialize};
 
 use super::effects::{

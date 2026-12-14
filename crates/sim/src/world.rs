@@ -7,8 +7,9 @@ use std::{
 };
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
+use orbist_engine::execution::Custodian;
 use orbist_engine::execution::Need;
-use orbist_fleet::{Custodian, Fence, Link, Replica, Replicated, Topology};
+use orbist_fleet::{Fence, Link, Replica, Replicated, Topology};
 use orbist_protocol::{PeerIdentity, Role, TaskOrder};
 use orbist_store::Store;
 use secrecy::SecretString;

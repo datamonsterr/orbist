@@ -1,5 +1,6 @@
 mod adapters;
 mod comparison;
+mod custody;
 mod disclosure;
 mod effects;
 mod endpoints;
@@ -21,6 +22,7 @@ pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };
 pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
+pub use custody::{Custodian, CustodyError, Disclosure, Handle};
 pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,

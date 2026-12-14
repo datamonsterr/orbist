@@ -1,11 +1,12 @@
 use std::collections::BTreeMap;
 
 use orbist_domain::tasks::TaskId;
+use orbist_engine::execution::{CustodyError, Handle};
 use orbist_engine::execution::{
     Refused, Request, Scrubber, held_reason, payload, policy_revision, redeem, setting,
 };
 use orbist_engine::work::Attached;
-use orbist_fleet::{CONSENT_GATE, CustodyError, Handle};
+use orbist_fleet::CONSENT_GATE;
 use orbist_net::Transport;
 use orbist_protocol::{NodeKey, TailnetId, Timestamp};
 use secrecy::SecretString;

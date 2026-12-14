@@ -1,17 +1,20 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use std::net::SocketAddr;
+use std::{collections::BTreeMap, net::SocketAddr};
 
-use orbist_fleet::{
-    CONSENT_GATE, Coordinator, Custodian, CustodyError, Device, Disclosure, Handle, SessionError,
-    exchange,
+use orbist_engine::execution::{
+    Custodian, CustodyError, Disclosure, Handle, Refused, Request, permit, policy_revision, redeem,
 };
+use orbist_fleet::{CONSENT_GATE, Coordinator, Device, SessionError, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
+use orbist_policy::{Operation, Permission};
 use orbist_protocol::{DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp};
+use orbist_store::Store;
 use secrecy::{ExposeSecret, SecretString};
 
 const HOME: u8 = 1;
 const LATER: Timestamp = Timestamp(1_000_000);
+const ACTION: &str = "forge.push";
 
 fn identity(name: &str, tailnet: &str) -> PeerIdentity {
     PeerIdentity {
@@ -85,6 +88,27 @@ impl Rig {
     }
 }
 
+fn push(pin: &NodeKey, policy_revision: u64) -> Operation {
+    Operation {
+        actor: "worker".to_owned(),
+        project: "alpha".to_owned(),
+        task: "push alpha".to_owned(),
+        attempt: "1".to_owned(),
+        step: "push".to_owned(),
+        pin: pin.0.clone(),
+        selection: "local".to_owned(),
+        action: ACTION.to_owned(),
+        command_revision: 1,
+        inputs: BTreeMap::new(),
+        data_version: "1".to_owned(),
+        scope: "push".to_owned(),
+        destination: "forge".to_owned(),
+        policy_revision,
+        config_revision: 1,
+        secrets: BTreeMap::new(),
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn bind_secret_custodian() {
     let mut rig = Rig::new();
@@ -95,6 +119,10 @@ async fn bind_secret_custodian() {
         node_key: NodeKey("node-impostor".into()),
         ..identity("worker", "acme")
     };
+    let scratch = tempfile::tempdir().unwrap();
+    let mut journal = Store::open(&scratch.path().join("orbist.redb")).unwrap();
+    permit(&mut journal, ACTION, Permission::Allow).unwrap();
+    let operation = push(&worker.key(), policy_revision(&journal, ACTION).unwrap());
     let mut custodian = Custodian::default();
     custodian.hold("forge-token", SecretString::from("canary".to_owned()));
     let handle = Handle {
@@ -109,42 +137,55 @@ async fn bind_secret_custodian() {
             .contains(CONSENT_GATE)
     );
     let confirmed = worker.transport.local_identity().clone();
-    let mut redeem = |home: &Coordinator, peer: &PeerIdentity, scope: &str, now: u64| {
-        custodian
-            .redeem(home, peer, &handle, scope, Timestamp(now))
-            .map(|secret| secret.expose_secret().to_owned())
+    let mut secret = |home: &Coordinator, peer: &PeerIdentity, task: &str, now: u64| {
+        let request = Request {
+            effect: "push",
+            operation: &operation,
+            peer,
+            now,
+        };
+        match redeem(&journal, &request, &mut custodian, home, task, &handle) {
+            Ok(secret) => Ok(secret.expose_secret().to_owned()),
+            Err(Refused::Custody(refusal)) => Err(refusal),
+            Err(other) => panic!("{other}"),
+        }
     };
 
     let home = &mut rig.coordinator;
     assert_eq!(
-        redeem(home, pending.transport.local_identity(), "push alpha", 0),
+        secret(home, pending.transport.local_identity(), "push alpha", 0),
         Err(CustodyError::Enrollment)
     );
     assert_eq!(
-        redeem(home, &impostor, "push alpha", 0),
+        secret(home, &impostor, "push alpha", 0),
         Err(CustodyError::Enrollment)
     );
     assert_eq!(
-        redeem(home, &identity("worker", "other"), "push alpha", 0),
+        secret(home, &identity("worker", "other"), "push alpha", 0),
         Err(CustodyError::Tailnet)
     );
     assert_eq!(
-        redeem(home, &confirmed, "push beta", 0),
+        secret(home, &confirmed, "push beta", 0),
         Err(CustodyError::Scope)
     );
     assert_eq!(
-        redeem(home, &confirmed, "push alpha", 10),
+        secret(home, &confirmed, "push alpha", 10),
         Err(CustodyError::Expired)
     );
     assert_eq!(
-        redeem(home, &confirmed, "push alpha", 0),
+        secret(home, &confirmed, "push alpha", 0),
         Ok("canary".to_owned())
     );
     home.withdraw_capability(&worker.key(), CONSENT_GATE)
         .unwrap();
     assert_eq!(
-        redeem(home, &confirmed, "push alpha", 0),
+        secret(home, &confirmed, "push alpha", 0),
         Err(CustodyError::Gate)
+    );
+    rig.coordinator.revoke(&worker.key()).unwrap();
+    assert_eq!(
+        secret(&rig.coordinator, &confirmed, "push alpha", 0),
+        Err(CustodyError::Enrollment)
     );
     assert_eq!(
         custodian.history(),
@@ -153,19 +194,5 @@ async fn bind_secret_custodian() {
             secret: "forge-token".into(),
             scope: "push alpha".into(),
         }]
-    );
-
-    rig.coordinator.revoke(&worker.key()).unwrap();
-    assert_eq!(
-        custodian
-            .redeem(
-                &rig.coordinator,
-                &confirmed,
-                &handle,
-                "push alpha",
-                Timestamp(0)
-            )
-            .err(),
-        Some(CustodyError::Enrollment)
     );
 }

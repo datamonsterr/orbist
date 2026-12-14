@@ -22,6 +22,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import com.orbist.kit.PhoneMessages
@@ -70,16 +71,16 @@ internal fun LiveAlertSettings(alerts: CardAlerts, session: PhoneSession) {
     val palette = LocalPalette.current
     Column(Modifier.fillMaxWidth().padding(PhoneTheme.space3), verticalArrangement = Arrangement.spacedBy(PhoneTheme.space2)) {
         Text(PhoneMessages.`phoneSettingsNotifications`(), style = PhoneFonts.body, color = palette.text)
-        Text("New cards from this computer only while connected with full access. Remote push is unavailable. No delivery while suspended.",
+        Text(stringResource(R.string.live_alerts_description),
             style = PhoneFonts.caption, color = palette.secondary)
-        PhoneButton(if (live) "Turn off live alerts" else "Turn on live alerts", tag = "live-alerts") {
+        PhoneButton(stringResource(if (live) R.string.live_alerts_disable else R.string.live_alerts_enable), tag = "live-alerts") {
             live = !live
             alerts.setLive(pin, live)
             if (live) scope.launch { allowed = alerts.askPermissionIfNeeded() }
             else session.notice.value?.let(session::dismissNotice)
         }
         if (live) {
-            Text(if (allowed) "In-app and Android notifications" else "In-app only", style = PhoneFonts.caption, color = palette.secondary)
+            Text(stringResource(if (allowed) R.string.live_alerts_system else R.string.live_alerts_in_app), style = PhoneFonts.caption, color = palette.secondary)
             PhoneButton(PhoneMessages.`phoneSettingsNotificationsOpen`()) { openAlertSettings(context) }
         }
     }

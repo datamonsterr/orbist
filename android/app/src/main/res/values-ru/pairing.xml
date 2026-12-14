@@ -5,4 +5,9 @@
     <string name="pairing_nearby">Поблизости нет компьютеров. Вы всё равно можете отсканировать QR-код.</string>
     <string name="pairing_paste">Не получается отсканировать? Вставьте одноразовую ссылку для подключения с компьютера.</string>
     <string name="pairing_guide">Как подключить компьютер</string>
+    <string name="live_alerts_description">Получайте оповещения о новых карточках только при подключении к этому компьютеру с полным доступом. Когда приложение приостановлено, push-уведомления не приходят.</string>
+    <string name="live_alerts_enable">Включить мгновенные оповещения</string>
+    <string name="live_alerts_disable">Отключить мгновенные оповещения</string>
+    <string name="live_alerts_system">В приложении и в системе</string>
+    <string name="live_alerts_in_app">Только в приложении</string>
 </resources>

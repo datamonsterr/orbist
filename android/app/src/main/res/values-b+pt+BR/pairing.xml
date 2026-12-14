@@ -5,4 +5,9 @@
     <string name="pairing_nearby">Nenhum computador por perto. Você ainda pode escanear o código QR.</string>
     <string name="pairing_paste">Não consegue escanear? Cole o link de acesso de uso único do computador.</string>
     <string name="pairing_guide">Como parear com um computador</string>
+    <string name="live_alerts_description">Receba alertas de novos cartões deste computador só enquanto houver conexão com acesso total. Sem notificações push com o app suspenso.</string>
+    <string name="live_alerts_enable">Ativar alertas em tempo real</string>
+    <string name="live_alerts_disable">Desativar alertas em tempo real</string>
+    <string name="live_alerts_system">Notificações no app e do sistema</string>
+    <string name="live_alerts_in_app">Só no app</string>
 </resources>

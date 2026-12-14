@@ -5,4 +5,9 @@
     <string name="pairing_nearby">No computers found nearby. You can still scan the QR code.</string>
     <string name="pairing_paste">Can’t scan? Paste the one-use join link from your computer.</string>
     <string name="pairing_guide">How to pair with a computer</string>
+    <string name="live_alerts_description">Get new card alerts from this computer only while connected with full access. No push notifications while the app is suspended.</string>
+    <string name="live_alerts_enable">Turn on live alerts</string>
+    <string name="live_alerts_disable">Turn off live alerts</string>
+    <string name="live_alerts_system">In-app and system notifications</string>
+    <string name="live_alerts_in_app">In-app only</string>
 </resources>

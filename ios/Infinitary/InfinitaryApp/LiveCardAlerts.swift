@@ -54,9 +54,9 @@ struct LiveCardSection: View {
     var body: some View {
         VStack(alignment: .leading, spacing: PhoneTheme.space2) {
             Text(PhoneMessages.phoneSettingsNotifications()).font(PhoneFont.headline)
-            Text("New cards from this computer only while connected with full access. Remote push is unavailable. No delivery while suspended.")
+            Text("liveAlertsDescription", tableName: "Pairing")
                 .font(PhoneFont.callout).foregroundStyle(PhoneTheme.secondary)
-            Toggle("Live card alerts", isOn: $live).accessibilityIdentifier("live-alerts")
+            Toggle(String(localized: "liveCardAlerts", table: "Pairing"), isOn: $live).accessibilityIdentifier("live-alerts")
                 .onChange(of: live) {
                     if live {
                         Task {
@@ -68,7 +68,8 @@ struct LiveCardSection: View {
                     }
                 }
             if live {
-                Text(allowed ? "In-app and iOS notifications" : "In-app only").font(PhoneFont.callout)
+                Text(allowed ? String(localized: "liveAlertsSystem", table: "Pairing")
+                    : String(localized: "liveAlertsInApp", table: "Pairing")).font(PhoneFont.callout)
                 Button(PhoneMessages.phoneSettingsNotificationsOpen()) {
                     if let url = URL(string: UIApplication.openNotificationSettingsURLString) { openURL(url) }
                 }.buttonStyle(PhoneChoiceStyle(.secondary))

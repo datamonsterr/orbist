@@ -5,4 +5,9 @@
     <string name="pairing_nearby">Aucun ordinateur à proximité. Vous pouvez quand même scanner le code QR.</string>
     <string name="pairing_paste">Impossible de scanner ? Collez le lien de connexion à usage unique de votre ordinateur.</string>
     <string name="pairing_guide">Comment jumeler un ordinateur</string>
+    <string name="live_alerts_description">Recevez les alertes de nouvelles cartes uniquement pendant la connexion à cet ordinateur avec accès complet. Aucune notification push quand l’app est suspendue.</string>
+    <string name="live_alerts_enable">Activer les alertes en direct</string>
+    <string name="live_alerts_disable">Désactiver les alertes en direct</string>
+    <string name="live_alerts_system">Notifications dans l’app et du système</string>
+    <string name="live_alerts_in_app">Dans l’app uniquement</string>
 </resources>

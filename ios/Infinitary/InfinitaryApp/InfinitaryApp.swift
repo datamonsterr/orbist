@@ -89,7 +89,7 @@ struct PhoneView: View {
                 if model.removed {
                     // INF-589 item 11: Removed takes the first screen's shape, with one Join again, fitted and centered (INF-1312).
                     firstScreen(PhoneMessages.phoneJoinRemovedTitle(),
-                        PhoneMessages.phoneJoinRemovedLine()) {
+                        String(localized: "pairingCommand", table: "Pairing")) {
                         Button(PhoneMessages.phoneJoinAgain()) { model.dismissRemoved() }
                             .buttonStyle(PhoneChoiceStyle(.primary)).accessibilityIdentifier("join-again")
                     }

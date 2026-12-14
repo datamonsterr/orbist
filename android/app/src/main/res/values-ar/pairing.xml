@@ -5,4 +5,9 @@
     <string name="pairing_nearby">لم يتم العثور على كمبيوتر قريب. لا يزال بإمكانك مسح رمز QR.</string>
     <string name="pairing_paste">تعذّر المسح؟ الصق رابط الانضمام من الكمبيوتر صالح الاستخدام مرة واحدة.</string>
     <string name="pairing_guide">كيفية الاقتران بكمبيوتر</string>
+    <string name="live_alerts_description">تلقَّ تنبيهات البطاقات الجديدة من هذا الكمبيوتر فقط أثناء الاتصال بصلاحيات كاملة. لا تصلك إشعارات فورية عند تعليق التطبيق.</string>
+    <string name="live_alerts_enable">تفعيل التنبيهات المباشرة</string>
+    <string name="live_alerts_disable">إيقاف التنبيهات المباشرة</string>
+    <string name="live_alerts_system">إشعارات داخل التطبيق ومن النظام</string>
+    <string name="live_alerts_in_app">داخل التطبيق فقط</string>
 </resources>

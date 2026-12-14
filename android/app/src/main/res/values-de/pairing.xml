@@ -5,4 +5,9 @@
     <string name="pairing_nearby">Kein Computer in der Nähe gefunden. Du kannst den QR-Code trotzdem scannen.</string>
     <string name="pairing_paste">Scannen klappt nicht? Füge den einmaligen Beitrittslink von deinem Computer ein.</string>
     <string name="pairing_guide">So koppelst du einen Computer</string>
+    <string name="live_alerts_description">Erhalte Hinweise zu neuen Karten nur bei einer Verbindung mit Vollzugriff auf diesen Computer. Keine Push-Mitteilungen, wenn die App pausiert.</string>
+    <string name="live_alerts_enable">Live-Hinweise aktivieren</string>
+    <string name="live_alerts_disable">Live-Hinweise deaktivieren</string>
+    <string name="live_alerts_system">In der App und als Systemmitteilung</string>
+    <string name="live_alerts_in_app">Nur in der App</string>
 </resources>

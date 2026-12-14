@@ -5,4 +5,9 @@
     <string name="pairing_nearby">未找到附近的电脑。你仍可扫描二维码。</string>
     <string name="pairing_paste">无法扫码？请粘贴电脑上的一次性加入链接。</string>
     <string name="pairing_guide">如何与电脑配对</string>
+    <string name="live_alerts_description">仅在以完全访问权限连接此电脑时接收新卡片提醒。应用挂起时不会收到推送通知。</string>
+    <string name="live_alerts_enable">开启实时提醒</string>
+    <string name="live_alerts_disable">关闭实时提醒</string>
+    <string name="live_alerts_system">应用内通知和系统通知</string>
+    <string name="live_alerts_in_app">仅限应用内</string>
 </resources>

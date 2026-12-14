@@ -414,7 +414,7 @@ fun RemovedScreen(home: PhoneHome) {
         Column(Modifier.widthIn(max = 560.dp).padding(PhoneTheme.space4), horizontalAlignment = Alignment.CenterHorizontally) {
             Text(PhoneMessages.`phoneJoinRemovedTitle`(), style = PhoneFonts.title, color = palette.text, textAlign = TextAlign.Center)
             Spacer(Modifier.size(PhoneTheme.space2))
-            Text(PhoneMessages.`phoneJoinRemovedLine`(), style = PhoneFonts.callout, color = palette.secondary, textAlign = TextAlign.Center)
+            Text(stringResource(R.string.pairing_command), style = PhoneFonts.callout, color = palette.secondary, textAlign = TextAlign.Center)
             Spacer(Modifier.size(PhoneTheme.space4))
             PhoneButton(PhoneMessages.`phoneJoinAgain`(), primary = true, tag = "join-again", onClick = home::joinAgain)
         }

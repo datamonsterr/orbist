@@ -814,9 +814,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     modal("Crew board", items.length ? '<div class="list">' + items.map(taskRow).join("") + "</div>" : '<p class="muted">No work queued. Send a request to give this first mate a task.</p>', { label: project().name, wide: true });
   }
   function openCards() {
-    const items = orderedCrew().filter(key => ["waiting", "landed", "failed"].includes(task(key).state));
-    modal("Cards", items.length ? '<div class="list">' + items.map(taskRow).join("") + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name });
+    const items = openCardKeys();
+    modal("Cards", items.length ? '<div class="list">' + items.map(taskRow).join("") + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });
   }
+  function openCardKeys() {
+    return orderedCrew().filter(key => ["waiting", "landed", "failed"].includes(task(key).state) && !(state.aside || []).includes(key));
+  }
+  function putAside(keys) {
+    if (!keys.length) return;
+    state.aside = [...(state.aside || []), ...keys];
+    save();
+    openCards();
+    announce(keys.length === 1 ? "Card put aside." : "Every card put aside.");
+  }
+  const shortcuts = [["K", "Search"], ["J", "Open cards"], ["B", "Task board"], ["Shift+F", "Find a task"], [",", "Settings"], [".", "Switch first mate (Ctrl+Tab in the app)"], ["Shift+X", "Put card aside"], ["Alt+X", "Put every card aside"], ["Shift+E", "Maximize the card"], ["L", "Main message"]];
   function openSwitcher() {
     modal("Switch first mate", `<div class="stack"><p class="muted small">Use <kbd>${keyPrefix}.</kbd> to return to the previous first mate. Keep the modifier held and press period again to continue through recent tabs.</p><div class="list">${state.recent.map(id => {
       const item = project(id);
@@ -1034,7 +1045,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     modal("Settings", `<div class="list">
       <button class="list-row" type="button" data-action="devices">${icon("devices")}<span class="grow"><strong>Devices</strong><br><span class="small quiet">Worker configuration, capacity and recovery</span></span>${icon("arrow")}</button>
       <label class="list-row"><input id="motion-control" type="checkbox"${state.motion ? " checked" : ""}><span class="grow"><strong>Reduce motion</strong><br><span class="small quiet">Keep orbit state cues still</span></span></label>
-    </div>`, { label: "Orbist" });
+    </div><h3>Keyboard</h3><div class="list">${shortcuts.map(([keys, name]) => `<div class="list-row"><span class="grow">${name}</span><kbd>${keyPrefix}${keys}</kbd></div>`).join("")}</div>`, { label: "Orbist" });
   }
   function applyMotion() {
     document.documentElement.dataset.motion = state.motion ? "reduce" : "system";
@@ -1199,7 +1210,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   $("open-switcher").setAttribute("aria-label", "Switch first mate " + keyPrefix + ".");
   document.addEventListener("keydown", event => {
     if (event.defaultPrevented || event.isComposing) return;
-    const modified = (event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey;
+    const command = event.metaKey || event.ctrlKey;
+    const modified = command && !event.altKey && !event.shiftKey;
+    const shifted = command && event.shiftKey && !event.altKey;
     const key = event.key.toLowerCase();
     if (overlay.open) {
       if (overlayKind === "decision" && ["1", "2"].includes(key) && !event.altKey) {
@@ -1208,11 +1221,28 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         option.checked = true;
         option.focus();
       }
+      if (overlayKind === "cards" && shifted && key === "x") {
+        event.preventDefault();
+        const focused = document.activeElement.dataset?.task;
+        putAside(focused ? [focused] : openCardKeys().slice(0, 1));
+      }
+      if (overlayKind === "cards" && command && event.altKey && event.code === "KeyX") {
+        event.preventDefault();
+        putAside(openCardKeys());
+      }
+      if (shifted && key === "e") {
+        event.preventDefault();
+        overlay.classList.toggle("wide");
+      }
       return;
     }
     if (inSettings && key === "escape") {
       event.preventDefault();
       showStage();
+    }
+    if (shifted && key === "f") {
+      event.preventDefault();
+      openBoard();
     }
     if (!modified) return;
     if (key === ".") {
@@ -1225,10 +1255,15 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("tab-" + state.active).focus();
       announce(project().name + " first mate.");
     }
-    if (key === "k" || key === "b" || key === ",") {
+    if (["k", "b", "j", "l", ","].includes(key)) {
       event.preventDefault();
       if (key === "k") openSearch();
       if (key === "b") openBoard();
+      if (key === "j") openCards();
+      if (key === "l") {
+        if (inSettings) showStage();
+        $("composer").focus();
+      }
       if (key === ",") openSettingsMenu();
     }
   });

@@ -30,14 +30,16 @@ In Settings, opt in to generic new-card alerts for the connected computer. Allow
 
 ## Verification
 
-Run [`python3 scripts/check-mobile`](../scripts/check-mobile) from the root for offline contract, bundle, fixture, identity and service checks. These checks compare selected generated values and files. They cannot establish runtime parity.
+On an Android 15 AOSP x86_64 emulator (WebView 124, 360 dp, portrait and landscape), we scanned the Rust companion’s terminal QR once with the emulated camera, confirmed the computer, sent a text and received a live human reply. We pointed to a note paragraph, sent a note-only annotation and marked the note done. After opting into system alerts, we tapped a generic alert, opened the correct question and answered **Yes** in landscape. Revocation disconnected the phone. Physical phones and Xcode UI remain unverified.
+
+Run [`python3 scripts/check-mobile`](../scripts/check-mobile) from the root for offline contract, bundle, fixture, identity and service checks. The frame bridge CSP regression check requires Node to verify script hashes. They cannot establish runtime parity.
 
 On Unix, run `cargo test -p orbist-mobile` for [pairing, message and card handling, revocation and restart](../crates/mobile/src/tests.rs). Run [`scripts/test-phone`](../scripts/test-phone) for Android and [`scripts/test-ios-phone`](../scripts/test-ios-phone) on macOS for iOS. Use these host tests to check client code against the companion. Camera scanning, layout and notification delivery need separate device checks.
 
 - [iOS CI](../.github/workflows/mobile-ios.yml) uses the `xcode-27` runner with macOS 27, Xcode 27.1 and Go 1.27.4. Run `swift test --package-path ios/Infinitary/InfinitaryKit` for [trust](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/TrustTests.swift) and [takeover](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneTakeOverTests.swift). Follow the workflow for the unsigned Release device build with embedded Tailscale. The [sample UI test](../ios/Infinitary/InfinitaryUITests/PhoneJourney+Sample.swift) and other `PHONE_TEST_HOME` journeys rely on the upstream desktop test server and keyboard harness, absent here.
 - [Android CI](../.github/workflows/mobile-android.yml) uses JDK 21, Go from [go.mod](../android/tailscale/go.mod), SDK platform `android-37.2` and the NDK reported by `scripts/build-android-tailscale.sh --print-ndk-version`. Run `cd android && ./gradlew :kit:test :app:testDebugUnitTest :app:assembleDebug` for JVM and Robolectric tests including [trust](../android/kit/src/test/kotlin/com/orbist/kit/TrustTest.kt) and [takeover](../android/kit/src/test/kotlin/com/orbist/kit/PhoneTakeOverTest.kt), plus a debug APK. Run the [sample journey](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/SampleJourney.kt) on a fresh emulator with a hardware keyboard.
 
-See also [iOS sample replies](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneSampleTests.swift), [Android annotations](../android/app/src/test/kotlin/com/orbist/app/CardNotesTest.kt) and [Android screen tests](../android/app/src/test/kotlin/com/orbist/app/PhoneScreensTest.kt).
+Connected alert tests cover [Swift](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/LiveCardAlertTests.swift) and [Kotlin](../android/app/src/test/kotlin/com/orbist/app/LiveCardAlertsTest.kt). See also [iOS sample replies](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneSampleTests.swift), [Android annotations](../android/app/src/test/kotlin/com/orbist/app/CardNotesTest.kt) and [Android screen tests](../android/app/src/test/kotlin/com/orbist/app/PhoneScreensTest.kt).
 
 ## Open journeys
 
@@ -47,7 +49,7 @@ With a production coordinator, switch Global → project A → project B and bac
 
 ### Private artifacts
 
-PRs and main pushes run only the workflows whose paths match, including shared iOS fixtures and message catalogs for Android. Manual runs and matching platform tags also upload private Actions artifacts. The `ios-v*` and `android-v*` build jobs never publish releases or submit to stores.
+PRs and main pushes run only the workflows whose paths match, including shared iOS fixtures and message catalogs for Android. For client tests against Rust, both workflows watch `crates/mobile/src/**`, `crates/mobile/Cargo.toml` and `rust-toolchain.toml`. Each also watches its own host test script. Manual runs and matching platform tags also upload private Actions artifacts. The `ios-v*` and `android-v*` build jobs never publish releases or submit to stores.
 
 Tags matching `mobile-vX.Y.Z` start the separate [combined store workflow](../.github/workflows/mobile-release.yml) for `dev.orbist.ios` and `dev.orbist.android`. See the [release guide](release.md) for signing and test tracks.
 

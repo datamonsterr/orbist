@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">Scannez le code QR une seule fois, puis confirmez votre ordinateur.</string>
+</resources>

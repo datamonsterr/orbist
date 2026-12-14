@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">扫描一次二维码，然后确认你的电脑。</string>
+</resources>

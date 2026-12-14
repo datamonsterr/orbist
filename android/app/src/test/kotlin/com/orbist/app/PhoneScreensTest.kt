@@ -47,6 +47,9 @@ import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.pressKey
 import androidx.compose.ui.test.withKeyDown
 import androidx.compose.ui.input.key.Key
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatReader
+import com.google.zxing.qrcode.QRCodeWriter
 import com.orbist.kit.PhoneKeptMacs
 import com.orbist.kit.PhoneContract
 import com.orbist.kit.PhoneRequest
@@ -169,6 +172,7 @@ class PhoneScreensTest {
         compose.setContent { PhoneLook(dark = false) { JoinScreen(PhoneHome(context, scope, "1.0.0")) } }
         compose.onNodeWithText(PhoneMessages.`phoneJoinScanTitle`()).assertIsDisplayed()
         compose.onNodeWithText(PhoneMessages.`phoneJoinPasteTitle`()).assertIsDisplayed()
+        compose.onNodeWithText(context.getString(R.string.pairing_scan_once)).assertIsDisplayed()
         picture("join-light")
     }
 
@@ -188,6 +192,46 @@ class PhoneScreensTest {
         compose.setContent { PhoneLook(dark = false) { JoinScreen(PhoneHome(context, scope, "1.0.0")) } }
         compose.onNodeWithText(PhoneMessages.`phoneJoinScanTitle`()).assertIsDisplayed()
         picture("join-text-200")
+    }
+
+    @Test fun oneCameraFrameOffersTheNamedComputerWithoutJoiningBeforeConfirmation() {
+        val home = PhoneHome(context, scope, "1.0.0")
+        compose.setContent { PhoneLook(dark = true) { JoinScreen(home) } }
+        val link = "orbist://join?as=view&at=studio.local:47623&key=${"a".repeat(43)}&code=${"b".repeat(43)}"
+        val qr = QRCodeWriter().encode(link, BarcodeFormat.QR_CODE, 480, 480)
+        // CameraX can pad each row beyond the preview width.
+        val stride = qr.width + 32
+        val plane = ByteArray(stride * qr.height) { if (it % stride < qr.width && qr[it % stride, it / stride]) 0 else -1 }
+        val decoded = requireNotNull(decodeJoinQr(MultiFormatReader(), plane, stride, qr.width, qr.height))
+        compose.runOnIdle { home.offer(decoded) }
+        compose.onNodeWithText(PhoneMessages.`phoneJoinConfirmTitleNamed`("studio.local")).assertIsDisplayed()
+        compose.onNodeWithTag("join-confirm").assertIsEnabled()
+        assertEquals(false, home.joining.value)
+        compose.onNodeWithText(PhoneMessages.`phoneCommonCancel`()).performClick()
+        compose.onNodeWithTag("join-confirm").assertDoesNotExist()
+        assertEquals(null, home.offer.value)
+        assertEquals(false, home.joining.value)
+    }
+
+    @Test @Config(qualifiers = "w320dp-h568dp") fun sampleComposerSendsByTouchAndKeyboardAndShowsBothTurns() {
+        val home = PhoneHome(context, scope, "1.0.0")
+        val session = PhoneSession.sample(scope)
+        compose.setContent { PhoneLook(dark = true) { PhoneWorkspace(home, session, null) } }
+        session.start()
+        until { session.reach.value == PhoneReach.InReach }
+        val input = compose.onNodeWithTag("message-input")
+        val send = compose.onNodeWithTag("send-button")
+        send.assertIsNotEnabled()
+        input.assertContentDescriptionEquals(PhoneMessages.`phoneComposerPlaceholder`()).performTextInput("First ask")
+        send.assertIsDisplayed().performClick()
+        until { session.lastTurn.value["you"].text == "First ask" }
+        compose.onNodeWithTag("last-turn-reply", useUnmergedTree = true).assertTextEquals(PhoneMessages.`phoneSampleReply`())
+        input.assertTextEquals("").performTextInput("Follow up")
+        input.performKeyInput { withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) } }
+        until { session.lastTurn.value["you"].text == "Follow up" }
+        compose.onNodeWithTag("last-turn-older-you", useUnmergedTree = true).assertTextEquals("First ask")
+        compose.onNodeWithTag("last-turn-you", useUnmergedTree = true).assertTextEquals("Follow up")
+        send.assertIsDisplayed().assertIsNotEnabled()
     }
 
     @Test fun reachingSaysSoUnderTheBar() {

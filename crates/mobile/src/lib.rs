@@ -7,6 +7,7 @@ mod transport;
 use anyhow::{Context, Result, ensure};
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rcgen::KeyPair;
+use ring::digest::{Digest, SHA256, digest};
 use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -40,7 +41,8 @@ struct Phone {
 struct Inner {
     dir: PathBuf,
     directory: File,
-    invite: Option<(String, Instant)>,
+    invite: Option<(Digest, Instant)>,
+    used_invite: Option<(Digest, Instant)>,
     data: Data,
     seq: u64,
     changes: broadcast::Sender<Arc<Value>>,
@@ -145,6 +147,7 @@ impl Host {
             dir: dir.into(),
             directory: lock,
             invite: None,
+            used_invite: None,
             data,
             seq: 0,
             changes: broadcast::channel(32).0,
@@ -170,7 +173,10 @@ impl Host {
     }
     pub fn invite(&self) -> Result<String> {
         let code = token()?;
-        self.lock()?.invite = Some((code.clone(), Instant::now() + Duration::from_secs(300)));
+        self.lock()?.invite = Some((
+            digest(&SHA256, code.as_bytes()),
+            Instant::now() + Duration::from_secs(300),
+        ));
         Ok(format!(
             "orbist://join?as=view&at={}&key={}&code={code}",
             self.addr, self.pin

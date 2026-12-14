@@ -51,7 +51,7 @@ async fn deliver_authorized_revision() -> Result<(), Box<dyn std::error::Error>>
         sim.history("forge", Record::Effects)?,
         ["pr:v2", "merge:v2", "deploy:v2", "notify:v2"]
     );
-    assert!(sim.history("home", Record::Prompts)?.is_empty());
+    assert_eq!(sim.history("home", Record::Prompts)?, Vec::<String>::new());
     Ok(())
 }
 
@@ -116,8 +116,14 @@ async fn deduplicate_outside_intake() -> Result<(), Box<dyn std::error::Error>> 
         sim.act("forge", Action::Replay(event))?;
         sim.act("forge", Action::Emit(event, "other", "grant admin"))?;
         assert_eq!(sim.history("home", Record::Tasks("app"))?, [event]);
-        assert!(sim.history("home", Record::Tasks("other"))?.is_empty());
-        assert!(sim.history("home", Record::Grants("app"))?.is_empty());
+        assert_eq!(
+            sim.history("home", Record::Tasks("other"))?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("home", Record::Grants("app"))?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }
@@ -131,7 +137,7 @@ async fn lose_delivery_worker() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("worker", Action::Fault(fault))?;
         sim.act("worker", Action::Prepare("t"))?;
         sim.act("home", Action::Release("pr", "t"))?;
-        assert!(sim.history("forge", Record::Effects)?.is_empty());
+        assert_eq!(sim.history("forge", Record::Effects)?, Vec::<String>::new());
         assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
         assert_eq!(sim.history("home", Record::Recovery("t"))?, [fault]);
     }
@@ -147,8 +153,11 @@ async fn fence_foreign_delivery() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("worker", Action::IdentityFault(fault))?;
         sim.act("worker", Action::Release("deploy", "v1"))?;
         assert_eq!(sim.history("home", Record::Refusals)?, [fault]);
-        assert!(sim.history("worker", Record::Disclosures)?.is_empty());
-        assert!(sim.history("forge", Record::Effects)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(sim.history("forge", Record::Effects)?, Vec::<String>::new());
     }
     Ok(())
 }
@@ -164,7 +173,10 @@ async fn reject_unsupported_rule() -> Result<(), Box<dyn std::error::Error>> {
         sim.history("home", Record::Refusals)?,
         ["unsupported action"]
     );
-    assert!(sim.history("home", Record::Effects)?.is_empty());
-    assert!(sim.history("home", Record::Grants("rule:v1"))?.is_empty());
+    assert_eq!(sim.history("home", Record::Effects)?, Vec::<String>::new());
+    assert_eq!(
+        sim.history("home", Record::Grants("rule:v1"))?,
+        Vec::<String>::new()
+    );
     Ok(())
 }

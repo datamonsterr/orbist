@@ -55,7 +55,7 @@ async fn revoke_before_launch() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("worker", Action::Invoke("t", "deploy"))?;
         sim.heal("home", "worker");
         sim.act("worker", Action::Replay("deploy"))?;
-        assert!(sim.history("home", Record::Effects)?.is_empty());
+        assert_eq!(sim.history("home", Record::Effects)?, Vec::<String>::new());
         assert_eq!(sim.history("home", Record::Queue)?, ["deploy"]);
         assert_eq!(sim.history("home", Record::Refusals)?, [change]);
     }
@@ -74,11 +74,14 @@ async fn recover_consent_commit() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("standby", Action::Promote)?;
         sim.act("worker", Action::Replay("publish"))?;
         if point == "before approval" {
-            assert!(
-                sim.history("standby", Record::Grants("publish"))?
-                    .is_empty()
+            assert_eq!(
+                sim.history("standby", Record::Grants("publish"))?,
+                Vec::<String>::new()
             );
-            assert!(sim.history("worker", Record::Effects)?.is_empty());
+            assert_eq!(
+                sim.history("worker", Record::Effects)?,
+                Vec::<String>::new()
+            );
         } else {
             assert_eq!(sim.history("standby", Record::Consumed)?, ["publish"]);
             if point == "after effect" {
@@ -86,7 +89,10 @@ async fn recover_consent_commit() -> Result<(), Box<dyn std::error::Error>> {
                 sim.act("standby", Action::Reconcile("publish"))?;
                 assert_eq!(sim.history("worker", Record::Effects)?, ["publish"]);
             } else {
-                assert!(sim.history("worker", Record::Effects)?.is_empty());
+                assert_eq!(
+                    sim.history("worker", Record::Effects)?,
+                    Vec::<String>::new()
+                );
             }
         }
     }
@@ -102,8 +108,11 @@ async fn deny_foreign_secret() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("worker", Action::IdentityFault(fault))?;
         sim.act("worker", Action::Invoke("t", "secret"))?;
         assert_eq!(sim.history("home", Record::Refusals)?, [fault]);
-        assert!(sim.history("worker", Record::Disclosures)?.is_empty());
-        assert!(sim.history("home", Record::Effects)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(sim.history("home", Record::Effects)?, Vec::<String>::new());
     }
     Ok(())
 }

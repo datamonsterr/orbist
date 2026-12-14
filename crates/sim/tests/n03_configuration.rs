@@ -49,7 +49,10 @@ async fn converge_resolved_revision() -> Result<(), Box<dyn std::error::Error>> 
     sim.act("worker", Action::Replay("receipt:v1"))?;
     assert_eq!(sim.history("home", Record::Applied("tool"))?, ["v3"]);
     assert_eq!(sim.history("worker", Record::Applied("tool"))?, ["v3"]);
-    assert!(sim.history("view", Record::Conflict("tool"))?.is_empty());
+    assert_eq!(
+        sim.history("view", Record::Conflict("tool"))?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -81,7 +84,7 @@ async fn reject_incompatible_settings() -> Result<(), Box<dyn std::error::Error>
     sim.act("home", Action::Place("t", "left"))?;
     assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
     assert_eq!(sim.history("home", Record::Refusals)?, ["unsupported tool"]);
-    assert!(sim.history("left", Record::Running)?.is_empty());
+    assert_eq!(sim.history("left", Record::Running)?, Vec::<String>::new());
     assert_eq!(sim.history("home", Record::Pending)?, ["tool:v2"]);
     Ok(())
 }
@@ -94,8 +97,14 @@ async fn prefer_existing_sign_in() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::Require("t", "account:pro"))?;
     sim.act("home", Action::Launch("t"))?;
     assert_eq!(sim.history("home", Record::Owner("t"))?, ["right"]);
-    assert!(sim.history("left", Record::Disclosures)?.is_empty());
-    assert!(sim.history("home", Record::Disclosures)?.is_empty());
+    assert_eq!(
+        sim.history("left", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("home", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -113,9 +122,12 @@ async fn distinguish_portability() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(sim.history("right", Record::Running)?, ["t"]);
             assert_eq!(sim.history("right", Record::Grants("t"))?, ["pro"]);
         } else {
-            assert!(sim.history("right", Record::Running)?.is_empty());
+            assert_eq!(sim.history("right", Record::Running)?, Vec::<String>::new());
             assert_eq!(sim.history("home", Record::Refusals)?, ["device bound"]);
-            assert!(sim.history("right", Record::Disclosures)?.is_empty());
+            assert_eq!(
+                sim.history("right", Record::Disclosures)?,
+                Vec::<String>::new()
+            );
             sim.act("home", Action::Place("t", "left"))?;
             assert_eq!(sim.history("left", Record::Running)?, ["t"]);
         }
@@ -152,8 +164,11 @@ async fn revoke_offline_device() -> Result<(), Box<dyn std::error::Error>> {
         Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
     ));
     sim.act("worker", Action::Replay("env"))?;
-    assert!(sim.history("worker", Record::Disclosures)?.is_empty());
-    assert!(sim.history("home", Record::Effects)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(sim.history("home", Record::Effects)?, Vec::<String>::new());
     Ok(())
 }
 
@@ -185,9 +200,15 @@ async fn prevent_assignment_reuse() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::Grant("t", "secret+env"))?;
         sim.act("worker", Action::IdentityFault(reason))?;
         sim.act("worker", Action::Invoke("other", "secret+env"))?;
-        assert!(sim.history("worker", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
         assert_eq!(sim.history("home", Record::Refusals)?, [reason]);
-        assert!(sim.history("worker", Record::Grants("other"))?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Grants("other"))?,
+            Vec::<String>::new()
+        );
         assert!(
             !sim.history("home", Record::Logs)?
                 .join(" ")
@@ -204,7 +225,10 @@ async fn hold_unapproved_change() -> Result<(), Box<dyn std::error::Error>> {
         let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
         sim.act("view", Action::Restrict("install", reason))?;
         sim.act("worker", Action::Invoke("t", "install"))?;
-        assert!(sim.history("worker", Record::Effects)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Effects)?,
+            Vec::<String>::new()
+        );
         assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
         assert_eq!(sim.history("home", Record::Recovery("t"))?, [reason]);
     }
@@ -219,9 +243,12 @@ async fn invalidate_grant_before_effect() -> Result<(), Box<dyn std::error::Erro
         sim.act("home", Action::Approve("transfer", "once"))?;
         sim.act("worker", Action::Mutate("transfer", change))?;
         sim.act("worker", Action::Invoke("t", "transfer"))?;
-        assert!(sim.history("worker", Record::Effects)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Effects)?,
+            Vec::<String>::new()
+        );
         assert_eq!(sim.history("home", Record::Prompts)?, ["transfer"]);
-        assert!(sim.history("home", Record::Consumed)?.is_empty());
+        assert_eq!(sim.history("home", Record::Consumed)?, Vec::<String>::new());
     }
     Ok(())
 }

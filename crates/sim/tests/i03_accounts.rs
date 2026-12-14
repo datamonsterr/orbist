@@ -14,7 +14,7 @@ async fn restrict_account_hosts() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::Launch("t"))?;
         assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
         assert_eq!(sim.history("home", Record::Refusals)?, [change]);
-        assert!(sim.history("home", Record::Launches)?.is_empty());
+        assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
         assert_eq!(sim.executions("left") + sim.executions("right"), 0);
     }
     Ok(())
@@ -75,7 +75,7 @@ async fn reject_foreign_reader() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::Launch("t"))?;
         assert_eq!(sim.history("home", Record::Remaining("pro"))?, ["unknown"]);
         assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
-        assert!(sim.history("home", Record::Launches)?.is_empty());
+        assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
     }
     Ok(())
 }

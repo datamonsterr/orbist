@@ -170,6 +170,7 @@ pub enum Record<'a> {
     Resumes(&'a str),
     Running,
     Selection(&'a str),
+    Session(&'a str),
     Staged,
     Steps,
     Tasks(&'a str),

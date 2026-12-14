@@ -21,7 +21,10 @@ async fn restore_git_dirty_tree() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("standby", Record::File("staged"))?, ["s"]);
     assert_eq!(sim.history("standby", Record::File("source"))?, ["dirty"]);
     assert_eq!(sim.history("standby", Record::File("new"))?, ["added"]);
-    assert!(sim.history("standby", Record::File("obsolete"))?.is_empty());
+    assert_eq!(
+        sim.history("standby", Record::File("obsolete"))?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("standby", Record::Staged)?, ["staged"]);
     assert_eq!(sim.history("standby", Record::Transfer)?, ["git", "delta"]);
     Ok(())
@@ -46,8 +49,14 @@ async fn restore_folder_deltas() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("standby", Record::File("staged"))?, ["s"]);
     assert_eq!(sim.history("standby", Record::File("source"))?, ["dirty"]);
     assert_eq!(sim.history("standby", Record::File("new"))?, ["added"]);
-    assert!(sim.history("standby", Record::File("obsolete"))?.is_empty());
-    assert!(sim.history("standby", Record::File("before"))?.is_empty());
+    assert_eq!(
+        sim.history("standby", Record::File("obsolete"))?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("standby", Record::File("before"))?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("standby", Record::File("after"))?, ["original"]);
     assert_eq!(
         sim.history("standby", Record::Transfer)?,
@@ -163,9 +172,18 @@ async fn refuse_context_transfer() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("standby", Action::IdentityFault(reason))?;
         sim.act("home", Action::Checkpoint("turn"))?;
         sim.act("standby", Action::Invoke("t", "transfer"))?;
-        assert!(sim.history("standby", Record::Disclosures)?.is_empty());
-        assert!(sim.history("standby", Record::File("private"))?.is_empty());
-        assert!(sim.history("provider", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("standby", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("standby", Record::File("private"))?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("provider", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
         assert_eq!(sim.history("home", Record::Refusals)?, [reason]);
     }
     Ok(())
@@ -197,8 +215,14 @@ async fn delay_request_ack() -> Result<(), Box<dyn std::error::Error>> {
         sim.partition("home", "standby");
         sim.act("home", Action::Record(item, "t"))?;
         sim.sync("witness").await?;
-        assert!(sim.history("home", Record::Acknowledged)?.is_empty());
-        assert!(sim.history("witness", Record::Replicated)?.is_empty());
+        assert_eq!(
+            sim.history("home", Record::Acknowledged)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("witness", Record::Replicated)?,
+            Vec::<String>::new()
+        );
         sim.heal("home", "standby");
         sim.sync("standby").await?;
         assert_eq!(sim.history("standby", Record::Replicated)?, [item]);
@@ -234,7 +258,10 @@ async fn recover_acknowledged_request() -> Result<(), Box<dyn std::error::Error>
             sim.history("standby", Record::Consumed)?,
             if spent { vec!["t:deploy"] } else { vec![] }
         );
-        assert!(sim.history("standby", Record::Prompts)?.is_empty());
+        assert_eq!(
+            sim.history("standby", Record::Prompts)?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }
@@ -248,7 +275,10 @@ async fn crash_before_effect() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("worker", Action::Invoke("t", "pay"))?;
     sim.restart("worker");
     assert_eq!(sim.history("home", Record::Held)?, ["pay"]);
-    assert!(sim.history("service", Record::Effects)?.is_empty());
+    assert_eq!(
+        sim.history("service", Record::Effects)?,
+        Vec::<String>::new()
+    );
     sim.act("worker", Action::Reconcile("pay"))?;
     sim.act("worker", Action::Replay("pay"))?;
     assert_eq!(sim.history("service", Record::Effects)?, ["pay"]);

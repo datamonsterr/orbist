@@ -56,7 +56,7 @@ async fn steer_durable_inbox() -> Result<(), Box<dyn std::error::Error>> {
         sim.restart("worker");
         sim.act("home", Action::Deliver("t"))?;
         assert_eq!(sim.history("worker", Record::Inbox("t"))?, ["one", "two"]);
-        assert!(sim.history("home", Record::Queue)?.is_empty());
+        assert_eq!(sim.history("home", Record::Queue)?, Vec::<String>::new());
     }
     Ok(())
 }
@@ -75,7 +75,10 @@ async fn resume_matching_reply() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("view", Action::Reply("a", "old"))?;
     sim.act("tablet", Action::Reply("b", "step2"))?;
     assert_eq!(sim.history("worker", Record::Blocked("a"))?, ["step2"]);
-    assert!(sim.history("worker", Record::Resumes("a"))?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Resumes("a"))?,
+        Vec::<String>::new()
+    );
     sim.act("view", Action::Reply("a", "step2"))?;
     sim.act("tablet", Action::Reply("a", "step2"))?;
     assert_eq!(sim.history("worker", Record::Resumes("a"))?, ["step2"]);
@@ -101,7 +104,10 @@ async fn recover_interrupted_turns() -> Result<(), Box<dyn std::error::Error>> {
             }
             sim.restart(actor);
             sim.sync("view").await?;
-            assert!(sim.history("home", Record::Completed)?.is_empty());
+            assert_eq!(
+                sim.history("home", Record::Completed)?,
+                Vec::<String>::new()
+            );
             if available {
                 assert_eq!(sim.history("view", Record::Conversation("t"))?, ["draft"]);
             } else {
@@ -128,7 +134,10 @@ async fn reject_stale_steering() -> Result<(), Box<dyn std::error::Error>> {
         sim.heal("home", "view");
         sim.act("view", Action::Replay("t"))?;
         assert_eq!(sim.history("home", Record::Refusals)?, [reason]);
-        assert!(sim.history("worker", Record::Inbox("t"))?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Inbox("t"))?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }
@@ -142,8 +151,14 @@ async fn deny_foreign_inbox() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("view", Action::IdentityFault(fault))?;
         sim.act("view", Action::Steer("t", "injected"))?;
         sim.act("view", Action::OpenHistory("t"))?;
-        assert!(sim.history("worker", Record::Inbox("t"))?.is_empty());
-        assert!(sim.history("view", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Inbox("t"))?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("view", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
         assert_eq!(sim.history("home", Record::Refusals)?, [fault, fault]);
     }
     Ok(())

@@ -84,7 +84,13 @@ async fn isolate_test_credentials() -> Result<(), Box<dyn std::error::Error>> {
         sim.sync("worker").await,
         Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
     ));
-    assert!(sim.history("home", Record::Disclosures)?.is_empty());
-    assert!(sim.history("home", Record::Fallbacks)?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("home", Record::Fallbacks)?,
+        Vec::<String>::new()
+    );
     Ok(())
 }

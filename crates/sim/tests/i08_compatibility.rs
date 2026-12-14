@@ -108,8 +108,14 @@ async fn reject_cross_tailnet_upgrade() -> Result<(), Box<dyn std::error::Error>
         sim.act("home", Action::IdentityFault(fault))?;
         sim.act("home", Action::Update("worker", "signed"))?;
         assert_eq!(sim.history("worker", Record::Refusals)?, [fault]);
-        assert!(sim.history("worker", Record::Effects)?.is_empty());
-        assert!(sim.history("worker", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Effects)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("worker", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }

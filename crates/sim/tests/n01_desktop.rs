@@ -48,7 +48,10 @@ async fn dispatch_authorized_brief() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("home", Record::Tasks("B"))?, ["t"]);
     assert_eq!(sim.history("worker", Record::Instructions("t"))?, ["local"]);
     assert_eq!(sim.history("worker", Record::Grants("t"))?, ["check"]);
-    assert!(sim.history("view", Record::Disclosures)?.is_empty());
+    assert_eq!(
+        sim.history("view", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -61,8 +64,11 @@ async fn revoke_between_brief_dispatch() -> Result<(), Box<dyn std::error::Error
         sim.act("home", Action::Restrict("B", change))?;
         sim.act("view", Action::Dispatch("B", "t"))?;
         assert_eq!(sim.history("home", Record::Refusals)?, [change]);
-        assert!(sim.history("home", Record::Launches)?.is_empty());
-        assert!(sim.history("worker", Record::Grants("t"))?.is_empty());
+        assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
+        assert_eq!(
+            sim.history("worker", Record::Grants("t"))?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }
@@ -94,7 +100,7 @@ async fn stale_notification() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("tablet", Action::Resolve("decision", event))?;
         sim.act("view", Action::Follow("B", "t", "decision"))?;
         assert_eq!(sim.history("view", Record::Notice)?, [expected]);
-        assert!(sim.history("home", Record::Effects)?.is_empty());
+        assert_eq!(sim.history("home", Record::Effects)?, Vec::<String>::new());
     }
     Ok(())
 }
@@ -107,9 +113,15 @@ async fn reject_foreign_notice() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::IdentityFault(fault))?;
         sim.act("home", Action::Publish("private", "1"))?;
         sim.act("view", Action::Follow("B", "t", "private"))?;
-        assert!(sim.history("view", Record::Disclosures)?.is_empty());
-        assert!(sim.history("view", Record::Conversation("B"))?.is_empty());
-        assert!(sim.history("home", Record::Effects)?.is_empty());
+        assert_eq!(
+            sim.history("view", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("view", Record::Conversation("B"))?,
+            Vec::<String>::new()
+        );
+        assert_eq!(sim.history("home", Record::Effects)?, Vec::<String>::new());
     }
     Ok(())
 }
@@ -126,6 +138,6 @@ async fn reject_incompatible_dispatch() -> Result<(), Box<dyn std::error::Error>
         sim.history("home", Record::Refusals)?,
         ["unsupported grants"]
     );
-    assert!(sim.history("home", Record::Launches)?.is_empty());
+    assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
     Ok(())
 }

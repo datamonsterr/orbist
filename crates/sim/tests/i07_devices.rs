@@ -32,7 +32,10 @@ async fn exercise_native_phones() -> Result<(), Box<dyn std::error::Error>> {
         sim.restart("phone");
         sim.sync("phone").await?;
         assert_eq!(sim.history("worker", Record::Resumes("t"))?, ["confirm"]);
-        assert!(sim.history("phone", Record::Completed)?.is_empty());
+        assert_eq!(
+            sim.history("phone", Record::Completed)?,
+            Vec::<String>::new()
+        );
         assert!(matches!(
             sim.assign("phone", &attempt("t", "2")),
             Err(SimError::Refused(Refusal::OutOfScope))
@@ -77,11 +80,20 @@ async fn change_worker_role() -> Result<(), Box<dyn std::error::Error>> {
     sim.change_role("worker", Role::Worker)?;
     sim.sync("worker").await?;
     sim.act("worker", Action::SignIn("pro", "cancel"))?;
-    assert!(sim.history("worker", Record::Accounts)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Accounts)?,
+        Vec::<String>::new()
+    );
     sim.act("worker", Action::SignIn("pro", "accept"))?;
     assert_eq!(sim.history("worker", Record::Accounts)?, ["pro"]);
-    assert!(sim.history("view", Record::Disclosures)?.is_empty());
-    assert!(sim.history("home", Record::Disclosures)?.is_empty());
+    assert_eq!(
+        sim.history("view", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("home", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -128,7 +140,7 @@ async fn move_live_task() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("home", Record::Owner("t"))?, ["right"]);
     assert_eq!(sim.history("right", Record::File("src"))?, ["unsaved"]);
     assert_eq!(sim.history("right", Record::Blocked("t"))?, ["q"]);
-    assert!(sim.history("left", Record::Running)?.is_empty());
+    assert_eq!(sim.history("left", Record::Running)?, Vec::<String>::new());
     assert_eq!(sim.history("home", Record::Tasks("global"))?, ["t"]);
     Ok(())
 }
@@ -202,7 +214,10 @@ async fn reject_partial_move() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::MoveHome("standby"))?;
         assert_eq!(sim.history("home", Record::Writers)?, ["home"]);
         assert_eq!(sim.history("home", Record::File("original"))?, ["intact"]);
-        assert!(sim.history("standby", Record::Writers)?.is_empty());
+        assert_eq!(
+            sim.history("standby", Record::Writers)?,
+            Vec::<String>::new()
+        );
         assert_eq!(
             sim.history("home", Record::Recovery("move"))?,
             [fault, "retry"]
@@ -247,10 +262,13 @@ async fn preserve_pairing_consent() -> Result<(), Box<dyn std::error::Error>> {
         sim.history("standby", Record::Paired("phone"))?,
         ["trusted"]
     );
-    assert!(sim.history("standby", Record::Disclosures)?.is_empty());
-    assert!(
-        sim.history("standby", Record::Grants("approve devices"))?
-            .is_empty()
+    assert_eq!(
+        sim.history("standby", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("standby", Record::Grants("approve devices"))?,
+        Vec::<String>::new()
     );
     assert_eq!(
         sim.history("standby", Record::Prompts)?,
@@ -272,13 +290,19 @@ async fn confirm_manual_takeover() -> Result<(), Box<dyn std::error::Error>> {
         let mut sim = support::fleet(&[("standby", Role::Standby)]).await?;
         sim.kill("home");
         sim.advance(std::time::Duration::from_secs(60)).await;
-        assert!(sim.history("standby", Record::Writers)?.is_empty());
+        assert_eq!(
+            sim.history("standby", Record::Writers)?,
+            Vec::<String>::new()
+        );
         sim.act("standby", Action::ManualRecovery(condition))?;
         if condition == "confirmed" {
             assert_eq!(sim.history("standby", Record::Writers)?, ["standby"]);
             assert_eq!(sim.history("standby", Record::Fenced)?, ["home"]);
         } else {
-            assert!(sim.history("standby", Record::Writers)?.is_empty());
+            assert_eq!(
+                sim.history("standby", Record::Writers)?,
+                Vec::<String>::new()
+            );
             assert_eq!(sim.history("standby", Record::Refusals)?, [condition]);
         }
     }
@@ -294,9 +318,15 @@ async fn race_home_claims() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::Claim("epoch1"))?;
     sim.heal("home", "standby");
     sim.act("worker", Action::Invoke("t", "deploy"))?;
-    assert!(sim.history("worker", Record::Effects)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Effects)?,
+        Vec::<String>::new()
+    );
     sim.act("home", Action::Select("standby"))?;
-    assert!(sim.history("worker", Record::Effects)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Effects)?,
+        Vec::<String>::new()
+    );
     sim.act("standby", Action::Fence("home"))?;
     sim.act("worker", Action::Replay("deploy"))?;
     assert_eq!(sim.history("worker", Record::Effects)?, ["deploy"]);
@@ -375,8 +405,14 @@ async fn switch_phone_homes() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::Replay("a"))?;
     sim.act("phone", Action::Answer("a", "yes"))?;
     assert_eq!(sim.history("phone", Record::Unread)?, ["b:1"]);
-    assert!(sim.history("home", Record::Decisions)?.is_empty());
-    assert!(sim.history("second", Record::Decisions)?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::Decisions)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("second", Record::Decisions)?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.executions("phone"), 0);
     Ok(())
 }

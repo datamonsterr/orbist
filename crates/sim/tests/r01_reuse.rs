@@ -19,7 +19,7 @@ async fn bind_adapter_selection() -> Result<(), Box<dyn std::error::Error>> {
         sim.history("right", Record::Selection("t"))?,
         ["right", "pro", "large"]
     );
-    assert!(sim.history("left", Record::Running)?.is_empty());
+    assert_eq!(sim.history("left", Record::Running)?, Vec::<String>::new());
     assert_eq!(sim.history("home", Record::Attempts)?, ["t:1"]);
     assert_eq!(sim.history("home", Record::Consumed)?, ["t"]);
     assert_eq!(sim.history("home", Record::Owner("t"))?, ["right"]);
@@ -42,7 +42,7 @@ async fn reject_rerouting_race() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::Restrict("left", change))?;
         sim.act("home", Action::Launch("t"))?;
         assert_eq!(sim.history("home", Record::Refusals)?, [change]);
-        assert!(sim.history("home", Record::Launches)?.is_empty());
+        assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
         assert_eq!(sim.executions("left") + sim.executions("right"), 0);
     }
     Ok(())
@@ -84,8 +84,11 @@ async fn reject_incompatible_adapter() -> Result<(), Box<dyn std::error::Error>>
         sim.act("home", Action::Pin("t", "worker", "pro", "large"))?;
         sim.act("home", Action::Launch("t"))?;
         assert_eq!(sim.history("home", Record::Refusals)?, [fault]);
-        assert!(sim.history("worker", Record::Disclosures)?.is_empty());
-        assert!(sim.history("home", Record::Launches)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
     }
     Ok(())
 }

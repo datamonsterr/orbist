@@ -34,7 +34,10 @@ async fn restore_project_memory() -> Result<(), Box<dyn std::error::Error>> {
         sim.history("view", Record::Recall("app"))?,
         ["index:failed", "scan:decision"]
     );
-    assert!(sim.history("view", Record::Instructions("app"))?.is_empty());
+    assert_eq!(
+        sim.history("view", Record::Instructions("app"))?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -46,12 +49,21 @@ async fn scope_personal_promotion() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("view", Action::Suggest("A", "concise"))?;
     sim.act("view", Action::PromotePreference("concise"))?;
     assert_eq!(sim.history("home", Record::Prompts)?, ["concise"]);
-    assert!(sim.history("view", Record::Preferences("B"))?.is_empty());
+    assert_eq!(
+        sim.history("view", Record::Preferences("B"))?,
+        Vec::<String>::new()
+    );
     sim.act("view", Action::Approve("concise", "personal"))?;
     sim.act("view", Action::Select("B"))?;
     assert_eq!(sim.history("view", Record::Preferences("B"))?, ["concise"]);
-    assert!(sim.history("view", Record::Recall("B"))?.is_empty());
-    assert!(sim.history("view", Record::Instructions("B"))?.is_empty());
+    assert_eq!(
+        sim.history("view", Record::Recall("B"))?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("view", Record::Instructions("B"))?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -66,12 +78,15 @@ async fn complete_quiet_fix() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("worker", Action::Finish("fix"))?;
     assert_eq!(sim.history("home", Record::Completed)?, ["fix"]);
     assert_eq!(sim.history("home", Record::Evidence("fix"))?, ["passed"]);
-    assert!(sim.history("view", Record::Prompts)?.is_empty());
-    assert!(sim.history("view", Record::Unread)?.is_empty());
+    assert_eq!(sim.history("view", Record::Prompts)?, Vec::<String>::new());
+    assert_eq!(sim.history("view", Record::Unread)?, Vec::<String>::new());
     sim.act("worker", Action::Invoke("fix", "deploy"))?;
     assert_eq!(sim.history("view", Record::Prompts)?, ["deploy"]);
     assert_eq!(sim.history("home", Record::Held)?, ["deploy"]);
-    assert!(sim.history("worker", Record::Effects)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Effects)?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -86,7 +101,10 @@ async fn guard_context_sync() -> Result<(), Box<dyn std::error::Error>> {
         sim.heal("home", "worker");
         sim.act("worker", Action::OpenHistory("app"))?;
         sim.act("worker", Action::Replay("stale correction"))?;
-        assert!(sim.history("worker", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
         assert_eq!(
             sim.history("home", Record::Instructions("app"))?,
             ["private"]

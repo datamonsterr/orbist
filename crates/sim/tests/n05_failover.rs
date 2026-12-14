@@ -1,5 +1,5 @@
 mod support;
-use orbist_protocol::{Progress, Role};
+use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
@@ -42,7 +42,7 @@ async fn handoff_two_nodes() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("standby", Record::PeakWriters)?, ["1"]);
     sim.act("home", Action::Launch("t"))?;
     assert_eq!(sim.history("home", Record::Refusals)?, ["fenced"]);
-    assert!(sim.history("home", Record::Launches)?.is_empty());
+    assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
     Ok(())
 }
 
@@ -52,9 +52,15 @@ async fn require_manual_recovery() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby)]).await?;
     sim.kill("home");
     sim.advance(std::time::Duration::from_secs(90)).await;
-    assert!(sim.history("standby", Record::Writers)?.is_empty());
+    assert_eq!(
+        sim.history("standby", Record::Writers)?,
+        Vec::<String>::new()
+    );
     sim.act("standby", Action::ManualRecovery("unauthenticated"))?;
-    assert!(sim.history("standby", Record::Writers)?.is_empty());
+    assert_eq!(
+        sim.history("standby", Record::Writers)?,
+        Vec::<String>::new()
+    );
     sim.act("standby", Action::Fence("home"))?;
     sim.act("standby", Action::ManualRecovery("confirmed"))?;
     assert_eq!(sim.history("standby", Record::Writers)?, ["standby"]);
@@ -70,7 +76,10 @@ async fn block_unproven_fence() -> Result<(), Box<dyn std::error::Error>> {
     sim.partition("home", "standby");
     sim.act("standby", Action::ManualRecovery("confirmed"))?;
     sim.advance(std::time::Duration::from_secs(120)).await;
-    assert!(sim.history("standby", Record::Writers)?.is_empty());
+    assert_eq!(
+        sim.history("standby", Record::Writers)?,
+        Vec::<String>::new()
+    );
     assert_eq!(
         sim.history("standby", Record::Recovery("promotion"))?,
         ["verify fence"]
@@ -114,11 +123,14 @@ async fn elect_with_witness() -> Result<(), Box<dyn std::error::Error>> {
         ["standby", "witness"]
     );
     assert_eq!(sim.history("standby", Record::Grants("publish"))?, ["once"]);
-    assert!(
-        sim.history("witness", Record::Grants("publish"))?
-            .is_empty()
+    assert_eq!(
+        sim.history("witness", Record::Grants("publish"))?,
+        Vec::<String>::new()
     );
-    assert!(sim.history("witness", Record::Tasks("global"))?.is_empty());
+    assert_eq!(
+        sim.history("witness", Record::Tasks("global"))?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("standby", Record::Fenced)?, ["home"]);
     Ok(())
 }
@@ -140,8 +152,11 @@ async fn deny_minority_dispatch() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::Edit("state", "stale"))?;
     sim.act("home", Action::Launch("t"))?;
     assert_eq!(sim.history("home", Record::Refusals)?, ["fenced", "fenced"]);
-    assert!(sim.history("home", Record::Launches)?.is_empty());
-    assert!(sim.history("standby", Record::File("state"))?.is_empty());
+    assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
+    assert_eq!(
+        sim.history("standby", Record::File("state"))?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("standby", Record::PeakWriters)?, ["1"]);
     assert_eq!(sim.executions("worker"), 0);
     Ok(())
@@ -157,12 +172,18 @@ async fn require_all_acknowledged_data() -> Result<(), Box<dyn std::error::Error
         sim.act("standby", Action::LoseRecord(gap))?;
         sim.kill("home");
         sim.act("standby", Action::Promote)?;
-        assert!(sim.history("standby", Record::Writers)?.is_empty());
+        assert_eq!(
+            sim.history("standby", Record::Writers)?,
+            Vec::<String>::new()
+        );
         assert_eq!(
             sim.history("standby", Record::Recovery("promotion"))?,
             [gap]
         );
-        assert!(sim.history("standby", Record::Launches)?.is_empty());
+        assert_eq!(
+            sim.history("standby", Record::Launches)?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }
@@ -177,7 +198,10 @@ async fn wait_for_eligible_candidate() -> Result<(), Box<dyn std::error::Error>>
     sim.partition("standby", "second");
     sim.kill("home");
     sim.act("standby", Action::Promote)?;
-    assert!(sim.history("standby", Record::Writers)?.is_empty());
+    assert_eq!(
+        sim.history("standby", Record::Writers)?,
+        Vec::<String>::new()
+    );
     sim.heal("standby", "second");
     sim.act("second", Action::Promote)?;
     assert_eq!(sim.history("second", Record::Writers)?, ["second"]);
@@ -264,11 +288,17 @@ async fn hold_equal_generation() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::Claim("epoch7"))?;
     sim.act("standby", Action::Claim("epoch7"))?;
     sim.act("worker", Action::Invoke("t", "publish"))?;
-    assert!(sim.history("worker", Record::Effects)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Effects)?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("home", Record::Held)?, ["publish"]);
     sim.act("home", Action::Select("standby"))?;
     sim.act("worker", Action::Replay("publish"))?;
-    assert!(sim.history("worker", Record::Effects)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Effects)?,
+        Vec::<String>::new()
+    );
     sim.act("standby", Action::Fence("home"))?;
     sim.act("worker", Action::Replay("publish"))?;
     assert_eq!(sim.history("worker", Record::Effects)?, ["publish"]);
@@ -310,8 +340,14 @@ async fn exclude_invalid_votes() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("witness", Action::Replay("vote"))?;
         sim.act("standby", Action::Promote)?;
         assert_eq!(sim.history("standby", Record::Votes)?, ["standby"]);
-        assert!(sim.history("standby", Record::Writers)?.is_empty());
-        assert!(sim.history("witness", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("standby", Record::Writers)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("witness", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }
@@ -333,7 +369,13 @@ async fn revoke_queued_order() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("standby", Action::Promote)?;
     sim.act("worker", Action::Replay("export"))?;
     assert_eq!(sim.history("standby", Record::Refusals)?, ["revoked"]);
-    assert!(sim.history("standby", Record::Launches)?.is_empty());
-    assert!(sim.history("worker", Record::Effects)?.is_empty());
+    assert_eq!(
+        sim.history("standby", Record::Launches)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("worker", Record::Effects)?,
+        Vec::<String>::new()
+    );
     Ok(())
 }

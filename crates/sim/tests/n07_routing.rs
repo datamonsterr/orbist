@@ -12,7 +12,10 @@ async fn pause_during_admission() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("worker", Action::Measure("cpu", "idle"))?;
     sim.act("home", Action::Launch("t"))?;
     assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
-    assert!(sim.history("worker", Record::Running)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Running)?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("home", Record::Applied("worker"))?, ["Paused"]);
     Ok(())
 }
@@ -63,7 +66,10 @@ async fn prefer_powered_worker() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::Configure("quality", "equal"))?;
     sim.act("home", Action::Launch("t"))?;
     assert_eq!(sim.history("home", Record::Owner("t"))?, ["worker"]);
-    assert!(sim.history("laptop", Record::Running)?.is_empty());
+    assert_eq!(
+        sim.history("laptop", Record::Running)?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -107,7 +113,7 @@ async fn rebalance_without_alert() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("right", Action::Measure("quota", "sufficient"))?;
     sim.act("home", Action::Rebalance)?;
     assert_eq!(sim.history("home", Record::Owner("t"))?, ["right"]);
-    assert!(sim.history("home", Record::Prompts)?.is_empty());
+    assert_eq!(sim.history("home", Record::Prompts)?, Vec::<String>::new());
     assert_eq!(sim.history("home", Record::Attempts)?, ["t:1"]);
     Ok(())
 }
@@ -119,7 +125,10 @@ async fn require_backlog_opt_in() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("home", Action::Slots("worker", "2"))?;
     sim.act("home", Action::Configure("reserve", "1"))?;
     sim.act("home", Action::Flood("backlog"))?;
-    assert!(sim.history("worker", Record::Running)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Running)?,
+        Vec::<String>::new()
+    );
     sim.act("home", Action::Configure("backlog", "enabled"))?;
     sim.act("home", Action::Prepare("next"))?;
     sim.act("home", Action::Configure("backlog", "disabled"))?;
@@ -173,7 +182,7 @@ async fn reject_untrusted_capacity() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::Launch("t"))?;
         assert_eq!(sim.history("home", Record::Queue)?, ["t"]);
         assert_eq!(sim.history("home", Record::Refusals)?, [fault]);
-        assert!(sim.history("home", Record::Launches)?.is_empty());
+        assert_eq!(sim.history("home", Record::Launches)?, Vec::<String>::new());
         assert!(
             !sim.history("home", Record::Logs)?
                 .join(" ")

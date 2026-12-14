@@ -14,7 +14,10 @@ async fn record_seen_revision() -> Result<(), Box<dyn std::error::Error>> {
     sim.heal("home", "view");
     sim.sync("view").await?;
     assert_eq!(sim.history("home", Record::Receipts("view"))?, ["card:3"]);
-    assert!(sim.history("home", Record::Receipts("tablet"))?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::Receipts("tablet"))?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("view", Record::Unread)?, ["card:4"]);
     Ok(())
 }
@@ -62,7 +65,7 @@ async fn reject_old_card_action() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("view", Action::Replay("card:1"))?;
         sim.sync("tablet").await?;
         assert_eq!(sim.history("home", Record::Refusals)?, [reason]);
-        assert!(sim.history("home", Record::Effects)?.is_empty());
+        assert_eq!(sim.history("home", Record::Effects)?, Vec::<String>::new());
         assert_eq!(sim.history("tablet", Record::Unread)?, ["card:2"]);
     }
     Ok(())
@@ -79,9 +82,18 @@ async fn isolate_view_receipts() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("tablet", Action::Seen("card", "3"))?;
         sim.act("tablet", Action::Answer("card:3", "yes"))?;
         assert_eq!(sim.history("home", Record::Receipts("view"))?, ["card:3"]);
-        assert!(sim.history("home", Record::Receipts("tablet"))?.is_empty());
-        assert!(sim.history("home", Record::Decisions)?.is_empty());
-        assert!(sim.history("tablet", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("home", Record::Receipts("tablet"))?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("home", Record::Decisions)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("tablet", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }

@@ -19,7 +19,7 @@ async fn enroll_desktop_target() -> Result<(), Box<dyn std::error::Error>> {
         ["installed", "enrolled", "Restricted", "capabilities"]
     );
     assert_eq!(sim.history("home", Record::Running)?, ["t"]);
-    assert!(sim.history("view", Record::Prompts)?.is_empty());
+    assert_eq!(sim.history("view", Record::Prompts)?, Vec::<String>::new());
     Ok(())
 }
 
@@ -37,7 +37,10 @@ async fn join_two_networks() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("remote", Record::Running)?, ["a"]);
     assert_eq!(sim.history("second", Record::Running)?, ["b"]);
     assert_eq!(sim.history("home", Record::Queue)?, ["c"]);
-    assert!(sim.history("home", Record::Completed)?.is_empty());
+    assert_eq!(
+        sim.history("home", Record::Completed)?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("home", Record::Owner("existing"))?, ["home"]);
     Ok(())
 }
@@ -59,7 +62,10 @@ async fn exercise_builtin_join() -> Result<(), Box<dyn std::error::Error>> {
     ));
     sim.act("worker", Action::IdentityFault("wrong pin"))?;
     assert!(sim.sync("worker").await.is_err());
-    assert!(sim.history("worker", Record::Disclosures)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Disclosures)?,
+        Vec::<String>::new()
+    );
     Ok(())
 }
 
@@ -142,7 +148,7 @@ async fn hold_running_attempt() -> Result<(), Box<dyn std::error::Error>> {
             assert_eq!(sim.history("right", Record::Resumes("t"))?, ["checkpoint"]);
         } else {
             assert_eq!(sim.history("home", Record::Held)?, ["t"]);
-            assert!(sim.history("home", Record::Effects)?.is_empty());
+            assert_eq!(sim.history("home", Record::Effects)?, Vec::<String>::new());
         }
     }
     Ok(())
@@ -196,8 +202,11 @@ async fn refuse_manual_placement() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::Restrict("left", reason))?;
         sim.act("view", Action::Place("b", "left"))?;
         assert_eq!(sim.history("view", Record::Refusals)?, [reason]);
-        assert!(sim.history("home", Record::Owner("b"))?.is_empty());
-        assert!(sim.history("right", Record::Running)?.is_empty());
+        assert_eq!(
+            sim.history("home", Record::Owner("b"))?,
+            Vec::<String>::new()
+        );
+        assert_eq!(sim.history("right", Record::Running)?, Vec::<String>::new());
     }
     Ok(())
 }

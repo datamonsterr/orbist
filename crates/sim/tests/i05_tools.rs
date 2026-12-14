@@ -12,9 +12,18 @@ async fn isolate_task_browsers() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("left", Action::Browse("a", "private site"))?;
     sim.act("right", Action::Browse("b", "private site"))?;
     assert_eq!(sim.history("left", Record::Cookies("a"))?, ["private site"]);
-    assert!(sim.history("right", Record::Cookies("b"))?.is_empty());
-    assert!(sim.history("right", Record::Frames("a"))?.is_empty());
-    assert!(sim.history("left", Record::Frames("b"))?.is_empty());
+    assert_eq!(
+        sim.history("right", Record::Cookies("b"))?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("right", Record::Frames("a"))?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("left", Record::Frames("b"))?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("home", Record::Refusals)?, ["sign in"]);
     Ok(())
 }
@@ -34,7 +43,10 @@ async fn race_control_return() -> Result<(), Box<dyn std::error::Error>> {
     sim.partition("home", "view");
     sim.act("worker", Action::Deliver("a"))?;
     sim.act("tablet", Action::Return("a"))?;
-    assert!(sim.history("worker", Record::Inputs("a"))?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Inputs("a"))?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("home", Record::Owner("a"))?, ["view"]);
     sim.heal("home", "view");
     sim.act("view", Action::Return("a"))?;
@@ -55,12 +67,18 @@ async fn verify_artifact_copy() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("worker", Action::Copy("file", "t"))?;
         sim.act("view", Action::OpenFile("t"))?;
         if fault == "corrupt chunk" {
-            assert!(sim.history("view", Record::File("t"))?.is_empty());
+            assert_eq!(
+                sim.history("view", Record::File("t"))?,
+                Vec::<String>::new()
+            );
             assert_eq!(sim.history("home", Record::Refusals)?, ["integrity"]);
         } else {
             assert_eq!(sim.history("view", Record::File("t"))?, ["abcdef"]);
         }
-        assert!(sim.history("view", Record::File("other"))?.is_empty());
+        assert_eq!(
+            sim.history("view", Record::File("other"))?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }
@@ -103,8 +121,14 @@ async fn reject_foreign_artifact() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("view", Action::IdentityFault(fault))?;
         sim.act("view", Action::OpenFile("t"))?;
         assert_eq!(sim.history("home", Record::Refusals)?, [fault]);
-        assert!(sim.history("view", Record::File("t"))?.is_empty());
-        assert!(sim.history("view", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("view", Record::File("t"))?,
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            sim.history("view", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
     }
     Ok(())
 }

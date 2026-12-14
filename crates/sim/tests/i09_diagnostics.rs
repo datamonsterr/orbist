@@ -10,7 +10,10 @@ async fn reject_remote_debug() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("home", Action::Restrict("view", fault))?;
         for operation in ["observe live", "observe detail", "sql"] {
             sim.act("view", Action::Invoke("debug", operation))?;
-            assert!(sim.history("view", Record::Disclosures)?.is_empty());
+            assert_eq!(
+                sim.history("view", Record::Disclosures)?,
+                Vec::<String>::new()
+            );
         }
         assert_eq!(
             sim.history("home", Record::Refusals)?,
@@ -30,7 +33,7 @@ async fn revoke_diagnostic_share() -> Result<(), Box<dyn std::error::Error>> {
     sim.act("view", Action::Revoke("diagnostics"))?;
     sim.heal("home", "sink");
     sim.act("home", Action::Replay("diagnostics"))?;
-    assert!(sim.history("sink", Record::Effects)?.is_empty());
+    assert_eq!(sim.history("sink", Record::Effects)?, Vec::<String>::new());
     sim.act("view", Action::Approve("diagnostics", "once"))?;
     sim.act("home", Action::Invoke("diagnostics", "upload"))?;
     sim.act("home", Action::Replay("diagnostics"))?;
@@ -50,7 +53,10 @@ async fn isolate_debug_streams() -> Result<(), Box<dyn std::error::Error>> {
         sim.act("view", Action::Attach("dev session"))?;
         sim.act("view", Action::Invoke("debug", "provenance"))?;
         sim.act("view", Action::Invoke("debug", "diagnostics"))?;
-        assert!(sim.history("view", Record::Disclosures)?.is_empty());
+        assert_eq!(
+            sim.history("view", Record::Disclosures)?,
+            Vec::<String>::new()
+        );
         assert_eq!(
             sim.history("home", Record::Refusals)?,
             [fault, fault, fault]
@@ -65,8 +71,8 @@ async fn deny_corpus_scope_reuse() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("sink", Role::Worker)]).await?;
     sim.act("view", Action::Approve("diagnostics:vendor", "once"))?;
     sim.act("view", Action::Invoke("diagnostics:sink", "upload"))?;
-    assert!(sim.history("sink", Record::Effects)?.is_empty());
+    assert_eq!(sim.history("sink", Record::Effects)?, Vec::<String>::new());
     assert_eq!(sim.history("home", Record::Prompts)?, ["diagnostics:sink"]);
-    assert!(sim.history("home", Record::Consumed)?.is_empty());
+    assert_eq!(sim.history("home", Record::Consumed)?, Vec::<String>::new());
     Ok(())
 }

@@ -17,6 +17,8 @@ struct PhoneNotePick: Equatable {
         self.queued = queued.contains { PhoneCardNotes.same($0, note) }
     }
 
+    var fits: Bool { comment.utf16.count <= PhoneLimits.reply }
+
     var written: PhoneJSON {
         guard case .object(var fields) = note else { return note }
         fields["comment"] = .string(comment)
@@ -70,11 +72,11 @@ struct PhoneNoteEditor: View {
             // Return queues, as the Mac's Enter does; a vertical field would otherwise take it as a new line.
             if words.hasSuffix("\n") {
                 pick?.comment = String(words.dropLast())
-                onQueue(false)
+                if pick?.fits == true { onQueue(false) }
                 return
             }
             hint = false
-            pick?.comment = String(words.prefix(PhoneLimits.reply))
+            pick?.comment = words
         })
         let shape = RoundedRectangle(cornerRadius: PhoneTheme.cardRadius, style: .continuous)
         VStack(alignment: .leading, spacing: PhoneTheme.space2) {
@@ -83,18 +85,30 @@ struct PhoneNoteEditor: View {
                     .accessibilityAddTraits(.isHeader)
             }
             if compact {
-                HStack(spacing: PhoneTheme.space2) { excerpt.frame(maxWidth: 160, alignment: .leading); field(comment); buttons }
+                HStack(spacing: PhoneTheme.space2) {
+                    excerpt.frame(maxWidth: 140, alignment: .leading).layoutPriority(-1)
+                    field(comment).frame(minWidth: 100)
+                    buttons
+                }
             } else {
                 excerpt
                 field(comment)
             }
-            if hint {
+            if pick?.fits == false {
+                Text(PhoneMessages.phoneCardsReplyTooLong(count: PhoneLimits.reply))
+                    .font(PhoneFont.callout).foregroundStyle(PhoneTheme.warning)
+                    .accessibilityIdentifier("note-too-long")
+            } else if hint {
                 Text(PhoneCardWords.noteDiscardHint).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary)
                     .accessibilityIdentifier("note-hint")
             }
             if !compact {
-                HStack(spacing: PhoneTheme.space2) { Spacer(minLength: 0); buttons }
+                PhoneChoiceRow { buttons }
             }
+        }
+        .background {
+            Button("") { onQueue(true) }.disabled(pick?.fits != true).keyboardShortcut(.return, modifiers: .command)
+                .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
         }
         .padding(compact ? PhoneTheme.space2 : PhoneTheme.space3)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -126,17 +140,24 @@ struct PhoneNoteEditor: View {
             .textFieldStyle(.phone)
             .focused(focused)
             .accessibilityLabel(PhoneCardWords.noteCommentLabel)
+            .accessibilityHint(pick?.note["excerpt"].text ?? "")
             .accessibilityIdentifier("note-comment")
     }
 
     @ViewBuilder private var buttons: some View {
-        Button(PhoneCardWords.noteCancel) { pick = nil }
+        Button { pick = nil } label: { action(PhoneCardWords.noteCancel, icon: "xmark") }
             .buttonStyle(PhoneChoiceStyle(.secondary)).accessibilityIdentifier("note-cancel")
-        Button(PhoneCardWords.queueNote) { onQueue(false) }
-            .buttonStyle(PhoneChoiceStyle(.primary)).accessibilityIdentifier("note-queue")
-        // Command-Return from a keyboard queues the note and sends the reply, as the Mac's does.
-        Button("") { onQueue(true) }.keyboardShortcut(.return, modifiers: .command)
-            .frame(width: 0, height: 0).opacity(0).accessibilityHidden(true)
+        Button { onQueue(false) } label: { action(PhoneCardWords.queueNote, icon: "checkmark") }
+            .buttonStyle(PhoneChoiceStyle(.primary)).disabled(pick?.fits != true)
+            .accessibilityIdentifier("note-queue")
+    }
+
+    @ViewBuilder private func action(_ title: String, icon: String) -> some View {
+        if compact {
+            Label(title, systemImage: icon).labelStyle(.iconOnly).frame(minWidth: 16)
+        } else {
+            Text(title)
+        }
     }
 }
 
@@ -154,7 +175,7 @@ struct PhoneNoteRow<Head: View, Below: View>: View {
         VStack(alignment: .leading, spacing: 2) {
             label(Text(PhoneCardNotes.label(note)).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary))
             Text(note["comment"].text.flatMap { $0.isEmpty ? nil : $0 } ?? PhoneCardWords.emptyNote)
-                .font(PhoneFont.caption).foregroundStyle(PhoneTheme.text).lineLimit(commentLines).textSelection(.enabled)
+                .font(PhoneFont.subheadline).foregroundStyle(PhoneTheme.text).lineLimit(commentLines).textSelection(.enabled)
             below()
         }
         .padding(.leading, PhoneTheme.space3)
@@ -184,14 +205,15 @@ struct PhoneQueuedNotes: View {
                     if let failure = failures[Self.id(note)] {
                         Text(failure).font(PhoneFont.caption).foregroundStyle(PhoneTheme.warning).accessibilityIdentifier("queued-note-status")
                     }
-                    HStack(spacing: PhoneTheme.space4) {
-                        Spacer(minLength: 0)
-                        Button(PhoneCardWords.noteEdit) { onEdit(note) }
-                            .frame(minHeight: 32).contentShape(Rectangle()).accessibilityIdentifier("queued-note-edit")
-                        Button(PhoneCardWords.noteRemove) { onRemove(note) }
-                            .frame(minHeight: 32).contentShape(Rectangle()).accessibilityIdentifier("queued-note-remove")
+                    PhoneChoiceRow {
+                        Button { onEdit(note) } label: {
+                            Text(PhoneCardWords.noteEdit).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }.accessibilityHint(PhoneCardNotes.label(note)).accessibilityIdentifier("queued-note-edit")
+                        Button { onRemove(note) } label: {
+                            Text(PhoneCardWords.noteRemove).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                        }.accessibilityHint(PhoneCardNotes.label(note)).accessibilityIdentifier("queued-note-remove")
                     }
-                    .font(PhoneFont.caption).foregroundStyle(PhoneTheme.accent).buttonStyle(.plain)
+                    .font(PhoneFont.summary).foregroundStyle(PhoneTheme.accent).buttonStyle(.plain)
                     .disabled(disabled).opacity(disabled ? 0.5 : 1)
                 }
                 .accessibilityElement(children: .contain).accessibilityIdentifier("queued-note")
@@ -220,8 +242,8 @@ struct PhoneThreadNotes: View {
                         guard let onReveal else { return }
                         Task { results[index] = await onReveal(note) }
                     } label: {
-                        label.lineLimit(1).multilineTextAlignment(.leading)
-                            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading).contentShape(Rectangle())
+                        label.lineLimit(2).multilineTextAlignment(.leading)
+                            .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                     }
                     .buttonStyle(.plain).disabled(onReveal == nil).accessibilityIdentifier("thread-note")
                 } below: {

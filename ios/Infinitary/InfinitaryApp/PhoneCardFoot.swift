@@ -70,7 +70,8 @@ extension PhoneCardPane {
             if pick == nil { PhoneCarryLine(carry: carry).modifier(PhoneFaceOnly(angle: turnAngle)) }
             if pick == nil { choiceRow.modifier(PhoneFaceOnly(angle: turnAngle)) }
         }
-        .padding(.horizontal, PhoneTheme.space4).padding(.top, PhoneTheme.space2).padding(.bottom, PhoneTheme.space3)
+        .padding(.horizontal, horizontalSize == .compact ? PhoneTheme.space2 : PhoneTheme.space4)
+        .padding(.top, PhoneTheme.space2).padding(.bottom, PhoneTheme.space3)
         .frame(maxWidth: .infinity, alignment: .leading)
         .overlay(alignment: .top) { if runsOn && pinsFrame { Rectangle().fill(PhoneTheme.line).frame(height: 1) } }
     }
@@ -174,7 +175,7 @@ extension PhoneCardPane {
     func questionArrow(_ label: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {
         Button(action: action) {
             Label(label, systemImage: symbol).labelStyle(.iconOnly).font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(PhoneTheme.secondary).frame(minWidth: 36, minHeight: 44).contentShape(Rectangle())
+                .foregroundStyle(PhoneTheme.secondary).frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         }
         .buttonStyle(.plain)
         .accessibilityIdentifier(id)
@@ -232,7 +233,9 @@ extension PhoneCardPane {
                 }
                 .disabled(!PhonePictureBudget.hasRoom(held: photos.map(\.data.count), sets: session.homeTakesPictureSets) || host.changing)
                 .accessibilityIdentifier("reply-photos")
-                TextField(PhoneCardWords.replyHint, text: $reply, axis: .vertical).lineLimit(messageContext.pencilRoom ? 4...5 : 1...5)
+                TextField(PhoneCardWords.replyHint, text: $reply, axis: .vertical)
+                    .lineLimit(messageContext.pencilRoom ? 4...5 : 1...(verticalSize == .compact ? 2 : 5))
+                    .accessibilityLabel(PhoneCardWords.replyHint)
                     .padding(.vertical, PhoneTheme.space2).frame(minHeight: 44)
                     .focused($replyFocus, equals: side).accessibilityIdentifier("card-reply")
                     .onAppear { if pendingFocus == side { replyFocus = side; pendingFocus = nil } }

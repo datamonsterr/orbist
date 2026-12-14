@@ -13,6 +13,7 @@ final class PhoneSampleHome: @unchecked Sendable {
     private var cards: [[String: Any]]
     private var tasks: [[String: Any]]
     private var feed: [[String: Any]]
+    private var rounds: [[String: Any]] = []
     private var turn: [String: Any]?
     private var threads: [String: [[String: Any]]] = [:]
     private var sequence = 0
@@ -72,6 +73,14 @@ final class PhoneSampleHome: @unchecked Sendable {
         case PhoneRequest.lastTurn.rawValue: return [result(turn ?? NSNull())]
         case PhoneRequest.firstRun.rawValue: return [result(["gateOpen": false, "welcomedAt": NSNull(), "firstTurnAt": 1])]
         case PhoneRequest.board.rawValue: return [result(board)]
+        case PhoneRequest.conversation.rawValue:
+            guard let query = args.first as? [String: Any], let limit = query["limit"] as? Int, limit > 0 else { break }
+            var end = rounds.count
+            if let before = query["before"] as? [String: Any], let cursor = before["id"] as? String {
+                guard let index = rounds.firstIndex(where: { $0["id"] as? String == cursor }) else { break }
+                end = index
+            }
+            return [result(["rounds": Array(rounds[..<end].suffix(limit).reversed()), "more": end > limit])]
         case PhoneRequest.conversationState.rawValue: return [result(["busy": false])]
         case PhoneRequest.computers.rawValue: return [result([["id": mac.deviceID, "name": mac.name, "inReach": true]])]
         case PhoneRequest.detail.rawValue:
@@ -95,19 +104,31 @@ final class PhoneSampleHome: @unchecked Sendable {
             cards[index]["minimized"] = args.count > 1 ? (args[1] as? Bool ?? true) : true
             return [result([String: Any]()), push("inf:cards", cards)]
         case PhoneCardRequest.reply.rawValue:
-            guard let card, cards.contains(where: { $0["id"] as? String == card }) else { break }
-            let words = ((args.count > 1 ? args[1] : nil) as? [String: Any])?["text"] as? String ?? ""
+            guard let card, let target = cards.first(where: { $0["id"] as? String == card }),
+                  args.count > 1, let payload = args[1] as? [String: Any], let words = payload["text"] as? String,
+                  words.utf16.count <= PhoneLimits.reply else { break }
+            let notes = payload["notes"] as? [[String: Any]] ?? []
             let at = Date().timeIntervalSince1970 * 1000
-            threads[card, default: []] += [["who": "captain", "text": words, "at": at],
-                                           ["who": "firstmate", "text": PhoneMessages.phoneSampleReply(), "at": at]]
+            let answer: [String: Any] = ["who": target["author"] ?? "firstmate", "text": PhoneMessages.phoneSampleReply(), "at": at]
+            threads[card, default: []] += [["who": "captain", "text": words, "at": at, "notes": notes], answer]
+            let comments = notes.compactMap { note in
+                let comment = note["comment"] as? String ?? ""
+                return comment.isEmpty ? note["excerpt"] as? String : comment
+            }
+            let decision = (target["actions"] as? [Any])?.isEmpty == false
+            rounds.append(["id": String(rounds.count), "kind": "reply", "at": at, "answer": answer,
+                           "you": ([words] + comments).filter { !$0.isEmpty }.joined(separator: "\n"),
+                           "card": ["id": card, "title": target["title"] ?? "", "presentation": decision ? "decision" : "note"]])
             return [result([String: Any]()), push("inf:cards:thread", ["cardId": card, "messages": threads[card] ?? []])]
         case PhoneRequest.converse.rawValue:
             let words = (args.first as? String) ?? ((args.first as? [String: Any])?["text"] as? String) ?? ""
             let at = Date().timeIntervalSince1970 * 1000
             var previous: Any = NSNull()
             if let turn { previous = ["you": turn["you"] ?? "", "reply": turn["reply"] ?? NSNull()] }
-            turn = ["you": words.trimmingCharacters(in: .whitespacesAndNewlines), "previous": previous, "sentAt": at,
-                    "reply": ["text": PhoneMessages.phoneSampleReply()]]
+            let you = words.trimmingCharacters(in: .whitespacesAndNewlines)
+            let reply = ["text": PhoneMessages.phoneSampleReply()]
+            turn = ["you": you, "previous": previous, "sentAt": at, "reply": reply]
+            rounds.append(["id": String(rounds.count), "kind": "message", "at": at, "you": you, "reply": reply])
             return [result(["ok": true]), push("inf:event", ["type": "firstmate_reply"])]
         default: break
         }

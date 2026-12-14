@@ -34,7 +34,7 @@ struct MessageComposer: View {
     /// The Mac's `READING_MS` (src/renderer/src/app/lastTurnFade.ts): the captain's choice.
     private static let readingTime = Duration.seconds(15)
 
-    private var compact: Bool { phoneOnItsSide(verticalSize) }
+    private var compact: Bool { verticalSize == .compact }
     private var draftLayout: AnyLayout {
         compact ? AnyLayout(HStackLayout(spacing: PhoneTheme.space2))
             : AnyLayout(VStackLayout(alignment: .leading, spacing: PhoneTheme.space2))
@@ -87,7 +87,7 @@ struct MessageComposer: View {
                     Spacer(minLength: 0)
                     Button { self.replacing = nil } label: {
                         Image(systemName: "xmark").font(.system(size: 12, weight: .semibold)).foregroundStyle(PhoneTheme.secondary)
-                            .frame(width: 44, height: 32).contentShape(Rectangle())
+                            .frame(width: 44, height: 44).contentShape(Rectangle())
                     }.buttonStyle(.plain).accessibilityLabel(PhoneMessages.phoneComposerSendAsNew())
                         .accessibilityIdentifier("replacing-drop")
                 }.font(PhoneFont.caption).padding(.leading, PhoneTheme.space3)
@@ -100,6 +100,15 @@ struct MessageComposer: View {
                 // INF-1517, the captain's pick from ChatGPT's input: 48 points tall, the photo glyph 16 points in,
                 // the words 52 points in, and send a 32-point circle 8 points from the end, each in a 44-point touch area.
                 HStack(alignment: .bottom, spacing: 0) {
+                    if compact && !session.stripRounds.isEmpty {
+                        Button {
+                            conversation = PhoneConversationModel()
+                            conversationOpen = ConversationOpening(landing: nil)
+                        } label: {
+                            Label(PhoneMessages.shellConversationHeading(), systemImage: "bubble.left.and.bubble.right")
+                                .labelStyle(.iconOnly).frame(width: 44, height: 48).contentShape(Rectangle())
+                        }.accessibilityIdentifier("open-conversation")
+                    }
                     PhotosPicker(selection: $selection, maxSelectionCount: PhonePictureBudget.selectionLimit(held: photoSizes, sets: session.homeTakesPictureSets), matching: .images) {
                         // The glyph is about 22 points wide, centered in its 44: 5 + 11 puts it 16 in. The inset stays
                         // inside the button, so its frame starts where the box does, on the reading column.
@@ -115,6 +124,7 @@ struct MessageComposer: View {
                         .lineLimit(messageContext.pencilRoom ? 4...4 : 1...(compact ? 2 : 4)).focused($focused)
                         .padding(.vertical, PhoneTheme.space3).frame(minHeight: 48)
                         .padding(.leading, 3)
+                        .accessibilityLabel(PhoneMessages.phoneComposerPlaceholder())
                         .accessibilityIdentifier("message-box")
                         .simultaneousGesture(TapGesture().onEnded { messageContext.replyTucked = false })
                         // A copied picture goes in as the Photos button's do, and not while only words can go.
@@ -251,7 +261,7 @@ struct MessageComposer: View {
                         if newest, let ask = revertible, ask == round.askId {
                             Button { Task { await session.takeBack(ask: ask) } } label: {
                                 Image(systemName: "arrow.uturn.backward").font(.system(size: 14, weight: .medium))
-                                    .foregroundStyle(PhoneTheme.secondary).frame(width: 44, height: 32).contentShape(Rectangle())
+                                    .foregroundStyle(PhoneTheme.secondary).frame(width: 44, height: 44).contentShape(Rectangle())
                             }.buttonStyle(.plain).accessibilityLabel(PhoneMessages.shellLastTurnRevert())
                                 .accessibilityIdentifier("\(id)-revert")
                         }
@@ -265,11 +275,11 @@ struct MessageComposer: View {
             }
             if round.sentAsMessage && (round.reply != nil || busy || (newest && session.messageSending && round.card == nil)) {
                 HStack(spacing: 8) {
-                    MateMark(working: busy, still: reduceMotion).frame(width: 16, height: 16)
+                    MateMark(working: busy).frame(width: 16, height: 16)
                     if let reply = round.reply {
                         Button(action: open) {
                             WholeWordsLine(words: reply.shown).foregroundStyle(reply.problem == true ? PhoneTheme.danger : PhoneTheme.secondary)
-                                .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading).contentShape(Rectangle())
+                                .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading).contentShape(Rectangle())
                         }.buttonStyle(.plain).accessibilityHint(PhoneMessages.phoneComposerConversationHint())
                             .accessibilityIdentifier("\(id)-reply")
                     } else if newest && session.messageSending {
@@ -302,10 +312,11 @@ struct MessageComposer: View {
             .padding(.vertical, 4).padding(.horizontal, 12)
             .background(PhoneTheme.text.opacity(struck ? 0.04 : 0.1), in: shape)
             .background(PhoneTheme.background, in: shape)
-            .contentShape(shape)
+            .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
         if round.card == nil, let ask = revertible, ask == round.askId, id == "last-turn" {
             // Plan part 3: a long press on the newest message offers Revert and Edit.
-            words.onTapGesture(perform: open).accessibilityIdentifier("\(id)-you")
+            words.onTapGesture(perform: open).accessibilityAddTraits(.isButton)
+                .accessibilityHint(PhoneMessages.phoneComposerConversationHint()).accessibilityIdentifier("\(id)-you")
                 .contextMenu {
                     Button { Task { await session.takeBack(ask: ask) } } label: {
                         Label(PhoneMessages.shellLastTurnRevert(), systemImage: "arrow.uturn.backward")
@@ -315,7 +326,8 @@ struct MessageComposer: View {
                     }.accessibilityIdentifier("last-turn-menu-edit")
                 }
         } else if round.card == nil {
-            words.onTapGesture(perform: open).accessibilityIdentifier("\(id)-you")
+            words.onTapGesture(perform: open).accessibilityAddTraits(.isButton)
+                .accessibilityHint(PhoneMessages.phoneComposerConversationHint()).accessibilityIdentifier("\(id)-you")
         } else {
             Button(action: open) { words }.buttonStyle(.plain)
                 .accessibilityHint(PhoneMessages.phoneComposerConversationHint()).accessibilityIdentifier("\(id)-you")
@@ -336,13 +348,13 @@ struct MessageComposer: View {
                         CardMark().stroke(style: StrokeStyle(lineWidth: cardMarkSize / 12, lineCap: .round))
                             .frame(width: cardMarkSize, height: cardMarkSize).accessibilityHidden(true)
                         WholeWordsLine(words: card.title)
-                    }.foregroundStyle(PhoneTheme.secondary).frame(minHeight: 28).contentShape(Rectangle())
+                    }.foregroundStyle(PhoneTheme.secondary).frame(minHeight: 44).contentShape(Rectangle())
                 }.buttonStyle(.plain).accessibilityHint(PhoneMessages.phoneComposerConversationHint())
                     .accessibilityIdentifier("\(id)-card")
                 bubble(round, id: id, open: open)
             }
             if working {
-                MateMark(working: true, still: reduceMotion).frame(width: 16, height: 16)
+                MateMark(working: true).frame(width: 16, height: 16)
                     .accessibilityElement(children: .ignore).accessibilityLabel(PhoneMessages.phoneComposerWorking())
                     .accessibilityIdentifier("\(id)-card-working")
             }
@@ -540,36 +552,48 @@ private struct ConversationOpening: Identifiable {
     let landing: String?
 }
 
-/// The first mate's mark beside each reply line: the app's hexagon in accent, as the Mac draws it (lastTurn.css,
-/// LastTurn.tsx). While the first mate works it turns ember over 0.16 s and spins one steady turn every 2 s (INF-2483's
-/// plan, the captain's Approve and build: "turn the mark to orange and spin it"); when work ends it eases on to its next
-/// resting sixth of a turn over 0.36 s as it fades back to accent. Under reduced motion it turns ember and stands still.
+/// The site mark on its 120-point grid. Omit the inner ring at composer sizes.
+struct OrbitMark: View {
+    let ink: Color
+
+    var body: some View {
+        Canvas { context, size in
+            let side = min(size.width, size.height)
+            let small = side < 32
+            context.translateBy(x: size.width / 2, y: size.height / 2)
+            context.scaleBy(x: side / 120, y: side / 120)
+            context.rotate(by: .degrees(-20))
+            let orbit = Path(ellipseIn: CGRect(x: -50, y: -20, width: 100, height: 40))
+            let stroke = StrokeStyle(lineWidth: small ? 8 : 3.4, lineCap: .round)
+            context.stroke(orbit, with: .color(ink.opacity(0.4)), style: stroke)
+            if !small {
+                context.stroke(Path(ellipseIn: CGRect(x: -15, y: -15, width: 30, height: 30)),
+                               with: .color(ink.opacity(0.55)), lineWidth: 2.4)
+            }
+            let r: CGFloat = small ? 12 : 8.5
+            context.fill(Path(ellipseIn: CGRect(x: -r, y: -r, width: r * 2, height: r * 2)), with: .color(ink))
+            context.clip(to: Path(CGRect(x: -60, y: 0, width: 120, height: 60)))
+            context.stroke(orbit, with: .color(ink), style: stroke)
+            context.fill(Path(ellipseIn: CGRect(x: 35.8, y: 2.5, width: 15, height: 15)), with: .color(ink))
+        }
+    }
+}
+
+/// Active replies rotate in ember unless Reduce Motion is on.
 struct MateMark: View {
     let working: Bool
-    let still: Bool
+    @Environment(\.accessibilityReduceMotion) private var still
     /// One whole turn, in seconds: INF-2483's chosen steady turn.
     static let turn = 2.0
     @State private var started = Date()
-    @State private var resting = 0.0
 
     var body: some View {
         TimelineView(.animation(paused: !working || still)) { clock in
-            ZStack {
-                MarkHexagon(points: [(8, 1.2), (13.9, 4.6), (13.9, 11.4), (8, 14.8), (2.1, 11.4), (2.1, 4.6)])
-                MarkHexagon(points: [(12, 8), (10, 11.46), (6, 11.46), (4, 8), (6, 4.54), (10, 4.54)]).opacity(0.45)
-                MarkDot()
-            }
-            .foregroundStyle(working ? PhoneTheme.hot : PhoneTheme.accent)
-            .rotationEffect(.degrees(working && !still ? angle(at: clock.date) : resting))
+            OrbitMark(ink: working ? PhoneTheme.hot : PhoneTheme.accent)
+                .rotationEffect(.degrees(working && !still ? angle(at: clock.date) : 0))
         }
         .animation(.linear(duration: working ? 0.16 : 0.36), value: working)
-        .onChange(of: working) { was, now in
-            if now { started = Date(); resting = 0; return }
-            guard was, !still else { resting = 0; return }
-            let at = angle(at: Date())
-            resting = at
-            withAnimation(.easeOut(duration: 0.36)) { resting = (at / 60).rounded(.up) * 60 }
-        }
+        .onChange(of: working) { if working { started = Date() } }
         .onAppear { started = Date() }
         .accessibilityHidden(true)
     }
@@ -577,27 +601,6 @@ struct MateMark: View {
     private func angle(at date: Date) -> Double {
         let turns = date.timeIntervalSince(started) / Self.turn
         return (turns - turns.rounded(.down)) * 360
-    }
-}
-
-/// A hexagon of the mark as its 1.2-unit outline, its points on the mark's 16-unit grid, drawn at any size.
-private struct MarkHexagon: Shape {
-    let points: [(CGFloat, CGFloat)]
-    func path(in rect: CGRect) -> Path {
-        let scale = min(rect.width, rect.height) / 16
-        var path = Path()
-        path.addLines(points.map { CGPoint(x: rect.minX + $0.0 * scale, y: rect.minY + $0.1 * scale) })
-        path.closeSubpath()
-        return path.strokedPath(StrokeStyle(lineWidth: 1.2 * scale))
-    }
-}
-
-/// The mark's centre dot, 1.3 units of 16 in radius.
-private struct MarkDot: Shape {
-    func path(in rect: CGRect) -> Path {
-        let scale = min(rect.width, rect.height) / 16
-        let dot = 1.3 * scale
-        return Path(ellipseIn: CGRect(x: rect.midX - dot, y: rect.midY - dot, width: dot * 2, height: dot * 2))
     }
 }
 

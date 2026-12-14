@@ -13,7 +13,13 @@ extension PhoneJourney {
         // The first screen says the app needs Orbist on a computer, and links where to get it.
         XCTAssertTrue(app.staticTexts["This app works with Orbist on your computer."].exists, app.debugDescription)
         XCTAssertTrue(app.links["get-orbist"].exists, app.debugDescription)
+        let scan = app.buttons["scan-code"]
+        XCTAssertTrue(scan.isHittable, app.debugDescription)
+        XCTAssertFalse(scan.label.isEmpty)
+        XCTAssertGreaterThanOrEqual(scan.frame.height, 44)
+        XCTAssertTrue(app.staticTexts["Scan the QR code once, then confirm your computer."].exists)
         let open = app.buttons["open-sample"]
+        XCTAssertLessThan(scan.frame.minY, open.frame.minY)
         XCTAssertTrue(open.waitForPresence(timeout: 10), app.debugDescription)
         picture("sample-first-screen")
 
@@ -45,6 +51,11 @@ extension PhoneJourney {
         XCTAssertTrue(reply.label.contains("This is a sample, so your message stayed on this phone."), reply.label)
         XCTAssertTrue(app.keyboards.firstMatch.waitForAbsence(timeout: 10), "Sending closes the keyboard")
         picture("sample-reply")
+        tapOnPhone(reply)
+        let conversation = app.descendants(matching: .any).matching(identifier: "conversation-round-0").firstMatch
+        XCTAssertTrue(conversation.waitForPresence(timeout: 10), app.debugDescription)
+        XCTAssertFalse(app.staticTexts["conversation-partial"].exists)
+        tapOnPhone(app.buttons["close-conversation"])
 
         // Answering a card takes it off the stack, and its task moves to Done.
         tapOnPhone(choose)

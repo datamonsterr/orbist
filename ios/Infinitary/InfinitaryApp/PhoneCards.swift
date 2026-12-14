@@ -878,6 +878,7 @@ struct PhoneCardPane: View {
     @Environment(\.openURL) var openURL
     @Environment(\.accessibilityReduceMotion) var reduceMotion
     @Environment(\.verticalSizeClass) var verticalSize
+    @Environment(\.horizontalSizeClass) var horizontalSize
     /// The field has the focus on this side; a turn carries it to the field on the other.
     @FocusState var replyFocus: CardSide?
     /// INF-2568: where the face's field sits in the pane, read in the pane's own space before the lift moves it.
@@ -1370,7 +1371,8 @@ struct PhoneCardPane: View {
                     PhoneCardSizeButton()
                     putAsideButton(.back)
                 }
-                Text(card.title).font(PhoneFont.caption).foregroundStyle(PhoneTheme.muted).lineLimit(1)
+                Text(card.title).font(PhoneFont.subheadline).foregroundStyle(PhoneTheme.secondary)
+                    .lineLimit(phoneOnItsSide(verticalSize) ? 1 : 2).accessibilityAddTraits(.isHeader)
                     .padding(.bottom, PhoneTheme.space2).accessibilityIdentifier("thread-title")
             }
             .padding(.leading, PhoneTheme.space3).padding(.trailing, PhoneTheme.space4)
@@ -1420,7 +1422,7 @@ struct PhoneCardPane: View {
         return Button { turnOver(back: true) } label: {
             HStack(spacing: PhoneTheme.space2) {
                 Text(PhoneCardWords.threadWho[who] ?? who).font(PhoneFont.mono).foregroundStyle(PhoneCardThread.color(who))
-                Text(last.map(PhoneSentLine.cue) ?? "").font(PhoneFont.caption).lineLimit(1)
+                Text(last.map(PhoneSentLine.cue) ?? "").font(PhoneFont.summary).lineLimit(1)
                     .foregroundStyle(who == "host" ? PhoneTheme.muted : PhoneTheme.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
                 Text(state).font(PhoneFont.mono).foregroundStyle(unread > 0 && !working ? PhoneTheme.accent : PhoneTheme.muted)
@@ -1444,7 +1446,7 @@ struct PhoneCardPane: View {
     /// INF-6136, the captain: the one row that stays in place, on one centre line: the kind of card, its marks, its task's
     /// key and computer, which shortens first, then the size control and the minus.
     var bar: some View {
-        HStack(alignment: .center, spacing: PhoneTheme.space2) {
+        HStack(alignment: .center, spacing: horizontalSize == .compact ? 4 : PhoneTheme.space2) {
             kind
             if card.reviewTaskId != nil {
                 Text(PhoneCardWords.reviewFinding).font(PhoneFont.caption).foregroundStyle(PhoneTheme.warning).lineLimit(1)
@@ -1457,9 +1459,10 @@ struct PhoneCardPane: View {
                     .accessibilityIdentifier("card-quick")
             }
             if let task {
-                Button(task.key) { onTask(task.key) }
-                    .font(PhoneFont.mono).foregroundStyle(PhoneTheme.secondary).buttonStyle(.plain).lineLimit(1)
-                    .frame(minHeight: 28).contentShape(Rectangle())
+                Button { onTask(task.key) } label: {
+                    Text(task.key).font(PhoneFont.mono).lineLimit(1)
+                        .frame(minWidth: 44, minHeight: 44).contentShape(Rectangle())
+                }.foregroundStyle(PhoneTheme.secondary).buttonStyle(.plain)
                     .accessibilityHint(PhoneMessages.phoneCardsTaskKeyHint()).accessibilityIdentifier("card-task-key")
             }
             if let place = card.value["place"].text {
@@ -1471,7 +1474,7 @@ struct PhoneCardPane: View {
             putAsideButton(.face)
         }
         .frame(minHeight: 44)
-        .padding(.horizontal, PhoneTheme.space4)
+        .padding(.horizontal, horizontalSize == .compact ? PhoneTheme.space2 : PhoneTheme.space4)
         .contentShape(Rectangle())
         // INF-3106 direction B: a tap on the card's head puts the keyboard away; the head's own buttons keep their taps.
         .onTapGesture { if messageContext.keyboardUp { dismissPhoneKeyboard() } }
@@ -1496,7 +1499,8 @@ struct PhoneCardPane: View {
             if card.author == "firstmate", let meta = card.meta, meta != "firstmate" {
                 Text(meta).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary)
             }
-            Text(card.title).font(.custom("SpaceGrotesk-Light", size: 20, relativeTo: .title3).weight(.semibold))
+            Text(card.title).font(verticalSize == .compact ? PhoneFont.headline : .custom("SpaceGrotesk-Light", size: 20, relativeTo: .title3).weight(.semibold))
+                .fixedSize(horizontal: false, vertical: true).accessibilityAddTraits(.isHeader)
                 .accessibilityIdentifier("card-title")
             if let revised { Text(revised).font(PhoneFont.caption).foregroundStyle(PhoneTheme.secondary).accessibilityIdentifier("card-revised") }
             if let asked = card.asked {

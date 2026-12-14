@@ -33,7 +33,11 @@ extension PhoneJourney {
         XCTAssertTrue(first.waitForPresence(timeout: 20), app.debugDescription)
         let point = app.buttons["point-at"]
         XCTAssertTrue(point.waitForPresence(timeout: 10), app.debugDescription)
-        reveal(point); tapOnPhone(point)
+        reveal(point)
+        XCTAssertFalse(point.label.isEmpty)
+        XCTAssertGreaterThanOrEqual(point.frame.width, 44)
+        XCTAssertGreaterThanOrEqual(point.frame.height, 44)
+        tapOnPhone(point)
         picture("0-point-at-on")
         reveal(first); tapOnPhone(first)
         XCTAssertTrue(editor.waitForPresence(timeout: 10), "Point at did not open the note editor\n\(app.debugDescription)")
@@ -90,6 +94,13 @@ extension PhoneJourney {
             XCTAssertTrue(side.frame.insetBy(dx: -0.5, dy: -0.5).contains(editor.frame),
                           "The editor \(editor.frame) runs past the card \(side.frame) on its side")
             XCTAssertTrue(excerpt.exists, app.debugDescription)
+            for id in ["note-cancel", "note-queue"] {
+                let control = app.buttons[id]
+                XCTAssertFalse(control.label.isEmpty)
+                XCTAssertGreaterThanOrEqual(control.frame.width, 44)
+                XCTAssertGreaterThanOrEqual(control.frame.height, 44)
+                XCTAssertTrue(editor.frame.insetBy(dx: -1, dy: -1).contains(control.frame))
+            }
             try await dismissKeyboardForProbe()
             let cancel = app.buttons["note-cancel"]
             XCTAssertTrue(waitForPhonePress(cancel), app.debugDescription)

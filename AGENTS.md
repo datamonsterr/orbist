@@ -1,7 +1,8 @@
 # Orbist
 
 Read [the product spec](docs/product.md) and use the [pinned Infinitary inventory](docs/infinitary-coverage.md) for parity work.
-Follow [the GPUI design](design/gpui-redesign/design.md) for UI changes.
+Keep capability changes in the spec and [acceptance map](docs/acceptance.md) with links to the tests and outstanding journeys.
+Follow [the GPUI design](design/gpui-redesign/design.md) for UI changes. Keep the interactive preview aligned with current behavior and preserve the imported canvas as a reference.
 Keep changes small and preserve existing product and saved-data behavior.
 
 Delegate implementation through SO when available.

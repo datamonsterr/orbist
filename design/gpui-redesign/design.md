@@ -1,7 +1,7 @@
 # Orbist on GPUI — redesign
 
-A proposal to redraw every Orbist view for a GPUI build, keeping what the app does and how calm it feels.
-The canvas holds the drawings; this page says what each one decides.
+Use the [interactive Orbist reference](orbist.html) alongside the [product acceptance cases](../../docs/product.md). Open the HTML locally for a sample workspace. It uses simulated data.
+The original 42 boards below preserve the imported drawings. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
 
 - Canvas: https://claude.ai/artifact/E7kKEQiHCndFCCS3WwLz6z
 - Canvas source: `design/gpui-redesign/canvas/` (one `.dc.html` file per board, `canvas.json` lays them out)
@@ -20,7 +20,7 @@ Board: `Brand`.
 
 - **Distraction-free.** The default screen is the first mate, its crew and one input. Everything else is one key away and never on screen by default.
 - **Hide the machinery.** A person meets the first mate, the crew and a few settings. The redesign removes words before it adds pictures.
-- **Cards, not chat.** Results arrive as a stack of cards, one shown at a time, the answer one key away.
+- **Conversation and cards.** Ask in a continuous conversation. Results arrive as a stack of cards, one shown at a time, the answer one key away.
 - **Keyboard first.** Every view shows the keys for its main actions as keycaps.
 - **The brand.** Deep-space void, one ice-cyan accent, ember for heat, lava for failure, Space Grotesk for words, JetBrains Mono for data, hairlines, no emoji, sentence case.
 
@@ -63,7 +63,7 @@ The crewmate judges complexity in its own plan (an instruction, not host code) a
 
 ## Notes
 
-Every note has the same four bands: the head (agent pod, title, task key, verdict chip), the glance (up to four deciding numbers), one figure chosen by the kind of result, and the action bar with the main answer bottom-right on a key.
+Each illustrated note has four bands: the head (agent pod, title, task key, verdict chip), the glance (up to four deciding numbers), one figure chosen by the kind of result, and the action bar with the main answer bottom-right on a key.
 Detail opens in place (a file's diff, a step's log) and is never shown by default.
 
 Figures: diff map, checks strip, before / after, plan graph, run timeline, metric delta, options compare, evidence map.
@@ -71,10 +71,14 @@ Each lights at most one element in accent; ember and lava appear only when somet
 
 ## The main screen
 
-The window is a GPUI window with a 40 px title bar (app mark, project pill, ⌘K search, task board, Settings) and a 28 px status bar (branch, which computer, one quota meter per signed-in agent).
+The window is a GPUI window with a 40 px title bar (app mark, pinned Global tab, project tabs, add project, ⌘K search, task board, Settings) and a 28 px status bar (branch, which computer, one quota meter per signed-in agent).
 Both rails start collapsed to icon strips; the right rail shows the crew as agent marks grouped by state, so the rail and the orbit say the same thing.
 The stage holds the first mate, its ring of crew, the shelf of landed work and the input.
 Clicking a crewmate opens its summary (steps as a track, time, files, tokens, size) with its one main action on ⏎.
+
+Global keeps its own first mate. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
+In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus.
+For a folder without a repository, hide branch, worktree and merge controls. If a project contains several repositories, name the target before a repository action.
 
 Boards: `Main`, `States`, `Marks`.
 
@@ -102,9 +106,9 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 | Appearance | Size as the real steps (80–150%), the theme as preview tiles, window wash and volume as stepped bars. |
 | Keyboard | One command list grouped by Talking, Cards, Tasks and Windows; the chosen row opens Record, Remove, Reset and Where it works in place. |
 | Panels | A live miniature of the window above the two rail lists; a panel's state pill cycles Shown, Collapsed, Hidden. |
-| Projects | One row per project with its delivery icon and waiting and working dots; Add project opens as six tiles. |
-| A project's page | Where changes go as three drawn choices; Rigor as Quick, Default, Careful. |
-| Intelligence | Accounts grouped per computer, each a mark, plan, quota bar with a pace tick and one ⋯ menu. |
+| Projects | One row per project with its delivery icon and waiting and working dots; Add project starts with a folder and goal. A folder can contain zero or more repositories. |
+| A project's page | Show instructions, specification location, quality, autonomy and priority. Show delivery only for repositories. |
+| Intelligence | One row per account with its eligible computers, plan, quota bar, pace tick and one ⋯ menu. |
 | Models and routing | The four levels drawn as the crew solids; routing mode Active, Preview, Upstream; limits as inline fields. |
 | Runbooks | Built-in runbooks as a tile grid with a switch each; "Make your own" as a dashed tile. |
 | Automation | One row per rule: trigger icon, name, project, next run, state; Pause all dims every dot. |
@@ -117,15 +121,22 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 
 Boards: `Set-*`.
 
+### Machines and agent settings
+
+From Devices, discover a computer or copy a one-use headless join command. Explain the Personal, Worker and Restricted profiles before granting access. Show enrollment progress, expiry and an option to revoke access without revealing credentials.
+Separate what a machine may access from how much work it accepts. Show Dedicated, Balanced, Background and Paused with the recommended preset first. Keep build and agent concurrency, resource limits, power rules and operating hours under advanced controls.
+For each setting, show the effective tool, skill, environment reference or MCP revision, its source and where it runs. Mark pending changes while offline. Resolve conflicts with a comparison before applying either version.
+In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness. If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
+
 ## Stage views and functions
 
 | View | What the redesign decides |
 | --- | --- |
 | First run | The app's own question and three drawn choices; the sign-in step beside it with agent-mark chips. |
-| Stage greeting | The four starters as icon tiles; "Move my projects over" under a hairline. |
+| Stage greeting | Start fresh. Offer a folder, a project brief or a new request. |
 | Input, last turn, notices | Every state of the input and every notice strip drawn at real size; recording as Abandon, waveform, Accept, Submit. |
 | Command search | One grouped list (commands, cards, settings, tasks) with keys; a refused command stays visible with its reason. |
-| Top bar | Each popover drawn open: project focus, first mate switcher, update, reduced motion, key reminder, next keys. |
+| Top bar | Global and project tabs replace the focus pill. Keep updates, motion controls and shortcut help available. |
 | Task board | Each tile is the crewmate's pod (size = complexity, ring = state) with key, title and one word; Waiting on you sits on top. |
 | Task record | Tabs with number keys; Info as a grid of icon-and-number facts and the plan as a step track; Timeline as lanes on one clock. |
 | Task browser | One chrome row; the crewmate's mark is its pointer; Take control turns it violet. |
@@ -136,6 +147,10 @@ Boards: `Set-*`.
 Boards: `Stg-*`.
 
 ## Cards and notes
+
+A verified routine fix can finish quietly in the task record. Ask for attention when a person can change the outcome. A forecast of exhaustion shows affected work, expected reset and a remedy early enough to act. Quietly rebalance when that resolves the risk.
+Pick the smallest useful illustration. Compare before and after, map tradeoffs, turn a choice into a playable prototype, animate a transition or use a labeled swimlane for a handoff. Supply a static equivalent and text summary. Widgets stay within the authority of the surrounding card.
+Show repeated feedback as a dismissible suggestion with evidence, editable wording and a project or personal scope. Keep approval and undo close together.
 
 One card shape for everything; the chip is derived (Decision, Note, Attention, Ended, Task, Past).
 Each kind keeps the four bands and changes only what its band holds:
@@ -150,7 +165,7 @@ Each kind keeps the four bands and changes only what its band holds:
 
 Boards: `Crd-*`, `Notes`, `Viz`.
 
-## Built on GPUI
+## GPUI implementation references
 
 | Piece | Built with |
 | --- | --- |
@@ -169,14 +184,12 @@ Under reduced motion every animation takes a zero duration; state still reads fr
 
 ## Open decisions
 
-These change recorded decisions, so each needs the captain before any build:
+The desktop target is Rust and GPUI. These visual choices still need a decision before shipping the affected assets or motion.
 
-1. **The move to GPUI.** Orbist is an Electron app (`docs/architecture.md`); drawing it with GPUI is an architecture decision.
-2. **Crewmate shape and size.** `Crewmate.prompt.md` makes the solid the model level and says the level is "never a hue, a label, a mark, a size". This design uses the agent's mark for the shape and size for complexity, and moves the level into the summary.
-3. **The phones.** The center crew animation changes on desktop, iOS and Android in the same change.
-4. **Agent marks.** The marks are drawn after each vendor's mark; shipping the vendors' own marks needs their brand terms.
-5. **The first mate's character.** In the app the first mate is still the tesseract Orbist inherited from Infinitary. The mark proposes the core-and-orbit instead; whether the first mate itself becomes the lit core is a separate choice.
-6. **A design in the repository.** This folder is a proposal for review; once decided, its rules move into the `orbist-design` skill and the folder goes.
+1. **Crewmate shape and size.** `Crewmate.prompt.md` makes the solid the model level and says the level is "never a hue, a label, a mark, a size". This design uses the agent's mark for the shape and size for complexity, and moves the level into the summary.
+2. **The phones.** The center crew animation changes on desktop, iOS and Android in the same change.
+3. **Agent marks.** The marks are drawn after each vendor's mark; shipping the vendors' own marks needs their brand terms.
+4. **The first mate's character.** Infinitary uses a tesseract. The mark proposes the core-and-orbit instead; whether the first mate itself becomes the lit core is a separate choice.
 
 ## The canvas source
 

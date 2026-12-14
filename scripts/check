@@ -63,6 +63,7 @@ run_check() {
 
 run_check 'Git whitespace' check_whitespace
 run_check 'Git conflicts' check_conflicts
+run_check 'Product and design references' python3 scripts/check-spec
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-features --keep-going -- \
     -D warnings -F unsafe_code -D unused_must_use -D clippy::let_underscore_must_use \

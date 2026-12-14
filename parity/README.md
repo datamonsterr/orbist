@@ -1,6 +1,6 @@
 # Task key parity
 
-`split-task-key/cases.jsonl` records Infinitary's `splitTaskKey` from `src/shared/taskKeys.ts` at commit `edd2b8ef1cca6c205abfb184a39ae252257ea579`. The pinned repository and tool versions are in [`infinitary.lock`](infinitary.lock). The Rust port derives from that MIT-licensed implementation. The existing [Infinitary MIT license](../notices/infinitary-MIT.txt) carries the copyright and permission notice for redistribution. The repository also includes the [upstream notice](../notices/infinitary-NOTICE.txt).
+`split-task-key/cases.jsonl` records Infinitary's `splitTaskKey` from `src/shared/taskKeys.ts` at commit `9a264649d50f83aa83a28be23c86149672cfe161`. The pinned repository and tool versions are in [`infinitary.lock`](infinitary.lock). The Rust port derives from that MIT-licensed implementation. The existing [Infinitary MIT license](../notices/infinitary-MIT.txt) carries the copyright and permission notice for redistribution. The repository also includes the [upstream notice](../notices/infinitary-NOTICE.txt).
 
 ```sh
 cargo test --offline --locked -p orbist-domain --test split_task_key_oracle_replay

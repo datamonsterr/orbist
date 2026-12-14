@@ -1,0 +1,134 @@
+"""Exercise the CLI against a private ledger without touching the checkout."""
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from datetime import datetime
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+class ReleaseNotesTest(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        for name in ("scripts/release-notes.py", "packaging/release-identity.json"):
+            (self.root / name).parent.mkdir()
+            shutil.copy(ROOT / name, self.root / name)
+        self.change = self.root / "release-notes/changes/a.json"
+        self.pin = self.root / "release-notes/releases/v1.0.0.json"
+        self.change.parent.mkdir(parents=True)
+        self.pin.parent.mkdir()
+        self.entry = dict(id="one", area="crew", kind="fix", title="Resume crew",
+                          body="Keep progress.", docsPages=["docs/crew"], highlight=2)
+        self.other = dict(self.entry, id="two", area="devices", kind="feature",
+                          title="Pair phones", highlight=1)
+        self.data = dict(entries=[self.entry, self.other],
+                         exclusions=[dict(id="skip", reason="Internal")])
+        self.save()
+
+    def save(self):
+        self.change.write_text(json.dumps(self.data))
+
+    def cli(self, *args, fails=False):
+        proc = subprocess.run([sys.executable, "scripts/release-notes.py", *args],
+                              cwd=self.root, capture_output=True, text=True)
+        if fails:
+            self.assertNotEqual(proc.returncode, 0, args)
+            self.assertNotIn("Traceback", proc.stderr)
+            return proc.stderr
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return proc.stdout
+
+    def test_validate_schema(self):
+        self.cli("validate")
+        for key, bad in [("extra", True), ("kind", "news"), ("area", "unknown"),
+                         ("id", "skip"), ("title", " "), ("body", 1),
+                         ("highlight", True), ("docsPages", [""]), ("docsPages", "docs")]:
+            with self.subTest(key=key):
+                self.data["entries"][0] = dict(self.entry, **{key: bad})
+                self.save()
+                self.cli("validate", fails=True)
+        self.change.write_text("{")
+        self.cli("validate", fails=True)
+        self.change.write_text('{"entries":[],"entries":[],"exclusions":[]}')
+        self.assertIn("duplicate key", self.cli("validate", fails=True))
+
+    def test_cross_file_duplicate_and_exclusions(self):
+        path = self.change.with_name("b.json")
+        for bad in [dict(id="two", reason="internal"), dict(id="abc", reason=" "),
+                    dict(id="abc", reason="internal", body="oops")]:
+            path.write_text(json.dumps(dict(entries=[], exclusions=[bad])))
+            self.cli("validate", fails=True)
+
+    def test_release_validation(self):
+        for bad in [dict(entries=["skip"]), dict(entries=["one", "one"]),
+                    dict(entries=[], extra=1), dict(entries=[], version="v1.0.1")]:
+            self.pin.write_text(json.dumps(dict({"version": "v1.0.0"}, **bad)))
+            self.cli("validate", fails=True)
+
+    def test_pin_and_history(self):
+        self.pin.write_text(json.dumps(dict(version="v1.0.0", entries=["one"])))
+        self.cli("validate")
+        pinned = self.cli("changelog", "--version", "v1.0.0")
+        self.assertIn("### Crew\n\n#### Fixes", pinned)
+        self.assertNotIn("Pair phones", pinned)
+        self.assertNotIn("Resume crew", self.cli("store-notes"))
+        self.assertIn("Resume crew", self.cli("store-notes", "--version", "v1.0.0"))
+        self.cli("changelog", "--out", "log.md")
+        full = (self.root / "log.md").read_text()
+        self.assertLess(full.index("Pair phones"), full.index("## v1.0.0"))
+        self.assertEqual(full.count("Resume crew"), 1)
+        self.assertNotIn("Internal", full)
+        self.cli("changelog", "--version", "nightly", fails=True)
+
+    def test_starlight(self):
+        self.cli("whats-new-md", "--out", "docs/whats-new.md")
+        md = (self.root / "docs/whats-new.md").read_text()
+        self.assertTrue(md.startswith('---\ntitle: "What\'s new"\ndescription:'))
+        self.assertIn("\n---\n\n## Unreleased", md)
+        self.assertIn("#### Features", md)
+
+    def test_store_limits(self):
+        self.entry["body"] = "é" * 600
+        self.save()
+        self.assertEqual(len(self.cli("store-notes")), 500)
+        for limit in (1, 40):
+            notes = self.cli("store-notes", "--max-chars", str(limit))
+            self.assertLessEqual(len(notes), limit)
+            self.assertTrue(notes.endswith("…"))
+            self.assertNotIn("**", notes)
+        self.cli("store-notes", "--max-chars", "0", fails=True)
+
+    def test_manifest(self):
+        cmd = ["manifest", "--version", "v1.0.0", "--channel", "stable"]
+        data = json.loads(self.cli(*cmd))
+        self.assertEqual(data["schemaVersion"], 1)
+        self.assertEqual(data["version"], "v1.0.0")
+        self.assertEqual(data["channel"], "stable")
+        self.assertEqual(data["minSupportedVersion"], "v0.0.0")
+        self.assertIsNotNone(datetime.fromisoformat(data["publishedAt"]).tzinfo)
+        self.assertEqual(data["highlights"], ["two", "one"])
+        self.assertEqual(data["changes"], self.data["entries"])
+        self.assertEqual(data["artifacts"], [])
+        artifact = dict(os="linux", arch="arm64", url="https://example.org/pkg", sha256="a"*64)
+        path = self.root / "assets.json"
+        cmd.extend(["--artifacts-json", path, "--base-url", "https://example.org/"])
+        path.write_text(json.dumps([artifact]))
+        self.cli(*cmd, "--out", "manifest.json")
+        data = json.loads((self.root / "manifest.json").read_text())
+        self.assertEqual(data["releaseNotesUrl"], "https://example.org/docs/whats-new/")
+        self.assertEqual(data["artifacts"], [artifact])
+        for invalid in [[artifact, artifact], [dict(artifact, sha256="bad")],
+                        [dict(artifact, url="file:///tmp/pkg")], {}]:
+            path.write_text(json.dumps(invalid))
+            self.cli(*cmd, fails=True)
+        self.cli("manifest", "--version", "v1.0.0", "--channel", "beta", fails=True)
+        alpha = ["manifest", "--version", "v1.0.0-alpha.1", "--channel"]
+        self.cli(*alpha, "stable", fails=True)
+        self.assertEqual(json.loads(self.cli(*alpha, "alpha"))["channel"], "alpha")

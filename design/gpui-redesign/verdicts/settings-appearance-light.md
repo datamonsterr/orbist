@@ -1,12 +1,13 @@
 # settings-appearance-light
 
 Verdict: pass
-Score: 82
+Score: 76
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-1. Theme state (design.md Settings, Appearance: theme as preview tiles; no light board, judged against the Set-Appearance anatomy): Light tile carries the cyan outline, glow and tick, Dark loses them. Correct. Severity: none.
-2. Light tokens: pale void with a white selected nav row, deep cyan accent on toggles, window-wash and volume bars, accent-outlined search box and Esc keycap, darker ember Devices dot. Hairlines and cards read against the ground. Severity: none.
-3. Contrast: spaced-caps section labels, the Window wash and Volume empty segments and the toggle-off tracks are faint on the pale ground. Severity: minor.
-4. Inherited from the dark capture: no leading row icons, values in body type instead of Mono, extra System tile and Developer Observe item, no window controls (ignored). Severity: minor.
-5. Layout is identical to settings-appearance; no clipping or overlap introduced. Fonts Space Grotesk and Mono unchanged, no emoji.
+No blockers or majors. Light theme renders with the light token set: pale blue-white ground, dark teal accent, hairlines, cyan-teal filled stepper segments against grey empty ones (also read by the percent value), selected Light tile with outline, glow and tick. Matches the Set-Appearance board's light state.
+1. Row icons (board: each row has a leading icon): none in capture. Severity: minor.
+2. Values (board: Mono for English, Space Grotesk, Same as the app font): body type. Severity: minor.
+3. Theme grid (board: Dark, Light, Tokyo Night, Dracula, Catppuccin, Make my own): capture adds System and wraps Make my own to a third row. Severity: minor.
+4. Devices ember dot is a darker amber on light, still visible. Severity: none.
+5. Extras (Reduce motion, Default card size subtitle, Observe): beyond the board. Capture ends at "Pause when you are away" (frame crop). Severity: minor.

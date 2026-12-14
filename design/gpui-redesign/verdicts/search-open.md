@@ -1,13 +1,14 @@
 # search-open
 
 Verdict: pass
-Score: 85
+Score: 86
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-1. Search box (Stg-Search): search icon, placeholder 'Search commands, cards and settings', Esc keycap, caret at start; board caret sits at the right of the field. Severity: minor.
-2. Groups (design.md Command search): Commands, Cards, Settings, Tasks in one list with a selected first row, keys right-aligned in keycaps for commands, mono ids and area names. Severity: none.
-3. Refused command (design.md: stays visible with its reason): 'Stop all crewmates' is shown enabled with no reason; board shows it dimmed with 'Nothing is running'. Fixture has running crewmates. Severity: minor.
-4. Row icons: icons are generic by group (lightning, file, sliders, board); board uses a distinct icon per command and the agent mark for cards and tasks. Severity: minor.
-5. Footer (board): up/down move, Enter open, Esc close, 'Click a row to select it'. Present. Severity: none.
-6. Background: the app rails and tabs are dimmed behind the modal; board is flat void. Severity: minor.
+1. Panel (board: narrower panel, input, grouped list, footer): app panel is wider, with Esc keycap in the input; caret at the left of the input. Severity: minor.
+2. Groups (design.md: commands, cards, settings, tasks) are all present with section labels in sentence-style caps and mono ids or group names on the right. Severity: none.
+3. Row icons: generic by group (bolt, file, sliders, board); board uses a distinct icon per command and the agent mark for cards and tasks. Severity: minor.
+4. Keycaps: Ctrl+J, Ctrl+comma, Ctrl+Tab on commands. Board shows split keycaps for the command key; app shows one joined keycap. Severity: minor.
+5. Selected row: raised fill on the first row. Reads as a fill and position, not colour. Severity: none.
+6. Footer: up/down move, Enter open, Esc close, "Click a row to select it". Present. Severity: none.
+7. Stop all crewmates is shown enabled with no reason although the fixture has a running pod; the refused case is judged in search-refused. Severity: minor.

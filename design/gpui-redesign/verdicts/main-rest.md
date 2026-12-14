@@ -3,10 +3,12 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-1. Top bar (design.md Panels/tabs wins over Main board project pill): Global, Orbist, Fieldnotes tabs with Ctrl+Tab and keycaps on search, board, cards, settings; board shows a single project pill. Intended difference. Severity: minor.
-2. Left rail (Main board): the activity, eye and graph icons are present but none is shown in the selected style; board highlights the eye. Severity: minor.
-3. Orbit (Main board): fixture differs (one working pod on the ring, queued top-left, asking tethered to input, failed below, landed on shelf). Each state reads from place and shape. Sample-data difference. Severity: minor.
-4. Right rail (Main board): groups by state with mark and count dot; fewer rows because of the fixture. Severity: minor.
-5. Matches: void ground, ice-cyan first mate with glow, ember working pod, lava failed pod, pill composer with keycap and mic, mono status bar with quota bars, Space Grotesk words, sentence case, no emoji. Severity: none.
+1. Top bar (Main board: project menu "orbist" with chevron, search, board, settings icons): app shows Global/Orbist/Fieldnotes tabs plus search, board, cards and settings icons, each with a keycap. design.md puts keys on main actions, so this follows the current rules. Severity: minor.
+2. Orbit (Main board): fixture differs (one working pod on the ring, queued pod top-left, asking pod tethered to the input, failed pod below, landed pod on the shelf). Sample-data difference. Severity: minor.
+3. State cues without colour: queued = dashed ring, working = partial arc on the ring, asking = off the ring with dashed tether to the input, failed = dashed ring, diagonal crack, dropped below the ring, landed = tick on the shelf. Right rail groups use distinct glyphs (triangle, x, filled dot, dotted circle, check) and the same shapes. No state depends on colour alone. Severity: none.
+4. Left rail (board highlights the active view with a tile): no active tile in the app at rest. Severity: minor.
+5. Failed pod crack (States board: larger split): thin diagonal line. Readable by shape. Severity: minor.
+6. Composer: pill with first-mate mark, placeholder, option keycap and mic, caret shown. Matches the board; the placeholder text is in Space Grotesk, sentence case. Severity: none.
+7. Tokens: void ground, ice-cyan first mate with glow, ember working pod, lava failed pod, mono status bar with quota bars and "this computer" text, no emoji. Severity: none.

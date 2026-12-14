@@ -1,13 +1,14 @@
 # stack-open
 
 Verdict: pass
-Score: 87
+Score: 85
 Majors: 0
-Desktop tree: `47946e98ab7613453e45e77fec24fd1c52f512ce`
+Desktop tree: `e8da3cb3201cc6d8e0d3446c7634485dffa7b8da`
 
-1. View switch (Stg-Stack, Stack column): List, Stack, Conversation tabs with Alt+1 to 3 keycaps, Stack selected. Severity: none.
-2. Card (Stack column): title, mono id and agent line, Decision chip, three options with Ctrl+1 to 3 keycaps, Your own answer row with Enter keycap, Not now and Answer with keycaps and Enter on the primary. Board shows a bare two-tier card behind; app adds two stacked card edges. Severity: none.
-3. Chip text 'Decision' is sentence case; board uppercase. Allowed by sentence-case rule. Severity: minor.
-4. Counter: 'Card 1 of 3' with arrows, '2 new' pill and Esc; board shows '2 / 5' and '1 new'. Sample data. Severity: minor.
-5. Card tools and size steps (Usual, Wide, Full, Maximized) present with keycaps, as in the Card tools row. Board shows Put aside as X; app uses Ctrl+Shift+X per design.md. Severity: none.
-6. Backdrop: app dimmed behind the card, tabs stay visible; board shows the card alone. Severity: minor.
+1. Backdrop (board shows the card alone): the app dims the main screen and keeps the view tabs above the card. Severity: minor.
+2. Tabs (board: List, Stack, Conversation): present with Alt+1 to Alt+3 keycaps; Stack is selected by a fill. Severity: none.
+3. Card anatomy: agent tile, title, mono id and age, "Decision" chip (board shows uppercase mono; app is sentence case, matching the brand rule), body, three choices with Ctrl+1 to Ctrl+3 keycaps, own-answer row with Enter keycap, Not now and Answer with keycaps. Severity: none.
+4. Stack depth: two card edges show above the card. Matches the board. Severity: none.
+5. Counter: "Card 1 of 3", arrows, "2 new" pill and Esc; board shows 2 / 5 and 1 new. Sample data. The "new" cue is text. Severity: minor.
+6. Card tools and size steps (Usual, Wide, Full, Maximized) are present with keycaps; Put aside is Ctrl+Shift+X per design.md. The selected size is shown by a fill only, low contrast. Severity: minor.
+7. Hexagon tile on the board; app shows the first-mate arch tile. Severity: minor.

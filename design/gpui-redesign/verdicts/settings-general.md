@@ -3,11 +3,11 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `338470578ed667d8c94c447e4aaba793f4d7ba6b`
+Desktop tree: `faa0bff7bb978be35cb4c44ed20699bf9827eebc`
 
-1. Organization banner: chevron after 2 settings missing. Severity: minor.
-2. Sections Everyday, Crew, Working files, Claude Code policy, Sharing, Version in order with matching rows, icons, mono values, segmented controls. Severity: none.
-3. Page title and subtitle and first card sit lower than the board. Severity: minor.
-4. Claude rows use a four-point sparkle against the board's asterisk. Severity: minor.
-5. Sidebar groups plus Developer with Observe; Devices ember dot. Severity: none.
+1. Organization banner: chevron after "2 settings" missing. Severity: minor.
+2. Sections Everyday, Crew, Working files, Claude Code policy, Sharing, Version in order with matching rows, icons, mono values, switches and segmented controls (Set-General, design.md Settings). Severity: none.
+3. Title, subtitle and first card sit lower than the board; page padding larger. Severity: minor.
+4. Claude rows use a four-point sparkle against the board asterisk. Severity: minor.
+5. Sidebar groups You, Work, Connections, Records, Developer; Devices ember dot sits next to the label, board right-aligns it. Severity: minor.
 6. Frame ends after Update channel; Start over lies below the crop. Severity: minor.

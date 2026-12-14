@@ -1,11 +1,12 @@
 # first-run
 
 Verdict: pass
-Score: 78
+Score: 72
+Desktop tree: `8fb8fb133b0acc7371fdc357952e6b4127f5d5b8`
 
-1. Right column (board: framed sign-in preview card at 45% with back link "Where I live", tesseract glyph, and a "Check Claude again to begin / Check again" strip with keycap): app shows loose text and the six agent chips with no card, no mark, no check-again strip. Design.md "First run" asks for the sign-in step beside the question with agent-mark chips, which is met. Severity: major.
-2. Choice icons (board: laptop with core, monitor-with-arrow, monitor-with-pulse): app uses simpler laptop, server, node-graph glyphs; selected card has no glow (known gap). Severity: minor.
-3. Hero mark (board: simple two-square core; design.md says first mate is a tesseract): app draws the tesseract, which matches design.md. Severity: minor (none).
-4. Chrome: app keeps the full tab bar and status bar during first run; board shows the project pill. design.md tabs win. Window controls missing (known).
-5. Chip colour: board tints Claude chip ember as the active one; app chips are all neutral. Severity: minor.
-6. Matches: headline "Welcome aboard Orbist, Captain" in Space Grotesk Light, three equal cards with the first selected in cyan and an Enter keycap, sentence-case footer note, hairline divider.
+1. Sign-in card (right column; app x 1682-2420, y 436-1096): card runs off the right window edge, so its right border and padding are cut and the text "Your first mate runs on a model subscription you already have." hugs the edge. Board shows a centred card at 45%. Severity: major.
+2. Sign-in step (design.md First run: the sign-in step beside the question with agent-mark chips): present with six chips and a "Check Claude again to begin / Check again" strip with Enter keycap. Board's card holds the strip in an ember-tinted frame with a button; app strip is a plain outline and "Check again" is not shaped as a button; no "Shown at 45%" scale. Severity: major.
+3. Chips (board: Claude chip ember-tinted as active): all chips neutral. Severity: minor.
+4. Hero mark and choice icons (board: simple two-square core, laptop, monitor-with-arrow, monitor-with-pulse): app draws the tesseract (matches design.md) and simpler server and node glyphs; selected card has a cyan outline with no glow. Severity: minor.
+5. Chrome: tab bar kept, project pill absent (tabs win); window controls missing. Severity: minor.
+6. Matches: headline "Welcome aboard Orbist, Captain" in Space Grotesk Light, "Where should I live?", three equal cards, first selected with an Enter keycap, sentence-case footer note, hairline divider.

@@ -1,3 +1,5 @@
+use crate::card::Card;
+use crate::cases::crew_card;
 use crate::model::{
     CrewState, Crewmate, FirstMate, PodSize, Provider, Quota, Speaker, Turn, Workspace,
 };
@@ -8,6 +10,7 @@ pub struct FixtureWorkspace {
     quotas: Vec<Quota>,
     settings: Vec<SettingsSection>,
     needs_first_run: bool,
+    deck: Option<Vec<Card>>,
 }
 
 struct Sample {
@@ -388,6 +391,7 @@ impl FixtureWorkspace {
             ],
             settings: general(),
             needs_first_run: false,
+            deck: None,
         }
     }
 
@@ -402,6 +406,31 @@ impl FixtureWorkspace {
             orbist.crew.push(BOARD_FAILURE.build());
         }
         workspace
+    }
+
+    #[must_use]
+    pub fn with_cards(cards: Vec<Card>) -> Self {
+        Self {
+            deck: Some(cards),
+            ..Self::every_state()
+        }
+    }
+
+    #[must_use]
+    pub fn greeting() -> Self {
+        let mut workspace = Self::sample();
+        for mate in &mut workspace.first_mates {
+            mate.crew.clear();
+            mate.history.clear();
+        }
+        workspace
+    }
+
+    pub fn crew_mut(&mut self, id: &str) -> Option<&mut Vec<Crewmate>> {
+        self.first_mates
+            .iter_mut()
+            .find(|mate| mate.id == id)
+            .map(|mate| &mut mate.crew)
     }
 
     #[must_use]
@@ -432,5 +461,11 @@ impl Workspace for FixtureWorkspace {
 
     fn general_settings(&self) -> &[SettingsSection] {
         &self.settings
+    }
+
+    fn deck(&self, id: &str) -> Vec<Card> {
+        self.deck
+            .clone()
+            .unwrap_or_else(|| self.cards(id).into_iter().map(crew_card).collect())
     }
 }

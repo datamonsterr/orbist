@@ -6,8 +6,9 @@ use gpui::{
 use gpui_component::TitleBar;
 
 use super::Shell;
-use super::common::{button, control, heading, icon, keycap, mono};
+use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use crate::keys::Command;
+use crate::keys::{Keymap, labelled};
 use crate::settings::{Control, SettingsRow};
 use crate::theme;
 
@@ -41,39 +42,52 @@ const GROUPS: [(&str, &[(&str, &str)]); 4] = [
     ("Records", &[("Usage", "usage")]),
 ];
 
-fn navigation() -> AnyElement {
+fn navigation(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let chosen = if shell.keyboard_page {
+        "Keyboard"
+    } else {
+        "General"
+    };
     let groups = GROUPS.into_iter().map(|(name, tabs)| {
-        let tabs = tabs.iter().map(|(tab, glyph)| {
-            let current = *tab == "General";
-            button(*tab, *tab)
-                .role(Role::Tab)
-                .aria_selected(current)
-                .justify_start()
-                .h(px(34.0))
-                .px(px(10.0))
-                .rounded(px(8.0))
-                .text_size(px(13.5))
-                .text_color(if current {
-                    theme::text()
-                } else {
-                    theme::quiet()
-                })
-                .bg(if current {
-                    theme::raised()
-                } else {
-                    theme::clear()
-                })
-                .child(icon(
-                    glyph,
-                    15.0,
-                    if current {
-                        theme::accent()
+        let tabs = tabs
+            .iter()
+            .map(|(tab, glyph)| {
+                let current = *tab == chosen;
+                button(*tab, *tab)
+                    .role(Role::Tab)
+                    .aria_selected(current)
+                    .justify_start()
+                    .h(px(34.0))
+                    .px(px(10.0))
+                    .rounded(px(8.0))
+                    .text_size(size_of(13.5))
+                    .text_color(if current {
+                        theme::text()
                     } else {
                         theme::quiet()
-                    },
-                ))
-                .child(*tab)
-        });
+                    })
+                    .bg(if current {
+                        theme::raised()
+                    } else {
+                        theme::clear()
+                    })
+                    .child(icon(
+                        glyph,
+                        15.0,
+                        if current {
+                            theme::accent()
+                        } else {
+                            theme::quiet()
+                        },
+                    ))
+                    .child(*tab)
+                    .children((*tab == "Devices").then(|| dot(theme::ember(), 6.0)))
+                    .on_click(cx.listener(|shell, _, _, cx| {
+                        shell.keyboard_page = *tab == "Keyboard";
+                        cx.notify();
+                    }))
+            })
+            .collect::<Vec<_>>();
         div()
             .flex()
             .flex_col()
@@ -87,6 +101,23 @@ fn navigation() -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(20.0))
+        .child(
+            control("find-setting", Role::SearchInput, "Find a setting, /")
+                .flex()
+                .items_center()
+                .gap(px(8.0))
+                .h(px(34.0))
+                .px(px(10.0))
+                .rounded(px(10.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .bg(theme::surface())
+                .text_size(size_of(13.0))
+                .text_color(theme::quiet())
+                .child(icon("search", 14.0, theme::quiet()))
+                .child(div().flex_1().child("Find a setting"))
+                .child(keycap("/")),
+        )
         .children(groups)
         .into_any_element()
 }
@@ -140,7 +171,7 @@ fn control_of(row: &SettingsRow) -> Vec<AnyElement> {
                 )
                 .h(px(26.0))
                 .px(px(10.0))
-                .text_size(px(12.5))
+                .text_size(size_of(12.5))
                 .bg(if current {
                     theme::hover()
                 } else {
@@ -172,7 +203,7 @@ fn control_of(row: &SettingsRow) -> Vec<AnyElement> {
             )
             .px(px(6.0))
             .h(px(28.0))
-            .text_size(px(13.0))
+            .text_size(size_of(13.0))
             .text_color(theme::muted())
             .child(action.clone())
             .child(icon("chevron", 12.0, theme::quiet()))
@@ -204,7 +235,7 @@ fn control_of(row: &SettingsRow) -> Vec<AnyElement> {
                 } else {
                     theme::hairline_strong()
                 })
-                .text_size(px(13.0))
+                .text_size(size_of(13.0))
                 .text_color(color)
                 .child(action.clone())
                 .into_any_element(),
@@ -240,13 +271,13 @@ fn setting(row: &SettingsRow, first: bool) -> AnyElement {
                 .gap(px(3.0))
                 .child(
                     div()
-                        .text_size(px(14.0))
+                        .text_size(size_of(14.0))
                         .text_color(if danger { theme::lava() } else { theme::text() })
                         .child(row.label.clone()),
                 )
                 .children(row.hint.clone().map(|hint| {
                     div()
-                        .text_size(px(12.5))
+                        .text_size(size_of(12.5))
                         .text_color(theme::quiet())
                         .child(hint)
                 })),
@@ -256,6 +287,107 @@ fn setting(row: &SettingsRow, first: bool) -> AnyElement {
         line = line.border_t_1().border_color(theme::hairline_faint());
     }
     line.children(control_of(row)).into_any_element()
+}
+
+fn organization() -> AnyElement {
+    control(
+        "organization",
+        Role::Label,
+        "Set by your organization, 2 settings",
+    )
+    .flex()
+    .items_center()
+    .gap(px(10.0))
+    .h(px(40.0))
+    .px(px(16.0))
+    .rounded(px(12.0))
+    .border_1()
+    .border_color(theme::hairline())
+    .text_size(size_of(13.0))
+    .child(icon("building", 15.0, theme::quiet()))
+    .child(div().flex_1().child("Set by your organization"))
+    .child(mono("2 settings", 12.0).text_color(theme::muted()))
+    .into_any_element()
+}
+
+fn keyboard(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let rows = Command::ALL.into_iter().map(|command| {
+        let recording = shell.recording == Some(command);
+        let cap = if recording {
+            "press keys".to_owned()
+        } else {
+            shell.keymap.keycap(command)
+        };
+        let act = |id: &'static str, name: &str| {
+            button((id, command as usize), labelled(name, command.name()))
+                .h(px(26.0))
+                .px(px(8.0))
+                .text_size(size_of(12.0))
+                .text_color(theme::muted())
+                .child(name.to_owned())
+        };
+        div()
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .min_h(px(36.0))
+            .px(px(16.0))
+            .child(
+                control(
+                    ("binding", command as usize),
+                    Role::Label,
+                    format!("{}: {cap}", command.name()),
+                )
+                .flex_1()
+                .flex()
+                .justify_between()
+                .text_size(size_of(13.0))
+                .child(command.name())
+                .child(keycap(cap)),
+            )
+            .child(
+                act("record", "Record").on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.recording = Some(command);
+                    shell.root_focus.focus(window, cx);
+                    cx.notify();
+                })),
+            )
+            .child(
+                act("remove", "Remove").on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.remove_key(command, window, cx);
+                })),
+            )
+            .child(
+                act("reset", "Reset").on_click(cx.listener(move |shell, _, window, cx| {
+                    let _always_resets = shell.reset_key(command, window, cx);
+                })),
+            )
+    });
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(10.0))
+        .child(
+            control("scope", Role::Label, Keymap::SCOPE)
+                .text_size(size_of(13.0))
+                .text_color(theme::quiet())
+                .child(Keymap::SCOPE),
+        )
+        .children(shell.collision.clone().map(|text| {
+            control("collision", Role::Alert, text.clone())
+                .text_size(size_of(13.0))
+                .text_color(theme::ember())
+                .child(text)
+        }))
+        .child(
+            div()
+                .rounded(px(12.0))
+                .border_1()
+                .border_color(theme::hairline())
+                .bg(theme::surface())
+                .children(rows),
+        )
+        .into_any_element()
 }
 
 pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
@@ -285,7 +417,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
             .flex()
             .items_center()
             .gap(px(10.0))
-            .child(div().text_size(px(13.0)).child("Settings"))
+            .child(div().text_size(size_of(13.0)).child("Settings"))
             .child(
                 button("close-settings", Command::Dismiss.accessible_label())
                     .p(px(4.0))
@@ -303,15 +435,33 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .flex()
                 .flex_col()
                 .gap(px(6.0))
-                .child(div().text_size(px(28.0)).child("General"))
                 .child(
                     div()
-                        .text_size(px(13.0))
+                        .text_size(size_of(28.0))
+                        .child(if shell.keyboard_page {
+                            "Keyboard"
+                        } else {
+                            "General"
+                        }),
+                )
+                .child(
+                    div()
+                        .text_size(size_of(13.0))
                         .text_color(theme::quiet())
-                        .child("How Orbist starts, talks and keeps its files."),
+                        .child(if shell.keyboard_page {
+                            "Change, remove or reset any shortcut."
+                        } else {
+                            "How Orbist starts, talks and keeps its files."
+                        }),
                 ),
         )
-        .children(sections);
+        .children(if shell.keyboard_page {
+            vec![keyboard(shell, cx)]
+        } else {
+            std::iter::once(organization())
+                .chain(sections.map(IntoElement::into_any_element))
+                .collect()
+        });
     div()
         .size_full()
         .flex()
@@ -328,7 +478,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                 .items_start()
                 .gap(px(40.0))
                 .py(px(32.0))
-                .child(navigation())
+                .child(navigation(shell, cx))
                 .child(content),
         )
         .into_any_element()

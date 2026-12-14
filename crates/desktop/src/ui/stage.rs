@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::f32::consts::{PI, TAU};
 use std::time::Duration;
 
@@ -7,13 +8,14 @@ use gpui::{
 };
 use gpui_component::input::Input;
 
-use super::common::{button, control, icon, keycap, mono};
+use super::common::{button, control, icon, keycap, mono, size_of};
 use super::draw::{Brush, tesseract};
-use super::{Motion, Shell};
+use super::{CLOCK_FPS, Change, Motion, Shell};
 use crate::keys::{Command, labelled};
 use crate::layout::{Placement, RING, STAGE_HEIGHT, STAGE_WIDTH, orbit};
 use crate::model::{CrewState, Crewmate, Provider};
-use crate::session::{Focus, Overlay};
+use crate::motion;
+use crate::session::Focus;
 use crate::theme;
 
 const CLOCK_SECONDS: u16 = 3600;
@@ -25,6 +27,7 @@ struct Scene {
     crew: Vec<Crewmate>,
     selected: Option<String>,
     shell: WeakEntity<Shell>,
+    changes: HashMap<String, Change>,
 }
 
 pub fn state_color(state: CrewState) -> Hsla {
@@ -36,18 +39,6 @@ pub fn state_color(state: CrewState) -> Hsla {
     }
 }
 
-fn breathe(elapsed: f32, period: f32) -> f32 {
-    0.5 - 0.5 * (TAU * elapsed / period).cos()
-}
-
-fn flicker(elapsed: f32) -> f32 {
-    match (elapsed / 5.0).fract() {
-        phase if (0.92..0.94).contains(&phase) => 0.35,
-        phase if (0.96..0.98).contains(&phase) => 0.5,
-        _ => 1.0,
-    }
-}
-
 fn glow(color: Hsla, radius: f32) -> Vec<BoxShadow> {
     vec![BoxShadow {
         color,
@@ -56,6 +47,55 @@ fn glow(color: Hsla, radius: f32) -> Vec<BoxShadow> {
         spread_radius: px(0.0),
         inset: false,
     }]
+}
+
+fn broken(brush: Brush, middle: (f32, f32), radius: f32, diameter: f32, window: &mut gpui::Window) {
+    let color = brush.color;
+    Brush {
+        color: color.opacity(0.7),
+        dashes: &[9.0, 7.0],
+        ..brush
+    }
+    .circle(middle, radius, window);
+    let crack = [(0.68, 0.18), (0.5, 0.42), (0.58, 0.54), (0.32, 0.82)]
+        .map(|(x, y)| (x * diameter, y * diameter));
+    Brush {
+        width: 1.4,
+        ..brush
+    }
+    .polyline(&crack, false, window);
+}
+
+fn ticked(brush: Brush, middle: (f32, f32), radius: f32, diameter: f32, window: &mut gpui::Window) {
+    let color = brush.color;
+    Brush {
+        color: color.opacity(0.14),
+        ..brush
+    }
+    .disc(middle, radius, window);
+    Brush {
+        color: color.opacity(0.5),
+        ..brush
+    }
+    .circle(middle, radius, window);
+    let badge = (diameter * 41.0 / 48.0, diameter * 41.0 / 48.0);
+    Brush {
+        color: theme::void(),
+        ..brush
+    }
+    .disc(badge, diameter / 6.0, window);
+    Brush {
+        width: 1.2,
+        ..brush
+    }
+    .circle(badge, diameter / 6.0, window);
+    let tick = [(-3.5, 0.0), (-1.0, 2.5), (3.5, -2.5)]
+        .map(|(x, y)| (badge.0 + x * diameter / 48.0, badge.1 + y * diameter / 48.0));
+    Brush {
+        width: 1.4,
+        ..brush
+    }
+    .polyline(&tick, false, window);
 }
 
 fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
@@ -78,7 +118,13 @@ fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
                         ..brush
                     }
                     .circle(middle, radius, window);
-                    let start = TAU * (elapsed / 1.4).fract();
+                    let start = motion::comet_angle(elapsed);
+                    let tip = start + PI * 0.43;
+                    Brush::solid(bounds.origin, 1.0, color).disc(
+                        (middle.0 + radius * tip.cos(), middle.1 + radius * tip.sin()),
+                        1.8,
+                        window,
+                    );
                     Brush {
                         width: 1.6,
                         ..brush
@@ -92,7 +138,7 @@ fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
                     );
                 }
                 CrewState::Asking => {
-                    let breath = breathe(elapsed, 3.2);
+                    let breath = motion::beacon(elapsed);
                     Brush {
                         color: color.opacity(0.1),
                         ..brush
@@ -109,43 +155,8 @@ fn ring(state: CrewState, diameter: f32, elapsed: f32) -> AnyElement {
                         window,
                     );
                 }
-                CrewState::Failed => Brush {
-                    color: color.opacity(0.7),
-                    dashes: &[9.0, 7.0],
-                    ..brush
-                }
-                .circle(middle, radius, window),
-                CrewState::Landed => {
-                    Brush {
-                        color: color.opacity(0.14),
-                        ..brush
-                    }
-                    .disc(middle, radius, window);
-                    Brush {
-                        color: color.opacity(0.5),
-                        ..brush
-                    }
-                    .circle(middle, radius, window);
-                    let badge = (diameter * 41.0 / 48.0, diameter * 41.0 / 48.0);
-                    Brush {
-                        color: theme::void(),
-                        ..brush
-                    }
-                    .disc(badge, diameter / 6.0, window);
-                    Brush {
-                        width: 1.2,
-                        ..brush
-                    }
-                    .circle(badge, diameter / 6.0, window);
-                    let tick = [(-3.5, 0.0), (-1.0, 2.5), (3.5, -2.5)].map(|(x, y)| {
-                        (badge.0 + x * diameter / 48.0, badge.1 + y * diameter / 48.0)
-                    });
-                    Brush {
-                        width: 1.4,
-                        ..brush
-                    }
-                    .polyline(&tick, false, window);
-                }
+                CrewState::Failed => broken(brush, middle, radius, diameter, window),
+                CrewState::Landed => ticked(brush, middle, radius, diameter, window),
             }
         },
     )
@@ -170,11 +181,11 @@ fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyE
     let diameter = placed.diameter;
     let color = state_color(placed.state);
     let glyph = match placed.state {
-        CrewState::Working => 0.6 * (1.0 + 0.08 * breathe(elapsed, 1.1)),
+        CrewState::Working => 0.6 * motion::thrum(elapsed),
         _ => 0.6,
     } * diameter;
     let glyph_color = match placed.state {
-        CrewState::Failed => color.opacity(flicker(elapsed)),
+        CrewState::Failed => color.opacity(motion::flicker(elapsed)),
         _ => color,
     };
     let halo = match placed.state {
@@ -183,6 +194,13 @@ fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyE
         CrewState::Queued | CrewState::Failed | CrewState::Landed => None,
     };
     let selected = scene.selected.as_deref() == Some(crew.key.as_str());
+    let top = placed.y - diameter / 2.0
+        + if placed.state == CrewState::Asking {
+            motion::step_forward(elapsed)
+        } else {
+            0.0
+        };
+    let change = scene.changes.get(&crew.key).copied();
     let shell = scene.shell.clone();
     let key = crew.key.clone();
     control(
@@ -192,7 +210,7 @@ fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyE
     )
     .absolute()
     .left(px(placed.x - diameter / 2.0))
-    .top(px(placed.y - diameter / 2.0))
+    .top(px(top))
     .size(px(diameter))
     .rounded_full()
     .opacity(placed.opacity)
@@ -243,7 +261,57 @@ fn pod(scene: &Scene, crew: &Crewmate, placed: &Placement, elapsed: f32) -> AnyE
             .border_1()
             .border_color(theme::accent_glow())
     }))
-    .into_any_element()
+    .into_any_element_with(change, placed, top)
+}
+
+trait Transition {
+    fn into_any_element_with(
+        self,
+        change: Option<Change>,
+        placed: &Placement,
+        top: f32,
+    ) -> AnyElement;
+}
+
+impl Transition for gpui::Stateful<gpui::Div> {
+    fn into_any_element_with(
+        self,
+        change: Option<Change>,
+        placed: &Placement,
+        top: f32,
+    ) -> AnyElement {
+        let diameter = placed.diameter;
+        let left = placed.x - diameter / 2.0;
+        match change {
+            Some(Change::Grew { from, revision }) => {
+                let center = (placed.x, top + diameter / 2.0);
+                self.with_animation(
+                    gpui::SharedString::from(format!("grow-{}-{revision}", placed.key)),
+                    Animation::new(Duration::from_millis(motion::GROW_MILLIS)),
+                    move |element, progress| {
+                        let size = motion::between(from, diameter, progress);
+                        element
+                            .size(px(size))
+                            .left(px(center.0 - size / 2.0))
+                            .top(px(center.1 - size / 2.0))
+                    },
+                )
+                .into_any_element()
+            }
+            Some(Change::Landed { from, revision }) => self
+                .with_animation(
+                    gpui::SharedString::from(format!("fold-{}-{revision}", placed.key)),
+                    Animation::new(Duration::from_millis(motion::FOLD_MILLIS)),
+                    move |element, progress| {
+                        element
+                            .left(px(motion::between(from.0, left, progress)))
+                            .top(px(motion::between(from.1, top, progress)))
+                    },
+                )
+                .into_any_element(),
+            None => self.into_any_element(),
+        }
+    }
 }
 
 fn layer(paint: impl FnOnce(gpui::Point<gpui::Pixels>, &mut gpui::Window) + 'static) -> AnyElement {
@@ -334,7 +402,7 @@ fn scenery(scene: &Scene, elapsed: f32) -> Vec<AnyElement> {
 
 fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElement {
     let base = div().absolute().size_full();
-    let paused = matches!(shell.session.overlay(), Some(overlay) if *overlay != Overlay::Settings);
+    let paused = shell.clock_paused();
     match shell.motion {
         Motion::Frozen(elapsed) => base.children(scenery(&scene, elapsed)).into_any_element(),
         Motion::Live if paused || cx.reduce_motion() => {
@@ -345,7 +413,7 @@ fn orbit_view(shell: &Shell, scene: Scene, cx: &mut Context<Shell>) -> AnyElemen
                 "orbit-clock",
                 Animation::new(Duration::from_secs(u64::from(CLOCK_SECONDS)))
                     .repeat_synced()
-                    .with_max_fps(30.0),
+                    .with_max_fps(CLOCK_FPS),
                 move |element, delta| {
                     element.children(scenery(&scene, delta * f32::from(CLOCK_SECONDS)))
                 },
@@ -392,7 +460,7 @@ fn composer(shell: &Shell, asking: Option<Provider>) -> AnyElement {
             div()
                 .flex_1()
                 .min_w_0()
-                .text_size(px(13.5))
+                .text_size(size_of(13.5))
                 .child(Input::new(&shell.composer).appearance(false)),
         )
         .child(keycap("⌥"))
@@ -465,7 +533,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                         .gap(px(3.0))
                         .child(
                             div()
-                                .text_size(px(14.0))
+                                .text_size(size_of(14.0))
                                 .truncate()
                                 .child(crew.title.clone()),
                         )
@@ -497,7 +565,7 @@ fn summary(crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement {
                 .rounded(px(10.0))
                 .border_1()
                 .border_color(color)
-                .text_size(px(13.0))
+                .text_size(size_of(13.0))
                 .child(action)
                 .child(keycap(Command::Open.keycap()))
                 .on_click(cx.listener(|shell, _, window, cx| {
@@ -527,6 +595,7 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         crew,
         selected,
         shell: cx.entity().downgrade(),
+        changes: shell.changes.clone(),
     };
     let stage = div()
         .relative()

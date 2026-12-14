@@ -5,6 +5,10 @@ use gpui::{
 
 use crate::theme;
 
+pub fn size_of(points: f32) -> gpui::Rems {
+    gpui::rems(points / 16.0)
+}
+
 pub fn control(
     id: impl Into<ElementId>,
     role: Role,
@@ -49,8 +53,8 @@ pub fn keycap(text: impl Into<SharedString>) -> AnyElement {
         .border_color(theme::hairline_strong())
         .font_family(theme::MONO)
         .font_weight(FontWeight::MEDIUM)
-        .text_size(px(10.5))
-        .line_height(px(13.0))
+        .text_size(size_of(10.5))
+        .line_height(size_of(13.0))
         .text_color(theme::muted())
         .child(text.into())
         .into_any_element()
@@ -58,7 +62,7 @@ pub fn keycap(text: impl Into<SharedString>) -> AnyElement {
 
 pub fn heading(text: &str) -> AnyElement {
     div()
-        .text_size(px(10.5))
+        .text_size(size_of(10.5))
         .font_weight(FontWeight::MEDIUM)
         .text_color(theme::quiet())
         .child(SharedString::from(text.to_uppercase()))
@@ -77,6 +81,6 @@ pub fn dot(color: gpui::Hsla, size: f32) -> AnyElement {
 pub fn mono(text: impl Into<SharedString>, size: f32) -> Div {
     div()
         .font_family(theme::MONO)
-        .text_size(px(size))
+        .text_size(size_of(size))
         .child(text.into())
 }

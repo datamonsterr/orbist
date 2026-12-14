@@ -342,13 +342,13 @@ height = 1060
 [[state]]
 name = "settings-project-page"
 width = 1280
-height = 1900
+height = 2000
 design = "Settings"
 
 [[state.board]]
 file = "Set-ProjectPage.dc.html"
 width = 1280
-height = 1900
+height = 2000
 
 [[state]]
 name = "settings-intelligence"

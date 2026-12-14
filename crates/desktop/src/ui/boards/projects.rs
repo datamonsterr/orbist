@@ -476,6 +476,19 @@ fn drawing(delivery: usize, color: Hsla) -> AnyElement {
             let base = Brush::solid(bounds.origin, 2.0, wire);
             base.polyline(&[(20.0, 58.0), (150.0, 58.0)], false, window);
             let line = Brush::solid(bounds.origin, 2.0, color);
+            if delivery == 2 {
+                line.polyline(&[(80.0, 22.0), (115.0, 22.0), (132.0, 58.0)], false, window);
+                line.disc((80.0, 22.0), 3.5, window);
+                for start in [36.0, 60.0, 84.0] {
+                    line.polyline(
+                        &[(start, 58.0), (start + 6.0, 40.0), (80.0, 22.0)],
+                        false,
+                        window,
+                    );
+                    line.disc((start + 6.0, 40.0), 3.5, window);
+                }
+                return;
+            }
             line.polyline(
                 &[(45.0, 58.0), (60.0, 22.0), (105.0, 22.0), (120.0, 58.0)],
                 false,
@@ -484,18 +497,12 @@ fn drawing(delivery: usize, color: Hsla) -> AnyElement {
             for spot in [(60.0, 22.0), (105.0, 22.0), (120.0, 58.0)] {
                 line.disc(spot, 3.5, window);
             }
-            match delivery {
-                1 => line.polyline(
+            if delivery == 1 {
+                line.polyline(
                     &[(130.0, 45.0), (136.0, 51.0), (148.0, 38.0)],
                     false,
                     window,
-                ),
-                2 => {
-                    for start in [60.0, 80.0] {
-                        line.polyline(&[(start, 58.0), (105.0, 22.0)], false, window);
-                    }
-                }
-                _ => {}
+                );
             }
         },
     )

@@ -1,0 +1,72 @@
+name: Mobile iOS
+
+on:
+  pull_request:
+    paths: &ios
+      - 'ios/**'
+      - '!ios/**/*.md'
+      - '!ios/Infinitary/InfinitaryApp/Notices/**'
+      - '!ios/Infinitary/InfinitaryApp/Fonts/Font-licenses.txt'
+      - 'scripts/build-phone-tailscale.sh'
+      - '.github/workflows/mobile-ios.yml'
+  push:
+    branches: [main]
+    paths: *ios
+    tags: ['ios-v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  ios:
+    runs-on: macos-26
+    timeout-minutes: 60
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@0aaccfd150d50ccaeb58ebd88d36e91967a5f35b
+        with:
+          go-version: '1.27.4'
+          cache: false
+      - name: Test InfinitaryKit on macOS
+        run: |
+          xcodebuild -version
+          swift test --package-path ios/Infinitary/InfinitaryKit
+      - name: Build unsigned iOS device app with embedded Tailscale
+        run: |
+          lib="$RUNNER_TEMP/libtailscale"
+          scripts/build-phone-tailscale.sh --target ios --out "$lib"
+          version="0.0.$GITHUB_RUN_NUMBER"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#ios-v}"
+            version="${version%%[-+]*}"
+            [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'Use ios-vX.Y.Z'; exit 1; }
+          fi
+          xcodebuild build -project ios/Infinitary/Infinitary.xcodeproj -scheme Infinitary \
+            -configuration Release -destination 'generic/platform=iOS' \
+            -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            -onlyUsePackageVersionsFromResolvedFile \
+            CODE_SIGNING_ALLOWED=NO MARKETING_VERSION="$version" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited) INFINITARY_LIBTAILSCALE" \
+            LIBRARY_SEARCH_PATHS="\$(inherited) \"$lib\"" \
+            OTHER_LDFLAGS="\$(inherited) -ltailscale_ios -lresolv"
+      - name: Package unsigned IPA
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        run: |
+          mkdir "$RUNNER_TEMP/Payload"
+          mv "$RUNNER_TEMP/DerivedData/Build/Products/Release-iphoneos/Infinitary.app" "$RUNNER_TEMP/Payload/"
+          ditto -c -k --keepParent "$RUNNER_TEMP/Payload" "$RUNNER_TEMP/Orbist-unsigned.ipa"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: github.event_name == 'workflow_dispatch' || github.ref_type == 'tag'
+        with:
+          name: orbist-ios-unsigned
+          if-no-files-found: error
+          path: ${{ runner.temp }}/Orbist-unsigned.ipa

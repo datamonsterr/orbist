@@ -1,0 +1,214 @@
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use rcgen::CertificateParams;
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::TcpStream,
+};
+use tokio_rustls::{
+    TlsConnector,
+    client::TlsStream,
+    rustls::{ClientConfig, RootCertStore, pki_types::PrivatePkcs8KeyDer},
+};
+use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
+
+type Socket = WebSocketStream<TlsStream<TcpStream>>;
+
+async fn connect(host: &Host, key: Option<&KeyPair>) -> Result<TlsStream<TcpStream>> {
+    let mut roots = RootCertStore::empty();
+    let server = KeyPair::from_pem(&host.lock()?.data.key)?;
+    roots.add(
+        CertificateParams::new(vec!["localhost".into()])?
+            .self_signed(&server)?
+            .der()
+            .clone(),
+    )?;
+    let builder = ClientConfig::builder_with_provider(Arc::new(tls::provider()))
+        .with_safe_default_protocol_versions()?
+        .with_root_certificates(roots);
+    let cfg = if let Some(key) = key {
+        let cert = CertificateParams::new(vec!["phone".into()])?.self_signed(key)?;
+        builder.with_client_auth_cert(
+            vec![cert.der().clone()],
+            PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )?
+    } else {
+        builder.with_no_client_auth()
+    };
+    let stream = TlsConnector::from(Arc::new(cfg))
+        .connect(
+            "localhost".try_into()?,
+            TcpStream::connect(host.addr).await?,
+        )
+        .await?;
+    let cert = stream
+        .get_ref()
+        .1
+        .peer_certificates()
+        .and_then(|c| c.first())
+        .context("missing cert")?;
+    assert_eq!(tls::pin(cert)?, host.pin);
+    Ok(stream)
+}
+
+async fn request(host: &Host, key: Option<&KeyPair>, route: &str, body: Value) -> Result<String> {
+    let mut stream = connect(host, key).await?;
+    let req = format!(
+        "{route} HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+        body.to_string().len()
+    );
+    stream.write_all(req.as_bytes()).await?;
+    let mut reply = String::new();
+    stream.read_to_string(&mut reply).await?;
+    Ok(reply)
+}
+
+async fn socket(host: &Host, key: &KeyPair) -> Result<Socket> {
+    let (mut ws, _) = client_async(
+        format!("wss://{}/connection", host.addr),
+        connect(host, Some(key)).await?,
+    )
+    .await?;
+    ws.send(Message::text(
+        json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"}).to_string(),
+    ))
+    .await?;
+    assert_eq!(receive(&mut ws).await?["t"], "welcome");
+    Ok(ws)
+}
+
+async fn receive(ws: &mut Socket) -> Result<Value> {
+    let msg = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await?
+        .context("closed")??;
+    Ok(serde_json::from_str(msg.to_text()?)?)
+}
+
+#[tokio::test]
+async fn native_roundtrip() -> Result<()> {
+    let dir = tempfile::tempdir()?;
+    let state = dir.path().join("host");
+    let (host, listener) = Host::bind(&state, "127.0.0.1:0".parse()?).await?;
+    let task = tokio::spawn(host.clone().serve(listener));
+    let phone = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let stranger = KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?;
+    let link = host.invite()?;
+    let (_, code) = link.split_once("&code=").context("code")?;
+    let pair = json!({"code":code,"system":"android","name":"Pixel","kind":"view"});
+    assert!(
+        request(&host, None, "POST /pair", pair.clone())
+            .await
+            .is_err()
+    );
+    assert!(
+        request(&host, Some(&phone), "GET /connection", Value::Null)
+            .await?
+            .starts_with("HTTP/1.1 426")
+    );
+    assert!(
+        request(&host, Some(&phone), "POST /pair", pair.clone())
+            .await?
+            .starts_with("HTTP/1.1 201")
+    );
+    assert!(
+        request(&host, Some(&stranger), "POST /pair", pair)
+            .await?
+            .starts_with("HTTP/1.1 403")
+    );
+    assert!(socket(&host, &stranger).await.is_err());
+    let mut ws = socket(&host, &phone).await?;
+    let mut second = socket(&host, &phone).await?;
+    ws.send(Message::text(
+        json!({"t":"invoke","channel":"inf:converse","id":1,"args":[{"text":"Hello","images":[]}]})
+            .to_string(),
+    ))
+    .await?;
+    assert_eq!(receive(&mut ws).await?["ok"], true);
+    assert_eq!(receive(&mut ws).await?["payload"]["type"], "user_turn");
+    assert_eq!(receive(&mut second).await?["payload"]["type"], "user_turn");
+    host.command("reply Hi")?;
+    assert_eq!(
+        receive(&mut ws).await?["payload"]["type"],
+        "firstmate_reply"
+    );
+    ws.send(Message::text(
+        json!({"t":"invoke","channel":"inf:conversation:thread","id":4,"args":[{"limit":20}]})
+            .to_string(),
+    ))
+    .await?;
+    assert_eq!(
+        receive(&mut ws).await?["value"]["rounds"][0]["reply"]["text"],
+        "Hi"
+    );
+    let id = host.command("note Check this")?["cardId"].clone();
+    assert_eq!(receive(&mut ws).await?["payload"][0]["id"], id);
+    let args = json!([id,{"text":"","answers":[],"notes":[{"start":0,"kind":"paragraph","comment":"fix"}]},{"id":"sub","reading":"none"},false]);
+    for i in 2..=3 {
+        ws.send(Message::text(
+            json!({"t":"invoke","channel":"inf:cards:reply","id":i,"args":args}).to_string(),
+        ))
+        .await?;
+        assert_eq!(receive(&mut ws).await?["ok"], true);
+        if i == 2 {
+            assert_eq!(
+                receive(&mut ws).await?["payload"]["messages"][0]["notes"][0]["comment"],
+                "fix"
+            );
+        }
+    }
+    ws.send(Message::text(json!({"t":"invoke","channel":"inf:cards:note-done","id":5,"args":[id,{"id":"done","reading":"none"},{"answers":[{"written":"Looks good"}]}]}).to_string())).await?;
+    assert_eq!(receive(&mut ws).await?["ok"], true);
+    assert_eq!(receive(&mut ws).await?["payload"], json!([]));
+    let device = host.command("list")?[0]["id"]
+        .as_str()
+        .context("id")?
+        .to_string();
+    host.command(&format!("remove {device}"))?;
+    assert!(matches!(ws.next().await,Some(Ok(Message::Close(Some(c)))) if u16::from(c.code)==4401));
+    assert!(socket(&host, &phone).await.is_err());
+    task.abort();
+    Ok(())
+}
+
+#[tokio::test]
+async fn restart_and_refusals() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("host");
+    let addr = "127.0.0.1:0".parse()?;
+    assert!(Host::bind(&dir, "0.0.0.0:0".parse()?).await.is_err());
+    let (host, _) = Host::bind(&dir, addr).await?;
+    assert!(Host::bind(&dir, addr).await.is_err());
+    let pin = host.pin.clone();
+    assert!(
+        KeyPair::from_pem(&host.lock()?.data.key)?.is_compatible(&rcgen::PKCS_ECDSA_P256_SHA256)
+    );
+    let link = host.invite()?;
+    let (_, code) = link.split_once("&code=").context("code")?;
+    let mut pair = json!({"code":code,"kind":"work","system":"ios","name":"Phone"});
+    assert_eq!(host.pair("key".into(), pair.clone()).0, 400);
+    pair["kind"] = json!("view");
+    host.lock()?.invite = Some((code.into(), Instant::now()));
+    assert_eq!(host.pair("key".into(), pair.clone()).0, 403);
+    pair["code"] = json!(host.invite()?.split_once("&code=").context("code")?.1);
+    assert_eq!(host.pair("key".into(), pair).0, 201);
+    let id = host.command("question Ship?")?["cardId"].clone();
+    {
+        let mut guard = host.lock()?;
+        assert!(
+            guard
+                .invoke("key", &pin, "inf:cards:act", &[id.clone(), json!("other")])
+                .is_err()
+        );
+        guard.invoke("key", &pin, "inf:cards:act", &[id, json!("yes")])?;
+    }
+    drop(host);
+    let (again, _) = Host::bind(&dir, addr).await?;
+    assert_eq!(again.pin, pin);
+    assert_eq!(again.command("list")?[0]["name"], "Phone");
+    assert_eq!(again.command("history")?[1]["args"][1], "yes");
+    assert_eq!(
+        fs::metadata(dir.join("state.json"))?.permissions().mode() & 0o777,
+        0o600
+    );
+    Ok(())
+}

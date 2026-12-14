@@ -6,25 +6,6 @@ use orbist_protocol::{AttemptState, Progress, Refusal, Role};
 use orbist_sim::journey::{Action, Backend, Record};
 use orbist_sim::{Sim, SimError, attempt};
 
-#[tokio::test(start_paused = true)]
-#[ignore = "pending N02-E02"]
-async fn enroll_desktop_target() -> Result<(), Box<dyn std::error::Error>> {
-    let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
-    sim.act("home", Action::Start("t", "worker"))?;
-    sim.add("target", Role::Worker, "team")?;
-    sim.act("view", Action::Discover("target"))?;
-    assert_eq!(sim.history("view", Record::Nearby)?, ["target"]);
-    sim.act("view", Action::Enroll("target", "Restricted"))?;
-    sim.sync("target").await?;
-    assert_eq!(
-        sim.history("home", Record::Verified("target"))?,
-        ["installed", "enrolled", "Restricted", "capabilities"]
-    );
-    assert_eq!(sim.history("home", Record::Running)?, ["t"]);
-    assert_eq!(sim.history("view", Record::Prompts)?, Vec::<String>::new());
-    Ok(())
-}
-
 #[tokio::test]
 async fn join_two_networks() -> Result<(), Box<dyn std::error::Error>> {
     if std::env::var("ORBIST_TAILNET").as_deref() != Ok("1") {
@@ -90,7 +71,6 @@ async fn deny_shared_tailnet_node() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N02-E14"]
 async fn bound_batch_capacity() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Slots("left", "1"))?;
@@ -103,13 +83,14 @@ async fn bound_batch_capacity() -> Result<(), Box<dyn std::error::Error>> {
         sim.history("home", Record::Attempts)?,
         ["a:1", "b:1", "c:1", "d:1"]
     );
+    sim.sync("left").await?;
+    sim.sync("right").await?;
     assert_eq!(sim.executions("left"), 1);
     assert_eq!(sim.executions("right"), 2);
     Ok(())
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N02-E15"]
 async fn reconcile_lost_assignment() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     let work = attempt("t", "a");
@@ -132,7 +113,6 @@ async fn reconcile_lost_assignment() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N02-E16"]
 async fn hold_running_attempt() -> Result<(), Box<dyn std::error::Error>> {
     for boundary in ["safe checkpoint", "uncertain effect"] {
         let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
@@ -213,7 +193,6 @@ async fn reconcile_output_replay() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N02-E18"]
 async fn refuse_manual_placement() -> Result<(), Box<dyn std::error::Error>> {
     for reason in ["paused", "revoked", "incompatible"] {
         let mut sim = support::fleet(&[

@@ -256,6 +256,24 @@ impl Coordinator {
         result
     }
 
+    pub fn release_unoffered(
+        &mut self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+    ) -> Result<(), Refusal> {
+        let held = self.assignments.get(attempt).ok_or(Refusal::OutOfScope)?;
+        if held.node != *node {
+            return Err(Refusal::OutOfScope);
+        }
+        if held.offered || held.state != AttemptState::Pending {
+            return Err(Refusal::AttemptAlreadyAssigned);
+        }
+        let change = persisted::unbinding(attempt).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.assignments.remove(attempt);
+        Ok(())
+    }
+
     pub fn supersede(
         &mut self,
         prior: &AttemptRef,

@@ -130,3 +130,47 @@ async fn a_moved_attempt_is_withdrawn_from_its_old_device() {
             .is_err()
     );
 }
+
+#[tokio::test(start_paused = true)]
+async fn only_an_unoffered_assignment_is_released() {
+    let network = MemoryNetwork::new();
+    let home = bind(&network, "home", 1);
+    let worker = bind(&network, "box", 2);
+    let node = worker.local_identity().node_key.clone();
+    let directory = common::scratch("release");
+    let open = || Store::open(&directory.join("orbist.redb")).unwrap();
+    let mut coordinator =
+        Coordinator::restore(home.local_identity().clone(), home.local_address(), open()).unwrap();
+    let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    device.accept_offer(
+        coordinator
+            .issue_offer("box", Role::Worker, Timestamp(1_000_000))
+            .unwrap(),
+    );
+    exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(0))
+        .await
+        .unwrap();
+    let attempt = |task: &str| AttemptRef {
+        task_id: TaskId(task.to_owned()),
+        attempt_id: AttemptId("1".to_owned()),
+    };
+    coordinator.assign(&node, attempt("held")).unwrap();
+    coordinator
+        .release_unoffered(&node, &attempt("held"))
+        .unwrap();
+    coordinator.assign(&node, attempt("sent")).unwrap();
+    exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(1))
+        .await
+        .unwrap();
+
+    assert!(
+        coordinator
+            .release_unoffered(&node, &attempt("sent"))
+            .is_err()
+    );
+    drop(coordinator);
+    let restored =
+        Coordinator::restore(home.local_identity().clone(), home.local_address(), open()).unwrap();
+    assert!(restored.assignment(&attempt("held")).is_none());
+    assert!(restored.assignment(&attempt("sent")).is_some());
+}

@@ -3,6 +3,8 @@ use orbist_engine::work::{self, SteerError};
 use orbist_net::Transport;
 use orbist_protocol::{NodeKey, PeerIdentity, STEERING, TailnetId};
 
+use orbist_engine::execution::{Capacity, Preset, Telemetry, TelemetryReport};
+
 use super::{Unsupported, execution};
 use crate::{Sim, world::FAILED};
 
@@ -98,9 +100,38 @@ impl Sim {
         match reason {
             "revoked" => self.coordinator.revoke(&key),
             "unsupported" => self.coordinator.withdraw_capability(&key, STEERING),
+            "paused" => return self.pause_machine(device),
+            "incompatible" => return self.doubt_machine(device),
             _ => return Err(Unsupported("device restriction")),
         }
         .map_err(|_| FAILED)
+    }
+
+    fn pause_machine(&mut self, device: &str) -> Result<(), Unsupported> {
+        let mut journal = self.world.journal(&self.world.home)?;
+        let paused = Capacity {
+            preset: Preset::Paused,
+            ..Capacity::default()
+        };
+        orbist_engine::execution::set_capacity(&mut journal, device, &paused).map_err(|_| FAILED)
+    }
+
+    fn doubt_machine(&mut self, device: &str) -> Result<(), Unsupported> {
+        let mut journal = self.world.journal(&self.world.home)?;
+        let peer = self.claimed(device)?;
+        let report = TelemetryReport {
+            protocol: orbist_engine::execution::TELEMETRY_PROTOCOL + 1,
+            observed_at: self.now,
+            telemetry: Telemetry::default(),
+        };
+        let refused = orbist_engine::execution::report_telemetry(
+            &mut journal,
+            &self.coordinator,
+            &peer,
+            &report,
+            self.now,
+        );
+        refused.is_err().then_some(()).ok_or(FAILED)
     }
 
     pub(super) fn deliver_steering(&mut self, task: &str) -> Result<(), Unsupported> {

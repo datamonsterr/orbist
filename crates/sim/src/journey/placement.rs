@@ -66,6 +66,9 @@ impl Sim {
         task: &str,
         pinned: Option<&str>,
     ) -> Result<Option<String>, Unsupported> {
+        if let Some(refused) = self.incompatible_target(task, pinned)? {
+            return Ok(Some(refused));
+        }
         let needs = self.world.needs.get(task).cloned().unwrap_or_default();
         let mut journal = self.world.journal(&self.world.home)?;
         let mut portable = BTreeSet::new();
@@ -129,17 +132,22 @@ impl Sim {
             }
         };
         let key = self.node_key(&routed.machine)?;
+        let mut claimed = claim(task, &routed).map_err(|_| FAILED)?;
+        match self.binding_changes(task, &routed)? {
+            Ok(changes) => claimed.extend(changes),
+            Err(refused) => return Ok(Some(refused)),
+        }
         let order = work::assign_placed(
             &mut self.coordinator,
             &TaskId(task.to_owned()),
             &key,
             routed.borrowed.clone(),
-            claim(task, &routed).map_err(|_| FAILED)?,
+            claimed,
         )
         .map_err(|_| FAILED)?;
         self.world.orders.push((routed.machine.clone(), order));
         self.note_peaks(&routed.machine)?;
-        Ok(None)
+        self.start_bound(task, &routed.machine)
     }
 
     pub(super) fn owners(&self, task: &str) -> Vec<String> {

@@ -1,4 +1,5 @@
 mod adapters;
+mod binding;
 mod comparison;
 mod custody;
 mod disclosure;
@@ -22,6 +23,9 @@ use orbist_protocol::Order;
 
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
+};
+pub use binding::{
+    Adapter, BindError, Binding, Offer, Receipt, Step, binding_trail, compatible, intend, start,
 };
 pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
 pub use custody::{Custodian, CustodyError, Disclosure, Handle};

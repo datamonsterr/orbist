@@ -59,6 +59,16 @@ impl Sim {
             Record::Grants(subject) if world.batch.iter().any(|member| member == subject) => {
                 work::grants(&self.coordinator, subject).map_err(|_| FAILED)
             }
+            Record::Attempts => Ok(world
+                .orders
+                .iter()
+                .map(|(_, order)| {
+                    let attempt = &order.attempt;
+                    format!("{}:{}", attempt.task_id.0, attempt.attempt_id.0)
+                })
+                .collect()),
+            Record::Selection(task) => self.selected(device, task),
+            Record::Journal(task) => return self.bound_trail(task).transpose(),
             Record::Inputs(task) => Ok(world.typed.get(task).cloned().unwrap_or_default()),
             Record::Account(task) => self.chosen(task, "account"),
             Record::Model(task) => self.chosen(task, "model"),
@@ -489,6 +499,23 @@ impl Sim {
     pub(super) fn release(&mut self, task: &str) -> Result<(), Unsupported> {
         let mut journal = self.world.journal(&self.world.home)?;
         execution::release(&mut journal, task).map_err(|_| FAILED)
+    }
+
+    fn selected(&self, device: &str, task: &str) -> Result<Vec<String>, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        let found = routed(&journal, task).map_err(|_| FAILED)?;
+        Ok(found
+            .filter(|found| found.machine == device)
+            .map_or_else(Vec::new, |found| {
+                [
+                    Some(found.machine),
+                    found.account,
+                    found.model.map(|model| model.name),
+                ]
+                .into_iter()
+                .flatten()
+                .collect()
+            }))
     }
 
     pub(super) fn chosen(&self, task: &str, part: &str) -> Result<Vec<String>, Unsupported> {

@@ -16,6 +16,7 @@ use crate::{
     world::{FAILED, SECRET},
 };
 
+mod adapter;
 mod artifacts;
 mod briefs;
 mod browsers;

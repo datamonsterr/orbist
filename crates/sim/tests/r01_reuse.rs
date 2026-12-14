@@ -3,7 +3,6 @@ use orbist_protocol::Role;
 use orbist_sim::journey::{Action, Record};
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E03"]
 async fn bind_adapter_selection() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[
         ("view", Role::Phone),
@@ -74,7 +73,6 @@ async fn recover_adapter_receipt() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E07"]
 async fn reject_incompatible_adapter() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["no binding", "wrong pin", "foreign tailnet"] {
         let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;

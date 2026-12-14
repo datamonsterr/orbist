@@ -1,10 +1,12 @@
 mod adapters;
 mod comparison;
 mod disclosure;
+mod effects;
 mod endpoints;
 mod gate;
 mod hooks;
 mod models;
+mod placement;
 mod profile;
 mod provision;
 mod quota;
@@ -23,18 +25,23 @@ pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
 };
+pub use effects::{
+    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, effect, invoke,
+    reconcile,
+};
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use gate::{
-    Consent, Refused, Request, approve, commit, held_reason, hold, permit, policy_revision, queue,
-    queued, redeem, revise_policy, revoke_always, scope_of, withhold,
+    Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
+    policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
 };
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use profile::{Profile, payload};
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub use quota::{
-    Allowance, QuotaError, QuotaReader, Sample, allowance, charges, refresh_quota, report_quota,
-    spend,
+    Allowance, QuotaError, QuotaReader, Sample, allowance, charges, record_usage, refresh_quota,
+    report_quota, spend, unresolved_usage,
 };
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{

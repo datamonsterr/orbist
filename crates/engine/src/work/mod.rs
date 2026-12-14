@@ -1,21 +1,32 @@
 mod advice;
+mod browsers;
 mod conversations;
 mod crew;
 mod drift;
 mod evidence;
+mod heavy;
 mod inbox;
 mod intake;
+mod integrations;
 mod memory;
 mod notifications;
+mod preferences;
 mod projects;
 mod questions;
 mod registry;
+mod resources;
 mod retention;
 mod spec;
+mod spent;
+mod tools;
 mod turns;
 
 pub use advice::{
     Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
+};
+pub use browsers::{
+    Browser, BrowserError, BrowserState, Page, browse, browser_state, complete_sign_in, grant_site,
+    revoke_site,
 };
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
@@ -28,11 +39,18 @@ pub use drift::{Drift, Reading, Sources, spec_drift};
 pub use evidence::{
     Resume, evidence, finish_task, finished_tasks, intend_edit, record_check, require, resume_point,
 };
+pub use heavy::{
+    HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,
+};
 pub use inbox::{
     SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
 };
 pub use intake::{
     Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, submit, tasks,
+};
+pub use integrations::{
+    Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,
+    enable_integration, integration_actions, integration_health, invoke_integration,
 };
 pub use memory::{
     MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
@@ -42,19 +60,30 @@ pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
     publish, settle_notice,
 };
+pub use preferences::{Reach, approve_preference, preferences, undo_preference};
 pub use projects::{
-    Brief, Dispatch, Dispatched, Hold, brief, create_project, dispatch_task, grant, grants,
-    last_brief, restrict_project, retarget_project, start_task, task_summary,
+    Brief, Dispatch, Dispatched, Hold, assign_placed, brief, create_project, dispatch_task, grant,
+    grants, last_brief, restrict_project, retarget_project, revoke_grants, start_task,
+    task_summary,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
 pub use registry::{
     RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, register, registered,
     removal_scope, remove_project, run_git, select_repository,
 };
+pub use resources::{
+    Entry, Kind, Recalled, Skill, Source, enable_collection, home_instructions, recall_entries,
+    resolve_skills, save_entry,
+};
 pub use retention::{close_task, history_export, pin_task, retain_tasks};
 pub use spec::{
     Layout, Published, SpecError, layout, maintenance, private_instructions, publish_spec,
-    record_outcome, save_instructions, set_maintenance, spec_digest,
+    record_outcome, replace_spec, save_instructions, set_maintenance, spec_digest,
+};
+pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
+pub use tools::{
+    CommandRecord, LocalShell, Ran, Shell, Stop, ToolError, allow_commands, command_record,
+    run_command, withdraw_commands,
 };
 pub use turns::{
     Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,

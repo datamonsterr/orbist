@@ -1,7 +1,24 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use orbist_engine::{Provider, reconstruct};
-use orbist_fleet::TurnEvidence;
+mod support;
+
+use std::collections::BTreeMap;
+
+use orbist_domain::recovery::EffectOutcome;
+use orbist_engine::{
+    Provider,
+    execution::{
+        Admission, EffectError, EffectPhase, ExternalService, Refused, Request, commit, effect,
+        invoke, permit, policy_revision, reconcile,
+    },
+    reconstruct,
+};
+use orbist_fleet::{Coordinator, Durable, ReplicaError, TurnEvidence};
+use orbist_policy::{Operation, Permission};
+use orbist_store::{Change, Record, Scope, Store};
+use support::{home, scratch};
+
+const ACTION: &str = "git.push";
 
 fn evidence() -> TurnEvidence {
     TurnEvidence {
@@ -49,4 +66,209 @@ fn reconstruct_provider_context() {
             .unwrap()
             .exact_resume
     );
+}
+
+#[derive(Default)]
+struct Service {
+    calls: u32,
+    applied: bool,
+    fault: Option<Fault>,
+    unanswerable: bool,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum Fault {
+    DropCall,
+    LoseReply,
+}
+
+impl ExternalService for Service {
+    fn invoke(&mut self, _: &str, _: &str) -> Option<String> {
+        self.calls += 1;
+        if self.fault == Some(Fault::DropCall) {
+            return None;
+        }
+        self.applied = true;
+        (self.fault != Some(Fault::LoseReply)).then(|| "done".to_owned())
+    }
+
+    fn reconcile(&mut self, _: &str) -> (EffectOutcome, Option<String>) {
+        match (self.unanswerable, self.applied) {
+            (true, _) => (EffectOutcome::Uncertain, None),
+            (false, true) => (EffectOutcome::ConfirmedSuccess, Some("done".into())),
+            (false, false) => (EffectOutcome::ConfirmedNotApplied, None),
+        }
+    }
+}
+
+struct FailingJournal(Store);
+
+impl FailingJournal {
+    fn new(name: &str) -> Self {
+        let mut journal = store(name);
+        permit(&mut journal, ACTION, Permission::Allow).unwrap();
+        Self(journal)
+    }
+}
+
+impl Durable for FailingJournal {
+    fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+        Durable::records(&self.0, scope)
+    }
+
+    fn record(&mut self, _: &[Change]) -> Result<(), ReplicaError> {
+        Err(ReplicaError::Unreplicated)
+    }
+}
+
+fn store(name: &str) -> Store {
+    Store::open(&scratch(name).join("orbist.redb")).unwrap()
+}
+
+fn perform(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    service: &mut Service,
+    id: &str,
+) -> Result<String, EffectError> {
+    let peer = home.identity().clone();
+    permit_if_writable(journal);
+    let operation = Operation {
+        actor: "worker".into(),
+        project: "global".into(),
+        task: "t".into(),
+        attempt: "1".into(),
+        step: id.into(),
+        pin: peer.node_key.0.clone(),
+        selection: "local".into(),
+        action: ACTION.into(),
+        command_revision: 1,
+        inputs: BTreeMap::new(),
+        data_version: "1".into(),
+        scope: id.into(),
+        destination: "origin".into(),
+        policy_revision: policy_revision(journal, ACTION).unwrap(),
+        config_revision: 1,
+        secrets: BTreeMap::new(),
+    };
+    let request = Request {
+        effect: id,
+        operation: &operation,
+        peer: &peer,
+        now: 0,
+    };
+    match commit(journal, home, &request) {
+        Ok(Admission::Invoke(committed)) => invoke(journal, service, committed),
+        Ok(Admission::Recorded(result)) => Ok(result),
+        Err(Refused::Effect(error)) => Err(error),
+        Err(refused) => panic!("{refused}"),
+    }
+}
+
+fn permit_if_writable(journal: &mut impl Durable) {
+    let _unwritable = permit(journal, ACTION, Permission::Allow).is_err();
+}
+
+#[test]
+fn persist_effect_intent() {
+    let home = home(&scratch("intent-home"));
+    let mut service = Service::default();
+    assert!(matches!(
+        perform(
+            &mut FailingJournal::new("intent"),
+            &home,
+            &mut service,
+            "push-1"
+        ),
+        Err(EffectError::Journal(_))
+    ));
+    assert_eq!(service.calls, 0);
+}
+
+#[test]
+fn uncertain_effects_are_held_and_never_duplicated() {
+    let home = home(&scratch("held-home"));
+    let mut journal = store("effects");
+    let mut service = Service {
+        fault: Some(Fault::LoseReply),
+        unanswerable: true,
+        ..Service::default()
+    };
+    for _ in 0..2 {
+        assert!(matches!(
+            perform(&mut journal, &home, &mut service, "push-1"),
+            Err(EffectError::Held)
+        ));
+    }
+    assert!(matches!(
+        reconcile(&mut journal, &mut service, "push-1"),
+        Err(EffectError::Held)
+    ));
+    service.unanswerable = false;
+    reconcile(&mut journal, &mut service, "push-1").unwrap();
+    for _ in 0..2 {
+        assert_eq!(
+            perform(&mut journal, &home, &mut service, "push-1").unwrap(),
+            "done"
+        );
+    }
+    assert_eq!(service.calls, 1);
+    let journaled = effect(&journal, "push-1").unwrap().unwrap();
+    assert_eq!(
+        journaled.trail,
+        [EffectPhase::Intent, EffectPhase::Confirmed]
+    );
+}
+
+#[test]
+fn a_reconciled_absence_allows_exactly_one_retry() {
+    let home = home(&scratch("absent-home"));
+    let mut journal = store("absent");
+    let mut service = Service {
+        fault: Some(Fault::DropCall),
+        ..Service::default()
+    };
+    assert!(matches!(
+        perform(&mut journal, &home, &mut service, "pay"),
+        Err(EffectError::Held)
+    ));
+    reconcile(&mut journal, &mut service, "pay").unwrap();
+    service.fault = None;
+    perform(&mut journal, &home, &mut service, "pay").unwrap();
+    perform(&mut journal, &home, &mut service, "pay").unwrap();
+    assert_eq!(service.calls, 2);
+    assert_eq!(
+        effect(&journal, "pay").unwrap().unwrap().trail,
+        [
+            EffectPhase::Intent,
+            EffectPhase::Absent,
+            EffectPhase::Confirmed
+        ]
+    );
+}
+
+#[test]
+fn a_retry_that_loses_its_reply_is_held_again() {
+    let home = home(&scratch("lost-home"));
+    let mut journal = store("retry-lost");
+    let mut service = Service {
+        fault: Some(Fault::DropCall),
+        ..Service::default()
+    };
+    assert!(perform(&mut journal, &home, &mut service, "pay").is_err());
+    reconcile(&mut journal, &mut service, "pay").unwrap();
+    service.fault = Some(Fault::LoseReply);
+    for _ in 0..2 {
+        assert!(matches!(
+            perform(&mut journal, &home, &mut service, "pay"),
+            Err(EffectError::Held)
+        ));
+    }
+    assert_eq!(service.calls, 2);
+    reconcile(&mut journal, &mut service, "pay").unwrap();
+    assert_eq!(
+        perform(&mut journal, &home, &mut service, "pay").unwrap(),
+        "done"
+    );
+    assert_eq!(service.calls, 2);
 }

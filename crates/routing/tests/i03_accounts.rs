@@ -1,5 +1,6 @@
 #![allow(clippy::unwrap_used)]
 
+use orbist_routing::budget::{Budget, OverBudget};
 use orbist_routing::routes::{
     Job, Kind, Level, Mode, Rotation, Route, Rule, Stage, Table, execute, preview,
 };
@@ -123,4 +124,31 @@ fn preview_without_mutation() {
         assert_eq!(expected.executes.account, account);
         assert_eq!(actual, expected);
     }
+}
+
+#[test]
+fn allowance_boundaries() {
+    let budget = Budget {
+        limit: 100,
+        spent: 90,
+        reset: Some(7),
+    };
+    assert_eq!(budget.admit(9), Ok(()));
+    assert_eq!(budget.admit(10), Ok(()));
+    let over = |estimate, spent| {
+        Err(OverBudget {
+            estimate,
+            spent,
+            limit: 100,
+            reset: Some(7),
+        })
+    };
+    assert_eq!(budget.admit(11), over(11, 90));
+    assert_eq!(budget.admit(u64::MAX), over(u64::MAX, 90));
+    let spent = Budget {
+        spent: 100,
+        ..budget
+    };
+    assert_eq!(spent.admit(1), over(1, 100));
+    assert_eq!(spent.admit(0), over(0, 100));
 }

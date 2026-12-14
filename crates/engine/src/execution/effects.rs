@@ -1,11 +1,7 @@
 use orbist_domain::recovery::{EffectDecision, EffectOutcome, recover_effect};
-use orbist_store::{Change, Scope};
+use orbist_fleet::{Durable, ReplicaError};
+use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize};
-
-use crate::{
-    Durable, ReplicaError,
-    durable::{find, put},
-};
 
 pub trait ExternalService {
     fn invoke(&mut self, effect: &str, operation: &str) -> Option<String>;
@@ -62,10 +58,25 @@ pub enum Admission {
 }
 
 pub fn effect(journal: &impl Durable, id: &str) -> Result<Option<EffectRecord>, ReplicaError> {
-    find(journal, Scope::Effects, id)
+    journal
+        .records(Scope::Effects)?
+        .into_iter()
+        .find(|record| record.key == id)
+        .map(|record| serde_json::from_value(record.value))
+        .transpose()
+        .map_err(Into::into)
 }
 
-pub fn commit_intent(
+fn put(id: &str, record: &EffectRecord) -> Result<Change, ReplicaError> {
+    Ok(Change::Put(Record {
+        scope: Scope::Effects,
+        key: id.to_owned(),
+        updated_at: 0,
+        value: serde_json::to_value(record)?,
+    }))
+}
+
+pub(super) fn commit_intent(
     journal: &mut impl Durable,
     id: &str,
     operation: &str,
@@ -79,7 +90,7 @@ pub fn commit_intent(
                 result: None,
                 retrying: false,
             };
-            let mut changes = vec![put(Scope::Effects, id, &record, 0)?];
+            let mut changes = vec![put(id, &record)?];
             changes.extend_from_slice(alongside);
             journal.record(&changes)?;
             record
@@ -117,18 +128,6 @@ pub fn invoke(
         .ok_or(EffectError::Held)?;
     confirm(journal, &id, record, result.clone())?;
     Ok(result)
-}
-
-pub fn perform(
-    journal: &mut impl Durable,
-    service: &mut impl ExternalService,
-    id: &str,
-    operation: &str,
-) -> Result<String, EffectError> {
-    match commit_intent(journal, id, operation, &[])? {
-        Admission::Invoke(committed) => invoke(journal, service, committed),
-        Admission::Recorded(result) => Ok(result),
-    }
 }
 
 pub fn reconcile(
@@ -169,5 +168,5 @@ fn confirm(
 }
 
 fn save(journal: &mut impl Durable, id: &str, record: &EffectRecord) -> Result<(), ReplicaError> {
-    journal.record(&[put(Scope::Effects, id, record, 0)?])
+    journal.record(&[put(id, record)?])
 }

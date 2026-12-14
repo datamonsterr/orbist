@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use orbist_domain::tasks::TaskId;
 use orbist_engine::execution::{
     Refused, Request, Scrubber, held_reason, payload, policy_revision, redeem, setting,
 };
@@ -15,14 +16,18 @@ use crate::{
 };
 
 mod briefs;
+mod browsers;
 mod context;
 pub(crate) mod execution;
 pub(crate) mod fixes;
 mod notices;
 pub(crate) mod operations;
+mod placement;
+mod preferences;
 mod quota;
 pub(crate) mod recovery;
 pub(crate) mod settings;
+mod spent;
 pub(crate) mod steering;
 mod turns;
 mod work;
@@ -259,6 +264,7 @@ impl Sim {
         self.log_redemption(task)?;
         let journal = self.world.journal(device)?;
         let revision = policy_revision(&journal, effect).map_err(|_| FAILED)?;
+        self.world.operations.pin(effect, &peer.node_key.0);
         let operation = self.world.operations.operation(effect, revision);
         let request = Request {
             effect,
@@ -329,6 +335,7 @@ impl Sim {
                 if effect.starts_with(SECRET) && !self.redeem_secret(device, task, effect)? => {}
             Action::CreateProject(name, summary) => self.create_project(name, summary)?,
             Action::Turn(task, text) => self.turn(device, task, text)?,
+            Action::Require(task, need) if self.require_access(task, need) => {}
             Action::Require(task, criterion) => self.require(task, criterion)?,
             Action::Check(task, result)
                 if self
@@ -358,6 +365,30 @@ impl Sim {
             Action::Resolve(task, decision) if self.is_task(task) => {
                 self.remember(decision, "decision")?;
             }
+            Action::Suggest(tab, preference) => self.suggest(device, tab, preference)?,
+            Action::PromotePreference(preference) => {
+                self.world.prompts.push(preference.to_owned());
+            }
+            Action::Approve(preference, "personal") => {
+                self.promote_personal(device, preference)?;
+            }
+            Action::Grant(task, site) if site.starts_with("private") => {
+                self.grant_private_site(task, site)?;
+            }
+            Action::Browse(task, site) => self.browse(device, task, site)?,
+            Action::SignIn(account, "accept") => self.sign_in(device, account),
+            Action::Launch(task) if self.needs_access(task) => self.launch(task, None)?,
+            Action::Place(task, machine) => self.launch(task, Some(machine))?,
+            Action::Revoke(machine) if self.nodes.contains_key(machine) => {
+                orbist_engine::work::revoke_grants(&mut self.coordinator, machine)
+                    .map_err(|_| FAILED)?;
+            }
+            Action::Hold(task, "spent") => {
+                orbist_engine::work::hold_spent(&mut self.coordinator, &TaskId(task.to_owned()))
+                    .map_err(|_| FAILED)?;
+            }
+            Action::RaceAnswers(task, first, second) => self.race_answers(task, first, second)?,
+            Action::Replay(task) if self.answer_again(device, task)? => {}
             Action::Hold(task, _) => self.hold_task(task)?,
             Action::Launch(_) if !self.may_launch()? => {}
             Action::Quota(account, window, remaining) => {
@@ -506,7 +537,15 @@ impl Sim {
                 Ok(completed)
             }
             Record::Evidence(task) => self.evidence(task),
+            Record::Cookies(task) => self.browser_record(device, task, true),
+            Record::Frames(task) => self.browser_record(device, task, false),
+            Record::Owner(task) => Ok(self.owners(task)),
+            Record::Running => Ok(self.running_on(device)),
+            Record::Decisions => {
+                orbist_engine::work::spent_decisions(&self.coordinator).map_err(|_| FAILED)
+            }
             Record::Recall(name) => self.recalled(name),
+            Record::Preferences(name) => self.preferred(name),
             Record::Remaining(account) => self.remaining(account),
             Record::Charges(account) => self.charged(account),
             Record::ChangedFiles => Ok(world.fixes.changed.clone()),

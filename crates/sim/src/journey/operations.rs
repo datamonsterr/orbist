@@ -11,11 +11,18 @@ use crate::world::{FAILED, World};
 pub(crate) struct Operations {
     changes: BTreeMap<String, Vec<String>>,
     modes: BTreeMap<String, String>,
+    pins: BTreeMap<String, String>,
 }
 
 impl Operations {
     pub(crate) fn mode(&self, effect: &str) -> Option<&str> {
         self.modes.get(effect).map(String::as_str)
+    }
+
+    pub(crate) fn pin(&mut self, effect: &str, executor: &str) {
+        self.pins
+            .entry(effect.to_owned())
+            .or_insert_with(|| executor.to_owned());
     }
 
     pub(crate) fn operation(&self, effect: &str, policy_revision: u64) -> Operation {
@@ -27,7 +34,7 @@ impl Operations {
             task: "t".to_owned(),
             attempt: "1".to_owned(),
             step: effect.to_owned(),
-            pin: "node-worker".to_owned(),
+            pin: self.pins.get(effect).cloned().unwrap_or_default(),
             selection: "local".to_owned(),
             action: effect.to_owned(),
             command_revision: 1,
@@ -57,6 +64,13 @@ impl World {
         let mut journal = self.journal(device)?;
         tolerated(&execution::permit(&mut journal, effect, Permission::Ask))?;
         let revision = execution::policy_revision(&journal, effect).map_err(|_| FAILED)?;
+        let executor = ["worker", "left"]
+            .iter()
+            .find_map(|name| self.peers.get(*name))
+            .or_else(|| self.peers.get(&self.home))
+            .map(|peer| peer.node_key.0.clone())
+            .ok_or(FAILED)?;
+        self.operations.pin(effect, &executor);
         let current = self.operations.operation(effect, revision);
         let grant = Review::of(current.clone())
             .approve(&current, lifetime)

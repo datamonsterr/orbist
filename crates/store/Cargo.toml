@@ -15,7 +15,9 @@ thiserror = "2"
 
 [dev-dependencies]
 secrecy = "0.10"
+tempfile = "3"
 orbist-domain = { path = "../domain" }
 orbist-engine = { path = "../engine" }
+orbist-policy = { path = "../policy" }
 orbist-fleet = { path = "../fleet" }
 orbist-protocol = { path = "../protocol" }

@@ -1,7 +1,10 @@
+use std::collections::BTreeSet;
+
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::{PeerIdentity, QUOTA_READER, Refusal};
 use serde::{Deserialize, Serialize};
 
+use super::effects::effect;
 use crate::journal;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -26,6 +29,8 @@ struct Ledger {
     sample: Option<Sample>,
     fresh: bool,
     charges: Vec<String>,
+    #[serde(default)]
+    unresolved: BTreeSet<String>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -109,6 +114,18 @@ pub fn report_quota(
     Ok(store(journal, account, &ledger)?)
 }
 
+fn charge_once(ledger: &mut Ledger, charge: &str, amount: u64) -> bool {
+    if ledger.charges.iter().any(|known| known == charge) {
+        return false;
+    }
+    ledger.charges.push(charge.to_owned());
+    ledger.unresolved.remove(charge);
+    if let Some(sample) = &mut ledger.sample {
+        sample.remaining = sample.remaining.saturating_sub(amount);
+    }
+    true
+}
+
 pub fn spend(
     journal: &mut impl Durable,
     account: &str,
@@ -116,12 +133,34 @@ pub fn spend(
     amount: u64,
 ) -> Result<(), ReplicaError> {
     let mut ledger = ledger(journal, account)?;
-    if ledger.charges.iter().any(|known| known == charge) {
-        return Ok(());
+    if charge_once(&mut ledger, charge, amount) {
+        store(journal, account, &ledger)?;
     }
-    ledger.charges.push(charge.to_owned());
-    if let Some(sample) = &mut ledger.sample {
-        sample.remaining = sample.remaining.saturating_sub(amount);
+    Ok(())
+}
+
+pub fn record_usage(
+    journal: &mut impl Durable,
+    account: &str,
+    id: &str,
+    cost: Option<u64>,
+) -> Result<(), ReplicaError> {
+    let confirmed = effect(journal, id)?.is_some_and(|record| record.result.is_some());
+    let mut ledger = ledger(journal, account)?;
+    let changed = match cost {
+        Some(cost) if confirmed => charge_once(&mut ledger, id, cost),
+        _ if ledger.charges.iter().any(|known| known == id) => false,
+        _ => ledger.unresolved.insert(id.to_owned()),
+    };
+    if changed {
+        store(journal, account, &ledger)?;
     }
-    store(journal, account, &ledger)
+    Ok(())
+}
+
+pub fn unresolved_usage(
+    journal: &impl Durable,
+    account: &str,
+) -> Result<Vec<String>, ReplicaError> {
+    Ok(ledger(journal, account)?.unresolved.into_iter().collect())
 }

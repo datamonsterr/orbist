@@ -106,6 +106,30 @@ fn commit(
     machine.enter(Phase::Staged);
     machine.enter(Phase::Restarting);
     save(journal, name, machine)?;
+    restart(journal, name, machine, offered, host)
+}
+
+pub fn recover(
+    journal: &mut impl Durable,
+    name: &str,
+    host: &mut impl UpdateHost,
+) -> Result<(), UpdateError> {
+    let mut machine = load(journal, name)?;
+    match (machine.phase, machine.targeted()?) {
+        (Phase::Staged | Phase::Restarting, Some(target)) => {
+            restart(journal, name, &mut machine, &target, host)
+        }
+        _ => advance(journal, name, host),
+    }
+}
+
+fn restart(
+    journal: &mut impl Durable,
+    name: &str,
+    machine: &mut UpdateState,
+    offered: &ReleaseManifest,
+    host: &mut impl UpdateHost,
+) -> Result<(), UpdateError> {
     host.apply(&offered.version, InstallStep::Swap)?;
     host.apply(&offered.version, InstallStep::Migrate)?;
     host.apply(&offered.version, InstallStep::Health)?;

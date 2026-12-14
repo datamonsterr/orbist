@@ -6,7 +6,9 @@ use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-pub use install::{InstallError, InstallStep, advance, cancel, scheduled_check, update_now};
+pub use install::{
+    InstallError, InstallStep, advance, cancel, recover, scheduled_check, update_now,
+};
 pub use manifest::{Artifact, Change, ReleaseChannel, ReleaseManifest, release_version};
 pub use verify::Rejection;
 

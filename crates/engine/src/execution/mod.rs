@@ -134,8 +134,8 @@ pub use updates::{
     Artifact, Blocker, Change, Drain, InstallError, InstallOwner, InstallStep, Installation, Phase,
     Rejection, ReleaseChannel, ReleaseManifest, UpdateError, UpdateHost, UpdateState,
     advance as advance_update, cancel as cancel_update, check_updates, offer_release,
-    register_install, release_version, scheduled_check, select_channel, set_automatic, update_now,
-    update_state,
+    recover as recover_update, register_install, release_version, scheduled_check, select_channel,
+    set_automatic, update_now, update_state,
 };
 pub use usage::{Reporter, Usage};
 

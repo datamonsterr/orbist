@@ -2,7 +2,7 @@ use std::collections::BTreeSet;
 
 use orbist_engine::execution::{
     self, Blocker, Drain, InstallError, InstallOwner, InstallStep, Installation, ReleaseChannel,
-    UpdateHost, save_point, start_attempt,
+    UpdateError, UpdateHost, save_point, start_attempt,
 };
 use orbist_fleet::hex;
 use orbist_store::Store;
@@ -38,6 +38,9 @@ pub(crate) struct Rig {
     offered: Option<(String, String)>,
     faults: BTreeSet<String>,
     drain: Drain,
+    crash: Option<String>,
+    data: String,
+    backup: Option<String>,
 }
 
 impl UpdateHost for Rig {
@@ -73,7 +76,23 @@ impl UpdateHost for Rig {
         !self.has("incompatible records")
     }
 
-    fn apply(&mut self, _version: &str, _step: InstallStep<'_>) -> Result<(), InstallError> {
+    fn apply(&mut self, version: &str, step: InstallStep<'_>) -> Result<(), InstallError> {
+        let point = match step {
+            InstallStep::Stage(_) => {
+                self.backup = Some(self.data.clone());
+                "after staging"
+            }
+            InstallStep::Swap => "after atomic swap",
+            InstallStep::Migrate => {
+                version.clone_into(&mut self.data);
+                "during data migration"
+            }
+            InstallStep::Health => "before health confirmation",
+        };
+        if self.crash.as_deref() == Some(point) {
+            self.crash = None;
+            return Err(InstallError::Crashed);
+        }
         Ok(())
     }
 }
@@ -133,6 +152,13 @@ impl Rig {
     }
 }
 
+fn survive(outcome: &Result<(), UpdateError>) -> Result<(), Unsupported> {
+    match outcome {
+        Ok(()) | Err(UpdateError::Interrupted) => Ok(()),
+        Err(_) => Err(FAILED),
+    }
+}
+
 fn channel(name: &str) -> ReleaseChannel {
     if name == "alpha" {
         ReleaseChannel::Alpha
@@ -172,7 +198,8 @@ impl Sim {
             let disk = self.world.disks.get_mut(device).ok_or(FAILED)?;
             execution::register_install(&mut disk.store, device, installation)
                 .map_err(|_| FAILED)?;
-            self.world.rigs.entry(device.to_owned()).or_default();
+            let rig = self.world.rigs.entry(device.to_owned()).or_default();
+            version.clone_into(&mut rig.data);
             return Ok(true);
         }
         if !self.world.rigs.contains_key(device) {
@@ -194,6 +221,12 @@ impl Sim {
         let before = execution::update_state(journal, device).map_err(|_| FAILED)?;
         rig.drain = drain;
         match action {
+            Action::CrashAt(
+                point @ ("after staging"
+                | "after atomic swap"
+                | "during data migration"
+                | "before health confirmation"),
+            ) => rig.crash = Some(point.to_owned()),
             Action::Start(_, worker) if worker == device && !before.admits() => {}
             Action::Start(task, worker) if worker == device => {
                 start_attempt(&mut shared, task).map_err(|_| FAILED)?;
@@ -203,7 +236,7 @@ impl Sim {
                 save_point(&mut shared, task, "checkpoint").map_err(|_| FAILED)?;
             }
             Action::Updater("continue") => {
-                execution::advance_update(journal, device, rig).map_err(|_| FAILED)?;
+                survive(&execution::advance_update(journal, device, rig))?;
             }
             Action::Updater("cancel") => {
                 execution::cancel_update(journal, device).map_err(|_| FAILED)?;
@@ -223,10 +256,10 @@ impl Sim {
                 execution::check_updates(journal, device).map_err(|_| FAILED)?;
             }
             Action::Updater("update now") => {
-                execution::update_now(journal, device, rig).map_err(|_| FAILED)?;
+                survive(&execution::update_now(journal, device, rig))?;
             }
             Action::Updater("scheduled check") => {
-                execution::scheduled_check(journal, device, rig).map_err(|_| FAILED)?;
+                survive(&execution::scheduled_check(journal, device, rig))?;
             }
             Action::Updater("enable automatic installation") => {
                 execution::set_automatic(journal, device, true).map_err(|_| FAILED)?;
@@ -245,6 +278,28 @@ impl Sim {
             self.restart_service("update")?;
         }
         Ok(true)
+    }
+
+    pub(crate) fn recover_update(&mut self, device: &str) -> Result<(), Unsupported> {
+        if !self.world.rigs.contains_key(device) {
+            return Ok(());
+        }
+        let drain = self.drain_state(device)?;
+        let (Some(rig), Some(disk)) = (
+            self.world.rigs.get_mut(device),
+            self.world.disks.get_mut(device),
+        ) else {
+            return Ok(());
+        };
+        rig.drain = drain;
+        let journal = &mut disk.store;
+        let before = execution::update_state(journal, device).map_err(|_| FAILED)?;
+        survive(&execution::recover_update(journal, device, rig))?;
+        let after = execution::update_state(journal, device).map_err(|_| FAILED)?;
+        if device == self.home && after.installation.version != before.installation.version {
+            self.restart_service("update")?;
+        }
+        Ok(())
     }
 
     fn drain_state(&self, device: &str) -> Result<Drain, Unsupported> {
@@ -303,6 +358,15 @@ impl Sim {
                     .filter(|from| from.starts_with(task))
                     .collect())
             }));
+        }
+        if matches!(record, Record::UpdateData) {
+            return Some(Ok(self
+                .world
+                .rigs
+                .get(device)
+                .into_iter()
+                .flat_map(|rig| [rig.data.clone(), "compatible".to_owned()])
+                .collect()));
         }
         let field: fn(execution::UpdateState) -> Vec<String> = match record {
             Record::OrbistVersion => |machine| vec![machine.installation.version],

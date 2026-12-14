@@ -202,6 +202,11 @@ impl Sim {
     }
 
     pub fn restart(&mut self, name: &str) {
+        self.boot(name);
+        let _unrecovered = self.recover_update(name).is_err();
+    }
+
+    fn boot(&mut self, name: &str) {
         self.world.set_running(name, true);
         self.world.service.recover(name);
         if let Some(node) = self.nodes.get_mut(name) {

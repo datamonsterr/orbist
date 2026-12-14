@@ -261,7 +261,6 @@ async fn defer_unsafe_swap() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E25"]
 async fn recover_interrupted_install() -> Result {
     for point in [
         "after staging",

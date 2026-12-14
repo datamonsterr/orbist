@@ -10,12 +10,12 @@ use orbist_protocol::{
     NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress, ProtocolError, ProtocolVersion,
     Refusal, Role, Timestamp, Transcript, negotiate, nonce,
 };
-use orbist_store::{Change, Store, StoreError};
+use orbist_store::{Change, StoreError};
 use serde::{Deserialize, Serialize};
 use subtle::ConstantTimeEq;
 
 use crate::{
-    CAPABILITIES, PROGRESS_STEPS,
+    CAPABILITIES, Durable, PROGRESS_STEPS, ReplicaError,
     persisted::{self, Member, OfferRecord},
 };
 
@@ -66,7 +66,8 @@ pub struct Coordinator {
     offers: BTreeMap<[u8; 32], OfferRecord>,
     members: BTreeMap<NodeKey, Member>,
     assignments: BTreeMap<AttemptRef, Assignment>,
-    store: Option<Store>,
+    store: Option<Box<dyn Durable>>,
+    standbys: Vec<HomePin>,
     clock: Timestamp,
 }
 
@@ -80,6 +81,7 @@ impl Coordinator {
             members: BTreeMap::new(),
             assignments: BTreeMap::new(),
             store: None,
+            standbys: Vec::new(),
             clock: Timestamp(0),
         }
     }
@@ -87,14 +89,32 @@ impl Coordinator {
     pub fn restore(
         identity: PeerIdentity,
         address: SocketAddr,
-        store: Store,
-    ) -> Result<Self, StoreError> {
+        store: impl Durable + 'static,
+    ) -> Result<Self, ReplicaError> {
         let mut coordinator = Self::new(identity, address);
         coordinator.offers = persisted::offers(&store)?;
         coordinator.members = persisted::members(&store)?;
         coordinator.assignments = persisted::assignments(&store)?;
-        coordinator.store = Some(store);
+        coordinator.store = Some(Box::new(store));
         Ok(coordinator)
+    }
+
+    pub fn set_standbys(&mut self, standbys: Vec<HomePin>) {
+        self.standbys = standbys;
+    }
+
+    fn welcome(&self, advertisement: Advertisement, role: Role) -> Result<Message, Refusal> {
+        let generation = self
+            .store
+            .as_ref()
+            .map_or(Some(0), |store| store.authority())
+            .ok_or(Refusal::StaleGeneration)?;
+        Ok(Message::Welcome {
+            advertisement,
+            role,
+            generation,
+            standbys: self.standbys.clone(),
+        })
     }
 
     pub fn issue_offer(
@@ -302,10 +322,7 @@ impl Coordinator {
         if let Some(member) = member.filter(|_| retry) {
             let role = member.role;
             self.admit(session, &advertisement);
-            return Ok(Message::Welcome {
-                advertisement,
-                role,
-            });
+            return self.welcome(advertisement, role);
         }
         let mut offer = offer.clone();
         offer.used_by = Some(node.clone());
@@ -325,10 +342,7 @@ impl Coordinator {
         self.offers.insert(accept.offer_id, offer);
         self.members.insert(node, member);
         self.admit(session, &advertisement);
-        Ok(Message::Welcome {
-            advertisement,
-            role: accept.role,
-        })
+        self.welcome(advertisement, accept.role)
     }
 
     fn authenticate(
@@ -359,10 +373,7 @@ impl Coordinator {
             .ok_or(Refusal::MajorOutOfWindow)?;
         member.last_seen = now;
         self.admit(session, &advertisement);
-        Ok(Message::Welcome {
-            advertisement,
-            role: assigned,
-        })
+        self.welcome(advertisement, assigned)
     }
 
     fn verify(
@@ -499,9 +510,9 @@ impl Coordinator {
         Ok(())
     }
 
-    fn commit(&self, changes: &[Change]) -> Result<(), StoreError> {
-        match &self.store {
-            Some(store) if !changes.is_empty() => store.apply(changes),
+    fn commit(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+        match &mut self.store {
+            Some(store) if !changes.is_empty() => store.record(changes),
             _ => Ok(()),
         }
     }
@@ -548,7 +559,7 @@ impl Coordinator {
     }
 }
 
-fn unavailable(_: StoreError) -> Refusal {
+fn unavailable<E>(_: E) -> Refusal {
     Refusal::StorageUnavailable
 }
 
@@ -560,4 +571,6 @@ pub enum CoordinatorError {
     Failed(ProtocolError),
     #[error(transparent)]
     Store(#[from] StoreError),
+    #[error(transparent)]
+    Durability(#[from] ReplicaError),
 }

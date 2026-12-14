@@ -1,0 +1,77 @@
+use orbist_store::Scope;
+use serde::{Deserialize, Serialize};
+
+use crate::{
+    Durable, ReplicaError,
+    durable::{find, put},
+};
+
+#[derive(Debug, thiserror::Error)]
+pub enum OrderError {
+    #[error("no such approval")]
+    Unknown,
+    #[error("the approval was revoked")]
+    Revoked,
+    #[error("the approval was already used")]
+    Spent,
+    #[error("the operation is outside the approved scope")]
+    OutOfScope,
+    #[error(transparent)]
+    Durability(#[from] ReplicaError),
+}
+
+#[derive(Serialize, Deserialize)]
+struct Approval {
+    scope: String,
+    spent: bool,
+    revoked: bool,
+}
+
+pub fn accept_request(
+    log: &mut impl Durable,
+    request: &str,
+    text: &str,
+) -> Result<(), ReplicaError> {
+    log.record(&[put(Scope::Requests, request, &text, 0)?])
+}
+
+pub fn request(log: &impl Durable, request: &str) -> Result<Option<String>, ReplicaError> {
+    find(log, Scope::Requests, request)
+}
+
+pub fn approve(log: &mut impl Durable, approval: &str, scope: &str) -> Result<(), ReplicaError> {
+    let record = Approval {
+        scope: scope.to_owned(),
+        spent: false,
+        revoked: false,
+    };
+    save(log, approval, &record)
+}
+
+pub fn revoke(log: &mut impl Durable, approval: &str) -> Result<(), OrderError> {
+    let mut record = load(log, approval)?;
+    record.revoked = true;
+    Ok(save(log, approval, &record)?)
+}
+
+pub fn spend(log: &mut impl Durable, approval: &str, operation: &str) -> Result<(), OrderError> {
+    let mut record = load(log, approval)?;
+    if record.revoked {
+        Err(OrderError::Revoked)
+    } else if record.spent {
+        Err(OrderError::Spent)
+    } else if record.scope != operation {
+        Err(OrderError::OutOfScope)
+    } else {
+        record.spent = true;
+        Ok(save(log, approval, &record)?)
+    }
+}
+
+fn load(log: &impl Durable, approval: &str) -> Result<Approval, OrderError> {
+    find(log, Scope::Approvals, approval)?.ok_or(OrderError::Unknown)
+}
+
+fn save(log: &mut impl Durable, approval: &str, record: &Approval) -> Result<(), ReplicaError> {
+    log.record(&[put(Scope::Approvals, approval, record, 0)?])
+}

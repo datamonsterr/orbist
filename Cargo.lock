@@ -1702,9 +1702,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbist-engine"
+version = "0.1.0"
+dependencies = [
+ "orbist-fleet",
+]
+
+[[package]]
 name = "orbist-fleet"
 version = "0.1.0"
 dependencies = [
+ "base64 0.22.1",
  "orbist-domain",
  "orbist-net",
  "orbist-protocol",

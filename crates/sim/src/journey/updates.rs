@@ -1,10 +1,11 @@
 use std::collections::BTreeSet;
 
 use orbist_engine::execution::{
-    self, Blocker, Drain, InstallError, InstallOwner, InstallStep, Installation, ReleaseChannel,
-    UpdateError, UpdateHost, save_point, start_attempt,
+    self, Attestation, Blocker, Drain, InstallError, InstallOwner, InstallStep, Installation,
+    Peers, Proposal, ProposalRefusal, ReleaseChannel, UpdateConsent, UpdateError, UpdateHost,
+    save_point, start_attempt,
 };
-use orbist_fleet::hex;
+use orbist_fleet::{Durable, hex};
 use orbist_store::Store;
 use serde_json::json;
 use sha2::{Digest, Sha256};
@@ -12,7 +13,7 @@ use sha2::{Digest, Sha256};
 use super::{Action, Record, Unsupported};
 use crate::{
     Sim,
-    world::{FAILED, Scratch},
+    world::{FAILED, Scratch, World},
 };
 
 const BASE: &str = "https://datamonsterr.github.io/orbist/";
@@ -42,6 +43,7 @@ pub(crate) struct Rig {
     data: String,
     backup: Option<String>,
     unopened: bool,
+    placed: Vec<String>,
 }
 
 impl UpdateHost for Rig {
@@ -69,7 +71,7 @@ impl UpdateHost for Rig {
     }
 
     fn metadata_signed(&self, _manifest: &str) -> bool {
-        !self.has("unsigned metadata")
+        !self.has("unsigned metadata") && !self.has("invalid local signature")
     }
 
     fn platform_signed(&self, _payload: &[u8]) -> bool {
@@ -173,6 +175,58 @@ impl Rig {
     }
 }
 
+struct Crew<'a> {
+    world: &'a mut World,
+}
+
+impl Peers for Crew<'_> {
+    fn reachable(&mut self, member: &str) -> bool {
+        self.world.connected(&self.world.home, member)
+    }
+
+    fn quorum_without(&mut self, member: &str) -> bool {
+        self.world
+            .rigs
+            .keys()
+            .any(|peer| peer != member && self.world.connected(&self.world.home, peer))
+    }
+
+    fn propose(&mut self, member: &str, proposal: &Proposal) -> Result<(), ProposalRefusal> {
+        let (Some(rig), Some(disk)) = (
+            self.world.rigs.get_mut(member),
+            self.world.disks.get_mut(member),
+        ) else {
+            return Err(ProposalRefusal::Incomplete);
+        };
+        let consent = if rig.has("unauthorized coordinator") {
+            UpdateConsent::UnknownCoordinator
+        } else if rig.has("worker permission revoked") {
+            UpdateConsent::Revoked
+        } else if rig.has("worker refused") {
+            UpdateConsent::Declined
+        } else {
+            UpdateConsent::Granted
+        };
+        let seen = proposal.epoch + u64::from(rig.has("stale coordinator epoch"));
+        execution::accept_proposal(&mut disk.store, member, proposal, consent, seen, rig)
+            .unwrap_or(Err(ProposalRefusal::Incomplete))
+    }
+
+    fn attest(&mut self, member: &str) -> Option<Attestation> {
+        let rig = self.world.rigs.get(member)?;
+        let disk = self.world.disks.get(member)?;
+        let installed = execution::update_state(&disk.store, member)
+            .ok()?
+            .installation;
+        Some(Attestation {
+            version: installed.version,
+            channel: installed.channel,
+            fresh: !rig.has("stale attestation"),
+            authentic: !rig.has("unauthenticated attestation"),
+        })
+    }
+}
+
 fn survive(outcome: &Result<(), UpdateError>) -> Result<(), Unsupported> {
     match outcome {
         Ok(()) | Err(UpdateError::Interrupted) => Ok(()),
@@ -208,19 +262,7 @@ impl Sim {
         action: Action<'_>,
     ) -> Result<bool, Unsupported> {
         if let Action::Installed(version, name, install_owner) = action {
-            let installation = Installation {
-                version: version.to_owned(),
-                channel: channel(name),
-                owner: owner(install_owner),
-            };
-            if !self.world.disks.contains_key(device) {
-                self.world.disks.insert(device.to_owned(), Disk::create()?);
-            }
-            let disk = self.world.disks.get_mut(device).ok_or(FAILED)?;
-            execution::register_install(&mut disk.store, device, installation)
-                .map_err(|_| FAILED)?;
-            let rig = self.world.rigs.entry(device.to_owned()).or_default();
-            version.clone_into(&mut rig.data);
+            self.install_rig(device, version, name, install_owner)?;
             return Ok(true);
         }
         if !self.world.rigs.contains_key(device) {
@@ -229,6 +271,16 @@ impl Sim {
         if let Action::Release("deploy", _) = action {
             self.act("home", Action::Grant("app", "deploy"))?;
             return Ok(false);
+        }
+        if let Action::Start(task, worker) = action
+            && worker != self.home
+            && self.world.rigs.contains_key(worker)
+        {
+            return self.place(task, worker);
+        }
+        if let Action::Updater(command @ ("update fleet" | "recheck fleet")) = action {
+            self.fleet(device, command)?;
+            return Ok(true);
         }
         let drain = self.drain_state(device)?;
         let mut shared = self.world.journal(&self.world.home)?;
@@ -296,9 +348,90 @@ impl Sim {
         }
         let after = execution::update_state(journal, device).map_err(|_| FAILED)?;
         if device == self.home && after.installation.version != before.installation.version {
+            self.await_workers()?;
             self.restart_service("update")?;
         }
         Ok(true)
+    }
+
+    fn install_rig(
+        &mut self,
+        device: &str,
+        version: &str,
+        name: &str,
+        install_owner: &str,
+    ) -> Result<(), Unsupported> {
+        let installation = Installation {
+            version: version.to_owned(),
+            channel: channel(name),
+            owner: owner(install_owner),
+        };
+        if !self.world.disks.contains_key(device) {
+            self.world.disks.insert(device.to_owned(), Disk::create()?);
+        }
+        let disk = self.world.disks.get_mut(device).ok_or(FAILED)?;
+        execution::register_install(&mut disk.store, device, installation).map_err(|_| FAILED)?;
+        let rig = self.world.rigs.entry(device.to_owned()).or_default();
+        version.clone_into(&mut rig.data);
+        Ok(())
+    }
+
+    fn place(&mut self, task: &str, worker: &str) -> Result<bool, Unsupported> {
+        let home = self.world.disks.get(&self.home).ok_or(FAILED)?;
+        let admitted = execution::update_state(&home.store, &self.home)
+            .map_err(|_| FAILED)?
+            .places(worker);
+        if !admitted {
+            return Ok(true);
+        }
+        if let Some(rig) = self.world.rigs.get_mut(worker) {
+            rig.placed.push(task.to_owned());
+        }
+        Ok(false)
+    }
+
+    fn await_workers(&mut self) -> Result<(), Unsupported> {
+        let home = self.home.clone();
+        let members: Vec<String> = self.world.rigs.keys().cloned().collect();
+        let mut disk = self.world.disks.remove(&home).ok_or(FAILED)?;
+        let mut peers = Crew {
+            world: &mut self.world,
+        };
+        let outcome = execution::await_returning(&mut disk.store, &home, &members, &mut peers);
+        self.world.disks.insert(home, disk);
+        outcome.map_err(|_| FAILED)
+    }
+
+    fn fleet(&mut self, device: &str, command: &str) -> Result<(), Unsupported> {
+        let home = self.home.clone();
+        let members: Vec<String> = self.world.rigs.keys().cloned().collect();
+        let epoch = self.world.journal(&home)?.authority().ok_or(FAILED)?;
+        let mut disk = self.world.disks.remove(device).ok_or(FAILED)?;
+        let mut host = self.world.rigs.remove(device).ok_or(FAILED)?;
+        let before = execution::update_state(&disk.store, device).map_err(|_| FAILED)?;
+        let mut peers = Crew {
+            world: &mut self.world,
+        };
+        let outcome = if command == "update fleet" {
+            execution::roll_fleet(
+                &mut disk.store,
+                device,
+                &members,
+                epoch,
+                &mut host,
+                &mut peers,
+            )
+        } else {
+            execution::recheck_fleet(&mut disk.store, device, &mut peers)
+        };
+        let after = execution::update_state(&disk.store, device).map_err(|_| FAILED)?;
+        self.world.disks.insert(device.to_owned(), disk);
+        self.world.rigs.insert(device.to_owned(), host);
+        outcome.map_err(|_| FAILED)?;
+        if device == home && after.installation.version != before.installation.version {
+            self.restart_service("update")?;
+        }
+        Ok(())
     }
 
     pub(crate) fn recover_update(&mut self, device: &str) -> Result<(), Unsupported> {
@@ -361,12 +494,21 @@ impl Sim {
         record: Record<'_>,
     ) -> Option<Result<Vec<String>, Unsupported>> {
         let disk = self.world.disks.get(device)?;
+        if matches!(record, Record::Running) && device != self.home {
+            return Some(Ok(self
+                .world
+                .rigs
+                .get(device)
+                .into_iter()
+                .flat_map(|rig| rig.placed.clone())
+                .collect()));
+        }
         if matches!(record, Record::Running) {
             return Some(self.world.journal(&self.world.home).and_then(|journal| {
                 Ok(execution::attempts(&journal)
                     .map_err(|_| FAILED)?
                     .into_iter()
-                    .filter(|known| !known.finished && device == self.home)
+                    .filter(|known| !known.finished)
                     .map(|known| known.task)
                     .collect())
             }));
@@ -400,6 +542,7 @@ impl Sim {
             Record::OrbistVersion => |machine| vec![machine.installation.version],
             Record::UpdateStatus => |machine| machine.status,
             Record::UpdateEvents => |machine| machine.events,
+            Record::UpdateRollout => |machine| machine.rollout,
             Record::UpdateCard(_) => |_| Vec::new(),
             _ => return None,
         };

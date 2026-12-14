@@ -354,7 +354,6 @@ async fn fence_unsafe_reader() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E28"]
 async fn roll_authorized_fleet() -> Result {
     let mut sim = offered().await?;
     sim.act("home", Action::Updater("update fleet"))?;
@@ -382,7 +381,6 @@ async fn roll_authorized_fleet() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E29"]
 async fn refuse_fleet_proposal() -> Result {
     for fault in [
         "unauthorized coordinator",
@@ -404,7 +402,6 @@ async fn refuse_fleet_proposal() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E30"]
 async fn recheck_returning_worker() -> Result {
     for (version, channel, reason) in [
         ("v1.9.0", "stable", "older"),

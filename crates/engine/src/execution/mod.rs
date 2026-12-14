@@ -131,11 +131,12 @@ pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use units::{Platform, Unit, service_unit};
 pub use updates::{
-    Artifact, Blocker, Change, Drain, InstallError, InstallOwner, InstallStep, Installation, Phase,
-    Rejection, ReleaseChannel, ReleaseManifest, UpdateError, UpdateHost, UpdateState,
-    advance as advance_update, cancel as cancel_update, check_updates, offer_release,
-    recover as recover_update, register_install, release_version, scheduled_check, select_channel,
-    set_automatic, update_now, update_state,
+    Artifact, Attestation, Blocker, Change, Drain, InstallError, InstallOwner, InstallStep,
+    Installation, Peers, Phase, Proposal, ProposalRefusal, Rejection, ReleaseChannel,
+    ReleaseManifest, UpdateConsent, UpdateError, UpdateHost, UpdateState, accept_proposal,
+    advance as advance_update, await_returning, cancel as cancel_update, check_updates,
+    offer_release, recheck_fleet, recover as recover_update, register_install, release_version,
+    roll_fleet, scheduled_check, select_channel, set_automatic, update_now, update_state,
 };
 pub use usage::{Reporter, Usage};
 

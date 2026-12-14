@@ -1,3 +1,4 @@
+mod fleet;
 mod install;
 mod manifest;
 mod verify;
@@ -6,6 +7,10 @@ use orbist_fleet::{Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+pub use fleet::{
+    Attestation, Peers, Proposal, ProposalRefusal, UpdateConsent, accept_proposal, await_returning,
+    recheck_fleet, roll_fleet,
+};
 pub use install::{
     InstallError, InstallStep, advance, cancel, recover, scheduled_check, update_now,
 };
@@ -147,6 +152,8 @@ pub struct UpdateState {
     offered: Option<String>,
     target: Option<String>,
     blocked: Vec<String>,
+    pub rollout: Vec<String>,
+    absent: Vec<String>,
 }
 
 impl UpdateState {
@@ -166,6 +173,11 @@ impl UpdateState {
             self.phase,
             Phase::Draining | Phase::Staged | Phase::Restarting | Phase::Healthy | Phase::Stranded
         )
+    }
+
+    #[must_use]
+    pub fn places(&self, member: &str) -> bool {
+        !self.absent.iter().any(|absent| absent == member)
     }
 
     fn defer(&mut self, blocker: Blocker) {

@@ -2,6 +2,7 @@ mod advice;
 mod artifacts;
 mod browsers;
 mod conversations;
+mod copies;
 mod crew;
 mod drift;
 mod evidence;
@@ -37,6 +38,7 @@ pub use browsers::{
 pub use conversations::{
     Session, instruct, instructions, replace_session, select, selected, session,
 };
+pub use copies::{Unprepared, isolate_copy, prepare_copy};
 pub use crew::{
     CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, reviews,
     revise_plan, run_plan,

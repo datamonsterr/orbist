@@ -1,10 +1,12 @@
 use orbist_engine::execution::{
     self, Blocked, Context, Gauge, Harness, Model, Preset, Priority, TELEMETRY_FRESH_SECS,
     TELEMETRY_PROTOCOL, TelemetryReport, Urgency, WorkKind, acknowledge_setting, backlog, capacity,
-    context, demand, pending_setting, refresh_models, report_telemetry, reservations, routed,
-    select_model, set_backlog, set_capacity, set_context, set_demand, set_terms, terms,
+    context, demand, held_reason, pending_setting, refresh_models, report_telemetry, reservations,
+    routed, select_model, set_backlog, set_capacity, set_context, set_demand, set_terms, terms,
 };
 
+use orbist_domain::tasks::TaskId;
+use orbist_engine::work::{Unprepared, prepare_copy};
 use orbist_net::Transport;
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 
@@ -98,6 +100,10 @@ impl Sim {
             Action::Batch(tasks) => self.batch(tasks)?,
             Action::Slots(machine, value) => self.slots(machine, value)?,
             Action::Prepare(task) if device == self.home => self.prepare(task)?,
+            Action::Prepare(task) if self.world.faults.contains_key(device) => {
+                self.fail_preparation(device, task)?;
+            }
+            Action::Release(_, task) if self.held(task)? => {}
             Action::Flood(name) => self.flood(name)?,
             Action::Apply(_) => {
                 self.world.faults.remove(device);
@@ -334,6 +340,23 @@ impl Sim {
             }
         };
         Ok(vec![total.to_string()])
+    }
+
+    fn fail_preparation(&mut self, device: &str, task: &str) -> Result<(), Unsupported> {
+        let reason = match self.world.faults.get(device).map(String::as_str) {
+            Some("full disk") => Unprepared::DiskFull,
+            Some("incompatible worker") => Unprepared::Incompatible,
+            Some("offline") => Unprepared::Offline,
+            _ => return Err(Unsupported("preparation fault")),
+        };
+        prepare_copy(&mut self.coordinator, &TaskId(task.to_owned()), Err(reason))
+            .map(drop)
+            .map_err(|_| FAILED)
+    }
+
+    fn held(&self, task: &str) -> Result<bool, Unsupported> {
+        let journal = self.world.journal(&self.world.home)?;
+        Ok(held_reason(&journal, task).map_err(|_| FAILED)?.is_some())
     }
 
     pub(super) fn slots(&mut self, machine: &str, value: &str) -> Result<(), Unsupported> {

@@ -129,7 +129,6 @@ async fn deduplicate_outside_intake() -> Result<(), Box<dyn std::error::Error>> 
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E14"]
 async fn lose_delivery_worker() -> Result<(), Box<dyn std::error::Error>> {
     for fault in ["full disk", "incompatible worker", "offline"] {
         let mut sim = support::fleet(&[("worker", Role::Worker), ("forge", Role::Worker)]).await?;

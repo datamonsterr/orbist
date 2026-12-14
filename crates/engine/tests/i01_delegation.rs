@@ -7,6 +7,7 @@ use orbist_domain::{
     projects::{NavigationTarget, ProjectId},
     tasks::{AttemptId, AttemptRef, TaskId},
 };
+use orbist_engine::work::{Unprepared, isolate_copy, prepare_copy};
 use orbist_engine::{
     execution,
     work::{self, Outcome, Report, SubmitError, Unusable},
@@ -453,4 +454,61 @@ fn task_command_limits() {
     assert_eq!(record.stopped, Some(work::Stop::Withdrawn));
     assert_eq!(record.outputs.len(), 3);
     assert!(!format!("{record:?}").contains("canary"));
+}
+
+fn git_in(directory: &std::path::Path, arguments: &[&str]) {
+    let status = std::process::Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args([
+            "-c",
+            "user.name=test",
+            "-c",
+            "user.email=test@example.invalid",
+        ])
+        .args(arguments)
+        .status()
+        .unwrap();
+    assert!(status.success());
+}
+
+#[test]
+fn copies_keep_both_edits_and_recover_a_failed_preparation() {
+    let root = scratch("copies");
+    let repository = root.join("repository");
+    std::fs::create_dir_all(&repository).unwrap();
+    git_in(&repository, &["init", "-q"]);
+    git_in(
+        &repository,
+        &["commit", "-q", "--allow-empty", "-m", "base"],
+    );
+    let copies = root.join("copies");
+    std::fs::create_dir_all(&copies).unwrap();
+    let (first, second) = (TaskId("a".into()), TaskId("b".into()));
+    let left = isolate_copy(&repository, &copies, &first).unwrap();
+    std::fs::write(left.join("main.rs"), "first").unwrap();
+
+    std::fs::write(copies.join("b"), "occupied").unwrap();
+    let mut home = home(&scratch("copies-home"));
+    let failed = isolate_copy(&repository, &copies, &second);
+    assert_eq!(failed, Err(Unprepared::Failed));
+    assert_eq!(prepare_copy(&mut home, &second, failed).unwrap(), None);
+
+    std::fs::remove_file(copies.join("b")).unwrap();
+    let retried = isolate_copy(&repository, &copies, &second);
+    let right = prepare_copy(&mut home, &second, retried).unwrap().unwrap();
+    std::fs::write(right.join("main.rs"), "second").unwrap();
+    assert_eq!(isolate_copy(&repository, &copies, &first), Ok(left.clone()));
+    assert_eq!(
+        std::fs::read_to_string(left.join("main.rs")).unwrap(),
+        "first"
+    );
+    assert_eq!(
+        std::fs::read_to_string(right.join("main.rs")).unwrap(),
+        "second"
+    );
+    assert_eq!(
+        isolate_copy(&repository, &copies, &TaskId("../escape".into())),
+        Err(Unprepared::Failed)
+    );
 }

@@ -123,7 +123,6 @@ async fn protect_reserved_accounts() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E32"]
 async fn replay_account_order() -> Result {
     let keys = [
         ("burn", "1", "5"),

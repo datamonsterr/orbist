@@ -1,5 +1,6 @@
 mod advice;
 mod artifacts;
+mod automation;
 mod browsers;
 mod conversations;
 mod copies;
@@ -30,6 +31,10 @@ pub use advice::{
 pub use artifacts::{
     ArtifactError, Installed, Manifest, install_artifact, read_confined, release_artifact,
     share_artifact, snapshot, stage_chunk,
+};
+pub use automation::{
+    DeclaredRule, RuleError, approve_rule, effective_rule, pause_all, pause_rule, preview,
+    run_history, schedule, tick,
 };
 pub use browsers::{
     Browser, BrowserError, BrowserState, Page, browse, browser_holder, browser_state,

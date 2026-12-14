@@ -3,6 +3,7 @@ use gpui::{
     SharedString, Stateful, StatefulInteractiveElement, Styled, div, px, svg,
 };
 
+use crate::cues::Cue;
 use crate::theme;
 
 pub fn size_of(points: f32) -> gpui::Rems {
@@ -76,6 +77,26 @@ pub fn dot(color: gpui::Hsla, size: f32) -> AnyElement {
         .rounded_full()
         .bg(color)
         .into_any_element()
+}
+
+pub fn mark(cue: Cue, color: gpui::Hsla, size: f32) -> AnyElement {
+    let ring = || {
+        div()
+            .flex_none()
+            .size(px(size))
+            .rounded_full()
+            .border_1()
+            .border_color(color)
+    };
+    match cue {
+        Cue::Solid => dot(color, size),
+        Cue::Ring => ring().into_any_element(),
+        Cue::Dashed => ring().border_dashed().into_any_element(),
+        Cue::Check => icon("check", size + 4.0, color).into_any_element(),
+        Cue::Cross => icon("x", size + 4.0, color).into_any_element(),
+        Cue::Alert => icon("alert", size + 4.0, color).into_any_element(),
+        Cue::Pause => icon("pause", size + 4.0, color).into_any_element(),
+    }
 }
 
 pub fn mono(text: impl Into<SharedString>, size: f32) -> Div {

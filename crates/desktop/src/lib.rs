@@ -9,6 +9,7 @@ pub mod assets;
 pub mod brand;
 pub mod card;
 pub mod cases;
+pub mod cues;
 pub mod deck;
 pub mod fixture;
 pub mod fixture_settings;

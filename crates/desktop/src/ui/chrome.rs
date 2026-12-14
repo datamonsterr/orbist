@@ -6,9 +6,11 @@ use gpui_component::TitleBar;
 use gpui_component::status_bar::StatusBar;
 
 use super::Shell;
+use super::common::mark;
 use super::common::{button, control, dot, icon, keycap, mono, size_of};
 use super::stage::{self, state_color};
 use super::views;
+use crate::cues::Cue;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Provider};
 use crate::session::{Overlay, Panel, Stage};
@@ -271,7 +273,7 @@ fn right_rail(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                         Role::Label,
                         format!("{label}: {count}"),
                     )
-                    .child(dot(color, 8.0)),
+                    .child(mark(Cue::crew(state), color, 8.0)),
                 )
                 .children(marks),
         );

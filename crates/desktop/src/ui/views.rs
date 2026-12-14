@@ -5,9 +5,11 @@ use gpui::{
 use gpui_component::input::Input;
 
 use super::Shell;
+use super::common::mark;
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::stage::{crew_pod, glow, state_color};
 use super::stages;
+use crate::cues::Cue;
 use crate::keys::{Command, labelled};
 use crate::model::{CrewState, Crewmate};
 use crate::session::{Overlay, Panel, Stage};
@@ -253,18 +255,7 @@ fn marks(members: &[Crewmate]) -> impl Iterator<Item = AnyElement> {
 }
 
 fn crew_pod_dot(state: CrewState) -> AnyElement {
-    let color = state_color(state);
-    let ring = div()
-        .size(px(10.0))
-        .rounded_full()
-        .border_1()
-        .border_color(color);
-    match state {
-        CrewState::Queued => ring.border_dashed(),
-        CrewState::Landed => ring.bg(color.opacity(0.4)),
-        _ => ring,
-    }
-    .into_any_element()
+    mark(Cue::crew(state), state_color(state), 10.0)
 }
 
 pub fn panel(shell: &Shell, panel: Panel, cx: &mut Context<Shell>) -> AnyElement {

@@ -4,11 +4,13 @@ use gpui::{
 };
 
 use super::super::Shell;
-use super::super::common::{dot, icon, mono, size_of};
+use super::super::common::mark;
+use super::super::common::{icon, mono, size_of};
 use super::super::draw::Brush;
 use super::{
     Head, act, card, divided, field, label, link, outline, row, section, segmented, titled,
 };
+use crate::cues::Cue;
 use crate::pages::{Intent, PageState, SettingsTab};
 use crate::sources::{AUTONOMY, COST_LIMITS, DELIVERIES, ProjectChange, ProjectSettings, RIGOR};
 use crate::theme;
@@ -38,13 +40,13 @@ fn square(child: impl IntoElement) -> gpui::Div {
         .child(child)
 }
 
-fn count(value: u8, color: Hsla) -> Option<gpui::Div> {
+fn count(value: u8, cue: Cue, color: Hsla) -> Option<gpui::Div> {
     (value > 0).then(|| {
         div()
             .flex()
             .items_center()
             .gap(px(4.0))
-            .child(dot(color, 7.0))
+            .child(mark(cue, color, 7.0))
             .child(mono(value.to_string(), 12.0).text_color(color))
     })
 }
@@ -78,8 +80,8 @@ fn project_row(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>
     .flex()
     .justify_end()
     .gap(px(10.0))
-    .children(count(settings.working, theme::accent()))
-    .children(count(settings.waiting, theme::ember()));
+    .children(count(settings.working, Cue::Solid, theme::accent()))
+    .children(count(settings.waiting, Cue::Ring, theme::ember()));
     row(format!("{name}: {}", repositories(repos)))
         .flex_nowrap()
         .child(square(mono(initial, 13.0)))

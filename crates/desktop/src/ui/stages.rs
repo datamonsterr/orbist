@@ -6,10 +6,13 @@ use gpui::{
 };
 
 use super::Shell;
+use super::common::mark;
 use super::common::{button, control, heading, icon, keycap, mono, size_of};
 use super::draw::Brush;
 use super::stage::{crew_pod, state_color};
 use super::views::{crew, group_count};
+use crate::card::StepState;
+use crate::cues::Cue;
 use crate::keys::{Command, keycap_for, labelled};
 use crate::model::{CrewState, Crewmate};
 use crate::session::Stage;
@@ -460,12 +463,11 @@ fn facts(shell: &Shell, crew: &Crewmate) -> AnyElement {
 
 fn plan(crew: &Crewmate) -> AnyElement {
     let steps = (0..crew.steps_total).zip(STEPS).map(|(step, name)| {
-        let (fill, text) = if step < crew.steps_done {
-            (theme::accent(), theme::text())
-        } else if step == crew.steps_done && crew.state != CrewState::Landed {
-            (theme::ember(), theme::text())
-        } else {
-            (theme::hover(), theme::quiet())
+        let state = StepState::in_plan(step, crew.steps_done, crew.state == CrewState::Landed);
+        let (fill, text) = match state {
+            StepState::Done => (theme::accent(), theme::text()),
+            StepState::Current => (theme::ember(), theme::text()),
+            StepState::Waiting | StepState::Failed => (theme::hover(), theme::quiet()),
         };
         div()
             .flex_1()
@@ -476,10 +478,17 @@ fn plan(crew: &Crewmate) -> AnyElement {
             .child(div().h(px(4.0)).rounded(px(2.0)).bg(fill))
             .child(
                 div()
-                    .truncate()
-                    .text_size(size_of(11.5))
-                    .text_color(text)
-                    .child(crate::locale::shown(name)),
+                    .flex()
+                    .items_center()
+                    .gap(px(4.0))
+                    .child(mark(Cue::step(state), fill, 7.0))
+                    .child(
+                        div()
+                            .truncate()
+                            .text_size(size_of(11.5))
+                            .text_color(text)
+                            .child(crate::locale::shown(name)),
+                    ),
             )
     });
     let summary = tr!(

@@ -1,0 +1,68 @@
+use std::collections::BTreeSet;
+
+use orbist_domain::projects::ProjectId;
+use orbist_fleet::{Coordinator, ReplicaError};
+use serde::{Deserialize, Serialize};
+
+use super::MemoryError;
+use crate::journal;
+
+const PREFIX: &str = "preference/";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Reach {
+    Project(ProjectId),
+    Personal,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Approved {
+    reach: Reach,
+    preference: String,
+    undone: bool,
+}
+
+fn key(receipt: &str) -> String {
+    format!("{PREFIX}{receipt}")
+}
+
+fn store(home: &mut Coordinator, receipt: &str, approved: &Approved) -> Result<(), MemoryError> {
+    let change = journal::put(key(receipt), approved)?;
+    Ok(home.commit_with(None, &[change])?)
+}
+
+pub fn approve_preference(
+    home: &mut Coordinator,
+    receipt: &str,
+    reach: Reach,
+    preference: &str,
+) -> Result<(), MemoryError> {
+    if journal::get::<Approved>(home, &key(receipt))?.is_some() {
+        return Ok(());
+    }
+    let approved = Approved {
+        reach,
+        preference: preference.to_owned(),
+        undone: false,
+    };
+    store(home, receipt, &approved)
+}
+
+pub fn undo_preference(home: &mut Coordinator, receipt: &str) -> Result<(), MemoryError> {
+    let approved: Approved = journal::get(home, &key(receipt))?.ok_or(MemoryError::Unknown)?;
+    let undone = Approved {
+        undone: true,
+        ..approved
+    };
+    store(home, receipt, &undone)
+}
+
+pub fn preferences(home: &Coordinator, project: ProjectId) -> Result<Vec<String>, ReplicaError> {
+    let active: BTreeSet<String> = journal::list::<Approved>(home, PREFIX)?
+        .into_iter()
+        .filter(|approved| !approved.undone)
+        .filter(|approved| [Reach::Personal, Reach::Project(project)].contains(&approved.reach))
+        .map(|approved| approved.preference)
+        .collect();
+    Ok(active.into_iter().collect())
+}

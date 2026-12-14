@@ -20,6 +20,7 @@ pub(crate) mod execution;
 pub(crate) mod fixes;
 mod notices;
 pub(crate) mod operations;
+mod preferences;
 mod quota;
 pub(crate) mod recovery;
 pub(crate) mod settings;
@@ -359,6 +360,13 @@ impl Sim {
             Action::Resolve(task, decision) if self.is_task(task) => {
                 self.remember(decision, "decision")?;
             }
+            Action::Suggest(tab, preference) => self.suggest(device, tab, preference)?,
+            Action::PromotePreference(preference) => {
+                self.world.prompts.push(preference.to_owned());
+            }
+            Action::Approve(preference, "personal") => {
+                self.promote_personal(device, preference)?;
+            }
             Action::Hold(task, _) => self.hold_task(task)?,
             Action::Launch(_) if !self.may_launch()? => {}
             Action::Quota(account, window, remaining) => {
@@ -508,6 +516,7 @@ impl Sim {
             }
             Record::Evidence(task) => self.evidence(task),
             Record::Recall(name) => self.recalled(name),
+            Record::Preferences(name) => self.preferred(name),
             Record::Remaining(account) => self.remaining(account),
             Record::Charges(account) => self.charged(account),
             Record::ChangedFiles => Ok(world.fixes.changed.clone()),

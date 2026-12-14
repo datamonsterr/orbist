@@ -40,7 +40,6 @@ async fn restore_project_memory() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N04-E15"]
 async fn scope_personal_promotion() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.act("view", Action::Instruct("A", "private fact"))?;

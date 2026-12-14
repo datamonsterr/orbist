@@ -7,6 +7,7 @@ mod inbox;
 mod intake;
 mod memory;
 mod notifications;
+mod preferences;
 mod projects;
 mod questions;
 mod registry;
@@ -42,6 +43,7 @@ pub use notifications::{
     Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
     publish, settle_notice,
 };
+pub use preferences::{Reach, approve_preference, preferences, undo_preference};
 pub use projects::{
     Brief, Dispatch, Dispatched, Hold, brief, create_project, dispatch_task, grant, grants,
     last_brief, restrict_project, retarget_project, start_task, task_summary,

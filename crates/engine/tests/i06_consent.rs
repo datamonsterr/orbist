@@ -1,11 +1,17 @@
 #![allow(clippy::unwrap_used)]
 
+#[allow(dead_code)]
+mod support;
+
 use std::{error::Error, fmt};
 
+use orbist_domain::recovery::EffectOutcome;
 use orbist_engine::execution::{
-    Answer, Channel, Outbound, PreviewStore, Scrubbed, Scrubber, Settings, Surface, Surfaces,
-    Withheld, deliver, prepare, preview, submit,
+    Answer, Channel, Hook, HookError, Outbound, PreviewStore, Scrubbed, Scrubber, Settings,
+    Surface, Surfaces, Withheld, bracket, deliver, post_failures, prepare, preview, submit,
 };
+use orbist_fleet::{ExternalService, perform};
+use orbist_store::Store;
 use secrecy::SecretString;
 use serde_json::{Map, Value, json};
 
@@ -202,4 +208,77 @@ fn handle_preview_failure() {
     let answer = Answer::Approve(retry.id());
     submit(retry, Some(answer), &settings, &mut sent).unwrap();
     assert_eq!(sent.0.len(), 1);
+}
+
+#[derive(Default)]
+struct Tool(Vec<String>);
+
+impl ExternalService for Tool {
+    fn invoke(&mut self, effect: &str, _operation: &str) -> Option<String> {
+        self.0.push(effect.to_owned());
+        Some("done".into())
+    }
+
+    fn reconcile(&mut self, _effect: &str) -> (EffectOutcome, Option<String>) {
+        (EffectOutcome::Uncertain, None)
+    }
+}
+
+#[derive(Default)]
+struct Script {
+    veto: Option<String>,
+    post: Option<String>,
+    calls: Vec<&'static str>,
+}
+
+impl Hook for Script {
+    fn before(&mut self, _operation: &str) -> Result<(), String> {
+        self.calls.push("before");
+        self.veto.clone().map_or(Ok(()), Err)
+    }
+
+    fn after(&mut self, _operation: &str, _result: &str) -> Result<(), String> {
+        self.calls.push("after");
+        self.post.clone().map_or(Ok(()), Err)
+    }
+}
+
+#[test]
+fn bracket_effect_hooks() {
+    let scrubber = scrubber();
+    let path = support::scratch("hooks");
+    let mut journal = Store::open(&path.join("orbist.redb")).unwrap();
+    let mut tool = Tool::default();
+    let mut run = |journal: &mut Store, hooks: &mut Script, effect: &str| {
+        bracket(journal, &scrubber, hooks, effect, "export", |journal| {
+            perform(journal, &mut tool, effect, "export")
+        })
+    };
+
+    let mut veto = Script {
+        veto: Some(format!("blocked {CANARY}")),
+        ..Script::default()
+    };
+    let Err(HookError::Vetoed(reason)) = run(&mut journal, &mut veto, "vetoed") else {
+        unreachable!("the veto was ignored");
+    };
+    assert!(!reason.value().to_string().contains(CANARY));
+    assert_eq!(veto.calls, ["before"]);
+
+    let mut failing = Script {
+        post: Some(format!("notify failed {CANARY}")),
+        ..Script::default()
+    };
+    for _ in 0..2 {
+        assert_eq!(run(&mut journal, &mut failing, "allowed").unwrap(), "done");
+    }
+    assert_eq!(failing.calls, ["before", "after"]);
+    drop(journal);
+
+    let journal = Store::open(&path.join("orbist.redb")).unwrap();
+    let failures = post_failures(&journal, "allowed").unwrap();
+    assert_eq!(failures.len(), 1);
+    assert!(failures[0].contains("notify failed"));
+    assert!(!failures[0].contains(CANARY));
+    assert_eq!(tool.0, ["allowed"]);
 }

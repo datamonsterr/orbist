@@ -1,4 +1,5 @@
 mod disclosure;
+mod hooks;
 mod scrub;
 mod usage;
 
@@ -8,6 +9,7 @@ pub use disclosure::{
     Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
     Withheld, deliver, prepare, preview, submit,
 };
+pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use scrub::{Scrubbed, Scrubber};
 pub use usage::{Reporter, Usage};
 

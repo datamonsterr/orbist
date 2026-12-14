@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsString,
     fmt::Write as _,
     fs,
     io::{self, Write as _},
@@ -9,7 +10,7 @@ use orbist_domain::projects::ProjectId;
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::Refusal;
 use sha2::{Digest, Sha256};
-use tempfile::NamedTempFile;
+use tempfile::{NamedTempFile, TempPath};
 
 use crate::journal;
 
@@ -145,7 +146,76 @@ fn restore(staged: NamedTempFile, path: &Path, content: &str) -> io::Result<()> 
     restored.map(drop)
 }
 
+fn displaced_name(path: &Path) -> OsString {
+    let mut name = OsString::from(".");
+    name.push(path.file_name().unwrap_or_default());
+    name.push(".displaced");
+    name
+}
+
+fn displace(path: &Path) -> io::Result<PathBuf> {
+    let displaced = path.with_file_name(displaced_name(path));
+    fs::rename(path, &displaced)?;
+    Ok(displaced)
+}
+
+fn set_aside(displaced: &Path, path: &Path) -> io::Result<()> {
+    let spare = tempfile::Builder::new()
+        .prefix(&displaced_name(path))
+        .tempfile_in(path.parent().unwrap_or(Path::new(".")))?
+        .into_temp_path()
+        .keep()
+        .map_err(|failed| failed.error)?;
+    fs::rename(displaced, spare)
+}
+
+fn put_back(displaced: &Path, path: &Path) -> io::Result<()> {
+    let Err(failed) = TempPath::try_from_path(displaced)?.persist_noclobber(path) else {
+        return Ok(());
+    };
+    let kept = failed.path.keep().map_err(|failed| failed.error)?;
+    match failed.error.kind() {
+        io::ErrorKind::AlreadyExists => set_aside(&kept, path),
+        io::ErrorKind::NotFound => Ok(()),
+        _ => Err(failed.error),
+    }
+}
+
+fn recover(path: &Path) -> io::Result<()> {
+    let displaced = path.with_file_name(displaced_name(path));
+    if path.try_exists()? || !displaced.try_exists()? {
+        return Ok(());
+    }
+    put_back(&displaced, path)
+}
+
+fn current(path: &Path) -> io::Result<String> {
+    recover(path)?;
+    read(path)
+}
+
+fn install(
+    staged: NamedTempFile,
+    displaced: &Path,
+    path: &Path,
+    base: &str,
+) -> Result<(), SpecError> {
+    if !unchanged(displaced, base).unwrap_or(false) {
+        put_back(displaced, path)?;
+        return Err(SpecError::Conflict);
+    }
+    let outcome = create(staged, path);
+    match &outcome {
+        Ok(()) | Err(SpecError::Conflict) => {
+            let _leftover = fs::remove_file(displaced).is_err();
+        }
+        Err(_) => put_back(displaced, path)?,
+    }
+    outcome
+}
+
 pub fn replace_spec(path: &Path, base: &str, content: &str) -> Result<(), SpecError> {
+    recover(path)?;
     let staged = stage(path, content)?;
     if !path.try_exists()? {
         return if base == spec_digest("") {
@@ -161,11 +231,8 @@ pub fn replace_spec(path: &Path, base: &str, content: &str) -> Result<(), SpecEr
         restore(staged, path, content)?;
         return Err(SpecError::Conflict);
     }
-    if !unchanged(path, base)? {
-        return Err(SpecError::Conflict);
-    }
-    staged.persist(path).map_err(|failed| failed.error)?;
-    Ok(())
+    let displaced = displace(path)?;
+    install(staged, &displaced, path, base)
 }
 
 #[must_use]
@@ -196,11 +263,11 @@ pub fn publish_spec(
     if journal::get::<String>(home, &receipt)?.is_some_and(|done| done == wanted) {
         return Ok(Published::Already);
     }
-    let current = spec_digest(&read(file)?);
-    let outcome = if current == wanted {
+    let found = spec_digest(&current(file)?);
+    let outcome = if found == wanted {
         Published::Already
     } else {
-        if current != base {
+        if found != base {
             return Err(SpecError::Conflict);
         }
         replace_spec(file, base, content)?;
@@ -220,8 +287,8 @@ pub fn record_outcome(
         return Ok(Vec::new());
     }
     let spec = layout(folder).spec;
-    let current = read(&spec)?;
-    replace_spec(&spec, &spec_digest(&current), &format!("{current}{note}\n"))?;
+    let content = current(&spec)?;
+    replace_spec(&spec, &spec_digest(&content), &format!("{content}{note}\n"))?;
     Ok(vec![spec])
 }
 
@@ -246,8 +313,8 @@ pub fn save_instructions(
 ) -> Result<(), SpecError> {
     save(home, private_key(project), &private)?;
     let file = folder.join(SHARED);
-    let current = read(&file)?;
-    replace_spec(&file, &spec_digest(&current), &with_block(&current, shared))
+    let content = current(&file)?;
+    replace_spec(&file, &spec_digest(&content), &with_block(&content, shared))
 }
 
 pub fn private_instructions(
@@ -255,4 +322,81 @@ pub fn private_instructions(
     project: ProjectId,
 ) -> Result<Option<String>, ReplicaError> {
     journal::get(home, &private_key(project))
+}
+
+#[cfg(test)]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use std::fs;
+
+    use super::{SpecError, displace, install, replace_spec, spec_digest, stage};
+
+    fn scratch(content: &str) -> (tempfile::TempDir, std::path::PathBuf) {
+        let folder = tempfile::tempdir().unwrap();
+        let spec = folder.path().join("spec.md");
+        fs::write(&spec, content).unwrap();
+        (folder, spec)
+    }
+
+    fn contents(folder: &tempfile::TempDir) -> Vec<String> {
+        let mut found: Vec<String> = fs::read_dir(folder.path())
+            .unwrap()
+            .map(|entry| fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        found.sort();
+        found
+    }
+
+    fn published(spec: &std::path::Path, base: &str, between: &str) -> Result<(), SpecError> {
+        let staged = stage(spec, "published").unwrap();
+        let displaced = displace(spec).unwrap();
+        if !between.is_empty() {
+            fs::write(spec, between).unwrap();
+        }
+        install(staged, &displaced, spec, &spec_digest(base))
+    }
+
+    #[test]
+    fn a_displacing_publish_leaves_one_file() {
+        let (folder, spec) = scratch("base");
+        published(&spec, "base", "").unwrap();
+        assert_eq!(contents(&folder), ["published"]);
+    }
+
+    #[test]
+    fn a_displacing_publish_returns_a_file_it_did_not_expect() {
+        let (folder, spec) = scratch("human");
+        assert!(matches!(
+            published(&spec, "base", ""),
+            Err(SpecError::Conflict)
+        ));
+        assert_eq!(contents(&folder), ["human"]);
+    }
+
+    #[test]
+    fn a_write_during_a_displacing_publish_is_never_overwritten() {
+        let (folder, spec) = scratch("base");
+        assert!(matches!(
+            published(&spec, "base", "concurrent"),
+            Err(SpecError::Conflict)
+        ));
+        assert_eq!(contents(&folder), ["concurrent"]);
+
+        let (folder, spec) = scratch("human");
+        assert!(matches!(
+            published(&spec, "base", "concurrent"),
+            Err(SpecError::Conflict)
+        ));
+        assert_eq!(fs::read_to_string(&spec).unwrap(), "concurrent");
+        assert_eq!(contents(&folder), ["concurrent", "human"]);
+    }
+
+    #[test]
+    fn an_interrupted_displacing_publish_recovers_the_file() {
+        let (folder, spec) = scratch("base");
+        displace(&spec).unwrap();
+        replace_spec(&spec, &spec_digest("base"), "published").unwrap();
+        assert_eq!(contents(&folder), ["published"]);
+    }
 }

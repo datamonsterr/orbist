@@ -70,8 +70,8 @@ pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail}
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge};
 pub use lease::{
-    Lease, LeaseError, authorize_epoch, begin_refresh, finish_refresh, import_login, lease,
-    store_lease, transfer_lease,
+    Lease, LeaseError, authorize_epoch, bar_device, begin_refresh, finish_refresh, import_login,
+    lease, store_lease, transfer_lease,
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{DriveError, NativeLaunch, Opening, Process, Turn, Wire, converse, native_launch};

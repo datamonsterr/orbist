@@ -2,9 +2,9 @@ use std::path::Path;
 
 use orbist_engine::execution::{
     AgentError, Harness, Installed, Lease, LeaseError, ORBIST_ACTIONS, RoleBinding, Selection,
-    Toolset, account_models, agent_launches, authorize_epoch, begin_refresh, bind_role, discovered,
-    driver_name, finish_agent, finish_refresh, held_agents, import_login, launch_agent, lease,
-    list_account_models, logins, prompt_turn, record_discovery, role_binding, selection,
+    Toolset, account_models, agent_launches, authorize_epoch, bar_device, begin_refresh, bind_role,
+    discovered, driver_name, finish_agent, finish_refresh, held_agents, import_login, launch_agent,
+    lease, list_account_models, logins, prompt_turn, record_discovery, role_binding, selection,
     set_instructions, set_selection, set_task_project, set_toolset, set_use_on, setting,
     steer_turn, store_lease, toolset, transcript, transfer_lease,
 };
@@ -42,7 +42,7 @@ impl Sim {
                 if outcome.is_ok() && !self.world.faults.contains_key("delay refresh response") {
                     finish_refresh(&mut journal, account).map_err(|_| FAILED)?;
                 }
-                self.refused(outcome)?;
+                self.refused(device, outcome)?;
             }
             Action::LoginFixture(..) => {}
             Action::LoginLease(account, holder, epoch) => {
@@ -51,7 +51,13 @@ impl Sim {
                     .map_err(|_| FAILED)?;
                 store_lease(&mut journal, &Lease { epoch, ..imported }).map_err(|_| FAILED)?;
             }
-            Action::RaceLeaseTransfers(account, first, second) => {
+            Action::Revoke(machine) if self.drives_natively()? => {
+                let mut journal = self.world.journal(&self.world.home)?;
+                bar_device(&mut journal, machine).map_err(|_| FAILED)?;
+                return Ok(false);
+            }
+            Action::RaceLease(account, first, second)
+            | Action::RaceLeaseTransfers(account, first, second) => {
                 let epoch = self.holder(account)?.ok_or(FAILED)?.epoch;
                 self.transfer(account, first, epoch)?;
                 self.transfer(account, second, epoch)?;
@@ -59,7 +65,7 @@ impl Sim {
             Action::UseLoginEpoch(account, epoch) => {
                 let journal = self.world.journal(&self.world.home)?;
                 let outcome = authorize_epoch(&journal, account, device, epoch);
-                self.refused(outcome)?;
+                self.refused(device, outcome)?;
             }
             Action::Deliver("refresh response") => {
                 let mut journal = self.world.journal(&self.world.home)?;
@@ -212,13 +218,20 @@ impl Sim {
             .any(|launch| launch.agent == agent))
     }
 
-    fn refused<T>(&mut self, outcome: Result<T, LeaseError>) -> Result<Option<T>, Unsupported> {
+    fn refused<T>(
+        &mut self,
+        device: &str,
+        outcome: Result<T, LeaseError>,
+    ) -> Result<Option<T>, Unsupported> {
         match outcome {
             Ok(value) => Ok(Some(value)),
             Err(LeaseError::Journal(_) | LeaseError::Login(_) | LeaseError::Unknown) => Err(FAILED),
             Err(refusal) => {
-                let home = self.home.clone();
-                self.world.refuse(&home, &refusal.to_string())?;
+                self.world
+                    .refusals
+                    .entry(device.to_owned())
+                    .or_default()
+                    .push(refusal.to_string());
                 Ok(None)
             }
         }
@@ -227,7 +240,8 @@ impl Sim {
     fn transfer(&mut self, account: &str, target: &str, epoch: u64) -> Result<(), Unsupported> {
         let mut journal = self.world.journal(&self.world.home)?;
         let outcome = transfer_lease(&mut journal, account, target, epoch);
-        if let Some(moved) = self.refused(outcome)? {
+        let home = self.home.clone();
+        if let Some(moved) = self.refused(&home, outcome)? {
             self.world.signed_in.retain(|(_, known)| known != account);
             self.sign_in(&moved.holder, account);
         }

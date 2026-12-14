@@ -390,7 +390,6 @@ async fn refuse_busy_lease() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E34"]
 async fn race_idle_transfers() -> Result {
     for (first, second) in [("left", "right"), ("right", "left")] {
         let mut sim = portable().await?;
@@ -413,7 +412,6 @@ async fn race_idle_transfers() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E35"]
 async fn deny_revoked_lease() -> Result {
     let mut sim = portable().await?;
     sim.partition("home", "left");

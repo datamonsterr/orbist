@@ -25,6 +25,8 @@ pub enum LeaseError {
     Busy,
     #[error("device bound")]
     Bound,
+    #[error("device revoked")]
+    Revoked,
     #[error(transparent)]
     Login(#[from] AgentError),
     #[error(transparent)]
@@ -33,6 +35,18 @@ pub enum LeaseError {
 
 fn key(account: &str) -> String {
     format!("lease/{account}")
+}
+
+fn barred_key(device: &str) -> String {
+    format!("barred/{device}")
+}
+
+pub fn bar_device(journal: &mut impl Durable, device: &str) -> Result<(), ReplicaError> {
+    journal.record(&[journal::put(barred_key(device), &true)?])
+}
+
+fn barred(journal: &impl Durable, device: &str) -> Result<bool, ReplicaError> {
+    Ok(journal::read(journal, &barred_key(device))?.unwrap_or_default())
 }
 
 pub fn lease(journal: &impl Durable, account: &str) -> Result<Option<Lease>, ReplicaError> {
@@ -86,6 +100,9 @@ pub fn transfer_lease(
     if lease.bound {
         return Err(LeaseError::Bound);
     }
+    if barred(journal, target)? {
+        return Err(LeaseError::Revoked);
+    }
     if lease.epoch != epoch {
         return Err(LeaseError::Stale);
     }
@@ -108,6 +125,9 @@ pub fn authorize_epoch(
     epoch: u64,
 ) -> Result<Lease, LeaseError> {
     let lease = held(journal, account)?;
+    if barred(journal, device)? {
+        return Err(LeaseError::Revoked);
+    }
     if lease.holder != device || lease.epoch != epoch {
         return Err(LeaseError::Stale);
     }

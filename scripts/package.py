@@ -5,6 +5,7 @@ import argparse
 import gzip
 import hashlib
 import io
+import itertools
 import json
 import os
 import re
@@ -25,8 +26,9 @@ NEEDS = {
 }
 
 
-def archive_name(version, system, arch):
-    return f"orbist-{version}-{system}-{arch}.{'zip' if system == 'windows' else 'tar.gz'}"
+def archive_name(version, system, arch, kind):
+    suffix = "-headless" if kind == "headless" else ""
+    return f"orbist-{version}-{system}-{arch}{suffix}.{'zip' if system == 'windows' else 'tar.gz'}"
 
 
 def sign(args):
@@ -60,7 +62,7 @@ def sign(args):
 def archive(args):
     body = args.binary.read_bytes()
     args.out.mkdir(parents=True, exist_ok=True)
-    made = args.out / archive_name(args.version, args.os, args.arch)
+    made = args.out / archive_name(args.version, args.os, args.arch, args.kind)
     if args.os == "windows":
         with zipfile.ZipFile(made, "w", zipfile.ZIP_DEFLATED) as output:
             entry = zipfile.ZipInfo("orbist.exe", (1980, 1, 1, 0, 0, 0))
@@ -79,13 +81,14 @@ def archive(args):
 def artifacts(args):
     listed, missing = [], []
     for system in SYSTEMS:
-        for arch in ARCHES:
-            name = archive_name(args.version, system, arch)
+        kinds = ("desktop",) if system == "windows" else ("desktop", "headless")
+        for arch, kind in itertools.product(ARCHES, kinds):
+            name = archive_name(args.version, system, arch, kind)
             path = args.dir / name
             if not path.is_file():
                 missing.append(name)
                 continue
-            listed.append({"os": system, "arch": arch, "url": f"{args.base_url.rstrip('/')}/{name}",
+            listed.append({"kind": kind, "os": system, "arch": arch, "url": f"{args.base_url.rstrip('/')}/{name}",
                            "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
     if missing:
         sys.exit("Missing archives: " + ", ".join(missing))
@@ -109,6 +112,7 @@ def main():
         if run is sign:
             sub.add_argument("--test-signer", type=Path)
         else:
+            sub.add_argument("--kind", choices=("desktop", "headless"), default="desktop")
             sub.add_argument("--arch", choices=ARCHES, required=True)
             sub.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()

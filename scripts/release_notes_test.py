@@ -154,7 +154,8 @@ class ReleaseNotesTest(unittest.TestCase):
         data = json.loads((self.root / "manifest.json").read_text())
         self.assertEqual(data["releaseNotesUrl"], "https://example.org/docs/whats-new/")
         self.assertEqual(data["artifacts"], [artifact])
-        for invalid in [[artifact, artifact], [dict(artifact, sha256="bad")],
+        for invalid in [[artifact, artifact], [artifact, dict(artifact, kind="desktop")],
+                        [dict(artifact, kind="unknown")], [dict(artifact, sha256="bad")],
                         [dict(artifact, url="file:///tmp/pkg")], {}]:
             path.write_text(json.dumps(invalid))
             self.cli(*cmd, fails=True)

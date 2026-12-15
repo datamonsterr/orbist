@@ -13,9 +13,10 @@ use std::{
 };
 
 use orbist_engine::execution::{
-    FleetPeers, HostError, Installation, MemberStanding, Phase, ReleaseHost, UpdateError,
-    UpdateState, answer_member, check_updates, is_proposal, offer_release, recheck_fleet,
-    recover_update, register_install, roll_fleet, scheduled_check, set_automatic, update_state,
+    ArtifactKind, FleetPeers, HostError, Installation, MemberStanding, Phase, ReleaseHost,
+    UpdateError, UpdateState, answer_member, check_updates, is_proposal, offer_release,
+    recheck_fleet, recover_update, register_install, roll_fleet, scheduled_check, set_automatic,
+    update_state,
 };
 use orbist_fleet::{Caller, ControlState, Coordinator, Follower, Link, ReplicaError};
 use orbist_store::{Store, StoreError};
@@ -48,20 +49,26 @@ pub(crate) enum CheckError {
 
 #[derive(Clone)]
 pub(crate) struct Restart {
+    standalone: bool,
     probe: Vec<String>,
     arguments: Vec<OsString>,
 }
 
 impl Restart {
-    pub(crate) fn new(service_prefix: &[&str], arguments: &[OsString]) -> Self {
+    pub(crate) fn new(service_prefix: &[&str], arguments: &[OsString], standalone: bool) -> Self {
         Self {
+            standalone,
             probe: service_prefix
                 .iter()
                 .copied()
                 .chain(["--version"])
                 .map(str::to_owned)
                 .collect(),
-            arguments: arguments.iter().skip(1).cloned().collect(),
+            arguments: service_prefix
+                .iter()
+                .map(OsString::from)
+                .chain(arguments.iter().skip(1).cloned())
+                .collect(),
         }
     }
 
@@ -119,6 +126,9 @@ impl Updater {
         let mut host = ReleaseHost::new(&self.program, &self.key)?;
         let probe: Vec<&str> = self.restart.probe.iter().map(String::as_str).collect();
         host.set_probe(&probe);
+        if self.restart.standalone {
+            host.set_artifact_kind(ArtifactKind::Headless);
+        }
         Ok(host)
     }
 

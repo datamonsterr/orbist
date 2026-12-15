@@ -433,6 +433,45 @@ def _substitute_journey_repair_prompt(
     )
 
 
+def _build_batch_triage_prompt(
+    items: list[dict[str, str]],
+    per_item_prompts: list[str],
+    *,
+    round_dir: Path,
+    source_dir: str,
+) -> str:
+    header = (
+        f"Batch-triage all {len(items)} pending multi-device test failure fingerprints "
+        f"in `{round_dir}` against read-only checkout `{source_dir}`.\n"
+        "Investigate shared root causes ONCE across fingerprints (e.g., a common binary, "
+        "flag, daemon, or harness issue affecting multiple journeys) instead of re-reading "
+        "the same source files repeatedly, then write ONE separate JSON finding file at each "
+        "item's output path below.\n"
+        "Do not skip any item and do not merge multiple fingerprints into a single file."
+    )
+    return header + "\n\n=====\n\n" + "\n\n=====\n\n".join(per_item_prompts)
+
+
+def _build_batch_explorer_prompt(
+    items: list[dict[str, Any]],
+    per_goal_prompts: list[str],
+) -> str:
+    goal_list = ", ".join(item["goal"] for item in items)
+    header = (
+        f"Run all {len(items)} pending exploratory goals SEQUENTIALLY on the shared hosts: "
+        f"{goal_list}.\n"
+        "Complete each goal from start to finish and write its findings.json before starting "
+        "the next goal.\n"
+        "Between goals, clean up the shared hosts so state does not leak across goals:\n"
+        "- Stop any orbist / orbist-headless processes started by the previous goal "
+        "(via the goal's run-on shim, e.g. `pkill -f orbist || true`).\n"
+        "- Use fresh per-goal state directories (e.g. `/tmp/orbist-explore-<goal>-*`) and "
+        "remove temporary state dirs left by the previous goal.\n"
+        "Respect each goal's workspace recording shim and strict user-only boundary."
+    )
+    return header + "\n\n=====\n\n" + "\n\n=====\n\n".join(per_goal_prompts)
+
+
 def plan_next_actions(
     round_dir: Path,
     *,
@@ -441,6 +480,7 @@ def plan_next_actions(
     source_dir: Path | None = None,
     goals: tuple[str, ...] | list[str] = DEFAULT_EXPLORE_GOALS,
     max_fixes: int = DEFAULT_MAX_FIXES,
+    split: bool = False,
     gh_issues_fn: GhIssuesFn = default_gh_issues,
     gh_prs_fn: GhPrsFn = default_gh_prs,
 ) -> dict[str, Any]:
@@ -513,33 +553,58 @@ def plan_next_actions(
     failed_fps = _extract_failed_fingerprints(round_data)
 
     triage_template = _load_fenced_template(SCRIPTS_DIR / "triage-prompt.md")
-    triage_actions: list[dict[str, Any]] = []
+    pending_triage: list[tuple[dict[str, str], Path, str]] = []
     for item in failed_fps:
         if item["fingerprint"].lower() in triaged_fps or item["slug"] in triaged_stems:
             continue
         out_json = triage_dir / f"{item['slug']}.json"
-        triage_actions.append(
-            {
-                "kind": "spawn",
-                "role": "triage",
-                "name": f"triage-{item['slug']}",
-                "journey_id": item["journey_id"],
-                "fingerprint": item["fingerprint"],
-                "out_json": str(out_json),
-                "prompt": _substitute_triage_prompt(
-                    triage_template,
-                    round_dir=round_dir,
-                    journey_id=item["journey_id"],
-                    fingerprint=item["fingerprint"],
-                    source_dir=effective_source,
-                    out_json=out_json,
-                ),
-                "depends_on": [],
-            }
+        prompt = _substitute_triage_prompt(
+            triage_template,
+            round_dir=round_dir,
+            journey_id=item["journey_id"],
+            fingerprint=item["fingerprint"],
+            source_dir=effective_source,
+            out_json=out_json,
         )
+        pending_triage.append((item, out_json, prompt))
+
+    triage_actions: list[dict[str, Any]] = []
+    if pending_triage:
+        if split:
+            for item, out_json, prompt in pending_triage:
+                triage_actions.append(
+                    {
+                        "kind": "spawn",
+                        "role": "triage",
+                        "name": f"triage-{item['slug']}",
+                        "journey_id": item["journey_id"],
+                        "fingerprint": item["fingerprint"],
+                        "out_json": str(out_json),
+                        "prompt": prompt,
+                        "depends_on": [],
+                    }
+                )
+        else:
+            triage_actions.append(
+                {
+                    "kind": "spawn",
+                    "role": "triage",
+                    "name": "triage-batch",
+                    "journey_ids": [item["journey_id"] for item, _, _ in pending_triage],
+                    "fingerprints": [item["fingerprint"] for item, _, _ in pending_triage],
+                    "out_jsons": [str(out_json) for _, out_json, _ in pending_triage],
+                    "prompt": _build_batch_triage_prompt(
+                        [item for item, _, _ in pending_triage],
+                        [prompt for _, _, prompt in pending_triage],
+                        round_dir=round_dir,
+                        source_dir=effective_source,
+                    ),
+                    "depends_on": [],
+                }
+            )
 
     explorer_template = _load_fenced_template(SCRIPTS_DIR / "explorer-prompt.md")
-    explorer_actions: list[dict[str, Any]] = []
+    pending_explore: list[dict[str, Any]] = []
     for goal in explore_goals:
         ws_dir = round_dir / "explore" / goal
         if (ws_dir / "findings.json").is_file():
@@ -557,7 +622,7 @@ def plan_next_actions(
             except (OSError, json.JSONDecodeError):
                 pass
 
-        deps: list[str] = []
+        prep_action: dict[str, Any] | None = None
         if not (ws_dir / "brief.md").is_file():
             prep_name = f"explore-prep-{goal}"
             prep_cmd = [
@@ -569,32 +634,68 @@ def plan_next_actions(
             ]
             if Path(effective_source).is_dir():
                 prep_cmd.extend(["--target-checkout", effective_source])
-            explorer_actions.append(
-                {
-                    "kind": "run",
-                    "name": prep_name,
-                    "cmd": prep_cmd,
-                    "depends_on": [],
-                }
-            )
-            deps.append(prep_name)
+            prep_action = {
+                "kind": "run",
+                "name": prep_name,
+                "cmd": prep_cmd,
+                "depends_on": [],
+            }
 
-        explorer_actions.append(
+        pending_explore.append(
             {
-                "kind": "spawn",
-                "role": "explorer",
-                "name": f"explore-{goal}",
                 "goal": goal,
-                "workspace_dir": str(ws_dir),
+                "ws_dir": ws_dir,
+                "hosts": hosts,
+                "prep_action": prep_action,
                 "prompt": _substitute_explorer_prompt(
                     explorer_template,
                     workspace_dir=ws_dir,
                     goal=goal,
                     hosts=hosts,
                 ),
-                "depends_on": deps,
             }
         )
+
+    explorer_actions: list[dict[str, Any]] = []
+    if pending_explore:
+        if split:
+            for item in pending_explore:
+                deps: list[str] = []
+                if item["prep_action"] is not None:
+                    explorer_actions.append(item["prep_action"])
+                    deps.append(item["prep_action"]["name"])
+                explorer_actions.append(
+                    {
+                        "kind": "spawn",
+                        "role": "explorer",
+                        "name": f"explore-{item['goal']}",
+                        "goal": item["goal"],
+                        "workspace_dir": str(item["ws_dir"]),
+                        "prompt": item["prompt"],
+                        "depends_on": deps,
+                    }
+                )
+        else:
+            prep_actions = [
+                item["prep_action"]
+                for item in pending_explore
+                if item["prep_action"] is not None
+            ]
+            explorer_actions.extend(prep_actions)
+            explorer_actions.append(
+                {
+                    "kind": "spawn",
+                    "role": "explorer",
+                    "name": "explore-batch",
+                    "goals": [item["goal"] for item in pending_explore],
+                    "workspace_dirs": [str(item["ws_dir"]) for item in pending_explore],
+                    "prompt": _build_batch_explorer_prompt(
+                        pending_explore,
+                        [item["prompt"] for item in pending_explore],
+                    ),
+                    "depends_on": [act["name"] for act in prep_actions],
+                }
+            )
 
     if triage_actions or explorer_actions:
         if triage_actions and explorer_actions:

@@ -117,7 +117,7 @@ class AutopilotTests(unittest.TestCase):
     def test_phase1_triage_and_explore_and_idempotency(self) -> None:
         self._copy_pre_merge()
 
-        # Initial run: no triage/, no explore/ -> 9 unique failed fingerprints + 4 explorer goals
+        # Initial run (default batched): 1 triage spawn for 9 fingerprints + 4 preps + 1 explorer spawn for 4 goals
         plan = plan_next_actions(
             self.round_dir,
             gh_issues_fn=lambda _repo: [],
@@ -130,23 +130,44 @@ class AutopilotTests(unittest.TestCase):
             a for a in plan["actions"] if a["kind"] == "run" and a["name"].startswith("explore-prep-")
         ]
 
-        # 27 container journey rows collapse to 9 unique fingerprints across rotations c1/c2/c3
-        self.assertEqual(len(triage_actions), 9)
-        self.assertEqual(len(explore_spawns), 4)
+        # Batched: 1 triage spawn covering all 9 unique fingerprints, 4 preps, 1 explorer spawn
+        self.assertEqual(len(triage_actions), 1)
+        self.assertEqual(len(explore_spawns), 1)
         self.assertEqual(len(explore_preps), 4)
-        self.assertEqual([a["goal"] for a in explore_spawns], list(DEFAULT_EXPLORE_GOALS))
 
-        # Prompt templates must be fully substituted with zero leftover placeholders
-        for act in triage_actions:
-            self.assertEqual(act["kind"], "spawn")
-            for token in ("<ROUND_DIR>", "<JOURNEY_ID>", "<FINGERPRINT>", "<SOURCE_DIR>", "<OUT_JSON>"):
-                self.assertNotIn(token, act["prompt"])
-            self.assertIn(act["journey_id"], act["prompt"])
-        for act in explore_spawns:
-            self.assertEqual(act["kind"], "spawn")
-            self.assertEqual(act["depends_on"], [f"explore-prep-{act['goal']}"])
-            for token in ("<WORKSPACE_DIR>", "<GOAL>", "<HOSTS>"):
-                self.assertNotIn(token, act["prompt"])
+        triage_batch = triage_actions[0]
+        self.assertEqual(triage_batch["kind"], "spawn")
+        self.assertEqual(triage_batch["name"], "triage-batch")
+        self.assertEqual(len(triage_batch["fingerprints"]), 9)
+        self.assertEqual(len(triage_batch["out_jsons"]), 9)
+        self.assertEqual(triage_batch["depends_on"], [])
+        self.assertIn("=====", triage_batch["prompt"])
+        self.assertIn("shared root causes ONCE", triage_batch["prompt"])
+        for token in ("<ROUND_DIR>", "<JOURNEY_ID>", "<FINGERPRINT>", "<SOURCE_DIR>", "<OUT_JSON>"):
+            self.assertNotIn(token, triage_batch["prompt"])
+        for jid in triage_batch["journey_ids"]:
+            self.assertIn(jid, triage_batch["prompt"])
+
+        # Explore-prep actions must precede the batched explorer spawn
+        prep_indices = [
+            idx for idx, a in enumerate(plan["actions"]) if a["kind"] == "run" and a["name"].startswith("explore-prep-")
+        ]
+        explorer_idx = next(idx for idx, a in enumerate(plan["actions"]) if a.get("role") == "explorer")
+        self.assertTrue(all(i < explorer_idx for i in prep_indices))
+
+        explore_batch = explore_spawns[0]
+        self.assertEqual(explore_batch["kind"], "spawn")
+        self.assertEqual(explore_batch["name"], "explore-batch")
+        self.assertEqual(explore_batch["goals"], list(DEFAULT_EXPLORE_GOALS))
+        self.assertEqual(
+            explore_batch["depends_on"],
+            [f"explore-prep-{g}" for g in DEFAULT_EXPLORE_GOALS],
+        )
+        self.assertIn("=====", explore_batch["prompt"])
+        self.assertIn("SEQUENTIALLY", explore_batch["prompt"])
+        self.assertIn("Between goals", explore_batch["prompt"])
+        for token in ("<WORKSPACE_DIR>", "<GOAL>", "<HOSTS>"):
+            self.assertNotIn(token, explore_batch["prompt"])
 
         # After copying all triage outputs + connect-three findings + prepping run-remote-task brief:
         self._copy_triage()
@@ -162,15 +183,45 @@ class AutopilotTests(unittest.TestCase):
         )
         self.assertEqual(plan2["phase"], "explore")
         self.assertEqual([a for a in plan2["actions"] if a.get("role") == "triage"], [])
-        spawns2 = {a["goal"]: a for a in plan2["actions"] if a.get("role") == "explorer"}
+        spawns2 = [a for a in plan2["actions"] if a.get("role") == "explorer"]
+        self.assertEqual(len(spawns2), 1)
         self.assertEqual(
-            set(spawns2.keys()), {"run-remote-task", "offline-visibility", "revoke-rejoin"}
+            spawns2[0]["goals"], ["run-remote-task", "offline-visibility", "revoke-rejoin"]
         )
-        # run-remote-task already has brief.md -> no prep dependency
-        self.assertEqual(spawns2["run-remote-task"]["depends_on"], [])
+        # run-remote-task already has brief.md -> only the 2 unprepped goals are in depends_on
         self.assertEqual(
-            spawns2["offline-visibility"]["depends_on"], ["explore-prep-offline-visibility"]
+            spawns2[0]["depends_on"],
+            ["explore-prep-offline-visibility", "explore-prep-revoke-rejoin"],
         )
+
+    def test_phase1_split_emits_per_item_spawns(self) -> None:
+        self._copy_pre_merge()
+
+        plan = plan_next_actions(
+            self.round_dir,
+            split=True,
+            gh_issues_fn=lambda _repo: [],
+            gh_prs_fn=lambda _repo: [],
+        )
+        self.assertEqual(plan["phase"], "triage+explore")
+        triage_actions = [a for a in plan["actions"] if a.get("role") == "triage"]
+        explore_spawns = [a for a in plan["actions"] if a.get("role") == "explorer"]
+        explore_preps = [
+            a for a in plan["actions"] if a["kind"] == "run" and a["name"].startswith("explore-prep-")
+        ]
+
+        self.assertEqual(len(triage_actions), 9)
+        self.assertEqual(len(explore_spawns), 4)
+        self.assertEqual(len(explore_preps), 4)
+        self.assertEqual([a["goal"] for a in explore_spawns], list(DEFAULT_EXPLORE_GOALS))
+        for act in triage_actions:
+            self.assertEqual(act["kind"], "spawn")
+            for token in ("<ROUND_DIR>", "<JOURNEY_ID>", "<FINGERPRINT>", "<SOURCE_DIR>", "<OUT_JSON>"):
+                self.assertNotIn(token, act["prompt"])
+        for act in explore_spawns:
+            self.assertEqual(act["depends_on"], [f"explore-prep-{act['goal']}"])
+            for token in ("<WORKSPACE_DIR>", "<GOAL>", "<HOSTS>"):
+                self.assertNotIn(token, act["prompt"])
 
     def test_phase2_merge_and_report_transitions(self) -> None:
         self._copy_pre_merge()
@@ -372,7 +423,27 @@ class AutopilotTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         payload = json.loads(proc.stdout)
         self.assertEqual(payload["phase"], "triage+explore")
-        self.assertTrue(payload["actions"])
+        self.assertEqual(len([a for a in payload["actions"] if a.get("role") == "triage"]), 1)
+        self.assertEqual(len([a for a in payload["actions"] if a.get("role") == "explorer"]), 1)
+
+        proc_split = subprocess.run(
+            [
+                sys.executable,
+                str(SCRIPTS_DIR / "autopilot"),
+                "--round-dir",
+                str(self.round_dir),
+                "--tested-branch",
+                "datamonsterr/build-everything",
+                "--split",
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc_split.returncode, 0, proc_split.stderr)
+        payload_split = json.loads(proc_split.stdout)
+        self.assertEqual(len([a for a in payload_split["actions"] if a.get("role") == "triage"]), 9)
+        self.assertEqual(len([a for a in payload_split["actions"] if a.get("role") == "explorer"]), 4)
 
 
 if __name__ == "__main__":

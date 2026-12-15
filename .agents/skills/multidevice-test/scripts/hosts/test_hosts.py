@@ -550,6 +550,55 @@ class TestSshAndSudoHelpers(unittest.TestCase):
             self.assertIn("PATH=/home/orbist-test/.local/bin:", argv_c1[-1])
             self.assertIn('bash -lc \'export PATH="$HOME/.local/bin:$PATH"', argv_top[-1])
 
+    def test_strip_sudo_host_warning_in_lib_paths(self) -> None:
+        warn = "sudo: unable to resolve host dat-1: Name or service not known"
+        other_sudo = "sudo: unable to resolve host dat-1: Temporary failure in name resolution"
+
+        # Direct helper strips only the benign warning line
+        self.assertEqual(
+            lib.strip_sudo_host_warning(f"{warn}\nreal error\n{other_sudo}\n"),
+            f"real error\n{other_sudo}\n",
+        )
+        self.assertEqual(lib.strip_sudo_host_warning(warn), "")
+
+        # run_cmd strips warning from stderr on normal return (used by exec/install/netfault/reset/init/collect-logs)
+        fake_proc = mock.Mock(returncode=1, stdout=warn, stderr=f"{warn}\npermission denied\n")
+        with mock.patch.object(subprocess, "run", return_value=fake_proc):
+            res = lib.run_cmd(["ssh", "dat-1", "sudo", "-n", "id"])
+        self.assertEqual(res["stderr"], "permission denied\n")
+        self.assertEqual(res["stdout"], warn)
+
+        # run_cmd strips warning on TimeoutExpired and falls back when nothing else remains
+        timeout_exc = subprocess.TimeoutExpired(cmd=["ssh"], timeout=5, output=b"", stderr=f"{warn}\n".encode())
+        with mock.patch.object(subprocess, "run", side_effect=timeout_exc):
+            res_to = lib.run_cmd(["ssh", "dat-1", "sleep", "10"], timeout=5)
+        self.assertTrue(res_to["timed_out"])
+        self.assertEqual(res_to["stderr"], "Command timed out after 5s")
+
+        # check_sudo strips warning from failure detail
+        with mock.patch.dict(os.environ, {"MDT_TOPHOST_SSH": "agent@dat-1"}, clear=False):
+            with mock.patch.object(
+                lib,
+                "ssh_run",
+                return_value={
+                    "exit_code": 1,
+                    "stdout": "",
+                    "stderr": f"{warn}\nsudo: a password is required\n",
+                    "timed_out": False,
+                    "duration_ms": 1,
+                },
+            ):
+                ok, err = lib.check_sudo("tophost")
+        self.assertFalse(ok)
+        self.assertNotIn("unable to resolve host", err)
+        self.assertIn("sudo: a password is required", err)
+
+        # fail_json strips warning from error and extra stderr
+        with mock.patch.object(lib, "emit_json") as emit, mock.patch.object(lib, "log"):
+            with self.assertRaises(SystemExit):
+                lib.fail_json(f"{warn}\nboom", extra={"stderr": f"{warn}\ndetail"})
+        emit.assert_called_once_with({"ok": False, "error": "boom", "stderr": "detail"})
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -56,6 +56,11 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=DEFAULT_MAX_FIXES,
         help=f"Maximum concurrent implementer actions (default: {DEFAULT_MAX_FIXES}).",
     )
+    parser.add_argument(
+        "--split",
+        action="store_true",
+        help="Emit one triage/explorer spawn action per fingerprint/goal instead of batching.",
+    )
     return parser.parse_args(argv)
 
 
@@ -70,6 +75,7 @@ def main(argv: list[str] | None = None) -> int:
             source_dir=args.source_dir,
             goals=goals,
             max_fixes=args.max_fixes,
+            split=args.split,
         )
     except (FileNotFoundError, json.JSONDecodeError, ValueError) as exc:
         print(json.dumps({"error": str(exc)}, indent=2))

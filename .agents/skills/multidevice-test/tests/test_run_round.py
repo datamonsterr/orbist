@@ -225,3 +225,55 @@ class RoundTests(unittest.TestCase):
         kill_call = client.exec.call_args.args
         self.assertEqual(kill_call[0], "c1")
         self.assertIn("4242", kill_call[1][2])
+
+    def test_netfault_drop_peer_journeys_parse_with_ip(self):
+        root = Path(__file__).resolve().parents[1]
+        run_step = runpy.run_path(str(root / "scripts/run-round"))["_run_step"]
+        with mock.patch.dict(sys.modules), mock.patch.object(sys, "path", sys.path.copy()):
+            sys.modules.pop("lib", None)
+            netfault_parse = runpy.run_path(str(root / "scripts/hosts/netfault"))["parse_args"]
+
+        rot = {"coordinator": "c1", "standby": "c2", "worker": "c3", "witness": "c3"}
+        context = {
+            "journey_id": "J08",
+            "coordinator": "c1",
+            "standby": "c2",
+            "worker": "c3",
+            "witness": "c3",
+            "coordinator_ip": "172.18.0.2",
+            "standby_ip": "172.18.0.3",
+            "worker_ip": "172.18.0.4",
+            "witness_ip": "172.18.0.4",
+        }
+
+        for jfile, step_id, expected_host, expected_ip in (
+            ("journeys/J08-coordinator-failover.json", "partition-coordinator", "c1", "172.18.0.3"),
+            ("journeys/J06-fleet-health-stale.json", "drop-worker-network", "c3", "172.18.0.2"),
+        ):
+            journey = json.loads((root / jfile).read_text(encoding="utf-8"))
+            step = next(s for s in journey["steps"] if s["id"] == step_id)
+            client = mock.Mock()
+            client.netfault.return_value = {"ok": True, "exit_code": 0}
+            res = run_step(client, step, rot, context, {})
+            self.assertEqual(res["status"], "pass")
+            client.netfault.assert_called_once_with(expected_host, ["drop-peer", expected_ip], ttl=600)
+            # Verify the emitted hosts/netfault CLI arguments parse cleanly
+            parsed = netfault_parse(res["input"]["argv"][1:])
+            self.assertEqual(parsed.host, expected_host)
+            self.assertEqual(parsed.action, "drop-peer")
+            self.assertEqual(parsed.value, expected_ip)
+
+        # Defense-in-depth: even a drop-peer step passing a host name resolves to its IP
+        client = mock.Mock()
+        client.netfault.return_value = {"ok": True, "exit_code": 0}
+        legacy_step = {
+            "id": "legacy-drop",
+            "action": "netfault",
+            "host": "coordinator",
+            "description": "legacy host name arg",
+            "args": ["drop-peer", "{standby}"],
+            "ttl": 300,
+        }
+        res_legacy = run_step(client, legacy_step, rot, context, {})
+        self.assertEqual(res_legacy["status"], "pass")
+        client.netfault.assert_called_once_with("c1", ["drop-peer", "172.18.0.3"], ttl=300)

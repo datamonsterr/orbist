@@ -182,7 +182,7 @@
       "action": "netfault",
       "host": "coordinator",
       "description": "Isolate active coordinator to trigger majority election with standby + witness.",
-      "args": ["drop-peer", "{standby}"],
+      "args": ["drop-peer", "{standby_ip}"],
       "ttl": 600
     },
     {

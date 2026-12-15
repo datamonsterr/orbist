@@ -35,13 +35,16 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
    ```bash
    .agents/skills/multidevice-test/scripts/autopilot \
      --round-dir state/rounds/<ts> \
-     [--tested-branch <B>]
+     [--tested-branch <B>] [--split]
    ```
    Execute the returned `actions` respecting `depends_on`:
    - `kind == "run"`: run `cmd` (`scripts/explore`, `scripts/merge-findings`,
      `scripts/report`, `scripts/run-round --rerun-failed`).
    - `kind == "spawn"`: dispatch via SO `spawn_agent` using `prompt`:
-     - `triage` / `explorer`: cheap read-only model (run in parallel).
+     - `triage` / `explorer`: cheap read-only model (run in parallel). By default
+       `autopilot` batches all pending fingerprints into **1 `triage`** spawn and
+       all pending goals into **1 sequential `explorer`** spawn to save tokens;
+       pass `--split` for per-item spawns.
      - `fix` / `journey-repair`: implementer roles, **max 2 concurrent** (harness on auto).
    - For `J12` + explorer screenshots, apply `scripts/ux-review.md`.
 

@@ -8,7 +8,6 @@ import importlib.util
 import json
 import os
 from pathlib import Path
-import re
 import shlex
 import sys
 from typing import Any
@@ -147,10 +146,7 @@ def main(argv: list[str] | None = None) -> None:
 
     argv_run, env = build_exec_argv(host, args.cmd)
     res = lib.run_cmd(argv_run, timeout=args.timeout, env=env)
-    res["stderr"] = re.sub(
-        r"^sudo: unable to resolve host [^:\s]+: Name or service not known(?:\r?\n|$)",
-        "", res["stderr"], flags=re.MULTILINE,
-    )
+    res["stderr"] = lib.strip_sudo_host_warning(res["stderr"])
     payload = {
         "ok": res["exit_code"] == 0,
         "host": host,

@@ -119,7 +119,7 @@
       "action": "netfault",
       "host": "worker",
       "description": "Partition worker from coordinator to induce stale telemetry reading.",
-      "args": ["drop-peer", "{coordinator}"],
+      "args": ["drop-peer", "{coordinator_ip}"],
       "ttl": 600
     },
     {

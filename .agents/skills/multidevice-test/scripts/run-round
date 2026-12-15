@@ -384,7 +384,16 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
                 result = client.exec(host, argv, timeout=timeout)
             elif action == "netfault":
                 ttl = int(step.get("ttl", 600))
-                args = argv
+                args = list(argv)
+                if args[:1] == ["drop-peer"] and len(args) >= 2:
+                    peer = args[1]
+                    try:
+                        ipaddress.ip_address(peer)
+                    except ValueError:
+                        for role_name, mapped_host in host_map.items():
+                            if peer in (role_name, mapped_host) and context.get(f"{role_name}_ip"):
+                                args[1] = context[f"{role_name}_ip"]
+                                break
                 argv = ["hosts/netfault", host, *args]
                 if args and args[0] != "clear":
                     argv.extend(["--ttl", str(ttl)])

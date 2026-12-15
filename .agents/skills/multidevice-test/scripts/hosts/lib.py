@@ -83,6 +83,20 @@ _REDACT_PATTERNS: list[tuple[re.Pattern[str], str]] = [
 ]
 
 
+# Benign sudo hostname-resolution warning emitted on hosts without /etc/hosts entry.
+_SUDO_HOST_WARN_RE = re.compile(
+    r"^sudo: unable to resolve host [^:\s]+: Name or service not known(?:\r?\n|$)",
+    re.MULTILINE,
+)
+
+
+def strip_sudo_host_warning(text: str) -> str:
+    """Strip benign sudo hostname-resolution warnings from captured stderr/error text."""
+    if not text:
+        return text
+    return _SUDO_HOST_WARN_RE.sub("", text)
+
+
 def skill_dir() -> Path:
     return Path(__file__).resolve().parents[2]
 
@@ -129,10 +143,15 @@ def fail_json(
     code: int = 1,
     extra: dict[str, Any] | None = None,
 ) -> None:
-    log(f"ERROR: {error}")
-    payload: dict[str, Any] = {"ok": False, "error": error}
+    clean_error = strip_sudo_host_warning(error)
+    log(f"ERROR: {clean_error}")
+    payload: dict[str, Any] = {"ok": False, "error": clean_error}
     if extra:
-        payload.update(extra)
+        for key, val in extra.items():
+            if key in ("stderr", "error", "adb_stderr") and isinstance(val, str):
+                payload[key] = strip_sudo_host_warning(val)
+            else:
+                payload[key] = val
     emit_json(payload)
     sys.exit(code)
 
@@ -251,18 +270,19 @@ def run_cmd(
         )
         rc = proc.returncode
         stdout = proc.stdout
-        stderr = proc.stderr
+        stderr = strip_sudo_host_warning(proc.stderr)
     except subprocess.TimeoutExpired as exc:
         timed_out = True
         rc = 124
         stdout = exc.stdout.decode("utf-8", errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
-        stderr = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        raw_stderr = exc.stderr.decode("utf-8", errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        stderr = strip_sudo_host_warning(raw_stderr)
         if not stderr:
             stderr = f"Command timed out after {timeout}s"
     except FileNotFoundError as exc:
         rc = 127
         stdout = ""
-        stderr = str(exc)
+        stderr = strip_sudo_host_warning(str(exc))
     duration_ms = int((time.monotonic() - start) * 1000)
     return {
         "exit_code": rc,
@@ -351,7 +371,7 @@ def check_sudo(host: str) -> tuple[bool, str]:
         return True, ""
     if is_ssh_auth_failure(res):
         return False, ssh_auth_fix_msg(host)
-    detail = (res["stderr"] or res["stdout"]).strip()
+    detail = (strip_sudo_host_warning(res["stderr"]) or res["stdout"]).strip()
     return (
         False,
         f"Passwordless sudo unavailable on {host} ({detail or 'sudo -n failed'}). "

@@ -109,7 +109,7 @@ fn repeated_ask(text: &str) -> LocalRequest {
 
 #[test]
 fn replay_ask_after_lost_reply_and_restart() {
-    let dir = scratch("lost-reply");
+    let dir = scratch("lost");
     let bin = agent(&dir, ASKS);
     let state = dir.join("home");
     let ask = repeated_ask("prepare a release");
@@ -138,7 +138,7 @@ fn replay_ask_after_lost_reply_and_restart() {
 
 #[test]
 fn opposing_clients_spend_one_approval() {
-    let dir = scratch("approval-race");
+    let dir = scratch("race");
     let bin = agent(&dir, ASKS);
     let state = dir.join("home");
     let (_home, _) = coordinator(&state, &bin, &[]);

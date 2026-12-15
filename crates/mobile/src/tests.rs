@@ -267,7 +267,10 @@ async fn one_invitation_race_then_offline_removal() -> Result<()> {
     let tmp = tempfile::tempdir()?;
     let dir = tmp.path().join("host");
     let addr = "127.0.0.1:0".parse()?;
-    let phones = [KeyPair::generate()?, KeyPair::generate()?];
+    let phones = [
+        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?,
+        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?,
+    ];
     let (host, listener) = Host::bind(&dir, addr).await?;
     let task = tokio::spawn(host.clone().serve(listener));
     let link = host.invite()?;

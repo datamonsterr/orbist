@@ -590,7 +590,7 @@ height = 760
 [[state]]
 name = "settings-personal-cloud"
 width = 880
-height = 1140
+height = 760
 design = "Personal cloud and devices · v1"
 
 [[state.board]]
@@ -601,7 +601,7 @@ height = 760
 [[state]]
 name = "settings-device-health"
 width = 880
-height = 1140
+height = 760
 design = "Personal cloud and devices · v1"
 
 [[state.board]]

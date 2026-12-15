@@ -27,6 +27,68 @@ const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const DRAIN: Duration = Duration::from_millis(500);
 const TRIES: u32 = 5;
 const LINGER: Duration = Duration::from_secs(5);
+const TAILSCALE_POLL: Duration = Duration::from_secs(5);
+const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(2);
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(crate) enum TailscaleProbe {
+    Up(String),
+    SignedOut,
+    #[default]
+    Missing,
+}
+
+pub(crate) fn probe_from_status(
+    result: Result<orbist_net::LocalStatus, orbist_net::LocalApiError>,
+) -> TailscaleProbe {
+    match result {
+        Ok(status) => TailscaleProbe::Up(status.address.to_string()),
+        Err(
+            orbist_net::LocalApiError::NoAddress
+            | orbist_net::LocalApiError::NoTailnet
+            | orbist_net::LocalApiError::Decode(_),
+        ) => TailscaleProbe::SignedOut,
+        Err(_) => TailscaleProbe::Missing,
+    }
+}
+
+fn probe_system_tailscale(runtime: &tokio::runtime::Runtime) -> TailscaleProbe {
+    let Some(socket) = orbist_net::system_socket() else {
+        return TailscaleProbe::Missing;
+    };
+    let api = orbist_net::LocalApi::new(socket);
+    runtime.block_on(async {
+        match tokio::time::timeout(TAILSCALE_TIMEOUT, api.status()).await {
+            Ok(result) => probe_from_status(result),
+            Err(_) => TailscaleProbe::Missing,
+        }
+    })
+}
+
+fn spawn_tailscale_probe(mirror: Arc<Mutex<Mirror>>, stop: Receiver<()>) {
+    thread::spawn(move || {
+        let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+        else {
+            return;
+        };
+        loop {
+            let probe = probe_system_tailscale(&runtime);
+            {
+                let mut guard = held(&mirror);
+                if guard.tailscale != probe {
+                    guard.tailscale = probe;
+                    guard.version += 1;
+                }
+            }
+            match stop.recv_timeout(TAILSCALE_POLL) {
+                Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Timeout) => {}
+            }
+        }
+    });
+}
 
 pub struct Found {
     pub directory: PathBuf,
@@ -67,6 +129,7 @@ pub(super) struct Mirror {
     pub version: u64,
     pub invite: Option<(String, u64)>,
     minutes: Option<u64>,
+    pub tailscale: TailscaleProbe,
 }
 
 fn held(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
@@ -461,6 +524,7 @@ pub(super) struct Link {
     mirror: Arc<Mutex<Mirror>>,
     outbox: Arc<Mutex<Outbox>>,
     jobs: Sender<Job>,
+    stop_tailscale: Sender<()>,
 }
 
 impl Link {
@@ -471,6 +535,7 @@ impl Link {
             ..Mirror::default()
         }));
         let (jobs, received) = channel();
+        let (stop_tailscale, tailscale_stop) = channel();
         let worker = Worker {
             mirror: Arc::clone(&mirror),
             jobs: received,
@@ -482,10 +547,12 @@ impl Link {
             wait: FIRST_WAIT,
         };
         thread::spawn(move || worker.run());
+        spawn_tailscale_probe(Arc::clone(&mirror), tailscale_stop);
         Self {
             mirror,
             outbox,
             jobs,
+            stop_tailscale,
         }
     }
 
@@ -572,6 +639,7 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
+        self.stop_tailscale.send(()).ok();
         let (done, stopped) = channel();
         if self.jobs.send(Job::Stop(done)).is_ok() {
             stopped.recv_timeout(DRAIN).ok();

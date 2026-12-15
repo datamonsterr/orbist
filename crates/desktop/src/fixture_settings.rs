@@ -12,8 +12,8 @@ use crate::sources::{
     ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange,
     ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource,
     Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config, System1Snapshot,
-    System1Usage, TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare,
-    cycle_panel, default_panels, move_panel,
+    System1Usage, TailscaleState, TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource,
+    WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -156,7 +156,7 @@ fn devices() -> DeviceBoard {
             pair("100.64.0.21:7421", "added 3d ago"),
             pair("office-nuc.tail.ts.net", "added 2w ago"),
         ],
-        tailscale: Some("100.64.0.3".to_owned()),
+        tailscale: TailscaleState::Joined("100.64.0.3".to_owned()),
         requests: Vec::new(),
         invite: None,
     }

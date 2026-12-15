@@ -142,6 +142,14 @@ pub struct Standby {
     pub remedy: Option<String>,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum TailscaleState {
+    Joined(String),
+    Unused(String),
+    SignedOut,
+    Missing,
+}
+
 #[derive(Clone, Debug)]
 pub struct DeviceBoard {
     pub devices: Vec<Device>,
@@ -154,7 +162,7 @@ pub struct DeviceBoard {
     pub mates: Vec<Mate>,
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
-    pub tailscale: Option<String>,
+    pub tailscale: TailscaleState,
     pub requests: Vec<orbist_protocol::DesktopRequest>,
     pub invite: Option<PhoneInvite>,
 }

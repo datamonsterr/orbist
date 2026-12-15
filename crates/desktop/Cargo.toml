@@ -23,6 +23,7 @@ orbist-domain = { path = "../domain" }
 orbist-engine = { path = "../engine" }
 orbist-headless = { path = "../headless" }
 orbist-fleet = { path = "../fleet" }
+orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }
 orbist-routing = { path = "../routing" }
 orbist-store = { path = "../store" }
@@ -34,6 +35,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 qrcodegen = "1.8"
 rust-i18n = "4"
 resvg = { version = "0.49", default-features = false }
+tokio = { version = "1", features = ["rt", "time"] }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [dev-dependencies]

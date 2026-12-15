@@ -12,6 +12,7 @@ use orbist_store::{Record, Scope};
 use secrecy::SecretString;
 use serde::Deserialize;
 
+use super::link::TailscaleProbe;
 use super::{Home, link};
 use crate::card::{Fact, fact};
 use crate::flows::{
@@ -24,8 +25,8 @@ use crate::sources::{
     ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
     ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
     RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
-    System1Snapshot, System1Usage, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource,
-    WorkShare, cycle_panel, default_panels, move_panel,
+    System1Snapshot, System1Usage, TailscaleState, TaskSpend, Tone, Trace, Turn, UsageBoard,
+    UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -557,7 +558,14 @@ impl DeviceSource for Home {
                 ..device(label, tr!("Phone").to_owned(), system)
             }
         }));
-        let requests = if self.link.mirror().remote {
+        let (remote, tailscale) = {
+            let mirror = self.link.mirror();
+            (
+                mirror.remote,
+                tailscale_state(&mirror.tailscale, mirror.fallback.as_deref()),
+            )
+        };
+        let requests = if remote {
             Vec::new()
         } else {
             self.engine_records()
@@ -588,7 +596,7 @@ impl DeviceSource for Home {
             mates: Vec::new(),
             update: None,
             connections: Vec::new(),
-            tailscale: None,
+            tailscale,
             invite: self.invitation(),
         }
     }
@@ -1526,5 +1534,85 @@ impl ObserveSource for Home {
                 }
             })
             .collect()
+    }
+}
+
+#[must_use]
+pub(crate) fn tailscale_state(probe: &TailscaleProbe, fallback: Option<&str>) -> TailscaleState {
+    match probe {
+        TailscaleProbe::Up(address) if fallback.is_none() => {
+            TailscaleState::Joined(address.clone())
+        }
+        TailscaleProbe::Up(address) => TailscaleState::Unused(address.clone()),
+        TailscaleProbe::SignedOut => TailscaleState::SignedOut,
+        TailscaleProbe::Missing => TailscaleState::Missing,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+    use std::net::IpAddr;
+
+    use orbist_net::{LocalApiError, LocalStatus};
+    use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+
+    use super::tailscale_state;
+    use crate::live::link::{TailscaleProbe, probe_from_status};
+    use crate::sources::TailscaleState;
+
+    #[test]
+    fn derives_tailscale_state_from_probe_and_fallback() {
+        let up = TailscaleProbe::Up("100.64.0.9".to_owned());
+        assert_eq!(
+            tailscale_state(&up, None),
+            TailscaleState::Joined("100.64.0.9".to_owned())
+        );
+        assert_eq!(
+            tailscale_state(&up, Some("loopback fallback")),
+            TailscaleState::Unused("100.64.0.9".to_owned())
+        );
+        assert_eq!(
+            tailscale_state(&TailscaleProbe::SignedOut, None),
+            TailscaleState::SignedOut
+        );
+        assert_eq!(
+            tailscale_state(&TailscaleProbe::SignedOut, Some("loopback fallback")),
+            TailscaleState::SignedOut
+        );
+        assert_eq!(
+            tailscale_state(&TailscaleProbe::Missing, None),
+            TailscaleState::Missing
+        );
+    }
+
+    #[test]
+    fn classifies_local_api_status_results() {
+        let status = LocalStatus {
+            identity: PeerIdentity {
+                node_key: NodeKey("n1".to_owned()),
+                tailnet_id: TailnetId("acme.ts.net".to_owned()),
+                device_name: "desk".to_owned(),
+            },
+            address: IpAddr::from([100, 64, 0, 9]),
+        };
+        assert_eq!(
+            probe_from_status(Ok(status)),
+            TailscaleProbe::Up("100.64.0.9".to_owned())
+        );
+        assert_eq!(
+            probe_from_status(Err(LocalApiError::NoAddress)),
+            TailscaleProbe::SignedOut
+        );
+        assert_eq!(
+            probe_from_status(Err(LocalApiError::NoTailnet)),
+            TailscaleProbe::SignedOut
+        );
+        assert_eq!(
+            probe_from_status(Err(LocalApiError::Io(io::Error::from(
+                io::ErrorKind::NotFound,
+            )))),
+            TailscaleProbe::Missing
+        );
     }
 }

@@ -6110,6 +6110,7 @@ dependencies = [
  "orbist-engine",
  "orbist-fleet",
  "orbist-headless",
+ "orbist-net",
  "orbist-protocol",
  "orbist-routing",
  "orbist-store",
@@ -6121,6 +6122,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "tokio",
  "tray-icon",
 ]
 

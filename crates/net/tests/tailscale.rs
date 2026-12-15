@@ -91,6 +91,38 @@ async fn whois_for_an_unknown_address_reports_the_status() {
     assert!(matches!(result, Err(LocalApiError::Status(404))));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn status_reads_this_device_address_and_identity() {
+    let socket = serve_local_api(
+        "status-ok",
+        "200 OK",
+        r#"{"Self":{"ID":"nSelf","DNSName":"desk.acme.ts.net.","TailscaleIPs":["100.64.0.9"]}}"#,
+    );
+    let status = LocalApi::new(socket).status().await.unwrap();
+    assert_eq!(status.address, std::net::IpAddr::from([100, 64, 0, 9]));
+    assert_eq!(
+        status.identity,
+        PeerIdentity {
+            node_key: NodeKey("nSelf".into()),
+            tailnet_id: TailnetId("acme.ts.net".into()),
+            device_name: "desk".into(),
+        }
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn status_without_addresses_reports_no_address() {
+    let socket = serve_local_api(
+        "status-empty",
+        "200 OK",
+        r#"{"Self":{"ID":"","DNSName":"","TailscaleIPs":[]}}"#,
+    );
+    let result = LocalApi::new(socket).status().await;
+    assert!(matches!(result, Err(LocalApiError::NoAddress)));
+}
+
 struct LoopbackNode {
     identity: PeerIdentity,
     remote: PeerIdentity,

@@ -489,32 +489,32 @@
   "Mobile-Shell.dc.html": {
    "x": 0,
    "y": 0,
-   "w": 1280,
-   "h": 1450,
+   "w": 1400,
+   "h": 1430,
    "title": "Mobile — Home, Filter, Scope & Drafts",
    "page": "mobile"
   },
   "Mobile-Conversation.dc.html": {
-   "x": 1360,
+   "x": 1480,
    "y": 0,
    "w": 1280,
-   "h": 1040,
+   "h": 1440,
    "title": "Mobile — Conversation, Search & Cards Inbox",
    "page": "mobile"
   },
   "Mobile-Offline.dc.html": {
    "x": 0,
-   "y": 1530,
+   "y": 1520,
    "w": 1280,
-   "h": 1040,
+   "h": 1860,
    "title": "Mobile — Offline Queue, Refusals & Revoked",
    "page": "mobile"
   },
   "Mobile-TaskRecord.dc.html": {
-   "x": 1360,
-   "y": 1530,
+   "x": 1480,
+   "y": 1520,
    "w": 1280,
-   "h": 1040,
+   "h": 1450,
    "title": "Mobile — Task Record, Actions & Accessibility",
    "page": "mobile"
   }
@@ -630,7 +630,7 @@
    "y": -300,
    "text": "Mobile · iOS & Android",
    "kind": "title1",
-   "maxW": 2640,
+   "maxW": 2760,
    "page": "mobile"
   }
  },

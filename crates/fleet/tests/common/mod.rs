@@ -11,7 +11,20 @@ use orbist_store::Store;
 
 static NEXT: AtomicU32 = AtomicU32::new(0);
 
+/// Keep checkout leases out of the real home. Child processes inherit the
+/// same directory through `ORBIST_CHECKOUT_LEASES`.
+pub fn leases() -> &'static PathBuf {
+    static DIRECTORY: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    DIRECTORY.get_or_init(|| {
+        let directory = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+            .join(format!("checkout-leases-{}", std::process::id()));
+        orbist_fleet::checkpoint::checkout::configure(directory.clone());
+        directory
+    })
+}
+
 pub fn scratch(name: &str) -> PathBuf {
+    leases();
     let unique = NEXT.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
         "orbist-fleet-{name}-{}-{unique}",

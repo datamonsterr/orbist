@@ -192,7 +192,7 @@ fn checkpoint_folder_turns_refuse_restore_before_writing() {
         restore(&copy, &saved, &folder),
         Err(CheckpointError::Invalid(_))
     ));
-    let _retry = Reservation::restore(&folder).unwrap();
+    let _retry = Reservation::restore(&folder, None).unwrap();
 }
 
 #[test]
@@ -201,7 +201,7 @@ fn checkpoint_turn_waits_for_restore_and_reclaims_crashed_owner() {
     use std::{process::Command, sync::mpsc, thread, time::Duration};
     const CHILD: &str = "ORBIST_TEST_RESTORE_PATH";
     if let Some(path) = std::env::var_os(CHILD) {
-        let _owner = Reservation::restore(Path::new(&path)).unwrap();
+        let _owner = Reservation::restore(Path::new(&path), None).unwrap();
         std::process::exit(17);
     }
     let folder = scratch("crashed-restore");
@@ -214,7 +214,7 @@ fn checkpoint_turn_waits_for_restore_and_reclaims_crashed_owner() {
         .status()
         .unwrap();
     assert_eq!(status.code(), Some(17));
-    let owner = Reservation::restore(&folder).unwrap();
+    let owner = Reservation::restore(&folder, None).unwrap();
     let (tx, rx) = mpsc::channel();
     let worker = thread::spawn(move || {
         tx.send(false).unwrap();

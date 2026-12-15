@@ -12,7 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orbist_fleet::checkpoint::checkout::Reservation;
+use orbist_fleet::checkpoint::checkout::{Reservation, Wait};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
@@ -35,7 +35,6 @@ const INHERITED_CREDENTIALS: [&str; 12] = [
 
 #[derive(Debug, Clone)]
 pub struct NativeLaunch {
-    pub run_id: Option<String>,
     pub program: &'static str,
     pub arguments: Vec<String>,
     pub environment: Vec<(&'static str, String)>,
@@ -107,11 +106,6 @@ impl ToolServer {
 
 impl NativeLaunch {
     pub fn serve(&mut self, harness: Harness, server: &ToolServer) {
-        self.run_id = server
-            .arguments
-            .windows(2)
-            .rfind(|args| args[0] == "--agent")
-            .map(|args| args[1].clone());
         match harness {
             Harness::Claude => {
                 let mut servers = serde_json::Map::new();
@@ -252,7 +246,6 @@ pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
         _ => Vec::new(),
     };
     Some(NativeLaunch {
-        run_id: None,
         program,
         arguments: arguments
             .iter()
@@ -811,27 +804,47 @@ const SILENCE: Duration = Duration::from_secs(600);
 const GLANCE: Duration = Duration::from_millis(200);
 
 pub struct Process {
-    _checkout: Reservation,
     child: Child,
     input: ChildStdin,
     output: Receiver<Value>,
     stop: Arc<AtomicBool>,
+    // Declared last so the lease outlives the child: Drop kills the whole
+    // process group before the fields release it.
+    checkout: Reservation,
 }
 
 impl Process {
-    pub fn spawn(launch: &NativeLaunch, programs: &Programs, directory: &Path) -> io::Result<Self> {
-        let checkout = Reservation::turn(
+    /// Start the agent in `directory` once no restore holds the checkout.
+    /// `run` names the lease, so a restore can report who is busy. The wait
+    /// for a restore polls `stop` and ends with `WouldBlock` when it runs out.
+    pub fn spawn(
+        launch: &NativeLaunch,
+        programs: &Programs,
+        directory: &Path,
+        run: &str,
+        stop: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        let checkout = Reservation::turn_waiting(
             directory,
-            launch.run_id.as_deref().unwrap_or(launch.program),
+            run,
+            &Wait {
+                stop: Some(&stop),
+                ..Wait::default()
+            },
         )?;
-        let mut child = launch
-            .command(programs)?
+        let mut command = launch.command(programs)?;
+        command
             .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
+            .stderr(Stdio::null());
+        // Its own group lets Drop reach the helpers the agent starts.
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        let mut child = command.spawn()?;
         let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            drop(child.kill());
+            drop(child.wait());
             return Err(io::Error::from(io::ErrorKind::BrokenPipe));
         };
         let (messages, received) = channel();
@@ -843,21 +856,23 @@ impl Process {
                 .try_for_each(|message| messages.send(message))
         });
         Ok(Self {
-            _checkout: checkout,
             child,
             input,
             output: received,
-            stop: Arc::default(),
+            stop,
+            checkout,
         })
+    }
+
+    /// Why the checkout guard covers only this process, if it does.
+    #[must_use]
+    pub fn guard_degraded(&self) -> Option<&str> {
+        self.checkout.degraded()
     }
 
     #[must_use]
     pub fn id(&self) -> u32 {
         self.child.id()
-    }
-
-    pub fn stop_on(&mut self, stop: Arc<AtomicBool>) {
-        self.stop = stop;
     }
 }
 
@@ -885,9 +900,32 @@ impl Wire for Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        drop(self.child.kill());
+        kill_group(&mut self.child);
         drop(self.child.wait());
     }
+}
+
+/// Kill the agent and everything it started before the lease is released.
+fn kill_group(child: &mut Child) {
+    #[cfg(unix)]
+    if let Some(group) = i32::try_from(child.id())
+        .ok()
+        .and_then(rustix::process::Pid::from_raw)
+    {
+        drop(rustix::process::kill_process_group(
+            group,
+            rustix::process::Signal::KILL,
+        ));
+    }
+    #[cfg(windows)]
+    drop(
+        Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &child.id().to_string()])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status(),
+    );
+    drop(child.kill());
 }
 
 #[must_use]

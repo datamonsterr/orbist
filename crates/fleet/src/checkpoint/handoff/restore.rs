@@ -9,7 +9,10 @@ use orbist_remote::handoff::{
 };
 use serde::{Deserialize, Serialize};
 
-use crate::checkpoint::{CheckpointError, checkout::Reservation};
+use crate::checkpoint::{
+    CheckpointError,
+    checkout::{CheckoutBusy, Reservation},
+};
 
 use super::hardening::{GitOptions, GitRunner, Hardened, harden, refuse_includes_inside};
 use super::validate::{DiffEntry, check_range, check_symlinks, parse_diff};
@@ -132,14 +135,73 @@ fn sweep_quarantines(objects: &Path) {
     }
 }
 
+/// Why a restore did not run. A busy checkout keeps the busy runs and the
+/// alternative structured so a caller can offer it. Flattening it into a
+/// [`HandoffError`] keeps only text.
+#[derive(Debug)]
+pub enum RestoreError {
+    Busy(CheckoutBusy),
+    Refused(HandoffError),
+}
+
+impl From<HandoffError> for RestoreError {
+    fn from(error: HandoffError) -> Self {
+        Self::Refused(error)
+    }
+}
+
+impl From<RestoreError> for HandoffError {
+    fn from(error: RestoreError) -> Self {
+        match error {
+            RestoreError::Busy(busy) => Self::new(HandoffRefusal::WorkspaceBusy, busy.to_string()),
+            RestoreError::Refused(error) => error,
+        }
+    }
+}
+
 pub fn restore_pack(
     pack: &VerifiedPack,
     target: &RestoreTarget,
     policy: &SensitivePathPolicy,
 ) -> Result<RestoreReceipt, HandoffError> {
+    Ok(restore_pack_except(pack, target, policy, None)?)
+}
+
+/// Restore a pack unless another run uses the checkout. `except_run` is the run
+/// that owns the conversation being rewound: its own lease does not block.
+pub fn restore_pack_except(
+    pack: &VerifiedPack,
+    target: &RestoreTarget,
+    policy: &SensitivePathPolicy,
+    except_run: Option<&str>,
+) -> Result<RestoreReceipt, RestoreError> {
     let manifest = pack.manifest();
-    manifest.validate()?;
-    pack.verify()?;
+    manifest.validate().map_err(RestoreError::Refused)?;
+    pack.verify().map_err(RestoreError::Refused)?;
+    let checkout = match target {
+        RestoreTarget::FreshWorktree { path, .. } => path.as_path(),
+        RestoreTarget::InPlace { worktree, .. } => worktree.as_path(),
+    };
+    let _reservation = match target {
+        RestoreTarget::FreshWorktree { .. } => Reservation::tree(checkout, except_run),
+        RestoreTarget::InPlace { .. } => Reservation::restore(checkout, except_run),
+    }
+    .map_err(|error| match error {
+        CheckpointError::Busy(busy) => RestoreError::Busy(busy),
+        other => RestoreError::Refused(HandoffError::new(
+            HandoffRefusal::Failed,
+            other.to_string(),
+        )),
+    })?;
+    restore_reserved(pack, target, policy).map_err(RestoreError::Refused)
+}
+
+fn restore_reserved(
+    pack: &VerifiedPack,
+    target: &RestoreTarget,
+    policy: &SensitivePathPolicy,
+) -> Result<RestoreReceipt, HandoffError> {
+    let manifest = pack.manifest();
     let (cwd, branch, checkout) = match target {
         RestoreTarget::FreshWorktree {
             repository,
@@ -150,17 +212,6 @@ pub fn restore_pack(
             (worktree.as_path(), branch.as_str(), worktree.as_path())
         }
     };
-    let _reservation = match target {
-        RestoreTarget::FreshWorktree { .. } => Reservation::tree(checkout),
-        RestoreTarget::InPlace { .. } => Reservation::restore(checkout),
-    }
-    .map_err(|error| {
-        let refusal = match error {
-            CheckpointError::Busy(_) => HandoffRefusal::WorkspaceBusy,
-            _ => HandoffRefusal::Failed,
-        };
-        HandoffError::new(refusal, error.to_string())
-    })?;
     let hardened = harden(cwd, &[])?;
     let run = &hardened.run;
     ensure_git_destination(run, cwd, target)?;

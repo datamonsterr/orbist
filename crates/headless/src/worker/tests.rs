@@ -489,13 +489,13 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
         .clone()
         .ok_or("missing workspace")?;
     assert!(matches!(
-        Reservation::restore(&workspace),
+        Reservation::restore(&workspace, None),
         Err(CheckpointError::Busy(busy)) if busy.runs == ["ORB-52/1"]
     ));
     receive_batch(&mut worker, &mut device, None, vec![first.clone()])?;
     let cancelled = wait_for_event(&mut worker, &mut device, 1100)?;
     assert_eq!(cancelled.report.status, Status::Cancelled);
-    drop(Reservation::restore(&workspace)?);
+    drop(Reservation::restore(&workspace, None)?);
     assert!(matches!(
         device.attempt(&first),
         Some(AttemptState::Failed { .. })

@@ -17,6 +17,10 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
 
 fn scratch(name: &str) -> TestResult<PathBuf> {
+    // Keep checkout leases out of the real home.
+    let leases = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("checkout-leases-{}", std::process::id()));
+    orbist_fleet::checkpoint::checkout::configure(leases);
     let unique = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
         "orbist-fleet-handoff-{name}-{}-{unique}",

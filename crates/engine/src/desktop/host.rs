@@ -878,8 +878,13 @@ fn prepare(
 }
 
 pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
-    let mut process = Process::spawn(&order.launch, &order.programs, &order.directory)?;
-    process.stop_on(order.stop_switch());
+    let mut process = Process::spawn(
+        &order.launch,
+        &order.programs,
+        &order.directory,
+        &order.task,
+        order.stop_switch(),
+    )?;
     let opening = Opening {
         resume: order.resume.as_deref(),
         instructions: order.instructions.as_deref(),

@@ -72,7 +72,7 @@
     box-shadow: 0 24px 48px -24px rgba(0, 0, 0, .65);
   }
   .phone-frame.landscape { width: 640px; height: 360px; max-height: calc(100dvh - 64px); border-radius: 22px; }
-  .phone-frame.large { --scale: 1.28; }
+  .phone-frame.large { --scale: 1.35; }
 
   @media (max-width: 420px) {
     body { padding: 0; gap: 0; height: 100dvh; overflow: hidden; background: var(--bg); }
@@ -236,7 +236,7 @@
   .q-item { padding: 12px; border-radius: 14px; border: 1px solid var(--warn); background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
   .q-item.danger { border-color: var(--danger); }
   .tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--line); overflow-x: auto; flex: 0 0 auto; min-height: 44px; }
-  .tab { min-height: 44px; padding: 0 4px; display: inline-flex; align-items: center; font-weight: 500; color: var(--sec); border-bottom: 2px solid transparent; white-space: nowrap; flex: 0 0 auto; }
+  .tab { min-height: 44px; min-width: 44px; padding: 0 6px; display: inline-flex; align-items: center; justify-content: center; font-weight: 500; color: var(--sec); border-bottom: 2px solid transparent; white-space: nowrap; flex: 0 0 auto; }
   .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
 
   .join-screen { flex: 1; padding: 20px; display: flex; flex-direction: column; justify-content: center; gap: 14px; overflow-y: auto; }
@@ -269,13 +269,12 @@
   .phone-frame.landscape .conv-controls .seg { margin: 0; flex: 0 0 176px; }
   .phone-frame.landscape .conv-controls .search-wrap { flex: 1; min-width: 0; padding: 0; border-bottom: 0; gap: 2px; }
   .phone-frame.landscape .sheet-scroll { padding: 8px 14px 12px; }
-  .phone-frame.landscape #record-scrim .sheet,
-  .phone-frame.large #record-scrim .sheet { overflow-y: auto; }
-  .phone-frame.landscape #record-scrim .sheet-scroll,
-  .phone-frame.large #record-scrim .sheet-scroll { flex: 0 0 auto; overflow: visible; }
-  .phone-frame.landscape.kb-up .sheet,
-  .phone-frame.large.kb-up .sheet { overflow-y: auto; }
-  .phone-frame.landscape.kb-up .sheet-scroll { min-height: 140px; }
+  .phone-frame.landscape #record-scrim .sheet-head { padding: 0 12px; min-height: 44px; }
+  .phone-frame.landscape #record-scrim .sheet-scroll { padding: 6px 12px 8px; gap: 6px; }
+  .phone-frame.landscape #record-scrim #record-foot { padding: 4px 12px 6px; gap: 4px; }
+  .phone-frame.landscape.kb-up #record-scrim .record-meta-head { display: none; }
+  .phone-frame.landscape.kb-up #record-scrim .tabs { min-height: 44px; }
+  .phone-frame.landscape #record-scrim #record-foot .mono.muted { font-size: calc(10.5px * var(--scale)); line-height: 1.25; }
   .phone-frame.landscape .scrim { bottom: 0; }
   .phone-frame.kb-up .scrim { bottom: 102px; }
 </style>
@@ -362,7 +361,7 @@
     </div>
     <div>
       <h1 style="margin:0;font-size:22px;font-weight:500">Pair with a computer</h1>
-      <p class="sec" style="margin:6px 0 0">Scan a one-use QR code in Settings → Devices on your computer to join with a link.</p>
+      <p class="sec" style="margin:6px 0 0">On your computer, choose Add a phone. Scan the QR code or paste the new link.</p>
     </div>
     <div style="display:flex;flex-direction:column;gap:10px">
       <button class="btn primary" id="scan-qr-btn" type="button">Scan QR code</button>
@@ -479,7 +478,7 @@
           lastContact: "13:05",
           offlineAt: "13:05",
           protocolVersion: "16.0.0",
-          welcomeChanges: ["orbist-workspace-v1", "orbist-keyed-asks-v1"]
+          welcomeChanges: []
         }
       ],
       projects: [
@@ -512,7 +511,6 @@
         { id: "r0", home: "northstar", project: "moonrise", page: 2, time: "Yesterday", you: "Keep hairlines at 1px across dark and light", mate: "Locked 1px hairlines in PhoneTheme." }
       ],
       pending: [
-        { id: "q1", reqKey: "req-8f2a", home: "northstar", project: "moonrise", status: "queued", time: "14:35", text: "Run contrast check on light tokens", note: "Waiting for Northstar to reconnect. Sends automatically when back online." },
         { id: "q2", reqKey: "req-3c91", home: "northstar", project: "moonrise", status: "uncertain", time: "14:21", text: "Check header contrast in light mode", note: "Connection dropped mid-send. Retry sends this ask once when online." },
         { id: "q3", reqKey: "req-4b1c", home: "northstar", project: "starchart", status: "refused", reasonKind: "expired_grant", time: "14:19", text: "Export dark sky SVG bundle", note: REFUSAL_REASONS.expired_grant }
       ],
@@ -522,6 +520,10 @@
           title: "Garden club hero photo & contrast pass",
           note: "Finished light-theme contrast check on PhoneTheme; waiting for your sunflower pick.",
           checkpoint: "2 of 3",
+          files: [
+            "theme/PhoneTheme.kt · 1px hairlines & light contrast",
+            "assets/hero-sunflowers.jpg · Candidate hero photo"
+          ],
           timeline: [
             "14:12 · Updated hero layout and queued contrast pass",
             "14:28 · Added both garden photos to ORB-24",
@@ -534,6 +536,9 @@
           title: "Export constellation SVG labels",
           note: "Paused after exporting 14 of 18 constellation paths. Safe to resume from checkpoint 2.",
           checkpoint: "2 of 3",
+          files: [
+            "exports/constellations-14.svg · 14 of 18 paths"
+          ],
           timeline: [
             "11:32 · Exported 14 of 18 constellation paths",
             "11:40 · Paused cleanly at checkpoint 2"
@@ -548,6 +553,35 @@
         { id: "a1", home: "northstar", project: "moonrise", title: "Contrast audit passed", meta: "ORB-24 · Moonrise", time: "14:31", accent: false },
         { id: "a2", home: "northstar", project: "starchart", title: "Checkpoint 2 note posted", meta: "SC-12 · Star chart", time: "11:40", accent: true }
       ]
+    };
+  }
+
+  function freshPairedData() {
+    return {
+      homes: [
+        {
+          id: "northstar",
+          name: "Northstar",
+          lastContact: "Now",
+          offlineAt: "Now",
+          protocolVersion: "16.0.0",
+          welcomeChanges: ["orbist-workspace-v1", "orbist-keyed-asks-v1"]
+        }
+      ],
+      projects: [],
+      cards: [],
+      rounds: [],
+      pending: [],
+      tasks: [],
+      activity: [],
+      drafts: {},
+      homeId: "northstar",
+      projectId: null,
+      cardIndex: 0,
+      loadedPages: 1,
+      convSearch: "",
+      openTaskId: null,
+      confirmDiscardId: null
     };
   }
 
@@ -594,11 +628,26 @@
   const scopedTasks = () => state.tasks.filter(t => t.home === state.homeId && (!state.projectId || t.project === state.projectId));
   const scopedActivity = () => state.activity.filter(a => a.home === state.homeId && (!state.projectId || a.project === state.projectId));
 
+  function markIdentityChangedForHome(homeId) {
+    state.pending = state.pending.map(item => {
+      if (item.home === homeId && (item.status === "queued" || item.status === "uncertain")) {
+        return {
+          ...item,
+          status: "refused",
+          reasonKind: "home_changed",
+          note: REFUSAL_REASONS.home_changed
+        };
+      }
+      return item;
+    });
+  }
+
   function drainQueuedForHome(homeId) {
+    if (state.conn !== "online") return;
     const homeName = state.homes.find(h => h.id === homeId)?.name || "your computer";
     const remaining = [];
     for (const item of state.pending) {
-      if (item.home === homeId && item.status === "queued") {
+      if (item.home === homeId && item.status === "queued" && item.reasonKind !== "home_changed") {
         state.rounds.unshift({
           id: `r-${item.reqKey}`,
           home: item.home,
@@ -751,7 +800,7 @@
     if (state.conn === "offline") {
       html += `<div class="banner"><strong>${esc(home.name)} is out of reach</strong><span class="sec">Cached history is readable. Text asks can be queued; decisions and photos stay unavailable until reconnect.</span></div>`;
     } else if (state.conn === "untrusted") {
-      html += `<div class="banner danger"><strong>Coordinator identity changed</strong><span class="sec">Cannot verify ${esc(home.name)}. Queue and actions are disabled; pending asks will not be forwarded.</span></div>`;
+      html += `<div class="banner danger"><strong>Coordinator identity changed</strong><span class="sec">Cannot verify ${esc(home.name)}. Pending asks will not be forwarded. On your computer, choose Add a phone. Scan the QR code or paste the new link.</span></div>`;
     }
 
     if (card) {
@@ -766,7 +815,7 @@
         <div class="choices">
           ${card.choices.map((ch, i) => `<button class="choice ${i === card.choices.length - 1 ? "primary" : ""}" type="button" data-choose="${esc(card.id)}:${i}" ${choicesDisabled ? "disabled" : ""}>${esc(ch)}</button>`).join("")}
         </div>
-        ${choicesDisabled ? `<div class="mono muted">${state.conn === "untrusted" ? "Unavailable · coordinator identity unverified." : "Unavailable offline · decisions require a live connection (N10 offline decision queue deferred)."}</div>` : ""}
+        ${choicesDisabled ? `<div class="mono muted">${state.conn === "untrusted" ? "Unavailable · coordinator identity unverified." : "Unavailable offline · decisions require a live connection."}</div>` : ""}
       </article>
       <div class="pager">
         <button class="pager-btn" type="button" data-page="-1" aria-label="Previous card">‹</button>
@@ -862,7 +911,7 @@
       hint.hidden = false;
       hint.textContent = state.sampleMode
         ? "Offline queueing is unavailable in the local sample."
-        : "Offline queueing is unavailable for this connection.";
+        : "This computer doesn’t support queued asks.";
     } else if (offline && hasPhotos) {
       hint.hidden = false;
       hint.textContent = hasText
@@ -928,7 +977,7 @@
       }).join("")}</div>
       <div class="sec-lbl">Paired home</div>
       <div class="row-list">${state.homes.map(h => `<button class="row-btn" type="button" data-pick-home="${esc(h.id)}">
-        <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · Tasks &amp; offline asks</small></div>
+        <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · ${hasChange(h, "orbist-keyed-asks-v1") ? "Tasks &amp; queued asks (planned step B)" : "Live connection only (queued asks unsupported)"}</small></div>
         ${state.homeId === h.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
       </button>`).join("")}</div>`;
     body.querySelectorAll("[data-pick-proj]").forEach(b => b.onclick = () => {
@@ -993,7 +1042,7 @@
     const hasMore = allLoaded.length < totalInScope;
     const matched = q ? allLoaded.filter(r => r.you.toLowerCase().includes(q) || r.mate.toLowerCase().includes(q)) : allLoaded;
     $("search-count").textContent = q
-      ? `${matched.length} matching ${matched.length === 1 ? "round" : "rounds"} in ${allLoaded.length} loaded`
+      ? `${matched.length} matching ${matched.length === 1 ? "round" : "rounds"} in ${allLoaded.length} loaded ${allLoaded.length === 1 ? "round" : "rounds"}`
       : `${allLoaded.length} loaded ${allLoaded.length === 1 ? "round" : "rounds"}`;
     $("search-scope").textContent = scopeName;
 
@@ -1099,7 +1148,7 @@
     if (!t) return;
     const home = currentHome();
     const workspaceCaps = hasChange(home, "orbist-workspace-v1");
-    $("record-project").textContent = projectName(t.project);
+    $("record-project").textContent = `${t.key} · ${projectName(t.project)}`;
 
     let tabContent = "";
     if (state.recordTab === "info") {
@@ -1107,6 +1156,9 @@
     } else if (state.recordTab === "timeline") {
       const items = (t.timeline || []).map(ev => `<div class="row-btn"><span>${esc(ev)}</span></div>`).join("");
       tabContent = `<div class="row-list">${items || `<div class="row-btn"><span class="muted">No timeline entries.</span></div>`}</div>`;
+    } else if (state.recordTab === "files") {
+      const files = (t.files || []).map(f => `<div class="row-btn"><span class="mono">${esc(f)}</span></div>`).join("");
+      tabContent = `<div class="row-list">${files || `<div class="row-btn"><span class="muted">No changed files recorded for ${esc(t.key)}.</span></div>`}</div>`;
     } else if (state.recordTab === "cards") {
       const linked = state.cards.filter(c => c.home === t.home && c.key === t.key);
       tabContent = `<div class="row-list">${linked.map(c => `<div class="row-btn">
@@ -1120,13 +1172,15 @@
       }
     }
 
-    const tabs = ["info", "timeline", "cards", "crewmate"];
+    const tabs = ["info", "timeline", "files", "cards", "crewmate"];
     $("record-body").innerHTML = `
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
-        <span class="state-pill ${t.state === "working" ? "warn" : ""}">${esc(t.state)}</span>
-        <span class="mono muted">${esc(t.key)} · ${esc(t.agent)}</span>
+      <div class="record-meta-head">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+          <span class="state-pill ${t.state === "working" ? "warn" : ""}">${esc(t.state)}</span>
+          <span class="mono muted">${esc(t.key)} · ${esc(t.agent)}</span>
+        </div>
+        <h2 id="record-title" style="margin:6px 0 0;font-size:19px">${esc(t.title)}</h2>
       </div>
-      <h2 id="record-title" style="margin:0;font-size:19px">${esc(t.title)}</h2>
       <div class="tabs" role="tablist" aria-label="Task record sections">
         ${tabs.map(tb => `<button class="tab" id="rtab-${tb}" role="tab" aria-selected="${state.recordTab === tb}" aria-controls="record-tabpanel" data-rtab="${tb}" type="button">${tb[0].toUpperCase() + tb.slice(1)}</button>`).join("")}
       </div>
@@ -1161,7 +1215,7 @@
           <input class="comp-input" id="steer-input" type="text" placeholder="${!steerDisabled ? "Steer crewmate (text only)…" : "Steer unavailable"}" aria-label="Steer crewmate" ${steerDisabled ? "disabled" : ""}>
           <button class="comp-btn" id="rec-steer" type="submit" aria-label="Steer" ${steerDisabled ? "disabled" : ""}><span class="send-circle ${steerDisabled ? "" : "ready"}">↑</span></button>
         </form>
-        ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`)}
+        ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : (!workspaceCaps ? `<div class="mono muted">This computer doesn’t support phone steer (planned capability, step B).</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`))}
       `;
       const stopBtn = $("rec-stop");
       if (stopBtn) stopBtn.onclick = () => {
@@ -1225,7 +1279,9 @@
         state.conn = "revoked";
       } else {
         state.conn = c;
-        if (c === "online" && state.paired && !state.sampleMode) {
+        if (c === "untrusted" && state.paired && !state.sampleMode) {
+          markIdentityChangedForHome(state.homeId);
+        } else if (c === "online" && state.paired && !state.sampleMode) {
           drainQueuedForHome(state.homeId);
         }
       }
@@ -1242,12 +1298,12 @@
   $("kb-hide-btn").onclick = () => { state.kbOpen = false; render(); };
 
   $("scan-qr-btn").onclick = () => {
-    Object.assign(state, initialData(), { conn: "online", paired: true, sampleMode: false, tab: "home", projectId: null });
+    Object.assign(state, freshPairedData(), { conn: "online", paired: true, sampleMode: false, tab: "home", projectId: null });
     $("join-note").textContent = "";
     render();
   };
   $("paste-link-btn").onclick = () => {
-    Object.assign(state, initialData(), { conn: "online", paired: true, sampleMode: false, tab: "home", projectId: null });
+    Object.assign(state, freshPairedData(), { conn: "online", paired: true, sampleMode: false, tab: "home", projectId: null });
     $("join-note").textContent = "";
     render();
   };

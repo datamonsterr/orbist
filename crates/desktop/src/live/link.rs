@@ -15,12 +15,15 @@ use orbist_fleet::{Durable, ReplicaError};
 use orbist_protocol::{LocalReply, LocalRequest, LocalView};
 use orbist_store::{Change, Record, Scope};
 
+use super::outbox::Outbox;
+
 const SOCKET: &str = "local.sock";
 const PATIENCE: Duration = Duration::from_secs(35);
 const TICK: Duration = Duration::from_secs(2);
 const FIRST_WAIT: Duration = Duration::from_millis(500);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const DRAIN: Duration = Duration::from_millis(500);
+const TRIES: u32 = 5;
 
 pub struct Found {
     pub directory: PathBuf,
@@ -33,6 +36,7 @@ pub type Start = Box<dyn FnMut() -> anyhow::Result<Found> + Send>;
 pub(super) enum State {
     #[default]
     Connecting,
+    Restarting,
     Connected,
     Lost,
 }
@@ -101,8 +105,11 @@ fn kept(records: &[(Scope, Vec<Record>)]) -> Vec<&Record> {
         .collect()
 }
 
+fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
+    outbox.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 enum Job {
-    Send(Box<LocalRequest>, Option<(String, String)>),
     Changed,
     Retry,
     Settle(Sender<()>),
@@ -114,6 +121,8 @@ struct Worker {
     jobs: Receiver<Job>,
     sender: Sender<Job>,
     start: Start,
+    outbox: Arc<Mutex<Outbox>>,
+    tries: u32,
     socket: Option<PathBuf>,
     wait: Duration,
 }
@@ -123,11 +132,6 @@ impl Worker {
         let mut pause = Duration::ZERO;
         loop {
             match self.jobs.recv_timeout(pause) {
-                Ok(Job::Send(request, draft)) => {
-                    self.write(&request, draft);
-                    pause = Duration::ZERO;
-                    continue;
-                }
                 Ok(Job::Retry) => self.restart(),
                 Ok(Job::Settle(done)) => {
                     pause = self.step();
@@ -138,27 +142,48 @@ impl Worker {
                     done.send(()).ok();
                     return;
                 }
-                Ok(Job::Changed) | Err(RecvTimeoutError::Timeout) => {}
+                Ok(Job::Changed) => {
+                    pause = Duration::ZERO;
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             pause = self.step();
         }
     }
 
-    fn write(&self, request: &LocalRequest, draft: Option<(String, String)>) {
-        let reply = match &self.socket {
-            Some(socket) => call(socket, request),
-            None => Err(io::ErrorKind::NotConnected.into()),
+    fn flush(&mut self) -> io::Result<()> {
+        let Some(socket) = self.socket.clone() else {
+            return Ok(());
         };
-        let error = match reply {
-            Ok(LocalReply::Refused { reason }) => reason,
-            Ok(_) => return,
-            Err(error) => error.to_string(),
-        };
-        eprintln!("The Orbist service refused a request: {error}");
-        let mut mirror = held(&self.mirror);
-        mirror.failures.push(Failure { error, draft });
-        mirror.version += 1;
+        loop {
+            let Some(next) = queue(&self.outbox).first() else {
+                return Ok(());
+            };
+            let error = match call(&socket, &next.sent()) {
+                Ok(LocalReply::Refused { reason }) => Some(reason),
+                Ok(_) => None,
+                Err(error) => {
+                    self.tries += 1;
+                    if self.tries < TRIES {
+                        return Err(error);
+                    }
+                    Some(error.to_string())
+                }
+            };
+            self.tries = 0;
+            queue(&self.outbox).remove(&next.key);
+            if let Some(error) = error {
+                eprintln!("The Orbist service refused a request: {error}");
+                let mut mirror = held(&self.mirror);
+                mirror.failures.push(Failure {
+                    error,
+                    draft: next.draft,
+                });
+                mirror.version += 1;
+            }
+        }
     }
 
     fn restart(&mut self) {
@@ -171,7 +196,7 @@ impl Worker {
             }
         }
         let mut mirror = held(&self.mirror);
-        mirror.state = State::Connecting;
+        mirror.state = State::Restarting;
         mirror.fallback = None;
         mirror.version += 1;
     }
@@ -193,7 +218,7 @@ impl Worker {
                 }
             }
         }
-        match self.sync() {
+        match self.flush().and_then(|()| self.sync()) {
             Ok(()) => {
                 self.wait = FIRST_WAIT;
                 TICK
@@ -295,11 +320,13 @@ impl Durable for Records {
 
 pub(super) struct Link {
     mirror: Arc<Mutex<Mirror>>,
+    outbox: Arc<Mutex<Outbox>>,
     jobs: Sender<Job>,
 }
 
 impl Link {
-    pub(super) fn new(start: Start) -> Self {
+    pub(super) fn new(start: Start, unsent: PathBuf) -> Self {
+        let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
         let mirror = Arc::new(Mutex::new(Mirror {
             wanted: vec![Scope::Engine],
             ..Mirror::default()
@@ -310,11 +337,17 @@ impl Link {
             jobs: received,
             sender: jobs.clone(),
             start,
+            outbox: Arc::clone(&outbox),
+            tries: 0,
             socket: None,
             wait: FIRST_WAIT,
         };
         thread::spawn(move || worker.run());
-        Self { mirror, jobs }
+        Self {
+            mirror,
+            outbox,
+            jobs,
+        }
     }
 
     pub(super) fn mirror(&self) -> MutexGuard<'_, Mirror> {
@@ -333,8 +366,9 @@ impl Link {
         if self.mirror().state != State::Connected {
             return Err(tr!("The Orbist service is not connected").to_owned());
         }
+        queue(&self.outbox).push(request, draft);
         self.jobs
-            .send(Job::Send(Box::new(request), draft))
+            .send(Job::Changed)
             .map_err(|error| error.to_string())
     }
 
@@ -358,5 +392,6 @@ impl Drop for Link {
         if self.jobs.send(Job::Stop(done)).is_ok() {
             stopped.recv_timeout(DRAIN).ok();
         }
+        queue(&self.outbox).close();
     }
 }

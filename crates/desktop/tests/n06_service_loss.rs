@@ -176,3 +176,55 @@ fn a_tailnet_that_fails_is_told_and_can_be_retried(cx: &mut TestAppContext) {
     until(&shell, cx, |cx| !common::seen(cx, "Retry"));
     until(&shell, cx, |_| services.started() == 2);
 }
+
+fn signal(name: &str, id: u32) {
+    Command::new("kill")
+        .args([name, &id.to_string()])
+        .status()
+        .expect("a signal");
+}
+
+fn asked(home: &Rc<Home>) -> Vec<String> {
+    LiveWorkspace::new(Rc::clone(home))
+        .first_mates()
+        .iter()
+        .flat_map(|mate| mate.crew.iter().map(|crew| crew.title.clone()))
+        .collect()
+}
+
+#[test]
+fn a_write_still_queued_at_quit_is_applied_after_the_next_start() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let data = data(folder.path());
+    let services = Services::default();
+    let _cleanup = Cleanup(services.clone());
+    let home = start(&data, &services, &[]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while services.started() == 0 {
+        assert!(Instant::now() < deadline, "no service");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    home.settle();
+    let first = *services.0.lock().expect("pids").last().expect("a service");
+    signal("-STOP", first);
+    let began = Instant::now();
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish the notes"));
+    drop(home);
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+    signal("-KILL", first);
+
+    let home = start(&data, &services, &[]);
+    while asked(&home).is_empty() {
+        assert!(Instant::now() < deadline, "the ask was lost");
+        home.settle();
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    home.settle();
+    assert_eq!(asked(&home), ["publish the notes"]);
+    let left = std::fs::read_to_string(data.join("outbox.json")).expect("an outbox");
+    assert_eq!(left, "[]");
+}

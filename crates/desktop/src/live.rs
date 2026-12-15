@@ -26,6 +26,7 @@ use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod link;
+mod outbox;
 mod prefs;
 mod runs;
 pub mod service;
@@ -157,7 +158,7 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
-        let link = Link::new(start);
+        let link = Link::new(start, folder.join("outbox.json"));
         let coordinator = restore(link.records())?;
         Ok(Rc::new(Self {
             link,
@@ -260,6 +261,7 @@ impl LiveWorkspace {
             let mirror = home.link.mirror();
             let service = match (mirror.state, &mirror.fallback) {
                 (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
+                (State::Restarting, _) => Some((tr!("Restarting the Orbist service…"), None)),
                 (State::Lost, _) => Some((tr!("The Orbist service stopped. Reconnecting…"), None)),
                 (State::Connected, reason) => {
                     reason.as_ref().map(|reason| ("", Some(reason.clone())))

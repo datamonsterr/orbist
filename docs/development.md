@@ -4,6 +4,16 @@ Use Git, Bash, Python 3 and rustup. Cargo reads [the toolchain pin](../rust-tool
 
 `scripts/check` runs `cargo --locked xtask scenarios --require-all --no-pending`. Every test referenced in `docs/edge-cases/` must exist, and no scenario may be marked pending.
 
+## Debug trace coverage
+
+Run `CHECK_BASE=origin/main cargo --locked xtask trace-coverage` to check a branch. Both `scripts/check --quick` and CI run this check. It compares new and changed function bodies under `crates/*/src` with the base revision, including methods, default trait implementations and untracked Rust files. Tests, simulations, the trace recorder and xtask are outside this check.
+
+Use `orbist_trace::event!("run.queued", "task": task)` at the transition. Record safe identifiers and outcomes. Exclude credentials, unsent text, environment values and raw tool or network payloads.
+
+For a helper, a frequent poll or a sensitive operation, give a specific reason in that function, for example `orbist_trace::skip!("The caller records the result after commit")`. A skip emits nothing. A trace in another function or a test provides no coverage.
+
+Handle new service operations explicitly in the [request and reply policy](../crates/headless/src/service/trace.rs). Keep matches exhaustive so new variants require a choice. Test the real event fields and confirm prohibited data stays out of the recording.
+
 ## Orca and SO
 
 Open the checkout in Orca. Check `so status`, `so doctor`, `gh auth status` and `git ls-remote origin HEAD`. Reserve the coordinator in `orchestrator.reserved_accounts` and leave SO routing on auto. Keep provider, GitHub and Tailscale credentials in their device stores.

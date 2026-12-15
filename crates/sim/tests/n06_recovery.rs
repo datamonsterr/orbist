@@ -406,7 +406,6 @@ async fn revoke_between_absence_and_retry() -> Result<(), Box<dyn std::error::Er
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N06-E32"]
 async fn clear_unknown_after_confirmed_absence() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker), ("service", Role::Worker)]).await?;
     sim.act("worker", Action::CrashAt("before effect"))?;

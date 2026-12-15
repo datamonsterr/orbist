@@ -63,7 +63,7 @@ fn scoped_invite() -> anyhow::Result<()> {
         );
     }
     assert!(home.confirms(&target).is_err());
-    assert!(home.records(Scope::Credentials)?.is_empty());
+    assert_eq!(home.records(Scope::Credentials)?.len(), 0);
     let pending = issue(&home)?;
     let phrase = pending.phrase();
     let offer = pending.confirm(

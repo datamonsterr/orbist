@@ -9,8 +9,9 @@
 <body>
 <x-dc>
 <helmet>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
 <style>
+  @font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700;font-display:swap}
+  @font-face{font-family:"JetBrains Mono";src:url("../../../android/app/src/main/res/font/jetbrains_mono.ttf") format("truetype");font-weight:400 600;font-display:swap}
   *{box-sizing:border-box}
   x-dc{display:block}
   helmet{display:none}
@@ -83,7 +84,7 @@
   <header class="board-head">
     <div>
       <h1>Mobile — Conversation, Search &amp; Cards Inbox</h1>
-      <p>Search loaded history with clear, count &amp; empty states, Load earlier paging, and Cards acting as a project-scoped decision inbox (no bulk approve).</p>
+      <p>Search loaded history with clear, count &amp; empty states, Load earlier paging, and Cards acting as a project-scoped decision inbox.</p>
     </div>
     <code>Everything Search · Empty + Paging · Decision Inbox</code>
   </header>
@@ -105,10 +106,10 @@
             <span class="search-query">sunflowers</span>
             <span class="clear-btn" aria-label="Clear search">×</span>
           </div>
-          <div class="search-meta"><span>2 matches in 30 loaded</span><span>Moonrise</span></div>
+          <div class="search-meta"><span>2 matches in 2 loaded</span><span>Moonrise</span></div>
         </div>
         <div class="scroll">
-          <div class="earlier-btn">Load earlier · 18 more on Northstar</div>
+          <div class="earlier-btn">Load earlier · 1 more</div>
           <div class="day-div">Today</div>
           <div class="time-mark">14:12</div>
           <div class="bubble-row"><div class="bubble">Use the <mark>sunflowers</mark> for the header</div></div>
@@ -116,7 +117,7 @@
           <div class="time-mark">14:28</div>
           <div class="tile">
             <div class="tile-top"><span class="chip"><span class="chip-dot"></span>Decision</span><span class="tile-title">Pick the photo for the garden club’s home page</span></div>
-            <div class="tile-meta"><span>ORB-24 · Tap to jump to card</span><span>14:28</span></div>
+            <div class="tile-meta"><span>ORB-24 · Open on Home</span><span>14:28</span></div>
           </div>
         </div>
       </section>
@@ -138,13 +139,13 @@
             <span class="search-query">migration-key</span>
             <span class="clear-btn" aria-label="Clear search">×</span>
           </div>
-          <div class="search-meta"><span>0 matches in 30 loaded</span><span>All projects</span></div>
+          <div class="search-meta"><span>0 matches in 2 loaded</span><span>All projects</span></div>
         </div>
         <div class="scroll">
           <div class="empty">
             <strong style="color:var(--ink);font-size:15px">No matches in loaded history</strong>
-            <span style="font-size:13px">Search checks the 30 rounds loaded on this phone. Load earlier rounds from Northstar to search further back.</span>
-            <div class="earlier-btn" style="width:100%;margin-top:6px">Load earlier (30 more)</div>
+            <span style="font-size:13px">Search checks the 2 rounds loaded on this phone. Load earlier rounds from Northstar to search further back.</span>
+            <div class="earlier-btn" style="width:100%;margin-top:6px">Load earlier · 1 more</div>
             <div class="earlier-btn" style="width:100%;color:var(--sec)">Clear search</div>
           </div>
         </div>
@@ -162,23 +163,24 @@
           <div class="seg-btn active">Cards</div>
         </div>
         <div class="scroll">
-          <div class="note-bar">Scoped to <strong>Moonrise</strong> · Decisions open individually on Home. No bulk approve.</div>
+          <div class="note-bar">Scoped to <strong>Moonrise</strong> · Decisions open individually on Home.</div>
           <div class="sec-lbl">Needs your answer · 2</div>
           <div class="tile">
             <div class="tile-top"><span class="chip"><span class="chip-dot"></span>Decision</span><span class="tile-title">Pick the photo for the garden club’s home page</span></div>
-            <div class="tile-meta"><span>ORB-24 · Jump to card ›</span><span>14:28</span></div>
+            <div class="tile-meta"><span>ORB-24 · Open on Home</span><span>14:28</span></div>
           </div>
           <div class="tile">
-            <div class="tile-top"><span class="chip" style="border-color:var(--danger);color:var(--danger)"><span class="chip-dot"></span>Attention</span><span class="tile-title">Approve SSH host key for worker Lumen</span></div>
-            <div class="tile-meta"><span>ORB-27 · Jump to card ›</span><span>14:30</span></div>
+            <div class="tile-top"><span class="chip"><span class="chip-dot"></span>Decision</span><span class="tile-title">Choose the font weight for task headers</span></div>
+            <div class="tile-meta"><span>ORB-27 · Open on Home</span><span>14:30</span></div>
           </div>
-          <div class="sec-lbl" style="margin-top:6px">Answered &amp; other · 2</div>
+          <div class="note-bar">Execution approvals stay on Northstar. A phone reply records your decision for the first mate.</div>
+          <div class="sec-lbl" style="margin-top:4px">Answered &amp; other · 2</div>
           <div class="tile">
             <div class="tile-top"><span class="chip muted"><span class="chip-dot"></span>Answered</span><span class="tile-title">Use Space Grotesk for task headers</span></div>
             <div class="tile-meta"><span>SC-12 · You chose: Apply</span><span>11:40</span></div>
           </div>
           <div class="tile">
-            <div class="tile-top"><span class="chip muted"><span class="chip-dot"></span>Note</span><span class="tile-title">Contrast audit passed on 400-level tokens</span></div>
+            <div class="tile-top"><span class="chip muted"><span class="chip-dot"></span>Note</span><span class="tile-title">Contrast audit passed on light tokens</span></div>
             <div class="tile-meta"><span>ORB-19 · Waiting on crew</span><span>Yesterday</span></div>
           </div>
         </div>

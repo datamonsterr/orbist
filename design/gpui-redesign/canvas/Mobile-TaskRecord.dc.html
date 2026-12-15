@@ -9,8 +9,9 @@
 <body>
 <x-dc>
 <helmet>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
 <style>
+  @font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700;font-display:swap}
+  @font-face{font-family:"JetBrains Mono";src:url("../../../android/app/src/main/res/font/jetbrains_mono.ttf") format("truetype");font-weight:400 600;font-display:swap}
   *{box-sizing:border-box}
   x-dc{display:block}
   helmet{display:none}
@@ -61,6 +62,7 @@
   .fact{padding:10px;border-radius:12px;border:1px solid var(--line);background:var(--panel)}
   .fact small{display:block;font:400 11px "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
   .fact strong{display:block;font:500 14px "Space Grotesk",system-ui,sans-serif;margin-top:2px}
+  .log-line{font:400 12.5px/1.5 "JetBrains Mono",ui-monospace,monospace;color:var(--sec)}
   .foot{padding:12px 14px 16px;background:var(--panel);border-top:1px solid var(--line);display:flex;flex-direction:column;gap:10px}
   .action-row{display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap}
   .btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--surface);color:var(--ink);font:500 13.5px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center}
@@ -70,7 +72,6 @@
   .steer-box{min-height:48px;border-radius:24px;border:1px solid var(--line-s);background:var(--surface);padding:4px 6px 4px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px}
   .send-circle{width:36px;height:36px;border-radius:50%;background:var(--accent);color:var(--on-accent);display:inline-flex;align-items:center;justify-content:center;flex:0 0 auto}
   .reason{font:400 12px/1.4 "Space Grotesk",system-ui,sans-serif;color:var(--warn)}
-  /* Large text frame */
   .large .task-title{font-size:24px;line-height:1.28}
   .large .btn{min-height:48px;font-size:16px;padding:8px 16px;white-space:normal;text-align:center}
   .large .update-card{font-size:17px;line-height:1.45}
@@ -81,16 +82,16 @@
   <header class="board-head">
     <div>
       <h1>Mobile — Task Record, Actions &amp; Accessibility</h1>
-      <p>Current state + latest update, Steer / Stop / Continue when supported, explicit unsupported reasons, and 44pt/48dp large-text wrapping check.</p>
+      <p>Matches TaskRecord: Steer &amp; Stop on Crewmate, Continue &amp; actual note on Info, explicit unavailable reasons, and 44pt/48dp large-text layout.</p>
     </div>
-    <code>Steer &amp; Stop · Continue + Unsupported Reason · Large Text</code>
+    <code>Crewmate (Steer &amp; Stop) · Info (Continue &amp; Note) · Large Text</code>
   </header>
 
   <div class="grid">
-    <!-- Frame 1: Working task with Steer & Stop -->
+    <!-- Frame 1: Crewmate tab with Steer & Stop -->
     <div class="frame-col">
-      <span class="frame-label">1 · 360dp Dark · Working + Steer / Stop</span>
-      <section class="phone" aria-label="Task record working">
+      <span class="frame-label">1 · 360dp Dark · Crewmate (Steer &amp; Stop)</span>
+      <section class="phone" aria-label="Task record crewmate tab">
         <div class="nav-bar"><span class="back-btn">‹ Tasks</span><span class="task-key">Moonrise</span></div>
         <div class="scroll">
           <div>
@@ -102,27 +103,22 @@
             <h2 class="task-title">Garden club hero photo &amp; contrast pass</h2>
           </div>
           <div class="tabs">
-            <span class="tab active">Info</span>
+            <span class="tab">Info</span>
             <span class="tab">Timeline</span>
             <span class="tab">Cards 2</span>
             <span class="tab">Files 4</span>
-            <span class="tab">Crewmate</span>
+            <span class="tab active">Crewmate</span>
           </div>
           <div class="update-card">
-            <span class="eyebrow">Latest update · 14:31</span>
-            <span>Finished light-theme contrast check on `PhoneTheme`; waiting for your sunflower photo pick before merging.</span>
-          </div>
-          <div class="fact-grid">
-            <div class="fact"><small>Checkpoint</small><strong>Step 3 of 4</strong></div>
-            <div class="fact"><small>Host</small><strong>Lumen · 14:31</strong></div>
-            <div class="fact"><small>Files</small><strong>4 changed</strong></div>
-            <div class="fact"><small>Complexity</small><strong>M · 32 px</strong></div>
+            <span class="eyebrow">Running on Lumen</span>
+            <div class="log-line">14:30  Verified light palette contrast on headers</div>
+            <div class="log-line">14:31  Prepared sunflower &amp; vegetable bed options</div>
           </div>
         </div>
         <div class="foot">
-          <div class="action-row">
+          <div class="action-row" style="align-items:center">
+            <span style="font-size:12.5px;color:var(--sec)">Crewmate is working</span>
             <span class="btn danger">Stop</span>
-            <span class="btn primary">Show card</span>
           </div>
           <div class="steer-box">
             <span style="font-size:13.5px;color:var(--ink)">Keep caption under 2 lines</span>
@@ -132,10 +128,10 @@
       </section>
     </div>
 
-    <!-- Frame 2: Continue + Unsupported reason -->
+    <!-- Frame 2: Info tab with Continue & actual note + unavailable reason -->
     <div class="frame-col">
-      <span class="frame-label">2 · 360dp Light · Continue &amp; Unsupported</span>
-      <section class="phone light" aria-label="Task record paused and unsupported">
+      <span class="frame-label">2 · 360dp Light · Info (Continue &amp; Note)</span>
+      <section class="phone light" aria-label="Task record info tab">
         <div class="nav-bar"><span class="back-btn">‹ Tasks</span><span class="task-key">Star chart</span></div>
         <div class="scroll">
           <div>
@@ -150,23 +146,26 @@
             <span class="tab active">Info</span>
             <span class="tab">Timeline</span>
             <span class="tab">Cards 1</span>
-            <span class="tab">Activity</span>
+            <span class="tab">Crewmate</span>
           </div>
           <div class="update-card">
-            <span class="eyebrow">Latest update · 13:50</span>
-            <span>Paused after generating 14 of 18 constellation paths. Safe to resume from checkpoint 2.</span>
+            <span class="eyebrow">Note · 13:50</span>
+            <span>Paused after exporting 14 of 18 constellation paths. Safe to resume from checkpoint 2.</span>
+          </div>
+          <div class="fact-grid">
+            <div class="fact"><small>Checkpoint</small><strong>2 of 3</strong></div>
+            <div class="fact"><small>Host</small><strong>Northstar · 13:50</strong></div>
           </div>
           <div class="update-card" style="border-color:var(--warn);background:var(--warn-dim)">
-            <span class="eyebrow" style="color:var(--warn)">Unsupported on this peer</span>
-            <span class="reason" style="color:var(--ink)"><strong>Steer</strong> is unavailable: Lumen runs home version 15, which does not support mid-turn steering. <strong>Continue</strong> is supported.</span>
+            <span class="eyebrow" style="color:var(--warn)">Action unavailable</span>
+            <span class="reason" style="color:var(--ink)">Steer is unavailable while a task is stopped. Continue on Info to resume work.</span>
           </div>
         </div>
         <div class="foot">
           <div class="action-row">
-            <span class="btn disabled">Drop task</span>
+            <span class="btn">Drop task</span>
             <span class="btn primary">Continue</span>
           </div>
-          <div class="reason">Steer disabled · home version 15 does not support steer</div>
         </div>
       </section>
     </div>
@@ -184,14 +183,14 @@
             <h2 class="task-title">Pick the photo for the garden club’s home page</h2>
           </div>
           <div class="update-card">
-            <span class="eyebrow">Latest update · 14:31</span>
-            <span>Two photos ready. Tap Show card to answer on Home without horizontal clipping.</span>
+            <span class="eyebrow">Note · 14:31</span>
+            <span>Two photos are ready for the garden club header. Show the card on Home to record your choice.</span>
           </div>
         </div>
         <div class="foot">
           <div class="action-row" style="flex-direction:column">
             <span class="btn primary" style="width:100%">Show card on Home</span>
-            <span class="btn" style="width:100%">Stop and keep checkpoint</span>
+            <span class="btn" style="width:100%">Drop task</span>
           </div>
         </div>
       </section>

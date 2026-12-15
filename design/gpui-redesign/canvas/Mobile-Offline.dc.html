@@ -9,8 +9,9 @@
 <body>
 <x-dc>
 <helmet>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
 <style>
+  @font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700;font-display:swap}
+  @font-face{font-family:"JetBrains Mono";src:url("../../../android/app/src/main/res/font/jetbrains_mono.ttf") format("truetype");font-weight:400 600;font-display:swap}
   *{box-sizing:border-box}
   x-dc{display:block}
   helmet{display:none}
@@ -51,7 +52,6 @@
   .pill-tab.active{background:var(--accent);color:var(--on-accent)}
   .spacer-44{width:44px;height:44px}
   .scope-line{padding:0 16px 8px;display:flex;align-items:center;justify-content:space-between;font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:var(--warn)}
-  .scope-line.danger{color:var(--danger)}
   .banner{margin:0 14px 10px;padding:10px 12px;border-radius:12px;border:1px solid var(--warn);background:var(--warn-dim);display:flex;flex-direction:column;gap:4px;font-size:12.5px}
   .banner.danger{border-color:var(--danger);background:var(--danger-dim)}
   .banner strong{font:600 13px "Space Grotesk",system-ui,sans-serif;color:var(--ink)}
@@ -60,17 +60,13 @@
   .card-title{font:600 15.5px/1.25 "Space Grotesk",system-ui,sans-serif;margin:0}
   .choices{display:flex;flex-direction:column;gap:8px;align-items:flex-end}
   .choice{min-height:44px;padding:8px 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--muted);opacity:.65;font:500 13.5px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center}
-  .opt-in{min-height:48px;padding:8px 12px;border-radius:12px;border:1px solid var(--line);background:var(--panel);display:flex;align-items:center;justify-content:space-between;gap:10px}
-  .switch{width:40px;height:24px;border-radius:999px;background:var(--accent);padding:3px;display:flex;justify-content:flex-end;align-items:center;flex:0 0 auto}
-  .switch::after{content:"";width:18px;height:18px;border-radius:50%;background:var(--on-accent)}
   .composer-wrap{padding:6px 14px 14px;display:flex;flex-direction:column;gap:6px}
-  .composer{min-height:48px;border-radius:24px;border:1px solid var(--line-s);background:var(--surface);padding:4px 6px;display:flex;align-items:center;gap:4px}
-  .composer.locked{opacity:.6}
-  .comp-icon{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--muted);opacity:.45}
+  .composer{min-height:48px;border-radius:24px;border:1px solid var(--line-s);background:var(--surface);padding:4px 6px;display:flex;align-items:center;gap:2px}
+  .comp-icon{width:40px;height:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec)}
+  .comp-icon.disabled{color:var(--muted);opacity:.45}
   .comp-text{flex:1;min-width:0;font-size:13.5px;color:var(--ink)}
-  .send-pill{min-height:36px;padding:0 12px;border-radius:999px;background:var(--warn);color:#05070d;font:600 12px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center}
+  .send-pill{min-height:36px;padding:0 14px;border-radius:999px;background:var(--warn);color:#05070d;font:600 12.5px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center}
   .hint{font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:var(--muted);padding:0 6px}
-  /* Conversation pending list */
   .grab{width:36px;height:4px;border-radius:2px;background:var(--line-s);margin:10px auto 4px}
   .sheet-head{padding:4px 16px 10px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--line)}
   .sheet-head h2{margin:0;font:600 17px "Space Grotesk",system-ui,sans-serif}
@@ -84,9 +80,12 @@
   .q-item.danger .q-status{color:var(--danger)}
   .q-text{font-size:13.5px;color:var(--ink)}
   .q-actions{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
-  .btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:500 13px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center}
+  .btn{min-height:44px;padding:0 14px;border-radius:10px;border:1px solid var(--line);background:var(--panel);color:var(--ink);font:500 13px "Space Grotesk",system-ui,sans-serif;display:inline-flex;align-items:center;justify-content:center}
+  .btn.primary{background:var(--accent);border-color:var(--accent);color:var(--on-accent)}
   .btn.danger{border-color:var(--danger);color:var(--danger);background:var(--danger-dim)}
   .confirm-box{padding:10px;border-radius:10px;border:1px solid var(--danger);background:var(--danger-dim);display:flex;flex-direction:column;gap:8px;font-size:12.5px}
+  .join-wrap{flex:1;padding:24px 20px;display:flex;flex-direction:column;justify-content:center;gap:16px}
+  .join-title{margin:0;font:500 22px/1.2 "Space Grotesk",system-ui,sans-serif}
   svg.i{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
 </style>
 </helmet>
@@ -95,15 +94,15 @@
   <header class="board-head">
     <div>
       <h1>Mobile — Offline Queue, Refusals &amp; Revoked</h1>
-      <p>Previously trusted coordinator only: opt-in text ask queue (never approvals or photos), visible pending list, retry/discard confirmation, refused/uncertain delivery, and revoked read-only.</p>
+      <p>Single explicit Queue action for a trusted coordinator, scoped pending list with idempotent retry &amp; local-only discard, and full purge back to Join on revoke.</p>
     </div>
-    <code>Offline Opt-in · Pending List · Revoked (No Silent Retarget)</code>
+    <code>Explicit Queue · Scoped Pending · Revoke Purges to Join</code>
   </header>
 
   <div class="grid">
-    <!-- Frame 1: Offline Opt-in Queue -->
+    <!-- Frame 1: Offline explicit Queue -->
     <div class="frame-col">
-      <span class="frame-label">1 · 360dp Dark · Offline Trusted Home</span>
+      <span class="frame-label">1 · 360dp Dark · Offline Explicit Queue</span>
       <section class="phone" aria-label="Offline previously trusted coordinator">
         <div class="statusbar"><span>14:35</span><span>Offline</span></div>
         <div class="topbar">
@@ -118,44 +117,41 @@
         <div class="scope-line"><span>● Northstar · Moonrise</span><span>Last contact 14:18</span></div>
         <div class="banner">
           <strong>Northstar is out of reach</strong>
-          <span style="color:var(--sec)">Cached history is readable. Decisions and photos stay disabled until Northstar reconnects.</span>
+          <span style="color:var(--sec)">Cached history is readable. Decisions and photos wait until Northstar reconnects.</span>
         </div>
         <div class="stage">
           <div class="card">
-            <h2 class="card-title">Approve SSH host key for worker Lumen</h2>
+            <h2 class="card-title">Choose the font weight for task headers</h2>
             <div class="choices">
-              <div class="choice">Decline</div>
-              <div class="choice">Approve host key</div>
+              <div class="choice">Regular 400</div>
+              <div class="choice">Medium 500</div>
             </div>
-            <div class="hint" style="padding:0">Unavailable offline: approvals never queue.</div>
-          </div>
-          <div style="margin-top:auto" class="opt-in">
-            <div><strong style="font-size:13px;display:block">Queue text asks while offline</strong><span style="font-size:12px;color:var(--sec)">Previously trusted Northstar only</span></div>
-            <div class="switch" aria-checked="true" role="switch"></div>
+            <div class="hint" style="padding:0">Unavailable offline · execution approvals run on Northstar only.</div>
           </div>
         </div>
         <div class="composer-wrap">
           <div class="composer">
-            <span class="comp-icon" aria-label="Photos unavailable offline"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-icon" aria-label="Open Conversation · 2 pending" style="color:var(--warn)"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg></span>
+            <span class="comp-icon disabled" aria-label="Photos unavailable offline"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
             <span class="comp-text">Run contrast check on light tokens</span>
             <span class="send-pill">Queue</span>
           </div>
-          <div class="hint">Text asks only · photos cannot queue offline</div>
+          <div class="hint">Draft stays unsent until you tap Queue · text only</div>
         </div>
       </section>
     </div>
 
     <!-- Frame 2: Pending list & Retry/Discard confirmation -->
     <div class="frame-col">
-      <span class="frame-label">2 · 360dp Dark · Pending List &amp; Refusals</span>
+      <span class="frame-label">2 · 360dp Dark · Pending List (Moonrise)</span>
       <section class="phone" aria-label="Conversation pending queue">
         <div class="grab"></div>
         <div class="sheet-head"><h2>Conversation · Pending</h2><span class="done-btn">Done</span></div>
         <div class="scroll">
-          <div class="sec-lbl">Pending &amp; failed asks · Northstar</div>
+          <div class="sec-lbl">Scoped to Moonrise · Northstar</div>
 
           <div class="q-item warn">
-            <div class="q-status"><span>QUEUED OFFLINE · MOONRISE</span><span>14:35</span></div>
+            <div class="q-status"><span>QUEUED OFFLINE · REQ-8F2A</span><span>14:35</span></div>
             <div class="q-text">Run contrast check on light tokens</div>
             <div class="q-actions">
               <span class="btn" style="color:var(--muted)">Retry (offline)</span>
@@ -164,22 +160,22 @@
           </div>
 
           <div class="q-item warn">
-            <div class="q-status"><span>UNCERTAIN DELIVERY · ALL PROJECTS</span><span>14:21</span></div>
-            <div class="q-text">Pause Star chart nightly build</div>
-            <div style="font-size:12px;color:var(--sec)">Connection dropped mid-send. Check history before retrying so it does not run twice.</div>
+            <div class="q-status"><span>UNCERTAIN DELIVERY · REQ-3C91</span><span>14:21</span></div>
+            <div class="q-text">Check header contrast in light mode</div>
+            <div style="font-size:12px;color:var(--sec)">Connection dropped mid-send. Retry reuses the same request key.</div>
             <div class="confirm-box">
-              <span>Discard this queued ask? It will not be sent.</span>
+              <span>Discard this entry locally? Work may already have started on Northstar.</span>
               <div class="q-actions">
                 <span class="btn">Keep</span>
-                <span class="btn danger">Discard</span>
+                <span class="btn danger">Remove from list</span>
               </div>
             </div>
           </div>
 
           <div class="q-item danger">
-            <div class="q-status"><span>REFUSED · STALE LEASE</span><span>14:19</span></div>
+            <div class="q-status"><span>REFUSED · REQ-4B1C</span><span>14:19</span></div>
             <div class="q-text">Add backup target to Moonrise</div>
-            <div style="font-size:12px;color:var(--sec)">Northstar rejected this write because the phone grant changed. Re-pair or discard.</div>
+            <div style="font-size:12px;color:var(--sec)">Northstar rejected this ask. Retry with the same key or remove it.</div>
             <div class="q-actions">
               <span class="btn">Retry</span>
               <span class="btn danger">Discard</span>
@@ -189,38 +185,24 @@
       </section>
     </div>
 
-    <!-- Frame 3: Revoked / Read-only -->
+    <!-- Frame 3: Revoked -> Purged & returned to Join -->
     <div class="frame-col">
-      <span class="frame-label">3 · 360dp Light · Revoked / Read-Only</span>
-      <section class="phone light" aria-label="Revoked read-only state">
-        <div class="statusbar"><span>14:40</span><span>Northstar</span></div>
-        <div class="topbar">
-          <div class="circle-btn"><svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M7 12h10M10 17h4"/></svg></div>
-          <div class="pill">
-            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
-            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
-            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+      <span class="frame-label">3 · 360dp Light · Revoked (Purged to Join)</span>
+      <section class="phone light" aria-label="Revoked returns to Join">
+        <div class="statusbar"><span>14:40</span><span>Not paired</span></div>
+        <div class="join-wrap">
+          <div class="banner danger" style="margin:0">
+            <strong>Phone access removed</strong>
+            <span style="color:var(--sec)">This phone was removed from Northstar. Cached data and pending asks were cleared.</span>
           </div>
-          <div class="spacer-44"></div>
-        </div>
-        <div class="scope-line danger"><span>● Northstar · Revoked</span><span>Last contact 14:18</span></div>
-        <div class="banner danger">
-          <strong>Access revoked · Read-only</strong>
-          <span style="color:var(--sec)">This phone’s grant was revoked on Northstar. Cached history remains readable. Orbist will not retarget another home automatically.</span>
-        </div>
-        <div class="stage">
-          <div class="card">
-            <h2 class="card-title">Pair again from Northstar</h2>
-            <p style="margin:0;color:var(--sec);font-size:13px">Open Settings → Devices on Northstar to issue a new one-use QR link. Unsent drafts stay local until you clear or re-pair.</p>
-            <div style="display:flex;justify-content:flex-end">
-              <span class="btn" style="border-color:var(--accent);color:var(--accent)">Open Conversation</span>
-            </div>
+          <div>
+            <h2 class="join-title">Pair with a computer</h2>
+            <p style="margin:6px 0 0;color:var(--sec);font-size:13.5px">Scan a one-use QR code in Settings → Devices on your computer to reconnect.</p>
           </div>
-        </div>
-        <div class="composer-wrap">
-          <div class="composer locked">
-            <span class="comp-icon"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
-            <span class="comp-text" style="color:var(--muted)">Composer locked · device revoked</span>
+          <div style="display:flex;flex-direction:column;gap:10px">
+            <span class="btn primary" style="width:100%">Scan QR code</span>
+            <span class="btn" style="width:100%">Paste invite link</span>
+            <span class="btn" style="width:100%;color:var(--sec)">Try the local sample</span>
           </div>
         </div>
       </section>

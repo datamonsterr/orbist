@@ -9,8 +9,9 @@
 <body>
 <x-dc>
 <helmet>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
 <style>
+  @font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700;font-display:swap}
+  @font-face{font-family:"JetBrains Mono";src:url("../../../android/app/src/main/res/font/jetbrains_mono.ttf") format("truetype");font-weight:400 600;font-display:swap}
   *{box-sizing:border-box}
   x-dc{display:block}
   helmet{display:none}
@@ -28,7 +29,7 @@
     --ink:#e9eef8;--sec:#98a4bd;--muted:#7a86a0;
     --line:rgba(150,180,255,.2);--line-s:rgba(150,180,255,.28);
     --accent:#7fdcff;--accent-dim:rgba(127,220,255,.14);--on-accent:#05070d;
-    --warn:#ffa257;--danger:#ff6b52;--captain:#b99aff;
+    --warn:#ffa257;--danger:#ff6b52;
     width:360px;height:760px;background:var(--bg);color:var(--ink);
     border:1px solid var(--line-s);border-radius:30px;overflow:hidden;
     display:flex;flex-direction:column;position:relative;
@@ -39,13 +40,13 @@
     --ink:#151b2b;--sec:#4d5a75;--muted:#6c7891;
     --line:rgba(30,50,90,.18);--line-s:rgba(30,50,90,.28);
     --accent:#0e8fd0;--accent-dim:rgba(14,143,208,.12);--on-accent:#ffffff;
-    --warn:#d97a1f;--danger:#cf4a2e;--captain:#7254c9;
+    --warn:#d97a1f;--danger:#cf4a2e;
     box-shadow:0 18px 36px -18px rgba(20,30,60,.25)
   }
   .phone.landscape{width:640px;height:360px;border-radius:24px}
   .statusbar{height:24px;padding:0 18px;display:flex;align-items:center;justify-content:space-between;font:500 11px "JetBrains Mono",ui-monospace,monospace;color:var(--sec)}
   .topbar{padding:6px 14px 8px;display:flex;align-items:center;justify-content:space-between;gap:10px}
-  .circle-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:inline-flex;align-items:center;justify-content:center;position:relative}
+  .circle-btn{width:44px;height:44px;border-radius:50%;border:1px solid var(--line);background:var(--panel);color:var(--ink);display:inline-flex;align-items:center;justify-content:center}
   .circle-btn.active{border-color:var(--accent);color:var(--accent);background:var(--accent-dim)}
   .pill{height:44px;padding:3px;border-radius:999px;border:1px solid var(--line);background:var(--panel);display:inline-flex;align-items:center;gap:2px}
   .pill-tab{min-width:48px;height:38px;border-radius:999px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec)}
@@ -68,15 +69,14 @@
   .send-circle.ready{background:var(--accent);color:var(--on-accent)}
   .pager{display:flex;align-items:center;justify-content:center;gap:12px;font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:var(--sec);padding:2px 0}
   .badge{padding:2px 7px;border-radius:6px;background:var(--accent-dim);color:var(--accent);font:500 10.5px "JetBrains Mono",ui-monospace,monospace}
-  .conv-reach{min-height:44px;padding:6px 12px;border-radius:10px;border:1px dashed var(--line);background:var(--panel);display:flex;align-items:center;justify-content:space-between;gap:8px;color:var(--sec);font-size:12.5px}
   .composer-wrap{padding:6px 14px 14px;display:flex;flex-direction:column;gap:8px;background:var(--bg)}
   .photo-chips{display:flex;gap:8px;align-items:center}
   .photo-chip{height:36px;padding:0 10px;border-radius:8px;border:1px solid var(--line);background:var(--surface);display:inline-flex;align-items:center;gap:6px;font:400 12px "JetBrains Mono",ui-monospace,monospace;color:var(--ink)}
-  .composer{min-height:48px;border-radius:24px;border:1px solid var(--line-s);background:var(--surface);padding:4px 6px;display:flex;align-items:center;gap:4px}
-  .comp-icon{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec);flex:0 0 auto}
+  .composer{min-height:48px;border-radius:24px;border:1px solid var(--line-s);background:var(--surface);padding:4px 6px;display:flex;align-items:center;gap:2px}
+  .comp-icon{width:40px;height:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec);flex:0 0 auto;position:relative}
+  .comp-icon.accent{color:var(--accent)}
   .comp-text{flex:1;min-width:0;font-size:13.5px;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
   .comp-text.placeholder{color:var(--muted)}
-  /* Filter Sheet */
   .scrim{position:absolute;inset:0;background:rgba(5,7,13,.45);display:flex;flex-direction:column;justify-content:flex-end}
   .sheet{background:var(--surface);border-top:1px solid var(--line-s);border-radius:20px 20px 0 0;padding:8px 16px 14px;display:flex;flex-direction:column;gap:8px}
   .grab{width:36px;height:4px;border-radius:2px;background:var(--line-s);margin:0 auto}
@@ -100,7 +100,7 @@
   <header class="board-head">
     <div>
       <h1>Mobile — Home, Filter, Scope &amp; Drafts</h1>
-      <p>Compact Home / Tasks / Activity pill, visible scope &amp; last contact, reachable Conversation without a prior turn, per-scope drafts, and narrow landscape.</p>
+      <p>Compact Home / Tasks / Activity pill, visible scope &amp; last contact, Conversation icon in composer before first turn, per-scope drafts, and narrow landscape.</p>
     </div>
     <code>360dp Dark · 360dp Light · 640×360 Landscape</code>
   </header>
@@ -108,7 +108,7 @@
   <div class="grid">
     <!-- Frame 1: 360dp Dark -->
     <div class="frame-col">
-      <span class="frame-label">1 · 360dp Dark · Home (no prior turn)</span>
+      <span class="frame-label">1 · 360dp Dark · Home (composer Conversation icon)</span>
       <section class="phone" aria-label="Home screen dark">
         <div class="statusbar"><span>14:32</span><span>Northstar · 5G</span></div>
         <div class="topbar">
@@ -140,14 +140,11 @@
             </div>
             <div class="inline-reply"><span>anything to add?</span><span class="send-circle">↑</span></div>
           </div>
-          <div class="pager"><span>‹</span><span>1 of 3</span><span>›</span><span class="badge">2 NEW</span></div>
-          <div class="conv-reach">
-            <span>Conversation · no turns in All projects yet</span>
-            <span style="color:var(--accent);font-weight:500">Open ›</span>
-          </div>
+          <div class="pager"><span>‹</span><span>1 of 2</span><span>›</span><span class="badge">2 NEW</span></div>
         </div>
         <div class="composer-wrap">
           <div class="composer">
+            <span class="comp-icon accent" aria-label="Open Conversation"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg></span>
             <span class="comp-icon" aria-label="Attach photos"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
             <span class="comp-text placeholder">Give your first mate a task</span>
             <span class="send-circle">↑</span>
@@ -174,13 +171,14 @@
         </div>
         <div class="scope-line">
           <span><span class="scope-dot"></span>Northstar · Moonrise</span>
-          <span>Draft kept per scope</span>
+          <span>Connected 14:32</span>
         </div>
         <div class="stage" style="justify-content:flex-end">
           <div class="photo-chips">
             <span class="photo-chip">IMG_0412.jpg · 420 KB ×</span>
           </div>
           <div class="composer">
+            <span class="comp-icon accent"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg></span>
             <span class="comp-icon"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
             <span class="comp-text">Check header contrast in light mode</span>
             <span class="send-circle ready">↑</span>
@@ -193,20 +191,20 @@
             <div class="section-lbl">Project</div>
             <div class="list-box">
               <div class="list-row">
-                <div><strong>All projects</strong><small>3 waiting · 2 working · 4 idle</small></div>
+                <div><strong>All projects</strong><small>2 waiting · 2 working · 4 idle</small></div>
               </div>
               <div class="list-row">
                 <div><strong>Moonrise</strong><small>2 waiting · 1 working · draft saved</small></div>
                 <span style="color:var(--accent);font-weight:600">✓</span>
               </div>
               <div class="list-row">
-                <div><strong>Star chart</strong><small>1 waiting · 1 working · 2 idle</small></div>
+                <div><strong>Star chart</strong><small>0 waiting · 1 working · 2 idle</small></div>
               </div>
             </div>
             <div class="section-lbl">Paired home</div>
             <div class="list-box">
               <div class="list-row">
-                <div><strong>Northstar</strong><small>Connected · 14:32 · own draft memory</small></div>
+                <div><strong>Northstar</strong><small>Connected · 14:32</small></div>
                 <span style="color:var(--accent);font-weight:600">✓</span>
               </div>
             </div>
@@ -229,13 +227,11 @@
           </div>
         </div>
         <div class="composer-wrap" style="padding:4px 14px 8px;flex:1;justify-content:center">
-          <div style="display:flex;gap:8px;align-items:center">
-            <div class="conv-reach" style="flex:0 0 auto"><span>Conversation</span></div>
-            <div class="composer" style="flex:1">
-              <span class="comp-icon"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
-              <span class="comp-text">Keep the sidebar collapsed on phones</span>
-              <span class="send-circle ready">↑</span>
-            </div>
+          <div class="composer">
+            <span class="comp-icon accent" aria-label="Open Conversation"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg></span>
+            <span class="comp-icon"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-text">Keep the sidebar collapsed on phones</span>
+            <span class="send-circle ready">↑</span>
           </div>
         </div>
         <div class="kb" aria-hidden="true">

@@ -52,6 +52,7 @@ async fn serve(
     mut jobs: mpsc::UnboundedReceiver<Job>,
     phones: Phones,
     ready: Ready,
+    cloud: crate::CloudRuntime,
 ) -> io::Result<()> {
     let identity = PeerIdentity {
         node_key: NodeKey("loopback-embedded".to_owned()),
@@ -64,9 +65,15 @@ async fn serve(
     let address = SocketAddr::from(([127, 0, 0, 1], 0));
     let mut home = Coordinator::restore(identity, address, store).map_err(io::Error::other)?;
     let actions = run::actions(&[], &directory).map_err(io::Error::other)?;
-    let (mut service, mut reports) =
-        Service::start(&mut home, directory.clone(), programs, actions, batch)
-            .map_err(io::Error::other)?;
+    let (mut service, mut reports) = Service::start(
+        &mut home,
+        directory.clone(),
+        programs,
+        actions,
+        batch,
+        cloud,
+    )
+    .map_err(io::Error::other)?;
     let (_callers, mut calls) = local::listen(&directory, service.views())?;
     let gate = phones.gate;
     let mut calling = None;
@@ -101,7 +108,15 @@ fn not_started(reason: &str) -> io::Error {
 
 impl Embedded {
     pub fn start(directory: &Path, programs: Programs) -> io::Result<Self> {
-        Self::launch(directory, programs, Phones::default()).map(|(service, _)| service)
+        Self::start_with_cloud(directory, programs, crate::CloudRuntime::default())
+    }
+
+    pub fn start_with_cloud(
+        directory: &Path,
+        programs: Programs,
+        cloud: crate::CloudRuntime,
+    ) -> io::Result<Self> {
+        Self::launch(directory, programs, Phones::default(), cloud).map(|(service, _)| service)
     }
 
     #[cfg(all(test, unix))]
@@ -118,7 +133,8 @@ impl Embedded {
         phones.gate.whois = whois;
         phones.gate.relay = relay;
         phones.gate.announce = true;
-        let (service, door) = Self::launch(directory, programs, phones)?;
+        let (service, door) =
+            Self::launch(directory, programs, phones, crate::CloudRuntime::default())?;
         let door = door.ok_or_else(|| io::Error::other("no phone listener"))?;
         Ok((service, door))
     }
@@ -127,6 +143,7 @@ impl Embedded {
         directory: &Path,
         programs: Programs,
         phones: Phones,
+        cloud: crate::CloudRuntime,
     ) -> io::Result<(Self, Option<SocketAddr>)> {
         std::fs::create_dir_all(directory)?;
         let directory = directory.to_owned();
@@ -138,7 +155,7 @@ impl Embedded {
         let failed = ready.clone();
         let thread = thread::spawn(move || {
             if let Err(error) =
-                runtime.block_on(serve(directory, programs, received, phones, ready))
+                runtime.block_on(serve(directory, programs, received, phones, ready, cloud))
                 && let Err(unsent) = failed.send(Err(error))
                 && let Err(error) = unsent.0
             {

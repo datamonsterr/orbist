@@ -453,6 +453,20 @@ impl FixtureWorkspace {
     }
 
     #[must_use]
+    pub fn managed() -> Self {
+        let workspace = Self::sample();
+        crate::fixture_cloud::managed(&mut workspace.settings_data.cloud.borrow_mut());
+        workspace
+    }
+
+    #[must_use]
+    pub fn first_run_reference() -> Self {
+        let mut workspace = Self::first_run();
+        workspace.settings_data.reference = true;
+        workspace
+    }
+
+    #[must_use]
     pub fn first_run() -> Self {
         Self {
             needs_first_run: true,

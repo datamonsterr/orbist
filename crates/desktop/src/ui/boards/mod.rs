@@ -1,5 +1,6 @@
 mod appearance;
 mod automation;
+pub(super) mod cloud;
 mod devices;
 mod integrations;
 mod intelligence;
@@ -60,6 +61,10 @@ pub fn view(
         SettingsTab::AutomationRule(index) => automation::rule(shell, index, state, cx),
         SettingsTab::Integrations => Some(integrations::view(shell, state, cx)),
         SettingsTab::Secrets => Some(secrets::view(shell, cx)),
+        SettingsTab::PersonalCloud => Some(cloud::page(shell, cx)),
+        SettingsTab::DeviceHealth(index) | SettingsTab::MachineSetup(index) => {
+            Some(cloud::health(shell, index, cx))
+        }
         SettingsTab::Devices => Some(devices::view(shell, state, cx)),
         SettingsTab::Projects => Some(projects::list(shell, state, cx)),
         SettingsTab::ProjectPage(index) => projects::page(shell, index, state, cx),
@@ -76,14 +81,25 @@ pub fn act(
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
-    let keyboard = matches!(&intent, Intent::System1(_) | Intent::SavingsSource(_))
-        || matches!(&intent, Intent::Menu(name) if name == tr!("Decision & extraction chain"));
+    let keyboard = matches!(
+        &intent,
+        Intent::System1(_)
+            | Intent::SavingsSource(_)
+            | Intent::Cloud(_)
+            | Intent::Open(
+                SettingsTab::PersonalCloud
+                    | SettingsTab::Devices
+                    | SettingsTab::DeviceHealth(_)
+                    | SettingsTab::MachineSetup(_)
+            )
+    ) || matches!(&intent, Intent::Menu(name) if name == tr!("Decision & extraction chain"));
     button(label.clone(), label)
         .when(keyboard, |button| {
             let action = intent.clone();
             button
                 .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
                     shell.run_setting(&action, window, cx);
+                    cx.stop_propagation();
                 }))
                 .focusable()
                 .tab_stop(true)

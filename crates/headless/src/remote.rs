@@ -180,6 +180,7 @@ async fn receive<T: DeserializeOwned>(connection: &mut impl Connection) -> io::R
 
 fn allowed(role: Role, request: &LocalRequest) -> bool {
     match request {
+        request if request.is_cloud() => false,
         LocalRequest::Keyed { request, .. } => allowed(role, request),
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::Shutdown
@@ -471,7 +472,9 @@ async fn serve(
         }
         if request == LocalRequest::Watch {
             while role_of(&roles, &fingerprint).is_some() {
-                let view = LocalReply::View(Box::new(views.borrow_and_update().clone()));
+                let mut snapshot = views.borrow_and_update().clone();
+                snapshot.cloud = None;
+                let view = LocalReply::View(Box::new(snapshot));
                 if send(&mut connection, &view).await.is_err() || views.changed().await.is_err() {
                     break;
                 }
@@ -482,9 +485,12 @@ async fn serve(
         if calls.send((request, reply)).await.is_err() {
             return;
         }
-        let Ok(reply) = answered.await else {
+        let Ok(mut reply) = answered.await else {
             return;
         };
+        if let LocalReply::View(view) = &mut reply {
+            view.cloud = None;
+        }
         if send(&mut connection, &reply).await.is_err() {
             return;
         }
@@ -606,4 +612,20 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn remote_roles_cannot_inherit_local_cloud_authority() {
+    use orbist_protocol::cloud::Id;
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        let request = LocalRequest::CloudStatus(Id::default());
+        assert!(!allowed(role, &request));
+        assert!(!allowed(role, &request.keyed("nested".into())));
+    }
 }

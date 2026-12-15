@@ -9,9 +9,10 @@ use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::tesseract;
 use super::stage::glow;
 use super::{Shell, chrome};
-use crate::keys::{Command, labelled};
+use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
 use crate::model::Provider;
 use crate::theme;
+use orbist_protocol::cloud::SignInChoice;
 
 const CHOICES: [(&str, &str, &str); 3] = [
     (
@@ -370,12 +371,112 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .child(chrome::title_bar(shell, cx))
-        .child(div().flex_1().min_h_0().flex().child(question).child(
-            match shell.workspace.desktop_key() {
-                Some(key) if shell.connects_first_run() => connect(shell, &key, cx),
-                _ => sign_in(),
+        .child(
+            if shell.session.first_run_choice() > 0 || shell.sources().cloud_details().reference {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(question)
+                    .child(match shell.workspace.desktop_key() {
+                        Some(key) if shell.connects_first_run() => connect(shell, &key, cx),
+                        _ => sign_in(),
+                    })
+                    .into_any_element()
+            } else {
+                account(shell, cx)
             },
-        ))
+        )
         .child(chrome::status_bar(shell, cx))
+        .into_any_element()
+}
+
+fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
+    let options = [
+        (
+            tr!("Continue with GitHub"),
+            SignInChoice::GitHub,
+            primary_keystroke("1"),
+        ),
+        (
+            tr!("Continue with Google"),
+            SignInChoice::Google,
+            primary_keystroke("2"),
+        ),
+        (
+            tr!("Skip and work locally"),
+            SignInChoice::Skip,
+            "escape".to_owned(),
+        ),
+    ];
+    let text = tr!(
+        "Find locked workspaces, set up encrypted sync and recover on another computer. Sign-in alone grants no device access. Agent logins stay separate."
+    );
+    let card = div()
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(12.0))
+        .p(px(24.0))
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+        .child(
+            div()
+                .text_size(size_of(20.0))
+                .child(tr!("Keep your work within reach")),
+        )
+        .child(
+            control("account-help", Role::Label, text)
+                .text_size(size_of(13.0))
+                .text_center()
+                .text_color(theme::muted())
+                .child(text),
+        )
+        .children(options.map(|(name, choice, key)| {
+            button(name, name)
+                .w_full()
+                .justify_between()
+                .px(px(14.0))
+                .h(px(42.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_size(size_of(14.0))
+                .child(name)
+                .child(keycap(keycap_for(&key)))
+                .on_click(cx.listener(move |shell, _, window, cx| {
+                    shell.account_choice(choice.clone(), window, cx);
+                }))
+        }))
+        .children(shell.workspace.desktop_key().map(|_| {
+            let name = tr!("Connect to another computer");
+            button(name, name)
+                .text_size(size_of(13.0))
+                .text_color(theme::accent())
+                .child(name)
+                .on_click(cx.listener(|shell, _, _, cx| {
+                    shell.session.choose_first_run(1);
+                    cx.notify();
+                }))
+        }))
+        .children(shell.pages.cloud.message.map(|message| {
+            control("signin-error", Role::Label, message)
+                .text_size(size_of(12.5))
+                .text_color(theme::ember())
+                .child(message)
+        }))
+        .child(
+            div()
+                .text_size(size_of(12.0))
+                .text_color(theme::quiet())
+                .child(tr!("Sign in later in Settings → Devices.")),
+        );
+    div()
+        .flex_1()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(card.w(px(410.0)))
         .into_any_element()
 }

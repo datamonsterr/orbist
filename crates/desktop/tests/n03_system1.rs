@@ -186,6 +186,7 @@ mod recorded {
 
     fn recorded_view() -> LocalView {
         LocalView {
+            cloud: None,
             selected: NavigationTarget::Global,
             mates: vec![],
             cards: vec![],

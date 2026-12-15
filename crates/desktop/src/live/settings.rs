@@ -5,7 +5,9 @@ use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
-use orbist_protocol::{AccountAction, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit};
+use orbist_protocol::{
+    AccountAction, LocalReply, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit,
+};
 use orbist_store::{Record, Scope};
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -429,6 +431,86 @@ impl Home {
 }
 
 impl DeviceSource for Home {
+    fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView> {
+        self.link.mirror().view.as_ref()?.cloud.as_deref().cloned()
+    }
+
+    fn cloud_details(&self) -> crate::cloud::Details {
+        use orbist_protocol::cloud::{Id, ProviderKind, Resource};
+        let Some(view) = self.cloud() else {
+            return crate::cloud::Details::default();
+        };
+        let mut details = crate::cloud::Details {
+            devices: vec![(self.computer.clone(), Id::default())],
+            ..crate::cloud::Details::default()
+        };
+        details.devices.extend(
+            view.device_names
+                .into_iter()
+                .filter(|(id, name)| *id != Id::default() && name != &self.computer)
+                .map(|(id, name)| (name, id)),
+        );
+        if view.routes.primary.kind == ProviderKind::OrbistManaged {
+            let workspaces = std::iter::once(view.workspace)
+                .chain(
+                    view.identity
+                        .locked
+                        .into_iter()
+                        .filter(|id| *id != view.workspace),
+                )
+                .map(|id| {
+                    tr!(
+                        "Workspace #{id}",
+                        id = serde_json::to_string(&id).unwrap_or_default()
+                    )
+                })
+                .collect();
+            let (phones, computers): (Vec<_>, Vec<_>) = self
+                .devices()
+                .devices
+                .into_iter()
+                .partition(|device| device.phone);
+            details.lists = vec![
+                (Resource::Workspaces, workspaces),
+                (
+                    Resource::Computers,
+                    computers.into_iter().map(|device| device.name).collect(),
+                ),
+                (
+                    Resource::Phones,
+                    phones.into_iter().map(|device| device.name).collect(),
+                ),
+            ];
+        }
+        details
+    }
+
+    fn cloud_request(&self, request: LocalRequest) -> Result<LocalReply, String> {
+        if !request.is_cloud() {
+            return Err(tr!("The Orbist service sent an unexpected reply").to_owned());
+        }
+        let request = match request {
+            LocalRequest::CloudStatus(_)
+            | LocalRequest::PlanCloud(_)
+            | LocalRequest::DeviceHealth(_)
+            | LocalRequest::DeviceHistory(_)
+            | LocalRequest::PreviewRestore(_) => request,
+            _ => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|error| error.to_string())?;
+                let mut next = self.requests.borrow_mut();
+                *next += 1;
+                request.keyed(format!(
+                    "cloud-{}-{}-{next}",
+                    std::process::id(),
+                    now.as_nanos()
+                ))
+            }
+        };
+        self.link.request(request)
+    }
+
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool) {
         report(
             self.send(&LocalRequest::DecideDesktop {

@@ -28,7 +28,9 @@ use gpui_component::input::{InputEvent, InputState};
 use gpui_component::{Theme, ThemeMode};
 
 use self::forms::Forms;
+use crate::cloud::Action as CloudAction;
 use crate::sources::{AccountChange, ProjectChange, Visibility};
+use orbist_protocol::cloud::SignInChoice;
 
 use crate::card::{Card, Hotkey};
 use crate::deck::{Answer, CardSize, CardView, Deck};
@@ -491,6 +493,31 @@ impl Shell {
     }
 
     pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.in_first_run() && !self.connects_first_run() {
+            self.account_choice(SignInChoice::Skip, window, cx);
+            return;
+        }
+        if self.session.overlay() == Some(&Overlay::Settings) {
+            let back = match self.pages.tab {
+                SettingsTab::MachineSetup(index) => Some(SettingsTab::DeviceHealth(index)),
+                SettingsTab::PersonalCloud
+                    if self.pages.cloud.selected.is_some()
+                        || self.pages.cloud.preview.is_some()
+                        || self.pages.cloud.account
+                        || self.pages.cloud.plan.is_some() =>
+                {
+                    Some(SettingsTab::PersonalCloud)
+                }
+                SettingsTab::PersonalCloud | SettingsTab::DeviceHealth(_) => {
+                    Some(SettingsTab::Devices)
+                }
+                _ => None,
+            };
+            if let Some(tab) = back {
+                self.run_setting(&Intent::Open(tab), window, cx);
+                return;
+            }
+        }
         self.recording = None;
         if self.pages.menu.take().is_some() {
             cx.notify();
@@ -828,15 +855,44 @@ impl Shell {
         cx.notify();
     }
 
+    fn account_choice(
+        &mut self,
+        choice: SignInChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let skip = choice == SignInChoice::Skip;
+        self.pages
+            .cloud
+            .apply(&CloudAction::SignIn(choice), self.workspace.sources());
+        if skip
+            || self
+                .sources()
+                .cloud()
+                .is_some_and(|view| view.identity.issuer.is_some())
+        {
+            self.workspace.leave_home();
+            self.session.finish_first_run();
+            self.workspace.finish_first_run();
+            self.pages.cloud = crate::cloud::State::default();
+            self.sync_focus(window, cx);
+        }
+        cx.notify();
+    }
+
     fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             if self.connects_first_run() {
                 self.connect_home(window, cx);
                 return;
             }
-            self.workspace.leave_home();
-            self.session.finish_first_run();
-            self.workspace.finish_first_run();
+            self.account_choice(SignInChoice::Skip, window, cx);
+            return;
+        } else if self.session.overlay() == Some(&Overlay::Settings) {
+            if let Some(action) = boards::cloud::main_action(self) {
+                self.run_setting(&action, window, cx);
+            }
+            return;
         } else if matches!(self.session.stage(), Stage::Board) {
             let first = self
                 .workspace
@@ -1273,7 +1329,7 @@ impl Shell {
         if self.session.overlay() != Some(&Overlay::Settings) {
             self.open_overlay(Overlay::Settings, window, cx);
         }
-        self.pages.tab = tab;
+        self.pages.open(tab, self.workspace.sources());
         self.fill_forms(window, cx);
         cx.notify();
     }
@@ -1289,6 +1345,21 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if matches!(
+            intent,
+            Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel)
+                | Intent::Open(SettingsTab::PersonalCloud)
+        ) {
+            self.forms
+                .destination
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        let review = matches!(intent, Intent::Cloud(CloudAction::Review(_))).then(|| {
+            Intent::Cloud(CloudAction::Review(
+                self.forms.destination.read(cx).value().to_string(),
+            ))
+        });
+        let intent = review.as_ref().unwrap_or(intent);
         if *intent == Intent::AddProject {
             let folder = self.new_folder.read(cx).value().trim().to_owned();
             let goal = self.new_goal.read(cx).value().trim().to_owned();
@@ -1374,6 +1445,14 @@ impl Shell {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let keystroke = &event.keystroke;
+        if self.session.in_first_run() && !self.connects_first_run() && !event.is_held {
+            for (key, choice) in [("1", SignInChoice::GitHub), ("2", SignInChoice::Google)] {
+                if spelled(keystroke) == primary_keystroke(key) {
+                    self.account_choice(choice, window, cx);
+                    return;
+                }
+            }
+        }
         if let Some(command) = self.recording.take() {
             if matches!(
                 keystroke.key.as_str(),
@@ -1415,9 +1494,7 @@ impl Shell {
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
             let stroke = spelled(keystroke);
-            if matches!(self.pages.tab, SettingsTab::Models | SettingsTab::Usage)
-                && matches!(stroke.as_str(), "tab" | "shift-tab")
-            {
+            if self.pages.has_tab_stops() && matches!(stroke.as_str(), "tab" | "shift-tab") {
                 if keystroke.modifiers.shift {
                     window.focus_prev(cx);
                 } else {

@@ -12,7 +12,7 @@ use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use orbist_store::Store;
 use tokio::sync::mpsc;
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 use crate::phone::{Posting, Whois};
 use crate::staged::Staged;
 use crate::{local, phone, phone::Gate, run, service::Service};

@@ -28,6 +28,12 @@ Sample data stays local. Pairing uses iOS Keychain or Android Keystore for devic
 
 In Settings, opt in to generic new-card alerts for the connected computer. Allow system notifications to see them outside the app while the connection lasts. Alerts stop when the OS suspends the app. No push relay is deployed. Background pushes require an Orbist relay, separate APNs or Firebase credentials, platform permissions and entitlements. Keep external Infinitary services disabled. Download and privacy links point to private repository placeholders. Keep keys, pairing codes, real transcripts and personal data out of fixtures, logs and artifacts.
 
+## Standalone phone host
+
+Keep one `Host` per state directory and run `serve` on Tokio. Append-only history keeps each round’s index stable across pages and restarts. Limit request nesting so the history and thread envelopes fit when reloading saved data.
+
+Native clients use self-signed P-256 identities and TLS 1.3. Select `ring` explicitly because another workspace member may enable a second provider. TLS verifies possession of the private key. Check the verified public key (SPKI) against current grants on every request. URLSession can reuse the authenticated preflight socket for the one-use POST, so apply one timeout across both requests.
+
 ## Verification
 
 On an Android 15 AOSP x86_64 emulator (WebView 124, 360 dp, portrait and landscape), we scanned the Rust companion’s terminal QR once with the emulated camera, confirmed the computer, sent a text and received a live human reply. We pointed to a note paragraph, sent a note-only annotation and marked the note done. After opting into system alerts, we tapped a generic alert, opened the correct question and answered **Yes** in landscape. Revocation disconnected the phone. Physical phones and Xcode UI remain unverified.

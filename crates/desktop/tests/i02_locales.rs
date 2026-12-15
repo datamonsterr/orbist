@@ -134,7 +134,14 @@ fn placeholders(text: &str) -> BTreeSet<&str> {
 fn views_show_no_text_that_bypasses_the_locale_files() {
     let english = locale("en");
     let allowed = fs::read_to_string(root("tests/i02_locales.allow")).expect("allow list");
-    let allowed: BTreeSet<&str> = allowed.lines().collect();
+    let allowed: BTreeSet<&str> = allowed
+        .lines()
+        .map(|line| {
+            line.strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .unwrap_or(line)
+        })
+        .collect();
     let mut missing = Vec::new();
     for path in views() {
         let source = fs::read_to_string(&path).expect("readable source");

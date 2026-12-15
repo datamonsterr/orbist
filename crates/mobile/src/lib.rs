@@ -1,5 +1,4 @@
 #![cfg(unix)]
-//! Standalone phone host. Keep one Host per state directory and run serve on Tokio.
 mod board;
 mod tls;
 mod transport;

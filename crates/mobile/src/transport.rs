@@ -79,8 +79,6 @@ impl Host {
                         ),
                     )
                     .layer(DefaultBodyLimit::max(4096));
-                // URLSession can reuse the authenticated preflight socket for the
-                // one-use POST. Keep the time bound across both requests.
                 timeout(
                     TIMEOUT,
                     hyper::server::conn::http1::Builder::new()
@@ -253,7 +251,6 @@ async fn send(ws: &mut WebSocket, frame: Value) -> Result<()> {
     Ok(())
 }
 
-// Leave room for the history and thread envelopes on reload.
 fn shallow(value: &Value, remaining: u8) -> bool {
     if remaining == 0 {
         return false;

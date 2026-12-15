@@ -176,7 +176,7 @@ fn a_commit_after_the_copy_is_unsent() {
     assert!(!world.capture(START + 2));
     world.edit("a.txt", "two", START + 3);
     git(&world.run.directory, &["commit", "--quiet", "-am", "two"]);
-    assert!(!world.view(START + 4).unsent.is_empty());
+    assert_ne!(world.view(START + 4).unsent, Vec::<String>::new());
     assert!(world.capture(START + 5));
     assert_eq!(
         fs::read_to_string(world.restored().join("a.txt")).unwrap(),

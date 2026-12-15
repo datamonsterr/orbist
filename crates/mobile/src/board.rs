@@ -21,7 +21,6 @@ impl Board {
     fn thread(&self, id: &str) -> Value {
         json!({"cardId":id,"messages":self.threads.get(id).map_or(&[][..],Vec::as_slice)})
     }
-    // History is append-only, so a round's index remains stable across pages and restarts.
     fn conversation(&self, query: &Value) -> Value {
         let limit = query["limit"].as_u64().unwrap_or(30).clamp(1, 100) as usize;
         let before = query["before"]["id"]

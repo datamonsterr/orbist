@@ -50,7 +50,7 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
     assert_eq!(asked.summary, "Bash: cargo publish");
     drop(home);
 
-    let (_home, _) = coordinator(&state, &bin, &[]);
+    let (home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);
     let view = client.view_after(&LocalRequest::View);
     assert_eq!(view.approvals, std::slice::from_ref(&asked));
@@ -73,7 +73,7 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
     assert_eq!(finished.mates[0].history, ["publish it"]);
     assert!(finished.logins.iter().any(|login| login.system));
     assert!(matches!(client.call(&approve), LocalReply::Refused { .. }));
-    drop((client, watcher, _home));
+    drop((client, watcher, home));
     let store = orbist_store::Store::open(&state.join("orbist.redb")).unwrap();
     let copy = orbist_fleet::Checkpoint::latest(&store, &AttemptId(task.clone()))
         .unwrap()

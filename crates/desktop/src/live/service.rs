@@ -154,6 +154,20 @@ pub fn launch(
 }
 
 pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
+    let program = env::current_exe().context("cannot find the Orbist program")?;
+    find_or_start_with(&program, folder)
+}
+
+pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found> {
+    if orbist_headless::joined_home(folder) {
+        link::stop(&folder.join(link::SOCKET));
+        launch(program, &["--headless", "remote"], folder, &[&[]], &[])?;
+        return Ok(Found {
+            directory: folder.to_owned(),
+            fallback: None,
+            remote: true,
+        });
+    }
     let carried = folder.join("home.redb").exists() || folder.join("orbist.redb").exists();
     if !link::answers(folder)
         && !carried
@@ -163,12 +177,12 @@ pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
         return Ok(Found {
             directory: installed,
             fallback: None,
+            remote: false,
         });
     }
     let embedded = folder.join("tailscale.json").exists() || env::var_os("TS_AUTH_KEY").is_some();
-    let program = env::current_exe().context("cannot find the Orbist program")?;
     let launched = launch(
-        &program,
+        program,
         &["--headless", "coordinator"],
         folder,
         &nodes(embedded, Path::new(TAILSCALE).exists()),
@@ -177,5 +191,6 @@ pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
     Ok(Found {
         directory: folder.to_owned(),
         fallback: launched.fallback,
+        remote: false,
     })
 }

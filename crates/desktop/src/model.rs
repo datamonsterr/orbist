@@ -296,6 +296,24 @@ pub trait Workspace {
 
     fn finish_first_run(&self) {}
 
+    fn desktop_key(&self) -> Option<String> {
+        None
+    }
+
+    fn join_home(&self, _link: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn leave_home(&self) {}
+
+    fn home_failure(&self) -> Option<String> {
+        None
+    }
+
+    fn home_reached(&self) -> bool {
+        false
+    }
+
     fn decide(&self, _card: &Card, _answer: &str, _replies: bool) -> Result<(), String> {
         Ok(())
     }

@@ -126,6 +126,10 @@ pub(crate) fn join(directory: &Path, link: &str, ssh: Option<Ssh>) -> io::Result
     fs::write(joined_path(directory), serde_json::to_vec(&joined)?)
 }
 
+pub(crate) fn joined(directory: &Path) -> bool {
+    joined_path(directory).exists()
+}
+
 pub(crate) fn leave(directory: &Path) -> io::Result<()> {
     match fs::remove_file(joined_path(directory)) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),

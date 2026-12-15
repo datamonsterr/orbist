@@ -30,6 +30,15 @@ pub fn join_home(directory: &Path, link: &str) -> io::Result<()> {
     remote::join(directory, link, None)
 }
 
+pub fn leave_home(directory: &Path) -> io::Result<()> {
+    remote::leave(directory)
+}
+
+#[must_use]
+pub fn joined_home(directory: &Path) -> bool {
+    remote::joined(directory)
+}
+
 pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     let arguments: Vec<OsString> = arguments.into_iter().collect();
     let restart = update::Restart::new(service_prefix, &arguments);

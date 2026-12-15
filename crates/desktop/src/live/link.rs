@@ -7,7 +7,7 @@ use std::{
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -18,17 +18,19 @@ use orbist_store::{Change, Record, Scope};
 
 use super::outbox::Outbox;
 
-const SOCKET: &str = "local.sock";
+pub(super) const SOCKET: &str = "local.sock";
 const PATIENCE: Duration = Duration::from_secs(35);
 const TICK: Duration = Duration::from_secs(2);
 const FIRST_WAIT: Duration = Duration::from_millis(500);
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
 const DRAIN: Duration = Duration::from_millis(500);
 const TRIES: u32 = 5;
+const LINGER: Duration = Duration::from_secs(5);
 
 pub struct Found {
     pub directory: PathBuf,
     pub fallback: Option<String>,
+    pub remote: bool,
 }
 
 pub type Start = Box<dyn FnMut() -> anyhow::Result<Found> + Send>;
@@ -56,6 +58,8 @@ pub(super) struct Mirror {
     wanted: Vec<Scope>,
     pub state: State,
     pub fallback: Option<String>,
+    pub remote: bool,
+    pub refused: Option<String>,
     pub failures: Vec<Failure>,
     pub version: u64,
     pub invite: Option<(String, u64)>,
@@ -88,6 +92,20 @@ fn call(socket: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
     stream.set_write_timeout(Some(PATIENCE))?;
     send(&mut stream, request)?;
     receive(&mut stream)
+}
+
+pub(super) fn stop(socket: &Path) {
+    let Ok(mut stream) = UnixStream::connect(socket) else {
+        return;
+    };
+    stream.set_read_timeout(Some(PATIENCE)).ok();
+    if send(&mut stream, &LocalRequest::Shutdown).is_ok() {
+        stream.read_to_end(&mut Vec::new()).ok();
+    }
+    let deadline = Instant::now() + LINGER;
+    while UnixStream::connect(socket).is_ok() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 pub(super) fn answers(directory: &Path) -> bool {
@@ -131,6 +149,7 @@ fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
 enum Job {
     Changed,
     Retry,
+    Rejoin(PathBuf),
     Settle(Sender<()>),
     Stop(Sender<()>),
 }
@@ -152,6 +171,16 @@ impl Worker {
         loop {
             match self.jobs.recv_timeout(pause) {
                 Ok(Job::Retry) => self.restart(),
+                Ok(Job::Rejoin(own)) => {
+                    if self
+                        .socket
+                        .as_ref()
+                        .is_some_and(|socket| socket.parent() != Some(&own))
+                    {
+                        self.socket = None;
+                    }
+                    self.restart();
+                }
                 Ok(Job::Settle(done)) => {
                     pause = self.step();
                     done.send(()).ok();
@@ -220,17 +249,13 @@ impl Worker {
     }
 
     fn restart(&mut self) {
-        if let Some(socket) = self.socket.take()
-            && let Ok(mut stream) = UnixStream::connect(&socket)
-        {
-            stream.set_read_timeout(Some(PATIENCE)).ok();
-            if send(&mut stream, &LocalRequest::Shutdown).is_ok() {
-                stream.read_to_end(&mut Vec::new()).ok();
-            }
+        if let Some(socket) = self.socket.take() {
+            stop(&socket);
         }
         let mut mirror = held(&self.mirror);
         mirror.state = State::Restarting;
         mirror.fallback = None;
+        mirror.remote = false;
         mirror.version += 1;
     }
 
@@ -243,10 +268,16 @@ impl Worker {
                     self.socket = Some(socket);
                     let mut mirror = held(&self.mirror);
                     mirror.fallback = found.fallback;
+                    mirror.remote = found.remote;
+                    mirror.refused = None;
                     mirror.version += 1;
                 }
                 Err(error) => {
                     eprintln!("Cannot reach the Orbist service: {error:#}");
+                    let mut mirror = held(&self.mirror);
+                    mirror.refused = Some(format!("{error:#}"));
+                    mirror.version += 1;
+                    drop(mirror);
                     return self.back_off();
                 }
             }
@@ -426,6 +457,16 @@ impl Link {
 
     pub(super) fn discard(&self, key: &str) {
         queue(&self.outbox).remove(key);
+    }
+
+    pub(super) fn rejoin(&self, own: PathBuf) {
+        {
+            let mut mirror = held(&self.mirror);
+            mirror.state = State::Restarting;
+            mirror.remote = false;
+            mirror.version += 1;
+        }
+        self.jobs.send(Job::Rejoin(own)).ok();
     }
 
     pub(super) fn retry(&self) {

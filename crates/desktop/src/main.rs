@@ -92,6 +92,15 @@ fn run_window(home: Rc<Home>) {
     });
 }
 
+fn target_running_window(rest: &mut Vec<std::ffi::OsString>) {
+    if !rest.iter().any(|argument| argument == "--state")
+        && let Ok(folder) = live::data_dir()
+        && std::os::unix::net::UnixStream::connect(folder.join("local.sock")).is_ok()
+    {
+        rest.extend(["--state".into(), folder.into()]);
+    }
+}
+
 fn headless() -> Option<ExitCode> {
     let mut arguments = std::env::args_os().skip(1);
     if arguments.next()? != "--headless" {
@@ -100,6 +109,9 @@ fn headless() -> Option<ExitCode> {
     let mut rest: Vec<_> = arguments.collect();
     if rest.is_empty() {
         rest.push("coordinator".into());
+    }
+    if rest[0] == "allow-desktop" || rest[0] == "forget-desktop" {
+        target_running_window(&mut rest);
     }
     let program = std::iter::once("orbist --headless".into());
     Some(orbist_headless::start(&["--headless"], program.chain(rest)))

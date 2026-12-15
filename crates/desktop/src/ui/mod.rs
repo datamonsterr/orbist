@@ -240,6 +240,7 @@ pub struct Shell {
     session: Session,
     motion: Motion,
     composer: Entity<InputState>,
+    joining: Joining,
     query: Entity<InputState>,
     root_focus: FocusHandle,
     selected_result: usize,
@@ -283,6 +284,28 @@ fn restored(
     (session, resumed)
 }
 
+pub(crate) struct Joining {
+    pub(crate) link: Entity<InputState>,
+    pub(crate) error: Option<String>,
+    _entered: Subscription,
+}
+
+impl Joining {
+    fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let link = hinted("orbist://home?…", window, cx);
+        let entered = cx.subscribe_in(&link, window, |shell, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.connect_home(window, cx);
+            }
+        });
+        Self {
+            link,
+            error: None,
+            _entered: entered,
+        }
+    }
+}
+
 fn hinted(text: &'static str, window: &mut Window, cx: &mut Context<Shell>) -> Entity<InputState> {
     cx.new(|cx| InputState::new(window, cx).placeholder(text))
 }
@@ -303,7 +326,6 @@ impl Shell {
             InputState::new(window, cx).placeholder(tr!("Search commands, cards and settings"))
         });
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
-        let new_folder = hinted("~/work/project", window, cx);
         let new_goal = hinted(tr!("What it is for"), window, cx);
         let wording = hinted(tr!("Reword it before you approve"), window, cx);
         let forms = Forms::new(window, cx);
@@ -367,6 +389,7 @@ impl Shell {
             session,
             motion,
             composer,
+            joining: Joining::new(window, cx),
             query,
             root_focus: cx.focus_handle(),
             selected_result: 0,
@@ -375,7 +398,7 @@ impl Shell {
             reply,
             keymap: Keymap::default(),
             pages: PageState::default(),
-            new_folder,
+            new_folder: hinted("~/work/project", window, cx),
             new_goal,
             wording,
             forms,
@@ -484,7 +507,9 @@ impl Shell {
 
     pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
-            self.root_focus.focus(window, cx);
+            if !self.joining.link.focus_handle(cx).is_focused(window) {
+                self.root_focus.focus(window, cx);
+            }
         } else {
             match (self.session.focus(), self.session.overlay()) {
                 (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
@@ -589,6 +614,11 @@ impl Shell {
     pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.workspace.pump() {
             self.refresh(window, cx);
+        }
+        if self.session.in_first_run() && self.workspace.home_reached() {
+            self.session.finish_first_run();
+            self.workspace.finish_first_run();
+            self.sync_focus(window, cx);
         }
         let Some(failure) = self.workspace.failure() else {
             return;
@@ -777,8 +807,27 @@ impl Shell {
         self.sync_focus(window, cx);
     }
 
+    pub(crate) fn connects_first_run(&self) -> bool {
+        self.session.first_run_choice() > 0 && self.workspace.desktop_key().is_some()
+    }
+
+    pub(crate) fn connect_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let link = self.joining.link.read(cx).value().trim().to_owned();
+        if link.is_empty() {
+            self.joining.link.focus_handle(cx).focus(window, cx);
+        } else {
+            self.joining.error = self.workspace.join_home(&link).err();
+        }
+        cx.notify();
+    }
+
     fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
+            if self.connects_first_run() {
+                self.connect_home(window, cx);
+                return;
+            }
+            self.workspace.leave_home();
             self.session.finish_first_run();
             self.workspace.finish_first_run();
         } else if matches!(self.session.stage(), Stage::Board) {

@@ -4,7 +4,7 @@ set -euo pipefail
 TMP_CHECK=$(mktemp -d)
 export TMP_CHECK
 trap 'rm -rf "$TMP_CHECK"' EXIT
-unset FMT_STATUS HOLD CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY CHECK_BASE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
+unset ORBIST_CHECK_LOCKED FMT_STATUS HOLD CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY CHECK_BASE GIT_DIR GIT_WORK_TREE GIT_INDEX_FILE
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=
 mkdir -p "$TMP_CHECK/main/scripts"
 cp "$(dirname "$0")/check" "$TMP_CHECK/main/scripts/"
@@ -74,6 +74,7 @@ CI=true reject --quick
 GITHUB_ACTIONS=true reject --quick
 reject --unknown
 reject --quick extra
+reject --local --quick
 
 if FMT_STATUS=7 "$check" > failed 2>&1; then exit 1; fi
 sed '/^called cargo --locked xtask no-comments/,$d' failed > early
@@ -96,17 +97,46 @@ wait_for() {
 }
 
 if command -v flock >/dev/null; then
+    mkdir plain
+    for cmd in bash dirname git diff flock touch; do ln -s "$(type -P "$cmd")" "plain/$cmd"; done
+    PATH="$PWD:$PWD/plain" "$check" --local > fallback
+    diff -u expected <(grep '^called ' fallback)
+
+    cat > heavy <<'STUB'
+#!/bin/bash
+echo "$CHECK_BASE" >> "$TMP_CHECK/slots"
+exec "$@"
+STUB
+    chmod +x heavy
+    CI=true "$check" --local > ci-local
+    diff -u expected <(grep '^called ' ci-local)
     git -C main worktree add -q --detach ../linked
     mkfifo release
     HOLD=1 "$check" > first &
     first=$!
     wait_for test -e ready
-    linked/scripts/check > second 2>&1 &
+    CHECK_BASE=HEAD HOLD=1 linked/scripts/check --local > second 2>&1 &
     second=$!
     wait_for grep -q Waiting second
-    [[ $(<second) != *'==>'* ]]
+    [[ ! -e slots && $(<second) != *'==>'* ]]
+    rm ready
     echo go 1<>release
     wait "$first"
+    wait_for test -e ready
+    [[ $(<slots) == HEAD ]]
+    "$check" > third 2>&1 &
+    third=$!
+    wait_for grep -q Waiting third
+    echo go 1<>release
     wait "$second"
+    wait "$third"
     grep -qx '0 of 20 checks failed.' second
+    diff -u expected <(grep '^called ' second)
+    status=0
+    FMT_STATUS=7 "$check" --local > local-failed || status=$?
+    [[ $status == 1 ]]
+    grep -qx '1 of 20 checks failed.' local-failed
+    printf '#!/bin/bash\nexec "$@" 9>&-\n' > heavy
+    if "$check" --local > lost 2>&1; then exit 1; fi
+    grep -q 'lock lost' lost
 fi

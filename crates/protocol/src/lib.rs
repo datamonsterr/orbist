@@ -1,3 +1,4 @@
+pub mod cloud;
 mod command;
 pub mod contract;
 mod control;

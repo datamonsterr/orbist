@@ -1,11 +1,18 @@
-use std::{path::Path, process::Command};
+use std::{
+    io::Read,
+    path::Path,
+    process::{Command, Stdio},
+    sync::mpsc,
+    thread,
+    time::{Duration, Instant},
+};
 
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::{DriverReport, PeerIdentity};
 use serde::{Deserialize, Serialize};
 
 use super::{
-    Harness, Offer, Programs,
+    Harness, NativeLaunch, Offer, Programs,
     routing::{Doubt, identified},
 };
 use crate::journal;
@@ -51,21 +58,55 @@ pub fn discover(programs: &Programs) -> Vec<Installed> {
         .into_iter()
         .filter_map(|harness| {
             let (program, _) = driver_command(harness)?;
-            let version = version_of(&programs.resolve(program)?)?;
+            let version = version_of(&programs.resolve(program)?, programs)?;
             Some(Installed { harness, version })
         })
         .collect()
 }
 
-fn version_of(program: &Path) -> Option<String> {
-    let output = Command::new(program).arg("--version").output().ok()?;
-    if !output.status.success() {
+const PROBE_TIMEOUT: Duration = Duration::from_secs(5);
+const PROBE_POLL: Duration = Duration::from_millis(20);
+const PROBE_MAX_BYTES: u64 = 4096;
+
+fn version_of(program: &Path, programs: &Programs) -> Option<String> {
+    let mut command = Command::new(program);
+    NativeLaunch::apply_base_env(&mut command, false);
+    if let Some(path) = programs.launch_path() {
+        command.env("PATH", path);
+    }
+    let mut child = command
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let stdout = child.stdout.take()?;
+    let (tx, rx) = mpsc::channel();
+    let _reader = thread::spawn(move || {
+        let mut buffer = Vec::new();
+        let _read = stdout.take(PROBE_MAX_BYTES).read_to_end(&mut buffer);
+        let _sent = tx.send(buffer);
+    });
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    let status = loop {
+        match child.try_wait().ok()? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _killed = child.kill();
+                let _reaped = child.wait();
+                return None;
+            }
+            None => thread::sleep(PROBE_POLL),
+        }
+    };
+    if !status.success() {
         return None;
     }
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .next()
-        .map(|line| line.trim().to_owned())
+    let remaining = deadline.saturating_duration_since(Instant::now());
+    let bytes = rx.recv_timeout(remaining.max(PROBE_POLL)).ok()?;
+    let line = String::from_utf8_lossy(&bytes).lines().next()?.trim().to_owned();
+    (!line.is_empty()).then_some(line)
 }
 
 const DRIVERS: &str = "drivers/";

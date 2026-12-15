@@ -1,5 +1,6 @@
 use std::{
     collections::HashMap,
+    env,
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
@@ -17,19 +18,69 @@ use serde_json::{Value, json};
 
 use super::{Harness, Programs, driver_command};
 
-const INHERITED_CREDENTIALS: [&str; 12] = [
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_AUTH_TOKEN",
-    "OPENAI_API_KEY",
-    "CODEX_API_KEY",
-    "GEMINI_API_KEY",
-    "GOOGLE_API_KEY",
-    "XAI_API_KEY",
-    "KIMI_API_KEY",
-    "COPILOT_GITHUB_TOKEN",
-    "OPENCODE_API_KEY",
-    "OPENROUTER_API_KEY",
-    "AWS_BEARER_TOKEN_BEDROCK",
+const OPERATIONAL_ENV: &[&str] = &[
+    "LANG",
+    "LC_ALL",
+    "LC_CTYPE",
+    "TZ",
+    "TERM",
+    "COLORTERM",
+    "NO_COLOR",
+    "TMPDIR",
+    "TMP",
+    "TEMP",
+    "USER",
+    "LOGNAME",
+    "SHELL",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    "NODE_EXTRA_CA_CERTS",
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    "ORBIST_DATA_DIR",
+    "ORBIST_SYSTEM1_SESSION",
+    "ORBIST_SYSTEM1_TASK",
+    "CLAUDE_CODE_VERSION",
+    #[cfg(windows)]
+    "SYSTEMROOT",
+    #[cfg(windows)]
+    "COMSPEC",
+    #[cfg(windows)]
+    "WINDIR",
+    #[cfg(windows)]
+    "PATHEXT",
+    #[cfg(windows)]
+    "NUMBER_OF_PROCESSORS",
+    #[cfg(windows)]
+    "PROCESSOR_ARCHITECTURE",
+    #[cfg(windows)]
+    "OS",
+];
+
+const SYSTEM_HOME_ENV: &[&str] = &[
+    "HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "XDG_STATE_HOME",
+    "XDG_CACHE_HOME",
+    "XDG_RUNTIME_DIR",
+    "DBUS_SESSION_BUS_ADDRESS",
+    "SSH_AUTH_SOCK",
+    #[cfg(windows)]
+    "USERPROFILE",
+    #[cfg(windows)]
+    "APPDATA",
+    #[cfg(windows)]
+    "LOCALAPPDATA",
+    #[cfg(windows)]
+    "HOMEDRIVE",
+    #[cfg(windows)]
+    "HOMEPATH",
 ];
 
 #[derive(Debug, Clone)]
@@ -38,6 +89,7 @@ pub struct NativeLaunch {
     pub arguments: Vec<String>,
     pub environment: Vec<(&'static str, String)>,
     pub secret: Option<(&'static str, SecretString)>,
+    managed_root: Option<PathBuf>,
 }
 
 const ACTIONS: &str = "orbist";
@@ -104,6 +156,120 @@ impl ToolServer {
 }
 
 impl NativeLaunch {
+    #[must_use]
+    pub const fn operational_env() -> &'static [&'static str] {
+        OPERATIONAL_ENV
+    }
+
+    #[must_use]
+    pub const fn system_home_env() -> &'static [&'static str] {
+        SYSTEM_HOME_ENV
+    }
+
+    pub fn apply_base_env(command: &mut Command, include_system_home: bool) {
+        command.env_clear();
+        for name in OPERATIONAL_ENV {
+            if let Some(value) = env::var_os(name) {
+                command.env(name, value);
+            }
+        }
+        if include_system_home {
+            for name in SYSTEM_HOME_ENV {
+                if let Some(value) = env::var_os(name) {
+                    command.env(name, value);
+                }
+            }
+        }
+    }
+
+    #[must_use]
+    pub fn system(harness: Harness) -> Option<Self> {
+        let (program, arguments) = driver_command(harness)?;
+        let protocol: Vec<String> = match harness {
+            Harness::Claude => CLAUDE_STREAM.map(str::to_owned).to_vec(),
+            Harness::Codex => Vec::new(),
+            _ => return None,
+        };
+        Some(Self {
+            program,
+            arguments: arguments
+                .iter()
+                .map(|&argument| argument.to_owned())
+                .chain(protocol)
+                .collect(),
+            environment: Vec::new(),
+            secret: None,
+            managed_root: None,
+        })
+    }
+
+    pub(super) fn managed(
+        program: &'static str,
+        arguments: Vec<String>,
+        environment: Vec<(&'static str, String)>,
+        secret: Option<(&'static str, SecretString)>,
+        root: &Path,
+    ) -> Self {
+        Self {
+            program,
+            arguments,
+            environment,
+            secret,
+            managed_root: Some(root.to_path_buf()),
+        }
+    }
+
+    fn env_path(&self, key: &str) -> Option<PathBuf> {
+        self.environment
+            .iter()
+            .rev()
+            .find(|(name, value)| *name == key && !value.is_empty())
+            .map(|(_, value)| PathBuf::from(value))
+    }
+
+    fn managed_root(&self) -> Option<PathBuf> {
+        match self.program {
+            "codex" => self.env_path("CODEX_HOME"),
+            "claude" => self.env_path("CLAUDE_CONFIG_DIR"),
+            "pi" => self.env_path("PI_CODING_AGENT_DIR"),
+            "agy" => self
+                .environment
+                .iter()
+                .any(|(name, value)| {
+                    *name == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && !value.is_empty()
+                })
+                .then(|| {
+                    self.managed_root.clone().or_else(|| {
+                        self.arguments
+                            .windows(2)
+                            .find(|pair| pair[0] == "--gemini_dir")
+                            .and_then(|pair| Path::new(&pair[1]).parent().map(Path::to_path_buf))
+                    })
+                })
+                .flatten(),
+            _ => None,
+        }
+    }
+
+    #[must_use]
+    pub fn is_managed(&self) -> bool {
+        self.managed_root().is_some()
+    }
+
+    fn isolate_home(command: &mut Command, root: &Path) {
+        command
+            .env("HOME", root)
+            .env("XDG_CONFIG_HOME", root.join(".config"))
+            .env("XDG_DATA_HOME", root.join(".local").join("share"))
+            .env("XDG_STATE_HOME", root.join(".local").join("state"))
+            .env("XDG_CACHE_HOME", root.join(".cache"));
+        #[cfg(windows)]
+        command
+            .env("USERPROFILE", root)
+            .env("APPDATA", root.join("AppData").join("Roaming"))
+            .env("LOCALAPPDATA", root.join("AppData").join("Local"));
+    }
+
     pub fn serve(&mut self, harness: Harness, server: &ToolServer) {
         match harness {
             Harness::Claude => {
@@ -134,12 +300,26 @@ impl NativeLaunch {
     }
 
     pub fn command(&self, programs: &Programs) -> io::Result<Command> {
+        let managed_root = self.managed_root();
+        if self.program == "agy" && managed_root.is_none() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "antigravity requires a managed account",
+            ));
+        }
         let program = programs
             .resolve(self.program)
             .ok_or_else(|| io::Error::from(io::ErrorKind::NotFound))?;
         let mut command = Command::new(program);
-        for name in INHERITED_CREDENTIALS {
-            command.env_remove(name);
+        Self::apply_base_env(&mut command, managed_root.is_none());
+        if let Some(root) = managed_root {
+            Self::isolate_home(&mut command, &root);
+        }
+        let has_path = self.environment.iter().any(|(name, _)| *name == "PATH");
+        if !has_path
+            && let Some(path) = programs.launch_path()
+        {
+            command.env("PATH", path);
         }
         command.args(&self.arguments).envs(
             self.environment
@@ -230,12 +410,19 @@ const CLAUDE_STREAM: [&str; 8] = [
 
 #[must_use]
 pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
+    if root
+        .file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with("system-"))
+    {
+        return NativeLaunch::system(harness);
+    }
     let (program, arguments) = driver_command(harness)?;
     let gemini_directory = root.join(".gemini").display().to_string();
-    let root = root.display().to_string();
+    let root_text = root.display().to_string();
     let environment = match harness {
-        Harness::Codex => vec![("CODEX_HOME", root)],
-        Harness::Claude => vec![("CLAUDE_CONFIG_DIR", root)],
+        Harness::Codex => vec![("CODEX_HOME", root_text)],
+        Harness::Claude => vec![("CLAUDE_CONFIG_DIR", root_text)],
         Harness::Antigravity => vec![("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".to_owned())],
         _ => return None,
     };
@@ -244,16 +431,17 @@ pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
         Harness::Antigravity => vec!["--gemini_dir".to_owned(), gemini_directory],
         _ => Vec::new(),
     };
-    Some(NativeLaunch {
+    Some(NativeLaunch::managed(
         program,
-        arguments: arguments
+        arguments
             .iter()
             .map(|&argument| argument.to_owned())
             .chain(protocol)
             .collect(),
         environment,
-        secret: None,
-    })
+        None,
+        root,
+    ))
 }
 
 pub trait Wire {

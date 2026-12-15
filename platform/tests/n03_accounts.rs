@@ -70,6 +70,7 @@ fn concurrent(
                     let mut launch =
                         native_launch(harness, &home).ok_or("native driver missing")?;
                     assert!(launch.secret.is_none());
+                    assert!(launch.is_managed());
                     if harness == Harness::Antigravity {
                         assert_eq!(
                             launch.arguments,

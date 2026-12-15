@@ -916,6 +916,8 @@ fn select_machine(
     let Some(chosen) = selection(journal, launch.task)? else {
         return decide(journal, home, launch, stations, small);
     };
+    orbist_trace::event!("machine.pinned", "task": launch.task, "machine": chosen.machine,
+        "model": chosen.model);
     available(journal, &chosen, stations)?;
     let mut needs = launch.needs.to_vec();
     needs.push(Need::Account(chosen.account.clone()));

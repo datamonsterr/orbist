@@ -4,8 +4,8 @@
   "spec_cases": ["N02"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless coordinator",
-    "orbist-headless worker"
+    "{headless} coordinator",
+    "{headless} worker"
   ],
   "needs_human": false,
   "timeout_seconds": 360,
@@ -16,7 +16,7 @@
       "host": "worker",
       "description": "Verify worker connects over direct LAN path with pinned coordinator fingerprint.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j03-worker",
@@ -47,7 +47,7 @@
       "host": "worker",
       "description": "Verify worker falls back to encrypted relay without re-pairing.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j03-worker",
@@ -77,7 +77,7 @@
       "host": "worker",
       "description": "Connect to correct address pinned to a mismatched identity fingerprint and verify refusal.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j03-wrong-id",

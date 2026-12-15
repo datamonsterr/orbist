@@ -4,8 +4,8 @@
   "spec_cases": ["N03", "I06"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless coordinator",
-    "orbist-headless worker"
+    "{headless} coordinator",
+    "{headless} worker"
   ],
   "needs_human": false,
   "timeout_seconds": 300,
@@ -16,7 +16,7 @@
       "host": "coordinator",
       "description": "Run coordinator with planted vault canary and verify canary never leaks into stdout/stderr or synced config.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "coordinator",
         "discover:--state",
         "/tmp/orbist-j04-coord",
@@ -36,7 +36,7 @@
       "host": "worker",
       "description": "Verify worker receives scoped config revision and never receives raw canary secret value.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j04-worker",

@@ -180,6 +180,7 @@ for NODE in c1 c2 c3; do
             docker run -d \
                 --name "$CNAME" \
                 --hostname "$CNAME" \
+                --add-host "$CNAME:127.0.1.1" \
                 --label "{lib.DOCKER_LABEL}" \
                 --label "orbist-test-node=$NODE" \
                 --network "{lib.DOCKER_NETWORK}" \
@@ -191,6 +192,7 @@ for NODE in c1 c2 c3; do
             docker run -d \
                 --name "$CNAME" \
                 --hostname "$CNAME" \
+                --add-host "$CNAME:127.0.1.1" \
                 --label "{lib.DOCKER_LABEL}" \
                 --label "orbist-test-node=$NODE" \
                 --network "{lib.DOCKER_NETWORK}" \

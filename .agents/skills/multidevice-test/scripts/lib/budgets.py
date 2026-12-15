@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from dataclasses import dataclass, field
 
@@ -18,6 +19,14 @@ FAILURE_BLOCKED_TOOLING = "blocked: tooling"
 FAILURE_BLOCKED_HUMAN = "blocked: human"
 
 
+GLIBC_ERROR = re.compile(r"GLIBC_[\w.]+[^\n]*not found", re.I)
+
+
+def normalize_reason(reason: str) -> str:
+    reason = re.sub(r"\b(?:c[123]|thinkbook|tophost|dat-home)\b", "<host>", reason.lower())
+    return " ".join(reason.split())
+
+
 @dataclass
 class TierBudget:
     """Tracks elapsed time and new bug count for a tier run."""
@@ -27,6 +36,7 @@ class TierBudget:
     max_new_bugs: int = MAX_NEW_BUGS
     start_monotonic: float = field(default_factory=time.monotonic)
     new_bugs: int = 0
+    fingerprints: set[tuple[str, str, str]] = field(default_factory=set)
 
     @classmethod
     def for_tier(cls, tier: str, start_monotonic: float | None = None) -> "TierBudget":
@@ -43,6 +53,12 @@ class TierBudget:
 
     def record_new_bug(self, count: int = 1) -> None:
         self.new_bugs += count
+
+    def record_failure(self, journey: str, step: str, reason: str) -> None:
+        fingerprint = (journey, step, normalize_reason(reason))
+        if fingerprint not in self.fingerprints:
+            self.fingerprints.add(fingerprint)
+            self.record_new_bug()
 
     def check_stop(self, now: float | None = None) -> tuple[bool, str | None]:
         """Return (should_stop, reason) when any budget is exceeded."""
@@ -74,8 +90,19 @@ def classify_error(exit_code: int, stderr: str) -> str:
         "timed out waiting for ssh",
         "container is not running",
         "docker daemon",
+        "oci runtime exec failed",
+        "command not found",
+        "no such file",
+        "missing binary",
+        "missing-binary",
+        "binary not found",
+        "executable file not found",
+        "cannot execute binary",
+        "error while loading shared libraries",
     )
-    if exit_code in (124, 125, 255) or any(m in lower for m in infra_markers):
+    if (exit_code in (124, 125, 126, 127, 255) or GLIBC_ERROR.search(stderr)
+            or any(m in lower for m in infra_markers)
+            or re.search(r"orbist(?:-headless)?:? not found", lower)):
         return FAILURE_INFRA
     return FAILURE_PRODUCT
 

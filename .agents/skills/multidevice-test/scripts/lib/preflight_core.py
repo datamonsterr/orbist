@@ -151,6 +151,7 @@ def discover_binary(
     binary_name: str,
     binary_path: Path | None,
     *,
+    prefix: tuple[str, ...] = (),
     max_depth: int = 3,
     timeout: int = 10,
     runner: Any = None,
@@ -203,7 +204,7 @@ def discover_binary(
                     }
         return node
 
-    root = _walk([], 0)
+    root = _walk(list(prefix), 0)
     root["binary"] = binary_name
     root["path"] = str(binary_path)
     return root
@@ -284,11 +285,9 @@ def parse_acceptance_map(acceptance_path: Path) -> dict[str, dict[str, Any]]:
 
 def locate_binaries(source_dir: Path, bin_dir: Path | None = None) -> dict[str, Path | None]:
     """Locate Orbist binaries in `bin_dir`, `target/release`, or `target/debug`."""
-    candidates: list[Path] = []
-    if bin_dir is not None:
-        candidates.append(bin_dir)
-    candidates.append(source_dir / "target" / "release")
-    candidates.append(source_dir / "target" / "debug")
+    candidates = [bin_dir] if bin_dir is not None else [
+        source_dir / "target" / "release", source_dir / "target" / "debug"
+    ]
 
     found: dict[str, Path | None] = {}
     for bin_name in CORE_BINARIES:
@@ -302,11 +301,18 @@ def locate_binaries(source_dir: Path, bin_dir: Path | None = None) -> dict[str, 
     return found
 
 
+def headless_command(installed: list[str]) -> list[str]:
+    if any(Path(path).name == "orbist-headless" for path in installed):
+        return ["orbist-headless"]
+    return ["orbist", "--headless"]
+
+
 def evaluate_readiness(
     source_dir: Path,
     *,
     bin_dir: Path | None = None,
     partial: bool = False,
+    manifest_install: bool = False,
     runner: Any = None,
 ) -> dict[str, Any]:
     """Run full preflight discovery and evaluate the multi-device readiness gate."""
@@ -320,7 +326,15 @@ def evaluate_readiness(
             bin_name, bin_path, runner=runner
         )
 
+    discovered_binaries["orbist --headless"] = discover_binary(
+        "orbist --headless", binary_paths["orbist"], prefix=("--headless",), runner=runner
+    )
     flat_commands = flatten_discovered_commands(discovered_binaries)
+    installed = ["orbist"] if manifest_install else [
+        name for name in CORE_BINARIES if name in flat_commands
+    ]
+    headless = " ".join(headless_command(installed))
+    flat_commands.update(flatten_discovered_commands({"{headless}": discovered_binaries[headless]}))
 
     missing_cases: list[str] = []
     for case_id in REQUIRED_CASES:
@@ -335,9 +349,9 @@ def evaluate_readiness(
     ]
 
     missing_core_subcommands: list[str] = [
-        f"orbist-headless {sub}"
+        f"{headless} {sub}"
         for sub in REQUIRED_HEADLESS_SUBCOMMANDS
-        if f"orbist-headless {sub}" not in flat_commands
+        if f"{headless} {sub}" not in flat_commands
     ]
 
     reasons: list[str] = []
@@ -347,8 +361,8 @@ def evaluate_readiness(
         reasons.append(
             "unimplemented required multi-device cases: " + ", ".join(missing_cases)
         )
-    if "orbist-headless" in missing_binaries:
-        reasons.append("missing required binary: orbist-headless")
+    if headless not in flat_commands:
+        reasons.append("missing orbist-headless or orbist --headless")
     if missing_core_subcommands:
         reasons.append(
             "missing core headless subcommands: " + ", ".join(missing_core_subcommands)

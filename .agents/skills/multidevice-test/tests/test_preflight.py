@@ -102,6 +102,24 @@ class PreflightTests(unittest.TestCase):
         self.assertIn("--join", flat["orbist-headless worker"]["options"])
         self.assertIn("--once", flat["orbist-headless worker"]["options"])
 
+    def test_manifest_uses_embedded_help_even_with_standalone_build(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "orbist").touch()
+            (root / "orbist-headless").touch()
+
+            def runner(cmd, timeout):
+                if cmd[1:3] == ["--headless", "--help"]:
+                    return 0, SAMPLE_CLAP_ROOT, ""
+                if cmd[1] == "--headless":
+                    return 0, SAMPLE_CLAP_WORKER, ""
+                return 0, "Usage: orbist", ""
+
+            result = evaluate_readiness(root, bin_dir=root, manifest_install=True, runner=runner)
+            self.assertFalse(result["missing_core_subcommands"])
+            self.assertIn("--join", result["commands"]["{headless} worker"]["options"])
+            self.assertIn("orbist --headless worker", result["commands"])
+
     def test_acceptance_map_hard_stop_and_partial(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)

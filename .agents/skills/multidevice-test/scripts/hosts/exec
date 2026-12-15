@@ -39,11 +39,10 @@ def build_exec_argv(host: str, cmd: list[str]) -> tuple[list[str], dict[str, str
         )
         return [*lib.ssh_base_args(), lib.ssh_target("tophost"), remote], None
 
-    inner_cmd = lib.shell_join(cmd)
-    path_env = f"/home/{lib.TEST_USER}/.local/bin:/usr/local/bin:/usr/bin:/bin"
+    inner_cmd = 'export PATH="$HOME/.local/bin:$PATH"; exec ' + lib.shell_join(cmd)
     remote = (
         f"sudo -n -u {shlex.quote(lib.TEST_USER)} -H "
-        f"env PATH={shlex.quote(path_env)} bash -lc {shlex.quote(inner_cmd)}"
+        f"bash -lc {shlex.quote(inner_cmd)}"
     )
     return [*lib.ssh_base_args(), lib.ssh_target(host), remote], None
 

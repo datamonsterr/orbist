@@ -29,6 +29,8 @@ from lib.budgets import (  # noqa: E402
     FAILURE_INFRA,
     FAILURE_PRODUCT,
     HUMAN_WAIT_SECONDS,
+    GLIBC_ERROR,
+    classify_error,
     TierBudget,
 )
 from lib.hosts_client import (  # noqa: E402
@@ -42,7 +44,7 @@ from lib.journeys import (  # noqa: E402
     load_journeys,
     resolve_journey,
 )
-from lib.preflight_core import evaluate_readiness  # noqa: E402
+from lib.preflight_core import evaluate_readiness, headless_command  # noqa: E402
 from lib.redaction import redact_structure, redact_text  # noqa: E402
 
 FIXED_SEED = "20261215"
@@ -217,6 +219,7 @@ def _run_step(
     step: dict[str, Any],
     host_map: dict[str, str],
     context: dict[str, str],
+    headless_commands: dict[str, list[str]],
 ) -> dict[str, Any]:
     action = step["action"]
     target_role = step.get("host", "coordinator")
@@ -228,18 +231,21 @@ def _run_step(
     try:
         if action == "exec":
             cmd = _substitute_tokens(step["command"], context)
+            if cmd[0] == "{headless}":
+                cmd[:1] = headless_commands.get(host, ["orbist", "--headless"])
             res = client.exec(host, cmd, timeout=timeout)
             rc = int(res.get("exit_code", 0))
             out = str(res.get("stdout", ""))
             err = str(res.get("stderr", ""))
             ok, reason = _check_assertions(expect, exit_code=rc, stdout=out, stderr=err)
+            failure = None if ok else classify_error(rc, err + "\n" + out)
             return {
                 "step_id": step["id"],
                 "host": host,
                 "action": action,
                 "command": format_command_preview(cmd),
-                "status": "pass" if ok else "fail",
-                "failure_class": None if ok else FAILURE_PRODUCT,
+                "status": "pass" if ok else "infra_error" if failure == FAILURE_INFRA else "fail",
+                "failure_class": failure,
                 "reason": reason,
                 "elapsed_seconds": round(time.monotonic() - started, 2),
                 "stdout": out[-4000:],
@@ -338,6 +344,27 @@ def _run_step(
             "stderr": exc.stderr[-2000:],
             "elapsed_seconds": round(time.monotonic() - started, 2),
         }
+
+
+def _common_first_failure(journeys: list[dict[str, Any]]) -> bool:
+    # J01 installs before its first exec. Other journeys name that exec differently.
+    failures = []
+    for journey in journeys:
+        steps = journey["steps"]
+        if journey["status"] not in ("fail", "infra_error") or any(
+            step["action"] != "install" for step in steps[:-1]
+        ):
+            return False
+        failures.append(steps[-1])
+    if not failures:
+        return False
+    if len(failures) == 1:
+        return failures[0]["status"] == "infra_error"
+    if len({step["step_id"] for step in failures}) == 1:
+        return True
+    return all(step["status"] == "infra_error" for step in failures) and len({
+        step["action"] for step in failures
+    }) == 1
 
 
 def _batch_human_journeys(
@@ -456,6 +483,8 @@ def _render_report_md(round_data: dict[str, Any]) -> str:
             f"| {jr['id']} | {jr['title']} | {jr.get('tier', '-')} | "
             f"{', '.join(jr.get('spec_cases', []))} | `{jr['status']}` | {jr.get('summary', '')} |"
         )
+    for candidate in round_data.get("finding_candidates", []):
+        lines.extend(["", f"## [install] {candidate['title']}", "", *candidate["evidence"]])
     return redact_text("\n".join(lines) + "\n", round_data.get("canaries", []))
 
 
@@ -537,7 +566,9 @@ def main(argv: list[str] | None = None) -> int:
         worktree_created = True
         _build_release(checkout_dir)
 
-    readiness = evaluate_readiness(checkout_dir, partial=args.partial)
+    readiness = evaluate_readiness(
+        checkout_dir, partial=args.partial, bin_dir=args.scp, manifest_install=args.scp is None
+    )
     sha = _git_sha(checkout_dir)
 
     all_journeys = load_journeys(JOURNEYS_DIR)
@@ -610,6 +641,7 @@ def main(argv: list[str] | None = None) -> int:
     journey_results: list[dict[str, Any]] = []
     budget_stop_reason: str | None = None
     containers_passed = True
+    candidates = []
 
     for tier_name in tiers_to_run:
         if tier_name == "real" and args.tier == "both" and not containers_passed:
@@ -628,8 +660,10 @@ def main(argv: list[str] | None = None) -> int:
             hosts_info = init_res.get("hosts", [])
             serve_res = client.serve_release(checkout_dir)
             manifest_url = str(serve_res.get("manifest_url", ""))
+            headless_commands = {}
             for h in hosts_info:
-                client.install(h["name"], manifest_url, scp_dir=args.scp)
+                installed = client.install(h["name"], manifest_url, scp_dir=args.scp)
+                headless_commands[h["name"]] = headless_command(installed.get("installed", []))
         except (ToolingMissingError, HostCommandError) as exc:
             _log(f"Tier {tier_name} setup failed ({FAILURE_INFRA}): {exc}")
             for p in planned:
@@ -664,6 +698,7 @@ def main(argv: list[str] | None = None) -> int:
         human_journeys = [p for p in tier_journeys if p["needs_human"]]
 
         for rot in rotations:
+            rotation_start = len(journey_results)
             for p in auto_journeys:
                 stop, reason = budget.check_stop()
                 if stop:
@@ -704,12 +739,25 @@ def main(argv: list[str] | None = None) -> int:
                     "witness": rot["witness"],
                 }
                 for step in p["_resolved_steps"]:
-                    sres = _run_step(client, step, rot, context)
+                    sres = _run_step(client, step, rot, context, headless_commands)
                     step_results.append(sres)
                     if sres["status"] != "pass":
                         journey_status = sres["status"]
                         if sres.get("failure_class") == FAILURE_PRODUCT:
-                            budget.record_new_bug(1)
+                            budget.record_failure(p["id"], step["id"], sres["reason"])
+                        elif not candidates and sres.get("failure_class") == FAILURE_INFRA:
+                            evidence = [
+                                line for stream in ("stderr", "stdout")
+                                for line in sres.get(stream, "").splitlines()
+                                if GLIBC_ERROR.search(line)
+                            ]
+                            if evidence:
+                                candidates.append({
+                                    "kind": "bug", "tags": ["install"], "case": "N08",
+                                    "title": "Installed Orbist requires an unavailable GLIBC version",
+                                    "journey_id": p["id"], "host": sres["host"],
+                                    "step_id": step["id"], "evidence": evidence,
+                                })
                         break
 
                 if journey_status in ("fail", "infra_error") and tier_name == "containers":
@@ -728,6 +776,14 @@ def main(argv: list[str] | None = None) -> int:
                     }
                 )
             if budget_stop_reason:
+                break
+            attempted = [j for j in journey_results[rotation_start:] if j["steps"]]
+            if rot == rotations[0] and _common_first_failure(attempted):
+                for journey in attempted:
+                    journey.update(status="infra_error", failure_class=FAILURE_INFRA)
+                    journey["steps"][-1].update(status="infra_error", failure_class=FAILURE_INFRA)
+                human_journeys = []
+                _log("All attempted journeys failed at the first step. Stopping rotations.")
                 break
 
         # Batch needs-human journeys at end of real tier
@@ -775,6 +831,7 @@ def main(argv: list[str] | None = None) -> int:
             "case_summary": _summarize_cases(journey_results),
             "journeys": journey_results,
             "findings": [],
+            "finding_candidates": candidates,
             "evidence_dir": str(evidence_dir),
         },
         [canary],

@@ -45,6 +45,23 @@ class BudgetTests(unittest.TestCase):
         self.assertTrue(stop)
         self.assertIn("new bug cap exceeded", reason or "")
 
+    def test_rotation_fingerprints(self) -> None:
+        budget = TierBudget.for_tier("containers")
+        for host in ("c1", "c2", "c3"):
+            budget.record_failure("J01", "start", f"Failure on  {host}")
+        self.assertEqual(budget.new_bugs, 1)
+        budget.record_failure("J02", "start", "failure on c1")
+        budget.record_failure("J01", "end", "failure on c1")
+        budget.record_failure("J01", "start", "different error")
+        self.assertEqual(budget.new_bugs, 4)
+
+    def test_exec_infra(self) -> None:
+        for code in (126, 127):
+            self.assertEqual(classify_error(code, ""), FAILURE_INFRA)
+        for message in ("OCI runtime exec failed", "command not found", "No such file",
+                        "binary not found", "missing binary", "GLIBC_2.38' not found"):
+            self.assertEqual(classify_error(1, message), FAILURE_INFRA, message)
+
     def test_error_classification_and_retry_once_rule(self) -> None:
         self.assertEqual(classify_error(255, "ssh: connect to host dat-home: Connection refused"), FAILURE_INFRA)
         self.assertEqual(classify_error(124, "timeout"), FAILURE_INFRA)

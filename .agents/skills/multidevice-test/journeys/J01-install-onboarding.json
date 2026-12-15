@@ -4,8 +4,8 @@
   "spec_cases": ["N08", "N11", "I01"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless",
-    "orbist-headless service-unit",
+    "{headless}",
+    "{headless} service-unit",
     "orbist"
   ],
   "needs_human": false,
@@ -18,11 +18,20 @@
       "description": "Install Orbist via one-line installer against served release manifest with checksum verification."
     },
     {
+      "id": "verify-installed-binary",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Run the installed binary and capture loader diagnostics.",
+      "command": ["orbist", "--version"],
+      "expect": {"exit_code": 0},
+      "timeout_seconds": 30
+    },
+    {
       "id": "verify-headless-binary",
       "action": "exec",
       "host": "coordinator",
-      "description": "Verify installed orbist-headless binary responds to --version without legacy state import.",
-      "command": ["orbist-headless", "discover:--version"],
+      "description": "Verify headless CLI responds to --version without legacy state import.",
+      "command": ["{headless}", "discover:--version"],
       "expect": {
         "exit_code": 0
       },
@@ -33,7 +42,7 @@
       "action": "exec",
       "host": "coordinator",
       "description": "Inspect generated service unit for clean fresh onboarding.",
-      "command": ["orbist-headless", "service-unit", "discover:--help"],
+      "command": ["{headless}", "service-unit", "discover:--help"],
       "expect": {
         "exit_code": 0
       },

@@ -467,6 +467,8 @@ class TestSshAndSudoHelpers(unittest.TestCase):
             argv_c1, _ = mod.build_exec_argv("c1", ["id", "-u"])
             self.assertEqual(argv_c1[-2], "agent@dat-1")
             self.assertTrue(argv_c1[-1].startswith("sudo -n docker exec "))
+            self.assertIn("PATH=/home/orbist-test/.local/bin:", argv_c1[-1])
+            self.assertIn('bash -lc \'export PATH="$HOME/.local/bin:$PATH"', argv_top[-1])
 
 
 if __name__ == "__main__":

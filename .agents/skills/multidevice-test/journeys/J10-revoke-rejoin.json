@@ -4,10 +4,10 @@
   "spec_cases": ["I07", "N10"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless coordinator",
-    "orbist-headless forget-desktop",
-    "orbist-headless remote-join",
-    "orbist-headless remote-leave"
+    "{headless} coordinator",
+    "{headless} forget-desktop",
+    "{headless} remote-join",
+    "{headless} remote-leave"
   ],
   "needs_human": false,
   "timeout_seconds": 360,
@@ -18,7 +18,7 @@
       "host": "coordinator",
       "description": "Revoke paired device fingerprint on coordinator.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "forget-desktop",
         "discover:--state",
         "/tmp/orbist-j10-coord",
@@ -35,7 +35,7 @@
       "host": "worker",
       "description": "Attempt to reconnect and replay queued writes from revoked device; assert rejection.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "remote",
         "discover:--state",
         "/tmp/orbist-j10-revoked"
@@ -51,7 +51,7 @@
       "host": "worker",
       "description": "Rejoin device cleanly with a fresh single-use link after revocation.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "remote-join",
         "discover:--state",
         "/tmp/orbist-j10-rejoined",

@@ -4,9 +4,9 @@
   "spec_cases": ["N06"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless coordinator",
-    "orbist-headless standby",
-    "orbist-headless worker"
+    "{headless} coordinator",
+    "{headless} standby",
+    "{headless} worker"
   ],
   "needs_human": false,
   "timeout_seconds": 360,
@@ -17,7 +17,7 @@
       "host": "worker",
       "description": "Run worker task that writes uncommitted edits and emits a checkpoint to coordinator/standby.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j09-worker",
@@ -38,7 +38,7 @@
       "host": "standby",
       "description": "Verify standby recovers latest safe checkpoint and holds uncertain effects without duplicate execution.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "remote",
         "discover:--state",
         "/tmp/orbist-j09-standby"

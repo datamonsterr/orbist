@@ -4,9 +4,9 @@
   "spec_cases": ["N05"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless coordinator",
-    "orbist-headless standby",
-    "orbist-headless witness"
+    "{headless} coordinator",
+    "{headless} standby",
+    "{headless} witness"
   ],
   "needs_human": false,
   "timeout_seconds": 420,
@@ -17,7 +17,7 @@
       "host": "standby",
       "description": "Start replicated standby connected to active coordinator and witness peer.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "standby",
         "discover:--state",
         "/tmp/orbist-j08-standby",
@@ -39,7 +39,7 @@
       "host": "witness",
       "description": "Start independent witness voter connected to coordinator and standby.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "witness",
         "discover:--state",
         "/tmp/orbist-j08-witness",
@@ -69,7 +69,7 @@
       "host": "standby",
       "description": "Verify standby takes authority with witness quorum and old coordinator is fenced.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "remote",
         "discover:--state",
         "/tmp/orbist-j08-standby"

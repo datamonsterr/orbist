@@ -4,8 +4,8 @@
   "spec_cases": ["N12"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless coordinator",
-    "orbist-headless worker"
+    "{headless} coordinator",
+    "{headless} worker"
   ],
   "needs_human": false,
   "timeout_seconds": 300,
@@ -16,7 +16,7 @@
       "host": "worker",
       "description": "Connect worker and emit live health telemetry to coordinator.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j06-worker",
@@ -45,7 +45,7 @@
       "host": "coordinator",
       "description": "Inspect coordinator fleet health and verify disconnected worker is distinguished as stale vs live peers.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "remote",
         "discover:--state",
         "/tmp/orbist-j06-coord"

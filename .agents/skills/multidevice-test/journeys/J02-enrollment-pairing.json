@@ -4,11 +4,11 @@
   "spec_cases": ["N02"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless coordinator",
-    "orbist-headless worker",
-    "orbist-headless remote-key",
-    "orbist-headless request-desktop",
-    "orbist-headless allow-desktop"
+    "{headless} coordinator",
+    "{headless} worker",
+    "{headless} remote-key",
+    "{headless} request-desktop",
+    "{headless} allow-desktop"
   ],
   "needs_human": false,
   "timeout_seconds": 300,
@@ -19,7 +19,7 @@
       "host": "coordinator",
       "description": "Start coordinator with a single-use worker pairing offer.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "coordinator",
         "discover:--state",
         "/tmp/orbist-j02-coord",
@@ -41,7 +41,7 @@
       "host": "worker",
       "description": "Join headless worker using single-use pairing credential.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j02-worker",
@@ -64,7 +64,7 @@
       "host": "standby",
       "description": "Verify single-use pairing token cannot be reused by another host.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j02-reuse",
@@ -87,7 +87,7 @@
       "host": "coordinator",
       "description": "Generate desktop key fingerprint and approve explicit desktop pairing.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "remote-key",
         "discover:--state",
         "/tmp/orbist-j02-coord"

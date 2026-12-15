@@ -87,15 +87,26 @@ class HostsClient:
                 ) from exc
 
             if proc.returncode != 0:
-                failure_class = classify_error(proc.returncode, proc.stderr)
+                # hosts/exec writes the remote streams inside JSON even on failure.
+                out, err = proc.stdout, proc.stderr
+                if script_name == "exec":
+                    try:
+                        payload = json.loads(out)
+                    except json.JSONDecodeError:
+                        payload = None
+                    if isinstance(payload, dict):
+                        out = str(payload.get("stdout", ""))
+                        err += str(payload.get("stderr") or payload.get("error", ""))
+                detail = (err + "\n" + out if script_name == "exec" else err).strip()
+                failure_class = classify_error(proc.returncode, detail)
                 if retry_infra and should_retry_error(failure_class, attempt):
                     attempt += 1
                     continue
                 raise HostCommandError(
-                    f"hosts/{script_name} failed (exit {proc.returncode}): {proc.stderr.strip()}",
+                    f"hosts/{script_name} failed (exit {proc.returncode}): {detail[:500]}",
                     exit_code=proc.returncode,
-                    stdout=proc.stdout,
-                    stderr=proc.stderr,
+                    stdout=out,
+                    stderr=err,
                     failure_class=failure_class,
                 )
 

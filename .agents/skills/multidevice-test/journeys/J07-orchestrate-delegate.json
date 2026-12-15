@@ -4,9 +4,9 @@
   "spec_cases": ["I01", "N04"],
   "tiers": ["containers", "real"],
   "required_commands": [
-    "orbist-headless coordinator",
-    "orbist-headless worker",
-    "orbist-headless mcp"
+    "{headless} coordinator",
+    "{headless} worker",
+    "{headless} mcp"
   ],
   "needs_human": false,
   "timeout_seconds": 360,
@@ -17,7 +17,7 @@
       "host": "coordinator",
       "description": "Verify MCP action server entrypoint starts cleanly for ask and delegation.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "mcp",
         "discover:--help"
       ],
@@ -32,7 +32,7 @@
       "host": "worker",
       "description": "Run delegated task on remote worker host.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j07-worker",
@@ -53,7 +53,7 @@
       "host": "worker",
       "description": "Resume interrupted task on worker and verify durable task identity and history persist.",
       "command": [
-        "orbist-headless",
+        "{headless}",
         "worker",
         "discover:--state",
         "/tmp/orbist-j07-worker",

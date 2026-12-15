@@ -121,6 +121,7 @@ pub struct Sync {
     confirmed_categories: BTreeSet<Category>,
     pub stalled: Option<Reason>,
     pending: Option<Pending>,
+    receipt: Option<Id>,
     last: Option<(u64, u64)>,
 }
 impl Sync {
@@ -134,6 +135,7 @@ impl Sync {
             confirmed_categories: BTreeSet::new(),
             stalled: None,
             pending: None,
+            receipt: None,
             last: None,
         }
     }
@@ -215,6 +217,7 @@ impl Sync {
             self.destination,
             self.workspace,
             self.authority,
+            self.receipt,
             p.operation,
             &p.sealed,
         )
@@ -231,7 +234,9 @@ impl Sync {
         self.stalled = result.err();
         result?;
         self.last = Some((revision, now));
-        self.confirmed_categories = self.pending.take().ok_or(Reason::Invalid)?.categories;
+        let pending = self.pending.take().ok_or(Reason::Invalid)?;
+        self.receipt = Some(pending.operation);
+        self.confirmed_categories = pending.categories;
         Ok(())
     }
 }

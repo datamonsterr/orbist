@@ -548,6 +548,7 @@ impl Store {
         destination: Destination,
         workspace: Id,
         authority: u64,
+        previous: Option<Id>,
         operation: Id,
         sealed: &[u8],
     ) -> Result<(), Reason> {
@@ -560,8 +561,22 @@ impl Store {
             {
                 return Err(Reason::Stale);
             }
-            s.append(operation, sealed, false)
+            let latest = s.verified.last().copied();
+            if latest != previous && latest != Some(operation) {
+                return Err(Reason::Stale);
+            }
+            s.append(operation, sealed, false)?;
+            if latest != Some(operation) {
+                if s.verified.contains(&operation) {
+                    return Err(Reason::Stale);
+                }
+                s.verified.push(operation);
+            }
+            Ok(())
         })?;
-        self.confirm_copy(operation, sealed)
+        if self.read(operation)? != sealed {
+            return Err(Reason::Corrupt);
+        }
+        Ok(())
     }
 }

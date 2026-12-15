@@ -79,9 +79,16 @@ pub fn approve_proposal(
 }
 
 pub fn record_turn(home: &mut Coordinator, task: &str, turn: &Turn) -> Result<(), ReplicaError> {
+    commit(home, &[turn_change(home, task, turn)?])
+}
+
+pub(super) fn turn_change(
+    home: &Coordinator,
+    task: &str,
+    turn: &Turn,
+) -> Result<orbist_store::Change, ReplicaError> {
     let position = turns(home, task)?.len();
-    let change = journal::put(format!("{TURNS}{task}/{position:010}"), turn)?;
-    commit(home, &[change])
+    journal::put(format!("{TURNS}{task}/{position:010}"), turn)
 }
 
 pub fn turns(home: &Coordinator, task: &str) -> Result<Vec<Turn>, ReplicaError> {

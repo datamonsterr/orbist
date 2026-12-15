@@ -141,7 +141,18 @@ fn selective_sync_and_device_history() {
     ) else {
         panic!()
     };
+    assert!(!session.ready);
+    let id = session.id;
     assert_eq!(history.sessions, vec![session]);
+    let mut grants = orbist_engine::setup::SetupGrants::local_only();
+    grants.grant_consent("target-login", orbist_engine::setup::ConsentKind::NewTrust);
+    service.cloud.setup_grants.insert(id, grants);
+    let view = service.views().borrow().cloud.clone().unwrap();
+    let resume = LocalRequest::ResumeSetup(Change::new(&view, id)).keyed("resume".into());
+    assert!(matches!(
+        call(&mut home, &mut service, resume),
+        LocalReply::Setup(SessionView { ready: true, .. })
+    ));
     denied(&call(
         &mut home,
         &mut service,

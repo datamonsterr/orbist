@@ -730,14 +730,17 @@ fn checkpoint_time(ms: u64) -> String {
     i64::try_from(ms)
         .ok()
         .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
-        .map_or_else(|| "—".to_owned(), |at| at.strftime("%F %TZ").to_string())
+        .map_or_else(
+            || "—".to_owned(),
+            |at| at.strftime(tr!("%F %TZ")).to_string(),
+        )
 }
 
 fn delay(ms: u64) -> String {
     if ms >= 1000 && ms.is_multiple_of(1000) {
-        format!("{} s", ms / 1000)
+        tr!("{seconds} s", seconds = ms / 1000)
     } else {
-        format!("{ms} ms")
+        tr!("{ms} ms", ms = ms)
     }
 }
 

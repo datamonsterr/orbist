@@ -1,4 +1,5 @@
 _version: 1
+"%F %TZ": "%F %TZ"
 ", chosen": ", chosen"
 ", failed": ", failed"
 "1 direction · {a0} tasks": "1 direction · {a0} tasks"
@@ -883,6 +884,7 @@ _version: 1
 "{left} left": "{left} left"
 "{left} left, stale": "{left} left, stale"
 "{many} repositories": "{many} repositories"
+"{ms} ms": "{ms} ms"
 "{name} delivers {way}": "{name} delivers {way}"
 "{name} is missing": "{name} is missing"
 "{name} is {health}": "{name} is {health}"
@@ -911,6 +913,7 @@ _version: 1
 "{on} of {all}": "{on} of {all}"
 "{on} of {total}": "{on} of {total}"
 "{repository}: Move": "{repository}: Move"
+"{seconds} s": "{seconds} s"
 "{site}: {logins} logins": "{site}: {logins} logins"
 "{tag}: Edit": "{tag}: Edit"
 "{tools} of {limit}": "{tools} of {limit}"

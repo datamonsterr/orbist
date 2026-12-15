@@ -1,4 +1,5 @@
 _version: 1
+"%F %TZ": "%d/%m/%Y %TZ"
 "Accounts": "Cuentas"
 "Appearance": "Apariencia"
 "Automation": "Automatización"
@@ -55,3 +56,5 @@ _version: 1
 "Wednesday": "Miércoles"
 "Work": "Trabajo"
 "You": "Tú"
+"{ms} ms": "{ms} ms"
+"{seconds} s": "{seconds} s"

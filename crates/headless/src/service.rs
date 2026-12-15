@@ -327,7 +327,7 @@ impl Service {
         reply: oneshot::Sender<LocalReply>,
         caller: &cloud::Caller,
     ) {
-        let op = trace::begin(&request);
+        let op = trace::begin(caller, &request);
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {

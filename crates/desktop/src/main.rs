@@ -117,47 +117,19 @@ fn target_running_window(rest: &mut Vec<OsString>) {
     }
 }
 
-fn headless(args: &[OsString]) -> Option<ExitCode> {
-    let mut debug = false;
-    let mut headless = false;
-    let mut index = 0;
-    while let Some(arg) = args.get(index) {
-        if arg == "--debug" && !debug {
-            debug = true;
-            index += 1;
-        } else if arg == "--headless" && !headless {
-            headless = true;
-            index += 1;
-        } else {
-            break;
-        }
-    }
-    if !headless {
-        return None;
-    }
-    let mut rest: Vec<OsString> = args[index..].to_vec();
-    if rest.is_empty() {
-        rest.push("coordinator".into());
-    }
-    if rest[0] == "request-desktop" || rest[0] == "allow-desktop" || rest[0] == "forget-desktop" {
-        target_running_window(&mut rest);
-    }
-    let mut forwarded = Vec::with_capacity(rest.len() + 1 + usize::from(debug));
-    forwarded.push("orbist --headless".into());
-    if debug {
-        forwarded.push("--debug".into());
-    }
-    forwarded.extend(rest);
-    Some(orbist_headless::start(&["--headless"], forwarded))
-}
-
 fn main() -> ExitCode {
-    let raw: Vec<OsString> = std::env::args_os().collect();
+    let mut raw: Vec<OsString> = std::env::args_os().collect();
     if let Some(code) = orbist_headless::dispatch(&raw, live::data_dir().ok()) {
         return code;
     }
-    if let Some(ran) = headless(raw.get(1..).unwrap_or_default()) {
-        return ran;
+    if let Some(index) = orbist_headless::headless_command(&mut raw) {
+        if ["request-desktop", "allow-desktop", "forget-desktop"]
+            .iter()
+            .any(|name| raw[index] == *name)
+        {
+            target_running_window(&mut raw);
+        }
+        return orbist_headless::start(&["--headless"], raw);
     }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments

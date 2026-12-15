@@ -642,8 +642,8 @@ async fn elected(replica: &Link, calls: &mut tokio::sync::mpsc::Receiver<local::
         }
         tokio::select! {
             () = tokio::time::sleep(ELECTION_POLL) => {}
-            Some((request, reply, _)) = calls.recv() => {
-                let op = crate::service::trace::begin(&request);
+            Some((request, reply, caller)) = calls.recv() => {
+                let op = crate::service::trace::begin(&caller, &request);
                 let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
                 let refused = LocalReply::Refused { reason };
                 crate::service::trace::finish(op, &refused);
@@ -825,7 +825,7 @@ async fn coordinate<T: Transport>(
             }
             Some((request, reply, caller)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {
-                    crate::service::trace::finish(crate::service::trace::begin(&request), &LocalReply::Done);
+                    crate::service::trace::finish(crate::service::trace::begin(&caller, &request), &LocalReply::Done);
                     reply.send(LocalReply::Done).ok();
                     return Ok(());
                 }
@@ -934,20 +934,17 @@ async fn work<T: Transport>(
     device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
     let mut enrolled = false;
     let mut previous = None;
-    loop {
-        let synced = device.sync(transport).await;
-        let state = match &synced {
-            Ok(()) => "connected",
-            Err(SessionError::Refused(_)) => "refused",
-            Err(SessionError::NotLeader { .. }) => "not_leader",
-            Err(_) => "disconnected",
-        };
+    let mut connection = |state: &'static str| {
         if previous != Some(state) {
             orbist_trace::event!("worker.connection", "state": state);
             previous = Some(state);
         }
+    };
+    loop {
+        let synced = device.sync(transport).await;
         match synced {
             Ok(()) => {
+                connection("connected");
                 if !enrolled {
                     println!("enrolled");
                     enrolled = true;
@@ -957,9 +954,17 @@ async fn work<T: Transport>(
                 }
                 follow_orders(transport, &mut device, agents.updater.as_deref()).await;
             }
-            Err(error @ SessionError::Refused(_)) => return Err(error.into()),
-            Err(error) if once => return Err(error.into()),
-            Err(error) => eprintln!("{error}"),
+            Err(error) => {
+                connection(match error {
+                    SessionError::Refused(_) => "refused",
+                    SessionError::NotLeader { .. } => "not_leader",
+                    _ => "disconnected",
+                });
+                if once || matches!(error, SessionError::Refused(_)) {
+                    return Err(error.into());
+                }
+                eprintln!("{error}");
+            }
         }
         tokio::time::sleep(HEARTBEAT_INTERVAL).await;
     }

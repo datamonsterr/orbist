@@ -11,10 +11,29 @@ use std::{
     time::Duration,
 };
 
+use orbist_protocol::{CrewStatus, LocalView};
 use serde_json::{Map, Value};
 
 use orbist_trace::{FRAME_LIMIT, HANDSHAKE_ACK, HANDSHAKE_MAGIC, HANDSHAKE_SENTINEL};
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
+
+pub(super) fn snapshot(view: &LocalView) {
+    orbist_trace::event!("desktop.snapshot", "conversation": view.selected.conversation().0,
+        "machines": view.machines.len(), "runs": view.runs.len(), "approvals": view.approvals.len());
+    for run in &view.runs {
+        if !matches!(run.status, CrewStatus::Landed | CrewStatus::Failed) {
+            orbist_trace::event!("run.attached", "task": run.task, "state": run.status,
+                "provider": run.provider, "account": run.account, "tools": run.tools);
+        }
+    }
+    if let Some(cloud) = &view.cloud {
+        for host in &cloud.health {
+            orbist_trace::event!("machine.snapshot", "device": host.device.get(), "stale": host.stale,
+                "free_mib": host.free_memory, "power": host.power,
+                "agent_slots": host.agent_slots, "build_slots": host.build_slots);
+        }
+    }
+}
 
 pub(super) struct Subscription {
     stop: Arc<AtomicBool>,

@@ -107,6 +107,14 @@ impl Caller {
         }
     }
 
+    pub(super) const fn origin(&self) -> &'static str {
+        match self.role {
+            None => "local",
+            Some(Role::Phone) => "phone",
+            Some(_) => "desktop",
+        }
+    }
+
     fn permits(&self, request: &Request) -> bool {
         self.role.is_none_or(|role| permits(role, request))
     }

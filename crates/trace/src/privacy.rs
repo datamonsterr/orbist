@@ -50,7 +50,7 @@ fn visit(value: &mut Value, depth: usize, budget: &mut usize) -> bool {
     match value {
         Value::String(s) => {
             if matches(&SECRET, s) {
-                *s = REDACTED.to_owned();
+                REDACTED.clone_into(s);
             } else if s.len() > 8192 {
                 let original = s.len();
                 s.truncate(s.floor_char_boundary(8150));

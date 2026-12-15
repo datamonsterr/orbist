@@ -18,7 +18,8 @@ pub(crate) struct Cli {
     pub command: Command,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, strum_macros::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 pub(crate) enum Command {
     Coordinator {
         #[command(flatten)]

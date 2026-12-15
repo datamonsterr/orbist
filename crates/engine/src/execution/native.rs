@@ -541,7 +541,10 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         params["developerInstructions"] = json!(instructions);
     }
     wire.send(&json!({ "id": 2, "method": method, "params": params }))?;
-    let session = text_of(&answer(wire, 2)?["thread"]["id"])?;
+    let started = answer(wire, 2)?;
+    let session = text_of(&started["thread"]["id"])?;
+    orbist_trace::event!("driver.model", "harness": "codex", "session": session,
+        "model": started["model"].as_str(), "effort": started["reasoningEffort"].as_str());
     wire.send(&json!({
         "id": 3,
         "method": "turn/start",
@@ -603,7 +606,10 @@ fn claude(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Tur
             continue;
         }
         if message["type"] == "system" && message["subtype"] == "init" {
-            opening.started(&text_of(&message["session_id"])?);
+            let session = text_of(&message["session_id"])?;
+            orbist_trace::event!("driver.model", "harness": "claude", "session": session,
+                "model": message["model"].as_str());
+            opening.started(&session);
         }
         if message["type"] != "result" {
             continue;
@@ -658,15 +664,20 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
     )?;
     answer(wire, 1)?;
     let mut params = opening.acp_params();
-    let session = if let Some(session) = opening.resume {
+    let method = if let Some(session) = opening.resume {
         params["sessionId"] = json!(session);
-        call(wire, 2, "session/load", &params)?;
-        answer(wire, 2)?;
-        session.to_owned()
+        "session/load"
     } else {
-        call(wire, 2, "session/new", &params)?;
-        text_of(&answer(wire, 2)?["sessionId"])?
+        "session/new"
     };
+    call(wire, 2, method, &params)?;
+    let started = answer(wire, 2)?;
+    let session = match opening.resume {
+        Some(session) => session.to_owned(),
+        None => text_of(&started["sessionId"])?,
+    };
+    orbist_trace::event!("driver.model", "harness": "antigravity", "session": session,
+        "model": started["models"]["currentModelId"].as_str());
     drive_prompts(wire, opening, session, text)
 }
 
@@ -753,7 +764,10 @@ fn drive_prompts(
 
 fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, DriveError> {
     wire.send(&json!({ "id": "state", "type": "get_state" }))?;
-    let session = text_of(&response(wire, "state")?["sessionId"])?;
+    let state = response(wire, "state")?;
+    let session = text_of(&state["sessionId"])?;
+    orbist_trace::event!("driver.model", "harness": "pi", "session": session,
+        "model": state["model"]["id"].as_str(), "provider": state["model"]["provider"].as_str());
     wire.send(&json!({ "id": "prompt", "type": "prompt", "message": text }))?;
     response(wire, "prompt")?;
     opening.started(&session);

@@ -12,6 +12,7 @@ path = "src/main.rs"
 snapshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
+strum_macros = "0.28"
 jiff = "0.2"
 notify-rust = "4.19"
 secrecy = "0.10"

@@ -218,6 +218,14 @@ fn debug_window_collects_an_existing_services_turn() -> anyhow::Result<()> {
     assert!(rows.iter().any(|row| row["event"] == "chat.assistant"
         && row["fields"]["text"] == "published"
         && row["fields"]["coordinator_pid"] == service.0));
+    let desktop = rows
+        .iter()
+        .find(|row| row["event"] == "desktop.ask")
+        .expect("ask");
+    assert!(rows.iter().any(|row| row["event"] == "service.request"
+        && row["fields"]["request"].is_string()
+        && row["fields"]["request"] == desktop["fields"]["request"]));
+    assert!(rows.iter().any(|row| row["event"] == "machine.snapshot"));
     assert_eq!(rows.last().expect("trace closed")["event"], "process.exit");
     Ok(())
 }

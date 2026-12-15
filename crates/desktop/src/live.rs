@@ -125,7 +125,6 @@ pub struct Home {
     computer: String,
     requests: RefCell<u64>,
     custodian: RefCell<Custodian>,
-    connection: RefCell<Option<(State, bool, bool)>>,
 }
 
 impl Home {
@@ -174,7 +173,6 @@ impl Home {
             computer: "This computer".to_owned(),
             requests: RefCell::new(0),
             custodian: RefCell::new(Custodian::default()),
-            connection: RefCell::new(None),
         }))
     }
 
@@ -270,24 +268,6 @@ impl LiveWorkspace {
         home.reload();
         let (shown, version, service) = {
             let mirror = home.link.mirror();
-            let snapshot = (mirror.state, mirror.remote, mirror.fallback.is_some());
-            let mut last = home.connection.borrow_mut();
-            if *last != Some(snapshot) {
-                *last = Some(snapshot);
-                let state = match mirror.state {
-                    State::Connecting => "connecting",
-                    State::Restarting => "restarting",
-                    State::Connected => "connected",
-                    State::Lost => "lost",
-                };
-                orbist_trace::event!(
-                    "desktop.connection_changed",
-                    "state": state,
-                    "remote": mirror.remote,
-                    "fallback": mirror.fallback.is_some()
-                );
-            }
-            drop(last);
             let service = match (mirror.state, &mirror.fallback) {
                 (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
                 (State::Restarting, _) => Some((tr!("Restarting the Orbist service…"), None)),
@@ -530,50 +510,27 @@ impl Workspace for LiveWorkspace {
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_nanos());
         let request_id = format!("desktop-{started}-{number}");
-        let remote = self.home.link.mirror().remote;
+        let remote = orbist_trace::enabled() && self.home.link.mirror().remote;
         let command = Command::Ask {
             request: RequestId(request_id.clone()),
             target,
             capture: Capture::Typed(text.to_owned()),
         };
         let draft = Some((mate.to_owned(), text.to_owned()));
-        match self.home.link.send(LocalRequest::Submit(command), draft) {
-            Ok(()) => {
-                if remote {
-                    orbist_trace::event!(
-                        "desktop.ask",
-                        "mate": mate,
-                        "request": &request_id,
-                        "remote": true,
-                        "length": text.len(),
-                        "text": text,
-                        "ok": true
-                    );
-                } else {
-                    orbist_trace::event!(
-                        "desktop.ask",
-                        "mate": mate,
-                        "request": &request_id,
-                        "remote": false,
-                        "length": text.len(),
-                        "ok": true
-                    );
-                }
-                true
-            }
-            Err(error) => {
-                orbist_trace::event!(
-                    "desktop.ask_failed",
-                    "mate": mate,
-                    "request": &request_id,
-                    "remote": remote,
-                    "length": text.len(),
-                    "error": &error
-                );
-                eprintln!("Cannot take the ask: {error}");
-                false
-            }
+        let result = self.home.link.send(LocalRequest::Submit(command), draft);
+        orbist_trace::event!(
+            "desktop.ask",
+            "mate": mate,
+            "request": request_id,
+            "remote": remote,
+            "length": text.len(),
+            "text": (remote && result.is_ok()).then_some(text),
+            "ok": result.is_ok()
+        );
+        if let Err(error) = &result {
+            eprintln!("Cannot take the ask: {error}");
         }
+        result.is_ok()
     }
 
     fn save_draft(&self, mate: &str, text: &str) {
@@ -610,12 +567,10 @@ impl Workspace for LiveWorkspace {
     }
 
     fn join_home(&self, link: &str) -> Result<(), String> {
-        if let Err(error) = orbist_headless::join_home(&self.home.folder, link) {
-            let error = error.to_string();
-            orbist_trace::event!("desktop.home_join_failed", "error": &error);
-            return Err(error);
-        }
-        orbist_trace::event!("desktop.home_join", "ok": true);
+        let result = orbist_headless::join_home(&self.home.folder, link);
+        orbist_trace::event!("desktop.home_join", "ok": result.is_ok(),
+            "error": result.as_ref().err().map(|e| e.kind().to_string()));
+        result.map_err(|error| error.to_string())?;
         self.home.link.rejoin(self.home.folder.clone());
         Ok(())
     }
@@ -659,12 +614,7 @@ impl Workspace for LiveWorkspace {
             .ok_or_else(|| tr!("This file is not on this computer").to_owned())?;
         let into = downloads().map_err(|error| error.to_string())?;
         let result = save_copy(Path::new(folder), name, &into);
-        match &result {
-            Ok(_) => orbist_trace::event!("desktop.artifact_save", "mate": mate, "ok": true),
-            Err(error) => {
-                orbist_trace::event!("desktop.artifact_save_failed", "mate": mate, "error": error);
-            }
-        }
+        orbist_trace::event!("desktop.artifact_save", "mate": mate, "ok": result.is_ok());
         result
     }
 
@@ -704,22 +654,8 @@ impl Workspace for LiveWorkspace {
             )
         };
         let result = self.home.send(&request);
-        match &result {
-            Ok(()) => orbist_trace::event!(
-                "desktop.decide",
-                "card": &card.id,
-                "kind": kind,
-                "replies": replies,
-                "ok": true
-            ),
-            Err(error) => orbist_trace::event!(
-                "desktop.decide_failed",
-                "card": &card.id,
-                "kind": kind,
-                "replies": replies,
-                "error": error
-            ),
-        }
+        orbist_trace::event!("desktop.decide", "card": &card.id, "kind": kind,
+            "replies": replies, "ok": result.is_ok());
         result
     }
 
@@ -806,7 +742,6 @@ impl Workspace for LiveWorkspace {
         let failure = self.home.link.mirror().failures.pop()?;
         orbist_trace::event!(
             "desktop.service_failure",
-            "error": &failure.error,
             "has_draft": failure.draft.is_some()
         );
         Some(Failure {
@@ -826,17 +761,7 @@ impl Workspace for LiveWorkspace {
             agent: mate.to_owned(),
             mode: mode.to_owned(),
         });
-        match &result {
-            Ok(()) => {
-                orbist_trace::event!("desktop.login_choose", "mate": mate, "mode": mode, "ok": true);
-            }
-            Err(error) => orbist_trace::event!(
-                "desktop.login_choose_failed",
-                "mate": mate,
-                "mode": mode,
-                "error": error
-            ),
-        }
+        orbist_trace::event!("desktop.login_choose", "mate": mate, "mode": mode, "ok": result.is_ok());
         result
     }
 

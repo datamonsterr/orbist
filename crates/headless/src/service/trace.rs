@@ -1,3 +1,4 @@
+use super::cloud::Caller;
 use orbist_protocol::{Command, LocalReply as Reply, LocalRequest as Request, cloud::Action};
 use orbist_system1::HookResult;
 use orbist_trace::event;
@@ -13,72 +14,7 @@ pub(crate) struct Pending {
 }
 
 fn operation(request: &Request) -> Option<&'static str> {
-    Some(match request {
-        Request::PlanCloud(..) => "plan_cloud",
-        Request::ApplyCloud(..) => "apply_cloud",
-        Request::ResumeMove(..) => "resume_move",
-        Request::RollbackMove(..) => "rollback_move",
-        Request::CleanupSource(..) => "cleanup_source",
-        Request::UpgradeService(..) => "upgrade_service",
-        Request::SignIn(..) => "sign_in",
-        Request::ApproveDevice(..) => "approve_device",
-        Request::RevokeDevice(..) => "revoke_device",
-        Request::SetSync(..) => "set_sync",
-        Request::RetrySync(..) => "retry_sync",
-        Request::ResolveSync(..) => "resolve_sync",
-        Request::ResolveConflicts(..) => "resolve_conflicts",
-        Request::PreviewRestore(..) => "preview_restore",
-        Request::ConfirmRestore(..) => "confirm_restore",
-        Request::ScanMachine(..) => "scan_machine",
-        Request::EditInventory(..) => "edit_inventory",
-        Request::ConfigureInventory(..) => "configure_inventory",
-        Request::StartSetup(..) => "start_setup",
-        Request::ResumeSetup(..) => "resume_setup",
-        Request::RollbackSetup(..) => "rollback_setup",
-        Request::SetPower(..) => "set_power",
-        Request::Maintain(..) => "maintain",
-        Request::QueueMobile(..) => "queue_mobile",
-        Request::EditSystem1 { .. } => "edit_system1",
-        Request::System1Hook { .. } => "system1_hook",
-        Request::RequerySystem1 { .. } => "requery_system1",
-
-        Request::Submit(Command::Ask { .. }) => "submit",
-        Request::Select { .. } => "select",
-        Request::Answer { .. } => "answer",
-        Request::Decide { .. } => "decide",
-        Request::Approve { .. } => "approve",
-        Request::Retry { .. } => "retry",
-        Request::Stop { .. } => "stop",
-        Request::Steer { .. } => "steer",
-        Request::RequestDesktop { .. } => "request_desktop",
-        Request::DecideDesktop { .. } => "decide_desktop",
-        Request::AllowDesktop { .. } => "allow_desktop",
-        Request::ForgetDesktop { .. } => "forget_desktop",
-        Request::InvitePhone => "invite_phone",
-        Request::RevokeInvites => "revoke_invites",
-        Request::RemovePhone { .. } => "remove_phone",
-        Request::ChooseLogin { .. } => "choose_login",
-        Request::Tool { .. } => "tool",
-        Request::Shutdown => "shutdown",
-        Request::Keyed { .. } => "nested_keyed",
-        Request::AddProject { .. } => "add_project",
-        Request::RemoveProject { .. } => "remove_project",
-        Request::EditProject { .. } => "edit_project",
-        Request::SelectModel { .. } => "select_model",
-        Request::EditRule { .. } => "edit_rule",
-        Request::RemoveRule { .. } => "remove_rule",
-        Request::EnableRunbook { .. } => "enable_runbook",
-        Request::ApproveProposal { .. } => "approve_proposal",
-        Request::DismissProposal { .. } => "dismiss_proposal",
-        Request::RemoveJob { .. } => "remove_job",
-        Request::Follow { .. } => "follow",
-        Request::Revoke { .. } => "revoke",
-        Request::SaveSecret { .. } => "save_secret",
-        Request::RemoveSecret { .. } => "remove_secret",
-        Request::ChangeAccount { .. } => "change_account",
-        Request::EnableIntegration { .. } => "enable_integration",
-        Request::EnableAction { .. } => "enable_action",
-        Request::RemoveIntegration { .. } => "remove_integration",
+    match request {
         Request::Submit(Command::SaveDraft { .. })
         | Request::CloudStatus(..)
         | Request::SyncConflicts(..)
@@ -88,11 +24,19 @@ fn operation(request: &Request) -> Option<&'static str> {
         | Request::View
         | Request::Watch
         | Request::Records { .. }
-        | Request::Tools { .. } => return None,
-    })
+        | Request::Tools { .. } => None,
+        _ => Some(request.into()),
+    }
 }
 
-pub(crate) fn begin(request: &Request) -> Option<Pending> {
+fn desktop_request(value: &str) -> Option<&str> {
+    let (start, counter) = value.strip_prefix("desktop-")?.split_once('-')?;
+    start.parse::<u128>().ok()?;
+    counter.parse::<u64>().ok()?;
+    Some(value)
+}
+
+pub(crate) fn begin(caller: &Caller, request: &Request) -> Option<Pending> {
     if !orbist_trace::enabled() {
         return None;
     }
@@ -104,33 +48,43 @@ pub(crate) fn begin(request: &Request) -> Option<Pending> {
     let op = operation(request)?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let started = Instant::now();
+    macro_rules! request {
+        ($($fields:tt)*) => {
+            event!("service.request", "request_id": id, "operation": op, "caller": caller.origin(), $($fields)*)
+        };
+    }
     match request {
+        Request::Submit(Command::Ask {
+            request, target, ..
+        }) => {
+            request!("request": desktop_request(&request.0), "conversation": target.conversation().0);
+        }
         Request::Answer {
             task,
             answer: message,
             ..
         }
         | Request::Steer { task, message } => {
-            event!("service.request", "request_id": id, "operation": op, "task": task, "text": message);
+            request!("task": task, "text": message);
         }
         Request::Stop { task } | Request::Retry { task } | Request::Follow { task, .. } => {
-            event!("service.request", "request_id": id, "operation": op, "task": task);
+            request!("task": task);
         }
         Request::Decide { card, answer, .. } => {
-            event!("service.request", "request_id": id, "operation": op, "card": card, "text": answer);
+            request!("card": card, "text": answer);
         }
         Request::Approve { approval, allow } => {
-            event!("service.request", "request_id": id, "operation": op, "approval": approval, "allow": allow);
+            request!("approval": approval, "allow": allow);
         }
         Request::DecideDesktop { allow, .. } => {
-            event!("service.request", "request_id": id, "operation": op, "allow": allow);
+            request!("allow": allow);
         }
         Request::Tool { name, .. } => {
             let tool = crate::tools::DECLARED
                 .iter()
                 .find(|tool| tool.name == name.as_str())
                 .map_or("unknown", |tool| tool.name);
-            event!("service.request", "request_id": id, "operation": op, "tool": tool);
+            request!("tool": tool);
         }
         Request::System1Hook { event } => {
             let hook = match event.event.as_str() {
@@ -138,11 +92,11 @@ pub(crate) fn begin(request: &Request) -> Option<Pending> {
                 | "close" | "policy" | "delivered" | "result") => name,
                 _ => "unknown",
             };
-            event!("service.request", "request_id": id, "operation": op, "hook": hook);
+            request!("hook": hook);
         }
         Request::SetPower(change) => {
             let power = &change.value;
-            event!("service.request", "request_id": id, "operation": op, "device": power.device.get(),
+            request!("device": power.device.get(),
                 "wake": power.wake, "sleep": power.sleep, "start_hour": power.start_hour, "end_hour": power.end_hour);
         }
         Request::Maintain(change) => {
@@ -152,9 +106,9 @@ pub(crate) fn begin(request: &Request) -> Option<Pending> {
                 Action::LimitConcurrency(_) => "limit_concurrency",
                 Action::Reclaim(_) => "reclaim",
             };
-            event!("service.request", "request_id": id, "operation": op, "action": action, "device": change.value.device.get());
+            request!("action": action, "device": change.value.device.get());
         }
-        _ => event!("service.request", "request_id": id, "operation": op),
+        _ => request!(),
     }
     Some(Pending {
         operation: op,
@@ -190,7 +144,9 @@ pub(crate) fn finish(op: Option<Pending>, reply: &Reply) {
 
 #[cfg(test)]
 mod tests {
-    use super::{Command, Reply, Request, begin, finish, operation};
+    #![allow(clippy::unwrap_used)]
+
+    use super::{Caller, Command, Reply, Request, begin, finish, operation};
     use orbist_domain::projects::NavigationTarget;
     use serde_json::json;
 
@@ -213,15 +169,19 @@ mod tests {
     #[test]
     fn submitted_steering_keeps_task_and_text() {
         let mut events = orbist_trace::subscribe();
-        let request = begin(&Request::Steer {
-            task: "trace-task".into(),
-            message: "use the other route".into(),
-        })
+        let request = begin(
+            &Caller::owner(),
+            &Request::Steer {
+                task: "trace-task".into(),
+                message: "use the other route".into(),
+            },
+        )
         .unwrap();
         assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
             let fields = &event["fields"];
             fields["request_id"] == request.id
                 && fields["operation"] == "steer"
+                && fields["caller"] == "local"
                 && fields["task"] == "trace-task"
                 && fields["text"] == "use the other route"
         }));
@@ -230,14 +190,17 @@ mod tests {
     #[test]
     fn keyed_tools_only_trace_declared_name_and_outcome() {
         let mut events = orbist_trace::subscribe();
-        let op = begin(&Request::Keyed {
-            key: "private-id".into(),
-            request: Box::new(Request::Tool {
-                agent: "private-agent".into(),
-                name: "task_create".into(),
-                arguments: json!({"text": "private-message"}),
-            }),
-        });
+        let op = begin(
+            &Caller::owner(),
+            &Request::Keyed {
+                key: "private-id".into(),
+                request: Box::new(Request::Tool {
+                    agent: "private-agent".into(),
+                    name: "task_create".into(),
+                    arguments: json!({"text": "private-message"}),
+                }),
+            },
+        );
         let id = op.as_ref().unwrap().id;
         finish(
             op,

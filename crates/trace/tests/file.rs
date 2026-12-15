@@ -19,6 +19,7 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
         if action == "abrupt" {
             std::process::exit(0);
         }
+        assert!(std::panic::catch_unwind(|| assert_ne!(action, "normal", "planted")).is_err());
         return Ok(());
     }
     let temp = tempfile::tempdir()?;
@@ -58,9 +59,15 @@ fn launch() -> Result<(), Box<dyn std::error::Error>> {
         assert!(stderr.contains(id) && stderr.contains("sensitive"));
         assert_eq!(rows[0]["event"], "process.start");
         assert_eq!(rows[401]["event"], "import");
-        assert_eq!(rows.len(), if action == "normal" { 403 } else { 402 });
+        assert_eq!(rows.len(), if action == "normal" { 404 } else { 402 });
         if action == "normal" {
-            assert_eq!(rows[402]["event"], "process.exit");
+            assert_eq!(rows[402]["event"], "process.panic");
+            assert!(
+                rows[402]["fields"]["site"]
+                    .as_str()
+                    .is_some_and(|s| s.contains("file.rs:"))
+            );
+            assert_eq!(rows[403]["event"], "process.exit");
         }
         for (i, row) in rows.iter().enumerate() {
             assert_eq!(row["seq"], i + 1);

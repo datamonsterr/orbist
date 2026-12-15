@@ -11,7 +11,7 @@ use support::{Client, agent, start_coordinator};
 
 const AGENT: &str = r#"
 read line
-echo '{"type":"system","subtype":"init","session_id":"test-session"}'
+echo '{"type":"system","subtype":"init","session_id":"test-session","model":"test-model"}'
 echo '{"type":"control_request","request_id":"check","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo tool-canary"}}}'
 read reply
 echo '{"type":"result","session_id":"test-session","result":"finished the check","usage":{"input_tokens":3,"output_tokens":4}}'
@@ -103,7 +103,34 @@ fn live_trace_links_requests_approvals_sessions_and_interruptions() {
             .unwrap()
     };
     assert!(chat("chat.user", "check this change") < chat("chat.assistant", "finished the check"));
-    assert!(log.contains("test-session"));
+    assert!(events.iter().any(|row| row["event"] == "driver.model"
+        && row["fields"]["session"] == "test-session"
+        && row["fields"]["model"] == "test-model"));
+    for (name, expected) in [
+        ("approval.requested", &task),
+        ("approval.decided", &task),
+        ("run.done", &task),
+        ("approval.interrupted", &stopped),
+        ("run.failed", &stopped),
+    ] {
+        assert!(
+            events
+                .iter()
+                .any(|row| row["event"] == name && row["fields"]["task"] == *expected),
+            "missing {name}"
+        );
+    }
+    let stop = events
+        .iter()
+        .find(|row| {
+            row["event"] == "service.request"
+                && row["fields"]["operation"] == "stop"
+                && row["fields"]["task"] == stopped
+        })
+        .unwrap();
+    assert!(events.iter().any(|row| row["event"] == "service.reply"
+        && row["fields"]["request_id"] == stop["fields"]["request_id"]
+        && row["fields"]["outcome"] == "ok"));
     assert!(
         events
             .iter()

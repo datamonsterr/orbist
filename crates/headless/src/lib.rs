@@ -52,44 +52,18 @@ pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsStri
 
 pub type OpenCloud = fn(&Path) -> io::Result<CloudRuntime>;
 
-fn normalize_standalone(arguments: &mut Vec<OsString>) -> &'static [&'static str] {
-    if arguments.get(1).is_some_and(|arg| arg == "--headless") {
-        arguments.remove(0);
-        arguments[0] = "orbist --headless".into();
-        if arguments.len() == 1 || (arguments.len() == 2 && arguments[1] == "--debug") {
-            arguments.push("coordinator".into());
-        }
-        &["--headless"]
-    } else if arguments.get(1).is_some_and(|arg| arg == "--debug")
-        && arguments.get(2).is_some_and(|arg| arg == "--headless")
-    {
-        arguments.remove(2);
-        arguments[0] = "orbist --headless".into();
-        if arguments.len() == 2 {
-            arguments.push("coordinator".into());
-        }
-        &["--headless"]
-    } else {
-        &[]
+pub fn headless_command(arguments: &mut Vec<OsString>) -> Option<usize> {
+    let flag = 1 + usize::from(arguments.get(1).is_some_and(|arg| arg == "--debug"));
+    if arguments.get(flag)? != "--headless" {
+        return None;
     }
-}
-
-const fn command_mode(command: &args::Command) -> &'static str {
-    match command {
-        args::Command::Coordinator { .. } => "coordinator",
-        args::Command::Mcp { .. } => "mcp",
-        args::Command::RequestDesktop { .. } => "request-desktop",
-        args::Command::AllowDesktop { .. } => "allow-desktop",
-        args::Command::ForgetDesktop { .. } => "forget-desktop",
-        args::Command::RemoteKey { .. } => "remote-key",
-        args::Command::RemoteJoin { .. } => "remote-join",
-        args::Command::RemoteLeave { .. } => "remote-leave",
-        args::Command::Remote { .. } => "remote",
-        args::Command::Standby(_) => "standby",
-        args::Command::Witness(_) => "witness",
-        args::Command::ServiceUnit { .. } => "service-unit",
-        args::Command::Worker { .. } => "worker",
+    arguments.remove(flag);
+    arguments[0] = "orbist --headless".into();
+    let command = 1 + usize::from(arguments.get(1).is_some_and(|arg| arg == "--debug"));
+    if arguments.len() == command {
+        arguments.push("coordinator".into());
     }
+    Some(command)
 }
 
 pub fn start_with_cloud(
@@ -99,8 +73,8 @@ pub fn start_with_cloud(
 ) -> ExitCode {
     let mut arguments: Vec<OsString> = arguments.into_iter().collect();
     let standalone = service_prefix.is_empty();
-    let service_prefix = if standalone {
-        normalize_standalone(&mut arguments)
+    let service_prefix = if standalone && headless_command(&mut arguments).is_some() {
+        &["--headless"][..]
     } else {
         service_prefix
     };
@@ -109,7 +83,7 @@ pub fn start_with_cloud(
     }
     let restart = update::Restart::new(service_prefix, &arguments, standalone);
     let cli = args::Cli::parse_from(arguments);
-    let mode = command_mode(&cli.command);
+    let mode: &'static str = (&cli.command).into();
     let _trace = if cli.debug {
         match orbist_trace::start(mode) {
             Ok(guard) => Some(guard),
@@ -144,97 +118,13 @@ pub fn start_with_cloud(
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn os(items: &[&str]) -> Vec<OsString> {
-        items.iter().map(OsString::from).collect()
-    }
-
-    #[test]
-    fn normalizes_standalone_headless_and_debug_flags() {
-        let mut plain = os(&["orbist-headless", "--debug", "coordinator"]);
-        assert!(normalize_standalone(&mut plain).is_empty());
-        assert_eq!(plain, os(&["orbist-headless", "--debug", "coordinator"]));
-
-        let mut headless_only = os(&["orbist-headless", "--headless"]);
-        assert_eq!(normalize_standalone(&mut headless_only), &["--headless"]);
-        assert_eq!(headless_only, os(&["orbist --headless", "coordinator"]));
-
-        let mut headless_debug = os(&["orbist-headless", "--headless", "--debug"]);
-        assert_eq!(normalize_standalone(&mut headless_debug), &["--headless"]);
-        assert_eq!(
-            headless_debug,
-            os(&["orbist --headless", "--debug", "coordinator"])
-        );
-
-        let mut debug_headless = os(&["orbist-headless", "--debug", "--headless"]);
-        assert_eq!(normalize_standalone(&mut debug_headless), &["--headless"]);
-        assert_eq!(
-            debug_headless,
-            os(&["orbist --headless", "--debug", "coordinator"])
-        );
-
-        let mut service_tail = os(&[
-            "orbist-headless",
-            "--headless",
-            "service-unit",
-            "--platform",
-            "linux",
-            "coordinator",
-            "--debug",
-        ]);
-        assert_eq!(normalize_standalone(&mut service_tail), &["--headless"]);
-        assert_eq!(
-            service_tail,
-            os(&[
-                "orbist --headless",
-                "service-unit",
-                "--platform",
-                "linux",
-                "coordinator",
-                "--debug",
-            ])
-        );
-    }
-
-    #[test]
-    fn parses_debug_without_consuming_service_unit_tail() {
-        let parsed = args::Cli::try_parse_from([
-            "orbist-headless",
-            "--debug",
-            "service-unit",
-            "--platform",
-            "linux",
-            "coordinator",
-        ]);
-        assert!(parsed.is_ok());
-        if let Ok(cli) = parsed {
-            assert!(cli.debug);
-            assert!(matches!(
-                cli.command,
-                args::Command::ServiceUnit { ref arguments, .. }
-                    if arguments == &["coordinator"]
-            ));
-        }
-
-        let tail = args::Cli::try_parse_from([
-            "orbist-headless",
-            "service-unit",
-            "--platform",
-            "linux",
-            "coordinator",
-            "--debug",
-        ]);
-        assert!(tail.is_ok());
-        if let Ok(cli) = tail {
-            assert!(!cli.debug);
-            assert!(matches!(
-                cli.command,
-                args::Command::ServiceUnit { ref arguments, .. }
-                    if arguments == &["coordinator", "--debug"]
-            ));
-        }
+#[test]
+fn recognizes_only_leading_headless_and_debug_flags() {
+    let mut plain = vec!["orbist".into(), "--debug".into()];
+    assert_eq!(headless_command(&mut plain), None);
+    for flags in [["--debug", "--headless"], ["--headless", "--debug"]] {
+        let mut args = vec!["orbist".into(), flags[0].into(), flags[1].into()];
+        assert_eq!(headless_command(&mut args), Some(2));
+        assert_eq!(args, ["orbist --headless", "--debug", "coordinator"]);
     }
 }

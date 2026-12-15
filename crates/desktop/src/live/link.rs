@@ -38,7 +38,8 @@ pub struct Found {
 
 pub type Start = Box<dyn FnMut() -> anyhow::Result<Found> + Send>;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub(super) enum State {
     #[default]
     Connecting,
@@ -69,6 +70,16 @@ pub(super) struct Mirror {
     pub version: u64,
     pub invite: Option<(String, u64)>,
     minutes: Option<u64>,
+}
+
+impl Mirror {
+    fn transition(&mut self, state: State) {
+        if self.state != state {
+            orbist_trace::event!("desktop.connection_changed", "from": self.state.as_ref(),
+                "state": state.as_ref(), "remote": self.remote, "fallback": self.fallback.is_some());
+            self.state = state;
+        }
+    }
 }
 
 fn held(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
@@ -244,7 +255,7 @@ impl Worker {
                 self.disconnect();
                 let mut mirror = held(&self.mirror);
                 if mirror.state != State::Lost {
-                    mirror.state = State::Lost;
+                    mirror.transition(State::Lost);
                     mirror.version += 1;
                 }
                 Err(error.to_string())
@@ -310,7 +321,7 @@ impl Worker {
             stop(&socket);
         }
         let mut mirror = held(&self.mirror);
-        mirror.state = State::Restarting;
+        mirror.transition(State::Restarting);
         mirror.fallback = None;
         mirror.remote = false;
         mirror.version += 1;
@@ -350,7 +361,7 @@ impl Worker {
                 self.disconnect();
                 let mut mirror = held(&self.mirror);
                 if mirror.state != State::Lost {
-                    mirror.state = State::Lost;
+                    mirror.transition(State::Lost);
                     mirror.version += 1;
                 }
                 drop(mirror);
@@ -421,7 +432,10 @@ impl Worker {
             mirror.minutes = minutes;
             mirror.version += 1;
         }
-        mirror.state = State::Connected;
+        if mirror.state != State::Connected && orbist_trace::enabled() {
+            trace::snapshot(&view);
+        }
+        mirror.transition(State::Connected);
         mirror.view = Some(*view);
         mirror.records = records;
         mirror.system1 = system1;
@@ -564,7 +578,7 @@ impl Link {
     pub(super) fn rejoin(&self, own: PathBuf) {
         {
             let mut mirror = held(&self.mirror);
-            mirror.state = State::Restarting;
+            mirror.transition(State::Restarting);
             mirror.remote = false;
             mirror.version += 1;
         }

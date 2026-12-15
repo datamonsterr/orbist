@@ -611,17 +611,21 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
         }
     });
     println!("listening {}", directory.display());
-    while let Some((request, reply, _)) = calls.recv().await {
+    while let Some((request, reply, caller)) = calls.recv().await {
+        let op = crate::service::trace::begin(&caller, &request);
         if request == LocalRequest::Shutdown {
+            crate::service::trace::finish(op, &LocalReply::Done);
             reply.send(LocalReply::Done).ok();
             tokio::time::sleep(Duration::from_millis(100)).await;
             break;
         }
         match remote.ask(&mut line, &request).await {
             Ok(answer) => {
+                crate::service::trace::finish(op, &answer);
                 reply.send(answer).ok();
             }
             Err(error) => {
+                orbist_trace::event!("remote.unreachable", "error": error.kind().to_string());
                 eprintln!("remote: {error}");
                 line = None;
             }

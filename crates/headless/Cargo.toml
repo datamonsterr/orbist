@@ -11,6 +11,7 @@ workspace = true
 testing = []
 
 [dependencies]
+strum_macros = "0.28"
 orbist-cloud = { path = "../cloud" }
 orbist-system1 = { path = "../system1" }
 anyhow = "1"

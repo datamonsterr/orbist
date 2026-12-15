@@ -129,6 +129,26 @@ pub fn start(mode: &'static str) -> io::Result<Guard> {
     open(mode, &dir)
 }
 
+fn trace_panics() {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| {
+        let previous = std::panic::take_hook();
+        std::panic::set_hook(Box::new(move |info| {
+            if ENABLED.load(Ordering::Relaxed)
+                && let Ok(mut slot) = TRACE.try_lock()
+                && let Some(trace) = slot.as_mut()
+            {
+                let fields = json!({
+                    "site": info.location().map(ToString::to_string),
+                    "thread": format!("{:?}", std::thread::current().id()),
+                });
+                drop(trace.record("process.panic", &fields));
+            }
+            previous(info);
+        }));
+    });
+}
+
 fn open(mode: &'static str, dir: &Path) -> io::Result<Guard> {
     let mut slot = TRACE
         .lock()
@@ -176,6 +196,7 @@ fn open(mode: &'static str, dir: &Path) -> io::Result<Guard> {
         trace.id,
         path.display()
     ));
+    trace_panics();
     *slot = Some(trace);
     ENABLED.store(true, Ordering::Relaxed);
     Ok(Guard { _private: () })

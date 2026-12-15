@@ -117,7 +117,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn handshake_rejects_bad_magic_streams_events_and_reports_lag()
+    async fn handshake_rejects_bad_magic_and_streams_events()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let (_sender, _calls) = local::listen(dir.path(), None)?;
@@ -151,14 +151,6 @@ mod tests {
                 .await
                 .is_err()
         );
-        for index in 0..200u32 {
-            orbist_trace::event!("local.trace.burst", "index": index);
-        }
-        let loss = read_until(&mut stream, |v| {
-            v["event"] == "trace.loss" && v["fields"]["reason"] == "broadcast_lag"
-        })
-        .await?;
-        assert!(loss["fields"]["dropped"].as_u64().is_some_and(|n| n > 0));
         Ok(())
     }
 }

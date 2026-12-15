@@ -147,9 +147,7 @@ impl Device {
         let state = AttemptState::Completed {
             output: output.to_owned(),
         };
-        self.note_attempt(attempt, state).ok()?;
-        orbist_trace::event!("worker.completed", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
-        Some(())
+        self.note_attempt(attempt, state).ok()
     }
 
     fn note_attempt(
@@ -167,10 +165,19 @@ impl Device {
     }
 
     fn note(&self, key: &str, entry: &LedgerEntry) -> Result<(), ReplicaError> {
-        match &self.ledger {
-            Some(ledger) => Ok(ledger.apply(&[put(Scope::Ledger, key, entry, 0)?])?),
-            None => Ok(()),
+        if let Some(ledger) = &self.ledger {
+            ledger.apply(&[put(Scope::Ledger, key, entry, 0)?])?;
         }
+        if let LedgerEntry::Attempt { attempt, state, .. } = entry {
+            orbist_trace::event!("worker.attempt", "task": attempt.task_id.0,
+            "attempt": attempt.attempt_id.0, "state": match state {
+                AttemptState::Pending => "pending",
+                AttemptState::Running => "running",
+                AttemptState::Completed { .. } => "completed",
+                AttemptState::Failed { .. } => "failed",
+            });
+        }
+        Ok(())
     }
 
     pub async fn sync<T: Transport>(&mut self, transport: &T) -> Result<(), SessionError> {
@@ -186,9 +193,9 @@ impl Device {
             match self.sync_with(transport, &standby).await {
                 Ok(()) => {
                     self.standbys.retain(|pin| *pin != standby);
+                    orbist_trace::event!("worker.failover", "generation": self.generation);
                     self.standbys.push(home);
                     self.home = Some(standby);
-                    orbist_trace::event!("worker.failover");
                     return Ok(self.remember_homes()?);
                 }
                 Err(error) => failure = error,
@@ -335,7 +342,6 @@ impl Device {
         if let Some(state) = on_offer(self.attempts.get(&attempt)) {
             self.note_attempt(&attempt, state)?;
             self.executions += 1;
-            orbist_trace::event!("worker.started", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         }
         Ok(Message::AssignmentAck {
             attempt,
@@ -346,7 +352,6 @@ impl Device {
     fn withdraw(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
         if let Some(state) = on_withdrawal(self.attempts.get(&attempt)) {
             self.note_attempt(&attempt, state)?;
-            orbist_trace::event!("worker.withdrawn", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         }
         Ok(Message::AssignmentAck {
             attempt,

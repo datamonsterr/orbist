@@ -1,0 +1,28 @@
+mod common;
+
+use common::{assert_seen, click, open, seen, show_settings};
+use gpui::TestAppContext;
+use orbist_desktop::fixture::FixtureWorkspace;
+use orbist_desktop::pages::SettingsTab;
+
+#[gpui::test]
+fn skip_once(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::first_run());
+    assert_seen(
+        cx,
+        &[
+            "Continue with GitHub",
+            "Continue with Google",
+            "Skip and work locally",
+        ],
+    );
+    cx.simulate_keystrokes("escape");
+    assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
+    show_settings(&shell, cx, SettingsTab::PersonalCloud);
+    assert!(!seen(cx, "Continue with GitHub"));
+    click(cx, "Primary: Orbist Managed");
+    assert_seen(cx, &["Continue with GitHub", "Continue with Google"]);
+    click(cx, "Cancel");
+    assert_seen(cx, &["Primary · Local"]);
+    assert!(!seen(cx, "Continue with Google"));
+}

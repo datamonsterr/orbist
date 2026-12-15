@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 87
 Majors: 0
-Desktop tree: `5a008be4e549822b8b88b79a8f856252461ee86f`
+Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
 
 1. Hero and heading (board: large mark with glow, heading): tesseract with glow and heading present, smaller than the board and higher on screen. Severity: minor.
 2. Choices (board: four tiles; design.md Stage views: folder, project brief or new request): three tiles with icon chip, label bottom-left and number keycap top-right. No Clone tile. Severity: minor.

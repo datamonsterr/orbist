@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 84
 Majors: 0
-Desktop tree: `5a008be4e549822b8b88b79a8f856252461ee86f`
+Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
 
 1. Backdrop (Stg-Stack: three shapes on void): app dimmed behind the card; the board is a showcase. Minor.
 2. Card anatomy (board stack: tile, title, mono key and agent, Decision chip, choices with keycaps, reply field, stacked edges): all present; board choices show keys on the right, capture on the left per design.md Ctrl+1..3. Minor.

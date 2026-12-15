@@ -68,6 +68,7 @@ type Waiter = Box<dyn FnOnce(bool)>;
 const STOPPED: &str = "stopped";
 const KEPT_KEYS: usize = 256;
 const CAPTURE_EVERY: Duration = Duration::from_secs(2);
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 thread_local! {
@@ -93,6 +94,7 @@ pub(crate) struct Service {
     door: Option<Door>,
     desktops: Option<Desktops>,
     captured: Instant,
+    swept: Instant,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
 }
@@ -143,6 +145,7 @@ impl Service {
             door: None,
             desktops: None,
             captured: Instant::now(),
+            swept: Instant::now(),
             recovery,
             cloud,
         };
@@ -207,6 +210,10 @@ impl Service {
         }
         if self.captured.elapsed() >= CAPTURE_EVERY {
             self.capture(home);
+        }
+        if self.swept.elapsed() >= SWEEP_EVERY {
+            self.swept = Instant::now();
+            crate::system1::sweep(&self.data);
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
             eprintln!("Inventory paused. {reason}");

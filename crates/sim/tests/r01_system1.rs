@@ -4,6 +4,7 @@ mod home;
 mod optimization;
 #[path = "support/rank.rs"]
 mod rank;
+#[allow(unused_imports)]
 use optimization::*;
 use orbist_engine::{
     desktop::Journal,
@@ -58,9 +59,25 @@ fn run_native_without_helpers() -> anyhow::Result<()> {
     assert_eq!(hook(&mut worker, dir.path())?, prompt);
     #[cfg(unix)]
     {
-        let args = managed(&mut worker, dir.path(), &scope, "native")?;
+        let (args, spawned) = spawning(&mut worker, dir.path(), &scope, "native")?;
         assert!(args.join(" ").contains(&prompt));
         assert!(args.join(" ").contains("mcp-proxy"));
+        assert!(
+            spawned.iter().any(|name| name == "claude"),
+            "the resolver must have seen the native driver: {spawned:?}"
+        );
+        for helper in ["so", "otherskill", "tokimi"] {
+            assert!(
+                spawned.iter().all(|name| name != helper),
+                "{helper} was resolved for a spawn: {spawned:?}"
+            );
+        }
+        assert!(
+            spawned
+                .iter()
+                .all(|name| matches!(name.as_str(), "claude" | "codex" | "agy" | "pi")),
+            "{spawned:?}"
+        );
     }
     assert_eq!(proxy(&mut worker, &cwd)?, ["system1_requery"]);
     let output = Output {

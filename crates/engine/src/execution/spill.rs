@@ -187,6 +187,22 @@ fn open(
     Ok((owner, bytes.to_vec()))
 }
 
+pub fn sweep(root: &Path, key: &[u8; 32], now: u64, quota: u64) -> usize {
+    let (Some(key), Ok(entries)) = (cipher(key), fs::read_dir(root)) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let handle = Handle(entry.file_name().to_string_lossy().into_owned());
+            path(root, &handle).is_ok() && {
+                let _checked = open(root, &key, &handle, now, quota);
+                !entry.path().exists()
+            }
+        })
+        .count()
+}
+
 pub fn page(bytes: &[u8], offset: u64, limit: u32) -> Result<Page, SpillError> {
     if !(1..=65536).contains(&limit) || offset > bytes.len() as u64 {
         return Err(SpillError::Range);

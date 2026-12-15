@@ -422,3 +422,35 @@ fn route_decisions_use_the_tier_plan() {
     let off = decide_route_with(&mut db, "task", &mut Picks("cheap-a", false)).unwrap();
     assert_eq!(off, baseline);
 }
+
+#[test]
+fn sweep_removes_only_expired_spills_without_a_read() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution::spill::{Owner, Spills, sweep};
+    let dir = tempfile::tempdir()?;
+    let owner = Owner {
+        user: "u".into(),
+        machine: "m".into(),
+        project: "p".into(),
+        session: "s".into(),
+        operation: "o".into(),
+        revision: 1,
+    };
+    let output = Output {
+        stdout: b"data".to_vec(),
+        stderr: vec![],
+        exit: None,
+    };
+    let mut short = Spills::new(dir.path(), [4; 32], owner.clone(), 0, 10, 1 << 20);
+    let mut long = Spills::new(dir.path(), [4; 32], owner, 0, 100, 1 << 20);
+    let old = short.put(&output).map_err(|e| format!("{e:?}"))?;
+    let fresh = long.put(&output).map_err(|e| format!("{e:?}"))?;
+    std::fs::write(dir.path().join("unrelated.txt"), b"keep")?;
+    assert_eq!(sweep(dir.path(), &[4; 32], 5, 1 << 20), 0);
+    assert_eq!(sweep(dir.path(), &[9; 32], 50, 1 << 20), 0);
+    assert!(dir.path().join(&old.0).exists());
+    assert_eq!(sweep(dir.path(), &[4; 32], 50, 1 << 20), 1);
+    assert!(!dir.path().join(&old.0).exists());
+    assert!(dir.path().join(&fresh.0).exists());
+    assert!(dir.path().join("unrelated.txt").exists());
+    Ok(())
+}

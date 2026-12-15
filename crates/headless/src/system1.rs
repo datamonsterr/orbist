@@ -398,6 +398,12 @@ fn replace(
     Some(HookResult::Replace(result))
 }
 
+pub(crate) fn sweep(data: &Path) -> usize {
+    spill::device_key(&DeviceVault::new(data), false).map_or(0, |key| {
+        spill::sweep(&data.join("system1-spills"), &key, view::millis(), QUOTA)
+    })
+}
+
 pub(crate) fn compact_text(
     home: &mut Coordinator,
     data: &Path,

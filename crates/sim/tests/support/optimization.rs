@@ -89,12 +89,23 @@ pub fn enable(
 }
 
 #[cfg(unix)]
+#[allow(dead_code)]
 pub fn managed(
     home: &mut Coordinator,
     data: &Path,
     scope: &Scope,
     request: &str,
 ) -> anyhow::Result<Vec<String>> {
+    Ok(spawning(home, data, scope, request)?.0)
+}
+
+#[cfg(unix)]
+pub fn spawning(
+    home: &mut Coordinator,
+    data: &Path,
+    scope: &Scope,
+    request: &str,
+) -> anyhow::Result<(Vec<String>, Vec<String>)> {
     use orbist_domain::projects::{NavigationTarget, ProjectId};
     use orbist_engine::desktop;
     use orbist_protocol::{Capture, Command, RequestId};
@@ -108,6 +119,7 @@ pub fn managed(
     for name in ["so", "otherskill", "tokimi"] {
         assert!(programs.resolve(name).is_none());
     }
+    let programs = programs.recording();
     let setup = desktop::Setup {
         data,
         programs: &programs,
@@ -140,6 +152,7 @@ pub fn managed(
         arguments: vec!["mcp".into(), "--agent".into(), task.clone()],
     });
     let args = order.launch().arguments.clone();
+    let spawned = programs.recorded();
     desktop::settle_run(
         home,
         setup,
@@ -150,5 +163,5 @@ pub fn managed(
             tokens: 0,
         }),
     )?;
-    Ok(args)
+    Ok((args, spawned))
 }

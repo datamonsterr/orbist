@@ -15,7 +15,9 @@ use orbist_desktop::card::Chip;
 use orbist_desktop::live::{Home, LiveWorkspace, service};
 use orbist_desktop::model::{CrewState, Workspace};
 use orbist_desktop::sources::ProjectSource;
+use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::Programs;
+use orbist_engine::work;
 use orbist_headless::testing::Embedded;
 
 const ASKS: &str = r#"#!/bin/sh
@@ -118,9 +120,13 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
     let notes = folder.path().join("notes");
     fs::create_dir_all(&notes).expect("a project folder");
     {
-        let _earlier = Embedded::start(&data, Programs::none()).expect("a service");
+        let earlier = Embedded::start(&data, Programs::none()).expect("a service");
         let home = Home::connect(&data, &data).expect("a client");
         home.add_project(&notes.to_string_lossy(), "Keep notes");
+        earlier
+            .run(|engine| work::select(engine, "captain", NavigationTarget::Project(ProjectId(1))))
+            .expect("the service answers")
+            .expect("the view the earlier desktop saved");
     }
     let (old, new) = (data.join("home.redb"), data.join("orbist.redb"));
     fs::rename(&new, &old).expect("data as the earlier desktop kept it");
@@ -129,6 +135,10 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
     assert!(!old.exists());
     let home = Home::connect(&data, &data).expect("a client");
     assert_eq!(home.projects()[0].project.name, "notes");
+    let resume = LiveWorkspace::new(Rc::clone(&home))
+        .resume()
+        .expect("a saved view");
+    assert_eq!(resume.active, "project/1");
 
     let kept = folder.path().join("kept");
     fs::create_dir_all(&kept).expect("a folder");

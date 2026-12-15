@@ -49,7 +49,14 @@ fn fresh_without_import(cx: &mut TestAppContext) {
         reads: Rc::clone(&reads),
     };
     let (shell, cx) = open_with(cx, Rc::new(probe));
-    assert_seen(cx, &["Sign in to begin", "Check Claude again, ⏎"]);
+    assert_seen(
+        cx,
+        &[
+            "Continue with GitHub",
+            "Continue with Google",
+            "Skip and work locally",
+        ],
+    );
     press(cx, "right left enter");
     assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
     assert!(composer_focused(&shell, cx));

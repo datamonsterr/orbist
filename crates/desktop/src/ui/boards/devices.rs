@@ -265,7 +265,12 @@ fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
     )
 }
 
-fn device_row(device: &Device, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+fn device_row(
+    index: usize,
+    device: &Device,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let menu = tr!("menu {a0}", a0 = device.name);
     let open = state.menu.as_deref() == Some(menu.as_str());
     let color = if device.progress.is_some() {
@@ -302,6 +307,14 @@ fn device_row(device: &Device, state: &PageState, cx: &mut Context<Shell>) -> An
                     .child(device.role.clone()),
             ),
     )
+    .children((!device.phone).then(|| {
+        super::link(
+            tr!("{name}: Health and history", name = device.name),
+            tr!("Health"),
+            Intent::Open(crate::pages::SettingsTab::DeviceHealth(index)),
+            cx,
+        )
+    }))
     .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
     .child(
         div()
@@ -331,7 +344,8 @@ fn yours(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> Any
         board
             .devices
             .iter()
-            .map(|device| device_row(device, state, cx)),
+            .enumerate()
+            .map(|(index, device)| device_row(index, device, state, cx)),
     );
     divided(rows).into_any_element()
 }
@@ -443,8 +457,26 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
         .into_any_element()
 }
 
-fn adders(invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) -> AnyElement {
+fn adders(shell: &Shell, invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) -> AnyElement {
+    let full = |resource, cx: &mut Context<Shell>| {
+        let message = if resource == orbist_protocol::cloud::Resource::Phones {
+            tr!("Phone limit reached")
+        } else {
+            tr!("Computer limit reached")
+        };
+        tile(
+            message,
+            Intent::Open(crate::pages::SettingsTab::PersonalCloud),
+            cx,
+        )
+        .child(message)
+        .child(tr!("View account limits"))
+        .into_any_element()
+    };
     let phone = match invite {
+        None if super::cloud::full(shell, orbist_protocol::cloud::Resource::Phones) => {
+            full(orbist_protocol::cloud::Resource::Phones, cx)
+        }
         Some(invite) => invitation(invite, cx),
         None => tile(tr!("Add a phone"), Intent::InvitePhone, cx)
             .child(code("orbist://join"))
@@ -457,9 +489,14 @@ fn adders(invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) -> AnyElement {
         .flex_wrap()
         .gap(px(12.0))
         .child(
-            tile(tr!("Add a computer: Discover"), Intent::Discover, cx)
-                .child(icon("monitor", 24.0, theme::muted()))
-                .child(tr!("Add a computer")),
+            if super::cloud::full(shell, orbist_protocol::cloud::Resource::Computers) {
+                full(orbist_protocol::cloud::Resource::Computers, cx)
+            } else {
+                tile(tr!("Add a computer: Discover"), Intent::Discover, cx)
+                    .child(icon("monitor", 24.0, theme::muted()))
+                    .child(tr!("Add a computer"))
+                    .into_any_element()
+            },
         )
         .child(phone)
         .into_any_element()
@@ -711,9 +748,10 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         body.push(section(tr!("Desktops asking to connect"), divided(rows)));
     }
     body.extend(banners(&board, cx));
+    body.push(super::cloud::summary(shell, cx));
     body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
     body.push(section(tr!("Your devices"), yours(&board, state, cx)));
-    body.push(adders(board.invite.as_ref(), cx));
+    body.push(adders(shell, board.invite.as_ref(), cx));
     body.extend(pairing(board.enrollment, cx));
     body.push(section(
         tr!("Connections from other devices"),

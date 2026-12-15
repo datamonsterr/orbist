@@ -1,5 +1,9 @@
 use crate::cloud::Details;
-use orbist_protocol::cloud::*;
+use orbist_protocol::cloud::{
+    Binding, Capability, Category, CloudView, Destination, Effective, HealthView, HistoryPage, Id,
+    Issuer, MovePlan, PowerChange, Preview, Profile, ProviderKind, Reason, Resource, SessionView,
+    SetupRequest, SignInChoice, Usage, VERSION,
+};
 use orbist_protocol::{LocalReply, LocalRequest};
 
 fn id(n: u64) -> Id {
@@ -11,7 +15,6 @@ pub fn details(reference: bool) -> Details {
     Details {
         workspace: Some("Studio".into()),
         reference,
-        proof: Some(id(9)),
         destinations: vec![
             (ProviderKind::Cloudflare, "studio.example".into()),
             (ProviderKind::OrbistManaged, "Studio".into()),
@@ -53,6 +56,11 @@ pub fn details(reference: bool) -> Details {
 pub fn sample() -> CloudView {
     let mut view = CloudView {
         version: VERSION,
+        destinations: vec![Destination {
+            kind: ProviderKind::Cloudflare,
+            instance: Id::default(),
+        }],
+        proof: Some(id(9)),
         ..CloudView::default()
     };
     view.sync.categories = vec![
@@ -81,7 +89,7 @@ pub fn sample() -> CloudView {
                 tr!("Plugged in")
             }
             .into(),
-            free_memory: Some(8 << 30),
+            free_memory: Some(8 << 10),
             agent_slots: 3,
             build_slots: 1,
             recommendation: if stale {
@@ -172,6 +180,15 @@ pub fn request(view: &mut CloudView, request: LocalRequest) -> Result<LocalReply
                 view.identity.issuer = issuer;
             }
             LocalReply::Done
+        }
+        LocalRequest::SetPower(change) if change.expected == rev => {
+            let host = view
+                .health
+                .iter_mut()
+                .find(|h| h.device == change.value.device)
+                .ok_or_else(String::new)?;
+            host.policy = change.value;
+            LocalReply::Health(host.clone())
         }
         LocalRequest::RetrySync(change) if change.expected == rev => {
             view.sync.stalled = None;

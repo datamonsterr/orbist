@@ -177,6 +177,17 @@ pub struct UsageView {
     pub all: bool,
 }
 
+impl PageState {
+    pub(crate) fn open(&mut self, tab: SettingsTab, sources: &dyn SettingsSources) {
+        self.tab = tab;
+        self.rule = RuleView::default();
+        self.cloud.open(tab, sources);
+    }
+    pub(crate) fn has_tab_stops(&self) -> bool {
+        matches!(self.tab, SettingsTab::Models | SettingsTab::Usage)
+            || self.tab.group() == SettingsTab::Devices
+    }
+}
 impl Default for PageState {
     fn default() -> Self {
         Self {
@@ -374,11 +385,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
     toggle_menu(intent, state);
     match intent {
         Intent::Cloud(action) => state.cloud.apply(action, sources),
-        Intent::Open(tab) => {
-            state.cloud.open(*tab, sources);
-            state.tab = *tab;
-            state.rule = RuleView::default();
-        }
+        Intent::Open(tab) => state.open(*tab, sources),
         Intent::Theme(..)
         | Intent::CardSize(..)
         | Intent::NextFont(..)

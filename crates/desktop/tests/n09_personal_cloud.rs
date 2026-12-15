@@ -75,3 +75,28 @@ fn managed_capacity_and_recovery(cx: &mut TestAppContext) {
     click(cx, "Replace local data");
     assert_seen(cx, &["Workspace restored"]);
 }
+
+#[gpui::test]
+fn full_phone_link_and_stale_recovery(cx: &mut TestAppContext) {
+    use orbist_protocol::{LocalRequest, cloud::Change};
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::managed(), SettingsTab::Devices);
+    assert!(!seen(cx, "Add a phone"));
+    click(cx, "Phone limit reached");
+    click(cx, "Review recovery");
+    shell.read_with(cx, |shell, _| {
+        let sources = shell.sources();
+        if let Some(view) = sources.cloud() {
+            assert!(
+                sources
+                    .cloud_request(LocalRequest::RetrySync(Change::new(
+                        &view,
+                        view.sync.destination
+                    )))
+                    .is_ok()
+            );
+        }
+    });
+    click(cx, "Replace local data");
+    assert!(!seen(cx, "Workspace restored"));
+    assert_seen(cx, &["Request unavailable. Check access and try again."]);
+}

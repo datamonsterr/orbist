@@ -26,3 +26,17 @@ fn skip_once(cx: &mut TestAppContext) {
     assert_seen(cx, &["Primary · Local"]);
     assert!(!seen(cx, "Continue with Google"));
 }
+
+#[gpui::test]
+fn sign_in_does_not_pair_or_enable_sync(cx: &mut TestAppContext) {
+    let (shell, cx) = open(cx, FixtureWorkspace::first_run());
+    let devices = shell.read_with(cx, |shell, _| shell.sources().devices().devices);
+    common::press(cx, &common::primary_key("2"));
+    assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
+    assert_eq!(
+        shell.read_with(cx, |shell, _| shell.sources().devices().devices),
+        devices
+    );
+    show_settings(&shell, cx, SettingsTab::PersonalCloud);
+    assert_seen(cx, &["Orbist account · Google", "Primary · Local"]);
+}

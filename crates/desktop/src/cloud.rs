@@ -2,14 +2,14 @@ use crate::pages::SettingsTab;
 use crate::sources::SettingsSources;
 use orbist_protocol::cloud::{
     ApprovedPlan, Capability, Change, CloudView, Destination, HistoryPage, HistoryQuery, Id,
-    MovePlan, Preview, ProviderKind, Resource, RestoreRequest, SignInChoice,
+    MovePlan, PowerChange, Preview, Profile, ProviderKind, Resource, RestoreRequest, SetupRequest,
+    SignInChoice,
 };
 use orbist_protocol::{LocalReply, LocalRequest};
 
 #[derive(Default)]
 pub struct Details {
     pub workspace: Option<String>,
-    pub proof: Option<Id>,
     pub reference: bool,
     pub destinations: Vec<(ProviderKind, String)>,
     pub lists: Vec<(Resource, Vec<String>)>,
@@ -33,6 +33,8 @@ pub enum Action {
     List(Resource),
     Steps,
     Resume(Id),
+    Start(Id),
+    Power(PowerChange),
 }
 
 #[derive(Clone, Debug, Default)]
@@ -71,10 +73,21 @@ impl State {
                 if preview.workspace == view.workspace
                     && Some((preview.revision, preview.confirmed_at)) == view.sync.last =>
             {
-                self.preview = Some(Change::new(view, preview))
+                self.preview = Some(Change::new(view, preview));
+            }
+            Ok(LocalReply::Setup(session)) => {
+                if let Some(history) = &mut self.history
+                    && history.device == session.request.device
+                {
+                    history.sessions.retain(|s| s.id != session.id);
+                    history.sessions.insert(0, session);
+                }
             }
             Ok(LocalReply::Restored(_)) => self.message = Some(tr!("Workspace restored")),
-            Ok(LocalReply::Pending(_)) => self.message = Some(tr!("Waiting for confirmation")),
+            Ok(LocalReply::Pending(_)) => {
+                self.selected = None;
+                self.message = Some(tr!("Waiting for confirmation"));
+            }
             Ok(LocalReply::Identity(identity)) if identity.issuer.is_some() => {
                 self.account = false;
                 if self.selected == Some(ProviderKind::OrbistManaged) {
@@ -86,7 +99,7 @@ impl State {
                 | LocalReply::Migration(_)
                 | LocalReply::Done
                 | LocalReply::Sync(_)
-                | LocalReply::Setup(_),
+                | LocalReply::Health(_),
             ) => {
                 self.selected = None;
                 self.steps = false;
@@ -95,33 +108,49 @@ impl State {
         }
     }
 
+    fn navigate(&mut self, action: &Action) -> bool {
+        match action {
+            Action::Cancel => {
+                *self = Self::default();
+            }
+            Action::Account => {
+                self.account = true;
+            }
+            Action::Advanced => {
+                self.advanced = !self.advanced;
+            }
+            Action::List(resource) => {
+                self.list = (self.list != Some(*resource)).then_some(*resource);
+            }
+            Action::Steps => {
+                self.steps = true;
+            }
+            _ => return false,
+        }
+        true
+    }
     pub fn apply(&mut self, action: &Action, sources: &dyn SettingsSources) {
         self.message = None;
+        if self.navigate(action) {
+            return;
+        }
         let Some(view) = sources.cloud() else {
             self.message = Some(tr!("Service unavailable"));
             return;
         };
         let request = match action {
-            Action::Cancel => {
-                *self = Self::default();
-                return;
+            Action::Start(device) if *device == Id::default() => {
+                LocalRequest::StartSetup(Change::new(
+                    &view,
+                    SetupRequest {
+                        device: *device,
+                        template: Id::default(),
+                        profile: Profile::Restricted,
+                    },
+                ))
             }
-            Action::Account => {
-                self.account = true;
-                return;
-            }
-            Action::Advanced => {
-                self.advanced = !self.advanced;
-                return;
-            }
-            Action::List(resource) => {
-                self.list = (self.list != Some(*resource)).then_some(*resource);
-                return;
-            }
-            Action::Steps => {
-                self.steps = true;
-                return;
-            }
+
+            Action::Power(power) => LocalRequest::SetPower(Change::new(&view, power.clone())),
             Action::Resume(id) => LocalRequest::ResumeSetup(Change::new(&view, *id)),
             Action::SignIn(choice) => LocalRequest::SignIn(Change::new(&view, choice.clone())),
             Action::Select(kind) => {
@@ -134,16 +163,10 @@ impl State {
                     self.account = true;
                     return;
                 }
-                if ProviderKind::SELF_HOSTED.contains(kind)
-                    && !sources
-                        .cloud_details()
-                        .destinations
-                        .iter()
-                        .any(|(k, _)| k == kind)
-                {
+                let Some(instance) = saved_instance(&view, *kind) else {
                     return;
-                }
-                plan(&view, *kind, Id::default())
+                };
+                plan(&view, *kind, instance)
             }
             Action::Review(value) => {
                 let Some(kind) = self.selected else { return };
@@ -173,7 +196,7 @@ impl State {
             }
             Action::Retry => LocalRequest::RetrySync(Change::new(&view, view.sync.destination)),
             Action::Recover => {
-                let Some(proof) = sources.cloud_details().proof else {
+                let Some(proof) = view.proof else {
                     self.message = Some(tr!(
                         "Approve on a trusted device or unlock your recovery kit first."
                     ));
@@ -199,9 +222,19 @@ impl State {
                     value: preview.value.id,
                 })
             }
+            _ => return,
         };
         self.receive(request, &view, sources);
     }
+}
+
+fn saved_instance(view: &CloudView, kind: ProviderKind) -> Option<Id> {
+    if !ProviderKind::SELF_HOSTED.contains(&kind) {
+        return Some(Id::default());
+    }
+    let mut saved = view.destinations.iter().filter(|d| d.kind == kind);
+    let first = saved.next()?;
+    saved.next().is_none().then_some(first.instance)
 }
 
 fn plan(view: &CloudView, kind: ProviderKind, instance: Id) -> LocalRequest {
@@ -210,7 +243,7 @@ fn plan(view: &CloudView, kind: ProviderKind, instance: Id) -> LocalRequest {
     LocalRequest::PlanCloud(Change::new(view, routes))
 }
 
-pub fn device_id(sources: &dyn SettingsSources, index: usize) -> Option<Id> {
+pub(crate) fn device_id(sources: &dyn SettingsSources, index: usize) -> Option<Id> {
     let details = sources.cloud_details();
     if details.devices.is_empty() {
         return (index == 0).then(Id::default);
@@ -230,4 +263,68 @@ pub struct Sample {
     pub agents: u32,
     pub builds: u32,
     pub sign_in: bool,
+}
+
+pub(crate) fn event(entry: &str) -> String {
+    entry
+        .split(" · ")
+        .map(|item| {
+            if let Some(value) = item.strip_suffix("% battery") {
+                return tr!("{value}% battery", value = value);
+            }
+            if let Some(value) = item.strip_suffix(" MiB free") {
+                return tr!("{free} MiB free", free = value);
+            }
+            if let Some(value) = item.strip_prefix("revision ") {
+                return tr!("rev {n}", n = value);
+            }
+            if let Some(value) = item
+                .strip_prefix("Deferred(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                return tr!("Deferred · {reason}", reason = crate::locale::shown(value));
+            }
+            if let Some(value) = item
+                .strip_prefix("LimitConcurrency(")
+                .and_then(|s| s.strip_suffix(')'))
+            {
+                return tr!("Limit concurrency to {n}", n = value);
+            }
+            if let Some((bytes, failed)) = item
+                .strip_prefix("Reclaimed { bytes: ")
+                .and_then(|s| s.strip_suffix(" }"))
+                .and_then(|s| s.split_once(", failed: "))
+            {
+                return tr!(
+                    "{bytes} bytes reclaimed · {failed} failed",
+                    bytes = bytes,
+                    failed = failed
+                );
+            }
+            if item.starts_with("Held(") {
+                return tr!("Waiting for approval on the target computer").to_owned();
+            }
+            if item.starts_with("Failed(") {
+                return tr!("Setup failed").to_owned();
+            }
+            if let Ok(timestamp) = item.parse::<i64>()
+                && let Ok(ts) = jiff::Timestamp::from_second(timestamp)
+            {
+                return ts.strftime(tr!("%F %R UTC")).to_string();
+            }
+            crate::locale::shown(item).to_owned()
+        })
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+pub(crate) fn needs_login(
+    session: &orbist_protocol::cloud::SessionView,
+    sample: Option<&Sample>,
+) -> bool {
+    sample.is_some_and(|s| s.sign_in)
+        || session
+            .steps
+            .iter()
+            .any(|step| step.starts_with("target-login") && step.contains("Held("))
 }

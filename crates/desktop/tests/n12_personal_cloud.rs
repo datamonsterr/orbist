@@ -51,3 +51,16 @@ fn inspect_health(cx: &mut TestAppContext) {
     }
     assert!(!seen(cx, "iPhone: Health and history"));
 }
+
+#[gpui::test]
+fn power_settings_are_scoped_to_the_selected_host(cx: &mut TestAppContext) {
+    let (shell, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::DeviceHealth(1));
+    assert_seen(cx, &["Smart wake, off", "Smart sleep, off"]);
+    click(cx, "Smart wake, off");
+    assert_seen(cx, &["Smart wake, on", "Smart sleep, off"]);
+    click(cx, "Smart sleep, off");
+    show_settings(&shell, cx, SettingsTab::DeviceHealth(0));
+    assert_seen(cx, &["Smart wake, off", "Smart sleep, off"]);
+    show_settings(&shell, cx, SettingsTab::DeviceHealth(1));
+    assert_seen(cx, &["Smart wake, on", "Smart sleep, on"]);
+}

@@ -44,8 +44,11 @@ fn a_settings_change_applies_only_on_the_revision_it_read() {
     assert_ne!(now, read);
     assert_eq!(after.len(), before.len() + 1);
 
-    let stale = client.call(&apply(&read, rule("again")));
-    assert!(matches!(stale, LocalReply::Refused { .. }), "{stale:?}");
+    let outdated = client.call(&apply(&read, rule("again")));
+    assert!(
+        matches!(outdated, LocalReply::Refused { .. }),
+        "{outdated:?}"
+    );
     assert_eq!(records(&mut client, "engine").1, after);
 }
 

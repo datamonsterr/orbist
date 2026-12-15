@@ -6,6 +6,8 @@ mod run;
 mod service;
 mod settings;
 mod state;
+#[cfg(feature = "testing")]
+pub mod testing;
 mod tools;
 mod update;
 mod view;

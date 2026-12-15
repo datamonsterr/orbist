@@ -19,6 +19,7 @@ use crate::view::PRINCIPAL;
 
 type Outcome = Result<(), String>;
 
+#[allow(clippy::needless_pass_by_value)]
 fn text(error: impl ToString) -> String {
     error.to_string()
 }

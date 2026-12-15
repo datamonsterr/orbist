@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 HOSTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(HOSTS_DIR))
@@ -112,6 +113,31 @@ class TestArgParsing(unittest.TestCase):
         ns = mod.parse_args(["tophost", "/tmp/logs", "--canary", "CANARY1", "--canary", "CANARY2"])
         self.assertEqual(ns.host, "tophost")
         self.assertEqual(ns.canary, ["CANARY1", "CANARY2"])
+
+
+class TestServeRelease(unittest.TestCase):
+    def test_serve_failure_exits_without_starting_http_server(self) -> None:
+        mod = load_script_module("serve-release")
+        for error, expected in (
+            ("Access denied: serve config denied", {
+                "error": "tailscale_serve_denied", "fix": "sudo tailscale set --operator=$USER"
+            }),
+            ("invalid path", {"error": "invalid path"}),
+        ):
+            with (
+                self.subTest(error=error),
+                mock.patch.object(lib, "local_tailscale_info", return_value={"dns_name": "host"}),
+                mock.patch.object(mod, "_stop_old_http_server"),
+                mock.patch.object(lib, "run_cmd", return_value={"exit_code": 1, "stderr": error}) as run,
+                mock.patch.object(lib, "emit_json") as emit,
+                mock.patch.object(subprocess, "Popen") as spawn,
+                self.assertRaises(SystemExit) as caught,
+            ):
+                mod.start_tailscale_serve(Path("/release"))
+            self.assertNotEqual(caught.exception.code, 0)
+            emit.assert_called_once_with({"ok": False, **expected})
+            run.assert_called_once()
+            spawn.assert_not_called()
 
 
 class TestNftRuleGeneration(unittest.TestCase):

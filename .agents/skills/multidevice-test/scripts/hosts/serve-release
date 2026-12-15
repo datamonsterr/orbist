@@ -12,8 +12,6 @@ import os
 from pathlib import Path
 import platform
 import shutil
-import socket
-import subprocess
 import sys
 import tarfile
 from typing import Any
@@ -122,12 +120,6 @@ def build_manifest(
     }
 
 
-def _find_free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
-        sock.bind(("127.0.0.1", 0))
-        return int(sock.getsockname()[1])
-
-
 def _stop_old_http_server() -> None:
     pid_file = lib.state_dir() / "serve-http.pid"
     if not pid_file.is_file():
@@ -154,7 +146,6 @@ def start_tailscale_serve(serve_dir: Path) -> str:
 
     _stop_old_http_server()
 
-    # Try direct directory serving first
     direct_res = lib.run_cmd(
         [
             "tailscale",
@@ -167,45 +158,12 @@ def start_tailscale_serve(serve_dir: Path) -> str:
         timeout=20,
     )
     if direct_res["exit_code"] != 0:
-        lib.log(
-            f"Direct tailscale serve dir failed ({direct_res['stderr'].strip()}); "
-            "falling back to local 127.0.0.1 http.server"
-        )
-        port = _find_free_port()
-        log_path = lib.state_dir() / "serve-http.log"
-        log_path.parent.mkdir(parents=True, exist_ok=True)
-        with log_path.open("ab") as log_fh:
-            proc = subprocess.Popen(
-                [
-                    sys.executable,
-                    "-m",
-                    "http.server",
-                    str(port),
-                    "--bind",
-                    "127.0.0.1",
-                    "--directory",
-                    str(serve_dir),
-                ],
-                stdout=log_fh,
-                stderr=log_fh,
-                start_new_session=True,
-            )
-        (lib.state_dir() / "serve-http.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
-        proxy_res = lib.run_cmd(
-            [
-                "tailscale",
-                "serve",
-                "--bg",
-                f"--https={lib.SERVE_HTTPS_PORT}",
-                f"--set-path={lib.SERVE_PATH}",
-                f"http://127.0.0.1:{port}",
-            ],
-            timeout=20,
-        )
-        if proxy_res["exit_code"] != 0:
+        error = direct_res["stderr"].strip() or direct_res["stdout"].strip()
+        if any(marker in error.lower() for marker in ("denied", "not permitted", "--operator")):
             lib.fail_json(
-                f"tailscale serve failed: {(proxy_res['stderr'] or proxy_res['stdout']).strip()}"
+                "tailscale_serve_denied", extra={"fix": "sudo tailscale set --operator=$USER"}
             )
+        lib.fail_json(error or "tailscale serve failed")
 
     return f"https://{dns}:{lib.SERVE_HTTPS_PORT}{lib.SERVE_PATH}"
 

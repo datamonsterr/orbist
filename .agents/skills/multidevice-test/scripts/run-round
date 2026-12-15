@@ -630,27 +630,8 @@ def main(argv: list[str] | None = None) -> int:
             manifest_url = str(serve_res.get("manifest_url", ""))
             for h in hosts_info:
                 client.install(h["name"], manifest_url, scp_dir=args.scp)
-        except ToolingMissingError as exc:
-            _log(str(exc))
-            for p in planned:
-                if tier_name in p["tiers"]:
-                    journey_results.append(
-                        {
-                            "id": p["id"],
-                            "title": p["title"],
-                            "spec_cases": p["spec_cases"],
-                            "tier": tier_name,
-                            "status": "blocked",
-                            "failure_class": FAILURE_BLOCKED_TOOLING,
-                            "summary": str(exc),
-                            "steps": [],
-                        }
-                    )
-            if tier_name == "containers":
-                containers_passed = False
-            continue
-        except HostCommandError as exc:
-            _log(f"Tier {tier_name} setup failed ({exc.failure_class}): {exc}")
+        except (ToolingMissingError, HostCommandError) as exc:
+            _log(f"Tier {tier_name} setup failed ({FAILURE_INFRA}): {exc}")
             for p in planned:
                 if tier_name in p["tiers"]:
                     journey_results.append(
@@ -660,7 +641,7 @@ def main(argv: list[str] | None = None) -> int:
                             "spec_cases": p["spec_cases"],
                             "tier": tier_name,
                             "status": "infra_error",
-                            "failure_class": exc.failure_class,
+                            "failure_class": FAILURE_INFRA,
                             "summary": f"setup failed: {exc}",
                             "steps": [],
                         }

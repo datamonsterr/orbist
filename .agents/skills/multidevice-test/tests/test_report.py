@@ -76,6 +76,23 @@ class ReportTests(unittest.TestCase):
         self.assertIsNotNone(plan["pr_comment"])
         self.assertEqual(plan["pr_comment"]["pr_number"], 42)
 
+    def test_infra_findings_and_journeys_do_not_create_issues(self) -> None:
+        bug = self.round_data["findings"][0]
+        bug["failure_class"] = "infra"
+        self.round_data["journeys"][-1]["status"] = "infra_error"
+        plan = build_report_plan(self.round_data, repo="datamonsterr/orbist")
+        self.assertEqual(plan["findings"], [])
+
+    def test_setup_failure_does_not_hide_product_failure_in_another_tier(self) -> None:
+        bug = self.round_data["findings"][0]
+        self.round_data["journeys"].append(
+            {"id": bug["journey_id"], "tier": "real", "failure_class": "infra"}
+        )
+        self.round_data["findings"].append(dict(bug, tier="real"))
+        plan = build_report_plan(self.round_data, repo="datamonsterr/orbist")
+        self.assertEqual(len(plan["findings"]), 2)
+        self.assertEqual(plan["findings"][0]["fingerprint"], compute_fingerprint(bug))
+
     def test_dedupe_matches_existing_open_issue_fingerprint(self) -> None:
         first_finding = self.round_data["findings"][0]
         fp = compute_fingerprint(first_finding)

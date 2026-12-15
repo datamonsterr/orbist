@@ -1,7 +1,11 @@
+#![deny(
+    clippy::wildcard_enum_match_arm,
+    clippy::match_wildcard_for_single_variants
+)]
+
 use super::cloud::Caller;
 use orbist_protocol::{Command, LocalReply as Reply, LocalRequest as Request, cloud::Action};
 use orbist_system1::HookResult;
-use orbist_trace::event;
 use std::{
     sync::atomic::{AtomicU64, Ordering},
     time::Instant,
@@ -16,107 +20,161 @@ pub(crate) struct Pending {
     started: Instant,
 }
 
-fn operation(request: &Request) -> Option<&'static str> {
-    match request {
-        Request::Submit(Command::SaveDraft { .. })
-        | Request::CloudStatus(..)
-        | Request::SyncConflicts(..)
-        | Request::DeviceHealth(..)
-        | Request::DeviceHistory(..)
-        | Request::ReadSystem1 { .. }
-        | Request::View
-        | Request::Watch
-        | Request::Records { .. }
-        | Request::Tools { .. } => None,
-        _ => Some(request.into()),
-    }
+macro_rules! operation_only {
+    () => {
+        Request::PlanCloud(..)
+            | Request::ApplyCloud(..)
+            | Request::ResumeMove(..)
+            | Request::RollbackMove(..)
+            | Request::CleanupSource(..)
+            | Request::UpgradeService(..)
+            | Request::SignIn(..)
+            | Request::ApproveDevice(..)
+            | Request::RevokeDevice(..)
+            | Request::SetSync(..)
+            | Request::RetrySync(..)
+            | Request::ResolveSync(..)
+            | Request::ResolveConflicts(..)
+            | Request::PreviewRestore(..)
+            | Request::ConfirmRestore(..)
+            | Request::ScanMachine(..)
+            | Request::EditInventory(..)
+            | Request::ConfigureInventory(..)
+            | Request::StartSetup(..)
+            | Request::ResumeSetup(..)
+            | Request::RollbackSetup(..)
+            | Request::QueueMobile(..)
+            | Request::EditSystem1 { .. }
+            | Request::RequerySystem1 { .. }
+            | Request::Select { .. }
+            | Request::RequestDesktop { .. }
+            | Request::AllowDesktop { .. }
+            | Request::ForgetDesktop { .. }
+            | Request::InvitePhone
+            | Request::RevokeInvites
+            | Request::RemovePhone { .. }
+            | Request::ChooseLogin { .. }
+            | Request::Shutdown
+            | Request::AddProject { .. }
+            | Request::RemoveProject { .. }
+            | Request::EditProject { .. }
+            | Request::SelectModel { .. }
+            | Request::EditRule { .. }
+            | Request::RemoveRule { .. }
+            | Request::EnableRunbook { .. }
+            | Request::ApproveProposal { .. }
+            | Request::DismissProposal { .. }
+            | Request::RemoveJob { .. }
+            | Request::Revoke { .. }
+            | Request::SaveSecret { .. }
+            | Request::RemoveSecret { .. }
+            | Request::ChangeAccount { .. }
+            | Request::EnableIntegration { .. }
+            | Request::EnableAction { .. }
+            | Request::RemoveIntegration { .. }
+    };
 }
 
 fn desktop_request(value: &str) -> Option<&str> {
+    orbist_trace::skip!("Only validated desktop IDs are attached to service.request");
     let (start, counter) = value.strip_prefix("desktop-")?.split_once('-')?;
     start.parse::<u128>().ok()?;
     counter.parse::<u64>().ok()?;
     Some(value)
 }
 
-pub(crate) fn begin(caller: &Caller, request: &Request) -> Option<Pending> {
+pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
     if !orbist_trace::enabled() {
         return None;
     }
-    let request = match request {
-        Request::Keyed { request, .. } => request.as_ref(),
-        other => other,
-    };
-    let op = operation(request)?;
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    let started = Instant::now();
-    macro_rules! request {
-        ($($fields:tt)*) => {
-            event!("service.request", "request_id": id, "operation": op, "caller": caller.origin(), $($fields)*)
-        };
+    loop {
+        let operation: &'static str = request.into();
+        macro_rules! request {
+            ($($fields:tt)*) => {{
+                let id = NEXT.fetch_add(1, Ordering::Relaxed);
+                let started = Instant::now();
+                orbist_trace::event!("service.request", "request_id": id,
+                    "operation": operation, "caller": caller.origin(), $($fields)*);
+                return Some(Pending { operation, id, started });
+            }};
+        }
+        match request {
+            Request::Keyed { request: inner, .. } => request = inner,
+            Request::Submit(Command::SaveDraft { .. }) => {
+                orbist_trace::skip!("Unsent drafts stay private");
+                return None;
+            }
+            Request::CloudStatus(..)
+            | Request::SyncConflicts(..)
+            | Request::DeviceHealth(..)
+            | Request::DeviceHistory(..)
+            | Request::ReadSystem1 { .. }
+            | Request::View
+            | Request::Watch
+            | Request::Records { .. }
+            | Request::Tools { .. } => {
+                orbist_trace::skip!(
+                    "Read-only queries and watches repeat without changing service state"
+                );
+                return None;
+            }
+            operation_only!() => request!(),
+            Request::Submit(Command::Ask {
+                request, target, ..
+            }) => {
+                request!("request": desktop_request(&request.0), "conversation": target.conversation().0);
+            }
+            Request::Answer {
+                task,
+                answer: message,
+                ..
+            }
+            | Request::Steer { task, message } => {
+                request!("task": task, "text": message);
+            }
+            Request::Stop { task } | Request::Retry { task } | Request::Follow { task, .. } => {
+                request!("task": task);
+            }
+            Request::Decide { card, answer, .. } => {
+                request!("card": card, "text": answer);
+            }
+            Request::Approve { approval, allow } => {
+                request!("approval": approval, "allow": allow);
+            }
+            Request::DecideDesktop { allow, .. } => {
+                request!("allow": allow);
+            }
+            Request::Tool { name, .. } => {
+                let tool = crate::tools::DECLARED
+                    .iter()
+                    .find(|tool| tool.name == name.as_str())
+                    .map_or("unknown", |tool| tool.name);
+                request!("tool": tool);
+            }
+            Request::System1Hook { event } => {
+                let hook = match event.event.as_str() {
+                    name @ ("UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch"
+                    | "close" | "policy" | "delivered" | "result") => name,
+                    _ => "unknown",
+                };
+                request!("hook": hook);
+            }
+            Request::SetPower(change) => {
+                let power = &change.value;
+                request!("device": power.device.get(),
+                    "wake": power.wake, "sleep": power.sleep, "start_hour": power.start_hour, "end_hour": power.end_hour);
+            }
+            Request::Maintain(change) => {
+                let action = match change.value.action {
+                    Action::Sleep => "sleep",
+                    Action::Wake => "wake",
+                    Action::LimitConcurrency(_) => "limit_concurrency",
+                    Action::Reclaim(_) => "reclaim",
+                };
+                request!("action": action, "device": change.value.device.get());
+            }
+        }
     }
-    match request {
-        Request::Submit(Command::Ask {
-            request, target, ..
-        }) => {
-            request!("request": desktop_request(&request.0), "conversation": target.conversation().0);
-        }
-        Request::Answer {
-            task,
-            answer: message,
-            ..
-        }
-        | Request::Steer { task, message } => {
-            request!("task": task, "text": message);
-        }
-        Request::Stop { task } | Request::Retry { task } | Request::Follow { task, .. } => {
-            request!("task": task);
-        }
-        Request::Decide { card, answer, .. } => {
-            request!("card": card, "text": answer);
-        }
-        Request::Approve { approval, allow } => {
-            request!("approval": approval, "allow": allow);
-        }
-        Request::DecideDesktop { allow, .. } => {
-            request!("allow": allow);
-        }
-        Request::Tool { name, .. } => {
-            let tool = crate::tools::DECLARED
-                .iter()
-                .find(|tool| tool.name == name.as_str())
-                .map_or("unknown", |tool| tool.name);
-            request!("tool": tool);
-        }
-        Request::System1Hook { event } => {
-            let hook = match event.event.as_str() {
-                name @ ("UserPromptSubmit" | "execute.after" | "PostToolUse" | "launch"
-                | "close" | "policy" | "delivered" | "result") => name,
-                _ => "unknown",
-            };
-            request!("hook": hook);
-        }
-        Request::SetPower(change) => {
-            let power = &change.value;
-            request!("device": power.device.get(),
-                "wake": power.wake, "sleep": power.sleep, "start_hour": power.start_hour, "end_hour": power.end_hour);
-        }
-        Request::Maintain(change) => {
-            let action = match change.value.action {
-                Action::Sleep => "sleep",
-                Action::Wake => "wake",
-                Action::LimitConcurrency(_) => "limit_concurrency",
-                Action::Reclaim(_) => "reclaim",
-            };
-            request!("action": action, "device": change.value.device.get());
-        }
-        _ => request!(),
-    }
-    Some(Pending {
-        operation: op,
-        id,
-        started,
-    })
 }
 
 pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
@@ -137,9 +195,28 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         Reply::System1Hook(HookResult::Replace(_)) => "replace",
         Reply::Maintenance(decision) if !decision.applied => "deferred",
         Reply::Accepted { .. } => "accepted",
-        _ => "ok",
+        Reply::Cloud(_)
+        | Reply::CloudPlan(_)
+        | Reply::Migration(_)
+        | Reply::Identity(_)
+        | Reply::Sync(_)
+        | Reply::SyncConflicts(_)
+        | Reply::RecoveryPreview(_)
+        | Reply::Restored(_)
+        | Reply::Inventory(_)
+        | Reply::Setup(_)
+        | Reply::Health(_)
+        | Reply::History(_)
+        | Reply::System1(_)
+        | Reply::System1Page(_)
+        | Reply::Done
+        | Reply::View(_)
+        | Reply::Tools(_)
+        | Reply::Output(_)
+        | Reply::Records { .. }
+        | Reply::Maintenance(_) => "ok",
     });
-    event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
+    orbist_trace::event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
         "duration_ms": started.elapsed().as_millis(),
         "task": if let Some(Reply::Accepted { task }) = reply { Some(task) } else { None });
 }
@@ -150,11 +227,11 @@ pub(super) fn cloud(
 ) {
     if before.is_none_or(|view| view.sync != after.sync) {
         let sync = &after.sync;
-        event!("cloud.sync", "provider": sync.destination.kind, "pending": sync.pending,
+        orbist_trace::event!("cloud.sync", "provider": sync.destination.kind, "pending": sync.pending,
             "stalled": sync.stalled, "retry_at": sync.retry_at, "last": sync.last);
     }
     if before.and_then(|view| view.migration.as_ref()) != after.migration.as_ref() {
-        event!("cloud.migration", "phase": after.migration.as_ref().map(|m| m.phase),
+        orbist_trace::event!("cloud.migration", "phase": after.migration.as_ref().map(|m| m.phase),
             "from": after.migration.as_ref().map(|m| m.from.kind),
             "to": after.migration.as_ref().map(|m| m.to.kind));
     }
@@ -164,12 +241,13 @@ pub(super) fn cloud(
 mod tests {
     #![allow(clippy::unwrap_used)]
 
-    use super::{Caller, Command, Reply, Request, begin, finish, operation};
+    use super::{Caller, Command, Reply, Request, begin, finish};
     use orbist_domain::projects::NavigationTarget;
     use serde_json::json;
 
     #[test]
-    fn skips_drafts_and_read_polls() {
+    fn skips_drafts_and_read_polls_even_inside_keyed_requests() {
+        let _events = orbist_trace::subscribe();
         for request in [
             Request::Submit(Command::SaveDraft {
                 target: NavigationTarget::Global,
@@ -180,7 +258,9 @@ mod tests {
             Request::DeviceHealth(orbist_protocol::cloud::Id::default()),
             Request::CloudStatus(orbist_protocol::cloud::Id::default()),
         ] {
-            assert_eq!(operation(&request), None);
+            assert!(begin(&Caller::owner(), &request).is_none());
+            let nested = request.keyed("first".into()).keyed("second".into());
+            assert!(begin(&Caller::owner(), &nested).is_none());
         }
     }
 
@@ -208,17 +288,14 @@ mod tests {
     #[test]
     fn keyed_tools_only_trace_declared_name_and_outcome() {
         let mut events = orbist_trace::subscribe();
-        let op = begin(
-            &Caller::owner(),
-            &Request::Keyed {
-                key: "private-id".into(),
-                request: Box::new(Request::Tool {
-                    agent: "private-agent".into(),
-                    name: "task_create".into(),
-                    arguments: json!({"text": "private-message"}),
-                }),
-            },
-        );
+        let tool = Request::Tool {
+            agent: "private-agent".into(),
+            name: "task_create".into(),
+            arguments: json!({"text": "private-message"}),
+        }
+        .keyed("private-id".into())
+        .keyed("private-outer-id".into());
+        let op = begin(&Caller::owner(), &tool);
         let id = op.as_ref().unwrap().id;
         finish(
             op,
@@ -231,8 +308,30 @@ mod tests {
             .map(|event| event["fields"].clone())
             .collect();
         assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["operation"], "tool");
         assert_eq!(records[0]["tool"], "task_create");
         assert_eq!(records[1]["outcome"], "refused");
+        assert!(!json!(records).to_string().contains("private-"));
+    }
+
+    #[test]
+    fn secret_requests_record_only_operation_and_outcome() {
+        let mut events = orbist_trace::subscribe();
+        let op = begin(
+            &Caller::owner(),
+            &Request::SaveSecret {
+                name: "private-secret-name".into(),
+                use_note: "private-note".into(),
+            },
+        )
+        .unwrap();
+        finish(Some(op), None);
+        let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+            .filter(|event| event["fields"]["request_id"] == op.id)
+            .collect();
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["fields"]["operation"], "save_secret");
+        assert_eq!(records[1]["fields"]["outcome"], "interrupted");
         assert!(!json!(records).to_string().contains("private-"));
     }
 }

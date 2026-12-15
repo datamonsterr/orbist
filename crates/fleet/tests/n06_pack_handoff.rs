@@ -11,7 +11,7 @@ use common::scratch;
 use orbist_fleet::checkpoint::handoff::{
     CaptureRequest, DiskStaging, HANDOFF_CHUNK_BYTES, HANDOFF_STAGING_TTL, HandoffRefusal,
     ImportRequest, PackOffer, RestoreTarget, SensitivePathPolicy, VerifiedPack, capture_pack,
-    import_pack, repository_haves, restore_pack, sweep_expired,
+    import_pack, repository_haves, restore_pack, sweep_expired, verify_checkout,
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
@@ -233,6 +233,10 @@ fn preserves_unpushed_staged_split_unstaged_untracked_and_blocks_hooks() -> Test
     assert!(fired_markers(&fx.markers)?.is_empty());
 
     let wt = &receipt.worktree;
+    verify_checkout(wt, offer.manifest())?;
+    write_file(&wt.join("unreviewed"), b"later edit")?;
+    assert!(verify_checkout(wt, offer.manifest()).is_err());
+    fs::remove_file(wt.join("unreviewed"))?;
     assert_eq!(
         fs::read_to_string(wt.join("ahead.txt"))?,
         "unpushed commit\n"

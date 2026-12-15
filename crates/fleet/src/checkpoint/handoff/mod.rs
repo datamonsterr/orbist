@@ -5,6 +5,7 @@ mod validate;
 
 use std::path::Path;
 
+pub use capture::verify_checkout;
 pub use orbist_remote::handoff::{
     DiskStaging, HANDOFF_CHUNK_BYTES, HANDOFF_STAGING_TTL, HandoffChunk, HandoffError,
     HandoffManifest, HandoffRefusal, HandoffStaging, MANIFEST_VERSION, MAX_DESTINATION_HAVES,

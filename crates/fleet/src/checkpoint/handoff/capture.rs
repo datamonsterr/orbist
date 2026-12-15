@@ -408,3 +408,32 @@ pub(super) fn capture_snapshot(
     )?;
     Ok(snapshot)
 }
+
+pub fn verify_checkout(
+    source: &Path,
+    manifest: &super::HandoffManifest,
+) -> Result<(), HandoffError> {
+    manifest.validate()?;
+    let hardened = super::hardening::harden(source, &[])?;
+    super::validate::refuse_filtered_paths(&hardened, source)?;
+    let git = &hardened.run;
+    let (root, head, common) = ensure_supported_worktree(git, source)?;
+    let tree = |id: &str| {
+        single_line(
+            git,
+            &root,
+            &["rev-parse", "--verify", &format!("{id}^{{tree}}")],
+        )
+    };
+    if head != manifest.tip
+        || single_line(git, &root, &["write-tree"])?
+            != tree(manifest.staged.as_ref().unwrap_or(&manifest.tip))?
+        || write_worktree_tree(git, &root, &head, &common)? != tree(&manifest.snapshot)?
+    {
+        return Err(HandoffError::new(
+            HandoffRefusal::DestinationDirty,
+            "The checkout changed after the handoff snapshot.",
+        ));
+    }
+    Ok(())
+}

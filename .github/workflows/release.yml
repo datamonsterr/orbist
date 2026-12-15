@@ -77,6 +77,8 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
       - run: cargo test --locked -p xtask --test n08_installers
+        env:
+          ORBIST_INSTALLER_MIRROR: ${{ vars.ORBIST_INSTALLER_MIRROR }}
       - run: cargo build --release --locked -p orbist-desktop
       - name: Import the Apple signing identity
         if: needs.check.outputs.signed == 'true' && matrix.os == 'macos'

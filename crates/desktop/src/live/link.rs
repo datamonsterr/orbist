@@ -153,7 +153,7 @@ enum Job {
     Changed,
     Retry,
     Rejoin(PathBuf),
-    EditSystem1(LocalRequest, Sender<Result<(), String>>),
+    Request(LocalRequest, Sender<Result<LocalReply, String>>),
     Settle(Sender<()>),
     Stop(Sender<()>),
 }
@@ -185,8 +185,8 @@ impl Worker {
                     }
                     self.restart();
                 }
-                Ok(Job::EditSystem1(request, done)) => {
-                    let result = self.edit_system1(&request);
+                Ok(Job::Request(request, done)) => {
+                    let result = self.request(&request);
                     done.send(result).ok();
                     continue;
                 }
@@ -210,19 +210,29 @@ impl Worker {
         }
     }
 
-    fn edit_system1(&mut self, request: &LocalRequest) -> Result<(), String> {
+    fn request(&mut self, request: &LocalRequest) -> Result<LocalReply, String> {
         let Some(socket) = self.socket.clone() else {
             return Err(tr!("The Orbist service is not connected").to_owned());
         };
         match call(&socket, request) {
-            Ok(LocalReply::System1(snapshot) | LocalReply::System1Conflict(snapshot)) => {
+            Ok(LocalReply::Refused { reason }) => Err(reason),
+            Ok(LocalReply::System1(snapshot) | LocalReply::System1Conflict(snapshot))
+                if matches!(request, LocalRequest::EditSystem1 { .. }) =>
+            {
                 let mut mirror = held(&self.mirror);
                 mirror.system1 = Some(snapshot);
                 mirror.version += 1;
-                Ok(())
+                Ok(LocalReply::Done)
             }
-            Ok(LocalReply::Refused { reason }) => Err(reason),
-            Ok(_) => Err(tr!("The Orbist service sent an unexpected reply").to_owned()),
+            Ok(_) if matches!(request, LocalRequest::EditSystem1 { .. }) => {
+                Err(tr!("The Orbist service sent an unexpected reply").to_owned())
+            }
+            Ok(reply) => {
+                if matches!(request, LocalRequest::Keyed { .. }) {
+                    self.sync().map_err(|error| error.to_string())?;
+                }
+                Ok(reply)
+            }
             Err(error) => {
                 self.socket = None;
                 let mut mirror = held(&self.mirror);
@@ -493,12 +503,16 @@ impl Link {
     }
 
     pub(super) fn edit_system1(&self, request: LocalRequest) -> Result<(), String> {
+        self.request(request).map(drop)
+    }
+
+    pub(super) fn request(&self, request: LocalRequest) -> Result<LocalReply, String> {
         if self.mirror().state != State::Connected {
             return Err(tr!("The Orbist service is not connected").to_owned());
         }
         let (done, reply) = channel();
         self.jobs
-            .send(Job::EditSystem1(request, done))
+            .send(Job::Request(request, done))
             .map_err(|error| error.to_string())?;
         reply.recv().map_err(|error| error.to_string())?
     }

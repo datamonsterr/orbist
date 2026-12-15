@@ -29,5 +29,8 @@ fn skip_is_durable_and_stale_choices_leave_the_live_view_unchanged() {
     assert_eq!(home.cloud(), Some(current.clone()));
     drop(home);
     let reopened = Served::new(folder.path(), Programs::none());
-    assert_eq!(reopened.cloud().expect("saved identity").identity, current.identity);
+    assert_eq!(
+        reopened.cloud().expect("saved identity").identity,
+        current.identity
+    );
 }

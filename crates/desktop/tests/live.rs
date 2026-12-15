@@ -704,7 +704,6 @@ fn stale_reply_cannot_overwrite_the_winner(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-#[ignore = "pending I02-E18"]
 fn refresh_cannot_retarget_a_typed_reply(cx: &mut TestAppContext) {
     send_old_reply(cx, true);
 }
@@ -750,7 +749,6 @@ fn a_project_draft_survives_service_loss_in_the_open_window(cx: &mut TestAppCont
 }
 
 #[gpui::test]
-#[ignore = "pending N01-E23"]
 fn a_delayed_click_does_not_open_a_replacement_question(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());

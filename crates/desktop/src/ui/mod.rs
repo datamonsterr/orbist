@@ -1170,8 +1170,20 @@ impl Shell {
                 self.changes.insert(crew.key.clone(), change);
             }
         }
+        let reply_target = |shell: &Self| {
+            shell.current_card().map(|card| {
+                let update = shell.workspace.card_update(&card.id).map(str::to_owned);
+                (card.id, update)
+            })
+        };
+        let previous = reply_target(self);
+        self.deck
+            .retain_replies(|id| self.workspace.card_update(id) == workspace.card_update(id));
         self.workspace = workspace;
         self.session.repair_focus(self.workspace.as_ref());
+        if self.session.overlay() == Some(&Overlay::Cards) && previous != reply_target(self) {
+            self.load_reply(window, cx);
+        }
         if !self.resumed
             && let Some(resume) = self.workspace.resume()
         {

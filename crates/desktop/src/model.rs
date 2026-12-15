@@ -372,6 +372,10 @@ pub trait Workspace {
         Vec::new()
     }
 
+    fn card_update(&self, _id: &str) -> Option<&str> {
+        None
+    }
+
     fn deck(&self, id: &str) -> Vec<Card> {
         self.cards(id).into_iter().map(crew_card).collect()
     }

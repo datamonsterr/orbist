@@ -273,7 +273,7 @@ class AutopilotTests(unittest.TestCase):
             if finding.get("journey_id") == "J02":
                 finding["failure_class"] = "environment"
         rpath.write_text(json.dumps(data))
-        skipped = plan_next_actions(self.round_dir, gh_prs_fn=lambda _: [])
+        skipped = plan_next_actions(self.round_dir, gh_issues_fn=lambda _: [], gh_prs_fn=lambda _: [])
         self.assertFalse([a for a in skipped["actions"] if a["kind"] == "spawn"])
 
         # Keep cap coverage with eligible product changes requiring journey updates.
@@ -287,7 +287,7 @@ class AutopilotTests(unittest.TestCase):
         plan = plan_next_actions(
             self.round_dir,
             tested_branch="datamonsterr/build-everything",
-            gh_issues_fn=lambda _repo: self.fail("should use round.json filed_issues map"),
+            gh_issues_fn=lambda _: [{"number": 22, "state": "OPEN"}],
             gh_prs_fn=lambda _repo: [],
         )
         self.assertEqual(plan["phase"], "fix")
@@ -317,12 +317,25 @@ class AutopilotTests(unittest.TestCase):
         plan2 = plan_next_actions(
             self.round_dir,
             tested_branch="datamonsterr/build-everything",
-            gh_issues_fn=lambda _repo: self.fail("should use round.json filed_issues map"),
+            gh_issues_fn=lambda _: [{"number": 22, "state": "OPEN"}],
             gh_prs_fn=lambda _repo: open_prs,
         )
         self.assertEqual(plan2["phase"], "fix")
         self.assertEqual([a["role"] for a in plan2["actions"]], ["journey-repair", "journey-repair"])
         self.assertEqual(plan2["waiting_on_prs"], ["#19"])
+
+    def test_fix_refreshes_closed_and_duplicate_issues(self):
+        data = {"branch": "main", "tier": "containers",
+                "filed_issues": {"round_issue_number": 54, "issues": [
+                    {"number": n, "state": "OPEN"} for n in (55, 56, 57)]},
+                "findings": [{"kind": "bug", "duplicate_of": n, "journey_id": "J01"}
+                             for n in (55, 56, 57)]}
+        (self.round_dir / "round.json").write_text(json.dumps(data))
+        issues = [{"number": 55, "state": "OPEN"}, {"number": 56, "state": "CLOSED", "stateReason": "DUPLICATE"},
+                  {"number": 57, "state": "closed"}]
+        plan = plan_next_actions(self.round_dir, goals=[], repo="owner/repo",
+                                 gh_issues_fn=lambda _: issues, gh_prs_fn=lambda _: [])
+        self.assertEqual([a["name"] for a in plan["actions"]], ["fix-issue-55"])
 
     def test_phase3_gh_issue_list_fallback_when_no_issue_map(self) -> None:
         self._copy_merged()
@@ -378,7 +391,7 @@ class AutopilotTests(unittest.TestCase):
 
         def plan():
             (self.round_dir / "round.json").write_text(json.dumps(data))
-            return plan_next_actions(self.round_dir, goals=[], repo="owner/repo", gh_prs_fn=lambda _: prs)
+            return plan_next_actions(self.round_dir, goals=[], repo="owner/repo", gh_issues_fn=lambda _: [], gh_prs_fn=lambda _: prs)
 
         result = plan()
         self.assertEqual(result, plan())
@@ -390,7 +403,7 @@ class AutopilotTests(unittest.TestCase):
             self.assertEqual(run["kind"], "run")
             self.assertEqual(run["depends_on"], [] if run is first else [report["name"]])
             cmd = run["cmd"]
-            self.assertEqual(cmd[:7], [str(SCRIPTS_DIR / "run-round"), "--pr", number,
+            self.assertEqual(cmd[:9], [str(SCRIPTS_DIR / "run-round"), "--artifacts", "ci", "--pr", number,
                                       "--rerun-failed", str(self.round_dir), "--only", only])
             slug = cmd[cmd.index("--round-id") + 1]
             self.assertRegex(slug, r"^[a-z0-9-]+$")
@@ -459,6 +472,7 @@ class AutopilotTests(unittest.TestCase):
         verify = plan_next_actions(
             self.round_dir,
             tested_branch="datamonsterr/build-everything",
+            gh_issues_fn=lambda _: [],
             gh_prs_fn=lambda _: [merged_repair, open_fix],
         )
         self.assertEqual(verify["phase"], "verify-fix")
@@ -477,7 +491,7 @@ class AutopilotTests(unittest.TestCase):
         # Rerun completion still leaves a UX decision outstanding.
         data["rerun_completed"] = True
         rpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
-        waiting = plan_next_actions(self.round_dir, gh_prs_fn=lambda _: merged_prs)
+        waiting = plan_next_actions(self.round_dir, gh_issues_fn=lambda _: [], gh_prs_fn=lambda _: merged_prs)
         self.assertEqual(waiting["phase"], "waiting")
         self.assertEqual(waiting["actions"], [])
         self.assertEqual(waiting["reasons"], ["needs-decision #23"])

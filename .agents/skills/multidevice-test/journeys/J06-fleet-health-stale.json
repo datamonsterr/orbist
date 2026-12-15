@@ -118,6 +118,7 @@
       "id": "drop-worker-network",
       "action": "netfault",
       "host": "worker",
+      "peer": "coordinator",
       "description": "Partition worker from coordinator to induce stale telemetry reading.",
       "args": ["drop-peer", "{coordinator_ip}"],
       "ttl": 600
@@ -126,6 +127,7 @@
       "id": "restore-worker-network",
       "action": "netfault",
       "host": "worker",
+      "peer": "coordinator",
       "description": "Clear partition so worker can return to live telemetry.",
       "args": ["clear"]
     },

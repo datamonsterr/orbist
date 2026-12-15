@@ -12,6 +12,8 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .workspace import has_bin, workspace_packages
+
 REQUIRED_CASES: tuple[str, ...] = (
     "I07",
     "N02",
@@ -238,6 +240,13 @@ def parse_acceptance_map(acceptance_path: Path) -> dict[str, dict[str, Any]]:
     if not acceptance_path.is_file():
         return cases
 
+    root = acceptance_path.parent.parent
+    headless_dirs = [
+        (path.relative_to(root).as_posix() + "/" if path != root else "../src/")
+        for path, manifest in workspace_packages(root)
+        if manifest.get("package", {}).get("name") == "orbist-headless"
+        or has_bin(manifest, "orbist-headless")
+    ]
     text = acceptance_path.read_text(encoding="utf-8")
     for line in text.splitlines():
         match = _CASE_ROW_RE.match(line.strip())
@@ -255,6 +264,7 @@ def parse_acceptance_map(acceptance_path: Path) -> dict[str, dict[str, Any]]:
             or "tests.rs" in lnk["target"]
             or "test" in lnk["target"].lower()
             or "headless" in lnk["target"]
+            or any(directory in lnk["target"] for directory in headless_dirs)
             or "fleet" in lnk["target"]
             or "sim" in lnk["target"]
         ]
@@ -264,7 +274,7 @@ def parse_acceptance_map(acceptance_path: Path) -> dict[str, dict[str, Any]]:
         has_substantive_tests = len(test_links) >= 2 or any(
             marker in evidence_col
             for marker in (
-                "crates/headless/",
+                *headless_dirs,
                 "crates/fleet/",
                 "crates/sim/",
                 "crates/engine/tests/",

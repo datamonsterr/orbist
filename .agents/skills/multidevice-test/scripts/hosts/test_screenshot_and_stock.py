@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import importlib.machinery
 import importlib.util
+import json
 from pathlib import Path
 import sys
 import tempfile
@@ -40,53 +41,37 @@ class TestScreenshotDiscovery(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.mod.parse_args(["tophost", "/tmp/out.png"])
 
-    def test_discovers_grim_on_wayland(self) -> None:
-        out = Path("/tmp/shot.png")
-        tool, argv, env = self.mod.discover_desktop_tool(
-            out,
-            which=lambda t: f"/usr/bin/{t}" if t in ("grim", "import") else None,
-            env={"WAYLAND_DISPLAY": "wayland-1"},
-        )
-        self.assertEqual(tool, "grim")
-        self.assertEqual(argv, ["/usr/bin/grim", str(out)])
-        self.assertEqual(env["WAYLAND_DISPLAY"], "wayland-1")
+    def test_only_stable_orbist_window_is_saved(self):
+        window = {"class": "orbist", "mapped": True, "at": [10, 20], "size": [800, 600], "address": "0xab"}
+        def grim(argv, **kwargs):
+            self.assertEqual(argv[:3], ["grim", "-g", "10,20 800x600"])
+            Path(argv[-1]).write_bytes(b"window")
+            return {"exit_code": 0}
 
-    def test_prefers_x11_tool_when_only_display_set(self) -> None:
-        out = Path("/tmp/shot.png")
-        with tempfile.TemporaryDirectory() as empty_rt:
-            tool, argv, env = self.mod.discover_desktop_tool(
-                out,
-                which=lambda t: f"/usr/bin/{t}" if t in ("grim", "gnome-screenshot", "import") else None,
-                env={"DISPLAY": ":0"},
-                runtime_dir=Path(empty_rt),
-            )
-            self.assertEqual(tool, "gnome-screenshot")
-            self.assertEqual(argv, ["/usr/bin/gnome-screenshot", "-f", str(out)])
-            self.assertEqual(env["DISPLAY"], ":0")
-
-    def test_discovers_imagemagick_import_fallback(self) -> None:
-        out = Path("/tmp/shot.png")
-        with tempfile.TemporaryDirectory() as empty_rt:
-            tool, argv, _ = self.mod.discover_desktop_tool(
-                out,
-                which=lambda t: "/usr/bin/import" if t == "import" else None,
-                env={"DISPLAY": ":0"},
-                runtime_dir=Path(empty_rt),
-            )
-            self.assertEqual(tool, "import")
-            self.assertEqual(argv, ["/usr/bin/import", "-window", "root", str(out)])
-
-    def test_returns_none_when_no_tools_available(self) -> None:
-        out = Path("/tmp/shot.png")
-        with tempfile.TemporaryDirectory() as empty_rt:
-            tool, argv, _ = self.mod.discover_desktop_tool(
-                out,
-                which=lambda _: None,
-                env={},
-                runtime_dir=Path(empty_rt),
-            )
-            self.assertIsNone(tool)
-            self.assertIsNone(argv)
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            mock.patch.object(lib, "thinkbook_env", return_value={}),
+            mock.patch.object(self.mod, "_hypr_endpoint"),
+            mock.patch.object(self.mod, "_hypr_request") as request,
+            mock.patch.object(lib, "run_cmd", side_effect=grim) as run,
+            mock.patch.object(lib, "fail_json", side_effect=SystemExit) as fail,
+        ):
+            out = Path(tmp) / "test.png"
+            for invalid in [{}, dict(window, **{"class": "terminal"}), dict(window, hidden=True),
+                            dict(window, fullscreen=2), dict(window, size=[0, 0])]:
+                request.return_value = json.dumps(invalid)
+                with self.assertRaises(SystemExit):
+                    self.mod.capture_thinkbook(out)
+                self.assertIn("Refusing full-screen", fail.call_args.args[0])
+            run.assert_not_called()
+            request.side_effect = [json.dumps(window), json.dumps(dict(window, at=[1, 2]))]
+            with self.assertRaises(SystemExit):
+                self.mod.capture_thinkbook(out)
+            self.assertFalse(out.exists())
+            request.side_effect = [json.dumps(window)] * 2
+            self.mod.capture_thinkbook(out)
+            self.assertEqual(out.read_bytes(), b"window")
+            self.assertTrue(out.with_suffix(".png.capture.json").is_file())
 
 
 class TestStockContainers(unittest.TestCase):

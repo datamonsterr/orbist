@@ -198,6 +198,7 @@ impl Replica {
                 break;
             }
         }
+        orbist_trace::event!("fleet.election", "generation": self.node.generation(), "votes": votes.len(), "won": self.node.authority().is_some(), "behind": behind);
         self.election = Some(Election {
             deposed,
             votes,
@@ -215,7 +216,9 @@ impl Replica {
     }
 
     pub fn fence(&mut self, generation: u64) -> Result<FenceReceipt, ReplicaError> {
-        Ok(self.step(|node| node.fence(generation))??)
+        let result = self.step(|node| node.fence(generation))?;
+        orbist_trace::event!("fleet.fence", "generation": generation, "success": result.is_ok());
+        Ok(result?)
     }
 
     pub fn take_over(
@@ -223,7 +226,9 @@ impl Replica {
         takeover: Takeover,
         fence: Option<&Fence>,
     ) -> Result<u64, ReplicaError> {
-        Ok(self.step(|node| node.take_over(takeover, fence))??)
+        let result = self.step(|node| node.take_over(takeover, fence))?;
+        orbist_trace::event!("fleet.takeover", "success": result.is_ok());
+        Ok(result?)
     }
 
     pub fn hand_off(&mut self, target: &mut impl Follower) -> Result<(), ReplicaError> {
@@ -232,7 +237,9 @@ impl Replica {
             return Err(ReplicaError::Unreplicated);
         }
         let receipt = self.step(|node| node.release(target.id()))??;
-        match target.call(Request::AcceptHandoff(receipt)) {
+        let answer = target.call(Request::AcceptHandoff(receipt));
+        orbist_trace::event!("fleet.handoff", "success": matches!(answer, Some(Reply::Accepted(true))));
+        match answer {
             Some(Reply::Accepted(true)) => Ok(()),
             _ => Err(ReplicaError::Unreplicated),
         }
@@ -367,6 +374,9 @@ impl Replica {
         if let Err(error) = self.persist(before.commit()) {
             self.node = before;
             return Err(error);
+        }
+        if before.authority() != self.node.authority() || before.leader() != self.node.leader() {
+            orbist_trace::event!("fleet.authority", "generation": self.node.generation(), "leading": self.node.authority().is_some());
         }
         Ok(result)
     }

@@ -2,6 +2,7 @@ mod release;
 mod reuse;
 mod scenarios;
 mod snapshot;
+mod trace_coverage;
 mod verdicts;
 
 use std::env;
@@ -45,10 +46,11 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         [command, names @ ..] if command == "snapshot" => snapshot::capture(&root, names),
         [command] if command == "verdicts" => verdicts::check(&root),
         [command] if command == "release-boundary" => release::check(&root),
+        [command] if command == "trace-coverage" => trace_coverage::check(&root),
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary | trace-coverage | reuse [checkout]"
                 .to_owned(),
         ),
     }

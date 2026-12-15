@@ -46,32 +46,42 @@ pub fn start_attempt(journal: &mut impl Durable, task: &str) -> Result<(), Repli
         finished: false,
         resumed_in: 0,
     };
-    keep(journal, &known)
+    keep(journal, &known)?;
+    orbist_trace::event!("recovery.attempt_started", "task": task);
+    Ok(())
 }
 
 pub fn save_point(journal: &mut impl Durable, task: &str, point: &str) -> Result<(), ReplicaError> {
     start_attempt(journal, task)?;
     match tracked(journal, task)? {
-        Some(known) => keep(
-            journal,
-            &Interrupted {
-                point: Some(point.to_owned()),
-                ..known
-            },
-        ),
+        Some(known) => {
+            keep(
+                journal,
+                &Interrupted {
+                    point: Some(point.to_owned()),
+                    ..known
+                },
+            )?;
+            orbist_trace::event!("recovery.point_saved", "task": task);
+            Ok(())
+        }
         None => Ok(()),
     }
 }
 
 pub fn finish_attempt(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
     match tracked(journal, task)? {
-        Some(known) => keep(
-            journal,
-            &Interrupted {
-                finished: true,
-                ..known
-            },
-        ),
+        Some(known) => {
+            keep(
+                journal,
+                &Interrupted {
+                    finished: true,
+                    ..known
+                },
+            )?;
+            orbist_trace::event!("recovery.attempt_finished", "task": task);
+            Ok(())
+        }
         None => Ok(()),
     }
 }
@@ -104,13 +114,23 @@ pub fn interrupted(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaEr
 pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
     let start = service_starts(journal)?.len() - 1;
     match tracked(journal, task)? {
-        Some(known) => keep(
-            journal,
-            &Interrupted {
-                resumed_in: start,
-                ..known
-            },
-        ),
+        Some(known) => {
+            let has_point = known.point.is_some();
+            keep(
+                journal,
+                &Interrupted {
+                    resumed_in: start,
+                    ..known
+                },
+            )?;
+            orbist_trace::event!(
+                "recovery.dispatched",
+                "task": task,
+                "start": start,
+                "has_point": has_point,
+            );
+            Ok(())
+        }
         None => Ok(()),
     }
 }

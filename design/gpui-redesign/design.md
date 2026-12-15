@@ -110,14 +110,14 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 | Projects | One row per project with its delivery icon and waiting and working dots; Add project starts with a folder and goal. A folder can contain zero or more repositories. |
 | A project's page | Show instructions, specification location, quality, autonomy and priority. Show delivery only for repositories. |
 | Intelligence | Each row shows the account’s current holder, eligible computers, plan, per-pool quota bars with pace ticks, `Use on`, `Reserve for interactive`, concurrency cap, cooldown and one ⋯ menu. Group rows by provider with a `Spread` / `One at a time` toggle and `Import existing sign-ins`. |
-| Models and routing | The four levels drawn as the crew solids; routing mode Active, Preview, Upstream; limits as inline fields. |
+| Models and routing | The four levels drawn as the crew solids; unified System 1 & Decisions (provider/fallback chain, skill routing, output compression, MCP tool pruning, terse instruction preset and standalone CLI hooks); routing mode Active, Preview, Upstream; limits as inline fields. |
 | Runbooks | Built-in runbooks as a tile grid with a switch each; "Make your own" as a dashed tile. |
 | Automation | One row per rule: trigger icon, name, project, next run, state; Pause all dims every dot. |
 | An automation rule | Setup reads as a sentence (When → What happens → Only if) over a seven-day run strip. |
 | Integrations | One row per service with a health dot and an action count; one chevron opens its actions. |
 | Secrets | A keyring banner, one row per secret with which crewmate may use it, and history as a small bar figure. |
 | Devices | A topology figure above the device rows; each device's actions behind ⋯; add a computer or a phone as tiles. The phone tile becomes the invite: QR, minutes left, the addresses a phone can be given by hand, Copy link (Alt+C), New code (Alt+N) and Revoke (Alt+X, in lava); ⌥ on macOS. Every address a phone can reach is listed. A paired phone is a device row with Remove. |
-| Usage | Three readouts, daily bars, where it went, per-model bars and recent tasks, all following the figure rules. |
+| Usage | Three readouts plus a System 1 savings strip (subscription tokens saved vs System 1 spend across Orbist and standalone CLI hooks), daily bars, where it went, per-model bars and recent tasks, all following the figure rules. |
 | Observe | A two-pane session viewer, only in development and alpha builds. |
 
 Boards: `Set-*`.

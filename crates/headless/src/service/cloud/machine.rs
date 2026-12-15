@@ -143,12 +143,12 @@ fn verify(
     let relative = std::path::PathBuf::from("profile.json");
     let file = setup::ensure_inside_workspace(&session.workspace, &relative).map_err(|_| FAILED)?;
     let expected = serde_json::to_vec(request).map_err(|_| FAILED)?;
-    let verified = std::fs::symlink_metadata(&file)
+    let profile_matches = std::fs::symlink_metadata(&file)
         .is_ok_and(|m| m.is_file() && m.len() == expected.len() as u64)
         && std::fs::read(file).is_ok_and(|bytes| bytes == expected);
     let mut verifier = setup::FsReadinessVerifier {
         versions: std::collections::BTreeMap::new(),
-        project_check: verified
+        project_check: profile_matches
             .then_some(())
             .ok_or_else(|| "Profile changed".to_owned()),
     };

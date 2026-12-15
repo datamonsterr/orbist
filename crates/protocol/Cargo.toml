@@ -8,6 +8,7 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+orbist-system1 = { path = "../system1" }
 base64 = "0.22"
 ed25519-dalek = "3"
 getrandom = "0.4"

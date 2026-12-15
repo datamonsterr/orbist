@@ -6098,6 +6098,7 @@ dependencies = [
  "orbist-protocol",
  "orbist-routing",
  "orbist-store",
+ "orbist-system1",
  "rustix",
  "secrecy",
  "semver",
@@ -6153,6 +6154,7 @@ dependencies = [
  "orbist-net",
  "orbist-protocol",
  "orbist-store",
+ "orbist-system1",
  "rcgen",
  "rmcp",
  "russh",
@@ -6231,6 +6233,7 @@ dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
  "orbist-domain",
+ "orbist-system1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6277,6 +6280,14 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "orbist-system1"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -11,6 +11,7 @@ workspace = true
 testing = []
 
 [dependencies]
+orbist-system1 = { path = "../system1" }
 anyhow = "1"
 orbist-mobile = { path = "../mobile" }
 aws-lc-rs = "1"

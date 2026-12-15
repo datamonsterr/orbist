@@ -2,6 +2,8 @@
 
 Use Git, Bash, Python 3 and rustup. Cargo reads [the toolchain pin](../rust-toolchain.toml) and [lockfile](../Cargo.lock). The gate needs no live accounts. On machines with the `heavy` limiter, prefix builds and checks with `heavy`.
 
+`scripts/check` runs `cargo --locked xtask scenarios --require-all --no-pending`. Every test referenced in `docs/edge-cases/` must exist, and no scenario may be marked pending.
+
 ## Orca and SO
 
 Open the checkout in Orca. Check `so status`, `so doctor`, `gh auth status` and `git ls-remote origin HEAD`. Reserve the coordinator in `orchestrator.reserved_accounts` and leave SO routing on auto. Keep provider, GitHub and Tailscale credentials in their device stores.

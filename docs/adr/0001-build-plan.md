@@ -38,7 +38,7 @@ Edge cases for every acceptance case are discovered before implementation and ke
 - any comment in Rust sources (line, block and doc comments);
 - an acceptance case without at least one passing scenario test in `crates/sim/tests/`;
 - an edge case in `docs/edge-cases/` without an existing test name;
-- ignored tests after the pending list for a case is emptied;
+- any scenario marked pending;
 - dependency licenses outside the allowed set.
 
 Workspace lints (`[workspace.lints]`) carry the Clippy denials so every crate inherits them.

@@ -37,12 +37,9 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         .map_err(|error| format!("Cannot resolve the workspace root: {error}"))?;
     match args {
         [command] if command == "no-comments" => no_comments(&root),
-        [command] if command == "scenarios" => scenarios::check(&root, false, false),
-        [command, flag] if command == "scenarios" && flag == "--require-all" => {
-            scenarios::check(&root, true, false)
-        }
-        [command, flag] if command == "scenarios" && flag == "--no-pending" => {
-            scenarios::check(&root, false, true)
+        [command, flags @ ..] if command == "scenarios" => {
+            let (require_all, no_pending) = scenario_flags(flags)?;
+            scenarios::check(&root, require_all, no_pending)
         }
         [command] if command == "engine-plan" => scenarios::engine_plan(&root),
         [command, names @ ..] if command == "snapshot" => snapshot::capture(&root, names),
@@ -51,10 +48,28 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all | --no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all] [--no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary | reuse [checkout]"
                 .to_owned(),
         ),
     }
+}
+
+fn scenario_flags(flags: &[OsString]) -> Result<(bool, bool), String> {
+    let mut require_all = false;
+    let mut no_pending = false;
+    for flag in flags {
+        match flag.to_str() {
+            Some("--require-all") if !require_all => require_all = true,
+            Some("--no-pending") if !no_pending => no_pending = true,
+            _ => {
+                return Err(format!(
+                    "Unknown or repeated scenarios flag: {}",
+                    flag.display()
+                ));
+            }
+        }
+    }
+    Ok((require_all, no_pending))
 }
 
 fn no_comments(root: &Path) -> Result<bool, String> {
@@ -137,6 +152,19 @@ fn comment_lines(source: &str) -> impl Iterator<Item = usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parses_scenario_flags_in_either_order() {
+        let parse =
+            |flags: &[&str]| scenario_flags(&flags.iter().map(OsString::from).collect::<Vec<_>>());
+        assert_eq!(parse(&[]), Ok((false, false)));
+        assert_eq!(parse(&["--require-all"]), Ok((true, false)));
+        assert_eq!(parse(&["--no-pending"]), Ok((false, true)));
+        assert_eq!(parse(&["--require-all", "--no-pending"]), Ok((true, true)));
+        assert_eq!(parse(&["--no-pending", "--require-all"]), Ok((true, true)));
+        assert!(parse(&["--require-all", "--require-all"]).is_err());
+        assert!(parse(&["--unknown"]).is_err());
+    }
 
     #[test]
     fn finds_line_block_and_doc_comments() {

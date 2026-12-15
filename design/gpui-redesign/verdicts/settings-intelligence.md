@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `c847b9a97848c9fc53141f2e0435b71f180a708b`
+Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
 
 1. Account menu (board: Paused has an off switch; Model slots, Spending budget, Allowance reader, Use on have right chevrons): plain rows without switch or chevrons. Minor.
 2. Menu first row (board: Make active highlighted): not highlighted. Minor.

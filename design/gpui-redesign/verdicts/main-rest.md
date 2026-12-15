@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 87
 Majors: 0
-Desktop tree: `c847b9a97848c9fc53141f2e0435b71f180a708b`
+Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
 
 1. Top bar (Main board: project menu, search, board, settings): Global / Orbist / Fieldnotes tabs with add and Ctrl+Tab, plus search, board, cards and settings icons with keycaps. design.md says tabs replace the pill and main actions carry keys. Severity: minor.
 2. Orbit (Main board): tesseract first mate with glow on a tilted ring, composer pill below. Fixture differs (one working pod, queued pod top-left, asking pod tethered to the input, failed pod dropped below, landed pod on the shelf). Sample data. Severity: minor.

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 82
 Majors: 0
-Desktop tree: `c847b9a97848c9fc53141f2e0435b71f180a708b`
+Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
 
 Design.md Settings opens Record/Remove/Reset in place on the chosen row; the capture does that (Search row) while the board shows it on every row.
 1. Command list differs from the board (Talk to your first mate with a key, Press the recommended choice, Make everything larger); push-to-talk row is disabled with "Voice input is not available yet". Severity: minor.

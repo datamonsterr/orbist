@@ -36,7 +36,56 @@ pub struct NativeLaunch {
     pub secret: Option<(&'static str, SecretString)>,
 }
 
+const ACTIONS: &str = "orbist";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ToolServer {
+    pub program: String,
+    pub arguments: Vec<String>,
+}
+
+impl ToolServer {
+    #[must_use]
+    pub fn acp(&self) -> Value {
+        json!({
+            "name": ACTIONS,
+            "command": self.program,
+            "args": self.arguments,
+            "env": [],
+        })
+    }
+}
+
 impl NativeLaunch {
+    pub fn serve(&mut self, harness: Harness, server: &ToolServer) {
+        match harness {
+            Harness::Claude => {
+                let mut servers = serde_json::Map::new();
+                servers.insert(
+                    ACTIONS.to_owned(),
+                    json!({ "command": server.program, "args": server.arguments }),
+                );
+                self.arguments.extend([
+                    "--mcp-config".to_owned(),
+                    json!({ "mcpServers": servers }).to_string(),
+                    "--allowedTools".to_owned(),
+                    format!("mcp__{ACTIONS}__approval_request"),
+                ]);
+            }
+            Harness::Codex => {
+                let command = Value::from(server.program.as_str());
+                let arguments = Value::from(server.arguments.clone());
+                self.arguments.extend([
+                    "-c".to_owned(),
+                    format!("mcp_servers.{ACTIONS}.command={command}"),
+                    "-c".to_owned(),
+                    format!("mcp_servers.{ACTIONS}.args={arguments}"),
+                ]);
+            }
+            _ => {}
+        }
+    }
+
     pub fn command(&self, programs: &Programs) -> io::Result<Command> {
         let program = programs
             .resolve(self.program)

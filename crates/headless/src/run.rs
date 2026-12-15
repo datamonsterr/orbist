@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use orbist_engine::execution::{self, Platform, Programs, service_unit};
+use orbist_engine::execution::{self, Platform, Programs, ToolServer, service_unit};
 use orbist_fleet::{
     Coordinator, CoordinatorError, Device, Durable, Link, Relay, Remote, Replica, ReplicaError,
     Replicated, SessionError, Tick, Topology, Watchdog, route, serve, serve_replica,
@@ -144,11 +144,15 @@ pub(crate) async fn run(
         .map_or_else(Programs::installed, |root| {
             Programs::confined(root.as_os_str(), root)
         });
+    let agents = Agents {
+        programs,
+        actions: actions(service_prefix, &directory)?,
+    };
     let port = node.port.unwrap_or(default_port);
     match node.kind {
         NodeKind::System => {
             let system = SystemNode::bind(LocalApi::system(), port).await?;
-            perform(TailscaleTransport::new(system), &directory, programs, task).await
+            perform(TailscaleTransport::new(system), &directory, agents, task).await
         }
         NodeKind::Embedded => {
             let embedded = EmbeddedNode::start(EmbeddedConfig {
@@ -158,25 +162,26 @@ pub(crate) async fn run(
                 port: if port == 0 { DEFAULT_PORT } else { port },
             })
             .await?;
-            perform(
-                TailscaleTransport::new(embedded),
-                &directory,
-                programs,
-                task,
-            )
-            .await
+            perform(TailscaleTransport::new(embedded), &directory, agents, task).await
         }
         NodeKind::Loopback => {
             let loopback = LoopbackNode::bind(loopback_identity(&node), port).await?;
-            perform(
-                TailscaleTransport::new(loopback),
-                &directory,
-                programs,
-                task,
-            )
-            .await
+            perform(TailscaleTransport::new(loopback), &directory, agents, task).await
         }
     }
+}
+
+fn actions(service_prefix: &[&str], directory: &Path) -> Result<ToolServer, RunError> {
+    let mut arguments: Vec<String> = service_prefix.iter().map(ToString::to_string).collect();
+    arguments.extend([
+        "mcp".to_owned(),
+        "--state".to_owned(),
+        std::path::absolute(directory)?.display().to_string(),
+    ]);
+    Ok(ToolServer {
+        program: std::env::current_exe()?.display().to_string(),
+        arguments,
+    })
 }
 
 fn loopback_identity(node: &NodeArgs) -> PeerIdentity {
@@ -191,7 +196,7 @@ fn loopback_identity(node: &NodeArgs) -> PeerIdentity {
 async fn perform<N>(
     transport: TailscaleTransport<N>,
     directory: &Path,
-    programs: Programs,
+    agents: Agents,
     task: Task,
 ) -> Result<(), RunError>
 where
@@ -211,17 +216,24 @@ where
                 let home = Home {
                     coordinator,
                     directory,
-                    programs,
+                    agents,
                     standbys: Vec::new(),
                 };
                 coordinate(transport.as_ref(), home, offers, None).await
             } else {
-                replicate(transport, directory, programs, offers, standbys, witness).await
+                replicate(transport, directory, agents, offers, standbys, witness).await
             }
         }
-        Task::Follow { home, peers } => follow(transport, directory, programs, home, peers).await,
+        Task::Follow { home, peers } => follow(transport, directory, agents, home, peers).await,
         Task::Work { offer, once } => {
-            work(transport.as_ref(), directory, &programs, *offer, once).await
+            work(
+                transport.as_ref(),
+                directory,
+                &agents.programs,
+                *offer,
+                once,
+            )
+            .await
         }
     }
 }
@@ -327,7 +339,7 @@ async fn beat<T: Transport + 'static>(
 async fn replicate<T>(
     transport: Arc<T>,
     directory: &Path,
-    programs: Programs,
+    agents: Agents,
     offers: Vec<Offer>,
     standbys: Vec<Peer>,
     witness: Option<Peer>,
@@ -362,7 +374,7 @@ where
     let home = Home {
         coordinator,
         directory,
-        programs,
+        agents,
         standbys: pinned,
     };
     let role = Replicating {
@@ -376,7 +388,7 @@ where
 async fn follow<T>(
     transport: Arc<T>,
     directory: &Path,
-    programs: Programs,
+    agents: Agents,
     home: Peer,
     mut others: Vec<Peer>,
 ) -> Result<(), RunError>
@@ -407,7 +419,7 @@ where
         let promoted = Home {
             coordinator: restore(transport.as_ref(), durable)?,
             directory,
-            programs: programs.clone(),
+            agents: agents.clone(),
             standbys,
         };
         let role = Replicating {
@@ -467,10 +479,16 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
     *unpinned = missing;
 }
 
+#[derive(Clone)]
+struct Agents {
+    programs: Programs,
+    actions: ToolServer,
+}
+
 struct Home<'a> {
     coordinator: Coordinator,
     directory: &'a Path,
-    programs: Programs,
+    agents: Agents,
     standbys: Vec<Peer>,
 }
 
@@ -483,7 +501,7 @@ async fn coordinate<T: Transport>(
     let Home {
         mut coordinator,
         directory,
-        programs,
+        agents,
         mut standbys,
     } = home;
     let mut pins = Vec::new();
@@ -497,8 +515,12 @@ async fn coordinate<T: Transport>(
             .to_token()?;
         println!("offer {} {token}", offer.name);
     }
-    let (mut service, mut reports) =
-        Service::start(&mut coordinator, directory.to_owned(), programs)?;
+    let (mut service, mut reports) = Service::start(
+        &mut coordinator,
+        directory.to_owned(),
+        agents.programs,
+        agents.actions,
+    )?;
     let mut calls = local::listen(directory, service.views())?;
     println!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());

@@ -89,7 +89,8 @@ pub use lease::{
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
-    Ask, Client, DriveError, NativeLaunch, Opening, Process, Turn, Wire, converse, native_launch,
+    Ask, Client, DriveError, NativeLaunch, Opening, Process, ToolServer, Turn, Wire, converse,
+    native_launch,
 };
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};

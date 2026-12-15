@@ -11,3 +11,5 @@ Pending approvals are stored with the home. A restarted agent that asks for the 
 The Unix socket limits the service to Linux and macOS. Windows would need a named pipe.
 
 `orbist-headless mcp --agent <task>` serves the Orbist actions over stdio with the official [`rmcp`](https://crates.io/crates/rmcp) SDK (Apache-2.0). It is a client of the local API, because only one process can open the home. The service, not the MCP process, decides which tools an agent is offered and refuses the rest.
+
+The service names that command in every native launch: `--mcp-config` for Claude, `mcp_servers` overrides for Codex and `mcpServers` in the ACP session. Claude gets `approval_request` pre-allowed so asking for approval does not itself need approval; the other actions stay under the harness permission mode. Pi takes no MCP servers.

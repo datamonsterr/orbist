@@ -1,8 +1,8 @@
 use std::{cell::RefCell, collections::VecDeque, io, path::Path};
 
 use orbist_engine::execution::{
-    Ask, Client, DriveError, Harness, Opening, Turn, Wire, converse, native_launch, pi_launch,
-    prepare_pi_home,
+    Ask, Client, DriveError, Harness, Opening, ToolServer, Turn, Wire, converse, native_launch,
+    pi_launch, prepare_pi_home,
 };
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -397,5 +397,72 @@ fn a_permission_request_is_answered_the_way_the_client_decides() -> Result<(), D
             [("execute".to_owned(), "cargo publish".to_owned())]
         );
     }
+    Ok(())
+}
+
+fn actions() -> ToolServer {
+    ToolServer {
+        program: "/opt/orbist".to_owned(),
+        arguments: vec!["mcp".to_owned(), "--agent".to_owned(), "t1".to_owned()],
+    }
+}
+
+fn served(harness: Harness) -> Vec<String> {
+    let mut launch = native_launch(harness, Path::new("/roots/d"));
+    if let Some(launch) = &mut launch {
+        launch.serve(harness, &actions());
+    }
+    launch.map_or_else(Vec::new, |launch| launch.arguments)
+}
+
+#[test]
+fn claude_and_codex_launches_name_the_actions_server() {
+    let claude = served(Harness::Claude);
+    let config = claude
+        .iter()
+        .position(|argument| argument == "--mcp-config")
+        .and_then(|at| claude.get(at + 1))
+        .and_then(|config| serde_json::from_str::<Value>(config).ok());
+    assert_eq!(
+        config,
+        Some(json!({ "mcpServers": { "orbist": {
+            "command": "/opt/orbist",
+            "args": ["mcp", "--agent", "t1"],
+        } } }))
+    );
+    assert!(claude.ends_with(&[
+        "--allowedTools".to_owned(),
+        "mcp__orbist__approval_request".to_owned()
+    ]));
+    assert!(served(Harness::Codex).ends_with(&[
+        "-c".to_owned(),
+        r#"mcp_servers.orbist.command="/opt/orbist""#.to_owned(),
+        "-c".to_owned(),
+        r#"mcp_servers.orbist.args=["mcp","--agent","t1"]"#.to_owned(),
+    ]));
+}
+
+#[test]
+fn an_acp_session_opens_with_the_actions_server() -> Result<(), DriveError> {
+    let servers = [actions().acp()];
+    let mut wire = Recorded::new(AGY);
+    let opening = Opening {
+        servers: &servers,
+        ..Opening::in_directory(Path::new("/fixture/work"))
+    };
+    converse(Harness::Antigravity, &mut wire, &opening, "hi")?;
+    let opened = wire
+        .sent
+        .iter()
+        .find(|message| message["method"] == "session/new");
+    assert_eq!(
+        opened.map(|message| message["params"]["mcpServers"].clone()),
+        Some(json!([{
+            "name": "orbist",
+            "command": "/opt/orbist",
+            "args": ["mcp", "--agent", "t1"],
+            "env": [],
+        }]))
+    );
     Ok(())
 }

@@ -105,18 +105,20 @@ fn project(category: Category, source: &Value, scrub: &Scrubber) -> Result<Value
     Ok(Value::Object(out))
 }
 
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 struct Pending {
     operation: Id,
     categories: BTreeSet<Category>,
     sealed: Vec<u8>,
 }
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
 pub struct Sync {
     workspace: Id,
     destination: Destination,
     authority: u64,
+    #[serde(skip)]
     pub policy: SyncPolicy,
+    confirmed_categories: BTreeSet<Category>,
     pub stalled: Option<Reason>,
     pending: Option<Pending>,
     last: Option<(u64, u64)>,
@@ -129,6 +131,7 @@ impl Sync {
             workspace,
             authority: 1,
             policy: SyncPolicy::default(),
+            confirmed_categories: BTreeSet::new(),
             stalled: None,
             pending: None,
             last: None,
@@ -228,7 +231,61 @@ impl Sync {
         self.stalled = result.err();
         result?;
         self.last = Some((revision, now));
-        self.pending = None;
+        self.confirmed_categories = self.pending.take().ok_or(Reason::Invalid)?.categories;
         Ok(())
+    }
+}
+
+pub struct SyncState {
+    pub destination: Destination,
+    pub categories: Vec<Category>,
+    pub last: Option<(u64, u64)>,
+    pub stalled: Option<Reason>,
+    pub pending: u64,
+}
+
+impl Sync {
+    #[must_use]
+    pub fn status(&self) -> SyncState {
+        SyncState {
+            destination: self.destination,
+            categories: self
+                .pending
+                .as_ref()
+                .map_or(&self.confirmed_categories, |p| &p.categories)
+                .iter()
+                .copied()
+                .collect(),
+            last: self.last,
+            stalled: self.stalled,
+            pending: u64::from(self.pending.is_some()),
+        }
+    }
+
+    pub fn save(&self, keys: &Custody, path: &std::path::Path) -> Result<(), Reason> {
+        if self.workspace != keys.pin().workspace {
+            return Err(Reason::Denied);
+        }
+        let record = keys.protect_local(&serde_json::to_vec(self).map_err(|_| Reason::Invalid)?)?;
+        restore::staged_file(path, &record)?
+            .persist(path)
+            .map_err(|_| Reason::Unavailable)?;
+        Ok(())
+    }
+
+    pub fn resume(
+        keys: &Custody,
+        path: &std::path::Path,
+        destination: Destination,
+        policy: SyncPolicy,
+    ) -> Result<Self, Reason> {
+        let bytes = std::fs::read(path).map_err(|_| Reason::Unavailable)?;
+        let mut sync: Self =
+            serde_json::from_slice(&keys.read_local(&bytes)?).map_err(|_| Reason::Corrupt)?;
+        if sync.workspace != keys.pin().workspace || sync.destination != destination {
+            return Err(Reason::Denied);
+        }
+        sync.policy = policy;
+        Ok(sync)
     }
 }

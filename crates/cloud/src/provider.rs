@@ -57,7 +57,9 @@ impl Capability {
         Self::Push,
     ];
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(
+    Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, serde::Serialize, serde::Deserialize,
+)]
 pub enum Binding {
     Session,
     Worker,

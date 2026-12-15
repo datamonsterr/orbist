@@ -63,7 +63,7 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>, Reason> {
     }
 }
 
-fn staged_file(path: &Path, data: &[u8]) -> Result<NamedTempFile, Reason> {
+pub(super) fn staged_file(path: &Path, data: &[u8]) -> Result<NamedTempFile, Reason> {
     let mut staged = NamedTempFile::new_in(path.parent().ok_or(Reason::Invalid)?)
         .map_err(|_| Reason::Unavailable)?;
     staged

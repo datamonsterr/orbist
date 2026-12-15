@@ -17,7 +17,9 @@ pub(crate) fn random<const N: usize>() -> [u8; N] {
     buf
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
+#[derive(
+    Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug, serde::Serialize, serde::Deserialize,
+)]
 pub struct Recipient([u8; 32]);
 
 impl Recipient {
@@ -328,5 +330,79 @@ impl Custody {
             return Err(Reason::Stale);
         }
         Ok(())
+    }
+}
+
+impl Custody {
+    pub fn vault_record(&self) -> Result<Zeroizing<Vec<u8>>, Reason> {
+        let metadata =
+            serde_json::to_vec(&(self.workspace, self.epoch, self.recovery, &self.devices))
+                .map_err(|_| Reason::Invalid)?;
+        let mut bytes = Zeroizing::new(Vec::with_capacity(64 + metadata.len()));
+        bytes.extend_from_slice(self.signer.as_bytes());
+        bytes.extend_from_slice(self.key.as_ref());
+        bytes.extend(metadata);
+        Ok(bytes)
+    }
+
+    pub fn from_vault(pin: Pin, bytes: &[u8]) -> Result<Self, Reason> {
+        let (keys, metadata) = bytes.split_at_checked(64).ok_or(Reason::Locked)?;
+        let (workspace, epoch, recovery, devices): (Id, u64, Recipient, BTreeSet<Recipient>) =
+            serde_json::from_slice(metadata).map_err(|_| Reason::Corrupt)?;
+        let signer = SigningKey::from_bytes(keys[..32].try_into().map_err(|_| Reason::Locked)?);
+        if workspace != pin.workspace
+            || signer.verifying_key() != pin.signer
+            || epoch == 0
+            || devices.len() > 256
+            || devices.contains(&recovery)
+        {
+            return Err(Reason::Denied);
+        }
+        Ok(Self {
+            workspace,
+            epoch,
+            recovery,
+            devices,
+            signer,
+            key: Zeroizing::new(keys[32..].try_into().map_err(|_| Reason::Locked)?),
+        })
+    }
+
+    fn local_cipher(&self) -> XChaCha20Poly1305 {
+        let key = Sha256::new()
+            .chain_update(b"orbist-sync-local-key-v1")
+            .chain_update(self.signer.as_bytes())
+            .finalize();
+        XChaCha20Poly1305::new((&key[..]).into())
+    }
+    pub fn protect_local(&self, bytes: &[u8]) -> Result<Vec<u8>, Reason> {
+        let nonce: [u8; 24] = random();
+        let mut record = nonce.to_vec();
+        record.extend(
+            self.local_cipher()
+                .encrypt(
+                    (&nonce).into(),
+                    Payload {
+                        msg: bytes,
+                        aad: b"orbist-sync-state-v1",
+                    },
+                )
+                .map_err(|_| Reason::Corrupt)?,
+        );
+        Ok(record)
+    }
+
+    pub fn read_local(&self, record: &[u8]) -> Result<Zeroizing<Vec<u8>>, Reason> {
+        let (nonce, msg) = record.split_at_checked(24).ok_or(Reason::Corrupt)?;
+        self.local_cipher()
+            .decrypt(
+                nonce.into(),
+                Payload {
+                    msg,
+                    aad: b"orbist-sync-state-v1",
+                },
+            )
+            .map(Zeroizing::new)
+            .map_err(|_| Reason::Corrupt)
     }
 }

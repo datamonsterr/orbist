@@ -6,7 +6,9 @@ pub use migration::*;
 pub use provider::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize,
+)]
 #[error("{self:?}")]
 pub enum Reason {
     #[error("Managed {0:?} limit reached")]

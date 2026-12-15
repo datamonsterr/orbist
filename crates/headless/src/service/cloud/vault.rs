@@ -21,14 +21,14 @@ pub(super) const DIR: &str = "personal-cloud";
 const WORKSPACE: &str = "personal-cloud";
 const LOCAL: &str = "local";
 
-pub(super) struct Vault {
+pub struct Vault {
     base: PathBuf,
     device: PrivateKey,
     pub(super) kit: Option<zeroize::Zeroizing<[u8; 32]>>,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-pub(super) struct Member {
+pub struct Member {
     pub(super) id: Id,
     pub(super) name: String,
     pub(super) recipient: Recipient,
@@ -150,12 +150,16 @@ fn custody(vault: &Vault, device: &PrivateKey) -> io::Result<Opened> {
 }
 
 fn store(path: &Path, destination: Destination, workspace: Id) -> io::Result<Store> {
-    if path.exists() {
-        Store::open(path, destination, workspace)
-    } else {
-        Store::create(path, destination, workspace)
+    if !path.exists() {
+        let partial = path.with_extension("partial");
+        match std::fs::remove_file(&partial) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        drop(Store::create(&partial, destination, workspace).map_err(custody_error)?);
+        std::fs::rename(&partial, path)?;
     }
-    .map_err(custody_error)
+    Store::open(path, destination, workspace).map_err(custody_error)
 }
 
 fn authority(vault: &Vault) -> io::Result<Authority> {

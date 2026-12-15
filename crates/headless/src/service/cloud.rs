@@ -49,8 +49,8 @@ pub struct Runtime {
     pub providers: Vec<(cloud::Service, cloud::Store)>,
     pub login: Option<Box<dyn cloud::OidcClient + Send>>,
     pub sync: Option<(Sync, cloud::Custody, PathBuf)>,
-    vault: Option<vault::Vault>,
-    members: Vec<vault::Member>,
+    pub vault: Option<vault::Vault>,
+    pub members: Vec<vault::Member>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

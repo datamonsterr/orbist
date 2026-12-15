@@ -1,3 +1,5 @@
+#[cfg(test)]
+mod fixtures;
 mod listen;
 pub(crate) mod push;
 #[cfg(test)]

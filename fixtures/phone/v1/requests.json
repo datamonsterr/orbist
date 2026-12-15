@@ -1,0 +1,104 @@
+[
+  {
+    "type": "join",
+    "body": {
+      "version": 1,
+      "code": "AAECAwQFBgcICQoLDA0ODw",
+      "name": "Pocket",
+      "system": "ios"
+    }
+  },
+  {
+    "type": "hello",
+    "body": {
+      "version": 1
+    }
+  },
+  {
+    "type": "view",
+    "body": {
+      "project": null
+    }
+  },
+  {
+    "type": "watch",
+    "body": {
+      "project": "project-1"
+    }
+  },
+  {
+    "type": "answer",
+    "body": {
+      "key": "5f0c",
+      "task": "task-1",
+      "question": "Which branch?",
+      "answer": "main"
+    }
+  },
+  {
+    "type": "decide",
+    "body": {
+      "key": "5f0c",
+      "card": "card-1",
+      "update": "update-1",
+      "answer": "Ship it"
+    }
+  },
+  {
+    "type": "message",
+    "body": {
+      "key": "5f0c",
+      "target": "global",
+      "text": "Publish the notes",
+      "photos": [
+        {
+          "data": "/9j/4A=="
+        }
+      ]
+    }
+  },
+  {
+    "type": "steer",
+    "body": {
+      "key": "5f0c",
+      "task": "task-1",
+      "message": "Keep it short"
+    }
+  },
+  {
+    "type": "stop",
+    "body": {
+      "key": "5f0c",
+      "task": "task-1"
+    }
+  },
+  {
+    "type": "continue",
+    "body": {
+      "key": "5f0c",
+      "task": "task-1"
+    }
+  },
+  {
+    "type": "push",
+    "body": {
+      "registration": {
+        "service": "fcm",
+        "token": "tttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt",
+        "environment": "production",
+        "grant": "1900000000.signature",
+        "key": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+        "withdrawals": true
+      }
+    }
+  },
+  {
+    "type": "push",
+    "body": {
+      "registration": null
+    }
+  },
+  {
+    "type": "leave"
+  }
+]

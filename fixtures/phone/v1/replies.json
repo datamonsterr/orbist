@@ -1,0 +1,142 @@
+[
+  {
+    "type": "welcome",
+    "body": {
+      "version": 1,
+      "computer": "desk"
+    }
+  },
+  {
+    "type": "view",
+    "body": {
+      "projects": [
+        {
+          "id": "project-1",
+          "name": "Notes",
+          "target": {
+            "project": 1
+          }
+        }
+      ],
+      "cards": [
+        {
+          "id": "card-0",
+          "task": "task-1",
+          "kind": "question",
+          "lead": "Ready to publish?",
+          "update": "update-1"
+        },
+        {
+          "id": "card-1",
+          "task": "task-1",
+          "kind": "approval",
+          "lead": "Ready to publish?",
+          "update": "update-1"
+        },
+        {
+          "id": "card-2",
+          "task": "task-1",
+          "kind": "outcome",
+          "lead": "Ready to publish?",
+          "update": "update-1"
+        }
+      ],
+      "tasks": [
+        {
+          "task": "task-0",
+          "project": "project-1",
+          "title": "Publish the notes",
+          "status": "queued",
+          "note": ""
+        },
+        {
+          "task": "task-1",
+          "project": "project-1",
+          "title": "Publish the notes",
+          "status": "asking",
+          "note": ""
+        },
+        {
+          "task": "task-2",
+          "project": "project-1",
+          "title": "Publish the notes",
+          "status": "working",
+          "note": ""
+        },
+        {
+          "task": "task-3",
+          "project": "project-1",
+          "title": "Publish the notes",
+          "status": "landed",
+          "note": ""
+        },
+        {
+          "task": "task-4",
+          "project": "project-1",
+          "title": "Publish the notes",
+          "status": "failed",
+          "note": ""
+        }
+      ],
+      "activity": [
+        {
+          "task": "task-1",
+          "message": "Published.",
+          "tokens": 120
+        }
+      ],
+      "moves": [
+        {
+          "source": "desk",
+          "target": "studio",
+          "step": "live_copy",
+          "receiver": "installing",
+          "status": "active"
+        }
+      ]
+    }
+  },
+  {
+    "type": "done"
+  },
+  {
+    "type": "accepted",
+    "body": {
+      "task": "task-1"
+    }
+  },
+  {
+    "type": "push_kept",
+    "body": {
+      "kept": true
+    }
+  },
+  {
+    "type": "refused",
+    "body": {
+      "code": "update",
+      "reason": "why"
+    }
+  },
+  {
+    "type": "refused",
+    "body": {
+      "code": "unpaired",
+      "reason": "why"
+    }
+  },
+  {
+    "type": "refused",
+    "body": {
+      "code": "invite",
+      "reason": "why"
+    }
+  },
+  {
+    "type": "refused",
+    "body": {
+      "code": "request",
+      "reason": "why"
+    }
+  }
+]

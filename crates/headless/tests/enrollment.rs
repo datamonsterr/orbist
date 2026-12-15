@@ -9,10 +9,10 @@ use std::{
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        Arc,
         mpsc::{Receiver, channel},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 #[path = "support/ports.rs"]
@@ -34,10 +34,14 @@ impl Running {
         if let Some(at) = skipped.iter().position(|line| line.starts_with(prefix)) {
             return skipped.remove(at)[prefix.len()..].to_owned();
         }
+        let deadline = Instant::now() + PATIENCE;
         loop {
+            let remaining = deadline
+                .checked_duration_since(Instant::now())
+                .unwrap_or_else(|| panic!("no line starting {prefix:?} before deadline"));
             let line = self
                 .lines
-                .recv_timeout(PATIENCE)
+                .recv_timeout(remaining)
                 .unwrap_or_else(|error| panic!("no line starting {prefix:?}: {error}"));
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
@@ -307,12 +311,13 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
 
 #[test]
 fn a_reserved_port_is_never_handed_out_again_while_members_start() {
-    let done = AtomicBool::new(false);
     let mut seen = BTreeSet::new();
     std::thread::scope(|scope| {
+        let running = Arc::new(());
         for _ in 0..16 {
-            scope.spawn(|| {
-                while !done.load(Ordering::Relaxed) {
+            let active = Arc::downgrade(&running);
+            scope.spawn(move || {
+                while active.strong_count() != 0 {
                     headless().arg("--version").output().unwrap();
                 }
             });
@@ -323,7 +328,7 @@ fn a_reserved_port_is_never_handed_out_again_while_members_start() {
                 (address, TcpListener::bind(address).map(drop))
             })
             .collect();
-        done.store(true, Ordering::Relaxed);
+        drop(running);
         for (address, bound) in outcomes {
             assert!(address.port() < EPHEMERAL_START, "{address}");
             assert!(seen.insert(address.port()), "{address}");

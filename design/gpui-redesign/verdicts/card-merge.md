@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 85
 Majors: 0
-Desktop tree: `05d7af751b6094b46eddf5a38144716cb2529eec`
+Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
 
 1. Whole card, Crd-Merge and design.md Merge: title carries the answer, risk radar top-right beside the Decision chip, FILES / LINES / CHECKS / RISK cells with meters, Why / What changed / Before-After columns, Discard / Keep for later / Merge when checks pass with Ctrl+Enter, ember-bordered "After merging, you need to", crew-starts and "Steps only you can do" strips. All present. Severity: none.
 2. Prior mismatch (card taller than the 900px window, strips clipped) is fixed: all three strips, the quick-action chips and the size switch now sit inside the frame. Severity: none.

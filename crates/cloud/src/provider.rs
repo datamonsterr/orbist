@@ -1,4 +1,7 @@
-use crate::{Id, Reason, Resource, Usage};
+use crate::{
+    ApprovedPlan, ApprovedPrune, Context, Copy, Digest, Id, Offer, Reason, Receipt, Resource,
+    SealedChunk, SealedManifest, Transition, Usage,
+};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -32,7 +35,7 @@ pub struct Destination {
     pub kind: ProviderKind,
     pub instance: Id,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Capability {
     Discovery,
     Sync,
@@ -159,6 +162,44 @@ pub trait Provider: Send + Sync {
     fn health(&self) -> Result<(), Reason>;
     fn summary(&self) -> Summary;
     fn offer(&self, capability: Capability) -> Effective;
+    fn kind(&self) -> ProviderKind {
+        self.destination().kind
+    }
+    fn inspect(&self, _: &Context) -> Result<Vec<Offer>, Reason> {
+        Ok(Capability::ALL
+            .into_iter()
+            .map(|capability| {
+                let offered = self.offer(capability);
+                Offer {
+                    capability,
+                    scopes: offered.scopes,
+                    limits: offered.limits,
+                    status: offered.status,
+                }
+            })
+            .collect())
+    }
+    fn head(&self, _: &Context) -> Result<Option<Copy>, Reason> {
+        Err(Reason::Unavailable)
+    }
+    fn put(&self, _: &Context, _: &SealedChunk) -> Result<Digest, Reason> {
+        Err(Reason::Unavailable)
+    }
+    fn get(&self, _: &Context, _: Digest) -> Result<SealedChunk, Reason> {
+        Err(Reason::Unavailable)
+    }
+    fn publish(&self, _: &Context, _: &SealedManifest) -> Result<Copy, Reason> {
+        Err(Reason::Unavailable)
+    }
+    fn transition(&self, _: &Context, _: &Transition) -> Result<Receipt, Reason> {
+        Err(Reason::Unavailable)
+    }
+    fn receipt(&self, _: &Context) -> Result<Option<Receipt>, Reason> {
+        Err(Reason::Unavailable)
+    }
+    fn prune(&self, _: &Context, _: &ApprovedPrune) -> Result<Usage, Reason> {
+        Err(Reason::Unavailable)
+    }
 }
 pub struct Service {
     destination: Destination,
@@ -359,56 +400,12 @@ pub trait UpgradeHost {
     fn restore(&mut self, snapshot: (u64, Vec<u8>));
 }
 
-macro_rules! provider {
-    ($kind:ident) => {
-        pub struct $kind(Service);
-        impl $kind {
-            #[must_use]
-            pub fn new(instance: Id) -> Self {
-                Self(Service::new(Destination {
-                    kind: ProviderKind::$kind,
-                    instance,
-                }))
-            }
+impl ApprovedPlan {
+    #[must_use]
+    pub fn plan(&self) -> Plan {
+        Plan {
+            selected: self.selected.iter().copied().collect(),
+            ..Plan::free()
         }
-        impl Provider for $kind {
-            fn destination(&self) -> Destination {
-                self.0.destination()
-            }
-            fn provision(
-                &mut self,
-                plan: &Plan,
-                platform: &mut dyn Platform,
-            ) -> Result<(), Reason> {
-                self.0.provision(plan, platform)
-            }
-            fn health(&self) -> Result<(), Reason> {
-                self.0.health()
-            }
-            fn summary(&self) -> Summary {
-                self.0.summary()
-            }
-            fn offer(&self, c: Capability) -> Effective {
-                self.0.offer(c)
-            }
-        }
-    };
-}
-provider!(Local);
-provider!(OrbistManaged);
-provider!(Cloudflare);
-provider!(Docker);
-impl Default for Local {
-    fn default() -> Self {
-        Self::new(Id::default())
-    }
-}
-impl OrbistManaged {
-    pub fn refresh(&mut self, account: &crate::Ledger) -> Result<(), Reason> {
-        self.0.limits = Resource::ALL
-            .into_iter()
-            .map(|r| account.usage(r))
-            .collect::<Result<_, _>>()?;
-        Ok(())
     }
 }

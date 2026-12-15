@@ -35,6 +35,14 @@ impl Resource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Month(u32);
 impl Month {
+    #[must_use]
+    pub fn raw(self) -> u32 {
+        self.0
+    }
+    #[must_use]
+    pub fn from_raw(raw: u32) -> Self {
+        Self(raw)
+    }
     pub fn new(year: u16, month: u8) -> Result<Self, Reason> {
         if !(1..=12).contains(&month) {
             return Err(Reason::Invalid);
@@ -48,7 +56,7 @@ pub enum Action {
     Prune,
     Wait,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Usage {
     pub resource: Resource,
     pub used: u64,

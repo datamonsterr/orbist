@@ -13,6 +13,7 @@ pub struct Subject {
     pub subject: String,
 }
 
+#[derive(Debug)]
 pub struct Claims {
     pub issuer: Issuer,
     pub audience: String,
@@ -25,6 +26,9 @@ pub struct Claims {
 pub trait OidcClient {
     fn authenticate(&self, issuer: Issuer, nonce: &[u8; 32]) -> Result<Claims, Reason>;
     fn discover(&self, subject: &Subject) -> Result<Vec<Id>, Reason>;
+    fn audience(&self, _: Issuer) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]

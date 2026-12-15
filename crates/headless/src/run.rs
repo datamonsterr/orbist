@@ -1,7 +1,7 @@
 use std::{
     env, io,
     net::SocketAddr,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
@@ -27,6 +27,7 @@ use crate::{
     loopback::LoopbackNode,
     mcp,
     phone::{self, Gate, Hosted, Posting, Whois},
+    remote,
     service::Service,
     staged::{Batch, Staged},
     state::{self, StateError},
@@ -127,6 +128,12 @@ pub(crate) async fn run(
                 witness,
             },
         ),
+        command @ (Command::AllowDesktop { .. }
+        | Command::ForgetDesktop { .. }
+        | Command::RemoteKey { .. }
+        | Command::RemoteJoin { .. }
+        | Command::RemoteLeave { .. }
+        | Command::Remote { .. }) => return desktop(command).await,
         Command::Standby(follower) | Command::Witness(follower) => {
             let (home, peers) = (follower.home, follower.peers);
             (follower.node, Task::Follow { home, peers })
@@ -154,6 +161,7 @@ pub(crate) async fn run(
         actions: actions(service_prefix, &directory)?,
         updater,
         phone: node.phone_listen,
+        remote: node.remote_listen,
         whois: None,
         relay: node
             .phone_relay
@@ -645,6 +653,7 @@ struct Agents {
     actions: ToolServer,
     updater: Option<Arc<Updater>>,
     phone: Option<SocketAddr>,
+    remote: Option<SocketAddr>,
     whois: Option<Whois>,
     relay: Option<Posting>,
 }
@@ -655,6 +664,37 @@ struct Home<'a> {
     directory: &'a Path,
     agents: Agents,
     standbys: Vec<Peer>,
+}
+
+async fn desktop(command: Command) -> Result<(), RunError> {
+    match command {
+        Command::AllowDesktop {
+            state,
+            fingerprint,
+            role,
+        } => ask_local(state, LocalRequest::AllowDesktop { fingerprint, role }).await,
+        Command::ForgetDesktop { state, fingerprint } => {
+            ask_local(state, LocalRequest::ForgetDesktop { fingerprint }).await
+        }
+        Command::RemoteKey { state } => {
+            println!("{}", remote::fingerprint(&state)?);
+            Ok(())
+        }
+        Command::RemoteJoin { state, link, ssh } => Ok(remote::join(&state, &link, ssh.chosen())?),
+        Command::RemoteLeave { state } => Ok(remote::leave(&state)?),
+        Command::Remote { state, .. } => Ok(remote::proxy(&state).await?),
+        _ => Ok(()),
+    }
+}
+
+async fn ask_local(state: Option<PathBuf>, request: LocalRequest) -> Result<(), RunError> {
+    let directory = state::directory(state, "coordinator")?;
+    match local::call(&directory, &request).await? {
+        LocalReply::Output(output) => println!("{output}"),
+        LocalReply::Refused { reason } => return Err(io::Error::other(reason).into()),
+        _ => {}
+    }
+    Ok(())
 }
 
 async fn coordinate<T: Transport>(
@@ -688,7 +728,14 @@ async fn coordinate<T: Transport>(
         agents.actions,
         batch,
     )?;
-    let mut calls = local::listen(directory, service.views())?;
+    let (callers, mut calls) = local::listen(directory, service.views())?;
+    let desktops = remote::Gate {
+        listen: agents.remote,
+        tailnet: transport.local_address().ip(),
+    };
+    desktops
+        .reach(directory, &coordinator, &callers, &mut service, None)
+        .await?;
     let gate = agents.whois.map(|whois| Gate {
         listen: agents.phone,
         tailnet: transport.local_address().ip(),
@@ -732,6 +779,11 @@ async fn coordinate<T: Transport>(
                     && phones.is_none()
                 {
                     phones = gate.open_on_request(directory, &mut service, &request).await;
+                }
+                let asked = Some(&request);
+                let reached = desktops.reach(directory, &coordinator, &callers, &mut service, asked);
+                if let Err(error) = reached.await {
+                    eprintln!("remote: cannot listen: {error}");
                 }
                 service.handle(&mut coordinator, request, reply);
                 continue;

@@ -2,7 +2,7 @@ use orbist_domain::projects::NavigationTarget;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::Command;
+use crate::{Command, Role};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
@@ -34,6 +34,13 @@ pub enum LocalRequest {
     Steer {
         task: String,
         message: String,
+    },
+    AllowDesktop {
+        fingerprint: String,
+        role: Role,
+    },
+    ForgetDesktop {
+        fingerprint: String,
     },
     InvitePhone,
     RevokeInvites,

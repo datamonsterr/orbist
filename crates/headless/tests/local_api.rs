@@ -189,7 +189,7 @@ fn authorize_worker_during_active_work() {
         panic!("expected an active task");
     };
     let before = client.until(|v| !v.approvals.is_empty());
-    assert!(before.machines.is_empty());
+    assert_eq!(before.machines, []);
     let token = printed
         .iter()
         .find_map(|line| line.strip_prefix("offer box "))

@@ -48,7 +48,7 @@ fn mask_join_failures() {
     let broken = URL_SAFE_NO_PAD.encode(malformed.to_string());
     let failure = join(&broken);
     assert!(!failure.status.success());
-    assert!(!failure.stderr.is_empty());
+    assert!(String::from_utf8_lossy(&failure.stderr).contains("invalid pairing token"));
     assert_eq!(client.view_after(&LocalRequest::View).machines, []);
     for bytes in [&failure.stdout, &failure.stderr] {
         let log = String::from_utf8_lossy(bytes);

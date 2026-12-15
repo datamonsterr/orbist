@@ -70,29 +70,26 @@ fn concurrent(
                     let mut launch =
                         native_launch(harness, &home).ok_or("native driver missing")?;
                     assert!(launch.secret.is_none());
-                    match harness {
-                        Harness::Antigravity => {
-                            assert_eq!(
-                                launch.arguments,
-                                [
-                                    "acp",
-                                    "--gemini_dir",
-                                    &home.join(".gemini").display().to_string()
-                                ]
-                            );
-                            assert_eq!(
-                                launch.environment,
-                                [("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".into())]
-                            );
-                        }
-                        _ => {
-                            let key = if harness == Harness::Codex {
-                                "CODEX_HOME"
-                            } else {
-                                "CLAUDE_CONFIG_DIR"
-                            };
-                            assert_eq!(launch.environment, [(key, home.display().to_string())]);
-                        }
+                    if harness == Harness::Antigravity {
+                        assert_eq!(
+                            launch.arguments,
+                            [
+                                "acp",
+                                "--gemini_dir",
+                                &home.join(".gemini").display().to_string()
+                            ]
+                        );
+                        assert_eq!(
+                            launch.environment,
+                            [("AGY_CLI_FORCE_FILE_TOKEN_STORAGE", "1".into())]
+                        );
+                    } else {
+                        let key = if harness == Harness::Codex {
+                            "CODEX_HOME"
+                        } else {
+                            "CLAUDE_CONFIG_DIR"
+                        };
+                        assert_eq!(launch.environment, [(key, home.display().to_string())]);
                     }
                     if let Some(f) = &fixture {
                         let mut opening = Opening::in_directory(f);
@@ -102,7 +99,7 @@ fn concurrent(
                         }
                         let mut process = Process::spawn(&launch, &programs(f), f)?;
                         let turn = converse(harness, &mut process, &opening, "Reply with OK")?;
-                        assert!(!turn.reply.is_empty());
+                        assert_ne!(turn.reply, "");
                         if harness != Harness::Antigravity
                             && let Some(id) = &session
                         {
@@ -213,7 +210,7 @@ fn stock_acp_roles() -> Result {
                 "Call the Orbist task_status tool and report its answer",
             )?;
             assert!(steer.take().is_none());
-            assert!(!turn.reply.is_empty());
+            assert_ne!(turn.reply, "");
             assert!(fs::read_to_string(log)?.contains("tools/call"));
         }
     }

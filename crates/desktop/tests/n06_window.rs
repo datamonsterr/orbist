@@ -15,7 +15,9 @@ use orbist_desktop::card::Chip;
 use orbist_desktop::live::{Home, LiveWorkspace, service};
 use orbist_desktop::model::{CrewState, Workspace};
 use orbist_desktop::sources::ProjectSource;
+use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::execution::Programs;
+use orbist_engine::work;
 use orbist_headless::testing::Embedded;
 
 const ASKS: &str = r#"#!/bin/sh
@@ -46,6 +48,7 @@ fn start(folder: &Path, programs: &Path) -> Option<Service> {
         &["--confine-programs", &programs],
     )
     .expect("a running service")
+    .started
     .map(Service)
 }
 
@@ -61,6 +64,7 @@ fn agent(folder: &Path) -> PathBuf {
 fn until(home: &Rc<Home>, ready: impl Fn(&LiveWorkspace) -> bool) -> LiveWorkspace {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+        home.settle();
         let workspace = LiveWorkspace::new(Rc::clone(home));
         if ready(&workspace) {
             return workspace;
@@ -78,6 +82,7 @@ fn work_continues_when_the_window_closes(cx: &mut TestAppContext) {
     assert!(start(&data, &bin).is_none());
 
     let home = Home::connect(&data, &data).expect("a client");
+    home.settle();
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish"));
     let asked = until(&home, |workspace| {
         workspace
@@ -118,9 +123,15 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
     let notes = folder.path().join("notes");
     fs::create_dir_all(&notes).expect("a project folder");
     {
-        let _earlier = Embedded::start(&data, Programs::none()).expect("a service");
+        let earlier = Embedded::start(&data, Programs::none()).expect("a service");
         let home = Home::connect(&data, &data).expect("a client");
+        home.settle();
         home.add_project(&notes.to_string_lossy(), "Keep notes");
+        home.settle();
+        earlier
+            .run(|engine| work::select(engine, "captain", NavigationTarget::Project(ProjectId(1))))
+            .expect("the service answers")
+            .expect("the view the earlier desktop saved");
     }
     let (old, new) = (data.join("home.redb"), data.join("orbist.redb"));
     fs::rename(&new, &old).expect("data as the earlier desktop kept it");
@@ -128,7 +139,12 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
     let _service = start(&data, &bin).expect("a new service");
     assert!(!old.exists());
     let home = Home::connect(&data, &data).expect("a client");
+    home.settle();
     assert_eq!(home.projects()[0].project.name, "notes");
+    let resume = LiveWorkspace::new(Rc::clone(&home))
+        .resume()
+        .expect("a saved view");
+    assert_eq!(resume.active, "project/1");
 
     let kept = folder.path().join("kept");
     fs::create_dir_all(&kept).expect("a folder");
@@ -144,7 +160,8 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
 
 #[test]
 fn a_configured_tailnet_node_is_preferred_to_loopback() {
-    assert_eq!(service::nodes(true, true), [["--node", "embedded"]]);
+    assert_eq!(service::nodes(true, true)[0], ["--node", "embedded"]);
+    assert_eq!(service::nodes(true, true)[1][1], "loopback");
     assert_eq!(service::nodes(false, true)[0], ["--node", "system"]);
     assert_eq!(service::nodes(false, false)[0][1], "loopback");
 }

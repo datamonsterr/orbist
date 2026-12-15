@@ -42,12 +42,48 @@ pub enum LocalRequest {
     },
     View,
     Watch,
+    Shutdown,
     Records {
         scope: String,
     },
-    Apply {
-        revision: String,
-        change: SettingsChange,
+    AddProject {
+        folder: String,
+        goal: String,
+    },
+    RemoveProject {
+        project: u64,
+    },
+    EditProject {
+        project: u64,
+        edit: ProjectEdit,
+    },
+    SelectModel {
+        slot: String,
+        harness: Value,
+        model: Value,
+    },
+    EditRule {
+        rule: u64,
+        edit: RuleEdit,
+    },
+    RemoveRule {
+        rule: u64,
+    },
+    EnableRunbook {
+        project: u64,
+        name: String,
+        enabled: bool,
+    },
+    ApproveProposal {
+        name: String,
+        wording: Option<String>,
+    },
+    DismissProposal {
+        name: String,
+    },
+    RemoveJob {
+        scope: String,
+        pid: u32,
     },
     Follow {
         target: NavigationTarget,
@@ -93,64 +129,41 @@ pub enum AccountAction {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
-pub enum SettingsChange {
-    AddProject {
-        folder: String,
-        goal: String,
+pub enum ProjectEdit {
+    Name(String),
+    Tag(String),
+    Rigor(usize),
+    CostLimit(usize),
+    Delivery(usize),
+    Autonomy(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+pub enum RuleEdit {
+    Approve(String),
+    What(String),
+    Draft {
+        when: String,
+        what: String,
+        only_if: String,
+        minutes: u16,
     },
-    RemoveProject {
-        id: u64,
-    },
-    SaveProject {
-        id: u64,
-        settings: Value,
-    },
-    SelectModel {
-        slot: String,
-        harness: Value,
-        model: Value,
-    },
-    SaveRule {
-        rule: Value,
-    },
-    RemoveRule {
-        id: u64,
-    },
-    EnableRunbook {
-        project: u64,
-        name: String,
-        enabled: bool,
-    },
-    ApproveProposal {
-        name: String,
-        wording: Option<String>,
-    },
-    DismissProposal {
-        name: String,
-    },
-    RemoveJob {
-        scope: String,
-        pid: u32,
-    },
+    Frequency(String),
+    Zone(String),
+    Project(Option<u64>),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum LocalReply {
     Done,
-    Accepted {
-        task: String,
-    },
+    Accepted { task: String },
     View(Box<LocalView>),
     Tools(Vec<String>),
     Output(Value),
-    Refused {
-        reason: String,
-    },
-    Records {
-        revision: String,
-        records: Vec<Value>,
-    },
+    Refused { reason: String },
+    Records { records: Vec<Value> },
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

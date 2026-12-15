@@ -15,7 +15,8 @@ use orbist_net::{
     TailscaleTransport, Transport,
 };
 use orbist_protocol::{
-    HomePin, NodeKey, PairingOffer, PeerIdentity, ProtocolError, TailnetId, Timestamp,
+    HomePin, LocalReply, LocalRequest, NodeKey, PairingOffer, PeerIdentity, ProtocolError,
+    TailnetId, Timestamp,
 };
 use orbist_store::{Store, StoreError};
 
@@ -171,7 +172,7 @@ pub(crate) async fn run(
     }
 }
 
-fn actions(service_prefix: &[&str], directory: &Path) -> Result<ToolServer, RunError> {
+pub(crate) fn actions(service_prefix: &[&str], directory: &Path) -> Result<ToolServer, RunError> {
     let mut arguments: Vec<String> = service_prefix.iter().map(ToString::to_string).collect();
     arguments.extend([
         "mcp".to_owned(),
@@ -602,6 +603,10 @@ async fn coordinate<T: Transport>(
                 }
             }
             Some((request, reply)) = calls.recv() => {
+                if request == LocalRequest::Shutdown {
+                    reply.send(LocalReply::Done).ok();
+                    return Ok(());
+                }
                 service.handle(&mut coordinator, request, reply);
                 continue;
             }

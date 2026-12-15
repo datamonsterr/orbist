@@ -70,6 +70,7 @@ fn crew(workspace: &LiveWorkspace) -> Crewmate {
 fn settled(home: &Rc<Home>) -> LiveWorkspace {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+        home.settle();
         let workspace = LiveWorkspace::new(Rc::clone(home));
         workspace.pump();
         let workspace = LiveWorkspace::new(Rc::clone(home));
@@ -92,6 +93,7 @@ fn an_ask_launches_the_native_agent_and_shows_what_it_did() {
     let workspace = LiveWorkspace::new(Rc::clone(&home));
 
     assert!(workspace.ask("global", "write the notes"));
+    home.settle();
     let started = LiveWorkspace::new(Rc::clone(&home));
     assert!(matches!(
         crew(&started).state,
@@ -116,6 +118,7 @@ fn the_record_of_a_launched_task_shows_its_tool_budget(cx: &mut TestAppContext) 
     agent(folder.path(), ANSWERS);
     let home = open(folder.path());
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    home.settle();
     let landed = settled(&home);
     let (shell, cx) = common::open_with(cx, Rc::new(landed));
     common::press(cx, "enter");
@@ -143,6 +146,7 @@ fn an_agent_over_its_tool_budget_is_held_and_says_by_how_much() {
     })
     .expect("a toolset");
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    home.settle();
     let held = settled(&home);
     assert_eq!(crew(&held).state, CrewState::Failed);
     assert_eq!(held.tool_budget("t1"), Some((2, 1, true)));
@@ -169,15 +173,19 @@ fn a_managed_login_runs_in_its_own_home_and_pinning_the_system_login_does_not() 
     assert_eq!(workspace.login_mode("global"), "Auto");
 
     assert!(workspace.ask("global", "first"));
+    home.settle();
     assert_eq!(crew(&settled(&home)).note, "done from [team]");
 
     workspace
         .choose_login("global", "Pinned:system-claude")
         .expect("the system login");
+    home.settle();
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
     assert!(workspace.ask("global", "second"));
+    home.settle();
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+        home.settle();
         workspace.pump();
         let next = LiveWorkspace::new(Rc::clone(&home));
         let second = next.first_mates()[0].crew[1].clone();
@@ -196,12 +204,14 @@ fn a_failed_run_asks_for_attention_and_retry_launches_again() {
     agent(folder.path(), DIES);
     let home = open(folder.path());
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    home.settle();
     let failed = settled(&home);
     assert_eq!(crew(&failed).state, CrewState::Failed);
     let card = failed.deck("global").remove(0);
 
     agent(folder.path(), ANSWERS);
     failed.decide(&card, "Retry", false).expect("retried");
+    home.settle();
     assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
 }
 
@@ -211,6 +221,7 @@ fn a_run_cut_off_by_a_restart_resumes() {
     agent(folder.path(), HANGS);
     let home = open(folder.path());
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    home.settle();
     assert_eq!(
         crew(&LiveWorkspace::new(Rc::clone(&home))).state,
         CrewState::Working
@@ -247,6 +258,7 @@ echo '{"type":"result","is_error":false,"session_id":"s1","result":"finished"}'
 fn pumped<T>(home: &Rc<Home>, mut ready: impl FnMut(&LiveWorkspace) -> Option<T>) -> T {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+        home.settle();
         LiveWorkspace::new(Rc::clone(home)).pump();
         if let Some(found) = ready(&LiveWorkspace::new(Rc::clone(home))) {
             return found;
@@ -263,6 +275,7 @@ fn a_permission_request_waits_on_a_card_and_the_answer_reaches_the_agent() {
         agent(folder.path(), ASKS);
         let home = open(folder.path());
         assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish"));
+        home.settle();
 
         let (workspace, card) = pumped(&home, |workspace| {
             let card = workspace
@@ -276,6 +289,7 @@ fn a_permission_request_waits_on_a_card_and_the_answer_reaches_the_agent() {
         workspace
             .decide(&card, choice, false)
             .expect("the answer is taken");
+        home.settle();
 
         let landed = settled(&home);
         assert!(
@@ -298,6 +312,7 @@ fn a_restart_resumes_the_provider_session_without_repeating_the_prompt() {
     agent(folder.path(), STALLS);
     let home = open(folder.path());
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    home.settle();
     pumped(&home, |_| {
         let mut coordinator = home.coordinator();
         agent_session(&desktop::Journal(&mut coordinator), "t1")
@@ -326,6 +341,7 @@ fn tokens_from_a_turn_reach_the_usage_record() {
     );
     let home = open(folder.path());
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "count"));
+    home.settle();
     settled(&home);
     let coordinator = home.coordinator();
     let turns = desktop::turns(&coordinator, "t1").expect("turns");
@@ -344,5 +360,6 @@ fn a_system_login_with_no_known_quota_still_has_a_meter_and_menu(cx: &mut TestAp
     common::click(cx, "Claude quota unknown");
     common::assert_seen(cx, &["Auto", "Use the system login"]);
     common::click(cx, "Use the system login");
+    home.settle();
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
 }

@@ -255,6 +255,7 @@ pub struct Shell {
     missing: HashSet<String>,
     changes: HashMap<String, Change>,
     revision: u32,
+    resumed: bool,
     found: Vec<String>,
     _subscriptions: Vec<Subscription>,
 }
@@ -264,14 +265,16 @@ fn restored(
     composer: &Entity<InputState>,
     window: &mut Window,
     cx: &mut Context<Shell>,
-) -> Session {
+) -> (Session, bool) {
     let mut session = Session::new(workspace);
-    if let Some(resume) = workspace.resume() {
+    let resume = workspace.resume();
+    let resumed = resume.is_some();
+    if let Some(resume) = resume {
         session.resume(resume);
     }
     let draft = session.draft().to_owned();
     composer.update(cx, |composer, cx| composer.set_value(draft, window, cx));
-    session
+    (session, resumed)
 }
 
 fn hinted(text: &'static str, window: &mut Window, cx: &mut Context<Shell>) -> Entity<InputState> {
@@ -351,7 +354,7 @@ impl Shell {
                 InputEvent::Focus | InputEvent::Blur => {}
             }),
         ]);
-        let session = restored(workspace.as_ref(), &composer, window, cx);
+        let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
         let mut shell = Self {
             views: Views::default(),
             workspace,
@@ -379,6 +382,7 @@ impl Shell {
             missing: HashSet::new(),
             changes: HashMap::new(),
             revision: 0,
+            resumed,
             found: Vec::new(),
             _subscriptions: subscriptions,
         };
@@ -564,11 +568,7 @@ impl Shell {
     pub fn watch_runs(&self, window: &mut Window, cx: &mut Context<Self>) {
         cx.spawn_in(window, async move |shell, cx| {
             loop {
-                let run = shell.update_in(cx, |shell, window, cx| {
-                    if shell.workspace.pump() {
-                        shell.refresh(window, cx);
-                    }
-                });
+                let run = shell.update_in(cx, Shell::tick);
                 if run.is_err() {
                     return;
                 }
@@ -578,6 +578,29 @@ impl Shell {
             }
         })
         .detach();
+    }
+
+    pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.pump() {
+            self.refresh(window, cx);
+        }
+        let Some(failure) = self.workspace.failure() else {
+            return;
+        };
+        if let Some((mate, text)) = failure.draft
+            && mate == self.session.active()
+            && self.composer.read(cx).value().is_empty()
+        {
+            self.session.set_draft(text.clone());
+            self.composer
+                .update(cx, |composer, cx| composer.set_value(text, window, cx));
+        }
+        self.set_notice(Some(failure.text), cx);
+    }
+
+    pub fn retry_service(&mut self, cx: &mut Context<Self>) {
+        self.workspace.retry_service();
+        cx.notify();
     }
 
     pub fn watch_notices(
@@ -1051,6 +1074,17 @@ impl Shell {
         }
         self.workspace = workspace;
         self.session.repair_focus(self.workspace.as_ref());
+        if !self.resumed
+            && let Some(resume) = self.workspace.resume()
+        {
+            self.resumed = true;
+            self.session.resume(resume);
+            if self.composer.read(cx).value().is_empty() {
+                let draft = self.session.draft().to_owned();
+                self.composer
+                    .update(cx, |composer, cx| composer.set_value(draft, window, cx));
+            }
+        }
         window.refresh();
         cx.notify();
     }

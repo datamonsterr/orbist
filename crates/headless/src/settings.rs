@@ -1,8 +1,4 @@
-use std::{
-    collections::hash_map::DefaultHasher,
-    hash::{Hash, Hasher},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::{
@@ -10,8 +6,7 @@ use orbist_engine::{
     execution, work,
 };
 use orbist_fleet::Coordinator;
-use orbist_protocol::{AccountAction, LocalReply, LocalRequest, NodeKey, SettingsChange};
-use orbist_store::{Record, Scope};
+use orbist_protocol::{AccountAction, LocalReply, LocalRequest, NodeKey, ProjectEdit, RuleEdit};
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
@@ -28,23 +23,15 @@ fn decode<T: DeserializeOwned>(value: Value) -> Result<T, String> {
     serde_json::from_value(value).map_err(text)
 }
 
-fn scoped(home: &Coordinator, scope: Scope) -> Result<(String, Vec<Record>), String> {
-    let records = home.records(scope).map_err(text)?;
-    let mut hasher = DefaultHasher::new();
-    serde_json::to_vec(&records)
-        .map_err(text)?
-        .hash(&mut hasher);
-    Ok((format!("{:016x}", hasher.finish()), records))
-}
-
 fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
-    let (revision, records) = scoped(home, decode(Value::String(scope))?)?;
-    let records = records
+    let records = home
+        .records(decode(Value::String(scope))?)
+        .map_err(text)?
         .iter()
         .map(serde_json::to_value)
         .collect::<Result<_, _>>()
         .map_err(text)?;
-    Ok(LocalReply::Records { revision, records })
+    Ok(LocalReply::Records { records })
 }
 
 fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
@@ -63,49 +50,58 @@ fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
     work::create_project(home, id, goal).map_err(|refusal| format!("{refusal:?}"))
 }
 
-fn apply(home: &mut Coordinator, revision: &str, change: SettingsChange) -> Outcome {
-    if scoped(home, Scope::Engine)?.0 != revision {
-        return Err("the settings changed since they were read".to_owned());
+fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
+    let mut saved = desktop::projects(home)
+        .map_err(text)?
+        .into_iter()
+        .find(|project| project.id == ProjectId(id))
+        .ok_or("no such project")?;
+    let settings = &mut saved.settings;
+    match edit {
+        ProjectEdit::Name(name) => settings.name = name,
+        ProjectEdit::Tag(tag) => {
+            if !settings.tags.contains(&tag) {
+                settings.tags.push(tag);
+            }
+        }
+        ProjectEdit::Rigor(rigor) => settings.rigor = rigor,
+        ProjectEdit::CostLimit(limit) => settings.cost_limit = limit,
+        ProjectEdit::Delivery(delivery) => settings.delivery = delivery,
+        ProjectEdit::Autonomy(autonomy) => settings.autonomy = autonomy,
     }
-    match change {
-        SettingsChange::AddProject { folder, goal } => add_project(home, &folder, &goal),
-        SettingsChange::RemoveProject { id } => {
-            let id = ProjectId(id);
-            let shown = work::removal_scope(home, id).map_err(text)?;
-            work::remove_project(home, id, &shown).map_err(text)?;
-            Ok(())
+    desktop::save_project(home, saved.id, settings).map_err(text)
+}
+
+fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
+    let mut rule = desktop::rules(home)
+        .map_err(text)?
+        .into_iter()
+        .find(|rule| rule.id == id)
+        .ok_or("no such rule")?;
+    match edit {
+        RuleEdit::Approve(declared) => rule.approved = Some(declared),
+        RuleEdit::What(what) => rule.what = what,
+        RuleEdit::Draft {
+            when,
+            what,
+            only_if,
+            minutes,
+        } => {
+            rule.when = when;
+            rule.what = what;
+            rule.only_if = only_if;
+            rule.minutes = minutes;
         }
-        SettingsChange::SaveProject { id, settings } => {
-            desktop::save_project(home, ProjectId(id), &decode(settings)?).map_err(text)
+        RuleEdit::Frequency(frequency) => {
+            rule.when = match rule.when.split_once(" at ") {
+                Some((_, time)) => format!("{frequency} at {time}"),
+                None => frequency,
+            };
         }
-        SettingsChange::SelectModel {
-            slot,
-            harness,
-            model,
-        } => execution::select_model(&mut Journal(home), &slot, decode(harness)?, &decode(model)?)
-            .map(drop)
-            .map_err(text),
-        SettingsChange::SaveRule { rule } => desktop::save_rule(home, &decode(rule)?)
-            .map(drop)
-            .map_err(text),
-        SettingsChange::RemoveRule { id } => desktop::remove_rule(home, id).map_err(text),
-        SettingsChange::EnableRunbook {
-            project,
-            name,
-            enabled,
-        } => work::enable_runbook(home, ProjectId(project), &name, enabled)
-            .map(drop)
-            .map_err(text),
-        SettingsChange::ApproveProposal { name, wording } => {
-            desktop::approve_proposal(home, &name, wording.as_deref()).map_err(text)
-        }
-        SettingsChange::DismissProposal { name } => {
-            desktop::dismiss_proposal(home, &name).map_err(text)
-        }
-        SettingsChange::RemoveJob { scope, pid } => {
-            desktop::remove_job(home, &scope, pid).map_err(text)
-        }
+        RuleEdit::Zone(zone) => rule.zone = zone,
+        RuleEdit::Project(project) => rule.project = project,
     }
+    desktop::save_rule(home, &rule).map(drop).map_err(text)
 }
 
 fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: &str) -> Outcome {
@@ -122,7 +118,42 @@ pub(crate) fn answer(home: &mut Coordinator, request: LocalRequest) -> LocalRepl
         LocalRequest::Records { scope } => {
             return records(home, scope).unwrap_or_else(|reason| LocalReply::Refused { reason });
         }
-        LocalRequest::Apply { revision, change } => apply(home, &revision, change),
+        LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),
+        LocalRequest::RemoveProject { project } => {
+            let id = ProjectId(project);
+            work::removal_scope(home, id)
+                .and_then(|shown| work::remove_project(home, id, &shown))
+                .map(drop)
+                .map_err(text)
+        }
+        LocalRequest::EditProject { project, edit } => edit_project(home, project, edit),
+        LocalRequest::SelectModel {
+            slot,
+            harness,
+            model,
+        } => decode(harness).and_then(|harness| {
+            execution::select_model(&mut Journal(home), &slot, harness, &decode(model)?)
+                .map(drop)
+                .map_err(text)
+        }),
+        LocalRequest::EditRule { rule, edit } => edit_rule(home, rule, edit),
+        LocalRequest::RemoveRule { rule } => desktop::remove_rule(home, rule).map_err(text),
+        LocalRequest::EnableRunbook {
+            project,
+            name,
+            enabled,
+        } => work::enable_runbook(home, ProjectId(project), &name, enabled)
+            .map(drop)
+            .map_err(text),
+        LocalRequest::ApproveProposal { name, wording } => {
+            desktop::approve_proposal(home, &name, wording.as_deref()).map_err(text)
+        }
+        LocalRequest::DismissProposal { name } => {
+            desktop::dismiss_proposal(home, &name).map_err(text)
+        }
+        LocalRequest::RemoveJob { scope, pid } => {
+            desktop::remove_job(home, &scope, pid).map_err(text)
+        }
         LocalRequest::Follow {
             target,
             task,

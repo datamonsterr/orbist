@@ -475,6 +475,18 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         lines.push((shell.inbox.announcement(), theme::muted()));
     }
     lines.extend(shell.notice.clone().map(|text| (text, theme::ember())));
+    let service = shell.workspace.service();
+    let retry = service
+        .as_ref()
+        .is_some_and(|service| service.retry)
+        .then(|| {
+            button("retry-service", tr!("Retry"))
+                .text_size(size_of(12.5))
+                .text_color(theme::ember())
+                .child(tr!("Retry"))
+                .on_click(cx.listener(|shell, _, _, cx| shell.retry_service(cx)))
+        });
+    lines.extend(service.map(|service| (service.text, theme::ember())));
     let waiting = shell.workspace.notices();
     if lines.is_empty() && waiting.is_empty() {
         return None;
@@ -510,6 +522,7 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .gap(px(6.0))
             .children(rows)
             .children(followable)
+            .children(retry)
             .into_any_element(),
     )
 }

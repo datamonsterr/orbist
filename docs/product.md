@@ -162,6 +162,8 @@ Apply task/project/device preferences only within those limits.
 Change a tool version, MCP server, skill and environment setting while a worker is offline and submit a competing edit. Verify the last applied revision stays visible, conflicts have a clear outcome, authorized settings converge on reconnect and dependent work waits for the required revision.
 
 Orbist owns the orchestrator and native CLI drivers. Isolate credentials per account on macOS, Linux and Windows.
+Give managed processes private home and configuration paths. Keep unrelated credentials, provider selectors and wrapper session tokens out of probes and MCP children. Preserve only explicitly selected host logins. Never infer the active account from a stale fallback marker.
+Resolve drivers from absolute search directories. After a driver change refresh discovery and hold vanished model choices for explicit reselection. Bound stdio frames, reject malformed replies, correlate requests and stop owned children on exit. Distinguish authentication expiry, rate limits and protocol failures before retrying or steering. See [provider recovery](external-providers.md).
 
 - Run Codex through `codex app-server` with a separate `CODEX_HOME` per account. Use Codex sign-in instead of Pi OAuth.
 - Run Claude Code with a separate `CLAUDE_CONFIG_DIR` per account.
@@ -184,6 +186,7 @@ Default each multi-account provider, including Antigravity, to `spread` across t
 
 Authenticate once. Delegate only the required scope and lifetime when supported, or execute remotely at the signed-in host. For a fresh headless login, complete the provider’s browser or device flow on a trusted screen. Verify the intended account and target before binding. Expiry or cancellation leaves no grant.
 Use the native vault or a selected external secret manager. Resolve references only for the authorized subprocess. Keep raw values out of model context, tool output, inherited environments of unrelated processes and synced configuration. Lock the vault and verify dependent work waits.
+Retry native access after recovery. A locked store, timeout, unreadable record or failed authentication must never authorize key generation. Seal local fallback values per device and name, preserve the authoritative copy through migration and prevent stale credentials from reappearing after removal. Verify that concurrent first use converges on one System 1 spill key.
 
 Import existing local CLI sign-ins without copying live tokens between computers. Credentials remain with the authorized device or secret custodian.
 For portable OAuth accounts with rotating refresh tokens, allow at most one holder machine. Transfer the lease atomically only when idle, fence the old epoch and never clone tokens. If the provider cannot safely transfer custody, keep execution at the holder or require fresh authentication.

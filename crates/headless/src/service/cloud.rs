@@ -93,9 +93,7 @@ impl Caller {
         } else {
             String::from("desktop-")
         };
-        for byte in &digest[..12] {
-            name.push_str(&format!("{byte:02x}"));
-        }
+        name.extend(digest[..12].iter().map(|byte| format!("{byte:02x}")));
         Self {
             name,
             role: Some(role),
@@ -350,7 +348,6 @@ impl Runtime {
                 }
                 return Ok(Reply::Cloud(Box::new(view)));
             }
-            Request::CloudStatus(_) => return Err("Workspace unavailable"),
             Request::PlanCloud(change) => {
                 return plan(self, &view, checked(&view, change)?).map(Reply::CloudPlan);
             }
@@ -364,7 +361,9 @@ impl Runtime {
             Request::SyncConflicts(workspace) if *workspace == view.workspace => {
                 return self.sync_conflicts(&view);
             }
-            Request::SyncConflicts(_) => return Err("Workspace unavailable"),
+            Request::CloudStatus(_) | Request::SyncConflicts(_) => {
+                return Err("Workspace unavailable");
+            }
             Request::DeviceHealth(id) => return device(&view, *id).cloned().map(Reply::Health),
             Request::DeviceHistory(query) => return history(home, &view, query),
             _ => {}

@@ -29,6 +29,12 @@ pub struct Vault {
 
 pub struct KitRequest(Id);
 
+impl KitRequest {
+    fn spend(self, pending: &mut std::collections::BTreeSet<Id>) -> bool {
+        pending.remove(&self.0)
+    }
+}
+
 pub struct KitConsent {
     pub kept_offline: bool,
 }
@@ -316,7 +322,7 @@ impl Runtime {
         request: KitRequest,
         consent: &KitConsent,
     ) -> Result<zeroize::Zeroizing<[u8; 32]>> {
-        if !self.kit_requests.remove(&request.0) {
+        if !request.spend(&mut self.kit_requests) {
             return Err("Request an export first");
         }
         if !consent.kept_offline {

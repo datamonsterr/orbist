@@ -675,7 +675,7 @@ fn restart_in_the_middle_of_an_approval_keeps_the_challenge() {
 fn legacy_state_without_challenges_opens_empty() {
     let folder = tempfile::tempdir().unwrap();
     drop(Runtime::open(folder.path()).unwrap());
-    let _ = fs::remove_file(folder.path().join("personal-cloud/challenges.json"));
+    fs::remove_file(folder.path().join("personal-cloud/challenges.json")).unwrap();
     let runtime = Runtime::open(folder.path()).unwrap();
     assert!(runtime.challenges.is_empty());
 }
@@ -773,6 +773,7 @@ fn open_copy(runtime: &Runtime, revision: u64) -> Vec<(Category, Value)> {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn two_devices_edit_offline_then_the_stock_sync_merges_and_resolves() {
     let folder = tempfile::tempdir().unwrap();
     let mut runtime = Runtime::open(folder.path()).unwrap();

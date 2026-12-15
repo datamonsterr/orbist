@@ -1,6 +1,7 @@
+use orbist_engine::desktop::dispatch_recovery;
 use orbist_engine::execution::{
-    attempts, dispatch_recovery, finish_attempt, interrupted, record_start, resumed, save_point,
-    service_starts, start_attempt,
+    attempts, finish_attempt, interrupted, record_start, resumed, save_point, service_starts,
+    start_attempt,
 };
 
 use super::{Action, Record, Unsupported};

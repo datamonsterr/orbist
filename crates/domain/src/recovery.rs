@@ -1,4 +1,3 @@
-/// A fourth interruption requires explicit review and retry.
 pub const MAX_AUTO_RECOVERIES: u8 = 3;
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -6,10 +5,9 @@ pub enum RecoveryState {
     #[default]
     Interrupted,
     Stopped,
-    Settled,
-    Archived,
-    Snoozed,
     WaitingOnUser,
+    #[serde(other)]
+    Settled,
 }
 
 #[must_use]
@@ -146,7 +144,7 @@ mod tests {
     #[test]
     fn only_interrupted_runs_below_the_limit_can_auto_recover() {
         use RecoveryState::*;
-        for state in [Stopped, Settled, Archived, Snoozed, WaitingOnUser] {
+        for state in [Stopped, Settled, WaitingOnUser] {
             assert!(!may_auto_recover(state, 0));
             for count in 1..=u8::MAX {
                 assert!(!may_auto_recover(state, count), "{state:?} at {count}");

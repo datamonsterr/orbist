@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -12,7 +12,8 @@ use std::{
     time::{Duration, Instant},
 };
 
-use orbist_fleet::checkpoint::checkout::Reservation;
+use orbist_fleet::checkpoint::checkout::{Reservation, Wait};
+use process_wrap::std::{ChildWrapper, CommandWrap};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
@@ -35,7 +36,6 @@ const INHERITED_CREDENTIALS: [&str; 12] = [
 
 #[derive(Debug, Clone)]
 pub struct NativeLaunch {
-    pub run_id: Option<String>,
     pub program: &'static str,
     pub arguments: Vec<String>,
     pub environment: Vec<(&'static str, String)>,
@@ -107,11 +107,6 @@ impl ToolServer {
 
 impl NativeLaunch {
     pub fn serve(&mut self, harness: Harness, server: &ToolServer) {
-        self.run_id = server
-            .arguments
-            .windows(2)
-            .rfind(|args| args[0] == "--agent")
-            .map(|args| args[1].clone());
         match harness {
             Harness::Claude => {
                 let mut servers = serde_json::Map::new();
@@ -252,7 +247,6 @@ pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
         _ => Vec::new(),
     };
     Some(NativeLaunch {
-        run_id: None,
         program,
         arguments: arguments
             .iter()
@@ -517,15 +511,12 @@ pub struct CutOff {
     pub resets_at: Option<u64>,
 }
 
-// Only recognize recorded provider failures. A mention of auth or limits in
-// arbitrary provider text is insufficient to exhaust an account.
 fn failure(harness: Harness, error: &Value, message: &str) -> DriveError {
     let pool = match harness {
         Harness::Claude if message == "Not logged in · Please run /login" => "claude",
         Harness::Antigravity if error["code"] == -32000 && message == "Authentication required" => {
             "antigravity"
         }
-        // Codex and Pi recordings contain no documented cut-off signal; explicit unknown mapping.
         Harness::Codex | Harness::Pi => return DriveError::Refused(message.to_owned()),
         _ => return DriveError::Refused(message.to_owned()),
     };
@@ -811,27 +802,43 @@ const SILENCE: Duration = Duration::from_secs(600);
 const GLANCE: Duration = Duration::from_millis(200);
 
 pub struct Process {
-    _checkout: Reservation,
-    child: Child,
+    child: Box<dyn ChildWrapper>,
     input: ChildStdin,
     output: Receiver<Value>,
     stop: Arc<AtomicBool>,
+    checkout: Reservation,
 }
 
 impl Process {
-    pub fn spawn(launch: &NativeLaunch, programs: &Programs, directory: &Path) -> io::Result<Self> {
-        let checkout = Reservation::turn(
+    pub fn spawn(
+        launch: &NativeLaunch,
+        programs: &Programs,
+        directory: &Path,
+        run: &str,
+        stop: Arc<AtomicBool>,
+    ) -> io::Result<Self> {
+        let checkout = Reservation::turn_waiting(
             directory,
-            launch.run_id.as_deref().unwrap_or(launch.program),
+            run,
+            &Wait {
+                stop: Some(&stop),
+                ..Wait::default()
+            },
         )?;
-        let mut child = launch
-            .command(programs)?
+        let mut command = launch.command(programs)?;
+        command
             .current_dir(directory)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()?;
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+            .stderr(Stdio::null());
+        let mut command = CommandWrap::from(command);
+        #[cfg(unix)]
+        command.wrap(process_wrap::std::ProcessGroup::leader());
+        #[cfg(windows)]
+        command.wrap(process_wrap::std::JobObject);
+        let mut child = command.spawn()?;
+        let (Some(input), Some(output)) = (child.stdin().take(), child.stdout().take()) else {
+            drop(child.kill());
             return Err(io::Error::from(io::ErrorKind::BrokenPipe));
         };
         let (messages, received) = channel();
@@ -843,21 +850,22 @@ impl Process {
                 .try_for_each(|message| messages.send(message))
         });
         Ok(Self {
-            _checkout: checkout,
             child,
             input,
             output: received,
-            stop: Arc::default(),
+            stop,
+            checkout,
         })
+    }
+
+    #[must_use]
+    pub fn guard_degraded(&self) -> Option<&str> {
+        self.checkout.degraded()
     }
 
     #[must_use]
     pub fn id(&self) -> u32 {
         self.child.id()
-    }
-
-    pub fn stop_on(&mut self, stop: Arc<AtomicBool>) {
-        self.stop = stop;
     }
 }
 
@@ -885,8 +893,9 @@ impl Wire for Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        drop(self.child.kill());
-        drop(self.child.wait());
+        if self.child.kill().is_err() {
+            drop(self.child.wait());
+        }
     }
 }
 
@@ -1067,7 +1076,6 @@ mod cutoff_tests {
             ));
         }
 
-        // Codex handshake errors must use Harness::Codex, not Antigravity's mapping.
         let mut codex_wire = Script(VecDeque::from([json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -1081,7 +1089,6 @@ mod cutoff_tests {
         );
         assert!(matches!(codex_err, Err(DriveError::Refused(_))));
 
-        // Pi error responses must not cut off even when mirroring Claude's recorded text.
         let mut pi_wire = Script(VecDeque::from([json!({
             "type": "response",
             "id": "state",

@@ -14,7 +14,8 @@ pub use orbist_remote::handoff::{
     sha256_hex, staging_root, sweep_expired,
 };
 pub use restore::{
-    ImportOutcome, ImportRequest, RestoreReceipt, RestoreTarget, import_pack, restore_pack,
+    ImportOutcome, ImportRequest, RestoreError, RestoreReceipt, RestoreTarget, import_pack,
+    restore_pack, restore_pack_except,
 };
 
 use hardening::{GitOptions, GitRunner, Hardened, harden};

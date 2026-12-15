@@ -123,6 +123,9 @@ struct TestFleet {
 
 impl TestFleet {
     fn new(root: &Path) -> Result<Self, Box<dyn Error>> {
+        orbist_fleet::checkpoint::checkout::configure(
+            std::env::temp_dir().join(format!("orbist-worker-leases-{}", std::process::id())),
+        );
         let network = MemoryNetwork::new();
         let home = network.bind(identity("home"), address(1));
         let transport = network.bind(identity("box"), address(2));
@@ -489,13 +492,13 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
         .clone()
         .ok_or("missing workspace")?;
     assert!(matches!(
-        Reservation::restore(&workspace),
+        Reservation::restore(&workspace, None),
         Err(CheckpointError::Busy(busy)) if busy.runs == ["ORB-52/1"]
     ));
     receive_batch(&mut worker, &mut device, None, vec![first.clone()])?;
     let cancelled = wait_for_event(&mut worker, &mut device, 1100)?;
     assert_eq!(cancelled.report.status, Status::Cancelled);
-    drop(Reservation::restore(&workspace)?);
+    drop(Reservation::restore(&workspace, None)?);
     assert!(matches!(
         device.attempt(&first),
         Some(AttemptState::Failed { .. })
@@ -642,14 +645,19 @@ async fn crash_recovery_reconciles_running_attempt_without_duplicate_or_guessed_
     assert_eq!(reconciled.report.sequence, 2);
     assert_eq!(reconciled.report.status, Status::Failed);
     ack(&mut recovered_worker, &mut recovered_device, &run_ref, 2)?;
+    drop(recovered_worker);
+    drop(recovered_device);
 
-    receive_batch(
-        &mut recovered_worker,
-        &mut recovered_device,
-        Some(order),
-        Vec::new(),
-    )?;
-    assert_eq!(recovered_device.executions(), 0);
+    for _ in 0..4 {
+        let mut device = fleet.open_device().await?;
+        let mut worker = Worker::open(&state, &programs, &node)?;
+        receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
+        assert_eq!(device.executions(), 0);
+        assert!(matches!(
+            device.attempt(&run_ref),
+            Some(AttemptState::Failed { .. })
+        ));
+    }
     Ok(())
 }
 

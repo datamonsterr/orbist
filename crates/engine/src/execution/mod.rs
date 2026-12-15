@@ -43,6 +43,7 @@ mod vault;
 
 use orbist_protocol::Order;
 
+pub use crate::desktop::dispatch_recovery;
 pub use actions::{ACTIONS, ActionError, act};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
@@ -118,10 +119,12 @@ pub use quota::{
     spend, spend_at, standing, take_reading, token_breakdown, unresolved_usage,
 };
 pub use recovery::{
-    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
-    record_start, request_stop, resumed, save_point, service_starts, start_attempt,
+    Interrupted, attempts, finish_attempt, interrupted, interrupted_point, record_start,
+    request_stop, resumed, save_point, service_starts, start_attempt,
 };
-pub(crate) use recovery::{clear_attempt, recovery_change, tracked as tracked_attempt};
+pub(crate) use recovery::{
+    finish_change, recovery_change, reset_attempt, tracked as tracked_attempt,
+};
 pub(crate) use routing::check_destination;
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, PlacementReview,

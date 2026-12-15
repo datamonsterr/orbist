@@ -305,7 +305,7 @@ impl Replica {
             .as_ref()
             .ok_or("this computer does not accept home moves")?;
         let staged = staging.join(moving);
-        let _reservation = Reservation::tree(&staged).map_err(|error| error.to_string())?;
+        let _reservation = Reservation::tree(&staged, None).map_err(|error| error.to_string())?;
         if staged.exists() {
             fs::remove_dir_all(&staged).map_err(|error| error.to_string())?;
         }

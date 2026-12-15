@@ -357,7 +357,16 @@ pub fn restore(
     checkpoint: &Checkpoint,
     destination: &Path,
 ) -> Result<(), CheckpointError> {
-    let _reservation = checkout::Reservation::restore(destination)?;
+    restore_except(source, checkpoint, destination, None)
+}
+
+pub fn restore_except(
+    source: &impl Durable,
+    checkpoint: &Checkpoint,
+    destination: &Path,
+    except_run: Option<&str>,
+) -> Result<(), CheckpointError> {
+    let _reservation = checkout::Reservation::restore(destination, except_run)?;
     restore_reserved(source, checkpoint, destination)
 }
 

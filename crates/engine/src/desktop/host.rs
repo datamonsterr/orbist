@@ -5,7 +5,7 @@ use std::{
 };
 
 use orbist_domain::{projects::NavigationTarget, recovery::RecoveryState, tasks::TaskId};
-use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -36,6 +36,7 @@ pub enum RunState {
     WaitingOnUser,
     Working,
     Done,
+    #[serde(other)]
     Failed,
 }
 
@@ -166,19 +167,39 @@ pub(super) fn run_of(home: &Coordinator, task: &str) -> Result<Option<Run>, Repl
     journal::get(home, &format!("{RUNS}{task}"))
 }
 
+pub(crate) fn working(journal: &impl Durable, task: &str) -> Result<bool, ReplicaError> {
+    Ok(journal::read::<Run>(journal, &format!("{RUNS}{task}"))?
+        .is_some_and(|run| run.state == RunState::Working))
+}
+
 pub fn queue_run(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
-    requeue(home, task, None, execution::clear_attempt(task))
+    let mut journal = Journal(home);
+    let attempt = execution::tracked_attempt(&journal, task)?
+        .map(|known| execution::reset_attempt(&journal, task, known.point))
+        .transpose()?;
+    requeue(&mut journal, task, None, attempt)
 }
 
 fn requeue(
-    home: &mut Coordinator,
+    journal: &mut impl Durable,
     task: &str,
     source: Option<checkpoints::Restart>,
-    attempt: orbist_store::Change,
+    attempt: Option<orbist_store::Change>,
 ) -> Result<(), ReplicaError> {
     let mut changes = queue_changes(task, source)?;
-    changes.push(attempt);
-    commit(home, &changes)
+    changes.extend(attempt);
+    journal.record(&changes)
+}
+
+pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    let start = execution::service_starts(journal)?.len() - 1;
+    if execution::tracked_attempt(journal, task)?.is_some_and(|known| known.interrupted_in(start))
+        && !execution::assignment(journal, task)?.is_some_and(|held| held.held)
+        && let Ok(attempt) = execution::recovery_change(journal, task, RecoveryState::Interrupted)?
+    {
+        requeue(journal, task, None, Some(attempt))?;
+    }
+    Ok(())
 }
 
 fn queue_changes(
@@ -244,14 +265,14 @@ pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), Repl
         if run.state == RunState::Working {
             release(home, setup, &run.task)?;
         }
-        recover_run(home, run)?;
+        recover_run(home, run, false)?;
     }
     Ok(())
 }
 
 pub(super) fn resume_answered(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
     if let Some(run) = run_of(home, task)?.filter(|run| run.state == RunState::WaitingOnUser) {
-        recover_run(home, run)?;
+        recover_run(home, run, true)?;
     }
     Ok(())
 }
@@ -270,20 +291,37 @@ fn recovery_state(home: &Coordinator, task: &str) -> Result<RecoveryState, Repli
     }
 }
 
-fn recover_run(home: &mut Coordinator, run: Run) -> Result<(), ReplicaError> {
-    let state = recovery_state(home, &run.task)?;
-    if state == RecoveryState::Interrupted
-        && execution::assignment(&Journal(home), &run.task)?.is_some_and(|a| a.held)
+fn recover_run(home: &mut Coordinator, mut run: Run, answered: bool) -> Result<(), ReplicaError> {
+    let known = execution::tracked_attempt(&Journal(home), &run.task)?;
+    if run.state == RunState::Working && known.as_ref().is_some_and(|attempt| attempt.finished) {
+        run.state = RunState::Done;
+        run.detail =
+            "Turn finished before its reply was confirmed. Check the conversation history.".into();
+        run.ended = now();
+        return save(home, &run);
+    }
+    let current = recovery_state(home, &run.task)?;
+    let state = known
+        .as_ref()
+        .map_or(current, |attempt| attempt.effective_state(current));
+    if state != RecoveryState::Interrupted {
+        return hold_recovery(home, run, state);
+    }
+    if (run.state == RunState::WaitingOnUser && !answered)
+        || execution::assignment(&Journal(home), &run.task)?.is_some_and(|a| a.held)
     {
         return Ok(());
     }
-    match execution::recovery_change(&Journal(home), &run.task, state)? {
-        Ok(attempt) => {
-            let source = checkpoints::restart_source(home, &run)?;
-            requeue(home, &run.task, source, attempt)
+    let attempt = if answered {
+        None
+    } else {
+        match execution::recovery_change(&Journal(home), &run.task, state)? {
+            Ok(attempt) => Some(attempt),
+            Err(state) => return hold_recovery(home, run, state),
         }
-        Err(state) => hold_recovery(home, run, state),
-    }
+    };
+    let source = checkpoints::restart_source(home, &run)?;
+    requeue(&mut Journal(home), &run.task, source, attempt)
 }
 
 fn hold_recovery(
@@ -840,7 +878,9 @@ fn prepare(
         &run.provider,
         &mode,
     )?;
-    execution::start_attempt(&mut Journal(home), &run.task)?;
+    if execution::tracked_attempt(&Journal(home), &run.task)?.is_none() {
+        execution::start_attempt(&mut Journal(home), &run.task)?;
+    }
     record_local_stamp(
         home,
         setup,
@@ -878,8 +918,13 @@ fn prepare(
 }
 
 pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
-    let mut process = Process::spawn(&order.launch, &order.programs, &order.directory)?;
-    process.stop_on(order.stop_switch());
+    let mut process = Process::spawn(
+        &order.launch,
+        &order.programs,
+        &order.directory,
+        &order.task,
+        order.stop_switch(),
+    )?;
     let opening = Opening {
         resume: order.resume.as_deref(),
         instructions: order.instructions.as_deref(),
@@ -961,9 +1006,6 @@ pub fn settle_run(
             return resume_pools(home, at);
         }
     }
-    if outcome.is_ok() {
-        execution::finish_attempt(&mut Journal(home), task)?;
-    }
     release(home, setup, task)?;
     let turn = match outcome {
         Ok(turn) => turn,
@@ -985,14 +1027,16 @@ pub fn settle_run(
         tokens: turn.tokens,
         calls: Vec::new(),
     };
-    record_turn(home, task, &observed)?;
-    save(
-        home,
-        &Run {
-            state: RunState::Done,
-            detail: reply,
-            ended: now(),
-            ..run
-        },
-    )
+    let done = Run {
+        state: RunState::Done,
+        detail: reply,
+        ended: now(),
+        ..run
+    };
+    let mut changes = vec![
+        super::records::turn_change(home, task, &observed)?,
+        journal::put(format!("{RUNS}{task}"), &done)?,
+    ];
+    changes.extend(execution::finish_change(&Journal(home), task)?);
+    commit(home, &changes)
 }

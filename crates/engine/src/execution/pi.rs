@@ -29,7 +29,6 @@ fn pi_provider(provider: &str) -> (&str, Option<&'static str>) {
 pub fn pi_launch(provider: &str, root: &Path, key: Option<SecretString>) -> NativeLaunch {
     let (id, variable) = pi_provider(provider);
     NativeLaunch {
-        run_id: None,
         program: "pi",
         arguments: ["--mode", "rpc", "--provider", id]
             .map(str::to_owned)

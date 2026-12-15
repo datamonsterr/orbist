@@ -20,7 +20,7 @@ pub struct Interrupted {
 }
 
 impl Interrupted {
-    fn interrupted_in(&self, start: usize) -> bool {
+    pub(crate) fn interrupted_in(&self, start: usize) -> bool {
         !self.finished
             && self.started_in < start
             && self.resumed_in < start
@@ -39,7 +39,7 @@ impl Interrupted {
 
     fn recover(mut self, start: usize) -> Result<Change, ReplicaError> {
         self.resumed_in = start;
-        self.consecutive_recoveries += 1;
+        self.consecutive_recoveries = self.consecutive_recoveries.saturating_add(1);
         journal::put(key(&self.task), &self)
     }
 
@@ -82,17 +82,27 @@ fn fresh(task: &str) -> Interrupted {
     }
 }
 
-pub(crate) fn clear_attempt(task: &str) -> Change {
-    journal::delete(key(task))
+pub(crate) fn reset_attempt(
+    journal: &impl Durable,
+    task: &str,
+    point: Option<String>,
+) -> Result<Change, ReplicaError> {
+    let mut attempt = fresh(task);
+    attempt.started_in = service_starts(journal)?.len() - 1;
+    attempt.point = point;
+    journal::put(key(task), &attempt)
 }
 
 pub fn start_attempt(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
-    if tracked(journal, task)?.is_some_and(|known| !known.finished) {
+    let known = tracked(journal, task)?;
+    if known
+        .as_ref()
+        .is_some_and(|known| !known.finished && known.recovery_state == RecoveryState::Interrupted)
+        && crate::desktop::working(journal, task)?
+    {
         return Ok(());
     }
-    let mut attempt = fresh(task);
-    attempt.started_in = service_starts(journal)?.len() - 1;
-    keep(journal, &attempt)
+    journal.record(&[reset_attempt(journal, task, known.and_then(|a| a.point))?])
 }
 
 pub fn request_stop(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
@@ -102,31 +112,35 @@ pub fn request_stop(journal: &mut impl Durable, task: &str) -> Result<(), Replic
 }
 
 pub fn save_point(journal: &mut impl Durable, task: &str, point: &str) -> Result<(), ReplicaError> {
-    start_attempt(journal, task)?;
-    match tracked(journal, task)? {
-        Some(known) => keep(
-            journal,
-            &Interrupted {
-                point: Some(point.to_owned()),
-                ..known
-            },
-        ),
-        None => Ok(()),
-    }
+    let mut known = match tracked(journal, task)? {
+        Some(known) if !known.finished => known,
+        _ => {
+            let mut attempt = fresh(task);
+            attempt.started_in = service_starts(journal)?.len() - 1;
+            attempt
+        }
+    };
+    known.point = Some(point.to_owned());
+    keep(journal, &known)
+}
+
+pub(crate) fn finish_change(
+    journal: &impl Durable,
+    task: &str,
+) -> Result<Option<Change>, ReplicaError> {
+    let Some(mut known) = tracked(journal, task)? else {
+        return Ok(None);
+    };
+    known.finished = true;
+    known.consecutive_recoveries = 0;
+    journal::put(key(task), &known).map(Some)
 }
 
 pub fn finish_attempt(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
-    match tracked(journal, task)? {
-        Some(known) => keep(
-            journal,
-            &Interrupted {
-                finished: true,
-                consecutive_recoveries: 0,
-                ..known
-            },
-        ),
-        None => Ok(()),
+    if let Some(change) = finish_change(journal, task)? {
+        journal.record(&[change])?;
     }
+    Ok(())
 }
 
 pub fn attempts(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaError> {
@@ -148,7 +162,6 @@ pub fn record_start(journal: &mut impl Durable, cause: &str) -> Result<(), Repli
 
 pub fn interrupted(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaError> {
     let start = service_starts(journal)?.len() - 1;
-    // A service restart must not bypass a pool hold or spend its recovery budget.
     let held = super::held_assignments(journal)?;
     Ok(attempts(journal)?
         .into_iter()
@@ -156,7 +169,6 @@ pub fn interrupted(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaEr
         .collect())
 }
 
-// Commit this change alongside the queued run so another crash cannot charge it twice.
 pub(crate) fn recovery_change(
     journal: &impl Durable,
     task: &str,
@@ -168,16 +180,6 @@ pub(crate) fn recovery_change(
         return Ok(Err(state));
     }
     Ok(Ok(known.recover(service_starts(journal)?.len() - 1)?))
-}
-
-pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
-    let start = service_starts(journal)?.len() - 1;
-    if let Some(known) = tracked(journal, task)?.filter(|known| known.interrupted_in(start))
-        && !super::assignment(journal, task)?.is_some_and(|held| held.held)
-    {
-        journal.record(&[known.recover(start)?])?;
-    }
-    Ok(())
 }
 
 pub fn resumed(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {

@@ -13,7 +13,13 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib.evidence import prepare_artifacts, publish
-from lib.reporting import build_report_plan, execute_report_plan, update_round_issue  # noqa: E402
+from lib.reporting import (  # noqa: E402
+    build_report_plan,
+    build_verify_fix_plan,
+    execute_report_plan,
+    execute_verify_fix,
+    update_round_issue,
+)
 
 
 def detect_repo() -> str:
@@ -71,13 +77,52 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         metavar="N",
         help="Re-render and PATCH existing round issue #N (and post PR comment once if missing).",
     )
+    parser.add_argument(
+        "--verify-fix",
+        type=int,
+        default=None,
+        metavar="PR",
+        help="Post fix-verification pass/fail evidence to PR #PR and matching source-round issues.",
+    )
     return parser.parse_args(argv)
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
+    if args.verify_fix is not None and args.update_round_issue is not None:
+        raise SystemExit("--verify-fix cannot be combined with --update-round-issue")
+
     round_data = json.loads(args.round_json.read_text(encoding="utf-8"))
     repo = args.repo or detect_repo()
+
+    if args.verify_fix is not None:
+        if args.dry_run:
+            prepare_artifacts(round_data, args.round_json.parent, repo)
+            raw_verifies = round_data.get("verifies_round")
+            source_round_data = {}
+            if raw_verifies:
+                source_json = Path(str(raw_verifies)) / "round.json"
+                if source_json.is_file():
+                    source_round_data = json.loads(source_json.read_text(encoding="utf-8"))
+            plan = build_verify_fix_plan(
+                round_data,
+                source_round_data,
+                repo=repo,
+                pr_number=args.verify_fix,
+                pr_body=str(round_data.get("fix_pr_body") or ""),
+            )
+            print(json.dumps(plan, indent=2))
+            return 0
+
+        if not args.no_publish:
+            publish(round_data, args.round_json.parent, repo)
+        result = execute_verify_fix(
+            round_data,
+            repo=repo,
+            pr_number=args.verify_fix,
+        )
+        print(json.dumps(result, indent=2))
+        return 0
 
     if args.dry_run:
         prepare_artifacts(round_data, args.round_json.parent, repo)

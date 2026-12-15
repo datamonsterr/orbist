@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import base64
 import json
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -21,12 +22,17 @@ from lib.reporting import (  # noqa: E402
     build_report_plan,
     build_round_body,
     build_round_title,
+    build_verify_fix_plan,
     compute_fingerprint,
     detect_open_pr,
+    evaluate_verify_fix_pass,
+    execute_verify_fix,
     extract_fingerprint,
     find_fix_prs,
+    match_fix_pr_issues,
     pr_comment_marker,
     update_round_issue,
+    verify_fix_comment_marker,
 )
 
 FIXTURE_PATH = Path(__file__).resolve().parent / "fixtures" / "sample_round.json"
@@ -491,6 +497,351 @@ class ReportTests(unittest.TestCase):
             extract_fingerprint("<!-- multidevice-test-fingerprint: J01|verify-insta -->"),
             "J01|verify-insta",
         )
+
+    def test_verify_fix_pass_posts_to_pr_and_matching_source_issues_and_persists(self) -> None:
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz0AAAAASUVORK5CYII="
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source_dir = root / "source-round"
+            source_dir.mkdir()
+            source_round = {
+                "round_id": "20261215T120000Z",
+                "sha": "aaa1111",
+                "filed_issues": {
+                    "repo": "datamonsterr/orbist",
+                    "parent_issue_number": 10,
+                    "round_issue_number": 21,
+                    "issues": [
+                        {"number": 22, "issue_ref": "#22", "kind": "bug", "title": "[N02] Worker stalls"},
+                        {"number": 23, "issue_ref": "#23", "kind": "ux", "title": "[I02] Missing cue"},
+                    ],
+                },
+            }
+            (source_dir / "round.json").write_text(json.dumps(source_round, indent=2), encoding="utf-8")
+
+            new_dir = root / "verify-round"
+            (new_dir / "evidence" / "J03" / "relay-fallback").mkdir(parents=True)
+            (new_dir / "evidence" / "J03" / "relay-fallback" / "check.png").write_bytes(png_bytes)
+            new_round = {
+                "round_id": "20261215T140000Z",
+                "date": "2026-12-15",
+                "sha": "deadbeef1234",
+                "branch": "fix/issue-22",
+                "tier": "containers",
+                "coordinator": "c1",
+                "partial": True,
+                "overall_result": "partial",
+                "verifies_round": str(source_dir),
+                "fix_pr": 45,
+                "canaries": ["ORBIST-CANARY-SECRET"],
+                "journeys": [
+                    {
+                        "id": "J03",
+                        "title": "Relay fallback",
+                        "spec_cases": ["N02"],
+                        "tier": "containers",
+                        "coordinator": "c1",
+                        "status": "pass",
+                        "steps": [
+                            {
+                                "step_id": "relay-fallback",
+                                "host": "c1",
+                                "action": "exec",
+                                "status": "pass",
+                                "reason": "ok",
+                                "input": {"argv": ["orbist", "status"], "host": "c1"},
+                                "output": {
+                                    "exit_code": 0,
+                                    "duration_seconds": 1.2,
+                                    "stdout_tail": "connected via relay ORBIST-CANARY-SECRET",
+                                },
+                                "artifacts": ["evidence/J03/relay-fallback/check.png"],
+                            }
+                        ],
+                    }
+                ],
+            }
+            evidence.prepare_artifacts(new_round, new_dir, "datamonsterr/orbist")
+
+            comments_by_num: dict[int, list[dict[str, str]]] = {45: [], 22: []}
+
+            def fake_gh_api(endpoint, *, method="GET", payload=None):
+                if endpoint == "repos/datamonsterr/orbist/pulls/45" and method == "GET":
+                    return {
+                        "number": 45,
+                        "title": "Fix relay fallback",
+                        "body": "Fixes #22\nAlso Fixes #999 (unrelated issue)",
+                    }
+                for num in (45, 22):
+                    if endpoint == f"repos/datamonsterr/orbist/issues/{num}/comments?per_page=100":
+                        return comments_by_num[num]
+                    if endpoint == f"repos/datamonsterr/orbist/issues/{num}/comments" and method == "POST":
+                        entry = {
+                            "body": payload["body"],
+                            "html_url": f"https://github.com/datamonsterr/orbist/issues/{num}#issuecomment-1",
+                        }
+                        comments_by_num[num].append(entry)
+                        return entry
+                raise AssertionError(f"Unexpected gh api call: {method} {endpoint}")
+
+            with mock.patch("lib.reporting._gh_api", side_effect=fake_gh_api):
+                res1 = execute_verify_fix(new_round, repo="datamonsterr/orbist", pr_number=45)
+                self.assertTrue(res1["passed"])
+                self.assertEqual(res1["matched_issues"], [22])
+                self.assertFalse(res1["pr_comment_skipped"])
+                self.assertEqual(len(res1["issue_comments"]), 1)
+                self.assertEqual(res1["issue_comments"][0]["issue_number"], 22)
+                self.assertFalse(res1["issue_comments"][0]["skipped"])
+                self.assertEqual(len(comments_by_num[45]), 1)
+                self.assertEqual(len(comments_by_num[22]), 1)
+
+                posted = comments_by_num[45][0]["body"]
+                self.assertIn("Fix verification PASS: PR #45", posted)
+                self.assertIn("deadbeef1234", posted)
+                self.assertIn("check.png?raw=true", posted)
+                self.assertIn(verify_fix_comment_marker(45, new_round), posted)
+                self.assertNotIn("ORBIST-CANARY-SECRET", posted)
+
+                # Source round.json persists verified_fixes["45"] for autopilot.
+                updated_source = json.loads((source_dir / "round.json").read_text(encoding="utf-8"))
+                self.assertEqual(
+                    updated_source["verified_fixes"]["45"],
+                    {"sha": "deadbeef1234", "issues": [22], "passed": True},
+                )
+
+                # Re-running is idempotent (no duplicate comments).
+                res2 = execute_verify_fix(new_round, repo="datamonsterr/orbist", pr_number=45)
+                self.assertTrue(res2["pr_comment_skipped"])
+                self.assertTrue(res2["issue_comments"][0]["skipped"])
+                self.assertEqual(len(comments_by_num[45]), 1)
+                self.assertEqual(len(comments_by_num[22]), 1)
+
+    def test_verify_fix_no_false_passes_on_skipped_or_failed_journeys(self) -> None:
+        base_pass = {
+            "round_id": "20261215T150000Z",
+            "sha": "1234567",
+            "overall_result": "pass",
+            "journeys": [{"id": "J03", "status": "pass", "steps": [{"step_id": "s1", "status": "pass"}]}],
+        }
+        passed, reasons = evaluate_verify_fix_pass(base_pass)
+        self.assertTrue(passed)
+        self.assertEqual(reasons, [])
+
+        # Partial flag with genuinely passing executed journey is allowed.
+        partial_pass = dict(base_pass, partial=True, overall_result="partial")
+        self.assertTrue(evaluate_verify_fix_pass(partial_pass)[0])
+
+        # Every skipped / empty / non-passing case must fail.
+        non_passing_cases = [
+            ("empty journeys with overall pass", {"overall_result": "pass", "journeys": []}),
+            ("skipped journey status", {"overall_result": "pass", "journeys": [{"id": "J03", "status": "skipped"}]}),
+            ("not-implemented journey", {"overall_result": "partial", "journeys": [{"id": "J03", "status": "not-implemented"}]}),
+            ("stale journey", {"overall_result": "partial", "journeys": [{"id": "J03", "status": "stale"}]}),
+            ("blocked journey", {"overall_result": "blocked", "journeys": [{"id": "J03", "status": "blocked"}]}),
+            ("infra_error journey", {"overall_result": "infra_error", "journeys": [{"id": "J03", "status": "infra_error"}]}),
+            ("failed journey", {"overall_result": "fail", "journeys": [{"id": "J03", "status": "fail"}]}),
+            (
+                "skipped step inside passing journey",
+                {
+                    "overall_result": "pass",
+                    "journeys": [
+                        {"id": "J03", "status": "pass", "steps": [{"step_id": "s1", "status": "skipped"}]}
+                    ],
+                },
+            ),
+            ("skipped_journeys list non-empty", {**base_pass, "skipped_journeys": ["J12"]}),
+            ("budget stop triggered", {**base_pass, "budget_stop_reason": "wall clock exceeded"}),
+            ("missing requested journey in only", {**base_pass, "only": ["J03", "J12"]}),
+            ("blocked explorer run", {**base_pass, "explorer_runs": [{"goal": "connect-three", "status": "blocked"}]}),
+        ]
+        for label, data in non_passing_cases:
+            with self.subTest(label=label):
+                ok, why = evaluate_verify_fix_pass(data)
+                self.assertFalse(ok, f"Expected False for {label}")
+                self.assertTrue(why, f"Expected failure reason for {label}")
+
+        # Verify FAIL is persisted to source round.json on skipped journey.
+        with tempfile.TemporaryDirectory() as tmp:
+            source_dir = Path(tmp).resolve()
+            (source_dir / "round.json").write_text(
+                json.dumps({"filed_issues": {"issues": [{"number": 30}]}}),
+                encoding="utf-8",
+            )
+            skipped_round = {
+                "round_id": "20261215T150100Z",
+                "sha": "bad5678",
+                "verifies_round": str(source_dir),
+                "fix_pr": 50,
+                "overall_result": "pass",
+                "journeys": [{"id": "J03", "status": "skipped"}],
+            }
+            posted: list[str] = []
+
+            def fake_gh_api(endpoint, *, method="GET", payload=None):
+                if endpoint == "repos/datamonsterr/orbist/pulls/50":
+                    return {"number": 50, "body": "Closes #30"}
+                if endpoint.endswith("/comments?per_page=100"):
+                    return []
+                if endpoint.endswith("/comments") and method == "POST":
+                    posted.append(payload["body"])
+                    return {"html_url": "https://example.invalid/comment/1"}
+                raise AssertionError(f"Unexpected call: {method} {endpoint}")
+
+            with mock.patch("lib.reporting._gh_api", side_effect=fake_gh_api):
+                res = execute_verify_fix(skipped_round, repo="datamonsterr/orbist", pr_number=50)
+                self.assertFalse(res["passed"])
+                self.assertEqual(res["matched_issues"], [30])
+                self.assertEqual(len(posted), 2)
+                self.assertIn("Fix verification FAIL: PR #50", posted[0])
+                self.assertIn("J03 status is `skipped`", posted[0])
+                updated = json.loads((source_dir / "round.json").read_text(encoding="utf-8"))
+                self.assertEqual(
+                    updated["verified_fixes"]["50"],
+                    {"sha": "bad5678", "issues": [30], "passed": False},
+                )
+
+    def test_verify_fix_cli_dry_run_and_validation(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            source_dir = root / "src"
+            source_dir.mkdir()
+            source_json = source_dir / "round.json"
+            source_orig = {"filed_issues": {"issues": [{"number": 22}, {"number": 23}]}}
+            source_json.write_text(json.dumps(source_orig), encoding="utf-8")
+
+            new_dir = root / "new"
+            new_dir.mkdir()
+            new_json = new_dir / "round.json"
+            new_round = {
+                "round_id": "20261215T160000Z",
+                "sha": "cafebabe",
+                "verifies_round": str(source_dir),
+                "fix_pr": 45,
+                "fix_pr_body": "Fixes #22 and resolves #23 and fixes #999",
+                "overall_result": "pass",
+                "journeys": [{"id": "J03", "status": "pass"}],
+            }
+            new_json.write_text(json.dumps(new_round), encoding="utf-8")
+
+            out = subprocess.check_output(
+                [
+                    sys.executable,
+                    "-B",
+                    str(SKILL_DIR / "scripts" / "report"),
+                    "--verify-fix",
+                    "45",
+                    "--round-json",
+                    str(new_json),
+                    "--dry-run",
+                    "--repo",
+                    "datamonsterr/orbist",
+                ],
+                text=True,
+            )
+            plan = json.loads(out)
+            self.assertTrue(plan["passed"])
+            self.assertEqual(plan["matched_issues"], [22, 23])
+            self.assertEqual(
+                plan["verified_fix_record"],
+                {"sha": "cafebabe", "issues": [22, 23], "passed": True},
+            )
+            # Dry-run must not mutate source round.json.
+            self.assertEqual(json.loads(source_json.read_text(encoding="utf-8")), source_orig)
+
+            # Validation errors: mismatched fix_pr and missing verifies_round.
+            with self.assertRaises(ValueError):
+                execute_verify_fix(new_round, repo="datamonsterr/orbist", pr_number=46)
+            no_src = dict(new_round)
+            no_src.pop("verifies_round")
+            with self.assertRaises(ValueError):
+                execute_verify_fix(no_src, repo="datamonsterr/orbist", pr_number=45)
+
+    def test_existing_report_embeds_j12_png_step_artifacts(self) -> None:
+        png_bytes = base64.b64decode(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz0AAAAASUVORK5CYII="
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            main_png = root / "evidence" / "J12" / "snapshot-main-stage" / "j12-main.png"
+            dev_png = root / "evidence" / "J12" / "snapshot-cards-and-devices" / "j12-devices.png"
+            main_png.parent.mkdir(parents=True)
+            dev_png.parent.mkdir(parents=True)
+            main_png.write_bytes(png_bytes)
+            dev_png.write_bytes(png_bytes)
+
+            data = {
+                "round_id": "20261215T170000Z",
+                "date": "2026-12-15",
+                "sha": "abcdef1234",
+                "branch": "datamonsterr/harlequin",
+                "tier": "real",
+                "coordinator": "thinkbook",
+                "overall_result": "pass",
+                "journeys": [
+                    {
+                        "id": "J12",
+                        "title": "Desktop UI/UX walk",
+                        "spec_cases": ["I02", "N01"],
+                        "tier": "real",
+                        "coordinator": "thinkbook",
+                        "status": "pass",
+                        "steps": [
+                            {
+                                "step_id": "snapshot-main-stage",
+                                "host": "thinkbook",
+                                "action": "exec",
+                                "status": "pass",
+                                "input": {"argv": ["orbist", "discover:--snapshot", "main"], "host": "thinkbook"},
+                                "output": {"exit_code": 0, "duration_seconds": 1.0},
+                                "artifacts": ["evidence/J12/snapshot-main-stage/j12-main.png"],
+                            },
+                            {
+                                "step_id": "snapshot-cards-and-devices",
+                                "host": "thinkbook",
+                                "action": "exec",
+                                "status": "pass",
+                                "input": {"argv": ["orbist", "discover:--snapshot", "devices"], "host": "thinkbook"},
+                                "output": {"exit_code": 0, "duration_seconds": 1.1},
+                                "artifacts": ["evidence/J12/snapshot-cards-and-devices/j12-devices.png"],
+                            },
+                            {
+                                "step_id": "collect-desktop-logs",
+                                "host": "thinkbook",
+                                "action": "collect_logs",
+                                "status": "pass",
+                                "input": {"host": "thinkbook"},
+                                "output": {"exit_code": 0, "duration_seconds": 0.4},
+                                "artifacts": [],
+                            },
+                        ],
+                    }
+                ],
+                "findings": [
+                    {
+                        "kind": "ux",
+                        "case": "I02",
+                        "journey_id": "J12",
+                        "failure_class": "product",
+                        "title": "Devices rail spacing too tight",
+                    }
+                ],
+            }
+            evidence.prepare_artifacts(data, root, "datamonsterr/orbist")
+            plan = build_report_plan(data, repo="datamonsterr/orbist")
+
+            round_body = plan["round_issue"]["create_payload"]["body"]
+            self.assertIn("![snapshot-main-stage](", round_body)
+            self.assertIn("j12-main.png?raw=true)", round_body)
+            self.assertIn("![snapshot-cards-and-devices](", round_body)
+            self.assertIn("j12-devices.png?raw=true)", round_body)
+
+            finding_body = plan["findings"][0]["create_payload"]["body"]
+            self.assertIn("![snapshot-main-stage](", finding_body)
+            self.assertIn("j12-main.png?raw=true)", finding_body)
+            self.assertIn("![snapshot-cards-and-devices](", finding_body)
+            self.assertIn("j12-devices.png?raw=true)", finding_body)
 
 
 if __name__ == "__main__":

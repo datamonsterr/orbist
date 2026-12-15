@@ -14,8 +14,12 @@ use orbist_protocol::{Capture, Command, RequestId};
 use support::{home, scratch};
 
 fn started(home: &mut Coordinator) -> String {
+    submit(home, "request-1")
+}
+
+fn submit(home: &mut Coordinator, request: &str) -> String {
     let command = Command::Ask {
-        request: RequestId("request-1".into()),
+        request: RequestId(request.into()),
         target: NavigationTarget::Global,
         capture: Capture::Typed("publish".into()),
     };
@@ -83,10 +87,13 @@ fn a_decision_delivered_to_a_live_agent_is_not_kept() {
 #[cfg(unix)]
 mod recovery {
     use super::*;
+    use orbist_domain::{recovery::RecoveryState, tasks::TaskId};
     use orbist_engine::{
         desktop::{self, Journal, RunState, Setup},
         execution::{self, Programs},
     };
+    use orbist_fleet::{Durable, ReplicaError};
+    use orbist_store::{Change, Record, Scope, Store};
     use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
     fn start(data: &Path, programs: &Programs) -> (Coordinator, String) {
@@ -104,6 +111,28 @@ mod recovery {
         let mut coord = home(setup.data);
         desktop::recover_runs(&mut coord, setup).unwrap();
         coord
+    }
+
+    fn with_run(name: &str, test: impl FnOnce(Setup<'_>, Coordinator, &str)) {
+        let data = scratch(name);
+        let programs = Programs::confined(&data, &data);
+        let (coord, task) = start(&data, &programs);
+        test(
+            Setup {
+                data: &data,
+                programs: &programs,
+            },
+            coord,
+            &task,
+        );
+    }
+
+    fn attempt(coord: &mut Coordinator, task: &str) -> execution::Interrupted {
+        execution::attempts(&Journal(coord))
+            .unwrap()
+            .into_iter()
+            .find(|known| known.task == task)
+            .unwrap()
     }
 
     #[test]
@@ -131,13 +160,16 @@ mod recovery {
             let run = desktop::runs(&coord).unwrap().remove(0);
             assert_eq!(run.state, RunState::Failed);
             assert!(run.detail.contains("retry"));
+            assert_eq!(attempt(&mut coord, &task).consecutive_recoveries, 3);
         }
         let mut coord = reopen(setup);
         queue_run(&mut coord, &task).unwrap();
         assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        assert_eq!(attempt(&mut coord, &task).consecutive_recoveries, 0);
         drop(coord);
         let mut coord = reopen(setup);
         assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        assert_eq!(attempt(&mut coord, &task).consecutive_recoveries, 1);
         desktop::settle_run(
             &mut coord,
             setup,
@@ -151,6 +183,7 @@ mod recovery {
         .unwrap();
         let known = execution::attempts(&Journal(&mut coord)).unwrap();
         assert_eq!(known[0].consecutive_recoveries, 0);
+        assert!(known[0].finished);
         drop(coord);
         assert_eq!(
             desktop::runs(&reopen(setup)).unwrap()[0].state,
@@ -203,5 +236,274 @@ mod recovery {
         let mut coord = reopen(setup);
         assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
         assert_eq!(desktop::runs(&coord).unwrap()[0].detail, "Stopped");
+        assert_eq!(attempt(&mut coord, &task).consecutive_recoveries, 1);
+    }
+
+    struct FailRequeue(Store);
+
+    impl Durable for FailRequeue {
+        fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+            Durable::records(&self.0, scope)
+        }
+
+        fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+            let mut puts = changes.iter().filter_map(|change| match change {
+                Change::Put(record) => Some(record),
+                Change::Delete { .. } => None,
+            });
+            if puts.clone().any(|record| {
+                record.key.starts_with("desktop/run/") && record.value["state"] == "Waiting"
+            }) {
+                assert!(puts.any(|record| {
+                    record.key.starts_with("recovery/task/")
+                        && record.value["consecutive_recoveries"] == 1
+                }));
+                return Err(ReplicaError::Unreplicated);
+            }
+            self.0.record(changes)
+        }
+    }
+
+    #[test]
+    fn failed_requeue_leaves_both_budget_and_run_unchanged() {
+        with_run("failed-requeue", |setup, coord, task| {
+            let identity = coord.identity().clone();
+            drop(coord);
+            let store = Store::open(&setup.data.join("orbist.redb")).unwrap();
+            let mut coord =
+                Coordinator::restore(identity, ([100, 64, 0, 1], 4100).into(), FailRequeue(store))
+                    .unwrap();
+            assert!(matches!(
+                desktop::recover_runs(&mut coord, setup),
+                Err(ReplicaError::Unreplicated)
+            ));
+            drop(coord);
+            let mut coord = home(setup.data);
+            assert_eq!(desktop::runs(&coord).unwrap()[0].state, RunState::Working);
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+            drop(coord);
+            for _ in 0..2 {
+                let mut coord = reopen(setup);
+                assert_eq!(desktop::runs(&coord).unwrap()[0].state, RunState::Waiting);
+                assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 1);
+            }
+        });
+    }
+
+    #[test]
+    fn stop_before_recovery_overrides_pending_input() {
+        with_run("stop-interrupted", |setup, mut coord, task| {
+            waiting(&mut coord, task, "git push");
+            work::block(&mut coord, task, "which branch?").unwrap();
+            execution::request_stop(&mut Journal(&mut coord), task).unwrap();
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert!(pending_approvals(&coord).unwrap().is_empty());
+            assert_eq!(desktop::runs(&coord).unwrap()[0].detail, "Stopped");
+            desktop::answer(&mut coord, task, "which branch?", "main").unwrap();
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+        });
+    }
+
+    #[test]
+    fn stop_after_requeue_prevents_launch() {
+        with_run("stop-requeued", |setup, coord, task| {
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert_eq!(desktop::runs(&coord).unwrap()[0].state, RunState::Waiting);
+            execution::request_stop(&mut Journal(&mut coord), task).unwrap();
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_eq!(desktop::runs(&coord).unwrap()[0].detail, "Stopped");
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 1);
+        });
+    }
+
+    #[test]
+    fn input_requested_after_requeue_holds_launch_without_a_second_charge() {
+        with_run("input-requeued", |setup, coord, task| {
+            drop(coord);
+            let mut coord = reopen(setup);
+            work::block(&mut coord, task, "which branch?").unwrap();
+            let asked = waiting(&mut coord, task, "git push");
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            desktop::answer(&mut coord, task, "which branch?", "main").unwrap();
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert!(!decide_waiting(&mut coord, &asked, false).unwrap());
+            assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 1);
+        });
+    }
+
+    #[test]
+    fn completed_attempt_after_requeue_prevents_launch() {
+        with_run("finished-requeued", |setup, coord, task| {
+            drop(coord);
+            let mut coord = reopen(setup);
+            execution::finish_attempt(&mut Journal(&mut coord), task).unwrap();
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert!(attempt(&mut coord, task).finished);
+        });
+    }
+
+    #[test]
+    fn launch_refusal_preserves_the_recovery_count() {
+        with_run("missing-driver", |setup, coord, task| {
+            drop(coord);
+            let mut coord = reopen(setup);
+            fs::remove_file(setup.data.join("claude")).unwrap();
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_eq!(desktop::runs(&coord).unwrap()[0].state, RunState::Failed);
+            let known = attempt(&mut coord, task);
+            assert!(!known.finished);
+            assert_eq!(known.consecutive_recoveries, 1);
+        });
+    }
+
+    #[test]
+    fn approving_at_the_limit_still_requires_manual_retry() {
+        with_run("approve-at-limit", |setup, mut coord, task| {
+            for _ in 0..3 {
+                drop(coord);
+                coord = reopen(setup);
+                assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+            }
+            let asked = waiting(&mut coord, task, "git push");
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert_eq!(
+                desktop::runs(&coord).unwrap()[0].state,
+                RunState::WaitingOnUser
+            );
+            assert!(decide_waiting(&mut coord, &asked, true).unwrap());
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            let run = desktop::runs(&coord).unwrap().remove(0);
+            assert_eq!(run.state, RunState::Failed);
+            assert!(run.detail.contains("checkpoint") && run.detail.contains("retry"));
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 3);
+        });
+    }
+
+    #[test]
+    fn both_question_and_approval_must_be_answered_in_either_order() {
+        for approval_first in [true, false] {
+            with_run("two-holds", |setup, mut coord, task| {
+                let asked = waiting(&mut coord, task, "git push");
+                work::block(&mut coord, task, "which branch?").unwrap();
+                for approve in [approval_first, !approval_first] {
+                    drop(coord);
+                    coord = reopen(setup);
+                    assert_eq!(
+                        desktop::runs(&coord).unwrap()[0].state,
+                        RunState::WaitingOnUser
+                    );
+                    assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+                    assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+                    if approve {
+                        assert!(decide_waiting(&mut coord, &asked, true).unwrap());
+                    } else {
+                        desktop::answer(&mut coord, task, "which branch?", "main").unwrap();
+                    }
+                }
+                assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 1);
+                assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+            });
+        }
+    }
+
+    #[test]
+    fn answering_a_live_run_does_not_requeue_it() {
+        with_run("live-answer", |setup, mut coord, task| {
+            let before = desktop::runs(&coord).unwrap();
+            work::block(&mut coord, task, "which branch?").unwrap();
+            desktop::answer(&mut coord, task, "which branch?", "main").unwrap();
+            assert_eq!(desktop::runs(&coord).unwrap(), before);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+        });
+    }
+
+    #[test]
+    fn finished_task_overrides_working_run_and_pending_input() {
+        with_run("finished-working", |setup, mut coord, task| {
+            work::block(&mut coord, task, "which branch?").unwrap();
+            work::finish_task(&mut coord, &TaskId(task.into()), None).unwrap();
+            assert_eq!(desktop::runs(&coord).unwrap()[0].state, RunState::Working);
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert_eq!(desktop::runs(&coord).unwrap()[0].state, RunState::Failed);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+        });
+    }
+
+    #[test]
+    fn concurrent_runs_keep_independent_budgets_after_failure() {
+        with_run("independent-runs", |setup, mut coord, first| {
+            for _ in 0..2 {
+                drop(coord);
+                coord = reopen(setup);
+                assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+            }
+            let second = submit(&mut coord, "request-2");
+            assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert_eq!(attempt(&mut coord, first).consecutive_recoveries, 3);
+            assert_eq!(attempt(&mut coord, &second).consecutive_recoveries, 1);
+            assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 2);
+            desktop::settle_run(&mut coord, setup, &second, Err("driver failed".into())).unwrap();
+            drop(coord);
+            let mut coord = reopen(setup);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            assert_eq!(attempt(&mut coord, first).consecutive_recoveries, 3);
+            let failed = attempt(&mut coord, &second);
+            assert_eq!(failed.consecutive_recoveries, 1);
+            assert!(!failed.finished);
+        });
+    }
+
+    #[test]
+    fn saved_holds_and_maximum_counter_cannot_recover() {
+        use RecoveryState::{Archived, Interrupted, Settled, Snoozed, WaitingOnUser};
+        for (state, count) in [
+            (Archived, 1),
+            (Snoozed, 2),
+            (Settled, 1),
+            (WaitingOnUser, 1),
+            (Interrupted, u8::MAX),
+        ] {
+            with_run("saved-guard", |setup, mut coord, task| {
+                let mut known = attempt(&mut coord, task);
+                known.recovery_state = state;
+                known.consecutive_recoveries = count;
+                coord
+                    .commit_with(
+                        None,
+                        &[Change::Put(Record {
+                            scope: Scope::Engine,
+                            key: format!("recovery/task/{task}"),
+                            updated_at: 0,
+                            value: serde_json::to_value(&known).unwrap(),
+                        })],
+                    )
+                    .unwrap();
+                drop(coord);
+                let mut coord = reopen(setup);
+                assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+                assert_eq!(attempt(&mut coord, task), known);
+                let run = desktop::runs(&coord).unwrap().remove(0);
+                if state == WaitingOnUser {
+                    assert_eq!(run.state, RunState::WaitingOnUser);
+                } else {
+                    assert_eq!(run.state, RunState::Failed);
+                    assert!(run.detail.contains("retry"));
+                }
+            });
+        }
     }
 }

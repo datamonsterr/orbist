@@ -39,6 +39,12 @@ For PRs and main pushes limited to `docs/`, `site/` or root Markdown files, the 
 Use `cargo xtask snapshot [STATE ...]` for focused iteration. Before UI handoff, capture full evidence with `cargo xtask snapshot`, which renders every state in [visual-states.toml](../design/gpui-redesign/visual-states.toml) offscreen to `target/visual/<state>.png` and its canvas boards to `<state>.reference.png`.
 It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binary.
 
+### Personal cloud
+
+The desktop reads the optional cloud view from the local service. An older home can omit this view. The default service starts on Local without account credentials. A host with configured providers can call [`start_with_cloud`](../crates/headless/src/lib.rs) and supply a factory that opens [`CloudRuntime`](../crates/headless/src/service/cloud.rs) for its state directory. Supply only resources authorized for that workspace. Reopen durable stores on restart and keep unlocked proof material in the host process. Unconfigured services refuse operations that need external authorization.
+
+[Live desktop tests](../crates/desktop/tests/live_cloud.rs) show how to supply a verified copy or a deterministic identity client to an embedded home. The four visual states are `sign-in`, `settings-personal-cloud`, `settings-device-health` and `card-machine-setup`.
+
 ## Agent launches in tests
 
 Agent programs resolve through [`Programs`](../crates/engine/src/execution/programs.rs).

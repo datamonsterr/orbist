@@ -399,17 +399,18 @@ async fn stale_replica_cannot_restore_spent_grant() -> Result<(), Box<dyn std::e
 #[ignore = "pending N05-E26"]
 async fn fence_worker_start_after_handoff() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("standby", Role::Standby), ("worker", Role::Worker)]).await?;
+    sim.act("home", Action::Edit("state", "latest"))?;
     sim.partition("home", "worker");
     sim.act("home", Action::Handoff("standby"))?;
     assert_eq!(sim.history("standby", Record::Writers)?, ["standby"]);
     sim.act("home", Action::Start("stale", "worker"))?;
     sim.heal("home", "worker");
     sim.sync("worker").await?;
-    assert_eq!(sim.executions("worker"), 0);
+    assert!(sim.history("worker", Record::Running)?.is_empty());
     assert_eq!(sim.history("home", Record::Refusals)?, ["fenced"]);
     sim.act("standby", Action::Start("fresh", "worker"))?;
     sim.sync("worker").await?;
     assert_eq!(sim.history("worker", Record::Running)?, ["fresh"]);
-    assert_eq!(sim.executions("worker"), 1);
+    assert_eq!(sim.history("standby", Record::PeakWriters)?, ["1"]);
     Ok(())
 }

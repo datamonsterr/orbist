@@ -130,6 +130,26 @@ const TEST: &str = "crates/sim/tests/r02.rs";
 const TABLE: &str = "| ID | Layer | Test |\n| --- | --- | --- |\n| R02-E04 | scenario | crates/sim/tests/r02.rs::recover |\n";
 
 #[test]
+fn pending_plans_satisfy_only_the_scenario_presence_check() {
+    let dir = fixture();
+    let root = dir.path();
+    let edges = "docs/edge-cases/r02.md";
+    let plan = "| ID | Layer | Status | Planned test |\n| --- | --- | --- | --- |\n| R02-E01 | scenario | pending | `future.rs::run` |";
+    write(root, TEST, "#[test] fn recover() {}");
+    write(root, edges, plan);
+    let summary = xtask(root, &["scenarios", "--require-all"], true);
+    assert!(summary.contains("R02: written=0 passing-active=0 pending-ignored=0 tailnet-gated=0"));
+    assert!(xtask(root, &["scenarios", "--no-pending"], false).contains("R02-E01 pending"));
+
+    let integration = plan.replace("scenario", "integration");
+    write(root, edges, &integration);
+    assert!(xtask(root, &["scenarios", "--require-all"], false).contains("missing scenario test"));
+    write(root, edges, &format!("{TABLE}\n{integration}"));
+    xtask(root, &["scenarios", "--require-all"], true);
+    assert!(xtask(root, &["scenarios", "--no-pending"], false).contains("R02-E01 pending"));
+}
+
+#[test]
 fn separate_journey_evidence() {
     let dir = fixture();
     let root = dir.path();

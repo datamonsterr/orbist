@@ -65,6 +65,27 @@ class DesktopTests(unittest.TestCase):
             self.assertEqual(build_report_plan(data, repo="owner/repo")["findings"], [])
 
     def test_fix_pr_builds_and_records_only_thinkbook_evidence(self):
+        self.check_desktop('[[bin]]\nname="orbist"\n[features]\nsnapshot=[]', True)
+
+    def test_workspace_without_desktop_ignores_excluded_packages(self):
+        runpy.run_path(str(SCRIPTS / "run-round"))
+        from lib.workspace import snapshot_package
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text(
+                '[package]\nname="cli"\n[workspace]\nmembers=[".", "apps/*"]\nexclude=["apps/old"]')
+            (root / "apps/old").mkdir(parents=True)
+            (root / "apps/old/Cargo.toml").write_text(
+                '[package]\nname="old"\n[[bin]]\nname="orbist"\n[features]\nsnapshot=[]')
+            self.assertIsNone(snapshot_package(root))
+
+    def test_gpui_snapshot_fallback(self):
+        self.check_desktop('[dependencies]\ngpui="1"\n[features]\nsnapshot=[]', True)
+
+    def test_without_snapshot_feature_still_runs_live_and_logs(self):
+        self.check_desktop('[[bin]]\nname="orbist"', False)
+
+    def check_desktop(self, manifest, snapshots):
         main = runpy.run_path(str(SCRIPTS / "run-round"))["main"]
         client = mock.Mock()
         client.init.return_value = {"hosts": [{"name": "thinkbook"}]}
@@ -90,8 +111,9 @@ class DesktopTests(unittest.TestCase):
                      "status": "partial", "missing_cases": [], "missing_binaries": []}
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "crates/desktop").mkdir(parents=True)
-            (root / "crates/desktop/Cargo.toml").write_text('[package]\nname="target-desktop"')
+            (root / "Cargo.toml").write_text('[workspace]\nmembers=["apps/*"]')
+            (root / "apps/ui").mkdir(parents=True)
+            (root / "apps/ui/Cargo.toml").write_text('[package]\nname="target-desktop"\n' + manifest)
             (root / "round.json").write_text(json.dumps({
                 "branch": "tested", "journeys": [{"id": "J12", "status": "fail"},
                                                  {"id": "J01", "status": "fail"}],
@@ -109,6 +131,14 @@ class DesktopTests(unittest.TestCase):
             ):
                 self.assertEqual(main(["--pr", "19", "--tier", "real", "--only", "J12",
                                        "--rerun-failed", tmp, "--round-id", "verify-19"]), 0)
+            if not snapshots:
+                self.assertEqual(build.call_count, 1)
+                self.assertEqual(states, [])
+                data = json.loads((root / "rounds/verify-19/round.json").read_text())
+                self.assertEqual(data["overall_result"], "partial")
+                self.assertEqual([step["status"] for step in data["journeys"][0]["steps"]],
+                                 ["not-implemented"] * 3 + ["pass", "pass"])
+                return
             self.assertEqual(build.call_args_list[1].args[0], [
                 "heavy", "cargo", "build", "--release", "-p", "target-desktop",
                 "--features", "snapshot", "--target-dir", "target/snapshot",

@@ -14,7 +14,6 @@ import shutil
 import subprocess
 import sys
 import time
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -53,6 +52,7 @@ from lib.journeys import (  # noqa: E402
     load_journeys,
     resolve_journey,
 )
+from lib.workspace import snapshot_package  # noqa: E402
 from lib.preflight_core import evaluate_readiness, headless_command  # noqa: E402
 from lib.redaction import redact_structure, redact_text  # noqa: E402
 from lib.reporting import format_coordinator  # noqa: E402
@@ -160,44 +160,40 @@ def _prepare_worktree(
     slug = f"pr-{pr_number}" if pr_number else re.sub(r"[^a-zA-Z0-9._-]+", "-", branch or "target")
     wt_path = worktrees_dir / f"{timestamp}-{slug}"
 
-    if pr_number is not None:
-        ref = f"refs/pull/{pr_number}/head"
-        _log(f"Fetching PR #{pr_number} from origin...")
-        subprocess.run(
-            ["git", "-C", str(repo_root), "fetch", "origin", ref],
-            check=True,
-        )
-        target_rev = "FETCH_HEAD"
-    else:
-        assert branch is not None
-        _log(f"Fetching branch {branch} from origin...")
-        subprocess.run(
-            ["git", "-C", str(repo_root), "fetch", "origin", branch],
-            check=False,
-        )
-        target_rev = branch
+    ref = f"refs/pull/{pr_number}/head" if pr_number is not None else branch
+    assert ref is not None
+    git = ["git", "-C", str(repo_root)]
+    _log(f"Fetching {ref} from origin...")
+    subprocess.run([*git, "fetch", "origin", ref], check=True)
+    target_rev = subprocess.check_output(
+        [*git, "rev-parse", "--verify", "FETCH_HEAD^{commit}"], text=True
+    ).strip()
 
     _log(f"Creating worktree at {wt_path} for {target_rev}...")
     subprocess.run(
-        ["git", "-C", str(repo_root), "worktree", "add", "--detach", str(wt_path), target_rev],
+        [*git, "worktree", "add", "--detach", str(wt_path), target_rev],
         check=True,
     )
     return wt_path
 
 
-def _build_release(checkout_dir: Path, *, snapshot: bool = False) -> None:
+def _build_release(checkout_dir: Path, *, snapshot: bool = False) -> bool:
     cmd = ["heavy", "cargo", "build", "--release"]
     if shutil.which("heavy") is None:
         cmd = ["cargo", "build", "--release"]
     _log(f"Building target release in {checkout_dir}: {' '.join(cmd)}")
     subprocess.run(cmd, cwd=str(checkout_dir), check=True)
     if snapshot:
-        manifest = tomllib.loads((checkout_dir / "crates/desktop/Cargo.toml").read_text())
+        package = snapshot_package(checkout_dir)
+        if not package:
+            _log("No desktop snapshot feature. Skipping J12 fixtures.")
+            return False
         subprocess.run(
-            [*cmd, "-p", manifest["package"]["name"], "--features", "snapshot",
+            [*cmd, "-p", package, "--features", "snapshot",
              "--target-dir", "target/snapshot"],
             cwd=str(checkout_dir), check=True,
         )
+    return snapshot
 
 
 _BG_PID_PREFIX = "__MDT_BG_PID__="
@@ -813,7 +809,11 @@ def main(argv: list[str] | None = None) -> int:
             timestamp=timestamp,
         )
         worktree_created = True
-        _build_release(checkout_dir, snapshot=has_desktop)
+        snapshots = _build_release(checkout_dir, snapshot=has_desktop)
+
+    snapshot_bin = checkout_dir / "target/snapshot/release/orbist"
+    if not worktree_created:
+        snapshots = snapshot_bin.is_file()
 
     readiness = evaluate_readiness(
         checkout_dir, partial=args.partial or desktop_only, bin_dir=args.scp, manifest_install=args.scp is None
@@ -999,7 +999,7 @@ def main(argv: list[str] | None = None) -> int:
                     "manifest_url": manifest_url,
                     "scp_dir": str(args.scp) if args.scp else "",
                     "evidence_dir": str(evidence_dir),
-                    "snapshot_bin": str(checkout_dir / "target/snapshot/release/orbist"),
+                    "snapshot_bin": str(snapshot_bin),
                     "hosts_dir": str(HOSTS_DIR),
                     "coordinator": rot["coordinator"],
                     "standby": rot["standby"],
@@ -1024,6 +1024,13 @@ def main(argv: list[str] | None = None) -> int:
                     for step in p["_resolved_steps"]:
                         role = step.get("host", "coordinator")
                         host = rot.get(role, role)
+                        if not snapshots and "{snapshot_bin}" in step.get("command", []):
+                            journey_status = "not-implemented"
+                            step_results.append({
+                                "step_id": step["id"], "action": step["action"], "host": host,
+                                "status": journey_status, "reason": "Desktop snapshots unavailable",
+                            })
+                            continue
                         context["host_os"] = next(
                             (h["os"] for h in hosts_info if h["name"] == host and h.get("os")),
                             "android" if host == "phone" else "unknown",
@@ -1085,7 +1092,8 @@ def main(argv: list[str] | None = None) -> int:
                     "tier": tier_name,
                     "coordinator": rot["coordinator"],
                     "status": journey_status,
-                    "summary": step_results[-1].get("reason", "ok") if step_results else "ok",
+                    "summary": ("Desktop snapshots unavailable" if journey_status == "not-implemented"
+                                else step_results[-1].get("reason", "ok") if step_results else "ok"),
                     "steps": step_results,
                 }
                 if step_results and step_results[-1].get("failure_class") == FAILURE_ENVIRONMENT:

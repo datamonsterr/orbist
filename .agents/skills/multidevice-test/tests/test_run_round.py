@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,6 +12,31 @@ from unittest import mock
 
 
 class RoundTests(unittest.TestCase):
+    def test_worktree_pins_fetched_commit_and_rejects_failed_fetch(self):
+        script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
+        runner = runpy.run_path(str(script))
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            origin, local = root / "origin", root / "local"
+
+            def git(*args):
+                subprocess.run(["git", "-c", "user.name=Test", "-c", "user.email=test@example.com",
+                                *args], cwd=root, check=True, capture_output=True)
+
+            git("init", "-b", "main", origin)
+            git("-C", origin, "commit", "--allow-empty", "-m", "old")
+            git("clone", origin, local)
+            git("-C", origin, "commit", "--allow-empty", "-m", "merged")
+            prepare = runner["_prepare_worktree"]
+            args = dict(repo_root=local, state_dir=root, pr_number=None)
+            checkout = prepare(**args, branch="main", timestamp="first")
+            sha = runner["_git_sha"]
+            self.assertNotEqual(sha(local), sha(origin))
+            self.assertEqual(sha(checkout), sha(origin))
+            git("-C", local, "branch", "local-only")
+            with self.assertRaises(subprocess.CalledProcessError):
+                prepare(**args, branch="local-only", timestamp="second")
+
     def test_shared_first_failure(self):
         script = Path(__file__).resolve().parents[1] / "scripts" / "run-round"
         common = runpy.run_path(str(script))["_common_first_failure"]

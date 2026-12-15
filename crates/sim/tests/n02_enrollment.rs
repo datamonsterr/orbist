@@ -236,3 +236,53 @@ async fn reject_revoked_reconnect() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.executions("worker"), 0);
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn isolate_late_attempt_output() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
+    let first = attempt("build", "1");
+    let second = attempt("build", "2");
+    sim.assign("left", &first)?;
+    sim.sync("left").await?;
+    sim.partition("home", "left");
+    sim.complete("left", &first, "old")?;
+    sim.assign("right", &second)?;
+    sim.sync("right").await?;
+    sim.complete("right", &second, "new")?;
+    sim.sync("right").await?;
+    assert_eq!(sim.state(&first), Some(AttemptState::Running));
+    sim.heal("home", "left");
+    sim.sync("left").await?;
+    sim.sync("right").await?;
+    for (key, output) in [(first, "old"), (second, "new")] {
+        assert_eq!(
+            sim.state(&key),
+            Some(AttemptState::Completed {
+                output: output.into()
+            })
+        );
+    }
+    assert_eq!(sim.executions("left"), 1);
+    assert_eq!(sim.executions("right"), 1);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending N02-E23"]
+async fn recheck_checkpoint_destination() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
+    sim.act("home", Action::Start("t", "left"))?;
+    sim.act("left", Action::Fault("safe checkpoint"))?;
+    sim.partition("home", "left");
+    sim.act("home", Action::Restrict("right", "paused"))?;
+    sim.heal("home", "left");
+    sim.sync("left").await?;
+    sim.act("home", Action::RetryOn("t", "right"))?;
+    assert_eq!(sim.history("home", Record::Owner("t"))?, ["left"]);
+    assert_eq!(sim.history("home", Record::Refusals)?, ["paused"]);
+    assert_eq!(
+        sim.history("right", Record::Resumes("t"))?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}

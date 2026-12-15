@@ -103,6 +103,80 @@ fn spelled(keystroke: &Keystroke) -> String {
     .collect()
 }
 
+const fn overlay_name(overlay: &Overlay) -> &'static str {
+    match overlay {
+        Overlay::Cards => "cards",
+        Overlay::Search => "search",
+        Overlay::Settings => "settings",
+        Overlay::TaskDetail(_) => "task_detail",
+    }
+}
+
+const fn stage_name(stage: &Stage) -> &'static str {
+    match stage {
+        Stage::Orbit => "orbit",
+        Stage::Board => "board",
+        Stage::Browser => "browser",
+        Stage::Viewer(_) => "viewer",
+        Stage::Knowledge => "knowledge",
+        Stage::Record(_) => "record",
+    }
+}
+
+const fn panel_name(panel: Panel) -> &'static str {
+    match panel {
+        Panel::Activity => "activity",
+        Panel::Tasks => "tasks",
+    }
+}
+
+const fn tab_name(tab: SettingsTab) -> &'static str {
+    match tab {
+        SettingsTab::General => "general",
+        SettingsTab::Appearance => "appearance",
+        SettingsTab::Keyboard => "keyboard",
+        SettingsTab::Panels => "panels",
+        SettingsTab::Projects => "projects",
+        SettingsTab::ProjectPage(_) => "project",
+        SettingsTab::Intelligence => "intelligence",
+        SettingsTab::Models => "models",
+        SettingsTab::Routing => "routing",
+        SettingsTab::Limits => "limits",
+        SettingsTab::Usage => "usage",
+        SettingsTab::Runbooks => "runbooks",
+        SettingsTab::Automation => "automation",
+        SettingsTab::AutomationRule(_) => "automation_rule",
+        SettingsTab::Integrations => "integrations",
+        SettingsTab::Secrets => "secrets",
+        SettingsTab::Devices => "devices",
+        SettingsTab::PersonalCloud => "personal_cloud",
+        SettingsTab::DeviceHealth(_) => "device_health",
+        SettingsTab::MachineSetup(_) => "machine_setup",
+        SettingsTab::Observe => "observe",
+    }
+}
+
+const fn intent_name(intent: &Intent) -> &'static str {
+    match intent {
+        Intent::Open(_) => "open_tab",
+        Intent::Cloud(_) => "cloud",
+        Intent::AddProject => "add_project",
+        Intent::InvitePhone => "invite_phone",
+        Intent::RevokeInvites => "revoke_invites",
+        Intent::CopyInvite(_) => "copy_invite",
+        Intent::Authorize => "authorize",
+        Intent::CancelPairing => "cancel_pairing",
+        Intent::Revoke => "revoke",
+        Intent::Device(..) => "device",
+        Intent::EndConnection(_) => "end_connection",
+        Intent::Login { .. } => "login",
+        Intent::PauseAll => "pause_all",
+        Intent::Close => "close",
+        Intent::Refresh => "refresh",
+        _ => "other",
+    }
+}
+
 fn keep(keystroke: &str) -> &'static str {
     Box::leak(keystroke.to_owned().into_boxed_str())
 }
@@ -488,6 +562,21 @@ impl Shell {
             Overlay::Settings => self.pages.tab = SettingsTab::General,
             Overlay::TaskDetail(_) => {}
         }
+        match &overlay {
+            Overlay::TaskDetail(task) => {
+                orbist_trace::event!(
+                    "desktop.overlay_opened",
+                    "overlay": overlay_name(&overlay),
+                    "task": task
+                );
+            }
+            _ => {
+                orbist_trace::event!(
+                    "desktop.overlay_opened",
+                    "overlay": overlay_name(&overlay)
+                );
+            }
+        }
         self.session.open(overlay);
         self.sync_focus(window, cx);
     }
@@ -522,12 +611,21 @@ impl Shell {
             cx.notify();
             return;
         }
+        if let Some(overlay) = self.session.overlay() {
+            orbist_trace::event!(
+                "desktop.overlay_dismissed",
+                "overlay": overlay_name(overlay)
+            );
+        }
         self.session.dismiss();
         self.session.repair_focus(self.workspace.as_ref());
         self.sync_focus(window, cx);
     }
 
     pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.active() != id {
+            orbist_trace::event!("desktop.mate_selected", "mate": id);
+        }
         self.session.activate(id);
         self.remember_view();
         self.show_first_mate(window, cx);
@@ -590,6 +688,7 @@ impl Shell {
     }
 
     pub fn tray(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.tray_action", "action": action.id());
         match action {
             TrayAction::Open => {
                 window.activate_window();
@@ -644,6 +743,7 @@ impl Shell {
             self.refresh(window, cx);
         }
         if self.session.in_first_run() && self.workspace.home_reached() {
+            orbist_trace::event!("desktop.first_run_home_reached");
             self.session.finish_first_run();
             self.workspace.finish_first_run();
             self.sync_focus(window, cx);
@@ -861,6 +961,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let skip = choice == SignInChoice::Skip;
+        orbist_trace::event!("desktop.first_run_choice", "skip": skip);
         self.pages
             .cloud
             .apply(&CloudAction::SignIn(choice), self.workspace.sources());
@@ -1036,6 +1137,7 @@ impl Shell {
             return;
         }
         let cards = self.cards();
+        orbist_trace::event!("desktop.cards_all_aside", "count": cards.len());
         self.deck.put_all_aside(&cards);
         self.load_reply(window, cx);
         self.root_focus.focus(window, cx);
@@ -1058,6 +1160,12 @@ impl Shell {
         let Some(chosen) = card.actions.get(action) else {
             return;
         };
+        orbist_trace::event!(
+            "desktop.card_action",
+            "card": &card.id,
+            "action": chosen.label.as_ref(),
+            "primary": chosen.primary
+        );
         if chosen.hotkey == Hotkey::Escape {
             self.dismiss(window, cx);
         } else if chosen.primary && !card.evidence.is_empty() {
@@ -1097,6 +1205,7 @@ impl Shell {
             return;
         }
         if let Some(card) = self.current_card() {
+            orbist_trace::event!("desktop.card_aside", "card": &card.id);
             self.deck.put_aside(&card.id);
         }
         self.load_reply(window, cx);
@@ -1104,6 +1213,7 @@ impl Shell {
     }
 
     pub fn restore_card(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.card_restored", "card": id);
         self.deck.restore(id);
         self.load_reply(window, cx);
         cx.notify();
@@ -1113,6 +1223,7 @@ impl Shell {
         if self.session.in_first_run() {
             return;
         }
+        orbist_trace::event!("desktop.stage_changed", "stage": stage_name(&stage));
         if matches!(stage, Stage::Record(_)) {
             self.views.record_tab = 0;
         }
@@ -1135,6 +1246,11 @@ impl Shell {
 
     pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.session.toggle_panel(panel);
+        orbist_trace::event!(
+            "desktop.panel_toggled",
+            "panel": panel_name(panel),
+            "open": self.session.panel() == Some(panel)
+        );
         cx.notify();
     }
 
@@ -1325,6 +1441,7 @@ impl Shell {
     }
 
     pub fn show_settings(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.settings_opened", "tab": tab_name(tab));
         if self.session.overlay() != Some(&Overlay::Settings) {
             self.open_overlay(Overlay::Settings, window, cx);
         }
@@ -1344,6 +1461,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        orbist_trace::event!("desktop.setting_action", "action": intent_name(intent));
         if matches!(
             intent,
             Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel)

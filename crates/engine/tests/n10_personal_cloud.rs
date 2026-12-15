@@ -596,7 +596,7 @@ fn held_conflicts_resolve_by_explicit_field_choice() -> Test {
         &[theme(Side::Ours)],
     )?;
     assert_eq!(offline.stalled, None);
-    assert!(offline.conflicts().is_empty());
+    assert_eq!(offline.conflicts(), []);
     offline.retry(&keys, &service, &store, 30)?;
     let landed: Vec<(Category, serde_json::Value)> =
         serde_json::from_slice(&pin.open(&kit, 3, &store.read(Id::new(6)?)?)?)?;

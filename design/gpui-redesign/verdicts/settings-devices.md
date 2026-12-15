@@ -1,13 +1,13 @@
 # settings-devices
 
 Verdict: pass
-Score: 88
+Score: 87
 Majors: 0
-Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
+Desktop tree: `c847b9a97848c9fc53141f2e0435b71f180a708b`
 
-1. Banner stack: update banner, then an extra move-stalled warning with Retry the move above the lists; icon plus text, not colour alone. Severity: minor.
-2. Your first mates rows use agent-mark glyphs and a two-line layout with mono subtitle; board uses a box glyph; matches intent. Severity: minor.
-3. Topology figure with centre this computer, spokes, Updating 42% ring, dashed link to laptop, then device rows with Up to date and ember Updating 42%, one menu open with Update app, Restart Orbist, Rename, Change address, lava Remove (Set-Devices, design.md Devices). Severity: none.
-4. Menu rows add icons; board shows text only. Severity: minor.
-5. Add a computer and Add a phone tiles, Connections from other devices, Tailscale on this computer match; Standby section begins below the crop. Severity: none.
-6. Figure labels larger and the figure sits lower than the board. Severity: minor.
+1. Top of page: an extra amber "Move to home-server: sending files, 60%, stalled" banner with Retry the move sits under the update banner; icon plus text, not colour alone. Not on the board, sample-state addition. Severity: minor.
+2. Your first mates: agent-mark glyphs with a mono subtitle, where the board uses a box glyph. Severity: minor.
+3. Topology figure: centre this computer, spokes, dashed laptop link, Updating 42% ring in ember, device rows with Up to date and ember Updating 42%, and the open menu with lava Remove all match Set-Devices and design.md Devices. Figure labels are larger than the board. Severity: minor.
+4. Device menu rows carry icons; the board shows text only. Severity: minor.
+5. Add a computer and Add a phone tiles, Connections from other devices, Tailscale on this computer match. The Tailscale dot is ice-cyan where the board dot is grey. Severity: minor.
+6. Page title and section spacing sit a little lower and looser than the board. Typography (Space Grotesk words, JetBrains Mono addresses and statuses), sentence case, hairlines and the single accent tab all hold. Severity: minor.

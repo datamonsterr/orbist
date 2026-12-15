@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
+Desktop tree: `c847b9a97848c9fc53141f2e0435b71f180a708b`
 
 1. Whole card, Crd-Actions required action and design.md required action: head tile, ice Required action chip, warning consequence line, WHY YOU / TARGET rows, command well with $ and Copy, done-when text, I ran it (Ctrl+.) and Run in Terminal (Ctrl+R) bottom-right on keys, reply row. Matches board. Severity: none.
 2. Reply row, Find / Point at / Maximize / Put aside chips and the 1/2 pager sit inside the card; board has none (stack chrome, design.md Cards). Severity: minor.

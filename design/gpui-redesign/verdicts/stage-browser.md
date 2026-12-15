@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
+Desktop tree: `c847b9a97848c9fc53141f2e0435b71f180a708b`
 
 1. Top bar (board: orbist project control, no tabs/keycaps): capture shows Global/Orbist/Fieldnotes project tabs with Ctrl+ keycaps and right rail; design.md main-shell chrome, not a stage defect. Minor.
 2. Header (board: Held pill with reason): Working pill with truncated sentence; sample data. Minor.

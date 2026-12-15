@@ -38,6 +38,11 @@ use prefs::Prefs;
 const GLOBAL: &str = "global";
 const PREFS: &str = "desktop";
 
+#[must_use]
+pub fn answers(directory: &Path) -> bool {
+    link::answers(directory)
+}
+
 pub fn data_dir() -> anyhow::Result<PathBuf> {
     if let Some(chosen) = std::env::var_os("ORBIST_DATA_DIR") {
         return Ok(chosen.into());

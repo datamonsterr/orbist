@@ -1,14 +1,12 @@
 use std::{
     io::{self, Read, Write},
-    os::unix::net::UnixStream,
     path::{Path, PathBuf},
     sync::{
         Arc, Mutex, MutexGuard, PoisonError,
         mpsc::{Receiver, RecvTimeoutError, Sender, channel},
     },
     thread,
-    time::{Duration, Instant},
-    time::{SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use orbist_domain::projects::NavigationTarget;
@@ -19,7 +17,40 @@ use orbist_system1::{Scope as System1Scope, Snapshot as System1Snapshot};
 
 use super::outbox::Outbox;
 
+#[cfg(unix)]
 pub(super) const SOCKET: &str = "local.sock";
+#[cfg(windows)]
+pub(super) const SOCKET: &str = "local.pipe";
+
+#[cfg(unix)]
+type Stream = std::os::unix::net::UnixStream;
+#[cfg(windows)]
+type Stream = interprocess::os::windows::named_pipe::DuplexPipeStream<
+    interprocess::os::windows::named_pipe::pipe_mode::Bytes,
+>;
+
+#[cfg(unix)]
+fn connect(socket: &Path) -> io::Result<Stream> {
+    Stream::connect(socket)
+}
+
+#[cfg(windows)]
+fn connect(socket: &Path) -> io::Result<Stream> {
+    let name = std::fs::read_to_string(socket)?;
+    Stream::connect_by_path(name.trim())
+}
+
+#[cfg(unix)]
+fn set_timeouts(stream: &Stream, timeout: Duration) -> io::Result<()> {
+    stream.set_read_timeout(Some(timeout))?;
+    stream.set_write_timeout(Some(timeout))
+}
+
+#[cfg(windows)]
+fn set_timeouts(_stream: &Stream, _timeout: Duration) -> io::Result<()> {
+    // Synchronous Windows named pipes do not support per-call read/write timeouts.
+    Ok(())
+}
 const PATIENCE: Duration = Duration::from_secs(35);
 const TICK: Duration = Duration::from_secs(2);
 const FIRST_WAIT: Duration = Duration::from_millis(500);
@@ -73,14 +104,14 @@ fn held(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
     mirror.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn send(stream: &mut UnixStream, request: &LocalRequest) -> io::Result<()> {
+fn send(stream: &mut Stream, request: &LocalRequest) -> io::Result<()> {
     let frame = serde_json::to_vec(request)?;
     let length = u32::try_from(frame.len()).map_err(io::Error::other)?;
     stream.write_all(&length.to_be_bytes())?;
     stream.write_all(&frame)
 }
 
-fn receive(stream: &mut UnixStream) -> io::Result<LocalReply> {
+fn receive(stream: &mut Stream) -> io::Result<LocalReply> {
     let mut length = [0; 4];
     stream.read_exact(&mut length)?;
     let length = u64::from(u32::from_be_bytes(length));
@@ -90,29 +121,29 @@ fn receive(stream: &mut UnixStream) -> io::Result<LocalReply> {
 }
 
 fn call(socket: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
-    let mut stream = UnixStream::connect(socket)?;
-    stream.set_read_timeout(Some(PATIENCE))?;
-    stream.set_write_timeout(Some(PATIENCE))?;
+    let mut stream = connect(socket)?;
+    set_timeouts(&stream, PATIENCE)?;
     send(&mut stream, request)?;
     receive(&mut stream)
 }
 
 pub(super) fn stop(socket: &Path) {
-    let Ok(mut stream) = UnixStream::connect(socket) else {
+    let Ok(mut stream) = connect(socket) else {
         return;
     };
+    #[cfg(unix)]
     stream.set_read_timeout(Some(PATIENCE)).ok();
     if send(&mut stream, &LocalRequest::Shutdown).is_ok() {
         stream.read_to_end(&mut Vec::new()).ok();
     }
     let deadline = Instant::now() + LINGER;
-    while UnixStream::connect(socket).is_ok() && Instant::now() < deadline {
+    while connect(socket).is_ok() && Instant::now() < deadline {
         thread::sleep(Duration::from_millis(20));
     }
 }
 
 pub(super) fn answers(directory: &Path) -> bool {
-    UnixStream::connect(directory.join(SOCKET)).is_ok()
+    connect(&directory.join(SOCKET)).is_ok()
 }
 
 fn drawn(view: Option<&LocalView>) -> Option<LocalView> {
@@ -420,7 +451,7 @@ impl Worker {
     fn watch(&self, socket: PathBuf) {
         let sender = self.sender.clone();
         thread::spawn(move || {
-            let watched = UnixStream::connect(socket).and_then(|mut stream| {
+            let watched = connect(&socket).and_then(|mut stream| {
                 send(&mut stream, &LocalRequest::Watch)?;
                 loop {
                     receive(&mut stream)?;

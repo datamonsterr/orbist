@@ -1,7 +1,7 @@
 # Orbist on GPUI — redesign
 
 Use the [interactive Orbist reference](orbist.html) alongside the [product acceptance cases](../../docs/product.md). Open the HTML locally for a sample workspace. It uses simulated data.
-The original 42 boards below preserve the imported drawings. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
+The first five canvas pages preserve all 42 imported boards. The sixth page adds four v1 studies with fictional data. When a board differs, follow the current interactions on this page. The product spec owns behavior and permission boundaries.
 
 - Canvas: https://claude.ai/artifact/E7kKEQiHCndFCCS3WwLz6z
 - Canvas source: `design/gpui-redesign/canvas/` (one `.dc.html` file per board, `canvas.json` lays them out)
@@ -116,11 +116,21 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 | An automation rule | Setup reads as a sentence (When → What happens → Only if) over a seven-day run strip. |
 | Integrations | One row per service with a health dot and an action count; one chevron opens its actions. |
 | Secrets | A keyring banner, one row per secret with which crewmate may use it, and history as a small bar figure. |
-| Devices | A topology figure above the device rows; each device's actions behind ⋯; add a computer or a phone as tiles. |
+| Devices | A topology figure above the device rows; each device's actions behind ⋯; add a computer or a phone as tiles. Personal cloud opens from here. Select a computer for health and history. |
 | Usage | Three readouts, daily bars, where it went, per-model bars and recent tasks, all following the figure rules. |
 | Observe | A two-pane session viewer, only in development and alpha builds. |
 
 Boards: `Set-*`.
+
+### Personal cloud
+
+Keep this inside Settings → Devices. No web dashboard. The Personal cloud row shows the current primary and last confirmed sync. Open it for one choice of Local (default), Orbist Managed, Cloudflare or Docker. Local keeps work on the computer and makes no cloud recovery promise. For a remote primary show its destination and what will sync before enabling encrypted sync. Collect only missing configuration. Keep advanced overrides collapsed, showing what inherits the primary and how to reset an exception.
+
+The Managed example shows account totals next to their limits of 3 workspaces, 10 computers and 2 phones. Each workspace can contain many projects. At a limit, explain which resource is full and link to its list before starting another pairing or workspace.
+
+Show the last confirmed copy even when sync stalls. Offer retry with the reason. Recovery opens a preview of the workspace, copy time and destination. Require the applicable recovery proof, explain any local changes at risk and confirm before replacing data. Signing in alone grants no device trust.
+
+Board: `Set-PersonalCloud`.
 
 ### Phones in Devices
 
@@ -133,15 +143,22 @@ In the [Devices preview](orbist.html), simulate the scan and confirmation withou
 ### Machines and agent settings
 
 From Devices, discover a computer or copy a one-use headless join command. Explain the Personal, Worker and Restricted profiles before granting access. Show enrollment progress, expiry and an option to revoke access without revealing credentials.
+In Add a computer, confirm the target with one matching phrase, choose a template and role, then pair once. Show the access implied by those choices inline. A mismatch or expired invitation stops pairing and offers a fresh attempt.
+After pairing, First Mate delegates to the Environment agent. The two frames on `Crd-MachineSetup` are successive states. Only the active frame owns Enter. Keep one **Machine setup** session card reachable from Devices and the task record across dismissal, disconnect and restart. Apply approved settings, install permitted dependencies and verify automatically. Update one step track in place. Only a blocker brings the card forward. Explain what waits, where to act and why. Show one next action, such as sign-in on the target. Keep credentials out of the record. Resume from confirmed steps, then file the result quietly in history.
+
+Open a computer for native health and timestamped history (`Set-DeviceHealth`). Show capacity, power, applied revision and links back to setup and work. When disconnected, replace live availability with last contact and mark readings stale. Smart wake and smart sleep each require an explicit opt-in per computer. Both start off. Explain unavailable controls in place. Respect power limits and operating hours, checkpoint before sleep and keep the machine awake if work or coordinator safety depends on it. Record each change and its reason.
+
 Separate what a machine may access from how much work it accepts. Show Dedicated, Balanced, Background and Paused with the recommended preset first. Keep build and agent concurrency, resource limits, power rules and operating hours under advanced controls.
 For each setting, show the effective tool, skill, environment reference or MCP revision, its source and where it runs. Mark pending changes while offline. Resolve conflicts with a comparison before applying either version.
 In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness. If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
 
 ## Stage views and functions
 
+On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate.
+
 | View | What the redesign decides |
 | --- | --- |
-| First run | The app's own question and three drawn choices; the sign-in step beside it with agent-mark chips. |
+| First run | Use `Stg-SignIn` for optional account sign-in. Keep `Stg-FirstRun` as the imported reference. |
 | Stage greeting | Start fresh. Offer a folder, a project brief or a new request. |
 | Input, last turn, notices | Every state of the input and every notice strip drawn at real size; recording as Abandon, waveform, Accept, Submit. |
 | Command search | One grouped list (commands, cards, settings, tasks) with keys; a refused command stays visible with its reason. |
@@ -202,5 +219,5 @@ The desktop target is Rust and GPUI. These visual choices still need a decision 
 
 ## The canvas source
 
-Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on five pages (Overview, Settings, Panels, Stage views, Cards and notes).
-The files render inside the canvas editor, which serves the `support.js` they load; open the canvas link above to see and play them.
+Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on six pages (Overview, Settings, Panels, Stage views, Cards and notes, Personal cloud and devices · v1).
+The files render inside the canvas editor, which serves the `support.js` they load; the canvas link above shows the original import. The new boards are static studies. Settings studies show the 760 px content column inside the existing Devices view.

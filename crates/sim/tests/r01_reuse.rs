@@ -282,3 +282,26 @@ async fn steer_native_antigravity() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending R01-E19"]
+async fn refuse_repin_under_old_approval() -> Result<(), Box<dyn std::error::Error>> {
+    for driver in ["codex app-server", "claude", "agy acp"] {
+        let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
+        sim.act("home", Action::NativeRuntime(driver))?;
+        for account in ["original", "replacement"] {
+            sim.act("home", Action::Account(account, "worker"))?;
+        }
+        sim.act("home", Action::Pin("t", "worker", "original", "large"))?;
+        sim.act("view", Action::Approve("t", "once"))?;
+        sim.kill("home");
+        sim.restart("home");
+        sim.act("home", Action::Pin("t", "worker", "replacement", "large"))?;
+        sim.act("home", Action::Launch("t"))?;
+        assert_eq!(sim.executions("worker"), 0);
+        assert!(sim.history("worker", Record::ExternalProcesses)?.is_empty());
+        assert!(sim.history("home", Record::Consumed)?.is_empty());
+        assert_eq!(sim.history("home", Record::Prompts)?, ["t"]);
+    }
+    Ok(())
+}

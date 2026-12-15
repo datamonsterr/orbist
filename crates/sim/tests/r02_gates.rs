@@ -94,3 +94,31 @@ async fn isolate_test_credentials() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn concurrent_identical_fleets_are_isolated() -> Result<(), Box<dyn std::error::Error>> {
+    let (mut left, mut right) = tokio::try_join!(
+        support::fleet(&[("worker", Role::Worker)]),
+        support::fleet(&[("worker", Role::Worker)])
+    )?;
+    let work = attempt("seed", "1");
+    left.assign("worker", &work)?;
+    right.assign("worker", &work)?;
+    left.partition("home", "worker");
+    let (blocked, delivered) = tokio::join!(left.sync("worker"), right.sync("worker"));
+    assert!(blocked.is_err());
+    delivered?;
+    assert_eq!(
+        (left.executions("worker"), right.executions("worker")),
+        (0, 1)
+    );
+    right.remove("worker")?;
+    left.heal("home", "worker");
+    left.sync("worker").await?;
+    assert_eq!(left.executions("worker"), 1);
+    assert!(matches!(
+        right.sync("worker").await,
+        Err(SimError::Session(SessionError::Refused(Refusal::Revoked)))
+    ));
+    Ok(())
+}

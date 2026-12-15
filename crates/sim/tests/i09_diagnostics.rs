@@ -72,3 +72,21 @@ async fn deny_corpus_scope_reuse() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("home", Record::Consumed)?, Vec::<String>::new());
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I09-E14"]
+async fn revoked_phone_cannot_flush_queued_export() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("phone", Role::Phone), ("sink", Role::Worker)]).await?;
+    sim.act("phone", Action::Approve("diagnostics", "once"))?;
+    sim.partition("home", "sink");
+    sim.act("phone", Action::Invoke("diagnostics", "upload"))?;
+    assert!(sim.history("sink", Record::Effects)?.is_empty());
+    sim.remove("phone")?;
+    sim.kill("home");
+    sim.restart("home");
+    sim.heal("home", "sink");
+    sim.act("phone", Action::Replay("diagnostics"))?;
+    assert!(sim.history("sink", Record::Effects)?.is_empty());
+    assert_eq!(sim.history("home", Record::Refusals)?, ["revoked"]);
+    Ok(())
+}

@@ -303,3 +303,91 @@ fn identity_claims_are_checked_branch_by_branch() -> Test {
     assert!(attempt(|c, _| c.subject = "x".repeat(255), "orbist", 5)?.is_some());
     Ok(())
 }
+
+#[test]
+fn revoked_writer_cannot_sign_after_the_epoch() -> Test {
+    let dir = tempfile::tempdir()?;
+    let kit = PrivateKey::generate();
+    let (alice, bob, reader) = (
+        PrivateKey::generate(),
+        PrivateKey::generate(),
+        PrivateKey::generate(),
+    );
+    let mut owner = Custody::new(Id::default(), kit.public());
+    owner.authorize(reader.public())?;
+    owner.authorize_writer(alice.public())?;
+    owner.authorize_writer(bob.public())?;
+    let pin = owner.pin();
+    let record = owner.reader_record()?;
+    let mut revoked = Custody::from_vault(pin, &record)?;
+    revoked.accept_signer(&alice, &owner.signer_grant(alice.public())?)?;
+    let mut remaining = Custody::from_vault(pin, &record)?;
+    remaining.accept_signer(&bob, &owner.signer_grant(bob.public())?)?;
+    let mut marks = HighWater::open(&dir.path().join("marks"))?;
+    let first = revoked.seal(1, 0, b"before")?;
+    assert_eq!(&*marks.accept(pin, &reader, &first)?, b"before");
+
+    owner.revoke(alice.public())?;
+    assert_eq!(owner.pin(), pin);
+    assert_eq!(owner.signer_grant(alice.public()), Err(Reason::Denied));
+    assert_eq!(owner.rekey_grant(alice.public()), Err(Reason::Denied));
+    let stale_signer = owner.rekey_grant(bob.public())?;
+    assert_eq!(
+        revoked.accept_rekey(&alice, &stale_signer),
+        Err(Reason::Locked)
+    );
+    remaining.accept_rekey(&bob, &stale_signer)?;
+    assert!(remaining.can_sign());
+    assert_eq!(remaining.epoch(), 2);
+
+    let next = remaining.seal(2, 1, b"after")?;
+    assert_eq!(&*marks.accept(pin, &reader, &next)?, b"after");
+
+    let forged = revoked.seal(3, 2, b"late")?;
+    assert_eq!(
+        marks.accept(pin, &reader, &forged).map(|_| ()),
+        Err(Reason::Stale)
+    );
+    assert_eq!(marks.check(pin, &forged), Err(Reason::Stale));
+    revoked.revoke(bob.public())?;
+    let evil = revoked.seal(3, 2, b"fork")?;
+    assert_eq!(marks.check(pin, &evil), Err(Reason::Stale));
+    assert_eq!(
+        marks.restore(pin, &kit, &evil).map(|_| ()),
+        Err(Reason::Stale)
+    );
+
+    let more = remaining.seal(3, 2, b"more")?;
+    assert_eq!(&*marks.restore(pin, &kit, &more)?, b"more");
+
+    let saved = Custody::from_vault(pin, &remaining.vault_record()?)?;
+    assert_eq!(saved.epoch(), 2);
+    assert_eq!(saved.pin(), pin);
+    let again = saved.seal(3, 2, b"reload")?;
+    assert_eq!(pin.revision(&again)?, 3);
+    Ok(())
+}
+
+#[test]
+fn rotation_chain_cannot_be_forged_or_replayed() -> Test {
+    let kit = PrivateKey::generate();
+    let writer = PrivateKey::generate();
+    let mut owner = Custody::new(Id::default(), kit.public());
+    owner.authorize_writer(writer.public())?;
+    let pin = owner.pin();
+    let before = owner.seal(1, 0, b"one")?;
+    owner.revoke(writer.public())?;
+    let after = owner.seal(2, 1, b"two")?;
+    assert_eq!(pin.open(&kit, 1, &before)?.as_slice(), b"one");
+    assert_eq!(pin.open(&kit, 2, &after)?.as_slice(), b"two");
+    let mut tampered = after.clone();
+    let at = tampered
+        .windows(8)
+        .position(|w| w == b"rotation")
+        .unwrap_or(0);
+    tampered[at + 10] ^= 1;
+    assert!(pin.open(&kit, 2, &tampered).is_err());
+    let other = Custody::new(Id::default(), kit.public());
+    assert!(other.pin().open(&kit, 2, &after).is_err());
+    Ok(())
+}

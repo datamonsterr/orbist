@@ -139,7 +139,7 @@ fn managed_script(storage_used: u64) -> support::Script {
                     "status": "FairUse"
                 }]),
             ),
-                ("PUT", path) => {
+            ("PUT", path) => {
                 let digest = path.rsplit('/').next().unwrap_or_default();
                 reply(200, &json!({"digest": digest}))
             }

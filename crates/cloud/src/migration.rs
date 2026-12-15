@@ -773,3 +773,20 @@ impl Store {
         receipt.ok_or(Reason::Corrupt)
     }
 }
+
+impl Store {
+    pub fn verified_copies(&self) -> Result<Vec<Vec<u8>>, Reason> {
+        let state = self.load()?;
+        Ok(state
+            .verified
+            .iter()
+            .filter_map(|id| {
+                state
+                    .log
+                    .iter()
+                    .find(|c| c.operation == *id && !c.sealed.is_empty())
+                    .map(|c| c.sealed.clone())
+            })
+            .collect())
+    }
+}

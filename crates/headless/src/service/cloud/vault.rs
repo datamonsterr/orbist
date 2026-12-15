@@ -1,7 +1,7 @@
 use super::{CloudView, Reply, Result, Runtime, recovery::Unlocked};
 use orbist_cloud::{
-    Custody, Destination, HighWater, Id, Pin, PrivateKey, Provider, Reason, Recipient, Service,
-    Store,
+    Custody, Destination, HighWater, Id, Ledger, Pin, PrivateKey, Provider, Reason, Recipient,
+    Service, Store,
 };
 use orbist_engine::{
     execution::Scrubber,
@@ -218,6 +218,7 @@ impl Runtime {
         let epoch = authority.epoch();
         let mut runtime = Self {
             providers: vec![(Service::default(), source)],
+            ledger: Some(Ledger::open(&vault.path("managed.ledger")).map_err(custody_error)?),
             mobile: Some((authority, epoch)),
             sync: Some((sync, keys, state)),
             ..Self::default()
@@ -322,7 +323,17 @@ impl Runtime {
             .iter()
             .find(|(p, _)| p.destination() == view.sync.destination)
             .ok_or("Reconnect the sync provider")?;
-        let result = sync.retry(keys, provider, store, now);
+        let ledger = self.ledger.as_ref();
+        let reserved = sync.pending_bytes().map_or(Ok(None), |bytes| {
+            super::account::reserve_copy(ledger, view, bytes)
+        });
+        let result = match reserved {
+            Ok(_) => sync.retry(keys, provider, store, now),
+            Err(_) => Err(Reason::Full(orbist_cloud::Resource::Storage)),
+        };
+        if let Ok(reserved) = reserved {
+            super::account::settle_copy(ledger, store, reserved, result.is_ok());
+        }
         sync.save(keys, path)
             .map_err(|_| "Cannot save sync receipt")?;
         let state = sync.status();

@@ -81,7 +81,16 @@ impl Runtime {
             routes(self, view, approved.routes.clone());
             return Ok(Reply::Done);
         }
-        self.begin(home, view, approved.id, approved.routes.clone())
+        let added = if approved.routes.primary.kind == cloud::ProviderKind::OrbistManaged {
+            self.admit_account(view)?
+        } else {
+            Vec::new()
+        };
+        let started = self.begin(home, view, approved.id, approved.routes.clone());
+        if started.is_err() {
+            self.forget_account(view.workspace, added);
+        }
+        started
     }
     fn begin(
         &self,
@@ -151,6 +160,20 @@ impl Runtime {
     ) -> Result<Reply> {
         let entry = journal(home, id)?;
         let p = entry.plan;
+        let workspace = view.workspace;
+        let held: Vec<(Resource, Id)> = if rollback
+            && p.to.kind == cloud::ProviderKind::OrbistManaged
+            && view.routes.primary.kind != cloud::ProviderKind::OrbistManaged
+        {
+            view.device_names
+                .keys()
+                .map(|id| (Resource::Computers, *id))
+                .chain(self.mobile_devices.keys().map(|id| (Resource::Phones, *id)))
+                .chain([(Resource::Workspaces, workspace)])
+                .collect()
+        } else {
+            Vec::new()
+        };
         let status = view
             .migration
             .as_mut()
@@ -173,6 +196,7 @@ impl Runtime {
                     .map_err(|_| "Source fenced. Finish activation before reversing")?;
             }
             status.phase = Phase::Aborted;
+            self.forget_account(workspace, held);
         } else {
             let offer = self
                 .provider(p.to)

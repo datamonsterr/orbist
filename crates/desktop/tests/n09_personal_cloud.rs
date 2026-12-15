@@ -1,9 +1,29 @@
+#![allow(clippy::expect_used)]
+
 mod common;
 
 use common::{assert_seen, click, open_settings, seen};
 use gpui::TestAppContext;
+use orbist_cloud::{Id, Ledger, Reason, Resource};
 use orbist_desktop::fixture::FixtureWorkspace;
 use orbist_desktop::pages::SettingsTab;
+
+fn account(computers: u64, phones: u64) -> Ledger {
+    let ledger = Ledger::memory().expect("ledger");
+    let workspace = Id::default();
+    for (resource, count) in [
+        (Resource::Workspaces, 1),
+        (Resource::Computers, computers),
+        (Resource::Phones, phones),
+    ] {
+        for n in 1..=count {
+            ledger
+                .reserve(resource, Id::new(n).expect("id"), workspace)
+                .expect("reserve");
+        }
+    }
+    ledger
+}
 
 #[gpui::test]
 fn review_destination(cx: &mut TestAppContext) {
@@ -42,7 +62,16 @@ fn review_destination(cx: &mut TestAppContext) {
 
 #[gpui::test]
 fn managed_capacity_and_recovery(cx: &mut TestAppContext) {
-    let (_, cx) = open_settings(cx, FixtureWorkspace::sample(), SettingsTab::Devices);
+    let ledger = account(4, 2);
+    assert_eq!(
+        ledger.reserve(Resource::Phones, Id::new(3).expect("id"), Id::default()),
+        Err(Reason::Full(Resource::Phones))
+    );
+    let (_, cx) = open_settings(
+        cx,
+        FixtureWorkspace::with_ledger(&ledger),
+        SettingsTab::Devices,
+    );
     click(cx, "Open personal cloud");
     click(cx, "Primary: Orbist Managed");
     click(cx, "Continue with GitHub");
@@ -79,7 +108,12 @@ fn managed_capacity_and_recovery(cx: &mut TestAppContext) {
 #[gpui::test]
 fn full_phone_link_and_stale_recovery(cx: &mut TestAppContext) {
     use orbist_protocol::{LocalRequest, cloud::Change};
-    let (shell, cx) = open_settings(cx, FixtureWorkspace::managed(), SettingsTab::Devices);
+    let ledger = account(4, 2);
+    let (shell, cx) = open_settings(
+        cx,
+        FixtureWorkspace::managed_with(&ledger),
+        SettingsTab::Devices,
+    );
     assert!(!seen(cx, "Add a phone"));
     click(cx, "Phone limit reached");
     click(cx, "Review recovery");
@@ -99,4 +133,21 @@ fn full_phone_link_and_stale_recovery(cx: &mut TestAppContext) {
     click(cx, "Replace local data");
     assert!(!seen(cx, "Workspace restored"));
     assert_seen(cx, &["Request unavailable. Check access and try again."]);
+}
+
+#[gpui::test]
+fn released_slot_reopens_pairing(cx: &mut TestAppContext) {
+    let ledger = account(3, 2);
+    ledger
+        .release(Resource::Phones, Id::new(2).expect("id"), Id::default())
+        .expect("release");
+    assert_eq!(ledger.usage(Resource::Phones).expect("usage").used, 1);
+    let (_, cx) = open_settings(
+        cx,
+        FixtureWorkspace::managed_with(&ledger),
+        SettingsTab::Devices,
+    );
+    click(cx, "Open personal cloud");
+    assert_seen(cx, &["Computers · 3 / 10", "Phones · 1 / 2"]);
+    assert!(!seen(cx, "Phone limit reached"));
 }

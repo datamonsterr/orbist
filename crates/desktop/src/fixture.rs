@@ -454,8 +454,27 @@ impl FixtureWorkspace {
 
     #[must_use]
     pub fn managed() -> Self {
+        crate::fixture_cloud::seeded()
+            .map_or_else(|_| Self::sample(), |ledger| Self::managed_with(&ledger))
+    }
+
+    #[must_use]
+    pub fn managed_with(ledger: &orbist_cloud::Ledger) -> Self {
+        let workspace = Self::with_ledger(ledger);
+        crate::fixture_cloud::managed(
+            &mut workspace.settings_data.cloud.borrow_mut(),
+            &workspace.settings_data.managed_usage.borrow(),
+        );
+        workspace
+    }
+
+    #[must_use]
+    pub fn with_ledger(ledger: &orbist_cloud::Ledger) -> Self {
         let workspace = Self::sample();
-        crate::fixture_cloud::managed(&mut workspace.settings_data.cloud.borrow_mut());
+        workspace
+            .settings_data
+            .managed_usage
+            .replace(crate::fixture_cloud::ledger_usage(ledger));
         workspace
     }
 

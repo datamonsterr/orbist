@@ -19,6 +19,9 @@ pub(crate) const PREFIX: &str = "personal-cloud/";
 const STATE: &str = "personal-cloud/state";
 type Result<T> = std::result::Result<T, &'static str>;
 
+mod account;
+#[cfg(test)]
+mod account_tests;
 mod inventory;
 mod machine;
 mod mobile;
@@ -47,6 +50,7 @@ pub struct Runtime {
     pub mobile_devices: BTreeMap<Id, String>,
     pub recovery: Option<recovery::Unlocked>,
     pub providers: Vec<(cloud::Service, cloud::Store)>,
+    pub ledger: Option<cloud::Ledger>,
     pub login: Option<Box<dyn cloud::OidcClient + Send>>,
     pub sync: Option<(Sync, cloud::Custody, PathBuf)>,
     pub vault: Option<vault::Vault>,
@@ -86,13 +90,14 @@ fn effective(runtime: &Runtime, routes: &RouteChange) -> Vec<Effective> {
             let fallback = cloud::Service::new(destination);
             let service = runtime.provider(destination).map_or(&fallback, |p| &p.0);
             let offer = service.offer(kind);
+            let held = runtime.managed_limits(destination);
             Effective {
                 capability,
                 destination,
                 inherited: route.is_none(),
                 scopes: offer.scopes,
-                limits: offer
-                    .limits
+                limits: held
+                    .unwrap_or(offer.limits)
                     .into_iter()
                     .map(|l| Usage {
                         resource: l.resource,

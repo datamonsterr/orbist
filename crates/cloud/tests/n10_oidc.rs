@@ -1,4 +1,9 @@
-#![allow(clippy::expect_used, clippy::unwrap_used, clippy::panic, clippy::map_unwrap_or)]
+#![allow(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    clippy::panic,
+    clippy::map_unwrap_or
+)]
 mod support;
 
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};

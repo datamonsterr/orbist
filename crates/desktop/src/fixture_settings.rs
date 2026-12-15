@@ -18,6 +18,7 @@ use crate::sources::{
 
 pub struct FixtureSettings {
     pub(crate) cloud: RefCell<orbist_protocol::cloud::CloudView>,
+    pub(crate) managed_usage: RefCell<Vec<orbist_protocol::cloud::Usage>>,
     pub(crate) reference: bool,
     appearance: RefCell<Appearance>,
     voice: RefCell<Voice>,
@@ -567,6 +568,10 @@ impl Default for FixtureSettings {
             ]),
             devices: RefCell::new(devices()),
             cloud: RefCell::new(crate::fixture_cloud::sample()),
+            managed_usage: RefCell::new(crate::fixture_cloud::seeded().map_or_else(
+                |_| Vec::new(),
+                |ledger| crate::fixture_cloud::ledger_usage(&ledger),
+            )),
             reference: false,
             models: RefCell::new(models()),
             intelligence: RefCell::new(intelligence()),
@@ -671,7 +676,11 @@ impl DeviceSource for FixtureSettings {
         &self,
         request: orbist_protocol::LocalRequest,
     ) -> Result<orbist_protocol::LocalReply, String> {
-        crate::fixture_cloud::request(&mut self.cloud.borrow_mut(), request)
+        crate::fixture_cloud::request(
+            &mut self.cloud.borrow_mut(),
+            &self.managed_usage.borrow(),
+            request,
+        )
     }
     fn cloud_details(&self) -> crate::cloud::Details {
         crate::fixture_cloud::details(self.reference)

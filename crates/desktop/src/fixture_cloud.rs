@@ -127,7 +127,44 @@ pub fn sample() -> CloudView {
     view
 }
 
-pub fn managed(view: &mut CloudView) {
+pub fn seeded() -> Result<orbist_cloud::Ledger, orbist_cloud::Reason> {
+    let ledger = orbist_cloud::Ledger::memory()?;
+    let workspace = orbist_cloud::Id::default();
+    for (resource, count) in [
+        (orbist_cloud::Resource::Workspaces, 1),
+        (orbist_cloud::Resource::Computers, 4),
+        (orbist_cloud::Resource::Phones, 2),
+    ] {
+        for n in 1..=count {
+            if let Ok(device) = orbist_cloud::Id::new(n) {
+                ledger.reserve(resource, device, workspace).ok();
+            }
+        }
+    }
+    Ok(ledger)
+}
+
+pub fn ledger_usage(ledger: &orbist_cloud::Ledger) -> Vec<Usage> {
+    orbist_cloud::Resource::SLOTS
+        .into_iter()
+        .filter_map(|resource| ledger.usage(resource).ok())
+        .filter_map(|usage| {
+            Some(Usage {
+                resource: match usage.resource {
+                    orbist_cloud::Resource::Workspaces => Resource::Workspaces,
+                    orbist_cloud::Resource::Computers => Resource::Computers,
+                    orbist_cloud::Resource::Phones => Resource::Phones,
+                    _ => return None,
+                },
+                used: usage.used,
+                limit: usage.limit,
+                reset: None,
+            })
+        })
+        .collect()
+}
+
+pub fn managed(view: &mut CloudView, usage: &[Usage]) {
     view.identity.issuer = Some(Issuer::GitHub);
     view.routes.primary.kind = ProviderKind::OrbistManaged;
     view.sync.destination = view.routes.primary;
@@ -139,21 +176,16 @@ pub fn managed(view: &mut CloudView) {
         destination: view.routes.primary,
         inherited: true,
         scopes: vec![Binding::Session],
-        limits: Resource::SLOTS
-            .into_iter()
-            .zip([1, 4, 2])
-            .map(|(resource, used)| Usage {
-                resource,
-                used,
-                limit: resource.limit(),
-                reset: None,
-            })
-            .collect(),
+        limits: usage.to_vec(),
         status: Ok(()),
     }];
 }
 
-pub fn request(view: &mut CloudView, request: LocalRequest) -> Result<LocalReply, String> {
+pub fn request(
+    view: &mut CloudView,
+    usage: &[Usage],
+    request: LocalRequest,
+) -> Result<LocalReply, String> {
     let rev = view.revision;
     let response = match request {
         LocalRequest::SignIn(change) if change.expected == rev => {
@@ -182,7 +214,7 @@ pub fn request(view: &mut CloudView, request: LocalRequest) -> Result<LocalReply
             view.effective.clear();
             if view.routes.primary.kind == ProviderKind::OrbistManaged {
                 let issuer = view.identity.issuer;
-                managed(view);
+                managed(view, usage);
                 view.identity.issuer = issuer;
             }
             LocalReply::Done

@@ -61,11 +61,13 @@ pub fn answer_member(
             )
         }
         Ask::Attest => {
-            let installation = load(journal, member).ok()?.installation;
+            let state = load(journal, member).ok()?;
+            let fresh = state.admits() && !standing.restarting;
+            let installation = state.installation;
             Answer::Attested(Attestation {
                 version: installation.version,
                 channel: installation.channel,
-                fresh: !standing.restarting,
+                fresh,
                 authentic: true,
             })
         }

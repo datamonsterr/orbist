@@ -256,13 +256,13 @@ impl Peers for Crew<'_> {
     fn attest(&mut self, member: &str) -> Option<Attestation> {
         let rig = self.world.rigs.get(member)?;
         let disk = self.world.disks.get(member)?;
-        let installed = execution::update_state(&disk.store, member)
-            .ok()?
-            .installation;
+        let state = execution::update_state(&disk.store, member).ok()?;
+        let fresh = state.admits() && !rig.has("stale attestation");
+        let installed = state.installation;
         Some(Attestation {
             version: installed.version,
             channel: installed.channel,
-            fresh: !rig.has("stale attestation"),
+            fresh,
             authentic: !rig.has("unauthenticated attestation"),
         })
     }

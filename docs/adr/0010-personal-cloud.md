@@ -2,6 +2,8 @@
 
 Status: proposed, 2026-12-15. [Priority journeys](../journeys.md#personal-cloud-priority) pending.
 
+See [ADR 0011](0011-worker-authority.md), [ADR 0012](0012-host-lifecycle.md) and [ADR 0013](0013-credential-custody.md) for the superseding decisions on folder transfers, power controls and OAuth custody. The proposals below are historical in those areas.
+
 ## Context
 
 [N09](../product.md#n09) lets the owner change storage while a workspace runs. [N10](../product.md#n10) lets a new computer discover that workspace before it is trusted. [N11](../product.md#n11) reconstructs an environment on that computer. [N12](../product.md#n12) governs when it can work. A provider receipt, device grant, recovery proof and election vote establish different facts. Keep those decisions separate so losing a service never transfers execution authority.

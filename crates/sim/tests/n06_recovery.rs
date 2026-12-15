@@ -350,3 +350,87 @@ async fn replay_confirmed_result() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn reconcile_absence_after_partition() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker), ("service", Role::Worker)]).await?;
+    sim.act("home", Action::Approve("pay", "once"))?;
+    sim.partition("worker", "service");
+    sim.act("worker", Action::Invoke("t", "pay"))?;
+    sim.act("worker", Action::Reconcile("pay"))?;
+    sim.act("worker", Action::Replay("pay"))?;
+    assert_eq!(sim.history("home", Record::Held)?, ["pay"]);
+    assert_eq!(sim.history("home", Record::Journal("pay"))?, ["intent"]);
+    sim.heal("worker", "service");
+    sim.act("worker", Action::Replay("pay"))?;
+    assert_eq!(
+        sim.history("service", Record::Effects)?,
+        Vec::<String>::new()
+    );
+    sim.act("worker", Action::Reconcile("pay"))?;
+    assert_eq!(
+        sim.history("home", Record::Journal("pay"))?,
+        ["intent", "absent"]
+    );
+    sim.act("worker", Action::Replay("pay"))?;
+    sim.act("worker", Action::Replay("pay"))?;
+    assert_eq!(sim.history("service", Record::Effects)?, ["pay"]);
+    assert_eq!(
+        sim.history("home", Record::Journal("pay"))?,
+        ["intent", "absent", "confirmed"]
+    );
+    assert_eq!(sim.history("home", Record::Consumed)?, ["pay"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn revoke_between_absence_and_retry() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker), ("service", Role::Worker)]).await?;
+    sim.act("home", Action::Approve("pay", "once"))?;
+    sim.act("worker", Action::CrashAt("before effect"))?;
+    sim.act("worker", Action::Invoke("t", "pay"))?;
+    sim.restart("worker");
+    sim.act("worker", Action::Reconcile("pay"))?;
+    sim.act("home", Action::Revoke("pay"))?;
+    sim.act("worker", Action::Replay("pay"))?;
+    assert_eq!(
+        sim.history("service", Record::Effects)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(sim.history("home", Record::Refusals)?, ["revoked"]);
+    assert_eq!(
+        sim.history("home", Record::Journal("pay"))?,
+        ["intent", "absent"]
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending N06-E32"]
+async fn clear_unknown_after_confirmed_absence() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker), ("service", Role::Worker)]).await?;
+    sim.act("worker", Action::CrashAt("before effect"))?;
+    sim.act("worker", Action::Invoke("t", "pay"))?;
+    sim.restart("worker");
+    sim.partition("worker", "service");
+    sim.act("worker", Action::Reconcile("pay"))?;
+    assert_eq!(
+        sim.history("home", Record::Recovery("pay"))?,
+        ["unknown outcome"]
+    );
+    sim.heal("worker", "service");
+    sim.act("worker", Action::Reconcile("pay"))?;
+    assert_eq!(
+        sim.history("home", Record::Journal("pay"))?,
+        ["intent", "absent"]
+    );
+    assert_eq!(
+        sim.history("service", Record::Effects)?,
+        Vec::<String>::new()
+    );
+    assert_eq!(
+        sim.history("home", Record::Recovery("pay"))?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}

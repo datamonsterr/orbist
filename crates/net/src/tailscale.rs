@@ -91,7 +91,7 @@ impl<N: TailnetNode> TailscaleTransport<N> {
 }
 
 impl<N: TailnetNode> Transport for TailscaleTransport<N> {
-    type Connection = TailscaleConnection<N::Stream>;
+    type Connection = FramedConnection<N::Stream>;
 
     fn local_identity(&self) -> &PeerIdentity {
         self.node.local_identity()
@@ -104,22 +104,28 @@ impl<N: TailnetNode> Transport for TailscaleTransport<N> {
     async fn dial_unverified(&self, address: SocketAddr) -> Result<Self::Connection, NetError> {
         let stream = self.node.dial(address).await?;
         let peer = self.node.whois(address).await?;
-        Ok(TailscaleConnection { peer, stream })
+        Ok(FramedConnection { peer, stream })
     }
 
     async fn accept(&self) -> Result<Self::Connection, NetError> {
         let (stream, address) = self.node.accept().await?;
         let peer = self.node.whois(address).await?;
-        Ok(TailscaleConnection { peer, stream })
+        Ok(FramedConnection { peer, stream })
     }
 }
 
-pub struct TailscaleConnection<S> {
+pub struct FramedConnection<S> {
     peer: PeerIdentity,
     stream: S,
 }
 
-impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection for TailscaleConnection<S> {
+impl<S> FramedConnection<S> {
+    pub(crate) fn new(peer: PeerIdentity, stream: S) -> Self {
+        Self { peer, stream }
+    }
+}
+
+impl<S: AsyncRead + AsyncWrite + Unpin + Send> Connection for FramedConnection<S> {
     fn peer(&self) -> &PeerIdentity {
         &self.peer
     }

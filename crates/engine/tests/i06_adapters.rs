@@ -169,7 +169,10 @@ impl World {
         }
         git(&remote, &["init", "--bare", "--quiet"]);
         git(&repository, &["init", "--quiet"]);
-        git(&repository, &["commit", "--quiet", "--allow-empty", "-m", "first"]);
+        git(
+            &repository,
+            &["commit", "--quiet", "--allow-empty", "-m", "first"],
+        );
         let commit = git(&repository, &["rev-parse", "HEAD"]);
         let home = support::home(&support::scratch(&format!("adapter-{name}-home")));
         let peer = home.identity().clone();
@@ -311,7 +314,8 @@ impl World {
             peer: &self.peer,
             now: 5,
         };
-        let scrubber = Scrubber::new([secrecy::SecretString::from("canary-secret".to_owned())]).unwrap();
+        let scrubber =
+            Scrubber::new([secrecy::SecretString::from("canary-secret".to_owned())]).unwrap();
         if self.adapter == Adapter::Shell {
             let task = TaskId("t".to_owned());
             work::allow_commands(&mut self.home, &task, 3).unwrap();

@@ -155,7 +155,8 @@ impl Target {
         Ok(match operation.action.as_str() {
             "git.push" => {
                 let commit = input(operation, "commit")?;
-                if !matches!(commit.len(), 40 | 64) || !commit.bytes().all(|b| b.is_ascii_hexdigit())
+                if !matches!(commit.len(), 40 | 64)
+                    || !commit.bytes().all(|b| b.is_ascii_hexdigit())
                 {
                     return Err(malformed("commit"));
                 }
@@ -264,7 +265,8 @@ fn answer(lines: &Receiver<String>, id: u64, deadline: Instant) -> Option<Value>
         let Ok(message) = serde_json::from_str::<Value>(&line) else {
             continue;
         };
-        if message.get("id").and_then(Value::as_u64) == Some(id) && message.get("method").is_none() {
+        if message.get("id").and_then(Value::as_u64) == Some(id) && message.get("method").is_none()
+        {
             return Some(message);
         }
     }

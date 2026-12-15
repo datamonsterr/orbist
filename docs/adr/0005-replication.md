@@ -25,6 +25,8 @@ The model did not catch this reliably because its random simulation ran on every
 
 The election, log and fence rules are sans-I/O transitions in `orbist_fleet::consensus`. `Replica` persists and links them, and [`stateright`](https://crates.io/crates/stateright) (MIT) drives the same functions in [the model](../../crates/fleet/tests/model.rs): three data voters, two data voters with a witness, two machines and conflicting claimants, with loss, delay, reorder, duplication, kills and restarts. It searches exhaustively to depth 8 and then samples traces to depth 60. This is bounded evidence, not a proof.
 
+An ignored test searches the same four shapes exhaustively to depth 9, then samples 500,000 states from each of four seeds. It takes about twelve minutes in release mode, so it runs in the `model-sweep` CI job rather than the gate. Its first full run found no counterexample, with 542,016 (three data voters), 150,414 (witness), 38,733 (two machines) and 64,927 (claimants) distinct states in the exhaustive part. Depth 10 did not finish for the first shape within nine minutes.
+
 A two-machine takeover relies on the operator's statement that the old home is off. A false statement can split authority, and the model assumes a truthful one.
 
 ## Consequences

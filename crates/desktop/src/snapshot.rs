@@ -151,7 +151,7 @@ fn desktop_state(name: &str) -> Option<State> {
             });
         return Some(State {
             prepare: Some(|shell, window, cx| {
-                shell.show_settings(SettingsTab::Devices, window, cx)
+                shell.show_settings(SettingsTab::Devices, window, cx);
             }),
             ..state
         });

@@ -251,10 +251,13 @@ impl Sim {
             Action::RefreshLogin(account, epoch) => {
                 let mut journal = self.world.journal(&self.world.home)?;
                 let outcome = begin_refresh(&mut journal, account, device, epoch);
-                if outcome.is_ok() && !self.world.faults.contains_key("delay refresh response") {
-                    finish_refresh(&mut journal, account).map_err(|_| FAILED)?;
+                if let Some(attempt) = self.refused(device, outcome)? {
+                    if self.world.faults.contains_key("delay refresh response") {
+                        self.world.refreshes.push(attempt);
+                    } else {
+                        finish_refresh(&mut journal, &attempt).map_err(|_| FAILED)?;
+                    }
                 }
-                self.refused(device, outcome)?;
             }
             Action::ProviderMode(provider, mode) => {
                 let mut journal = self.world.journal(&self.world.home)?;
@@ -289,13 +292,8 @@ impl Sim {
             }
             Action::Deliver("refresh response") => {
                 let mut journal = self.world.journal(&self.world.home)?;
-                let waiting: Vec<String> = logins(&journal)
-                    .map_err(|_| FAILED)?
-                    .into_iter()
-                    .map(|login| login.account)
-                    .collect();
-                for account in waiting {
-                    finish_refresh(&mut journal, &account).map_err(|_| FAILED)?;
+                for attempt in std::mem::take(&mut self.world.refreshes) {
+                    self.refused(device, finish_refresh(&mut journal, &attempt))?;
                 }
             }
             Action::Finish(agent) if self.launched(agent)? => {

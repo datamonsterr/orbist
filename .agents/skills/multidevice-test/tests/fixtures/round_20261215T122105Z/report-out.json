@@ -1,0 +1,62 @@
+{
+  "repo": "datamonsterr/orbist",
+  "parent_issue_number": 15,
+  "round_issue_number": 21,
+  "findings": [
+    {
+      "action": "create_sub_issue",
+      "kind": "bug",
+      "title": "[N08] Desktop binary `orbist --version` exits 1 with Usage error (fixed in PR #19)",
+      "issue_ref": "#22"
+    },
+    {
+      "action": "create_sub_issue",
+      "kind": "ux",
+      "title": "[N02] Headless LAN worker enrollment requires a 4-step manual fingerprint exchange and opaque base64 token instead of one-command pairing",
+      "issue_ref": "#23"
+    },
+    {
+      "action": "create_sub_issue",
+      "kind": "ux",
+      "title": "[UX] orbist --help omits --headless and installed binary name differs from CLI reference",
+      "issue_ref": "#24"
+    },
+    {
+      "action": "create_sub_issue",
+      "kind": "ux",
+      "title": "[UX] All orbist --headless subcommands and most options have blank help descriptions",
+      "issue_ref": "#25"
+    },
+    {
+      "action": "create_sub_issue",
+      "kind": "ux",
+      "title": "[UX] No CLI command to inspect connected fleet members from a headless coordinator",
+      "issue_ref": "#26"
+    },
+    {
+      "action": "create_sub_issue",
+      "kind": "ux",
+      "title": "[UX] Headless CLI pairing is undocumented, requires restarting coordinator with --offer, and passes secrets via argv",
+      "issue_ref": "#27"
+    },
+    {
+      "action": "create_sub_issue",
+      "kind": "ux",
+      "title": "[UX] Bare 'orbist --headless' blocks silently with no startup output and gives opaque bind error",
+      "issue_ref": "#28"
+    },
+    {
+      "action": "create_sub_issue",
+      "kind": "ux",
+      "title": "[UX] Installation and headless docs omit --yes, service-unit subcommand, and unit name",
+      "issue_ref": "#29"
+    },
+    {
+      "action": "create_sub_issue",
+      "kind": "ux",
+      "title": "[UX] Headless install downloads a 133 MB binary with ~61s silent wait per machine",
+      "issue_ref": "#30"
+    }
+  ],
+  "pr_comment_url": null
+}

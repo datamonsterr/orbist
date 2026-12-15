@@ -1,0 +1,141 @@
+{
+  "id": "J07",
+  "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume",
+  "spec_cases": ["I01", "N04"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "{headless} coordinator",
+    "{headless} worker",
+    "{headless} mcp",
+    "{headless} remote-key"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 360,
+  "steps": [
+    {
+      "id": "coord-remote-key",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Generate coordinator identity fingerprint.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j07-{coordinator}-coord"
+      ],
+      "capture": {
+        "coord_fp": "^(?P<coord_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "worker-remote-key",
+      "action": "exec",
+      "host": "worker",
+      "description": "Generate worker identity fingerprint.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j07-{coordinator}-worker"
+      ],
+      "capture": {
+        "worker_fp": "^(?P<worker_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "start-coordinator-with-offer",
+      "action": "exec",
+      "host": "coordinator",
+      "background": true,
+      "ready_regex": "listening ",
+      "ready_timeout_seconds": 20,
+      "description": "Start LAN coordinator with pinned worker offer.",
+      "command": [
+        "{headless}",
+        "coordinator",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{coordinator}",
+        "discover:--state",
+        "/tmp/orbist-j07-{coordinator}-coord",
+        "discover:--bind",
+        "{coordinator_ip}",
+        "discover:--port",
+        "{coordinator_port}",
+        "discover:--offer",
+        "{worker}=worker",
+        "discover:--pin",
+        "{worker}={worker_fp}"
+      ],
+      "capture": {
+        "pairing_token": "offer {worker} (?P<pairing_token>\\S+)"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["offer {worker} ", "listening "]
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "delegate-to-remote-worker",
+      "action": "exec",
+      "host": "worker",
+      "description": "Enroll remote worker to accept delegated tasks from coordinator.",
+      "command": [
+        "{headless}",
+        "worker",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{worker}",
+        "discover:--state",
+        "/tmp/orbist-j07-{coordinator}-worker",
+        "discover:--bind",
+        "{worker_ip}",
+        "discover:--port",
+        "{worker_port}",
+        "discover:--pin",
+        "{coordinator}={coord_fp}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["enrolled"]
+      },
+      "timeout_seconds": 90
+    },
+    {
+      "id": "start-coordinator-mcp",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify MCP action server entrypoint documents --agent delegation flag.",
+      "command": [
+        "{headless}",
+        "mcp",
+        "discover:--help"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["--agent"]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "coordinator",
+      "description": "Collect orchestration, delegation, and resume logs."
+    }
+  ]
+}

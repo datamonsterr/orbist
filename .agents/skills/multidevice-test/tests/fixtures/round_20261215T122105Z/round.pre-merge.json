@@ -1,0 +1,872 @@
+{
+  "round_id": "20261215T122105Z",
+  "date": "2026-12-15",
+  "pr_number": null,
+  "branch": "datamonsterr/build-everything",
+  "sha": "08624842a4cc9d4b883c888673abe69cab1e74d0",
+  "source_dir": "/tmp/mdt-fixture/worktree",
+  "worktree_created": true,
+  "tier": "containers",
+  "partial": true,
+  "seed": "20261215",
+  "canaries": [
+    "[REDACTED]"
+  ],
+  "coordinator": "tophost",
+  "real_rotation": {
+    "topology": "b",
+    "coordinator": "tophost",
+    "standby": "thinkbook",
+    "worker": "dat-home",
+    "witness": "dat-home"
+  },
+  "container_rotations": [
+    "c1",
+    "c2",
+    "c3"
+  ],
+  "overall_result": "fail",
+  "budget_stop_reason": null,
+  "readiness": {
+    "status": "ready",
+    "missing_cases": [],
+    "missing_binaries": []
+  },
+  "case_summary": {
+    "N08": {
+      "status": "fail",
+      "journeys": [
+        "J01"
+      ]
+    },
+    "N11": {
+      "status": "fail",
+      "journeys": [
+        "J01"
+      ]
+    },
+    "I01": {
+      "status": "fail",
+      "journeys": [
+        "J01",
+        "J07"
+      ]
+    },
+    "N02": {
+      "status": "fail",
+      "journeys": [
+        "J02",
+        "J03"
+      ]
+    },
+    "N03": {
+      "status": "fail",
+      "journeys": [
+        "J04"
+      ]
+    },
+    "I06": {
+      "status": "fail",
+      "journeys": [
+        "J04"
+      ]
+    },
+    "N12": {
+      "status": "fail",
+      "journeys": [
+        "J06"
+      ]
+    },
+    "N04": {
+      "status": "fail",
+      "journeys": [
+        "J07"
+      ]
+    },
+    "N05": {
+      "status": "fail",
+      "journeys": [
+        "J08"
+      ]
+    },
+    "N06": {
+      "status": "fail",
+      "journeys": [
+        "J09"
+      ]
+    },
+    "I07": {
+      "status": "infra_error",
+      "journeys": [
+        "J10"
+      ]
+    },
+    "N10": {
+      "status": "infra_error",
+      "journeys": [
+        "J10"
+      ]
+    }
+  },
+  "journeys": [
+    {
+      "id": "J01",
+      "title": "One-line install and fresh-desktop onboarding",
+      "spec_cases": [
+        "N08",
+        "N11",
+        "I01"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+      "steps": [
+        {
+          "step_id": "install-coordinator",
+          "host": "c1",
+          "action": "install",
+          "status": "pass",
+          "failure_class": null,
+          "result": {
+            "host": "c1",
+            "installed": [
+              "/home/orbist-test/.local/bin/orbist"
+            ],
+            "manifest_url": "https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json",
+            "mode": "manifest",
+            "ok": true,
+            "stderr": "sudo: unable to resolve host dat: Name or service not known\n",
+            "stdout": "Orbist stable linux/x86_64 headless=false\nManifest: https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json\nInstall to: /home/orbist-test/.local/bin/orbist\nInstalled /home/orbist-test/.local/bin/orbist\nAdd /home/orbist-test/.local/bin to PATH to run orbist from your shell.\n"
+          },
+          "elapsed_seconds": 28.83
+        },
+        {
+          "step_id": "verify-installed-binary",
+          "host": "c1",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+          "stdout": "",
+          "stderr": "Usage: orbist [--snapshot <state> <output.png> <width> <height>]\n",
+          "elapsed_seconds": 0.9
+        }
+      ]
+    },
+    {
+      "id": "J02",
+      "title": "Headless enrollment and desktop pairing",
+      "spec_cases": [
+        "N02"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): missing --pin for c3",
+      "steps": [
+        {
+          "step_id": "start-coordinator-with-offer",
+          "host": "c1",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): missing --pin for c3",
+          "stdout": "",
+          "stderr": "missing --pin for c3\n",
+          "elapsed_seconds": 0.82
+        }
+      ]
+    },
+    {
+      "id": "J03",
+      "title": "LAN direct, blocked-direct relay fallback, and wrong-identity rejection",
+      "spec_cases": [
+        "N02"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "direct-lan-connect",
+          "host": "c3",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.76
+        }
+      ]
+    },
+    {
+      "id": "J04",
+      "title": "Effective config per computer and vault/canary secret trace",
+      "spec_cases": [
+        "N03",
+        "I06"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+      "steps": [
+        {
+          "step_id": "plant-canary-and-check-logs",
+          "host": "c1",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+          "stdout": "",
+          "stderr": "Address already in use (os error 98)\n",
+          "elapsed_seconds": 60.9
+        }
+      ]
+    },
+    {
+      "id": "J06",
+      "title": "Multi-device fleet health and disconnected-worker stale vs live readings",
+      "spec_cases": [
+        "N12"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "worker-live-heartbeat",
+          "host": "c3",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.68
+        }
+      ]
+    },
+    {
+      "id": "J07",
+      "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume",
+      "spec_cases": [
+        "I01",
+        "N04"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "start-coordinator-mcp",
+          "host": "c1",
+          "action": "exec",
+          "command": "orbist --headless mcp --help",
+          "status": "pass",
+          "failure_class": null,
+          "reason": "ok",
+          "elapsed_seconds": 0.72,
+          "stdout": "Usage: orbist --headless mcp [OPTIONS] --agent <TASK>\n\nOptions:\n      --state <STATE>  \n      --agent <TASK>   \n  -h, --help           Print help\n",
+          "stderr": ""
+        },
+        {
+          "step_id": "delegate-to-remote-worker",
+          "host": "c3",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.7
+        }
+      ]
+    },
+    {
+      "id": "J08",
+      "title": "Coordinator failover with standby and independent witness",
+      "spec_cases": [
+        "N05"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 2): error: invalid value 'c1={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+      "steps": [
+        {
+          "step_id": "start-standby",
+          "host": "c2",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 2): error: invalid value 'c1={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+          "stdout": "",
+          "stderr": "error: invalid value 'c1={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.\n",
+          "elapsed_seconds": 0.79
+        }
+      ]
+    },
+    {
+      "id": "J09",
+      "title": "Checkpoints and effect recovery on host kill",
+      "spec_cases": [
+        "N06"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "checkpoint-active-work",
+          "host": "c3",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.66
+        }
+      ]
+    },
+    {
+      "id": "J10",
+      "title": "Revoke device, reject queued writes on reconnect, and rejoin",
+      "spec_cases": [
+        "I07",
+        "N10"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "infra_error",
+      "summary": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+      "steps": [
+        {
+          "step_id": "revoke-device",
+          "host": "c1",
+          "action": "exec",
+          "status": "infra_error",
+          "failure_class": "infra",
+          "reason": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+          "stdout": "",
+          "stderr": "No such file or directory (os error 2)\n",
+          "elapsed_seconds": 1.43
+        }
+      ]
+    },
+    {
+      "id": "J01",
+      "title": "One-line install and fresh-desktop onboarding",
+      "spec_cases": [
+        "N08",
+        "N11",
+        "I01"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+      "steps": [
+        {
+          "step_id": "install-coordinator",
+          "host": "c2",
+          "action": "install",
+          "status": "pass",
+          "failure_class": null,
+          "result": {
+            "host": "c2",
+            "installed": [
+              "/home/orbist-test/.local/bin/orbist"
+            ],
+            "manifest_url": "https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json",
+            "mode": "manifest",
+            "ok": true,
+            "stderr": "sudo: unable to resolve host dat: Name or service not known\n",
+            "stdout": "Orbist stable linux/x86_64 headless=false\nManifest: https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json\nInstall to: /home/orbist-test/.local/bin/orbist\nInstalled /home/orbist-test/.local/bin/orbist\nAdd /home/orbist-test/.local/bin to PATH to run orbist from your shell.\n"
+          },
+          "elapsed_seconds": 62.9
+        },
+        {
+          "step_id": "verify-installed-binary",
+          "host": "c2",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+          "stdout": "",
+          "stderr": "Usage: orbist [--snapshot <state> <output.png> <width> <height>]\n",
+          "elapsed_seconds": 1.19
+        }
+      ]
+    },
+    {
+      "id": "J02",
+      "title": "Headless enrollment and desktop pairing",
+      "spec_cases": [
+        "N02"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): missing --pin for c1",
+      "steps": [
+        {
+          "step_id": "start-coordinator-with-offer",
+          "host": "c2",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): missing --pin for c1",
+          "stdout": "",
+          "stderr": "missing --pin for c1\n",
+          "elapsed_seconds": 0.74
+        }
+      ]
+    },
+    {
+      "id": "J03",
+      "title": "LAN direct, blocked-direct relay fallback, and wrong-identity rejection",
+      "spec_cases": [
+        "N02"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "direct-lan-connect",
+          "host": "c1",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.77
+        }
+      ]
+    },
+    {
+      "id": "J04",
+      "title": "Effective config per computer and vault/canary secret trace",
+      "spec_cases": [
+        "N03",
+        "I06"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+      "steps": [
+        {
+          "step_id": "plant-canary-and-check-logs",
+          "host": "c2",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+          "stdout": "",
+          "stderr": "Address already in use (os error 98)\n",
+          "elapsed_seconds": 60.96
+        }
+      ]
+    },
+    {
+      "id": "J06",
+      "title": "Multi-device fleet health and disconnected-worker stale vs live readings",
+      "spec_cases": [
+        "N12"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "worker-live-heartbeat",
+          "host": "c1",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 1.01
+        }
+      ]
+    },
+    {
+      "id": "J07",
+      "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume",
+      "spec_cases": [
+        "I01",
+        "N04"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "start-coordinator-mcp",
+          "host": "c2",
+          "action": "exec",
+          "command": "orbist --headless mcp --help",
+          "status": "pass",
+          "failure_class": null,
+          "reason": "ok",
+          "elapsed_seconds": 0.73,
+          "stdout": "Usage: orbist --headless mcp [OPTIONS] --agent <TASK>\n\nOptions:\n      --state <STATE>  \n      --agent <TASK>   \n  -h, --help           Print help\n",
+          "stderr": ""
+        },
+        {
+          "step_id": "delegate-to-remote-worker",
+          "host": "c1",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.73
+        }
+      ]
+    },
+    {
+      "id": "J08",
+      "title": "Coordinator failover with standby and independent witness",
+      "spec_cases": [
+        "N05"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 2): error: invalid value 'c2={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+      "steps": [
+        {
+          "step_id": "start-standby",
+          "host": "c3",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 2): error: invalid value 'c2={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+          "stdout": "",
+          "stderr": "error: invalid value 'c2={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.\n",
+          "elapsed_seconds": 0.73
+        }
+      ]
+    },
+    {
+      "id": "J09",
+      "title": "Checkpoints and effect recovery on host kill",
+      "spec_cases": [
+        "N06"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "checkpoint-active-work",
+          "host": "c1",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.74
+        }
+      ]
+    },
+    {
+      "id": "J10",
+      "title": "Revoke device, reject queued writes on reconnect, and rejoin",
+      "spec_cases": [
+        "I07",
+        "N10"
+      ],
+      "tier": "containers",
+      "coordinator": "c2",
+      "status": "infra_error",
+      "summary": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+      "steps": [
+        {
+          "step_id": "revoke-device",
+          "host": "c2",
+          "action": "exec",
+          "status": "infra_error",
+          "failure_class": "infra",
+          "reason": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+          "stdout": "",
+          "stderr": "No such file or directory (os error 2)\n",
+          "elapsed_seconds": 1.5
+        }
+      ]
+    },
+    {
+      "id": "J01",
+      "title": "One-line install and fresh-desktop onboarding",
+      "spec_cases": [
+        "N08",
+        "N11",
+        "I01"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+      "steps": [
+        {
+          "step_id": "install-coordinator",
+          "host": "c3",
+          "action": "install",
+          "status": "pass",
+          "failure_class": null,
+          "result": {
+            "host": "c3",
+            "installed": [
+              "/home/orbist-test/.local/bin/orbist"
+            ],
+            "manifest_url": "https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json",
+            "mode": "manifest",
+            "ok": true,
+            "stderr": "sudo: unable to resolve host dat: Name or service not known\n",
+            "stdout": "Orbist stable linux/x86_64 headless=false\nManifest: https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json\nInstall to: /home/orbist-test/.local/bin/orbist\nInstalled /home/orbist-test/.local/bin/orbist\nAdd /home/orbist-test/.local/bin to PATH to run orbist from your shell.\n"
+          },
+          "elapsed_seconds": 23.82
+        },
+        {
+          "step_id": "verify-installed-binary",
+          "host": "c3",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+          "stdout": "",
+          "stderr": "Usage: orbist [--snapshot <state> <output.png> <width> <height>]\n",
+          "elapsed_seconds": 0.81
+        }
+      ]
+    },
+    {
+      "id": "J02",
+      "title": "Headless enrollment and desktop pairing",
+      "spec_cases": [
+        "N02"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): missing --pin for c2",
+      "steps": [
+        {
+          "step_id": "start-coordinator-with-offer",
+          "host": "c3",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): missing --pin for c2",
+          "stdout": "",
+          "stderr": "missing --pin for c2\n",
+          "elapsed_seconds": 0.73
+        }
+      ]
+    },
+    {
+      "id": "J03",
+      "title": "LAN direct, blocked-direct relay fallback, and wrong-identity rejection",
+      "spec_cases": [
+        "N02"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "direct-lan-connect",
+          "host": "c2",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 1.29
+        }
+      ]
+    },
+    {
+      "id": "J04",
+      "title": "Effective config per computer and vault/canary secret trace",
+      "spec_cases": [
+        "N03",
+        "I06"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+      "steps": [
+        {
+          "step_id": "plant-canary-and-check-logs",
+          "host": "c3",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+          "stdout": "",
+          "stderr": "Address already in use (os error 98)\n",
+          "elapsed_seconds": 61.57
+        }
+      ]
+    },
+    {
+      "id": "J06",
+      "title": "Multi-device fleet health and disconnected-worker stale vs live readings",
+      "spec_cases": [
+        "N12"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "worker-live-heartbeat",
+          "host": "c2",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.67
+        }
+      ]
+    },
+    {
+      "id": "J07",
+      "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume",
+      "spec_cases": [
+        "I01",
+        "N04"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "start-coordinator-mcp",
+          "host": "c3",
+          "action": "exec",
+          "command": "orbist --headless mcp --help",
+          "status": "pass",
+          "failure_class": null,
+          "reason": "ok",
+          "elapsed_seconds": 1.22,
+          "stdout": "Usage: orbist --headless mcp [OPTIONS] --agent <TASK>\n\nOptions:\n      --state <STATE>  \n      --agent <TASK>   \n  -h, --help           Print help\n",
+          "stderr": ""
+        },
+        {
+          "step_id": "delegate-to-remote-worker",
+          "host": "c2",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 1.65
+        }
+      ]
+    },
+    {
+      "id": "J08",
+      "title": "Coordinator failover with standby and independent witness",
+      "spec_cases": [
+        "N05"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 2): error: invalid value 'c3={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+      "steps": [
+        {
+          "step_id": "start-standby",
+          "host": "c1",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 2): error: invalid value 'c3={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+          "stdout": "",
+          "stderr": "error: invalid value 'c3={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.\n",
+          "elapsed_seconds": 0.66
+        }
+      ]
+    },
+    {
+      "id": "J09",
+      "title": "Checkpoints and effect recovery on host kill",
+      "spec_cases": [
+        "N06"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "fail",
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "steps": [
+        {
+          "step_id": "checkpoint-active-work",
+          "host": "c2",
+          "action": "exec",
+          "status": "fail",
+          "failure_class": "product",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "stdout": "",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "elapsed_seconds": 0.67
+        }
+      ]
+    },
+    {
+      "id": "J10",
+      "title": "Revoke device, reject queued writes on reconnect, and rejoin",
+      "spec_cases": [
+        "I07",
+        "N10"
+      ],
+      "tier": "containers",
+      "coordinator": "c3",
+      "status": "infra_error",
+      "summary": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+      "steps": [
+        {
+          "step_id": "revoke-device",
+          "host": "c3",
+          "action": "exec",
+          "status": "infra_error",
+          "failure_class": "infra",
+          "reason": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+          "stdout": "",
+          "stderr": "No such file or directory (os error 2)\n",
+          "elapsed_seconds": 1.37
+        }
+      ]
+    }
+  ],
+  "findings": [],
+  "finding_candidates": [],
+  "evidence_dir": "/tmp/mdt-fixture/rounds/20261215T122105Z/evidence"
+}

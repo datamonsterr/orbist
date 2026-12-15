@@ -1,0 +1,94 @@
+{
+  "id": "J01b",
+  "title": "Stock-image one-line install on pristine Debian 12 and Ubuntu 22.04",
+  "spec_cases": ["N08", "N11"],
+  "tiers": ["containers"],
+  "required_commands": [
+    "{headless}",
+    "orbist"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 300,
+  "steps": [
+    {
+      "id": "install-s1-debian12",
+      "action": "install",
+      "host": "s1",
+      "description": "Run real install.sh one-liner on pristine debian:12-slim (only curl + ca-certificates)."
+    },
+    {
+      "id": "verify-s1-orbist-version",
+      "action": "exec",
+      "host": "s1",
+      "description": "Verify installed orbist binary runs on pristine debian:12-slim without missing glibc or GUI libs.",
+      "command": ["orbist", "--version"],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "verify-s1-headless-version",
+      "action": "exec",
+      "host": "s1",
+      "description": "Verify headless CLI runs on pristine debian:12-slim.",
+      "command": ["{headless}", "discover:--version"],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "verify-s1-ldd",
+      "action": "exec",
+      "host": "s1",
+      "description": "Reject GUI/X11/Wayland linkage or missing shared libraries on pristine debian:12-slim.",
+      "command": ["sh", "-c", "ldd ~/.local/bin/orbist"],
+      "expect": {
+        "exit_code": 0,
+        "stdout_not_contains": ["libX11", "libxcb", "libwayland", "libxkb", "libXkb", "not found"]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "install-s2-ubuntu2204",
+      "action": "install",
+      "host": "s2",
+      "description": "Run real install.sh one-liner on pristine ubuntu:22.04 (only curl + ca-certificates)."
+    },
+    {
+      "id": "verify-s2-orbist-version",
+      "action": "exec",
+      "host": "s2",
+      "description": "Verify installed orbist binary runs on pristine ubuntu:22.04 without missing glibc or GUI libs.",
+      "command": ["orbist", "--version"],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "verify-s2-headless-version",
+      "action": "exec",
+      "host": "s2",
+      "description": "Verify headless CLI runs on pristine ubuntu:22.04.",
+      "command": ["{headless}", "discover:--version"],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "verify-s2-ldd",
+      "action": "exec",
+      "host": "s2",
+      "description": "Reject GUI/X11/Wayland linkage or missing shared libraries on pristine ubuntu:22.04.",
+      "command": ["sh", "-c", "ldd ~/.local/bin/orbist"],
+      "expect": {
+        "exit_code": 0,
+        "stdout_not_contains": ["libX11", "libxcb", "libwayland", "libxkb", "libXkb", "not found"]
+      },
+      "timeout_seconds": 30
+    }
+  ]
+}

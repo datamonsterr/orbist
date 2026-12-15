@@ -1,0 +1,21 @@
+{
+  "kind": "ux",
+  "case": "N02",
+  "cases": ["N02", "N08"],
+  "journey_id": "J02",
+  "failure_class": "product",
+  "fingerprint": "UX|N02-N08|manual-fingerprint-exchange-and-opaque-pairing-token",
+  "title": "Headless LAN worker enrollment requires a 4-step manual fingerprint exchange and opaque base64 token instead of one-command pairing",
+  "what_was_tested": "Headless LAN coordinator-to-worker enrollment workflow (`remote-key` -> `coordinator --offer --pin` -> `worker --pin --join`) against N02/N08 product requirements.",
+  "repro": "Attempt to enroll a headless LAN worker from a coordinator using only `orbist --headless coordinator --help` and `orbist --headless worker --help`: (1) run `orbist --headless remote-key --state W` on worker and coordinator, (2) manually copy 43-char base64url fingerprints in both directions into `--pin NAME=FINGERPRINT`, (3) run `orbist --headless coordinator --node lan --name C --state S --port P --offer W=worker --pin W=<worker_fp>` and scrape stdout `offer W <opaque_base64_token>`, (4) run `orbist --headless worker --node lan --name W --state S2 --port P2 --pin C=<coord_fp> --join <token> --once`.",
+  "evidence": [
+    "docs/product.md:146 (N02): 'After the user authorizes the target and chooses its profile, install, enroll and verify capabilities without manual configuration edits. From one coordinator with active work, start a headless worker with one command on another network and connect it without a VPN.'",
+    "docs/product.md:247 (N08): 'Install desktop or headless Orbist in one line on macOS, Linux, WSL and Windows.'",
+    "crates/headless/src/run/keyed.rs:65-67,102-106: coordinator aborts with `missing --pin for <name>` unless the user first ran `remote-key` on the worker and copied its 32-byte base64url fingerprint back to the coordinator.",
+    "crates/protocol/src/pairing.rs:25-29 & crates/headless/src/run.rs:746-749: coordinator prints an opaque URL-safe base64 JSON blob (`offer W <token>`) with no copy-pasteable `orbist --headless worker ...` command, and `worker --help` does not explain how to obtain the token or that `--pin` is needed."
+  ],
+  "root_cause": "crates/headless/src/run/keyed.rs:60-71,102-106 and crates/headless/src/run.rs:742-751 — While mutual key pinning satisfies docs/product.md:99 ('bind the offer to the member's public key fingerprint and verify the home fingerprint on connection'), the CLI surfaces this as a raw 4-step manual ritual with opaque base64 tokens and zero guided command output, causing high friction for real users expecting N02's one-command worker join and N08's one-line headless onboarding.",
+  "proposed_fix": "Preserve mutual cryptographic pinning while eliminating manual assembly friction: (1) print a ready-to-run copy-pasteable worker join command (including `--node lan`, `--pin`, and `--join`) alongside or in place of raw `offer <name> <token>`, (2) improve `missing --pin for <name>` error text to tell the user the exact `orbist --headless remote-key --state <dir>` command to run on the target machine, and (3) consider an interactive/guided enrollment command or short verification-phrase confirmation flow (as already prototyped in N02 personal cloud tests) so users do not hand-copy two 43-char fingerprints plus an opaque base64 blob.",
+  "verify": "Run a fresh new-user explorer test enrolling a LAN worker using only `--help` output and verify the user succeeds without trial-and-error.",
+  "needs_decision": true
+}

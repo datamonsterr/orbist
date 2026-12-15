@@ -1,0 +1,36 @@
+{
+  "kind": "bug",
+  "case": "I07",
+  "journey_id": "J10",
+  "failure_class": "infra",
+  "fingerprint": "J10|revoke-device|hosts/exec failed (exit 1): no such file or directory (os error 2)",
+  "rotations": ["c1", "c2", "c3"],
+  "title": "J10 runs `forget-desktop` against non-existent `/tmp/orbist-j10-coord/local.sock` without starting a coordinator or pairing a device",
+  "what_was_tested": "J10 step `revoke-device` on containers tier across rotations c1, c2, c3: running `orbist --headless forget-desktop --state /tmp/orbist-j10-coord {revoked_fp}`.",
+  "repro": "scripts/run-round --tier containers --only J10",
+  "evidence": [
+    "round.json J10/revoke-device (c1, c2, c3): status `infra_error`, exit 1, stderr: `No such file or directory (os error 2)`",
+    "journeys/J10-revoke-rejoin.json:20-26 invokes `forget-desktop --state /tmp/orbist-j10-coord {revoked_fp}` as step 1 with no running coordinator"
+  ],
+  "root_cause": "crates/headless/src/run.rs:718-720,732-739 and crates/headless/src/local/unix.rs:9-15 implement `forget-desktop --state <dir> <fingerprint>` by connecting to `<dir>/local.sock` of a running coordinator service. journeys/J10-revoke-rejoin.json never starts a coordinator at `/tmp/orbist-j10-coord` and never pairs a remote desktop first, so `/tmp/orbist-j10-coord/local.sock` does not exist (`os error 2`). Additionally, `{revoked_fp}` and `{fresh_join_link}` are never populated by scripts/run-round:656-667.",
+  "proposed_fix": "Update journeys/J10-revoke-rejoin.json to start a background coordinator with `--remote-listen`, generate a worker key via `remote-key`, pair it via `request-desktop` + `allow-desktop` + `remote-join`, then run `forget-desktop` with the real fingerprint, verify `remote` is rejected (exit 1), and rejoin with a fresh `request-desktop` + `allow-desktop` link.",
+  "journey_fix": {
+    "file": "journeys/J10-revoke-rejoin.json",
+    "issues": [
+      "No running coordinator at `/tmp/orbist-j10-coord`, so `/tmp/orbist-j10-coord/local.sock` does not exist (`ENOENT`)",
+      "No device was paired prior to `forget-desktop`",
+      "`{revoked_fp}` and `{fresh_join_link}` are never resolved by scripts/run-round"
+    ],
+    "corrected_steps": [
+      "1. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j10-coord --bind <coord_ip> --port 15001 --remote-listen <coord_ip>:15002` (creates `/tmp/orbist-j10-coord/local.sock`)",
+      "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j10-revoked` -> capture `<worker_fp>`",
+      "3. On coordinator: `orbist --headless request-desktop --state /tmp/orbist-j10-coord <worker_fp> --role worker` and `orbist --headless allow-desktop --state /tmp/orbist-j10-coord <worker_fp> --role worker` -> capture `<join_link>`",
+      "4. On worker: `orbist --headless remote-join --state /tmp/orbist-j10-revoked <join_link>`",
+      "5. On coordinator (`revoke-device`): `orbist --headless forget-desktop --state /tmp/orbist-j10-coord <worker_fp>` -> expect exit 0",
+      "6. On worker (`verify-revoked-writes-rejected`): `orbist --headless remote --state /tmp/orbist-j10-revoked` -> expect exit 1",
+      "7. On coordinator: re-run `request-desktop` + `allow-desktop` -> capture `<fresh_join_link>`, then on worker: `orbist --headless remote-join --state /tmp/orbist-j10-rejoined <fresh_join_link>` -> expect exit 0; stop background coordinator"
+    ]
+  },
+  "verify": "After fixing J10 and runner background/capture support, run `scripts/run-round --tier containers --only J10`.",
+  "needs_decision": false
+}

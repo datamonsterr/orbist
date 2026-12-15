@@ -1,0 +1,55 @@
+{
+  "id": "J12",
+  "title": "Desktop UI/UX walk (GPUI stage, keyboard, cards, rails, Devices)",
+  "spec_cases": ["I02", "N01"],
+  "tiers": ["real"],
+  "required_commands": [
+    "orbist"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 300,
+  "steps": [
+    {
+      "id": "snapshot-main-stage",
+      "action": "exec",
+      "host": "thinkbook",
+      "description": "Capture main stage snapshot at rest (collapsed rails, pinned Global tab, one composer).",
+      "command": [
+        "orbist",
+        "discover:--snapshot",
+        "main",
+        "{evidence_dir}/j12-main.png",
+        "1440",
+        "900"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "snapshot-cards-and-devices",
+      "action": "exec",
+      "host": "thinkbook",
+      "description": "Capture card stack and Settings -> Devices snapshots for UX review against design/gpui-redesign/design.md.",
+      "command": [
+        "orbist",
+        "discover:--snapshot",
+        "devices",
+        "{evidence_dir}/j12-devices.png",
+        "1440",
+        "900"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "collect-desktop-logs",
+      "action": "collect_logs",
+      "host": "thinkbook",
+      "description": "Collect desktop service and UI logs."
+    }
+  ]
+}

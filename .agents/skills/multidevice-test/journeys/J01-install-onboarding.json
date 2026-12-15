@@ -1,0 +1,81 @@
+{
+  "id": "J01",
+  "title": "One-line install and fresh-desktop onboarding",
+  "spec_cases": ["N08", "N11", "I01"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "{headless}",
+    "{headless} service-unit",
+    "orbist"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 300,
+  "steps": [
+    {
+      "id": "install-coordinator",
+      "action": "install",
+      "host": "coordinator",
+      "description": "Install Orbist via one-line installer against served release manifest with checksum verification."
+    },
+    {
+      "id": "verify-installed-binary",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Run the installed binary and capture loader diagnostics.",
+      "command": ["orbist", "--version"],
+      "expect": {"exit_code": 0},
+      "timeout_seconds": 30
+    },
+    {
+      "id": "verify-headless-binary",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify headless CLI responds to --version without legacy state import.",
+      "command": ["{headless}", "discover:--version"],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "N08-headless-linkage",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Record installed dependencies and reject GUI libraries on headless installs.",
+      "command": ["sh", "-c", "ldd ~/.local/bin/orbist"],
+      "expect": {
+        "exit_code": 0,
+        "stdout_not_contains": ["libX11", "libxcb", "libwayland", "libxkb", "libXkb"]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "verify-service-unit",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Inspect generated service unit for clean fresh onboarding.",
+      "command": ["{headless}", "service-unit", "discover:--help"],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "verify-desktop-onboarding-snapshot",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify desktop binary renders fresh onboarding state without requiring Git or legacy data.",
+      "command": ["orbist", "discover:--snapshot", "onboarding", "{evidence_dir}/j01-onboarding.png", "1280", "800"],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "coordinator",
+      "description": "Collect installer and onboarding logs."
+    }
+  ]
+}

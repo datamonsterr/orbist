@@ -1,0 +1,34 @@
+{
+  "kind": "bug",
+  "case": "N12",
+  "journey_id": "J06",
+  "failure_class": "infra",
+  "fingerprint": "J06|worker-live-heartbeat|hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+  "rotations": ["c1", "c2", "c3"],
+  "title": "J06 invokes `worker --join {pairing_token}` without starting a coordinator or extracting a real token",
+  "what_was_tested": "J06 step `worker-live-heartbeat` on containers tier across rotations c1, c2, c3: running `orbist --headless worker --state /tmp/orbist-j06-worker --name {worker} --join {pairing_token} --once`.",
+  "repro": "scripts/run-round --tier containers --only J06",
+  "evidence": [
+    "round.json J06/worker-live-heartbeat (c1/c3, c2/c1, c3/c2): exit 1, stderr: `malformed wire data: invalid pairing token`",
+    "journeys/J06-fleet-health-stale.json:18-28 passes unresolved `{pairing_token}` without a preceding coordinator step"
+  ],
+  "root_cause": "crates/protocol/src/pairing.rs:35-41 (`PairingOffer::from_str`) and crates/headless/src/run.rs:145-146 fail when parsing literal `{pairing_token}` because scripts/run-round:656-667 never populates `pairing_token` and journeys/J06-fleet-health-stale.json never starts a coordinator or exchanges `remote-key` pins. Also note step 3 (`verify-stale-vs-live`) invokes `orbist --headless remote --state /tmp/orbist-j06-coord`, which starts a remote desktop proxy (crates/headless/src/run.rs:727) rather than querying fleet health.",
+  "proposed_fix": "Update journeys/J06-fleet-health-stale.json to run `remote-key` exchange, start a background LAN coordinator issuing an offer, capture `<token>` from `offer {worker} <token>`, enroll the worker with `--pin`, and verify stale vs live status via coordinator state/API rather than `remote` proxy.",
+  "journey_fix": {
+    "file": "journeys/J06-fleet-health-stale.json",
+    "issues": [
+      "No coordinator started and no `remote-key` fingerprint exchange before `worker-live-heartbeat`",
+      "Unresolved `{pairing_token}` placeholder and missing `--node lan --bind --port --pin`",
+      "Step 3 runs `orbist --headless remote` (desktop API proxy), which does not print fleet health"
+    ],
+    "corrected_steps": [
+      "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j06-coord` -> `<coord_fp>`",
+      "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j06-worker` -> `<worker_fp>`",
+      "3. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j06-coord --bind <coord_ip> --port 14601 --offer {worker}=worker --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+      "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j06-worker --bind <worker_ip> --port 14602 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and `enrolled`",
+      "5. Apply `netfault drop-peer {coordinator}` on worker, inspect coordinator local API/health state for stale worker reading, then `netfault clear` and stop background coordinator"
+    ]
+  },
+  "verify": "After fixing J06 and runner token capture, run `scripts/run-round --tier containers --only J06`.",
+  "needs_decision": false
+}

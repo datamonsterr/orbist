@@ -20,11 +20,11 @@ fn spawn(root: &tempfile::TempDir, script: &str) -> io::Result<Process> {
 #[test]
 fn rejects_invalid_and_truncated_frames_before_later_success() -> io::Result<()> {
     for script in [
-        r#"echo 'SECRET'; echo '{}'"#,
+        r"echo 'SECRET'; echo '{}'",
         r#"printf '{"data":"SECRET"}'"#,
-        r#"printf '\377\n'"#,
-        r#"echo '[]'"#,
-        r#"echo ''"#,
+        r"printf '\377\n'",
+        r"echo '[]'",
+        r"echo ''",
         r#"printf '{"data":"'; /usr/bin/head -c 4194304 /dev/zero | /usr/bin/tr '\000' x; echo '"}'"#,
     ] {
         let root = tempfile::tempdir()?;
@@ -70,8 +70,8 @@ fn leader_exit_with_inherited_stdout_ends_prompt_and_kills_descendant() -> io::R
     let root = tempfile::tempdir()?;
     let mut process = spawn(
         &root,
-        r#"(/bin/sleep 2; echo alive >survivor) &
-echo '{}'"#,
+        r"(/bin/sleep 2; echo alive >survivor) &
+echo '{}'",
     )?;
     assert_eq!(process.receive()?, Some(json!({})));
     let start = Instant::now();

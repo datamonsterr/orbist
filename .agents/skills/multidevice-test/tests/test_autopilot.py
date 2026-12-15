@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 TESTS_DIR = Path(__file__).resolve().parent
 SKILL_DIR = TESTS_DIR.parent
@@ -370,7 +371,7 @@ class AutopilotTests(unittest.TestCase):
         for run, publish, number, only in [(first, report, "19", "J01,J02,J03"),
                                             (second, report2, "20", "J01,J02")]:
             self.assertEqual(run["kind"], "run")
-            self.assertEqual(run["depends_on"], [])
+            self.assertEqual(run["depends_on"], [] if run is first else [report["name"]])
             cmd = run["cmd"]
             self.assertEqual(cmd[:7], [str(SCRIPTS_DIR / "run-round"), "--pr", number,
                                       "--rerun-failed", str(self.round_dir), "--only", only])
@@ -382,13 +383,20 @@ class AutopilotTests(unittest.TestCase):
             self.assertEqual(publish["cmd"], [str(SCRIPTS_DIR / "report"), "--verify-fix", number,
                              "--round-json", str(SKILL_DIR / "state" / "rounds" / slug / "round.json")])
         self.assertEqual(len(slugs), 2)
+        with mock.patch.dict("os.environ", ORBIST_MDT_STATE_DIR=str(self.round_dir)):
+            output = Path(plan()["actions"][1]["cmd"][-1])
+            output.parent.mkdir(parents=True)
+            output.write_text("{}")
+            retry = plan()["actions"]
+            self.assertEqual(retry[0]["name"], report["name"])
+            self.assertEqual(retry[0]["depends_on"], [])
         data["verified_fixes"] = {
             "19": {"sha": "abc", "issues": [23, 22], "passed": True},
             "20": {"sha": "abc", "issues": [22], "passed": False},
         }
         waiting = plan()
         self.assertEqual(waiting["phase"], "waiting")
-        self.assertEqual(waiting["waiting_reasons"], ["review"])
+        self.assertEqual(waiting["reasons"], ["PR #19 awaiting review", "PR #20 awaiting review", "PR #25 awaiting review"])
         self.assertEqual(waiting["actions"], [])
         pr["headRefOid"] = "def"
         rerun, publish = plan()["actions"]
@@ -455,7 +463,7 @@ class AutopilotTests(unittest.TestCase):
         waiting = plan_next_actions(self.round_dir, gh_prs_fn=lambda _: merged_prs)
         self.assertEqual(waiting["phase"], "waiting")
         self.assertEqual(waiting["actions"], [])
-        self.assertEqual(waiting["waiting_reasons"], ["needs-decision"])
+        self.assertEqual(waiting["reasons"], ["needs-decision #23"])
         for finding in data["findings"]:
             finding["needs_decision"] = False
         rpath.write_text(json.dumps(data))

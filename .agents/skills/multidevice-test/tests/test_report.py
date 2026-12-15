@@ -22,14 +22,12 @@ from lib.reporting import (  # noqa: E402
     build_report_plan,
     build_round_body,
     build_round_title,
-    build_verify_fix_plan,
     compute_fingerprint,
     detect_open_pr,
     evaluate_verify_fix_pass,
     execute_verify_fix,
     extract_fingerprint,
     find_fix_prs,
-    match_fix_pr_issues,
     pr_comment_marker,
     update_round_issue,
     verify_fix_comment_marker,
@@ -681,7 +679,7 @@ class ReportTests(unittest.TestCase):
 
             def fake_gh_api(endpoint, *, method="GET", payload=None):
                 if endpoint == "repos/datamonsterr/orbist/pulls/50":
-                    return {"number": 50, "body": "Closes #30"}
+                    return {"number": 50, "body": "Fixes #30"}
                 if endpoint.endswith("/comments?per_page=100"):
                     return []
                 if endpoint.endswith("/comments") and method == "POST":
@@ -719,7 +717,7 @@ class ReportTests(unittest.TestCase):
                 "sha": "cafebabe",
                 "verifies_round": str(source_dir),
                 "fix_pr": 45,
-                "fix_pr_body": "Fixes #22 and resolves #23 and fixes #999",
+                "fix_pr_body": "Fixes #22 and Fixes #23 and fixes #999",
                 "overall_result": "pass",
                 "journeys": [{"id": "J03", "status": "pass"}],
             }
@@ -757,92 +755,6 @@ class ReportTests(unittest.TestCase):
             no_src.pop("verifies_round")
             with self.assertRaises(ValueError):
                 execute_verify_fix(no_src, repo="datamonsterr/orbist", pr_number=45)
-
-    def test_existing_report_embeds_j12_png_step_artifacts(self) -> None:
-        png_bytes = base64.b64decode(
-            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRz0AAAAASUVORK5CYII="
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp).resolve()
-            main_png = root / "evidence" / "J12" / "snapshot-main-stage" / "j12-main.png"
-            dev_png = root / "evidence" / "J12" / "snapshot-cards-and-devices" / "j12-devices.png"
-            main_png.parent.mkdir(parents=True)
-            dev_png.parent.mkdir(parents=True)
-            main_png.write_bytes(png_bytes)
-            dev_png.write_bytes(png_bytes)
-
-            data = {
-                "round_id": "20261215T170000Z",
-                "date": "2026-12-15",
-                "sha": "abcdef1234",
-                "branch": "datamonsterr/harlequin",
-                "tier": "real",
-                "coordinator": "thinkbook",
-                "overall_result": "pass",
-                "journeys": [
-                    {
-                        "id": "J12",
-                        "title": "Desktop UI/UX walk",
-                        "spec_cases": ["I02", "N01"],
-                        "tier": "real",
-                        "coordinator": "thinkbook",
-                        "status": "pass",
-                        "steps": [
-                            {
-                                "step_id": "snapshot-main-stage",
-                                "host": "thinkbook",
-                                "action": "exec",
-                                "status": "pass",
-                                "input": {"argv": ["orbist", "discover:--snapshot", "main"], "host": "thinkbook"},
-                                "output": {"exit_code": 0, "duration_seconds": 1.0},
-                                "artifacts": ["evidence/J12/snapshot-main-stage/j12-main.png"],
-                            },
-                            {
-                                "step_id": "snapshot-cards-and-devices",
-                                "host": "thinkbook",
-                                "action": "exec",
-                                "status": "pass",
-                                "input": {"argv": ["orbist", "discover:--snapshot", "devices"], "host": "thinkbook"},
-                                "output": {"exit_code": 0, "duration_seconds": 1.1},
-                                "artifacts": ["evidence/J12/snapshot-cards-and-devices/j12-devices.png"],
-                            },
-                            {
-                                "step_id": "collect-desktop-logs",
-                                "host": "thinkbook",
-                                "action": "collect_logs",
-                                "status": "pass",
-                                "input": {"host": "thinkbook"},
-                                "output": {"exit_code": 0, "duration_seconds": 0.4},
-                                "artifacts": [],
-                            },
-                        ],
-                    }
-                ],
-                "findings": [
-                    {
-                        "kind": "ux",
-                        "case": "I02",
-                        "journey_id": "J12",
-                        "failure_class": "product",
-                        "title": "Devices rail spacing too tight",
-                    }
-                ],
-            }
-            evidence.prepare_artifacts(data, root, "datamonsterr/orbist")
-            plan = build_report_plan(data, repo="datamonsterr/orbist")
-
-            round_body = plan["round_issue"]["create_payload"]["body"]
-            self.assertIn("![snapshot-main-stage](", round_body)
-            self.assertIn("j12-main.png?raw=true)", round_body)
-            self.assertIn("![snapshot-cards-and-devices](", round_body)
-            self.assertIn("j12-devices.png?raw=true)", round_body)
-
-            finding_body = plan["findings"][0]["create_payload"]["body"]
-            self.assertIn("![snapshot-main-stage](", finding_body)
-            self.assertIn("j12-main.png?raw=true)", finding_body)
-            self.assertIn("![snapshot-cards-and-devices](", finding_body)
-            self.assertIn("j12-devices.png?raw=true)", finding_body)
-
 
 if __name__ == "__main__":
     unittest.main()

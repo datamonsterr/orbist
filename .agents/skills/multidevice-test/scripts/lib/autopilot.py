@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 from typing import Any, Callable
 
+from .budgets import FAILURE_BLOCKED_HUMAN
 from .explore_merge import normalize_title
 from .explore_workspace import (
     PREDEFINED_GOALS,
@@ -21,6 +23,7 @@ from .explore_workspace import (
 )
 from .reporting import (
     FIXES_ISSUE_RE,
+    fix_issue_numbers,
     is_finding_issue,
     list_open_issues,
     build_round_title,
@@ -511,8 +514,7 @@ def _verification_actions(
     for pr in open_prs:
         if pr.get("baseRefName") != branch:
             continue
-        fixes = {int(n) for n in re.findall(r"\bFixes\s+#(\d+)\b", pr.get("body") or "", re.I)}
-        issues = sorted(fixes.intersection(issue_journeys))
+        issues = sorted(fix_issue_numbers(pr.get("body") or "").intersection(issue_journeys))
         if not issues:
             continue
         number = str(int(pr["number"]))
@@ -528,24 +530,29 @@ def _verification_actions(
             continue
         key = json.dumps([str(round_dir), sha, issues, journeys])
         slug = f"verify-{number}-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
-        output = SKILL_DIR / "state" / "rounds" / slug / "round.json"
+        state = Path(os.environ.get("ORBIST_MDT_STATE_DIR") or SKILL_DIR / "state").resolve()
+        output = state / "rounds" / slug / "round.json"
         name = f"verify-fix-{number}"
-        actions.append({
-            "kind": "run",
-            "name": name,
-            "cmd": [
-                str(SCRIPTS_DIR / "run-round"), "--pr", number,
-                "--rerun-failed", str(round_dir), "--only", ",".join(journeys),
-                "--round-id", slug, "--tier", str(round_data.get("tier") or "both"),
-                *(["--partial"] if round_data.get("partial") else []),
-            ],
-            "depends_on": [],
-        })
+        # Verification runs share hosts, the evidence branch and the source issue map.
+        previous_report = [actions[-1]["name"]] if actions else []
+        completed = output.is_file()
+        if not completed:
+            actions.append({
+                "kind": "run",
+                "name": name,
+                "cmd": [
+                    str(SCRIPTS_DIR / "run-round"), "--pr", number,
+                    "--rerun-failed", str(round_dir), "--only", ",".join(journeys),
+                    "--round-id", slug, "--tier", str(round_data.get("tier") or "both"),
+                    *(["--partial"] if round_data.get("partial") else []),
+                ],
+                "depends_on": previous_report,
+            })
         actions.append({
             "kind": "run",
             "name": f"report-{name}",
             "cmd": [str(SCRIPTS_DIR / "report"), "--verify-fix", number, "--round-json", str(output)],
-            "depends_on": [name],
+            "depends_on": previous_report if completed else [name],
         })
     return actions
 
@@ -599,7 +606,7 @@ def plan_next_actions(
             "tier": j.get("tier", ""),
         }
         for j in round_data.get("journeys", [])
-        if str(j.get("status", "")).lower() == "needs_human"
+        if str(j.get("status", "")).lower() == "needs_human" or j.get("failure_class") == FAILURE_BLOCKED_HUMAN
     ]
 
     def _result(
@@ -888,7 +895,11 @@ def plan_next_actions(
 
     # ── Phase 3: Fix (product bugs + harness journey-repair) ─────────────────
     prs = gh_prs_fn(effective_repo)
-    open_prs = [p for p in prs if str(p.get("state") or "").upper() == "OPEN"]
+    if not tested_branch and not round_data.get("branch") and round_data.get("pr_number"):
+        branch = next((p["headRefName"] for p in prs
+                       if p.get("number") == round_data["pr_number"] and p.get("headRefName")), branch)
+    open_prs = [p for p in prs if str(p.get("state") or "").upper() == "OPEN"
+                and (not p.get("baseRefName") or p["baseRefName"] == branch)]
     merged_prs = [
         p
         for p in prs
@@ -901,6 +912,7 @@ def plan_next_actions(
     fix_actions: list[dict[str, Any]] = []
     journey_repair_actions: list[dict[str, Any]] = []
     issue_journeys: dict[int, set[str]] = {}
+    reasons = []
     seen_fix_issues: set[int] = set()
     seen_journey_repairs: set[tuple[str, str]] = set()
     repaired_journeys = {
@@ -920,6 +932,10 @@ def plan_next_actions(
                 jid = str(finding.get("journey_id") or "").strip()
                 if jid:
                     journeys.add(jid)
+
+        if finding.get("needs_decision") and (issue_num or not matched_issue):
+            label = f"#{issue_num}" if issue_num else finding.get("title", "")
+            reasons.append(f"needs-decision {label}".strip())
 
         # Harness journey_fix -> journey-repair implementer action
         jfix = finding.get("journey_fix")
@@ -1073,16 +1089,13 @@ def plan_next_actions(
             merged_fix_prs=merged_fix_prs,
         )
 
-    reasons = []
-    if needs_decision:
-        reasons.append("needs-decision")
-    if waiting_on_prs:
-        reasons.append("review")
+    reasons.extend(f"needs-human {j['id']}" for j in needs_human)
+    reasons.extend(f"PR {ref} awaiting review" for ref in waiting_on_prs)
     if fix_actions or journey_repair_actions:
         reasons.append("max-fixes")
     if reasons:
         return {
             **_result("waiting", [], waiting_on_prs=waiting_on_prs, merged_fix_prs=merged_fix_prs),
-            "waiting_reasons": reasons,
+            "reasons": reasons,
         }
     return _result("done", [], merged_fix_prs=merged_fix_prs)

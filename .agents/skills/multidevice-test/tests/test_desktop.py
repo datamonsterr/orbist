@@ -1,0 +1,129 @@
+"""J12 fixture build, cross-branch verification, and scoped Wayland cleanup."""
+
+import io
+import json
+from pathlib import Path
+import runpy
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
+
+
+class DesktopTests(unittest.TestCase):
+    def test_fix_pr_builds_and_records_only_thinkbook_evidence(self):
+        main = runpy.run_path(str(SCRIPTS / "run-round"))["main"]
+        client = mock.Mock()
+        client.init.return_value = {"hosts": [{"name": "thinkbook"}]}
+        client.install.return_value = {"installed": ["orbist"]}
+        client.collect_logs.return_value = {}
+        states = []
+
+        def execute(host, argv, timeout):
+            self.assertEqual(host, "thinkbook")
+            if argv[1] == "--snapshot":
+                self.assertEqual(Path(argv[0]), root / "target/snapshot/release/orbist")
+                states.append(argv[2])
+                out = argv[3]
+            else:
+                self.assertEqual(argv[:2], [str(SCRIPTS / "hosts/screenshot"), "thinkbook"])
+                self.assertEqual(argv[3:], ["--mode", "live"])
+                out = argv[2]
+            Path(out).write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(4) + b"IEND" + bytes(4))
+            return {"exit_code": 0}
+
+        client.exec.side_effect = execute
+        readiness = {"commands": {"orbist": {"options": []}}, "can_proceed": True,
+                     "status": "partial", "missing_cases": [], "missing_binaries": []}
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "crates/desktop").mkdir(parents=True)
+            (root / "crates/desktop/Cargo.toml").write_text('[package]\nname="target-desktop"')
+            (root / "round.json").write_text(json.dumps({
+                "branch": "tested", "journeys": [{"id": "J12", "status": "fail"},
+                                                 {"id": "J01", "status": "fail"}],
+            }))
+            with (
+                mock.patch.dict(main.__globals__, STATE_DIR=root,
+                                _prepare_worktree=mock.Mock(return_value=root),
+                                HostsClient=mock.Mock(return_value=client),
+                                evaluate_readiness=mock.Mock(return_value=readiness),
+                                _git_sha=mock.Mock(return_value="fix-sha")),
+                mock.patch("shutil.which", return_value="heavy"),
+                mock.patch("subprocess.run") as build,
+                mock.patch("sys.stdout", new_callable=io.StringIO),
+                mock.patch("sys.stderr", new_callable=io.StringIO),
+            ):
+                self.assertEqual(main(["--pr", "19", "--tier", "real", "--only", "J12",
+                                       "--rerun-failed", tmp, "--round-id", "verify-19"]), 0)
+            self.assertEqual(build.call_args_list[1].args[0], [
+                "heavy", "cargo", "build", "--release", "-p", "target-desktop",
+                "--features", "snapshot", "--target-dir", "target/snapshot",
+            ])
+            client.reset.assert_called_once_with("real", host="thinkbook")
+            client.init.assert_called_once_with("real", host="thinkbook")
+            client.serve_release.assert_not_called()
+            client.install.assert_called_once_with("thinkbook", "", scp_dir=root / "target/release")
+            self.assertEqual(states, ["main-rest", "stack-open", "settings-devices"])
+            directory = root / "rounds/verify-19"
+            data = json.loads((directory / "round.json").read_text())
+            self.assertEqual((data["verifies_round"], data["fix_pr"]), (tmp, 19))
+            from lib.evidence import prepare_artifacts
+            prepare_artifacts(data, directory, "owner/repo")
+            journey, = data["journeys"]
+            self.assertEqual(journey["status"], "pass")
+            images = [link for s in journey["steps"] for link in s["links"] if link.startswith("![")]
+            self.assertEqual(len(images), 4)
+            self.assertTrue(all("mdt-evidence" in link for link in images))
+            from lib.reporting import build_report_plan
+            data["findings"] = [{"kind": "ux", "case": "I02", "journey_id": "J12",
+                                 "title": "Devices rail spacing too tight"}]
+            plan = build_report_plan(data, repo="owner/repo")
+            for target in (plan["round_issue"], plan["findings"][0]):
+                for image in images:
+                    self.assertIn(image, target["create_payload"]["body"])
+
+    def test_verification_includes_ux_findings_on_passing_journeys(self):
+        load = runpy.run_path(str(SCRIPTS / "run-round"))["_load_failed_journeys"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "round.json").write_text(json.dumps({
+                "journeys": [{"id": "J12", "status": "pass"}],
+                "findings": [{"journey_id": "J12", "kind": "ux"}],
+            }))
+            self.assertEqual(load(root), set())
+            self.assertEqual(load(root, include_findings=True), {"J12"})
+
+    def test_live_closes_only_its_window_even_on_grim_failure(self):
+        with mock.patch.dict(sys.modules), mock.patch.object(sys, "path", sys.path.copy()):
+            sys.modules.pop("lib", None)
+            capture = runpy.run_path(str(SCRIPTS / "hosts/screenshot"))["capture_live"]
+        lib = capture.__globals__["lib"]
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "hypr/session").mkdir(parents=True)
+            (root / "hypr/session/hyprland.lock").write_text("123\nwayland-1\n")
+            window = dict(pid=42, address="0xab", at=[10, 20], size=[800, 600], mapped=True)
+            request = mock.Mock(side_effect=[b"[]", json.dumps([dict(window, pid=1), window]), b"error: lua", b"ok"])
+            with (
+                mock.patch.dict(capture.__globals__, _hypr_request=request),
+                mock.patch.object(lib, "thinkbook_home", return_value=root),
+                mock.patch.object(lib, "thinkbook_env", return_value={"XDG_RUNTIME_DIR": tmp}),
+                mock.patch.object(lib, "run_cmd", return_value={"exit_code": 1, "stderr": "grim"}) as grim,
+                mock.patch.object(lib, "fail_json", side_effect=SystemExit),
+                mock.patch("time.sleep"),
+                mock.patch.object(subprocess, "Popen") as popen,
+                self.assertRaises(SystemExit),
+            ):
+                desktop = popen.return_value.__enter__.return_value
+                desktop.pid = 42
+                desktop.poll.side_effect = [None, None, None, 0]
+                capture(root / "live.png")
+            self.assertEqual(grim.call_args.args[0][:3], ["grim", "-g", "10,20 800x600"])
+            self.assertEqual(request.call_args_list[-2].args[1], "dispatch closewindow address:0xab")
+            self.assertIn("pid == 42 and hl.dsp.window.close()", request.call_args.args[1])
+            desktop.wait.assert_called_once_with(timeout=5)
+            desktop.terminate.assert_not_called()

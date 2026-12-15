@@ -1415,105 +1415,39 @@ PASS_STATUSES = {"pass", "passed"}
 NON_PASS_OVERALL_STATUSES = {"fail", "failed", "infra_error", "blocked", "skipped"}
 
 
-def source_round_filed_issue_numbers(source_round_data: dict[str, Any]) -> set[int]:
-    """Return the set of positive GitHub issue numbers filed in `source_round_data`."""
-    filed = source_round_data.get("filed_issues")
-    if not isinstance(filed, dict):
-        return set()
-    nums: set[int] = set()
-    for item in filed.get("issues", []):
-        if not isinstance(item, dict):
-            continue
-        raw_num = item.get("number")
-        if raw_num is None and item.get("issue_ref"):
-            raw_num = str(item["issue_ref"]).lstrip("#")
-        try:
-            num = int(raw_num)
-        except (TypeError, ValueError):
-            continue
-        if num > 0:
-            nums.add(num)
-    return nums
-
-
-def match_fix_pr_issues(pr_body: str, source_round_data: dict[str, Any]) -> list[int]:
-    """Return sorted issue numbers named by Fixes/Closes/Resolves #N in `pr_body`
-    restricted to issues filed in `source_round_data`."""
-    allowed = source_round_filed_issue_numbers(source_round_data)
-    if not allowed or not pr_body:
-        return []
-    matched = {
-        int(m.group(1))
-        for m in FIXES_ISSUE_RE.finditer(pr_body)
-        if int(m.group(1)) in allowed
-    }
-    return sorted(matched)
+def fix_issue_numbers(pr_body: str) -> set[int]:
+    return {int(n) for n in re.findall(r"\bFixes\s+#(\d+)\b", pr_body, re.I)}
 
 
 def evaluate_verify_fix_pass(round_data: dict[str, Any]) -> tuple[bool, list[str]]:
-    """Evaluate whether a fix-verification round genuinely passed.
-
-    Never returns True when journeys were skipped, omitted, or non-passing.
-    """
-    reasons: list[str] = []
-
-    overall = str(round_data.get("overall_result") or "").strip().lower()
+    """Allow partial preflight only when every requested journey passed."""
+    reasons = []
+    overall = round_data.get("overall_result")
     if overall in NON_PASS_OVERALL_STATUSES:
         reasons.append(f"overall_result is `{overall}`")
-
     if round_data.get("budget_stop_reason"):
         reasons.append(f"budget stopped: {round_data['budget_stop_reason']}")
+    if round_data.get("skipped_journeys"):
+        reasons.append("skipped journeys: " + ", ".join(round_data["skipped_journeys"]))
 
-    skipped_list = round_data.get("skipped_journeys")
-    if isinstance(skipped_list, list) and skipped_list:
-        reasons.append("skipped journeys: " + ", ".join(str(x) for x in skipped_list))
-
-    journeys = [j for j in (round_data.get("journeys") or []) if isinstance(j, dict)]
-    explorer_runs = _normalize_explorer_goals(round_data)
-
-    if not journeys and not explorer_runs:
+    journeys = round_data.get("journeys", [])
+    if not journeys:
         reasons.append("no journeys executed")
-        return False, reasons
-
-    executed_ids: set[str] = set()
-    for j in journeys:
-        jid = str(j.get("id") or "unknown")
-        executed_ids.add(jid)
-        status = str(j.get("status") or "unknown").strip().lower()
-        if j.get("skipped"):
-            reasons.append(f"{jid} was skipped")
-        elif status not in PASS_STATUSES:
-            reasons.append(f"{jid} status is `{status}`")
-        else:
-            steps = j.get("steps")
-            if isinstance(steps, list):
-                for step in steps:
-                    if not isinstance(step, dict):
-                        continue
-                    s_status = str(step.get("status") or "unknown").strip().lower()
-                    if step.get("skipped") or s_status not in PASS_STATUSES:
-                        reasons.append(
-                            f"{jid}/{step.get('step_id', '?')} step status is `{s_status}`"
-                        )
-
-    for key in ("requested_journeys", "only"):
-        req = round_data.get(key)
-        if isinstance(req, str):
-            req_ids = [x.strip() for x in req.split(",") if x.strip()]
-        elif isinstance(req, list):
-            req_ids = [str(x).strip() for x in req if str(x).strip()]
-        else:
-            req_ids = []
-        missing = [jid for jid in req_ids if jid not in executed_ids]
-        if missing:
-            reasons.append("missing requested journeys: " + ", ".join(missing))
-
-    for goal in explorer_runs:
-        g_status = str(goal.get("status") or "unknown").strip().lower()
-        if g_status not in PASS_STATUSES:
-            reasons.append(f"explorer:{goal['goal']} status is `{g_status}`")
-
-    return len(reasons) == 0, reasons
+    for journey in journeys:
+        jid = journey["id"]
+        if journey.get("skipped") or journey.get("status") not in PASS_STATUSES:
+            reasons.append(f"{jid} status is `{journey.get('status', 'unknown')}`")
+        for step in journey.get("steps", []):
+            if step.get("skipped") or step.get("status") not in PASS_STATUSES:
+                reasons.append(f"{jid}/{step.get('step_id', '?')} status is `{step.get('status')}`")
+    requested = round_data.get("requested_journeys") or round_data.get("only") or []
+    missing = set(requested).difference(j["id"] for j in journeys)
+    if missing:
+        reasons.append("missing requested journeys: " + ", ".join(sorted(missing)))
+    for goal in _normalize_explorer_goals(round_data):
+        if goal.get("status") not in PASS_STATUSES:
+            reasons.append(f"explorer:{goal['goal']} status is `{goal.get('status')}`")
+    return not reasons, reasons
 
 
 def verify_fix_comment_marker(pr_number: int, round_data: dict[str, Any]) -> str:
@@ -1535,92 +1469,17 @@ def build_verify_fix_comment(
 ) -> str:
     """Build the fix-verification pass/fail evidence comment for a PR and matching issues."""
     verdict = "PASS" if passed else "FAIL"
-    round_id = str(round_data.get("round_id") or round_data.get("date") or "unknown")
-    sha = str(round_data.get("sha") or "unknown")
-    branch = round_data.get("branch")
-    target = f"PR #{int(pr_number)}" + (f" (`{branch}`)" if branch else "")
-
     lines = [
-        f"## Fix verification {verdict}: PR #{int(pr_number)}",
-        "",
-        f"- **Result**: `{'pass' if passed else 'fail'}`",
-        f"- **Target**: {target} @ `{sha}`",
-        f"- **Verification round**: `{round_id}`",
-        f"- **Tier**: `{round_data.get('tier', 'unknown')}` · **Coordinator**: `{format_coordinator(round_data)}`",
+        f"## Fix verification {verdict}: PR #{pr_number}",
+        verify_fix_comment_marker(pr_number, round_data),
     ]
-
-    verifies_round = round_data.get("verifies_round")
-    source_round_ref = ""
-    filed = source_round_data.get("filed_issues")
-    if isinstance(filed, dict) and filed.get("round_issue_number"):
-        source_round_ref = f" (round issue #{filed['round_issue_number']})"
-    if verifies_round:
-        lines.append(f"- **Verifies source round**: `{Path(str(verifies_round)).name}`{source_round_ref}")
-    elif source_round_ref:
-        lines.append(f"- **Source round**:{source_round_ref}")
-
+    source = source_round_data.get("filed_issues", {}).get("round_issue_number")
+    if source:
+        lines.append(f"Source round #{source}")
     if matched_issues:
-        lines.append("- **Matched issues**: " + ", ".join(f"#{n}" for n in matched_issues))
-
-    if not passed and reasons:
-        lines.append("- **Failure / skip reasons**: " + "; ".join(reasons))
-
-    groups = _classify_journey_groups(round_data)
-    if groups:
-        lines.extend(["", "### Verification evidence"])
-        # Non-passing journeys first, then passing journeys.
-        ordered = [g for g in groups if g["section"] != SECTIONS[2]] + [
-            g for g in groups if g["section"] == SECTIONS[2]
-        ]
-        for group in ordered:
-            rotations = group["rotations"]
-            first_j = rotations[0]["journey"]
-            title = (
-                f"{first_j['id']} {first_j.get('title', '')} · "
-                f"{', '.join(first_j.get('spec_cases', []))} · {group['tier']}"
-            )
-            rot_status_line = "**Rotations**: " + " · ".join(
-                _rotation_label(r["journey"], r["section"]) for r in rotations
-            )
-            if group["section"] == SECTIONS[2]:
-                coords = [str(r["journey"].get("coordinator", "-")) for r in rotations]
-                summary_title = f"{title} ({', '.join(coords)})"
-                lines.extend(["", f"<details><summary>{html.escape(summary_title)}</summary>", ""])
-                lines.append(rot_status_line)
-                if not first_j.get("steps") and first_j.get("summary"):
-                    lines.append(first_j["summary"])
-                for step in first_j.get("steps", []):
-                    lines.extend(_step_lines(step, first_j))
-                lines.extend(["", "</details>"])
-            else:
-                lines.extend(["", "#### " + title])
-                lines.append(rot_status_line)
-                non_pass = [r for r in rotations if r["section"] != SECTIONS[2]] or rotations
-                rep_j = non_pass[0]["journey"]
-                if rep_j.get("summary"):
-                    lines.append(rep_j["summary"])
-                steps = rep_j.get("steps", [])
-                non_pass_steps = [s for s in steps if str(s.get("status") or "").lower() not in PASS_STATUSES]
-                for step in (non_pass_steps or steps):
-                    lines.extend(_step_lines(step, rep_j))
-
-    explorer_runs = _normalize_explorer_goals(round_data)
-    if explorer_runs:
-        lines.extend(["", "### Explorer evidence"])
-        for goal in explorer_runs:
-            g_title = (
-                f"Explorer: {goal['goal']} · {goal.get('status', 'unknown')} · "
-                f"{goal.get('steps_taken', '?')} steps · {goal.get('time_to_goal_s', '?')}s"
-            )
-            if str(goal.get("status") or "").lower() in PASS_STATUSES:
-                lines.extend(["", f"<details><summary>{html.escape(g_title)}</summary>", ""])
-                lines.extend(_explorer_lines(goal))
-                lines.extend(["", "</details>"])
-            else:
-                lines.extend(["", "#### " + g_title])
-                lines.extend(_explorer_lines(goal))
-
-    lines.extend(["", verify_fix_comment_marker(pr_number, round_data)])
+        lines.append("Issues " + ", ".join(f"#{n}" for n in matched_issues))
+    lines.extend(f"- {reason}" for reason in reasons)
+    lines.extend(build_round_body(round_data, canaries).splitlines())
     return _body(lines, canaries)
 
 
@@ -1635,7 +1494,10 @@ def build_verify_fix_plan(
     """Build the pure, deterministic, redacted verify-fix GitHub comment plan."""
     canaries = [str(c) for c in round_data.get("canaries", []) if c]
     passed, reasons = evaluate_verify_fix_pass(round_data)
-    matched_issues = match_fix_pr_issues(pr_body, source_round_data)
+    filed = source_round_data.get("filed_issues", {}).get("issues", [])
+    matched_issues = sorted(fix_issue_numbers(pr_body).intersection(
+        int(issue["number"]) for issue in filed if issue.get("number")
+    ))
     comment_body = build_verify_fix_comment(
         round_data,
         source_round_data,
@@ -1687,7 +1549,6 @@ def execute_verify_fix(
     *,
     repo: str,
     pr_number: int,
-    source_round_dir: Path | str | None = None,
 ) -> dict[str, Any]:
     """Post verify-fix pass/fail evidence to PR #pr_number and matching source-round issues,
     and persist `verified_fixes[str(pr_number)]` in the source round's round.json."""
@@ -1696,7 +1557,7 @@ def execute_verify_fix(
             f"--verify-fix {pr_number} does not match round fix_pr {round_data['fix_pr']}"
         )
 
-    raw_verifies = source_round_dir if source_round_dir is not None else round_data.get("verifies_round")
+    raw_verifies = round_data.get("verifies_round")
     if not raw_verifies:
         raise ValueError(
             "New round JSON must include `verifies_round` pointing to the source round directory"

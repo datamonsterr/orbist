@@ -96,14 +96,12 @@ def main(argv: list[str] | None = None) -> int:
     repo = args.repo or detect_repo()
 
     if args.verify_fix is not None:
+        if round_data.get("fix_pr") != args.verify_fix or not round_data.get("verifies_round"):
+            raise SystemExit("--verify-fix requires a rerun for the specified fix PR")
         if args.dry_run:
             prepare_artifacts(round_data, args.round_json.parent, repo)
-            raw_verifies = round_data.get("verifies_round")
-            source_round_data = {}
-            if raw_verifies:
-                source_json = Path(str(raw_verifies)) / "round.json"
-                if source_json.is_file():
-                    source_round_data = json.loads(source_json.read_text(encoding="utf-8"))
+            source_json = Path(round_data["verifies_round"]) / "round.json"
+            source_round_data = json.loads(source_json.read_text(encoding="utf-8"))
             plan = build_verify_fix_plan(
                 round_data,
                 source_round_data,

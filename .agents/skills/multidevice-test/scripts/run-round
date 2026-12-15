@@ -14,6 +14,7 @@ import shutil
 import subprocess
 import sys
 import time
+import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 SKILL_DIR = SCRIPT_DIR.parent
 JOURNEYS_DIR = SKILL_DIR / "journeys"
 HOSTS_DIR = SCRIPT_DIR / "hosts"
-STATE_DIR = SKILL_DIR / "state"
+STATE_DIR = Path(os.environ.get("ORBIST_MDT_STATE_DIR") or SKILL_DIR / "state").resolve()
 
 sys.path.insert(0, str(SCRIPT_DIR))
 
@@ -129,16 +130,19 @@ def _next_real_rotation(state_dir: Path, *, record: bool) -> dict[str, Any]:
     return chosen
 
 
-def _load_failed_journeys(round_dir: Path) -> set[str]:
+def _load_failed_journeys(round_dir: Path, *, include_findings: bool = False) -> set[str]:
     round_json = round_dir / "round.json"
     if not round_json.is_file():
         raise FileNotFoundError(f"missing round.json in {round_dir}")
     data = json.loads(round_json.read_text(encoding="utf-8"))
-    return {
+    ids = {
         j["id"]
         for j in data.get("journeys", [])
         if j.get("status") in ("fail", "failed", "infra_error")
     }
+    if include_findings:
+        ids.update(f["journey_id"] for f in data.get("findings", []) if f.get("journey_id"))
+    return ids
 
 
 def _prepare_worktree(
@@ -179,12 +183,19 @@ def _prepare_worktree(
     return wt_path
 
 
-def _build_release(checkout_dir: Path) -> None:
+def _build_release(checkout_dir: Path, *, snapshot: bool = False) -> None:
     cmd = ["heavy", "cargo", "build", "--release"]
     if shutil.which("heavy") is None:
         cmd = ["cargo", "build", "--release"]
     _log(f"Building target release in {checkout_dir}: {' '.join(cmd)}")
     subprocess.run(cmd, cwd=str(checkout_dir), check=True)
+    if snapshot:
+        manifest = tomllib.loads((checkout_dir / "crates/desktop/Cargo.toml").read_text())
+        subprocess.run(
+            [*cmd, "-p", manifest["package"]["name"], "--features", "snapshot",
+             "--target-dir", "target/snapshot"],
+            cwd=str(checkout_dir), check=True,
+        )
 
 
 _BG_PID_PREFIX = "__MDT_BG_PID__="
@@ -525,6 +536,10 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
     for check in checks:
         if not check["ok"] and not failure:
             failure, reason = classify_error(rc, err + "\n" + out), check["why"]
+    if not failure and context.get("journey_id") == "J12" and action == "exec":
+        image = next((Path(arg) for arg in argv if arg.endswith(".png")), None)
+        if not image or not image.is_file() or not image.stat().st_size:
+            failure, reason = FAILURE_PRODUCT, "Desktop capture produced no PNG"
     if not failure and capture_spec:
         captured, cap_errors = extract_captures(capture_spec, out, tokens)
         if cap_errors:
@@ -739,19 +754,42 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Run preflight + journey resolution and print plan without touching hosts or GitHub.",
     )
-    return parser.parse_args(argv)
+    parser.add_argument("--round-id", help="Unique output directory name for linked verification actions.")
+    args = parser.parse_args(argv)
+    if args.round_id is not None and not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]{0,180}", args.round_id):
+        parser.error("invalid --round-id")
+    return args
 
 
 def main(argv: list[str] | None = None) -> int:
     args = parse_args(argv)
     now_utc = dt.datetime.now(dt.timezone.utc)
-    ts = now_utc.strftime("%Y%m%dT%H%M%SZ")
+    timestamp = now_utc.strftime("%Y%m%dT%H%M%SZ")
+    ts = args.round_id or timestamp
     date_str = now_utc.strftime("%Y-%m-%d")
     seed = os.environ.get("ORBIST_TEST_SEED", FIXED_SEED)
     canary = f"ORBIST-CANARY-{seed}"
 
     only_list = args.only.split(",") if args.only else None
-    rerun_ids = _load_failed_journeys(args.rerun_failed) if args.rerun_failed else None
+    rerun_ids = None
+    if args.rerun_failed:
+        # A UX finding can reference a journey whose scripted assertions passed.
+        rerun_ids = _load_failed_journeys(args.rerun_failed, include_findings=bool(args.pr and only_list))
+
+    all_journeys = load_journeys(JOURNEYS_DIR)
+    journey_index_by_id = {j["id"]: idx for idx, j in enumerate(all_journeys)}
+    selected = filter_journeys(
+        all_journeys,
+        tier=args.tier,
+        only=only_list,
+        rerun_failed_ids=rerun_ids,
+    )
+    has_desktop = any(j["id"] == "J12" for j in selected)
+    desktop_only = has_desktop and len(selected) == 1
+    if desktop_only:
+        args.tier = "real"
+    if not selected and not args.dry_run:
+        raise SystemExit("No matching journeys to run")
 
     repo_root = SKILL_DIR.parents[2]
     worktree_created = False
@@ -766,24 +804,16 @@ def main(argv: list[str] | None = None) -> int:
             state_dir=STATE_DIR,
             pr_number=args.pr,
             branch=args.branch,
-            timestamp=ts,
+            timestamp=timestamp,
         )
         worktree_created = True
-        _build_release(checkout_dir)
+        _build_release(checkout_dir, snapshot=has_desktop)
 
     readiness = evaluate_readiness(
-        checkout_dir, partial=args.partial, bin_dir=args.scp, manifest_install=args.scp is None
+        checkout_dir, partial=args.partial or desktop_only, bin_dir=args.scp, manifest_install=args.scp is None
     )
     sha = _git_sha(checkout_dir)
 
-    all_journeys = load_journeys(JOURNEYS_DIR)
-    journey_index_by_id = {j["id"]: idx for idx, j in enumerate(all_journeys)}
-    selected = filter_journeys(
-        all_journeys,
-        tier=args.tier,
-        only=only_list,
-        rerun_failed_ids=rerun_ids,
-    )
     planned: list[dict[str, Any]] = []
     for journey in selected:
         res = resolve_journey(journey, readiness["commands"])
@@ -804,7 +834,8 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     real_rotation = (
-        _next_real_rotation(STATE_DIR, record=not args.dry_run)
+        dict.fromkeys(("coordinator", "standby", "worker", "witness"), "thinkbook")
+        if desktop_only else _next_real_rotation(STATE_DIR, record=not args.dry_run)
         if args.tier in ("real", "both")
         else None
     )
@@ -866,14 +897,22 @@ def main(argv: list[str] | None = None) -> int:
         manifest_url = ""
         hosts_info: list[dict[str, Any]] = []
         try:
-            client.reset(tier_name)
-            init_res = client.init(tier_name)
+            if desktop_only:
+                client.reset("real", host="thinkbook")
+                init_res = client.init("real", host="thinkbook")
+            else:
+                client.reset(tier_name)
+                init_res = client.init(tier_name)
             hosts_info = init_res.get("hosts", [])
-            serve_res = client.serve_release(checkout_dir)
-            manifest_url = str(serve_res.get("manifest_url", ""))
+            install_dir = args.scp
+            if desktop_only:
+                install_dir = args.scp or checkout_dir / "target/release"
+            else:
+                serve_res = client.serve_release(checkout_dir)
+                manifest_url = str(serve_res.get("manifest_url", ""))
             headless_commands = {}
             for h in hosts_info:
-                installed = client.install(h["name"], manifest_url, scp_dir=args.scp)
+                installed = client.install(h["name"], manifest_url, scp_dir=install_dir)
                 headless_commands[h["name"]] = headless_command(installed.get("installed", []))
         except (ToolingMissingError, HostCommandError) as exc:
             _log(f"Tier {tier_name} setup failed ({FAILURE_INFRA}): {exc}")
@@ -952,6 +991,8 @@ def main(argv: list[str] | None = None) -> int:
                     "manifest_url": manifest_url,
                     "scp_dir": str(args.scp) if args.scp else "",
                     "evidence_dir": str(evidence_dir),
+                    "snapshot_bin": str(checkout_dir / "target/snapshot/release/orbist"),
+                    "hosts_dir": str(HOSTS_DIR),
                     "coordinator": rot["coordinator"],
                     "standby": rot["standby"],
                     "worker": rot["worker"],
@@ -1100,6 +1141,9 @@ def main(argv: list[str] | None = None) -> int:
     round_data: dict[str, Any] = redact_structure(
         {
             "round_id": ts,
+            **({"verifies_round": str(args.rerun_failed.resolve()), "fix_pr": args.pr,
+                "requested_journeys": only_list or sorted(rerun_ids)}
+               if args.rerun_failed else {}),
             "date": date_str,
             "pr_number": args.pr or _open_pr(args.branch),
             "branch": args.branch,

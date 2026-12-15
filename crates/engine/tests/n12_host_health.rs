@@ -7,10 +7,10 @@ use std::fs;
 
 use orbist_engine::{
     health::{
-        self, Power,
+        self,
         host::{
-            Consent, DirCache, OsPower, PowerEffects, civil, local_hour, parse_available_mib,
-            parse_millidegrees, parse_pmset_battery, parse_vm_stat_mib, pressure, read_pressure,
+            DirCache, parse_available_mib, parse_millidegrees, parse_pmset_battery,
+            parse_vm_stat_mib, pressure, read_pressure,
         },
     },
     setup::TargetOs,
@@ -83,65 +83,6 @@ fn a_reading_becomes_routing_pressure_with_safe_defaults() {
         (10_893, Some(87), 47)
     );
     assert_eq!(pressure(reading, 0, 0, 0).agent_limit, 1);
-}
-
-#[test]
-fn local_hour_comes_from_the_platform_clock() {
-    let source = Recorded::default()
-        .command("date", "07\n".into())
-        .command("powershell", "19\r\n".into());
-    assert_eq!(local_hour(TargetOs::Linux, &source), Some(7));
-    assert_eq!(local_hour(TargetOs::MacOs, &source), Some(7));
-    assert_eq!(local_hour(TargetOs::Windows, &source), Some(19));
-    let broken = Recorded::default().command("date", "99\n".into());
-    assert_eq!(local_hour(TargetOs::Linux, &broken), None);
-}
-
-#[test]
-fn power_effects_refuse_without_consent_and_run_exact_commands_with_it() {
-    let dir = tempfile::tempdir().unwrap();
-    let source = Recorded::default()
-        .command("systemctl", String::new())
-        .command("rtcwake", String::new())
-        .command("pmset", String::new())
-        .command("rundll32.exe", String::new());
-
-    let mut denied = OsPower::new(&source, TargetOs::Linux, Consent::none(), dir.path().into());
-    assert!(!denied.supported());
-    assert!(denied.suspend().is_err());
-    assert!(denied.wake_at(1_800_000_000).is_err());
-    assert_eq!(source.reads(), 0);
-
-    let allowed = Consent::granted(Power {
-        wake: true,
-        sleep: true,
-        hours: None,
-    });
-    let mut linux = OsPower::new(&source, TargetOs::Linux, allowed, dir.path().into());
-    assert!(linux.supported());
-    linux.suspend().unwrap();
-    linux.wake_at(1_800_000_000).unwrap();
-    assert!(source.touched("run systemctl suspend"));
-    assert!(source.touched("run rtcwake -m no -t 1800000000"));
-
-    let mut mac = OsPower::new(&source, TargetOs::MacOs, allowed, dir.path().into());
-    mac.suspend().unwrap();
-    mac.wake_at(1_800_000_000).unwrap();
-    assert!(source.touched("run pmset sleepnow"));
-    assert!(source.touched("run pmset schedule wake 01/15/27 08:00:00"));
-
-    let mut windows = OsPower::new(&source, TargetOs::Windows, allowed, dir.path().into());
-    windows.suspend().unwrap();
-    assert!(source.touched("run rundll32.exe powrprof.dll,SetSuspendState 0,1,0"));
-    assert!(windows.wake_at(1_800_000_000).is_err());
-    assert!(windows.checkpoint());
-}
-
-#[test]
-fn civil_time_matches_known_instants() {
-    assert_eq!(civil(0), (1970, 1, 1, 0, 0, 0));
-    assert_eq!(civil(1_800_000_000), (2027, 1, 15, 8, 0, 0));
-    assert_eq!(civil(951_782_400), (2000, 2, 29, 0, 0, 0));
 }
 
 fn entry(root: &std::path::Path, name: &str, marks: &[&str]) {

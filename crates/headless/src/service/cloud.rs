@@ -392,10 +392,11 @@ impl Runtime {
             _ => {}
         }
         match request {
-            Request::SetPower(change) => {
-                device(&view, change.value.device)?;
-            }
+            Request::SetPower(_) => return Err("Power controls are unavailable"),
             Request::Maintain(change) => {
+                if matches!(change.value.action, Action::Sleep | Action::Wake) {
+                    return Err("Power controls are unavailable");
+                }
                 device(&view, change.value.device)?;
             }
             Request::StartSetup(change) => {
@@ -449,7 +450,6 @@ impl Runtime {
             Request::StartSetup(_)
             | Request::ResumeSetup(_)
             | Request::RollbackSetup(_)
-            | Request::SetPower(_)
             | Request::Maintain(_) => machine::change(self, home, view, request, data),
             Request::ScanMachine(_)
             | Request::ConfigureInventory(_)

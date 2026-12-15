@@ -98,3 +98,81 @@ fn a_worker_reports_its_installed_agents_to_the_home() {
     assert_eq!(view.machines[0].name, "box");
     assert_eq!(view.machines[0].drivers, ["claude 9.9"]);
 }
+
+fn repeated_ask(text: &str) -> LocalRequest {
+    LocalRequest::Submit(Command::Ask {
+        request: RequestId("lost-reply".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed(text.into()),
+    })
+}
+
+#[test]
+fn replay_ask_after_lost_reply_and_restart() {
+    let dir = scratch("lost-reply");
+    let bin = agent(&dir, ASKS);
+    let state = dir.join("home");
+    let ask = repeated_ask("prepare a release");
+    let task = {
+        let (_home, _) = coordinator(&state, &bin, &[]);
+        let mut writer = Client::connect(&state);
+        writer.send(&ask);
+        let observed = Client::connect(&state).until(|v| !v.approvals.is_empty());
+        observed.approvals[0].task.clone()
+    };
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut retry = Client::connect(&state);
+    assert_eq!(
+        retry.call(&ask),
+        LocalReply::Accepted { task: task.clone() }
+    );
+    assert!(matches!(
+        retry.call(&repeated_ask("different input")),
+        LocalReply::Refused { .. }
+    ));
+    let view = retry.view_after(&LocalRequest::View);
+    assert_eq!(view.mates[0].history, ["prepare a release"]);
+    assert_eq!(view.runs.len(), 1);
+    assert_eq!(view.runs[0].task, task);
+}
+
+#[test]
+fn opposing_clients_spend_one_approval() {
+    let dir = scratch("approval-race");
+    let bin = agent(&dir, ASKS);
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut left = Client::connect(&state);
+    let mut right = Client::connect(&state);
+    assert!(matches!(
+        left.call(&repeated_ask("publish")),
+        LocalReply::Accepted { .. }
+    ));
+    let view = right.until(|v| !v.approvals.is_empty());
+    let decision = |allow| LocalRequest::Approve {
+        approval: view.approvals[0].id.clone(),
+        allow,
+    };
+    left.send(&decision(true));
+    right.send(&decision(false));
+    let replies = (left.receive(), right.receive());
+    assert!(
+        matches!(
+            replies,
+            (LocalReply::Done, LocalReply::Refused { .. })
+                | (LocalReply::Refused { .. }, LocalReply::Done)
+        ),
+        "{replies:?}"
+    );
+    let finished = left.until(|v| v.runs[0].status == CrewStatus::Landed);
+    assert_eq!(
+        finished.runs[0].detail,
+        if replies.0 == LocalReply::Done {
+            "allowed"
+        } else {
+            "denied"
+        }
+    );
+    assert!(finished.approvals.is_empty());
+    assert_eq!(finished.turns.len(), 1);
+}

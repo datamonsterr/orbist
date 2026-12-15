@@ -704,3 +704,127 @@ async fn late_pushes_from_two_computers_stay_with_the_computer_that_sealed_them(
     };
     refused_as(&to_first.ask(stale).await, PhoneRefusal::Request);
 }
+
+#[tokio::test]
+async fn offline_phone_cannot_replay_after_revocation() -> Result<(), Box<dyn std::error::Error>> {
+    let home = Home::start(None);
+    let handset = Handset::new();
+    let mut stale = handset.joined(&home).await;
+    let queued = message("offline", "queued while offline", vec![]);
+    let (pin, _) = home.link().await;
+    let device = tls::pin(&handset.certificate)?;
+    assert_eq!(
+        home.local(LocalRequest::RemovePhone { device }).await,
+        LocalReply::Done
+    );
+    refused_as(&stale.ask(queued.clone()).await, PhoneRefusal::Unpaired);
+    let (_, refused) = handset.greet(&home, &pin, HELLO).await;
+    refused_as(&refused, PhoneRefusal::Unpaired);
+    let mut other = Handset::new().joined(&home).await;
+    assert!(other.view().await.tasks.is_empty());
+    assert!(matches!(
+        other.ask(queued.clone()).await,
+        PhoneReply::Accepted { .. }
+    ));
+    assert_eq!(other.ask(queued).await, PhoneReply::Done);
+    assert_eq!(other.view().await.tasks.len(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "pending I07-E30"]
+async fn same_outbox_key_is_private_to_each_phone() {
+    let home = Home::start(None);
+    let mut first = Handset::new().joined(&home).await;
+    let mut second = Handset::new().joined(&home).await;
+    let a = message("1", "from first", vec![]);
+    let b = message("1", "from second", vec![]);
+    let results = tokio::join!(first.ask(a.clone()), second.ask(b.clone()));
+    assert!(
+        matches!(&results, (PhoneReply::Accepted { task: x }, PhoneReply::Accepted { task: y }) if x != y),
+        "{results:?}"
+    );
+    assert_eq!(second.ask(b).await, PhoneReply::Done);
+    assert_eq!(first.ask(a).await, PhoneReply::Done);
+    assert_eq!(first.view().await.tasks.len(), 2);
+}
+
+#[tokio::test]
+async fn late_push_cannot_restore_revoked_access() -> Result<(), Box<dyn std::error::Error>> {
+    let home = Home::start(None);
+    let handset = Handset::new();
+    let mut line = handset.joined(&home).await;
+    let key = registration(4);
+    assert_eq!(
+        register(&mut line, key.clone()).await,
+        PhoneReply::PushKept { kept: true }
+    );
+    let task = failed_task(&mut line, "first").await;
+    let delayed = posted(&home, 1).await.remove(0).1;
+    let device = tls::pin(&handset.certificate)?;
+    assert_eq!(
+        home.local(LocalRequest::RemovePhone { device }).await,
+        LocalReply::Done
+    );
+    let stale = open(&key.key, &delayed.sealed).ok_or("unreadable push")?;
+    assert_eq!(card_of(&stale), task);
+    refused_as(
+        &line
+            .ask(PhoneRequest::Continue {
+                key: "late".into(),
+                task: card_of(&stale),
+            })
+            .await,
+        PhoneRefusal::Unpaired,
+    );
+    let mut current = Handset::new().joined(&home).await;
+    assert_eq!(
+        status(&current.view().await, &task),
+        Some(CrewStatus::Failed)
+    );
+    Ok(())
+}
+
+#[test]
+fn reject_modified_push_fixtures() -> Result<(), Box<dyn std::error::Error>> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    let examples: serde_json::Value =
+        serde_json::from_str(include_str!("../../../../fixtures/phone/v1/push.json"))?;
+    let entries = examples["sealed"].as_array().ok_or("missing examples")?;
+    assert!(!entries.is_empty());
+    for entry in entries {
+        let key = entry["key"].as_str().ok_or("key")?;
+        let sealed = entry["sealed"].as_str().ok_or("sealed")?;
+        let clear = open(key, sealed).ok_or("failed to open example")?;
+        assert_eq!(serde_json::to_value(clear)?, entry["payload"]);
+        let bytes = URL_SAFE_NO_PAD.decode(sealed)?;
+        for offset in [0, 12, bytes.len() - 1] {
+            let mut altered = bytes.clone();
+            altered[offset] ^= 1;
+            assert!(open(key, &URL_SAFE_NO_PAD.encode(altered)).is_none());
+        }
+    }
+    Ok(())
+}
+
+#[tokio::test]
+#[ignore = "pending I06-E22"]
+async fn rejected_photo_batch_leaves_no_private_files() -> Result<(), Box<dyn std::error::Error>> {
+    let home = Home::start(None);
+    let mut line = Handset::new().joined(&home).await;
+    let photos = [[0xff, 0xd8, 0xff, 0xe0], [0, 0, 0, 0]].map(|bytes| Photo {
+        data: STANDARD.encode(bytes),
+    });
+    let refused = line.ask(message("batch", "review", photos.into())).await;
+    refused_as(&refused, PhoneRefusal::Request);
+    assert!(line.view().await.tasks.is_empty());
+    let saved = home.state().join("phone/photos");
+    if saved.try_exists()? {
+        assert!(fs::read_dir(saved)?.next().is_none());
+    }
+    assert!(matches!(
+        line.ask(message("batch", "review", vec![])).await,
+        PhoneReply::Accepted { .. }
+    ));
+    Ok(())
+}

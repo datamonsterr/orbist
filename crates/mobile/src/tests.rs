@@ -261,3 +261,53 @@ async fn restart_and_refusals() -> Result<()> {
     );
     Ok(())
 }
+
+#[tokio::test]
+async fn one_invitation_race_then_offline_removal() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("host");
+    let addr = "127.0.0.1:0".parse()?;
+    let phones = [KeyPair::generate()?, KeyPair::generate()?];
+    let (host, listener) = Host::bind(&dir, addr).await?;
+    let task = tokio::spawn(host.clone().serve(listener));
+    let link = host.invite()?;
+    let code = link.split_once("&code=").context("code")?.1;
+    let pair = |system| json!({"code":code,"kind":"view","system":system,"name":"Phone"});
+    let (ios, android) = tokio::try_join!(
+        request(&host, Some(&phones[0]), "POST /pair", pair("ios")),
+        request(&host, Some(&phones[1]), "POST /pair", pair("android"))
+    )?;
+    let (winner, loser) = if ios.starts_with("HTTP/1.1 201 ") {
+        (0, android)
+    } else {
+        assert!(android.starts_with("HTTP/1.1 201 "));
+        (1, ios)
+    };
+    assert!(loser.starts_with("HTTP/1.1 410 "));
+    assert!(socket(&host, &phones[1 - winner]).await.is_err());
+    socket(&host, &phones[winner]).await?.close(None).await?;
+    let devices = host.command("list")?;
+    assert_eq!(devices.as_array().context("phones")?.len(), 1);
+    let id = devices[0]["id"].as_str().context("id")?;
+    host.command("question Continue?")?;
+    host.command(&format!("remove {id}"))?;
+    let history = host.command("history")?;
+    task.abort();
+    let _ = task.await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while Arc::strong_count(&host.inner) > 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    drop(host);
+    let (again, listener) = Host::bind(&dir, addr).await?;
+    let task = tokio::spawn(again.clone().serve(listener));
+    for key in &phones {
+        assert!(socket(&again, key).await.is_err());
+    }
+    assert_eq!(again.command("list")?, json!([]));
+    assert_eq!(again.command("history")?, history);
+    task.abort();
+    Ok(())
+}

@@ -1,0 +1,197 @@
+{
+  "id": "J02",
+  "title": "Headless enrollment and desktop pairing",
+  "spec_cases": ["N02"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "{headless} coordinator",
+    "{headless} worker",
+    "{headless} remote-key",
+    "{headless} request-desktop",
+    "{headless} allow-desktop"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 300,
+  "steps": [
+    {
+      "id": "coord-remote-key",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Generate coordinator identity key and capture fingerprint.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j02-{coordinator}-coord"
+      ],
+      "capture": {
+        "coord_fp": "^(?P<coord_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "worker-remote-key",
+      "action": "exec",
+      "host": "worker",
+      "description": "Generate worker identity key and capture fingerprint.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j02-{coordinator}-worker"
+      ],
+      "capture": {
+        "worker_fp": "^(?P<worker_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "start-coordinator-with-offer",
+      "action": "exec",
+      "host": "coordinator",
+      "background": true,
+      "ready_regex": "listening ",
+      "ready_timeout_seconds": 20,
+      "description": "Start LAN coordinator with pinned single-use worker offer and capture pairing token.",
+      "command": [
+        "{headless}",
+        "coordinator",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{coordinator}",
+        "discover:--state",
+        "/tmp/orbist-j02-{coordinator}-coord",
+        "discover:--bind",
+        "{coordinator_ip}",
+        "discover:--port",
+        "{coordinator_port}",
+        "discover:--remote-listen",
+        "{remote_listen_addr}",
+        "discover:--offer",
+        "{worker}=worker",
+        "discover:--pin",
+        "{worker}={worker_fp}"
+      ],
+      "capture": {
+        "pairing_token": "offer {worker} (?P<pairing_token>\\S+)"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["offer {worker} ", "listening "]
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "enroll-worker",
+      "action": "exec",
+      "host": "worker",
+      "description": "Join headless worker using single-use pairing credential and pinned coordinator key.",
+      "command": [
+        "{headless}",
+        "worker",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{worker}",
+        "discover:--state",
+        "/tmp/orbist-j02-{coordinator}-worker",
+        "discover:--bind",
+        "{worker_ip}",
+        "discover:--port",
+        "{worker_port}",
+        "discover:--pin",
+        "{coordinator}={coord_fp}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["enrolled"]
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "reject-reused-offer",
+      "action": "exec",
+      "host": "standby",
+      "description": "Verify single-use pairing token cannot be reused by another host.",
+      "command": [
+        "{headless}",
+        "worker",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{standby}",
+        "discover:--state",
+        "/tmp/orbist-j02-{coordinator}-reuse",
+        "discover:--bind",
+        "{standby_ip}",
+        "discover:--port",
+        "{extra_port}",
+        "discover:--pin",
+        "{coordinator}={coord_fp}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 1
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "request-desktop-pair",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Request explicit desktop pairing for worker fingerprint.",
+      "command": [
+        "{headless}",
+        "request-desktop",
+        "discover:--state",
+        "/tmp/orbist-j02-{coordinator}-coord",
+        "{worker_fp}",
+        "discover:--role",
+        "worker"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["link"]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "allow-desktop-pair",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Approve explicit desktop pairing and receive join link.",
+      "command": [
+        "{headless}",
+        "allow-desktop",
+        "discover:--state",
+        "/tmp/orbist-j02-{coordinator}-coord",
+        "{worker_fp}",
+        "discover:--role",
+        "worker"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["orbist://"]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "coordinator",
+      "description": "Collect enrollment and pairing logs."
+    }
+  ]
+}

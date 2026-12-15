@@ -1,0 +1,53 @@
+#!/usr/bin/env python3
+"""Preflight CLI: recursively discover binary subcommands and evaluate readiness."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+from lib.preflight_core import evaluate_readiness  # noqa: E402
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Discover Orbist CLI commands and evaluate multi-device readiness."
+    )
+    parser.add_argument(
+        "--source",
+        type=Path,
+        required=True,
+        help="Path to target Orbist checkout.",
+    )
+    parser.add_argument(
+        "--bin-dir",
+        type=Path,
+        default=None,
+        help="Optional directory containing built binaries (defaults to target/release then target/debug).",
+    )
+    parser.add_argument(
+        "--partial",
+        action="store_true",
+        help="Allow proceeding when some required multi-device cases are unimplemented (marks status 'partial').",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    result = evaluate_readiness(
+        args.source.resolve(),
+        bin_dir=args.bin_dir.resolve() if args.bin_dir else None,
+        partial=args.partial,
+    )
+    print(json.dumps(result, indent=2))
+    return 0 if result["can_proceed"] else 2
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

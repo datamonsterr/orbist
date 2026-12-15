@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""Prepare an isolated new-user explorer workspace with persona brief and recording shim."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from lib.explore_workspace import (  # noqa: E402
+    PREDEFINED_GOALS,
+    cleanup_explorer_environment,
+    prepare_explorer_workspace,
+)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="scripts/explore",
+        description="Prepare an explorer workspace (user-only brief + command-recording shim) or clean up after exploration.",
+    )
+    parser.add_argument(
+        "--goal",
+        default=None,
+        help=(
+            "Goal slug or description (required unless --cleanup is set). Predefined goals: "
+            + ", ".join(sorted(PREDEFINED_GOALS.keys()))
+        ),
+    )
+    parser.add_argument(
+        "--tier",
+        choices=("containers", "real"),
+        default=None,
+        help="Target host tier (defaults to tier recorded in <round-dir>/round.json).",
+    )
+    parser.add_argument(
+        "--hosts",
+        default="",
+        help="Comma-separated host list (defaults to tier-mapped hosts for known goals).",
+    )
+    parser.add_argument(
+        "--round-dir",
+        type=Path,
+        required=True,
+        help="Round directory (workspace is written to <round-dir>/explore/<goal>/).",
+    )
+    parser.add_argument(
+        "--target-checkout",
+        type=Path,
+        default=None,
+        help="Optional read-only target product checkout for README, site docs, and --help.",
+    )
+    parser.add_argument(
+        "--goal-text",
+        default=None,
+        help="Optional custom goal instructions overriding the preset description.",
+    )
+    parser.add_argument("--budget-steps", type=int, default=25, help="Max commands (default: 25)")
+    parser.add_argument("--budget-minutes", type=int, default=15, help="Max minutes (default: 15)")
+    parser.add_argument(
+        "--cleanup",
+        action="store_true",
+        help="Tear down explorer hosts and release server after the explorer phase finishes.",
+    )
+    parser.add_argument(
+        "--skip-env-prep",
+        action="store_true",
+        help="Skip hosts/init and hosts/serve-release checks during workspace preparation.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Prepare workspace and verify anti-leakage without running any host commands.",
+    )
+    args = parser.parse_args(argv)
+    if not args.cleanup and not args.goal:
+        parser.error("--goal is required unless --cleanup is specified")
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.cleanup:
+        try:
+            meta = cleanup_explorer_environment(
+                round_dir=args.round_dir,
+                tier=args.tier,
+                dry_run=args.dry_run,
+            )
+        except Exception as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, indent=2, sort_keys=True))
+            sys.exit(1)
+        print(json.dumps(meta, indent=2, sort_keys=True))
+        return
+
+    hosts = [h.strip() for h in args.hosts.split(",") if h.strip()] if args.hosts else None
+    try:
+        meta = prepare_explorer_workspace(
+            goal=args.goal,
+            round_dir=args.round_dir,
+            hosts=hosts,
+            tier=args.tier,
+            goal_text=args.goal_text,
+            target_checkout=args.target_checkout,
+            budget_steps=args.budget_steps,
+            budget_minutes=args.budget_minutes,
+            dry_run=args.dry_run,
+            ensure_env=not args.dry_run and not args.skip_env_prep,
+        )
+    except Exception as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, indent=2, sort_keys=True))
+        sys.exit(1)
+
+    print(json.dumps(meta, indent=2, sort_keys=True))
+
+
+if __name__ == "__main__":
+    main()

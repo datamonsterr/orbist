@@ -1,0 +1,109 @@
+#!/usr/bin/env python3
+"""Validate explorer and triage findings and merge them into round.json."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from lib.explore_merge import (  # noqa: E402
+    FindingsValidationError,
+    load_explorer_file,
+    load_triage_file,
+    merge_into_round,
+)
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="scripts/merge-findings",
+        description="Validate and merge explorer + triage outputs into round.json.",
+    )
+    parser.add_argument("--round-json", type=Path, required=True, help="Path to round.json")
+    parser.add_argument(
+        "--triage",
+        type=Path,
+        action="append",
+        default=[],
+        help="Path to a triage finding JSON file (repeatable; object or list).",
+    )
+    parser.add_argument(
+        "--explore",
+        type=Path,
+        action="append",
+        default=[],
+        help="Path to an explorer findings.json file (repeatable).",
+    )
+    parser.add_argument(
+        "--auto-explore",
+        action="store_true",
+        help="Auto-discover <round-dir>/explore/*/findings.json next to round.json.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Validate and report merge stats without modifying round.json.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    round_path = args.round_json.resolve()
+    if not round_path.is_file():
+        print(json.dumps({"ok": False, "error": f"round.json not found: {round_path}"}, indent=2))
+        sys.exit(1)
+
+    try:
+        round_data = json.loads(round_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        print(json.dumps({"ok": False, "error": f"Invalid JSON in {round_path}: {exc}"}, indent=2))
+        sys.exit(1)
+
+    explore_paths: list[Path] = [p.resolve() for p in args.explore]
+    if args.auto_explore:
+        explore_root = round_path.parent / "explore"
+        if explore_root.is_dir():
+            for cand in sorted(explore_root.glob("*/findings.json")):
+                resolved = cand.resolve()
+                if resolved not in explore_paths:
+                    explore_paths.append(resolved)
+
+    try:
+        triage_findings = []
+        for tpath in args.triage:
+            triage_findings.extend(load_triage_file(tpath.resolve()))
+        explorer_runs = [load_explorer_file(epath) for epath in explore_paths]
+        merged, stats = merge_into_round(
+            round_data,
+            triage_findings=triage_findings,
+            explorer_runs=explorer_runs,
+        )
+    except (FindingsValidationError, OSError, json.JSONDecodeError) as exc:
+        print(json.dumps({"ok": False, "error": str(exc)}, indent=2, sort_keys=True))
+        sys.exit(1)
+
+    if not args.dry_run:
+        round_path.write_text(json.dumps(merged, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+
+    print(
+        json.dumps(
+            {
+                "ok": True,
+                "round_json": str(round_path),
+                "dry_run": args.dry_run,
+                **stats,
+            },
+            indent=2,
+            sort_keys=True,
+        )
+    )
+
+
+if __name__ == "__main__":
+    main()

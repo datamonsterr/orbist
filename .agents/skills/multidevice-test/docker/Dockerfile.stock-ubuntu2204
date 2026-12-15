@@ -1,0 +1,26 @@
+FROM ubuntu:22.04
+
+ARG DEBIAN_FRONTEND=noninteractive
+
+# Pristine Ubuntu 22.04 image for J01 stock-install verification:
+# intentionally NO preinstalled GUI/X11/Wayland/xkb libs — only curl + ca-certificates.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        ca-certificates \
+        curl \
+    && apt-get clean \
+    && rm -rf /var/lib/apt/lists/*
+
+RUN useradd -m -s /bin/bash orbist-test \
+    && mkdir -p /home/orbist-test/.local/bin \
+        /home/orbist-test/.config \
+        /home/orbist-test/.local/share \
+        /home/orbist-test/.local/state \
+        /home/orbist-test/.cache \
+    && chown -R orbist-test:orbist-test /home/orbist-test
+
+ENV PATH="/home/orbist-test/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+LABEL orbist-test="1"
+LABEL orbist-test-stock="ubuntu:22.04"
+
+CMD ["sleep", "infinity"]

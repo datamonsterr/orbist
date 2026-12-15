@@ -1,0 +1,1153 @@
+#!/usr/bin/env python3
+"""Single entrypoint for running an automated multi-device Orbist test round."""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import ipaddress
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import time
+from pathlib import Path
+from typing import Any
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+SKILL_DIR = SCRIPT_DIR.parent
+JOURNEYS_DIR = SKILL_DIR / "journeys"
+HOSTS_DIR = SCRIPT_DIR / "hosts"
+STATE_DIR = SKILL_DIR / "state"
+
+sys.path.insert(0, str(SCRIPT_DIR))
+
+from lib.budgets import (  # noqa: E402
+    FAILURE_BLOCKED_HUMAN,
+    FAILURE_BLOCKED_TOOLING,
+    FAILURE_INFRA,
+    FAILURE_PRODUCT,
+    HUMAN_WAIT_SECONDS,
+    GLIBC_ERROR,
+    INSTALL_PYTHON3_ERROR,
+    classify_error,
+    TierBudget,
+)
+from lib.evidence import assertions, component, record_step
+from lib.hosts_client import (  # noqa: E402
+    HostCommandError,
+    HostsClient,
+    ToolingMissingError,
+)
+from lib.journeys import (  # noqa: E402
+    allocate_journey_ports,
+    extract_captures,
+    filter_journeys,
+    find_unresolved_placeholders,
+    load_journeys,
+    resolve_journey,
+)
+from lib.preflight_core import evaluate_readiness, headless_command  # noqa: E402
+from lib.redaction import redact_structure, redact_text  # noqa: E402
+from lib.reporting import format_coordinator  # noqa: E402
+
+FIXED_SEED = "20261215"
+CONTAINER_ROTATIONS: tuple[str, ...] = ("c1", "c2", "c3")
+REAL_ROTATIONS: tuple[dict[str, str], ...] = (
+    {
+        "topology": "a",
+        "coordinator": "thinkbook",
+        "standby": "tophost",
+        "worker": "dat-home",
+        "witness": "dat-home",
+    },
+    {
+        "topology": "b",
+        "coordinator": "tophost",
+        "standby": "thinkbook",
+        "worker": "dat-home",
+        "witness": "dat-home",
+    },
+    {
+        "topology": "c",
+        "coordinator": "dat-home",
+        "standby": "tophost",
+        "worker": "thinkbook",
+        "witness": "thinkbook",
+    },
+)
+
+
+def _log(msg: str) -> None:
+    print(f"[run-round] {msg}", file=sys.stderr)
+
+
+def _git_sha(repo_dir: Path) -> str:
+    proc = subprocess.run(
+        ["git", "-C", str(repo_dir), "rev-parse", "HEAD"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    return proc.stdout.strip() if proc.returncode == 0 else "unknown"
+
+
+def _load_rotation_state(state_dir: Path) -> dict[str, Any]:
+    path = state_dir / "rotation.json"
+    if path.is_file():
+        try:
+            return json.loads(path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            pass
+    return {"real_rotation_index": 0, "history": []}
+
+
+def _save_rotation_state(state_dir: Path, data: dict[str, Any]) -> None:
+    state_dir.mkdir(parents=True, exist_ok=True)
+    (state_dir / "rotation.json").write_text(
+        json.dumps(data, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def _next_real_rotation(state_dir: Path, *, record: bool) -> dict[str, Any]:
+    state = _load_rotation_state(state_dir)
+    idx = int(state.get("real_rotation_index", 0)) % len(REAL_ROTATIONS)
+    chosen = dict(REAL_ROTATIONS[idx])
+    if record:
+        state["real_rotation_index"] = (idx + 1) % len(REAL_ROTATIONS)
+        state.setdefault("history", []).append(
+            {
+                "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(),
+                "topology": chosen["topology"],
+                "coordinator": chosen["coordinator"],
+            }
+        )
+        _save_rotation_state(state_dir, state)
+    return chosen
+
+
+def _load_failed_journeys(round_dir: Path) -> set[str]:
+    round_json = round_dir / "round.json"
+    if not round_json.is_file():
+        raise FileNotFoundError(f"missing round.json in {round_dir}")
+    data = json.loads(round_json.read_text(encoding="utf-8"))
+    return {
+        j["id"]
+        for j in data.get("journeys", [])
+        if j.get("status") in ("fail", "failed", "infra_error")
+    }
+
+
+def _prepare_worktree(
+    *,
+    repo_root: Path,
+    state_dir: Path,
+    pr_number: int | None,
+    branch: str | None,
+    timestamp: str,
+) -> Path:
+    worktrees_dir = state_dir / "worktrees"
+    worktrees_dir.mkdir(parents=True, exist_ok=True)
+    slug = f"pr-{pr_number}" if pr_number else re.sub(r"[^a-zA-Z0-9._-]+", "-", branch or "target")
+    wt_path = worktrees_dir / f"{timestamp}-{slug}"
+
+    if pr_number is not None:
+        ref = f"refs/pull/{pr_number}/head"
+        _log(f"Fetching PR #{pr_number} from origin...")
+        subprocess.run(
+            ["git", "-C", str(repo_root), "fetch", "origin", ref],
+            check=True,
+        )
+        target_rev = "FETCH_HEAD"
+    else:
+        assert branch is not None
+        _log(f"Fetching branch {branch} from origin...")
+        subprocess.run(
+            ["git", "-C", str(repo_root), "fetch", "origin", branch],
+            check=False,
+        )
+        target_rev = branch
+
+    _log(f"Creating worktree at {wt_path} for {target_rev}...")
+    subprocess.run(
+        ["git", "-C", str(repo_root), "worktree", "add", "--detach", str(wt_path), target_rev],
+        check=True,
+    )
+    return wt_path
+
+
+def _build_release(checkout_dir: Path) -> None:
+    cmd = ["heavy", "cargo", "build", "--release"]
+    if shutil.which("heavy") is None:
+        cmd = ["cargo", "build", "--release"]
+    _log(f"Building target release in {checkout_dir}: {' '.join(cmd)}")
+    subprocess.run(cmd, cwd=str(checkout_dir), check=True)
+
+
+_BG_PID_PREFIX = "__MDT_BG_PID__="
+_BG_LAUNCHER = """
+import json, os, re, subprocess, sys, time
+argv = json.loads(sys.argv[1])
+patterns = json.loads(sys.argv[2])
+timeout = float(sys.argv[3])
+out_path = sys.argv[4]
+err_path = sys.argv[5]
+with open(out_path, "wb") as out_f, open(err_path, "wb") as err_f:
+    proc = subprocess.Popen(
+        argv,
+        stdin=subprocess.DEVNULL,
+        stdout=out_f,
+        stderr=err_f,
+        start_new_session=True,
+        close_fds=True,
+    )
+pid = proc.pid
+deadline = time.monotonic() + timeout
+compiled = [re.compile(p, re.MULTILINE) for p in patterns]
+ready = False
+rc = None
+while True:
+    try:
+        out_text = open(out_path, "r", encoding="utf-8", errors="replace").read()
+    except OSError:
+        out_text = ""
+    if compiled and all(r.search(out_text) for r in compiled):
+        ready = True
+        break
+    rc = proc.poll()
+    if rc is not None:
+        break
+    if not compiled and time.monotonic() >= min(deadline, deadline - max(0.0, timeout - 0.5)):
+        ready = True
+        break
+    if time.monotonic() >= deadline:
+        break
+    time.sleep(0.1)
+out_text = open(out_path, "r", encoding="utf-8", errors="replace").read() if os.path.exists(out_path) else ""
+err_text = open(err_path, "r", encoding="utf-8", errors="replace").read() if os.path.exists(err_path) else ""
+sys.stdout.write("__MDT_BG_PID__=" + str(pid) + "\\n")
+sys.stdout.write(out_text)
+if err_text:
+    sys.stderr.write(err_text)
+if not ready:
+    try:
+        os.killpg(pid, 15)
+    except OSError:
+        pass
+    sys.exit(rc if (rc is not None and rc != 0) else 124)
+""".strip()
+
+
+def _host_ip(host_name: str, hosts_info: list[dict[str, Any]]) -> str:
+    """Resolve a numeric IP address for `host_name` from `hosts/init` metadata."""
+    entry = next((h for h in hosts_info if h.get("name") == host_name), None)
+    if not entry:
+        return "127.0.0.1"
+    candidates: list[Any] = [entry.get("lan_ip"), entry.get("tailscale_ip")]
+    ts_ips = entry.get("tailscale_ips")
+    if isinstance(ts_ips, list) and ts_ips:
+        candidates.append(ts_ips[0])
+    candidates.append(entry.get("addr"))
+    for raw in candidates:
+        if not raw or not isinstance(raw, str):
+            continue
+        try:
+            ipaddress.ip_address(raw.strip())
+            return raw.strip()
+        except ValueError:
+            continue
+    return "127.0.0.1"
+
+
+def _substitute_tokens(
+    tokens: list[str], context: dict[str, str]
+) -> list[str]:
+    result: list[str] = []
+    for tok in tokens:
+        expanded = tok
+        for key, val in context.items():
+            expanded = expanded.replace(f"{{{key}}}", val)
+        result.append(expanded)
+    return result
+
+
+def _substitute_text(text: str, context: dict[str, str]) -> str:
+    expanded = text
+    for key, val in context.items():
+        expanded = expanded.replace(f"{{{key}}}", val)
+    return expanded
+
+
+def _strip_bg_pid(stdout: str) -> tuple[int | None, str]:
+    if stdout.startswith(_BG_PID_PREFIX):
+        first, _, rest = stdout.partition("\n")
+        try:
+            return int(first[len(_BG_PID_PREFIX):].strip()), rest
+        except ValueError:
+            return None, rest
+    return None, stdout
+
+
+def _teardown_background(client: Any, bg_procs: list[dict[str, Any]]) -> None:
+    """Guarantee teardown of all background processes started during a journey."""
+    for proc in reversed(bg_procs):
+        pid = proc.get("pid")
+        host = proc.get("host")
+        out_path = proc.get("out_path", "")
+        err_path = proc.get("err_path", "")
+        if not host or not pid:
+            continue
+        cleanup_cmd = (
+            f"kill -TERM -{pid} {pid} 2>/dev/null || true; "
+            f"sleep 0.2; "
+            f"kill -KILL -{pid} {pid} 2>/dev/null || true; "
+            f"rm -f {shlex.quote(out_path)} {shlex.quote(err_path)}"
+        )
+        try:
+            client.exec(host, ["sh", "-c", cleanup_cmd], timeout=15)
+        except Exception as exc:  # noqa: BLE001
+            _log(f"Background teardown warning on {host} (pid {pid}): {exc}")
+
+
+def _teardown_netfaults(client: Any, faulted_hosts: list[str]) -> list[str]:
+    """Clear and verify no orbist_test nft table / tc qdisc remains on faulted hosts."""
+    errors: list[str] = []
+    for host in faulted_hosts:
+        try:
+            res = client.netfault(host, ["clear"])
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"netfault clear failed on {host}: {exc}")
+            continue
+        if not isinstance(res, dict) or not res.get("ok", True) or res.get("verified_clean") is False:
+            errors.append(f"leftover netfault residue on {host}: {res}")
+    return errors
+
+
+_INSTALL_PYTHON3_TITLE = "install.sh requires Python 3 to parse the manifest; minimal servers lack it"
+
+
+def _maybe_record_finding_candidate(
+    candidates: list[dict[str, Any]],
+    journey_id: str,
+    step: dict[str, Any],
+    sres: dict[str, Any],
+) -> bool:
+    """Record known install finding candidates; return True if non-blocking for other journeys."""
+    streams_text = "\n".join(
+        str(sres.get(field, "")) for field in ("stderr", "stdout", "reason") if sres.get(field)
+    )
+    if (
+        journey_id == "J01b"
+        and step.get("action") == "install"
+        and INSTALL_PYTHON3_ERROR.search(streams_text)
+    ):
+        sres["failure_class"] = FAILURE_PRODUCT
+        sres["status"] = "fail"
+        evidence = [
+            line
+            for field in ("stderr", "stdout")
+            for line in str(sres.get(field, "")).splitlines()
+            if INSTALL_PYTHON3_ERROR.search(line)
+        ]
+        if not evidence and sres.get("reason"):
+            evidence = [str(sres["reason"])]
+        if not any(
+            c.get("journey_id") == journey_id and c.get("title") == _INSTALL_PYTHON3_TITLE
+            for c in candidates
+        ):
+            candidates.append(
+                {
+                    "kind": "bug",
+                    "tags": ["install"],
+                    "failure_class": FAILURE_PRODUCT,
+                    "case": "N08",
+                    "needs_decision": True,
+                    "title": _INSTALL_PYTHON3_TITLE,
+                    "journey_id": journey_id,
+                    "host": sres["host"],
+                    "step_id": step["id"],
+                    "evidence": evidence,
+                }
+            )
+        return True
+
+    if sres.get("failure_class") == FAILURE_INFRA:
+        glibc_title = "Installed Orbist requires an unavailable GLIBC version"
+        if not any(c.get("title") == glibc_title for c in candidates):
+            evidence = [
+                line
+                for stream in ("stderr", "stdout")
+                for line in str(sres.get(stream, "")).splitlines()
+                if GLIBC_ERROR.search(line)
+            ]
+            if evidence:
+                candidates.append(
+                    {
+                        "kind": "bug",
+                        "tags": ["install"],
+                        "case": "N08",
+                        "title": glibc_title,
+                        "journey_id": journey_id,
+                        "host": sres["host"],
+                        "step_id": step["id"],
+                        "evidence": evidence,
+                    }
+                )
+    return False
+
+
+def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=None, faulted_hosts=None):
+    action = step["action"]
+    role = step.get("host", "coordinator")
+    host = "phone" if action == "phone" else host_map.get(role, role)
+    timeout = {"netfault": 60, "install": 300, "collect_logs": 120}.get(
+        action, int(step.get("timeout_seconds", 120)))
+    directory = None
+    tokens = dict(context)
+    if context.get("evidence_dir"):
+        directory = (Path(context["evidence_dir"]) / component(context["journey_id"])
+                     / component(step["id"]) / component(host_map["coordinator"]))
+        directory.mkdir(parents=True, exist_ok=True)
+        tokens["evidence_dir"] = str(directory)
+    raw_argv = list(step.get("command", step.get("args", [])))
+    if raw_argv[:1] == ["{headless}"]:
+        raw_argv[:1] = headless_commands.get(host, ["orbist", "--headless"])
+    argv = _substitute_tokens(raw_argv, tokens)
+    expect = {k: _substitute_tokens(v, tokens) if isinstance(v, list) else v
+              for k, v in step.get("expect", {}).items()}
+    ready_regex = _substitute_text(step["ready_regex"], tokens) if step.get("ready_regex") else None
+    capture_spec = step.get("capture") or {}
+    expanded_captures = {k: _substitute_text(v, tokens) for k, v in capture_spec.items()}
+
+    to_check: list[str] = list(argv)
+    for val in expect.values():
+        if isinstance(val, list):
+            to_check.extend(val)
+    if ready_regex:
+        to_check.append(ready_regex)
+    to_check.extend(expanded_captures.values())
+    unresolved = find_unresolved_placeholders(to_check)
+
+    timestamp = dt.datetime.now(dt.timezone.utc).isoformat()
+    started = time.monotonic()
+    failure, reason = None, "ok"
+    if unresolved:
+        failure = FAILURE_INFRA
+        reason = f"unresolved placeholder(s): {', '.join(unresolved)}"
+        result: dict[str, Any] = {"exit_code": None, "stdout": "", "stderr": reason}
+    else:
+        try:
+            if action == "exec" and step.get("background"):
+                ready_timeout = int(step.get("ready_timeout_seconds", min(timeout, 30)))
+                patterns: list[str] = []
+                if ready_regex:
+                    patterns.append(ready_regex)
+                patterns.extend(expanded_captures.values())
+                tag = component(f"{context.get('journey_id', 'j')}-{step['id']}-{context.get('port_base', '0')}")
+                out_path = f"/tmp/orbist-bg-{tag}.out"
+                err_path = f"/tmp/orbist-bg-{tag}.err"
+                launcher_argv = [
+                    "python3", "-c", _BG_LAUNCHER,
+                    json.dumps(argv),
+                    json.dumps(patterns),
+                    str(ready_timeout),
+                    out_path,
+                    err_path,
+                ]
+                result = client.exec(host, launcher_argv, timeout=max(timeout, ready_timeout + 15))
+                pid, clean_out = _strip_bg_pid(str(result.get("stdout", "")))
+                result["stdout"] = clean_out
+                if pid is not None and bg_procs is not None:
+                    bg_procs.append({
+                        "host": host,
+                        "pid": pid,
+                        "step_id": step["id"],
+                        "out_path": out_path,
+                        "err_path": err_path,
+                    })
+            elif action == "exec":
+                result = client.exec(host, argv, timeout=timeout)
+            elif action == "netfault":
+                ttl = int(step.get("ttl", 600))
+                args = list(argv)
+                if args[:1] == ["drop-peer"] and len(args) >= 2:
+                    peer = args[1]
+                    try:
+                        ipaddress.ip_address(peer)
+                    except ValueError:
+                        for role_name, mapped_host in host_map.items():
+                            if peer in (role_name, mapped_host) and context.get(f"{role_name}_ip"):
+                                args[1] = context[f"{role_name}_ip"]
+                                break
+                argv = ["hosts/netfault", host, *args]
+                if args and args[0] != "clear":
+                    argv.extend(["--ttl", str(ttl)])
+                    if faulted_hosts is not None and host not in faulted_hosts:
+                        faulted_hosts.append(host)
+                result = client.netfault(host, args, ttl=ttl)
+            elif action == "phone":
+                argv = ["hosts/phone", *argv]
+                result = client.phone(argv[1:], timeout=timeout)
+            elif action == "install":
+                url = context.get("manifest_url", "")
+                scp = Path(context["scp_dir"]) if context.get("scp_dir") else None
+                argv = ["hosts/install", host, url] + (["--scp", str(scp)] if scp else [])
+                result = client.install(host, url, scp_dir=scp)
+            elif action == "collect_logs":
+                argv = ["hosts/collect-logs", host, str(directory)]
+                result = client.collect_logs(host, directory)
+            elif action == "human":
+                argv = [step["description"]]
+                failure, reason = FAILURE_BLOCKED_HUMAN, "deferred to batched human checklist"
+                result = {"exit_code": None}
+            else:
+                failure, reason = FAILURE_PRODUCT, f"unsupported action: {action}"
+                result = {"exit_code": None}
+            result.setdefault("exit_code", 0)
+        except ToolingMissingError as exc:
+            failure, reason = FAILURE_BLOCKED_TOOLING, str(exc)
+            result = {"exit_code": None}
+        except HostCommandError as exc:
+            want_rc = expect.get("exit_code", 0)
+            if want_rc is not None and exc.exit_code == want_rc and want_rc != 0:
+                failure, reason = None, "ok"
+            else:
+                failure, reason = exc.failure_class, str(exc)
+            _, clean_out = _strip_bg_pid(exc.stdout)
+            result = {"exit_code": exc.exit_code, "stdout": clean_out, "stderr": exc.stderr}
+
+    rc = result["exit_code"]
+    out, err = str(result.get("stdout", "")), str(result.get("stderr", ""))
+    checks = [] if unresolved else assertions(expect, rc, out, err)
+    for check in checks:
+        if not check["ok"] and not failure:
+            failure, reason = classify_error(rc, err + "\n" + out), check["why"]
+    if not failure and capture_spec:
+        captured, cap_errors = extract_captures(capture_spec, out, tokens)
+        if cap_errors:
+            failure = FAILURE_PRODUCT
+            reason = "; ".join(cap_errors)
+            checks.append({"rule": "capture", "expected": list(capture_spec.keys()), "ok": False, "why": reason})
+        else:
+            context.update(captured)
+            checks.append({"rule": "capture", "expected": list(capture_spec.keys()), "ok": True, "why": "ok"})
+    status = {None: "pass", FAILURE_INFRA: "infra_error", FAILURE_PRODUCT: "fail"}.get(failure, "blocked")
+    return record_step(step, host, host_map, context, argv, timestamp, timeout, result,
+                       round(time.monotonic() - started, 2), status, failure, reason, checks, directory)
+
+
+def _open_pr(branch):
+    try:
+        proc = subprocess.run(
+            ["gh", "pr", "list", "--state", "open", "--head", branch, "--json", "number"],
+            cwd=SKILL_DIR, capture_output=True, text=True, check=True, timeout=20)
+        matches = json.loads(proc.stdout)
+        return matches[0]["number"] if matches else None
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        _log("Could not detect an open PR for this branch.")
+        return None
+
+
+def _common_first_failure(journeys: list[dict[str, Any]]) -> bool:
+    # J01 installs before its first exec. Other journeys name that exec differently.
+    failures = []
+    for journey in journeys:
+        steps = journey["steps"]
+        if journey["status"] not in ("fail", "infra_error") or any(
+            step["action"] != "install" for step in steps[:-1]
+        ):
+            return False
+        failures.append(steps[-1])
+    if not failures:
+        return False
+    if len(failures) == 1:
+        return failures[0]["status"] == "infra_error"
+    if len({step["step_id"] for step in failures}) == 1:
+        return True
+    return all(step["status"] == "infra_error" for step in failures) and len({
+        step["action"] for step in failures
+    }) == 1
+
+
+def _batch_human_journeys(
+    human_journeys: list[dict[str, Any]],
+    *,
+    wait_seconds: int,
+) -> list[dict[str, Any]]:
+    """Notify operator of batched needs-human journeys, wait up to 30 min, mark blocked if unanswered."""
+    if not human_journeys:
+        return []
+
+    checklist_lines = [
+        "=== Orbist Multi-Device Test: Human Steps Required ===",
+        f"Waiting up to {wait_seconds // 60} minutes for operator completion.",
+    ]
+    for j in human_journeys:
+        checklist_lines.append(f"- [{j['id']}] {j['title']} (cases: {', '.join(j['spec_cases'])})")
+        for step in j["_resolved_steps"]:
+            if step["action"] == "human":
+                checklist_lines.append(f"    * {step['id']}: {step['description']}")
+    checklist = "\n".join(checklist_lines)
+    _log(checklist)
+
+    if shutil.which("notify-send"):
+        subprocess.run(
+            ["notify-send", "Orbist multidevice-test: human steps pending", checklist[:400]],
+            check=False,
+        )
+
+    # Non-interactive or headless runs do not block forever; if stdin is not a TTY
+    # we immediately report blocked (never failed) rather than hanging automation.
+    if not sys.stdin.isatty() or wait_seconds <= 0:
+        return [
+            {
+                "id": j["id"],
+                "title": j["title"],
+                "spec_cases": j["spec_cases"],
+                "tier": "real",
+                "status": "blocked",
+                "failure_class": FAILURE_BLOCKED_HUMAN,
+                "summary": "needs-human step not completed in non-interactive session",
+                "steps": [],
+            }
+            for j in human_journeys
+        ]
+
+    _log("Press Enter once human steps are completed (or wait for timeout to mark blocked)...")
+    import select
+
+    ready, _, _ = select.select([sys.stdin], [], [], wait_seconds)
+    completed = bool(ready)
+    if completed:
+        sys.stdin.readline()
+
+    return [
+        {
+            "id": j["id"],
+            "title": j["title"],
+            "spec_cases": j["spec_cases"],
+            "tier": "real",
+            "status": "pass" if completed else "blocked",
+            "failure_class": None if completed else FAILURE_BLOCKED_HUMAN,
+            "summary": (
+                "human checklist confirmed by operator"
+                if completed
+                else f"human checklist timed out after {wait_seconds}s"
+            ),
+            "steps": [],
+        }
+        for j in human_journeys
+    ]
+
+
+def _summarize_cases(journey_results: list[dict[str, Any]]) -> dict[str, dict[str, Any]]:
+    """Aggregate per-case status across all journey results."""
+    priority = {
+        "fail": 5,
+        "infra_error": 4,
+        "blocked": 3,
+        "stale": 2,
+        "not-implemented": 1,
+        "pass": 0,
+    }
+    summary: dict[str, dict[str, Any]] = {}
+    for jr in journey_results:
+        st = jr.get("status", "unknown")
+        for case_id in jr.get("spec_cases", []):
+            entry = summary.setdefault(case_id, {"status": st, "journeys": []})
+            if jr["id"] not in entry["journeys"]:
+                entry["journeys"].append(jr["id"])
+            if priority.get(st, 0) > priority.get(entry["status"], 0):
+                entry["status"] = st
+    return summary
+
+
+def _render_report_md(round_data: dict[str, Any]) -> str:
+    pr_num = round_data.get("pr_number")
+    target_label = f"PR #{pr_num}" if pr_num else str(round_data.get("branch", "unknown"))
+    lines = [
+        f"# Multi-Device Test Round — {round_data['date']} @ `{round_data['sha'][:7]}`",
+        "",
+        f"- **Target**: {target_label}",
+        f"- **Tier**: `{round_data['tier']}`",
+        f"- **Coordinator**: `{format_coordinator(round_data)}`",
+        f"- **Seed**: `{round_data['seed']}`",
+        f"- **Partial**: `{round_data['partial']}`",
+        f"- **Overall result**: `{round_data['overall_result']}`",
+        "",
+        "## Journeys",
+        "",
+        "| ID | Title | Tier | Cases | Status | Summary |",
+        "| --- | --- | --- | --- | --- | --- |",
+    ]
+    for jr in round_data.get("journeys", []):
+        lines.append(
+            f"| {jr['id']} | {jr['title']} | {jr.get('tier', '-')} | "
+            f"{', '.join(jr.get('spec_cases', []))} | `{jr['status']}` | {jr.get('summary', '')} |"
+        )
+    for candidate in round_data.get("finding_candidates", []):
+        lines.extend(["", f"## [install] {candidate['title']}", "", *candidate["evidence"]])
+    return redact_text("\n".join(lines) + "\n", round_data.get("canaries", []))
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Run an automated multi-device Orbist test round."
+    )
+    target = parser.add_mutually_exclusive_group(required=True)
+    target.add_argument("--pr", type=int, help="Pull request number to test.")
+    target.add_argument("--branch", help="Branch name to test.")
+    parser.add_argument(
+        "--source",
+        type=Path,
+        default=None,
+        help="Use an existing checkout path (skips worktree creation and cargo build).",
+    )
+    parser.add_argument(
+        "--tier",
+        choices=("containers", "real", "both"),
+        default="both",
+        help="Execution tier (default: both; real runs only after containers pass).",
+    )
+    parser.add_argument(
+        "--partial",
+        action="store_true",
+        help="Allow running even if readiness gate reports unimplemented cases.",
+    )
+    parser.add_argument(
+        "--only",
+        default=None,
+        help="Comma-separated journey IDs to run (e.g. J01,J02).",
+    )
+    parser.add_argument(
+        "--rerun-failed",
+        type=Path,
+        default=None,
+        help="Path to a previous state/rounds/<ts> directory; rerun only failed journeys.",
+    )
+    parser.add_argument(
+        "--scp",
+        type=Path,
+        default=None,
+        help="Fast-path binary directory passed through to hosts/install --scp for reruns.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Run preflight + journey resolution and print plan without touching hosts or GitHub.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    now_utc = dt.datetime.now(dt.timezone.utc)
+    ts = now_utc.strftime("%Y%m%dT%H%M%SZ")
+    date_str = now_utc.strftime("%Y-%m-%d")
+    seed = os.environ.get("ORBIST_TEST_SEED", FIXED_SEED)
+    canary = f"ORBIST-CANARY-{seed}"
+
+    only_list = args.only.split(",") if args.only else None
+    rerun_ids = _load_failed_journeys(args.rerun_failed) if args.rerun_failed else None
+
+    repo_root = SKILL_DIR.parents[2]
+    worktree_created = False
+
+    if args.source is not None:
+        checkout_dir = args.source.resolve()
+    elif args.dry_run:
+        checkout_dir = repo_root
+    else:
+        checkout_dir = _prepare_worktree(
+            repo_root=repo_root,
+            state_dir=STATE_DIR,
+            pr_number=args.pr,
+            branch=args.branch,
+            timestamp=ts,
+        )
+        worktree_created = True
+        _build_release(checkout_dir)
+
+    readiness = evaluate_readiness(
+        checkout_dir, partial=args.partial, bin_dir=args.scp, manifest_install=args.scp is None
+    )
+    sha = _git_sha(checkout_dir)
+
+    all_journeys = load_journeys(JOURNEYS_DIR)
+    journey_index_by_id = {j["id"]: idx for idx, j in enumerate(all_journeys)}
+    selected = filter_journeys(
+        all_journeys,
+        tier=args.tier,
+        only=only_list,
+        rerun_failed_ids=rerun_ids,
+    )
+    planned: list[dict[str, Any]] = []
+    for journey in selected:
+        res = resolve_journey(journey, readiness["commands"])
+        planned.append(
+            {
+                "id": journey["id"],
+                "title": journey["title"],
+                "spec_cases": journey["spec_cases"],
+                "tiers": journey["tiers"],
+                "needs_human": journey["needs_human"],
+                "timeout_seconds": journey["timeout_seconds"],
+                "resolution": res["status"],
+                "missing_commands": res["missing_commands"],
+                "unresolved_flags": res["unresolved_flags"],
+                "step_count": len(res["resolved_steps"]),
+                "_resolved_steps": res["resolved_steps"],
+            }
+        )
+
+    real_rotation = (
+        _next_real_rotation(STATE_DIR, record=not args.dry_run)
+        if args.tier in ("real", "both")
+        else None
+    )
+
+    if args.dry_run:
+        dry_output = {
+            "mode": "dry-run",
+            "date": date_str,
+            "target": {"pr": args.pr, "branch": args.branch, "sha": sha, "source": str(checkout_dir)},
+            "tier": args.tier,
+            "seed": seed,
+            "container_rotations": list(CONTAINER_ROTATIONS),
+            "real_rotation": real_rotation,
+            "readiness": {
+                "status": readiness["status"],
+                "ready": readiness["ready"],
+                "can_proceed": readiness["can_proceed"],
+                "partial": readiness["partial"],
+                "missing_cases": readiness["missing_cases"],
+                "missing_binaries": readiness["missing_binaries"],
+                "missing_core_subcommands": readiness["missing_core_subcommands"],
+                "reasons": readiness["reasons"],
+                "discovered_command_count": len(readiness["commands"]),
+            },
+            "planned_journeys": [
+                {k: v for k, v in p.items() if not k.startswith("_")}
+                for p in planned
+            ],
+        }
+        print(json.dumps(dry_output, indent=2))
+        return 0 if readiness["can_proceed"] else 2
+
+    if not readiness["can_proceed"]:
+        _log("HARD STOP: readiness gate failed: " + "; ".join(readiness["reasons"]))
+        print(json.dumps(readiness, indent=2))
+        return 2
+
+    round_dir = STATE_DIR / "rounds" / ts
+    evidence_dir = round_dir / "evidence"
+    evidence_dir.mkdir(parents=True, exist_ok=True)
+
+    client = HostsClient(HOSTS_DIR)
+    tiers_to_run = ["containers", "real"] if args.tier == "both" else [args.tier]
+    journey_results: list[dict[str, Any]] = []
+    budget_stop_reason: str | None = None
+    leftover_fault_error: str | None = None
+    containers_passed = True
+    candidates = []
+
+    for tier_name in tiers_to_run:
+        if tier_name == "real" and args.tier == "both" and not containers_passed:
+            _log("Skipping real tier because container tier did not pass.")
+            break
+
+        budget = TierBudget.for_tier(tier_name)
+        _log(f"Starting tier '{tier_name}' (budget {budget.time_limit_seconds}s)...")
+
+        # Reset -> Init -> Serve release -> Install
+        manifest_url = ""
+        hosts_info: list[dict[str, Any]] = []
+        try:
+            client.reset(tier_name)
+            init_res = client.init(tier_name)
+            hosts_info = init_res.get("hosts", [])
+            serve_res = client.serve_release(checkout_dir)
+            manifest_url = str(serve_res.get("manifest_url", ""))
+            headless_commands = {}
+            for h in hosts_info:
+                installed = client.install(h["name"], manifest_url, scp_dir=args.scp)
+                headless_commands[h["name"]] = headless_command(installed.get("installed", []))
+        except (ToolingMissingError, HostCommandError) as exc:
+            _log(f"Tier {tier_name} setup failed ({FAILURE_INFRA}): {exc}")
+            for p in planned:
+                if tier_name in p["tiers"]:
+                    journey_results.append(
+                        {
+                            "id": p["id"],
+                            "title": p["title"],
+                            "spec_cases": p["spec_cases"],
+                            "tier": tier_name,
+                            "status": "infra_error",
+                            "failure_class": FAILURE_INFRA,
+                            "summary": f"setup failed: {exc}",
+                            "steps": [],
+                        }
+                    )
+            if tier_name == "containers":
+                containers_passed = False
+            continue
+
+        rotations = (
+            [
+                {"coordinator": c, "standby": CONTAINER_ROTATIONS[(i + 1) % 3], "worker": CONTAINER_ROTATIONS[(i + 2) % 3], "witness": CONTAINER_ROTATIONS[(i + 2) % 3]}
+                for i, c in enumerate(CONTAINER_ROTATIONS)
+            ]
+            if tier_name == "containers"
+            else [real_rotation]
+        )
+
+        tier_journeys = [p for p in planned if tier_name in p["tiers"]]
+        auto_journeys = [p for p in tier_journeys if not p["needs_human"]]
+        human_journeys = [p for p in tier_journeys if p["needs_human"]]
+
+        for rot_idx, rot in enumerate(rotations):
+            rotation_start = len(journey_results)
+            for p in auto_journeys:
+                stop, reason = budget.check_stop()
+                if stop:
+                    budget_stop_reason = reason
+                    _log(f"Budget stop: {reason}")
+                    break
+
+                if p["resolution"] != "ready":
+                    journey_results.append(
+                        {
+                            "id": p["id"],
+                            "title": p["title"],
+                            "spec_cases": p["spec_cases"],
+                            "tier": tier_name,
+                            "coordinator": rot["coordinator"],
+                            "status": p["resolution"],
+                            "summary": (
+                                f"missing commands: {', '.join(p['missing_commands'])}"
+                                if p["missing_commands"]
+                                else f"unresolved flags: {p['unresolved_flags']}"
+                            ),
+                            "steps": [],
+                        }
+                    )
+                    continue
+
+                step_results: list[dict[str, Any]] = []
+                journey_status = "pass"
+                ports = allocate_journey_ports(
+                    journey_index_by_id.get(p["id"], 0), rot_idx
+                )
+                role_ips = {
+                    role_name: _host_ip(rot[role_name], hosts_info)
+                    for role_name in ("coordinator", "standby", "worker", "witness")
+                }
+                context = {
+                    "journey_id": p["id"],
+                    "seed": seed,
+                    "canary": canary,
+                    "manifest_url": manifest_url,
+                    "scp_dir": str(args.scp) if args.scp else "",
+                    "evidence_dir": str(evidence_dir),
+                    "coordinator": rot["coordinator"],
+                    "standby": rot["standby"],
+                    "worker": rot["worker"],
+                    "witness": rot["witness"],
+                    "coordinator_ip": role_ips["coordinator"],
+                    "standby_ip": role_ips["standby"],
+                    "worker_ip": role_ips["worker"],
+                    "witness_ip": role_ips["witness"],
+                    "coordinator_addr": f"{role_ips['coordinator']}:{ports['coordinator_port']}",
+                    "standby_addr": f"{role_ips['standby']}:{ports['standby_port']}",
+                    "worker_addr": f"{role_ips['worker']}:{ports['worker_port']}",
+                    "witness_addr": f"{role_ips['witness']}:{ports['witness_port']}",
+                    "remote_listen_addr": f"{role_ips['coordinator']}:{ports['remote_port']}",
+                    **ports,
+                }
+                bg_procs: list[dict[str, Any]] = []
+                faulted_hosts: list[str] = []
+                netfault_errors: list[str] = []
+                non_blocking_candidate = False
+                try:
+                    for step in p["_resolved_steps"]:
+                        role = step.get("host", "coordinator")
+                        host = rot.get(role, role)
+                        context["host_os"] = next(
+                            (h["os"] for h in hosts_info if h["name"] == host and h.get("os")),
+                            "android" if host == "phone" else "unknown",
+                        )
+                        sres = _run_step(
+                            client,
+                            step,
+                            rot,
+                            context,
+                            headless_commands,
+                            bg_procs=bg_procs,
+                            faulted_hosts=faulted_hosts,
+                        )
+                        step_results.append(sres)
+                        if sres["status"] != "pass":
+                            non_blocking_candidate = _maybe_record_finding_candidate(
+                                candidates, p["id"], step, sres
+                            )
+                            journey_status = sres["status"]
+                            if sres.get("failure_class") == FAILURE_PRODUCT:
+                                budget.record_failure(p["id"], step["id"], sres["reason"])
+                            break
+                finally:
+                    if bg_procs:
+                        _teardown_background(client, bg_procs)
+                    if faulted_hosts:
+                        netfault_errors = _teardown_netfaults(client, faulted_hosts)
+
+                if netfault_errors:
+                    leftover_fault_error = "; ".join(netfault_errors)
+                    journey_status = "infra_error"
+                    non_blocking_candidate = False
+                    step_results.append(
+                        {
+                            "step_id": "teardown-netfault",
+                            "action": "netfault",
+                            "host": ",".join(faulted_hosts),
+                            "status": "infra_error",
+                            "failure_class": FAILURE_INFRA,
+                            "reason": leftover_fault_error,
+                        }
+                    )
+                    _log(
+                        f"Leftover netfault after {p['id']} ({rot['coordinator']}): "
+                        f"{leftover_fault_error}; aborting remaining journeys."
+                    )
+
+                if (
+                    journey_status in ("fail", "infra_error")
+                    and tier_name == "containers"
+                    and not non_blocking_candidate
+                ):
+                    containers_passed = False
+
+                journey_entry: dict[str, Any] = {
+                    "id": p["id"],
+                    "title": p["title"],
+                    "spec_cases": p["spec_cases"],
+                    "tier": tier_name,
+                    "coordinator": rot["coordinator"],
+                    "status": journey_status,
+                    "summary": step_results[-1].get("reason", "ok") if step_results else "ok",
+                    "steps": step_results,
+                }
+                if netfault_errors:
+                    journey_entry["failure_class"] = FAILURE_INFRA
+                journey_results.append(journey_entry)
+                if leftover_fault_error:
+                    break
+            if budget_stop_reason or leftover_fault_error:
+                break
+            attempted = [j for j in journey_results[rotation_start:] if j["steps"]]
+            if rot == rotations[0] and _common_first_failure(attempted):
+                for journey in attempted:
+                    journey.update(status="infra_error", failure_class=FAILURE_INFRA)
+                    journey["steps"][-1].update(status="infra_error", failure_class=FAILURE_INFRA)
+                human_journeys = []
+                _log("All attempted journeys failed at the first step. Stopping rotations.")
+                break
+
+        # Batch needs-human journeys at end of real tier
+        if tier_name == "real" and human_journeys and not budget_stop_reason:
+            wait_secs = int(os.environ.get("ORBIST_HUMAN_WAIT_SECONDS", str(HUMAN_WAIT_SECONDS)))
+            journey_results.extend(
+                _batch_human_journeys(human_journeys, wait_seconds=wait_secs)
+            )
+
+    statuses = {jr["status"] for jr in journey_results}
+    if leftover_fault_error:
+        overall = "infra_error"
+    elif "fail" in statuses:
+        overall = "fail"
+    elif "infra_error" in statuses:
+        overall = "infra_error"
+    elif "blocked" in statuses:
+        overall = "blocked"
+    elif args.partial or "not-implemented" in statuses or "stale" in statuses:
+        overall = "partial"
+    else:
+        overall = "pass"
+
+    container_coords: list[str] = []
+    for jr in journey_results:
+        if jr.get("tier") == "containers":
+            c = str(jr.get("coordinator") or "").strip()
+            if c and c not in container_coords:
+                container_coords.append(c)
+    if not container_coords and args.tier in ("containers", "both"):
+        container_coords = list(CONTAINER_ROTATIONS)
+
+    if args.tier == "containers":
+        coordinators_list = list(container_coords)
+        coordinator_summary = "/".join(container_coords) if container_coords else "unassigned"
+    elif args.tier == "real":
+        real_coord = str((real_rotation or {}).get("coordinator") or "unassigned")
+        coordinators_list = [real_coord]
+        coordinator_summary = real_coord
+    else:
+        real_coord = str((real_rotation or {}).get("coordinator") or "unassigned")
+        coordinators_list = [*container_coords, real_coord]
+        coordinator_summary = f"{'/'.join(container_coords)} (containers), {real_coord} (real)"
+
+    round_data: dict[str, Any] = redact_structure(
+        {
+            "round_id": ts,
+            "date": date_str,
+            "pr_number": args.pr or _open_pr(args.branch),
+            "branch": args.branch,
+            "sha": sha,
+            "source_dir": str(checkout_dir),
+            "worktree_created": worktree_created,
+            "tier": args.tier,
+            "partial": args.partial,
+            "seed": seed,
+            "canaries": [canary],
+            "coordinator": coordinator_summary,
+            "coordinators": coordinators_list,
+            "real_rotation": real_rotation,
+            "container_rotations": list(CONTAINER_ROTATIONS),
+            "overall_result": overall,
+            "budget_stop_reason": budget_stop_reason,
+            "readiness": {
+                "status": readiness["status"],
+                "missing_cases": readiness["missing_cases"],
+                "missing_binaries": readiness["missing_binaries"],
+            },
+            "case_summary": _summarize_cases(journey_results),
+            "journeys": journey_results,
+            "findings": [],
+            "finding_candidates": candidates,
+            "evidence_dir": str(evidence_dir),
+        },
+        [canary],
+    )
+
+    round_json_path = round_dir / "round.json"
+    report_md_path = round_dir / "report.md"
+    round_json_path.write_text(json.dumps(round_data, indent=2) + "\n", encoding="utf-8")
+    report_md_path.write_text(_render_report_md(round_data), encoding="utf-8")
+
+    print(
+        json.dumps(
+            {
+                "round_dir": str(round_dir),
+                "round_json": str(round_json_path),
+                "report_md": str(report_md_path),
+                "overall_result": overall,
+            },
+            indent=2,
+        )
+    )
+    return 0 if overall in ("pass", "partial") else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

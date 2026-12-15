@@ -1,0 +1,119 @@
+{
+  "round_id": "20261215T120249Z",
+  "date": "2026-12-15",
+  "branch": "datamonsterr/build-everything",
+  "sha": "08624842a4cc9d4b883c888673abe69cab1e74d0",
+  "tier": "containers",
+  "partial": true,
+  "coordinator": "thinkbook",
+  "overall_result": "infra_error",
+  "journeys": [
+    {
+      "id": "J01",
+      "title": "One-line install and fresh-desktop onboarding",
+      "spec_cases": [
+        "N08",
+        "N11",
+        "I01"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "infra_error",
+      "summary": "hosts/exec failed (exit 127): sudo: unable to resolve host dat: Name or service not known\norbist: error while loading shared libraries: libxcb.so.1: cannot open shared object file: No such file or directory",
+      "steps": [
+        {
+          "step_id": "install-coordinator",
+          "host": "c1",
+          "action": "install",
+          "status": "pass",
+          "failure_class": null,
+          "result": {
+            "host": "c1",
+            "installed": [
+              "/home/orbist-test/.local/bin/orbist"
+            ],
+            "manifest_url": "https://release.example.org:8443/orbist-test-release/update-manifest.json",
+            "mode": "manifest",
+            "ok": true,
+            "stderr": "sudo: unable to resolve host dat: Name or service not known\n",
+            "stdout": "Orbist stable linux/x86_64 headless=false\nManifest: https://release.example.org:8443/orbist-test-release/update-manifest.json\nInstall to: /home/orbist-test/.local/bin/orbist\nInstalled /home/orbist-test/.local/bin/orbist\nAdd /home/orbist-test/.local/bin to PATH to run orbist from your shell.\n"
+          },
+          "elapsed_seconds": 18.38
+        },
+        {
+          "step_id": "verify-installed-binary",
+          "host": "c1",
+          "action": "exec",
+          "status": "infra_error",
+          "failure_class": "infra",
+          "reason": "hosts/exec failed (exit 127): sudo: unable to resolve host dat: Name or service not known\norbist: error while loading shared libraries: libxcb.so.1: cannot open shared object file: No such file or directory",
+          "stdout": "",
+          "stderr": "sudo: unable to resolve host dat: Name or service not known\norbist: error while loading shared libraries: libxcb.so.1: cannot open shared object file: No such file or directory\n",
+          "elapsed_seconds": 1.42
+        }
+      ],
+      "failure_class": "infra"
+    },
+    {
+      "id": "J02",
+      "title": "Headless enrollment and desktop pairing",
+      "spec_cases": [
+        "N02"
+      ],
+      "tier": "containers",
+      "coordinator": "c1",
+      "status": "infra_error",
+      "summary": "hosts/exec failed (exit 127): sudo: unable to resolve host dat: Name or service not known\norbist: error while loading shared libraries: libxcb.so.1: cannot open shared object file: No such file or directory",
+      "steps": [
+        {
+          "step_id": "start-coordinator-with-offer",
+          "host": "c1",
+          "action": "exec",
+          "status": "infra_error",
+          "failure_class": "infra",
+          "reason": "hosts/exec failed (exit 127): sudo: unable to resolve host dat: Name or service not known\norbist: error while loading shared libraries: libxcb.so.1: cannot open shared object file: No such file or directory",
+          "stdout": "",
+          "stderr": "sudo: unable to resolve host dat: Name or service not known\norbist: error while loading shared libraries: libxcb.so.1: cannot open shared object file: No such file or directory\n",
+          "elapsed_seconds": 1.55
+        }
+      ],
+      "failure_class": "infra"
+    }
+  ],
+  "findings": [
+    {
+      "kind": "bug",
+      "case": "N08",
+      "journey_id": "J01",
+      "title": "Linux release binary requires glibc ≥ 2.39; fails on Debian 12 / Ubuntu 22.04",
+      "what_was_tested": "One-line install of the built release into Debian 12 (bookworm) containers, matching tophost's OS.",
+      "repro": "Build the release on an Ubuntu 24.04-class host (as release.yml does), install with packaging/install/install.sh on Debian 12, run `orbist --version`.",
+      "evidence": [
+        "orbist: /lib/x86_64-linux-gnu/libc.so.6: version `GLIBC_2.38' not found",
+        "weak version `GLIBC_2.39' not found (Debian 12 ships glibc 2.36)"
+      ],
+      "root_cause": ".github/workflows/release.yml:60 builds linux/x86_64 (and :61 arm64) on runner ubuntu-24.04 with the host glibc, so the binary links glibc 2.39 symbols. Nothing pins an older glibc baseline, and install.sh does not check it before installing.",
+      "proposed_fix": "Build Linux artifacts against an old glibc baseline: cargo-zigbuild with target x86_64-unknown-linux-gnu.2.31 (and aarch64 equivalent), or build inside a debian:bullseye/manylinux container. Add a CI smoke step that runs `orbist --version` in debian:12 and ubuntu:22.04 containers. Optionally make install.sh check `ldd --version` against the manifest's minimum glibc and fail with a clear message, keeping the existing install.",
+      "verify": "Run the release workflow artifact through `docker run debian:12 ./orbist --version`; rerun the multidevice-test J01 on the real tier (tophost is Debian 12).",
+      "needs_decision": false,
+      "failure_class": "product"
+    },
+    {
+      "kind": "bug",
+      "case": "N08",
+      "journey_id": "J01",
+      "title": "`install.sh --headless` installs the GUI-linked binary; headless servers fail on missing libxcb",
+      "what_was_tested": "Headless install on a minimal Debian 13 container without X libraries, then `orbist --headless --help`.",
+      "repro": "install.sh --headless on a server without X11 libs, then run `orbist --headless --help`.",
+      "evidence": [
+        "orbist: error while loading shared libraries: libxcb.so.1: cannot open shared object file: No such file or directory",
+        "ldd target/release/orbist → libxcb.so.1 libxkbcommon.so.0 libxkbcommon-x11.so.0 libxcb-xkb.so.1"
+      ],
+      "root_cause": "crates/desktop/src/main.rs:106-117 dispatches `--headless` inside the desktop binary, and crates/desktop/Cargo.toml:21 links gpui_platform with the x11/wayland features, so the dynamic loader needs X/xkb libs before main() runs. packaging/install/install.sh:25 only sets a flag used to print a hint (:68); it downloads the same artifact. release.yml ships only target/release/orbist.",
+      "proposed_fix": "Ship a separate headless artifact built from crates/headless (no gpui) and have install.sh --headless pick it from the manifest (add artifact kind=headless in scripts/package.py and the release matrix). Alternatively dlopen the X/Wayland libs lazily, but a separate binary is simpler and smaller for servers. Add a CI check that `ldd` of the headless artifact lists no xcb/xkb/wayland libs.",
+      "verify": "On a fresh debian:12-slim container: install.sh --headless; `orbist --headless --help` exits 0; `ldd ~/.local/bin/orbist | grep -E 'xcb|xkb|wayland'` is empty.",
+      "needs_decision": false,
+      "failure_class": "product"
+    }
+  ]
+}

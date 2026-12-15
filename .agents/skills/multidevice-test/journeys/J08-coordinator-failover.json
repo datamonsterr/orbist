@@ -1,0 +1,202 @@
+{
+  "id": "J08",
+  "title": "Coordinator failover with standby and independent witness",
+  "spec_cases": ["N05"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "{headless} coordinator",
+    "{headless} standby",
+    "{headless} witness",
+    "{headless} remote-key"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 420,
+  "steps": [
+    {
+      "id": "coord-remote-key",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Generate coordinator key fingerprint for replication pinning.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j08-{coordinator}-coord"
+      ],
+      "capture": {
+        "coord_fp": "^(?P<coord_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "standby-remote-key",
+      "action": "exec",
+      "host": "standby",
+      "description": "Generate standby key fingerprint for replication pinning.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j08-{coordinator}-standby"
+      ],
+      "capture": {
+        "standby_fp": "^(?P<standby_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "witness-remote-key",
+      "action": "exec",
+      "host": "witness",
+      "description": "Generate witness key fingerprint for replication pinning.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j08-{coordinator}-witness"
+      ],
+      "capture": {
+        "witness_fp": "^(?P<witness_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "start-standby",
+      "action": "exec",
+      "host": "standby",
+      "background": true,
+      "ready_regex": "listening ",
+      "ready_timeout_seconds": 25,
+      "description": "Start replicated standby before coordinator so quorum commits succeed.",
+      "command": [
+        "{headless}",
+        "standby",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{standby}",
+        "discover:--state",
+        "/tmp/orbist-j08-{coordinator}-standby",
+        "discover:--bind",
+        "{standby_ip}",
+        "discover:--port",
+        "{standby_port}",
+        "discover:--home",
+        "{coordinator}={coordinator_addr}",
+        "discover:--peer",
+        "{witness}={witness_addr}",
+        "discover:--pin",
+        "{coordinator}={coord_fp}",
+        "discover:--pin",
+        "{witness}={witness_fp}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["listening "]
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "start-witness",
+      "action": "exec",
+      "host": "witness",
+      "background": true,
+      "ready_regex": "listening ",
+      "ready_timeout_seconds": 25,
+      "description": "Start independent witness voter before coordinator so witness topology commits cleanly.",
+      "command": [
+        "{headless}",
+        "witness",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{witness}",
+        "discover:--state",
+        "/tmp/orbist-j08-{coordinator}-witness",
+        "discover:--bind",
+        "{witness_ip}",
+        "discover:--port",
+        "{witness_port}",
+        "discover:--home",
+        "{coordinator}={coordinator_addr}",
+        "discover:--peer",
+        "{standby}={standby_addr}",
+        "discover:--pin",
+        "{coordinator}={coord_fp}",
+        "discover:--pin",
+        "{standby}={standby_fp}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["listening "]
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "start-coordinator",
+      "action": "exec",
+      "host": "coordinator",
+      "background": true,
+      "ready_regex": "listening ",
+      "ready_timeout_seconds": 25,
+      "description": "Start replicated LAN coordinator with pinned standby and witness.",
+      "command": [
+        "{headless}",
+        "coordinator",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{coordinator}",
+        "discover:--state",
+        "/tmp/orbist-j08-{coordinator}-coord",
+        "discover:--bind",
+        "{coordinator_ip}",
+        "discover:--port",
+        "{coordinator_port}",
+        "discover:--standby",
+        "{standby}={standby_addr}",
+        "discover:--witness",
+        "{witness}={witness_addr}",
+        "discover:--pin",
+        "{standby}={standby_fp}",
+        "discover:--pin",
+        "{witness}={witness_fp}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["listening "]
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "partition-coordinator",
+      "action": "netfault",
+      "host": "coordinator",
+      "description": "Isolate active coordinator to trigger majority election with standby + witness.",
+      "args": ["drop-peer", "{standby_ip}"],
+      "ttl": 600
+    },
+    {
+      "id": "heal-partition",
+      "action": "netfault",
+      "host": "coordinator",
+      "description": "Heal network partition after failover test.",
+      "args": ["clear"]
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "standby",
+      "description": "Collect election, fencing, and failover logs."
+    }
+  ]
+}

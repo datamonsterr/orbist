@@ -1,0 +1,94 @@
+{
+  "goal": "connect-three",
+  "status": "pass",
+  "steps_taken": 14,
+  "time_to_goal_s": 275,
+  "transcript": "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl",
+  "screenshots": [],
+  "friction": [
+    {
+      "kind": "ux",
+      "severity": "high",
+      "title": "orbist --help omits --headless and installed binary name differs from CLI reference",
+      "what_happened": "After installing with install.sh --headless, only ~/.local/bin/orbist is installed (no orbist-headless binary exists). Running 'orbist --help' prints only 'Usage: orbist [--snapshot <state> <output.png> <width> <height>]' with no mention of --headless or any fleet/coordinator subcommands.",
+      "expected": "'orbist --help' should document --headless and how to view headless subcommands, and public CLI references should match the installed binary name.",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6"
+      ]
+    },
+    {
+      "kind": "ux",
+      "severity": "high",
+      "title": "All orbist --headless subcommands and most options have blank help descriptions",
+      "what_happened": "'orbist --headless --help' lists 13 subcommands (coordinator, worker, standby, witness, remote, remote-key, remote-join, remote-leave, service-unit, mcp, request-desktop, allow-desktop, forget-desktop) with empty descriptions. Subcommand --help outputs for coordinator and worker also leave --offer <NAME=ROLE>, --join <PAIRING_TOKEN>, --state, --name, and --once completely undocumented (no valid ROLE values or naming requirements).",
+      "expected": "Every subcommand and flag in 'orbist --headless --help' and subcommand help should include concise descriptions, valid values (e.g., for --offer NAME=ROLE), and default state paths.",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L7"
+      ]
+    },
+    {
+      "kind": "ux",
+      "severity": "high",
+      "title": "No CLI command to inspect connected fleet members from a headless coordinator",
+      "what_happened": "After enrolling c2 and c3 as workers, there is no status/devices/fleet subcommand under 'orbist --headless' to confirm from c1 that all three nodes are connected. Running 'orbist --headless remote --state ~/.local/state/orbist/coordinator' failed with an opaque 'No such file or directory (os error 2)'. Verification was only possible by reading the coordinator's raw stdout log ('listening 100.64.0.1:4100', 'session orbist-test-c2: ok', 'session orbist-test-c3: ok').",
+      "expected": "Provide a CLI inspection command (e.g., 'orbist --headless status' or 'devices') that queries the coordinator's local.sock and lists the coordinator and connected peers with roles and health, and produce actionable error messages instead of raw OS errors.",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L14"
+      ]
+    },
+    {
+      "kind": "docs",
+      "severity": "high",
+      "title": "Headless CLI pairing is undocumented, requires restarting coordinator with --offer, and passes secrets via argv",
+      "what_happened": "docs/headless.md only describes pairing through the desktop Devices UI and install.sh advises running 'orbist --headless' and 'Pair separately after startup.' However, there is no command to mint a pairing offer against an already-running coordinator; the user had to kill the bare daemon and restart it with 'orbist --headless coordinator --offer orbist-test-c2=worker --offer orbist-test-c3=worker'. The coordinator prints raw 'offer <name> <token>' lines rather than copyable join commands, and workers must pass the secret token via '--join <TOKEN>' on the command line (visible in ps aux).",
+      "expected": "Document the headless CLI pairing workflow in docs/headless.md, support creating pairing offers against a running coordinator without restarting it, print copyable join commands, and accept join tokens via stdin/file/env rather than exposing them in argv.",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L9",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L11",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L12"
+      ]
+    },
+    {
+      "kind": "ux",
+      "severity": "medium",
+      "title": "Bare 'orbist --headless' blocks silently with no startup output and gives opaque bind error",
+      "what_happened": "Running 'orbist --headless' (as instructed by install.sh) produced zero stdout/stderr while blocking in the foreground and listening on 100.64.0.1:4100. Running it a second time immediately exited with 'Address already in use (os error 98)' without naming the port or existing coordinator process.",
+      "expected": "Log the role, listen address/port, and state directory on startup (like 'orbist --headless coordinator' does) and report the conflicting address/process on bind failure.",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6"
+      ]
+    },
+    {
+      "kind": "docs",
+      "severity": "low",
+      "title": "Installation and headless docs omit --yes, service-unit subcommand, and unit name",
+      "what_happened": "docs/installation.md labels the installer 'Preview only' and omits '--yes' for non-interactive piped installs (only discoverable via install.sh --help). docs/headless.md instructs 'systemctl --user enable --now UNIT' without naming orbist.service or mentioning 'orbist --headless service-unit --platform linux ...'.",
+      "expected": "Update docs/installation.md to document '--yes' for non-interactive headless installs and update docs/headless.md to show 'orbist --headless service-unit' and the resulting 'orbist.service' unit name.",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L1",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L10"
+      ]
+    },
+    {
+      "kind": "ux",
+      "severity": "low",
+      "title": "Headless install downloads a 133 MB binary with ~61s silent wait per machine",
+      "what_happened": "Running install.sh --headless --yes installed a 133.5 MB binary to ~/.local/bin/orbist and took 61-63 seconds per machine with no download or extraction progress output.",
+      "expected": "Display download/verification/extraction progress during installation so users know it is not stalled, and consider packaging a lighter headless binary when --headless is passed.",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L3",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L4",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5"
+      ]
+    }
+  ]
+}

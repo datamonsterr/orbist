@@ -1,0 +1,78 @@
+{
+  "round_id": "20261215T120000Z",
+  "date": "2026-12-15",
+  "pr_number": 42,
+  "branch": "datamonsterr/build-everything",
+  "sha": "abc1234567890def",
+  "tier": "both",
+  "partial": false,
+  "seed": "20261215",
+  "canaries": ["ORBIST-CANARY-20261215"],
+  "coordinator": "thinkbook",
+  "overall_result": "fail",
+  "case_summary": {
+    "N02": {"status": "fail", "journeys": ["J02", "J03"]},
+    "I02": {"status": "fail", "journeys": ["J12"]},
+    "N05": {"status": "pass", "journeys": ["J08"]}
+  },
+  "journeys": [
+    {
+      "id": "J02",
+      "title": "Headless enrollment and desktop pairing",
+      "spec_cases": ["N02"],
+      "tier": "containers",
+      "status": "pass",
+      "summary": "ok"
+    },
+    {
+      "id": "J03",
+      "title": "LAN direct, blocked-direct relay fallback, and wrong-identity rejection",
+      "spec_cases": ["N02"],
+      "tier": "containers",
+      "status": "fail",
+      "summary": "relay fallback timed out after block-direct"
+    },
+    {
+      "id": "J12",
+      "title": "Desktop UI/UX walk",
+      "spec_cases": ["I02", "N01"],
+      "tier": "real",
+      "status": "fail",
+      "summary": "silent wait during relay reconnect"
+    }
+  ],
+  "findings": [
+    {
+      "kind": "bug",
+      "case": "N02",
+      "journey_id": "J03",
+      "title": "Worker stalls after block-direct instead of falling back to encrypted relay",
+      "what_was_tested": "Blocked direct LAN path on c2 via hosts/netfault block-direct.",
+      "repro": "scripts/run-round --branch datamonsterr/build-everything --tier containers --only J03",
+      "evidence": [
+        "worker reconnect failed with token ORBIST-CANARY-20261215",
+        "Authorization: Bearer supersecretbearertoken123456"
+      ],
+      "root_cause": "crates/net/src/transport.rs:142 — direct dial timeout blocks relay fallback.",
+      "proposed_fix": "Race relay dial after 3s direct connect grace period.",
+      "verify": "heavy cargo test -p orbist-net && scripts/run-round --only J03",
+      "needs_decision": false
+    },
+    {
+      "kind": "ux",
+      "case": "I02",
+      "journey_id": "J12",
+      "title": "No state cue shown while desktop reconnects over relay",
+      "what_was_tested": "Desktop status bar during relay failover.",
+      "repro": "scripts/run-round --branch datamonsterr/build-everything --tier real --only J12",
+      "evidence": [
+        "evidence/j12-devices.png shows idle state during 8s reconnect"
+      ],
+      "root_cause": "crates/desktop/src/status_bar.rs:88 — reconnecting state omitted.",
+      "proposed_fix": "Show subtle breathing cyan indicator in status bar while reconnecting.",
+      "verify": "scripts/run-round --tier real --only J12",
+      "needs_decision": true
+    }
+  ],
+  "fix_prs": ["#45"]
+}

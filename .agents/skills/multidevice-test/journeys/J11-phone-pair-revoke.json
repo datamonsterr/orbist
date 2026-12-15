@@ -1,0 +1,60 @@
+{
+  "id": "J11",
+  "title": "Phone pair, text exchange, and revoke (automated --link-file + human QR)",
+  "spec_cases": ["I07"],
+  "tiers": ["real"],
+  "required_commands": [
+    "orbist-mobile"
+  ],
+  "needs_human": true,
+  "timeout_seconds": 420,
+  "steps": [
+    {
+      "id": "connect-phone-adb",
+      "action": "phone",
+      "host": "phone",
+      "description": "Connect to Android phone over Tailscale via adb.",
+      "args": ["connect"],
+      "timeout_seconds": 60
+    },
+    {
+      "id": "start-companion-link-file",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Start orbist-mobile companion with --link-file for automated pairing without QR.",
+      "command": [
+        "orbist-mobile",
+        "discover:--state",
+        "/tmp/orbist-j11-mobile",
+        "discover:--link-file",
+        "/tmp/orbist-j11-invite.link"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "phone-screencap",
+      "action": "phone",
+      "host": "phone",
+      "description": "Capture phone screen and logcat evidence after text exchange and revocation.",
+      "args": ["screencap", "{evidence_dir}/j11-phone.png"],
+      "timeout_seconds": 60
+    },
+    {
+      "id": "human-real-qr-scan",
+      "action": "human",
+      "host": "phone",
+      "description": "Scan one real single-use pairing QR code on the Redmi phone, confirm computer identity, exchange one message, and confirm revoke stops further alerts."
+    },
+    {
+      "id": "disconnect-phone-adb",
+      "action": "phone",
+      "host": "phone",
+      "description": "Disconnect adb session cleanly.",
+      "args": ["disconnect"],
+      "timeout_seconds": 30
+    }
+  ]
+}

@@ -233,6 +233,35 @@ fn the_coordinator_rolls_a_release_onto_members_over_the_transport() {
 }
 
 #[test]
+fn the_coordinator_stays_when_restarting_it_would_lose_quorum() {
+    let fleet = Fleet::start(&["desk", "spare"]);
+    let mut home = journal(&fleet.directory, "desk-home");
+    execution::register_install(
+        &mut home,
+        "desk",
+        Installation {
+            version: "1.0.0".to_owned(),
+            ..Installation::default()
+        },
+    )
+    .unwrap();
+    execution::offer_release(&mut home, "desk", &manifest()).unwrap();
+    let members = NAMES.map(str::to_owned).to_vec();
+    let mut peers = fleet.peers(0);
+    execution::roll_fleet(&mut home, "desk", &members, 1, &mut Machine, &mut peers).unwrap();
+    let state = execution::update_state(&home, "desk").unwrap();
+    assert_eq!(state.installation.version, "1.0.0");
+    assert!(
+        state
+            .rollout
+            .join(", ")
+            .ends_with("desk, restarting it would lose quorum, manual upgrade"),
+        "{:?}",
+        state.rollout
+    );
+}
+
+#[test]
 fn a_member_refuses_a_proposal_from_a_node_that_does_not_lead() {
     let fleet = Fleet::start(&NAMES);
     let mut peers = fleet.peers(1);

@@ -7,6 +7,8 @@ use super::{
     manifest::release_version, offer_release, save, update_now, verify::verify,
 };
 
+const QUORUM_NEEDED: &str = "restarting it would lose quorum";
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposal {
     pub manifest: String,
@@ -200,6 +202,19 @@ pub fn roll_fleet(
                 problems.extend([member.clone(), reason, "manual upgrade".to_owned()]);
             }
         }
+    }
+    let others = members.iter().any(|member| member != home);
+    if others && !peers.quorum_without(home) {
+        problems.extend([
+            home.to_owned(),
+            QUORUM_NEEDED.to_owned(),
+            "manual upgrade".to_owned(),
+        ]);
+        let mut machine = load(journal, home)?;
+        machine.absent = absent;
+        machine.rollout = problems;
+        save(journal, home, &machine)?;
+        return Ok(());
     }
     let mut watched = Watched {
         host,

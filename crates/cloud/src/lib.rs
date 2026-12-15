@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("{self:?}")]
 pub enum Reason {
+    #[error("Managed {0:?} limit reached")]
     Full(Resource),
+    FairUse,
     MissingScope(Binding),
     Invalid,
     Offline,

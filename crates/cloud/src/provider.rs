@@ -119,6 +119,7 @@ impl Routes {
 }
 
 pub struct Plan {
+    pub relay_remaining: Option<u64>,
     pub granted: BTreeSet<Binding>,
     pub selected: BTreeSet<Binding>,
     pub unavailable: BTreeMap<Binding, Reason>,
@@ -128,6 +129,7 @@ impl Plan {
     #[must_use]
     pub fn free() -> Self {
         Self {
+            relay_remaining: None,
             granted: ProviderKind::ALL
                 .into_iter()
                 .flat_map(ProviderKind::required)
@@ -161,6 +163,7 @@ pub struct Service {
     ids: BTreeMap<Binding, Id>,
     allowed: BTreeSet<Capability>,
     blocked: Option<Reason>,
+    relay_remaining: Option<u64>,
     pub limits: Vec<Usage>,
     pub pinned: bool,
 }
@@ -182,6 +185,7 @@ impl Service {
             ids: BTreeMap::new(),
             allowed: Capability::ALL.into(),
             blocked: None,
+            relay_remaining: None,
             limits,
             pinned: false,
         }
@@ -233,6 +237,7 @@ impl Provider for Service {
     fn provision(&mut self, plan: &Plan, platform: &mut dyn Platform) -> Result<(), Reason> {
         let kind = self.destination.kind;
         self.allowed.clone_from(&plan.allowed);
+        self.relay_remaining = plan.relay_remaining;
         let required = kind.required();
         if plan.selected.iter().any(|b| {
             kind != ProviderKind::Cloudflare || !matches!(b, Binding::R2 | Binding::SqliteObject)
@@ -248,7 +253,7 @@ impl Provider for Service {
             };
             if let Some(reason) = refusal {
                 if required.contains(b) {
-                    self.blocked = Some(reason)
+                    self.blocked = Some(reason);
                 }
                 return Err(reason);
             }
@@ -296,7 +301,12 @@ impl Provider for Service {
     }
     fn offer(&self, capability: Capability) -> Effective {
         let status = self.health().and_then(|()| {
-            if !self.allowed.contains(&capability) {
+            if self.destination.kind == ProviderKind::OrbistManaged
+                && capability == Capability::Relay
+                && self.relay_remaining == Some(0)
+            {
+                Err(Reason::FairUse)
+            } else if !self.allowed.contains(&capability) {
                 Err(Reason::Denied)
             } else if self.destination.kind == ProviderKind::Local
                 && matches!(
@@ -336,7 +346,7 @@ impl Stage {
         Self::Reopen,
     ];
 }
-#[derive(PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Compatibility {
     Compatible,
     Breaking { confirmed: bool },
@@ -345,4 +355,58 @@ pub trait UpgradeHost {
     fn step(&mut self, stage: Stage) -> Result<(), Reason>;
     fn snapshot(&self) -> (u64, Vec<u8>);
     fn restore(&mut self, snapshot: (u64, Vec<u8>));
+}
+
+macro_rules! provider {
+    ($kind:ident) => {
+        pub struct $kind(Service);
+        impl $kind {
+            #[must_use]
+            pub fn new(instance: Id) -> Self {
+                Self(Service::new(Destination {
+                    kind: ProviderKind::$kind,
+                    instance,
+                }))
+            }
+        }
+        impl Provider for $kind {
+            fn destination(&self) -> Destination {
+                self.0.destination()
+            }
+            fn provision(
+                &mut self,
+                plan: &Plan,
+                platform: &mut dyn Platform,
+            ) -> Result<(), Reason> {
+                self.0.provision(plan, platform)
+            }
+            fn health(&self) -> Result<(), Reason> {
+                self.0.health()
+            }
+            fn summary(&self) -> Summary {
+                self.0.summary()
+            }
+            fn offer(&self, c: Capability) -> Effective {
+                self.0.offer(c)
+            }
+        }
+    };
+}
+provider!(Local);
+provider!(OrbistManaged);
+provider!(Cloudflare);
+provider!(Docker);
+impl Default for Local {
+    fn default() -> Self {
+        Self::new(Id::default())
+    }
+}
+impl OrbistManaged {
+    pub fn refresh(&mut self, account: &crate::Ledger) -> Result<(), Reason> {
+        self.0.limits = Resource::ALL
+            .into_iter()
+            .map(|r| account.usage(r))
+            .collect::<Result<_, _>>()?;
+        Ok(())
+    }
 }

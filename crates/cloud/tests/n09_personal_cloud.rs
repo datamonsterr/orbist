@@ -61,7 +61,7 @@ fn resolve_routes() -> Test {
     let local = Service::default();
     assert!(local.health().is_ok());
     assert!(!local.summary().remote_recovery);
-    assert!(local.summary().missing.is_empty());
+    assert_eq!(local.summary().missing, vec![]);
     assert!(!local.summary().categories.contains(&Category::RawEdits));
     Ok(())
 }
@@ -79,14 +79,14 @@ fn scoped_provision() -> Test {
         );
         assert!(service.summary().missing.contains(&binding));
         assert!(service.offer(Capability::Sync).status.is_err());
-        assert!(api.created.is_empty());
+        assert_eq!(api.created, vec![]);
         plan.granted.insert(binding);
         api.fail = Some(Binding::D1);
         assert_eq!(service.provision(&plan, &mut api), Err(Reason::Offline));
         service.provision(&plan, &mut api)?;
         service.provision(&plan, &mut api)?;
         assert_eq!(api.created, [Binding::Worker, Binding::D1]);
-        assert!(service.summary().missing.is_empty());
+        assert_eq!(service.summary().missing, vec![]);
     }
     Ok(())
 }
@@ -214,7 +214,9 @@ impl UpgradeHost for Runtime {
         self.called.insert(stage);
         if stage == Stage::Install {
             self.version += 1;
-            self.live.clear();
+            if self.fail.is_some() {
+                self.live.clear();
+            }
         }
         if self.fail == Some(stage) {
             return Err(Reason::Unavailable);
@@ -257,6 +259,7 @@ fn compatible_upgrade() -> Test {
         host.fail = None;
         service.upgrade(&mut host, Compatibility::Compatible)?;
         assert_eq!(host.version, 2);
+        assert_eq!(host.live, [4]);
         assert!(host.called.contains(&Stage::Probe));
     }
     Ok(())
@@ -282,6 +285,28 @@ fn breaking_upgrade() -> Test {
                 .is_err()
         );
         assert!(!host.called.contains(&Stage::Install));
+    }
+    Ok(())
+}
+
+#[test]
+fn configured_providers() -> Test {
+    let mut providers: Vec<Box<dyn Provider>> = vec![
+        Box::new(Local::default()),
+        Box::new(OrbistManaged::new(Id::new(2)?)),
+        Box::new(Cloudflare::new(Id::new(3)?)),
+        Box::new(Docker::new(Id::new(4)?)),
+    ];
+    for (service, kind) in providers.iter_mut().zip(ProviderKind::ALL) {
+        let mut api = Api::default();
+        service.provision(&Plan::free(), &mut api)?;
+        assert_eq!(service.destination().kind, kind);
+        assert_eq!(service.summary().destination, service.destination());
+        assert_eq!(
+            api.created.contains(&Binding::Session),
+            kind == ProviderKind::OrbistManaged
+        );
+        service.health()?;
     }
     Ok(())
 }

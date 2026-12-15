@@ -15,6 +15,7 @@ pub struct MovePlan {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Phase {
+    Preflight,
     Copying,
     Paused,
     Verified,
@@ -35,6 +36,9 @@ pub struct Head {
 }
 pub trait Transfer {
     fn send(&mut self, chunks: &mut Vec<Chunk>) -> Result<(), Reason>;
+    fn activated(&mut self) -> Result<(), Reason> {
+        Ok(())
+    }
     fn fence(&mut self) -> Result<(), Reason> {
         Ok(())
     }
@@ -85,7 +89,7 @@ fn head(log: &[Chunk]) -> Head {
     let mut h = Sha256::new();
     for c in log {
         h.update(c.operation.0.to_be_bytes());
-        h.update(c.sealed.len().to_be_bytes());
+        h.update((c.sealed.len() as u64).to_be_bytes());
         h.update(&c.sealed);
     }
     Head {
@@ -139,6 +143,25 @@ impl State {
         }
         Ok(())
     }
+    fn preflight(&mut self, t: &Self, p: &MovePlan, access: &Access) -> Result<(), Reason> {
+        if t.writable || t.epoch >= p.epoch || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
+        {
+            return Err(Reason::Locked);
+        }
+        let bytes = self
+            .log
+            .iter()
+            .chain(&self.buffer)
+            .map(|c| c.sealed.len() as u64)
+            .sum::<u64>();
+        if bytes > access.capacity {
+            return Err(Reason::Full(Resource::Storage));
+        }
+        if self.journal.as_ref().is_none_or(|j| j.plan != *p) {
+            self.begin(p)?;
+        }
+        Ok(())
+    }
     fn begin(&mut self, p: &MovePlan) -> Result<(), Reason> {
         if !self.can_move() || p.base > self.log.len() as u64 {
             return Err(Reason::Locked);
@@ -151,7 +174,7 @@ impl State {
         }
         self.journal = Some(Move {
             plan: *p,
-            phase: Phase::Copying,
+            phase: Phase::Preflight,
             proof: head(&self.log),
         });
         Ok(())
@@ -290,6 +313,13 @@ impl Store {
         }
         Ok(p)
     }
+    pub fn receipt(&self, p: &MovePlan) -> Result<Option<Phase>, Reason> {
+        let state = self.load()?;
+        if state.activated == Some(*p) {
+            return Ok(Some(Phase::Active));
+        }
+        Ok(state.journal.filter(|j| j.plan == *p).map(|j| j.phase))
+    }
     pub fn advance(
         &self,
         target: &Self,
@@ -312,34 +342,41 @@ impl Store {
                 .is_some_and(|j| j.plan == *p && matches!(j.phase, Phase::Fenced | Phase::Active))
         {
             s.journal.as_mut().ok_or(Reason::Stale)?.phase = Phase::Active;
+            s.buffer.clear();
             Self::save(&source_tx, &s)?;
             source_tx.commit()?;
             return Ok(Phase::Active);
         }
-        if t.writable || t.epoch >= p.epoch || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
-        {
-            return Err(Reason::Locked);
-        }
-        let bytes = s
-            .log
-            .iter()
-            .chain(&s.buffer)
-            .map(|c| c.sealed.len() as u64)
-            .sum::<u64>();
-        if bytes > access.capacity {
-            return Err(Reason::Full(Resource::Storage));
-        }
-        let starting = s.journal.as_ref().is_none_or(|j| j.plan != *p);
-        if starting {
-            s.begin(p)?;
-        }
+        s.preflight(&t, p, access)?;
         let journal = s.journal.as_mut().ok_or(Reason::Stale)?;
         let phase = match journal.phase {
-            Phase::Copying if !starting => {
+            Phase::Preflight => {
+                let proof = head(&s.log);
+                Self::save(&source_tx, &s)?;
+                source_tx.commit()?;
+                let mut copy = s.log;
+                transfer.send(&mut copy)?;
+                if head(&copy) != proof {
+                    return Err(Reason::Corrupt);
+                }
+                t.staging = Some((*p, copy));
+                Self::save(&target_tx, &t)?;
+                target_tx.commit()?;
+                self.edit(|state| {
+                    let j = state.journal.as_mut().ok_or(Reason::Stale)?;
+                    if j.plan != *p || j.phase != Phase::Preflight {
+                        return Err(Reason::Stale);
+                    }
+                    j.phase = Phase::Copying;
+                    Ok(())
+                })?;
+                return Ok(Phase::Copying);
+            }
+            Phase::Copying => {
                 s.writable = false;
                 Phase::Paused
             }
-            Phase::Copying | Phase::Paused => {
+            Phase::Paused => {
                 let mut copy = s.log.clone();
                 transfer.send(&mut copy)?;
                 journal.proof = head(&s.log);
@@ -347,11 +384,7 @@ impl Store {
                     return Err(Reason::Corrupt);
                 }
                 t.staging = Some((*p, copy));
-                if starting {
-                    Phase::Copying
-                } else {
-                    Phase::Verified
-                }
+                Phase::Verified
             }
             Phase::Verified | Phase::Fenced => {
                 let (plan, copy) = t.staging.as_ref().ok_or(Reason::Corrupt)?;
@@ -383,6 +416,9 @@ impl Store {
         journal.phase = phase;
         Self::save(&target_tx, &t)?;
         target_tx.commit()?;
+        if phase == Phase::Active {
+            transfer.activated()?;
+        }
         Self::save(&source_tx, &s)?;
         source_tx.commit()?;
         Ok(phase)
@@ -390,7 +426,11 @@ impl Store {
     pub fn abort(&self, target: &Self, p: &MovePlan) -> Result<(), Reason> {
         self.edit(|s| {
             let j = s.journal.as_mut().ok_or(Reason::Stale)?;
-            if j.plan != *p || !matches!(j.phase, Phase::Copying | Phase::Paused | Phase::Verified)
+            if j.plan != *p
+                || !matches!(
+                    j.phase,
+                    Phase::Preflight | Phase::Copying | Phase::Paused | Phase::Verified
+                )
             {
                 return Err(Reason::Locked);
             }

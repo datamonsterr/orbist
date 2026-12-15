@@ -6,6 +6,8 @@ Local clients talk to it over `local.sock` in the state directory. The socket is
 
 The service handles device sessions, local requests and agent reports on one task, so only one of them changes the home at a time. A slow device session delays local requests until the session timeout.
 
+The desktop is a client. It connects to the service on this computer and otherwise starts `orbist --headless`, on the configured tailnet node or else on a loopback node. It reads settings with `Records` and writes them with `Apply`, which names the engine's settings operations and is refused unless it carries the revision that was read. Secrets, device revocation, sign-ins and integrations have their own requests, and `Apply` cannot reach them. The remaining settings writes move to typed requests later.
+
 Pending approvals are stored with the home. A restarted agent that asks for the same thing gets the same approval, and a decision made while no agent waits applies once to the next matching ask.
 
 The Unix socket limits the service to Linux and macOS. Windows would need a named pipe.

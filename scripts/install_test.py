@@ -44,6 +44,9 @@ class Installer(unittest.TestCase):
         self.target = self.prefix / "bin" / NAME
         self.env = dict(os.environ, HOME=str(self.root), LOCALAPPDATA=str(self.root))
         self.env.pop("ORBIST_MANIFEST_URL", None)
+        if WINDOWS:
+            # Let powershell.exe build its default module path even when launched from pwsh.
+            self.env.pop("PSMODULEPATH", None)
 
     def release(self, body=b"new build", version="v1.2.3", channel="stable", extra=(), name=NAME):
         self.artifact = self.root / ("orbist.zip" if WINDOWS else "orbist.tar.gz")

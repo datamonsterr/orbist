@@ -6,6 +6,7 @@ use std::{
 
 use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::{PeerIdentity, QUOTA_READER, Refusal};
+use orbist_remote::usage::{TokenCounts, UsageEvent};
 use serde::{Deserialize, Serialize};
 
 use super::effects::effect;
@@ -94,6 +95,8 @@ struct Ledger {
     price: Option<u64>,
     #[serde(default)]
     stamps: BTreeMap<String, Stamp>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    token_breakdowns: BTreeMap<String, TokenCounts>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -383,6 +386,67 @@ pub fn unresolved_usage(
     Ok(ledger(journal, account)?.unresolved.into_iter().collect())
 }
 
+const PICO_PER_MICRO: u64 = 1_000_000;
+
+pub fn record_token_usage(
+    journal: &mut impl Durable,
+    account: &str,
+    id: &str,
+    event: &UsageEvent,
+    at: u64,
+) -> Result<bool, ReplicaError> {
+    let confirmed = effect(journal, id)?.is_some_and(|record| record.result.is_some());
+    let mut ledger = ledger(journal, account)?;
+    if ledger.charges.iter().any(|known| known == id) {
+        return Ok(false);
+    }
+    match (confirmed, event.tokens) {
+        (true, Some(counts)) => {
+            let total = counts.total_tokens();
+            if !charge_once(&mut ledger, id, total, at) {
+                return Ok(false);
+            }
+            ledger.token_breakdowns.insert(id.to_owned(), counts);
+            if let Some(reported_pico) = event.reported_cost_pico {
+                ledger.stamps.insert(
+                    id.to_owned(),
+                    Stamp {
+                        at,
+                        money: Some(reported_pico / PICO_PER_MICRO),
+                    },
+                );
+            }
+            store(journal, account, &ledger)?;
+            Ok(true)
+        }
+        _ => {
+            if ledger.unresolved.insert(id.to_owned()) {
+                store(journal, account, &ledger)?;
+            }
+            Ok(false)
+        }
+    }
+}
+
+pub fn token_breakdown(
+    journal: &impl Durable,
+    account: &str,
+    id: &str,
+) -> Result<Option<TokenCounts>, ReplicaError> {
+    Ok(ledger(journal, account)?.token_breakdowns.get(id).copied())
+}
+
+pub fn account_token_totals(
+    journal: &impl Durable,
+    account: &str,
+) -> Result<TokenCounts, ReplicaError> {
+    let mut totals = TokenCounts::default();
+    for counts in ledger(journal, account)?.token_breakdowns.values() {
+        totals.add_assign(counts);
+    }
+    Ok(totals)
+}
+
 pub(crate) fn costs(journal: &impl Durable, account: &str) -> Result<Vec<u64>, ReplicaError> {
     Ok(ledger(journal, account)?.costs)
 }
@@ -499,4 +563,110 @@ pub fn record_system1(
     );
     store(journal, &op.account, &ledger)?;
     Ok(true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::execution::effects::{ExternalService, invoke};
+    use orbist_domain::recovery::EffectOutcome;
+    use orbist_remote::usage::CodexUsage;
+    use orbist_store::Store;
+
+    struct Confirmed;
+
+    impl ExternalService for Confirmed {
+        fn invoke(&mut self, _effect: &str, _operation: &str) -> Option<String> {
+            Some("ok".to_owned())
+        }
+
+        fn reconcile(&mut self, _effect: &str) -> (EffectOutcome, Option<String>) {
+            (EffectOutcome::Confirmed, Some("ok".to_owned()))
+        }
+    }
+
+    #[test]
+    fn record_token_usage_splits_cache_prevents_duplicates_and_refuses_estimate_billing()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let path = dir.path().join("orbist.redb");
+        {
+            let mut journal = Store::open(&path)?;
+            reset_allowance(&mut journal, "pro", 10_000)?;
+            invoke(&mut journal, &mut Confirmed, "eff-reported", "turn")?;
+            invoke(&mut journal, &mut Confirmed, "eff-estimated", "turn")?;
+
+            let reported_counts = TokenCounts::from(CodexUsage {
+                input_tokens: 1000,
+                cached_input_tokens: 400,
+                cache_write_input_tokens: 100,
+                output_tokens: 200,
+                reasoning_output_tokens: 50,
+                total_tokens: Some(1200),
+            });
+            let reported_event = UsageEvent {
+                tokens: Some(reported_counts),
+                reported_cost_pico: Some(25_000_000),
+                estimated_cost_pico: Some(99_000_000),
+            };
+            assert!(record_token_usage(
+                &mut journal,
+                "pro",
+                "eff-reported",
+                &reported_event,
+                100
+            )?);
+            assert!(!record_token_usage(
+                &mut journal,
+                "pro",
+                "eff-reported",
+                &reported_event,
+                101
+            )?);
+
+            let estimated_only = UsageEvent {
+                tokens: TokenCounts::claude(100, 300, Some(50), None, None, 50, 0),
+                reported_cost_pico: None,
+                estimated_cost_pico: Some(40_000_000),
+            };
+            assert!(record_token_usage(
+                &mut journal,
+                "pro",
+                "eff-estimated",
+                &estimated_only,
+                200
+            )?);
+
+            assert!(!record_token_usage(
+                &mut journal,
+                "pro",
+                "eff-unconfirmed",
+                &reported_event,
+                300
+            )?);
+        }
+
+        let reopened = Store::open(&path)?;
+        assert_eq!(allowance(&reopened, "pro")?, Allowance::Fresh(8300));
+        assert_eq!(unresolved_usage(&reopened, "pro")?, ["eff-unconfirmed"]);
+        let saved = ledger(&reopened, "pro")?;
+        assert_eq!(
+            saved.stamps.get("eff-reported").and_then(|s| s.money),
+            Some(25)
+        );
+        assert_eq!(
+            saved.stamps.get("eff-estimated").and_then(|s| s.money),
+            None
+        );
+        let split = token_breakdown(&reopened, "pro", "eff-reported")?.ok_or("missing split")?;
+        assert_eq!(split.input_tokens, 500);
+        assert_eq!(split.cache_read_tokens, 400);
+        assert_eq!(split.cache_write_tokens, 100);
+        let totals = account_token_totals(&reopened, "pro")?;
+        assert_eq!(totals.input_tokens, 600);
+        assert_eq!(totals.cache_read_tokens, 700);
+        assert_eq!(totals.cache_write_tokens, 150);
+        assert_eq!(totals.total_tokens(), 1700);
+        Ok(())
+    }
 }

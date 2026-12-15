@@ -2,7 +2,7 @@ use std::collections::{VecDeque, hash_map::RandomState};
 use std::hash::{BuildHasher, Hash};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, Condvar, LazyLock, Mutex, PoisonError};
 use std::time::SystemTime;
 use tokio::sync::OnceCell;
 
@@ -16,6 +16,7 @@ pub struct Executable {
 }
 
 impl Executable {
+    #[must_use]
     pub fn read(path: &Path) -> Option<Self> {
         if !path.is_absolute() {
             return None;
@@ -68,6 +69,7 @@ struct Entry<T> {
 pub struct VersionCache<T>(Mutex<VecDeque<Entry<T>>>);
 
 impl<T: Clone> VersionCache<T> {
+    #[must_use]
     pub const fn empty() -> Self {
         Self(Mutex::new(VecDeque::new()))
     }
@@ -86,7 +88,7 @@ impl<T: Clone> VersionCache<T> {
             return probe.await;
         };
         let slot = {
-            let mut entries = self.0.lock().unwrap_or_else(|e| e.into_inner());
+            let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
             if let Some(hit) = entries
                 .iter()
                 .find(|e| e.binary == binary && e.context == context)
@@ -123,6 +125,131 @@ impl<T: Clone> VersionCache<T> {
     }
 }
 
+enum SyncState<T> {
+    Empty,
+    Running,
+    Ready(T),
+}
+
+struct SyncSlot<T> {
+    state: Mutex<SyncState<T>>,
+    ready: Condvar,
+}
+
+impl<T> SyncSlot<T> {
+    fn new() -> Self {
+        Self {
+            state: Mutex::new(SyncState::Empty),
+            ready: Condvar::new(),
+        }
+    }
+}
+
+struct RunningGuard<'a, T> {
+    slot: &'a SyncSlot<T>,
+    active: bool,
+}
+
+impl<T> Drop for RunningGuard<'_, T> {
+    fn drop(&mut self) {
+        if self.active {
+            let mut state = self
+                .slot
+                .state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+            if matches!(*state, SyncState::Running) {
+                *state = SyncState::Empty;
+            }
+            self.slot.ready.notify_all();
+        }
+    }
+}
+
+struct SyncEntry<T> {
+    binary: Executable,
+    context: u64,
+    result: Arc<SyncSlot<T>>,
+}
+
+pub struct SyncVersionCache<T>(Mutex<VecDeque<SyncEntry<T>>>);
+
+impl<T: Clone> SyncVersionCache<T> {
+    #[must_use]
+    pub const fn empty() -> Self {
+        Self(Mutex::new(VecDeque::new()))
+    }
+
+    pub fn probe<E: Clone>(
+        &self,
+        resolve: impl Fn() -> Option<PathBuf>,
+        context: impl Hash,
+        changed: E,
+        probe: impl FnOnce() -> Result<T, E>,
+    ) -> Result<T, E> {
+        static SALT: LazyLock<RandomState> = LazyLock::new(RandomState::new);
+        let context = SALT.hash_one(context);
+        let fingerprint = || resolve().as_deref().and_then(Executable::read);
+        let Some(binary) = fingerprint() else {
+            return probe();
+        };
+        let slot = {
+            let mut entries = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(hit) = entries
+                .iter()
+                .find(|e| e.binary == binary && e.context == context)
+            {
+                hit.result.clone()
+            } else {
+                if entries.len() >= 32 {
+                    entries.pop_front();
+                }
+                let result = Arc::new(SyncSlot::new());
+                entries.push_back(SyncEntry {
+                    binary: binary.clone(),
+                    context,
+                    result: result.clone(),
+                });
+                result
+            }
+        };
+        let answer = loop {
+            let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+            match &*state {
+                SyncState::Ready(value) => break value.clone(),
+                SyncState::Running => {
+                    let _guard = slot
+                        .ready
+                        .wait(state)
+                        .unwrap_or_else(PoisonError::into_inner);
+                }
+                SyncState::Empty => {
+                    *state = SyncState::Running;
+                    drop(state);
+                    let mut guard = RunningGuard {
+                        slot: &slot,
+                        active: true,
+                    };
+                    let value = probe()?;
+                    if fingerprint().as_ref() != Some(&binary) {
+                        return Err(changed);
+                    }
+                    let mut state = slot.state.lock().unwrap_or_else(PoisonError::into_inner);
+                    *state = SyncState::Ready(value.clone());
+                    guard.active = false;
+                    slot.ready.notify_all();
+                    break value;
+                }
+            }
+        };
+        if fingerprint().as_ref() == Some(&binary) {
+            Ok(answer)
+        } else {
+            Err(changed)
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -131,7 +258,10 @@ mod tests {
     async fn replacement_during_probe_fails_closed_and_does_not_poison_the_retry()
     -> std::io::Result<()> {
         use std::io::Write;
-        let path = std::env::temp_dir().join(format!("orbist-probe-{}", std::process::id()));
+        let path = std::env::temp_dir().join(format!("orbist-probe-async-{}", std::process::id()));
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+        }
         let mut file = std::fs::File::create_new(&path)?;
         file.write_all(b"\x7fELFold")?;
         file.flush()?;
@@ -171,5 +301,45 @@ mod tests {
         );
         assert_eq!((first, second), (Ok(42), Ok(42)));
         Ok(())
+    }
+
+    #[test]
+    fn sync_replacement_during_probe_fails_closed_and_does_not_poison_retry() -> std::io::Result<()>
+    {
+        use std::io::Write;
+        let path = std::env::temp_dir().join(format!("orbist-probe-sync-{}", std::process::id()));
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+        }
+        let mut file = std::fs::File::create_new(&path)?;
+        file.write_all(b"\x7fELFold")?;
+        file.flush()?;
+        let resolve = || Some(path.clone());
+        let cache = SyncVersionCache::empty();
+        let changed = cache.probe(resolve, (), std::io::ErrorKind::InvalidData, || {
+            file.write_all(b" new version").map_err(|err| err.kind())?;
+            Ok(1)
+        });
+        assert_eq!(changed, Err(std::io::ErrorKind::InvalidData));
+        assert_eq!(cache.probe(resolve, (), (), || Err(())), Err(()));
+        assert_eq!(cache.probe(resolve, (), (), || Ok(2)), Ok(2));
+        assert_eq!(cache.probe(resolve, (), (), || Ok(3)), Ok(2));
+        assert_eq!(cache.probe(resolve, 1, (), || Ok(4)), Ok(4));
+        drop(file);
+        std::fs::remove_file(path)
+    }
+
+    #[test]
+    fn sync_scripts_are_never_cached() -> std::io::Result<()> {
+        let path = std::env::temp_dir().join(format!("orbist-probe-script-{}", std::process::id()));
+        if path.exists() {
+            std::fs::remove_file(&path)?;
+        }
+        std::fs::write(&path, b"#!/bin/sh\necho 1.0\n")?;
+        let resolve = || Some(path.clone());
+        let cache = SyncVersionCache::empty();
+        assert_eq!(cache.probe(resolve, (), (), || Ok(1)), Ok(1));
+        assert_eq!(cache.probe(resolve, (), (), || Ok(2)), Ok(2));
+        std::fs::remove_file(path)
     }
 }

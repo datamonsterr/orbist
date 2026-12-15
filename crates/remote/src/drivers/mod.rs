@@ -1,9 +1,9 @@
 pub mod version_cache;
 
 use ring::digest::{SHA256, digest};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Workspace {
     pub repo: Option<String>,
@@ -11,14 +11,14 @@ pub struct Workspace {
     pub worktree_path: Option<String>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ExecutionLocation {
     Local,
     Cloud,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppliedRuntime {
     pub config_revision: u64,
@@ -35,7 +35,7 @@ pub struct AppliedRuntime {
     pub workspace: Option<Workspace>,
 }
 
-#[derive(Clone, Debug, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RuntimeStamp {
     #[serde(flatten)]
@@ -46,7 +46,16 @@ pub struct RuntimeStamp {
     stamped_at: String,
 }
 
+fn trim_non_empty(value: Option<String>) -> Option<String> {
+    value
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 impl RuntimeStamp {
+    #[must_use]
     pub fn capture(
         mut applied: AppliedRuntime,
         account: Option<&str>,
@@ -54,13 +63,19 @@ impl RuntimeStamp {
         native_session_ref: Option<String>,
         stamped_at: String,
     ) -> Self {
-        for field in [&mut applied.cli_version, &mut applied.display_name] {
-            *field = field
-                .as_deref()
-                .map(str::trim)
-                .filter(|s| !s.is_empty())
-                .map(str::to_owned);
-        }
+        applied.cli_version = trim_non_empty(applied.cli_version);
+        applied.display_name = trim_non_empty(applied.display_name);
+        applied.machine_label = trim_non_empty(applied.machine_label);
+        applied.workspace = applied.workspace.and_then(|mut workspace| {
+            workspace.repo = trim_non_empty(workspace.repo);
+            workspace.branch = trim_non_empty(workspace.branch);
+            workspace.worktree_path = trim_non_empty(workspace.worktree_path);
+            (workspace.repo.is_some()
+                || workspace.branch.is_some()
+                || workspace.worktree_path.is_some())
+            .then_some(workspace)
+        });
+        let native_session_ref = trim_non_empty(native_session_ref);
         let auth_label = account.map(str::trim).filter(|s| !s.is_empty()).map(|id| {
             let hash = digest(&SHA256, id.as_bytes());
             let [a, b, c, d, ..] = *hash.as_ref() else {
@@ -77,14 +92,32 @@ impl RuntimeStamp {
         }
     }
 
+    #[must_use]
     pub fn applied(&self) -> &AppliedRuntime {
         &self.applied
     }
 
+    #[must_use]
     pub fn auth_label(&self) -> Option<&str> {
         self.auth_label.as_deref()
     }
 
+    #[must_use]
+    pub fn thread_id(&self) -> &str {
+        &self.thread_id
+    }
+
+    #[must_use]
+    pub fn native_session_ref(&self) -> Option<&str> {
+        self.native_session_ref.as_deref()
+    }
+
+    #[must_use]
+    pub fn stamped_at(&self) -> &str {
+        &self.stamped_at
+    }
+
+    #[must_use]
     pub fn format_runtime_short(&self) -> String {
         let run = &self.applied;
         let name = run.display_name.as_ref().unwrap_or(&run.driver);

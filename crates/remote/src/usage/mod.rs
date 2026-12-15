@@ -1,4 +1,9 @@
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+use std::collections::HashMap;
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct TokenCounts {
     pub input_tokens: u64,
     pub cache_read_tokens: u64,
@@ -7,7 +12,8 @@ pub struct TokenCounts {
     pub reasoning_tokens: u64,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CodexUsage {
     pub input_tokens: u64,
     pub cached_input_tokens: u64,
@@ -49,6 +55,7 @@ impl From<CodexUsage> for TokenCounts {
 }
 
 impl TokenCounts {
+    #[must_use]
     pub fn claude(
         input_tokens: u64,
         cache_read_tokens: u64,
@@ -76,28 +83,45 @@ impl TokenCounts {
         })
     }
 
+    #[must_use]
+    pub fn is_zero(&self) -> bool {
+        self.input_tokens == 0
+            && self.cache_read_tokens == 0
+            && self.cache_write_tokens == 0
+            && self.output_tokens == 0
+            && self.reasoning_tokens == 0
+    }
+
+    #[must_use]
     pub fn total_input_tokens(&self) -> u64 {
         self.input_tokens
             .saturating_add(self.cache_read_tokens)
             .saturating_add(self.cache_write_tokens)
     }
 
+    #[must_use]
     pub fn total_output_tokens(&self) -> u64 {
         self.output_tokens.saturating_add(self.reasoning_tokens)
     }
 
+    #[must_use]
     pub fn total_tokens(&self) -> u64 {
         self.total_input_tokens()
             .saturating_add(self.total_output_tokens())
     }
 
+    #[must_use]
     pub fn cache_hit_rate(&self) -> f64 {
         let total_input = self.total_input_tokens();
         if total_input == 0 {
-            0.0
-        } else {
-            (self.cache_read_tokens as f64 / total_input as f64).clamp(0.0, 1.0)
+            return 0.0;
         }
+        let shift = (u64::BITS - total_input.leading_zeros()).saturating_sub(u32::BITS);
+        let numerator = u32::try_from(self.cache_read_tokens >> shift).unwrap_or(u32::MAX);
+        let denominator = u32::try_from(total_input >> shift)
+            .unwrap_or(u32::MAX)
+            .max(1);
+        (f64::from(numerator) / f64::from(denominator)).clamp(0.0, 1.0)
     }
 
     pub fn add_assign(&mut self, other: &Self) {
@@ -121,14 +145,113 @@ impl TokenCounts {
     }
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CodexSnapshotTracker {
+    last_totals: Option<CodexUsage>,
+}
+
+impl CodexSnapshotTracker {
+    #[must_use]
+    pub fn record_snapshot(
+        &mut self,
+        total_usage: Option<CodexUsage>,
+        last_usage: Option<CodexUsage>,
+    ) -> Option<TokenCounts> {
+        let delta = if let Some(total) = total_usage {
+            let computed = match self.last_totals {
+                Some(prev) if prev == total => return None,
+                Some(prev)
+                    if total.input_tokens >= prev.input_tokens
+                        && total.cached_input_tokens >= prev.cached_input_tokens
+                        && total.cache_write_input_tokens >= prev.cache_write_input_tokens
+                        && total.output_tokens >= prev.output_tokens
+                        && total.reasoning_output_tokens >= prev.reasoning_output_tokens =>
+                {
+                    CodexUsage {
+                        input_tokens: total.input_tokens - prev.input_tokens,
+                        cached_input_tokens: total.cached_input_tokens - prev.cached_input_tokens,
+                        cache_write_input_tokens: total.cache_write_input_tokens
+                            - prev.cache_write_input_tokens,
+                        output_tokens: total.output_tokens - prev.output_tokens,
+                        reasoning_output_tokens: total.reasoning_output_tokens
+                            - prev.reasoning_output_tokens,
+                        total_tokens: match (total.total_tokens, prev.total_tokens) {
+                            (Some(curr), Some(prior)) => Some(curr.saturating_sub(prior)),
+                            _ => None,
+                        },
+                    }
+                }
+                Some(_) => last_usage.unwrap_or(total),
+                None => total,
+            };
+            self.last_totals = Some(total);
+            computed
+        } else {
+            last_usage?
+        };
+        let counts = TokenCounts::from(delta);
+        (!counts.is_zero()).then_some(counts)
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UsageEvent {
     pub tokens: Option<TokenCounts>,
     pub reported_cost_pico: Option<u64>,
     pub estimated_cost_pico: Option<u64>,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+impl UsageEvent {
+    pub fn merge_duplicate(&mut self, other: &Self) {
+        match (&mut self.tokens, other.tokens) {
+            (Some(current), Some(next)) => current.merge_max(&next),
+            (None, Some(next)) => self.tokens = Some(next),
+            _ => {}
+        }
+        self.reported_cost_pico = match (self.reported_cost_pico, other.reported_cost_pico) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+        self.estimated_cost_pico = match (self.estimated_cost_pico, other.estimated_cost_pico) {
+            (Some(a), Some(b)) => Some(a.max(b)),
+            (a, b) => a.or(b),
+        };
+    }
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SnapshotEvent {
+    pub provider: String,
+    pub dedup_key: Option<String>,
+    pub event: UsageEvent,
+}
+
+#[must_use]
+pub fn deduplicate_events(events: &[SnapshotEvent]) -> Vec<UsageEvent> {
+    let mut out: Vec<UsageEvent> = Vec::with_capacity(events.len());
+    let mut seen: HashMap<(&str, &str), usize> = HashMap::new();
+    for item in events {
+        if let Some(key) = item.dedup_key.as_deref().filter(|s| !s.is_empty()) {
+            let lookup = (item.provider.as_str(), key);
+            if let Some(&idx) = seen.get(&lookup) {
+                out[idx].merge_duplicate(&item.event);
+            } else {
+                let idx = out.len();
+                out.push(item.event);
+                seen.insert(lookup, idx);
+            }
+        } else {
+            out.push(item.event);
+        }
+    }
+    out
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct UsageAggregate {
     pub tokens: Option<TokenCounts>,
     pub reported_cost_pico: Option<u64>,
@@ -137,6 +260,7 @@ pub struct UsageAggregate {
 }
 
 impl UsageAggregate {
+    #[must_use]
     pub fn effective_cost_pico(&self) -> Option<u64> {
         if self.unpriced_event_count > 0 {
             return None;
@@ -146,8 +270,17 @@ impl UsageAggregate {
             (a, b) => a.or(b),
         }
     }
+
+    #[must_use]
+    pub fn billed_cost_pico(&self) -> Option<u64> {
+        if self.unpriced_event_count > 0 || self.estimated_cost_pico.is_some() {
+            return None;
+        }
+        self.reported_cost_pico
+    }
 }
 
+#[must_use]
 pub fn aggregate(events: &[UsageEvent]) -> UsageAggregate {
     let mut totals = UsageAggregate {
         tokens: (!events.is_empty()).then(TokenCounts::default),

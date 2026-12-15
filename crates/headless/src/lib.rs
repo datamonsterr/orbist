@@ -3,6 +3,7 @@ mod local;
 mod loopback;
 mod mcp;
 mod phone;
+pub mod proxy;
 mod remote;
 mod run;
 mod service;

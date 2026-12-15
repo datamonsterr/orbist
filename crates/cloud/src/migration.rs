@@ -459,7 +459,7 @@ impl Store {
                 return Err(Reason::Corrupt);
             }
             if !s.verified.contains(&id) {
-                s.verified.push(id)
+                s.verified.push(id);
             }
             Ok(())
         })
@@ -499,5 +499,29 @@ impl Store {
             Ok(())
         })?;
         Ok(removed)
+    }
+}
+
+impl Store {
+    pub fn publish(
+        &self,
+        destination: Destination,
+        workspace: Id,
+        authority: u64,
+        operation: Id,
+        sealed: &[u8],
+    ) -> Result<(), Reason> {
+        self.edit(|s| {
+            if s.workspace != workspace
+                || s.destination != destination
+                || !s.writable
+                || s.epoch != authority
+                || !s.can_move()
+            {
+                return Err(Reason::Stale);
+            }
+            s.append(operation, sealed, false)
+        })?;
+        self.confirm_copy(operation, sealed)
     }
 }

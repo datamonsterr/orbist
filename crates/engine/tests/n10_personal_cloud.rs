@@ -67,7 +67,16 @@ fn encrypted_categories() -> Test {
     let mut sync = Sync::new(Destination::default(), Id::default());
     let source: Vec<_> = DEFAULT_CATEGORIES
         .iter()
-        .map(|&category| (category, json!({"name":"planted-value"})))
+        .map(|&category| {
+            (
+                category,
+                if category == Category::Checkpoints {
+                    json!({"objective":"planted-value"})
+                } else {
+                    json!({"name":"planted-value"})
+                },
+            )
+        })
         .collect();
     let store = Store::create(
         &dir.path().join("provider"),
@@ -161,5 +170,49 @@ fn secret_consent() -> Test {
     assert_eq!(&*first.unwrap_secret(bytes)?, b"planted-secret");
     policy.secret = None;
     assert!(policy.send_secret(&staged, dest).is_err());
+    Ok(())
+}
+
+#[test]
+fn stalled_copy_keeps_previous_receipt() -> Test {
+    let dir = tempfile::tempdir()?;
+    let kit = PrivateKey::generate();
+    let mut keys = Custody::new(Id::default(), kit.public());
+    let mut sync = Sync::new(Destination::default(), Id::default());
+    let store = Store::create(
+        &dir.path().join("copies"),
+        Destination::default(),
+        Id::default(),
+    )?;
+    let mut service = Service::default();
+    let source = [(Category::Preferences, json!({"name":"value"}))];
+    let scrub = Scrubber::new([])?;
+    sync.stage(&keys, Id::new(1)?, &source, &scrub)?;
+    sync.retry(&keys, &service, &store, 20)?;
+    sync.stage(&keys, Id::new(2)?, &source, &scrub)?;
+    service.limits = Service::new(Destination {
+        kind: ProviderKind::OrbistManaged,
+        ..Destination::default()
+    })
+    .limits;
+    for limit in &mut service.limits {
+        limit.limit = 0;
+    }
+    assert_eq!(
+        sync.retry(&keys, &service, &store, 30),
+        Err(Reason::Full(Resource::Storage))
+    );
+    assert_eq!(sync.last(), Some((1, 20)));
+    assert_eq!(sync.stalled, Some(Reason::Full(Resource::Storage)));
+    service.limits.clear();
+    sync.retry(&keys, &service, &store, 40)?;
+    assert_eq!(sync.last(), Some((2, 40)));
+    assert!(sync.pending_bytes().is_none());
+    let peer = PrivateKey::generate();
+    keys.authorize(peer.public())?;
+    sync.stage(&keys, Id::new(3)?, &source, &scrub)?;
+    keys.revoke(peer.public())?;
+    assert_eq!(sync.retry(&keys, &service, &store, 50), Err(Reason::Stale));
+    assert!(store.read(Id::new(3)?).is_err());
     Ok(())
 }

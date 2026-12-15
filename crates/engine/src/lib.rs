@@ -2,6 +2,7 @@ mod context;
 pub mod desktop;
 pub mod diagnostics;
 pub mod execution;
+pub mod personal_cloud;
 mod journal;
 pub mod work;
 

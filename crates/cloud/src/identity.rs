@@ -33,6 +33,7 @@ pub struct IdentityView {
     pub locked: Vec<Id>,
 }
 
+#[derive(Clone, Copy)]
 pub enum SignIn {
     Skip,
     Provider(Issuer),

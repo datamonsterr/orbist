@@ -320,3 +320,13 @@ impl HighWater {
         Ok(data)
     }
 }
+
+impl Custody {
+    pub fn verify_pending(&self, revision: u64, bytes: &[u8]) -> Result<(), Reason> {
+        let (header, _) = self.pin().verify(bytes)?;
+        if header.epoch != self.epoch || header.revision != revision {
+            return Err(Reason::Stale);
+        }
+        Ok(())
+    }
+}

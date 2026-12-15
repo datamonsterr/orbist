@@ -1,0 +1,137 @@
+#!/usr/bin/env python3
+"""Interactive / scripted device setup for Redmi Note 14 (USB / Tailscale / Wi-Fi) and future iOS."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from lib import config, driver  # noqa: E402
+
+REDMI_GUIDE = """
+Redmi Note 14 (Xiaomi HyperOS / MIUI) USB & Wireless Setup:
+1. On phone: Settings -> About phone -> tap 'OS version' / 'MIUI version' 7 times to enable Developer options.
+2. Settings -> Additional settings -> Developer options:
+   - Enable 'USB debugging'
+   - Enable 'Install via USB'  (required on Xiaomi/Redmi to install debug APKs via adb)
+   - Enable 'USB debugging (Security settings)'  (required on Xiaomi/Redmi so adb/uiautomator can tap & type!)
+3. Plug USB data cable into laptop -> select 'File Transfer (MTP)' -> tap 'Always allow from this computer'.
+4. Optional wireless/Tailscale handoff (once plugged in via USB):
+   .agents/skills/mobile-test/scripts/setup-device android --enable-tcpip
+   Then unplug USB and run over Tailscale (100.91.255.106:5555) or LAN Wi-Fi!
+Note on Bluetooth:
+   Android ADB does not run natively over Bluetooth. Use USB (fastest; supports `adb reverse` with zero
+   firewall setup) or Wi-Fi / Tailscale TCP-IP. If Wi-Fi is unavailable, enable Bluetooth tethering (PAN)
+   on the phone and connect via `adb connect <bt-pan-ip>:5555` after `--enable-tcpip`.
+""".strip()
+
+IOS_GUIDE = """
+Future iOS Real Device Setup (iPhone / iPad on iOS 18+):
+1. Hardware/host requirement: iOS real-device builds & XCUITest/CoreDevice automation require a macOS host
+   with Xcode 27.1+ (Orbist Linux host can probe USB via `usbmuxd`/`libimobiledevice`, but cannot sign/run XCUITest).
+2. On the iPhone:
+   - Settings -> Privacy & Security -> Developer Mode -> ON (reboot).
+   - Connect via USB cable to Mac -> tap 'Trust This Computer'.
+3. On the Mac (one-time):
+   - Install Node 22.12+ and `npm install -g agent-device`
+   - Set signing env vars for AgentDeviceRunner + Orbist (`dev.orbist.ios`):
+       export AGENT_DEVICE_IOS_TEAM_ID=<YOUR_APPLE_TEAM_ID>
+       export AGENT_DEVICE_IOS_BUNDLE_ID=dev.orbist.ios.runner
+   - Verify: `agent-device devices --platform ios`
+4. Run the SAME Orbist mobile automation suite against the iPhone:
+   - Directly on Mac:
+       .agents/skills/mobile-test/scripts/run --platform ios
+   - Or remotely from this Linux ThinkBook over SSH:
+       ORBIST_IOS_MAC_HOST=<mac-ssh-host> .agents/skills/mobile-test/scripts/run --platform ios
+""".strip()
+
+
+def setup_android(args: argparse.Namespace) -> None:
+    adb = config.find_adb()
+    if not adb:
+        print("ERROR: adb not found. Run `.agents/skills/mobile-test/scripts/doctor`.", file=sys.stderr)
+        sys.exit(1)
+
+    if args.pair:
+        if not args.pair_code:
+            print("ERROR: --pair <ip:port> requires --pair-code <6-digit-code>", file=sys.stderr)
+            sys.exit(2)
+        res = config.run_cmd([adb, "pair", args.pair, args.pair_code], timeout=20)
+        print(res["stdout"] or res["stderr"])
+        if res["exit_code"] != 0:
+            sys.exit(res["exit_code"])
+
+    if args.connect:
+        res = config.run_cmd([adb, "connect", args.connect], timeout=15)
+        print(res["stdout"] or res["stderr"])
+
+    devices = driver.list_adb_devices(adb)
+    ready = [d for d in devices if d["state"] == "device"]
+    if not ready:
+        print("No authorized Android device detected yet.\n")
+        print(REDMI_GUIDE)
+        sys.exit(1)
+
+    target = args.serial or ready[0]["serial"]
+    drv = driver.AndroidDriver(target, adb)
+    info = drv.info()
+    print(
+        f"Connected: {info.get('manufacturer')} {info.get('model')} "
+        f"(Android {info.get('android_release')}, SDK {info.get('sdk_int')}, ABI {info.get('abi')}, "
+        f"serial={drv.serial}, transport={drv.transport}, viewport={info['viewport']['width']}x{info['viewport']['height']})"
+    )
+
+    if args.keep_awake:
+        drv.wake_and_keep_awake()
+        print("Enabled stay-awake while charging over USB.")
+
+    if args.enable_tcpip:
+        if drv.transport != "usb":
+            print(f"Device {drv.serial} is already connected over TCP-IP.")
+        else:
+            endpoint = drv.enable_tcpip(args.port)
+            print(f"Enabled ADB TCP-IP on port {args.port}.")
+            print(f"  LAN connect:       adb connect {endpoint}")
+            print(f"  Tailscale connect: adb connect {config.phone_addr().split(':')[0]}:{args.port}")
+
+
+def setup_ios(args: argparse.Namespace) -> None:
+    devs = driver.probe_ios_devices(mac_host=args.mac_host)
+    if devs:
+        print("Detected iOS device(s):")
+        for d in devs:
+            print(f"  - {d['name']} (udid={d['udid']}, mode={d['mode']}, host={d['host']})")
+    else:
+        print("No iOS device/simulator detected right now.\n")
+        print(IOS_GUIDE)
+
+
+def main(argv: list[str] | None = None) -> None:
+    p = argparse.ArgumentParser(prog="mobile-test/setup-device")
+    sub = p.add_subparsers(dest="target", required=True)
+
+    p_and = sub.add_parser("android", help="Verify & configure Redmi Note 14 over USB or Tailscale/Wi-Fi")
+    p_and.add_argument("--serial", help="Specific adb serial")
+    p_and.add_argument("--connect", help="Connect to TCP-IP endpoint (e.g. 100.91.255.106:5555)")
+    p_and.add_argument("--pair", help="Android 11+ Wireless Debugging pairing ip:port")
+    p_and.add_argument("--pair-code", help="6-digit pairing code from Wireless Debugging")
+    p_and.add_argument("--enable-tcpip", action="store_true", help="Switch USB-connected phone to adb tcpip 5555")
+    p_and.add_argument("--port", type=int, default=5555)
+    p_and.add_argument("--keep-awake", action="store_true", help="Wake screen and keep awake while on USB")
+
+    p_ios = sub.add_parser("ios", help="Probe iOS devices and print macOS/Xcode real-device setup guide")
+    p_ios.add_argument("--mac-host", help="Optional SSH macOS build/test host (or set ORBIST_IOS_MAC_HOST)")
+
+    args = p.parse_args(argv)
+    if args.target == "android":
+        setup_android(args)
+    else:
+        setup_ios(args)
+
+
+if __name__ == "__main__":
+    main()

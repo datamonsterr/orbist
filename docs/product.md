@@ -82,7 +82,7 @@ Verify managed policy strictest-wins, upstream harness limits, pre/post hooks, e
 Spend one-time approval once and require a fresh decision for changed scope, inputs or destination.
 A mismatched MCP command revision cannot create an Always allow grant.
 Reject disallowed actions before execution and redact credentials from logs, diagnostics, timelines, parity fixtures and cards.
-Verify diagnostics preview and sharing controls, disclosure for audit/usage/feedback destinations, and data sent to phone push and third-party providers against the baseline.
+Recheck the approving device’s enrollment before sending queued diagnostics, including after restart. Verify diagnostics preview and sharing controls, disclosure for audit/usage/feedback destinations, and data sent to phone push and third-party providers against the baseline.
 
 <a id="i07"></a>
 ### I07 · Devices, phones and recovery
@@ -111,7 +111,7 @@ Exercise export, retention and reset with explicit scope and confirmation for de
 Check contract requests, pushes, worker orders, effect/reach boundaries, advertised capability and named-change negotiation, replay, unknown response fields and supported versions against the pinned schemas and rules.
 At the baseline, workers require home major 16 while view compatibility includes major 15.
 Exercise out-of-window reads and the specific allowed update and plain-message exceptions.
-Maintain platform install/update behavior and rejection of untrusted or incompatible packages.
+When upgraded data cannot be opened or restored, hold local and remote starts until manual recovery. Maintain platform install/update behavior and rejection of untrusted or incompatible packages.
 
 <a id="i09"></a>
 ### I09 · Diagnostic and evaluation tools
@@ -176,7 +176,7 @@ Default each multi-account provider, including Antigravity, to `spread` across t
 Import existing local CLI sign-ins without copying live tokens between computers. Credentials remain with the authorized device or secret custodian.
 For portable OAuth accounts with rotating refresh tokens, allow at most one holder machine. Transfer the lease atomically only when idle, fence the old epoch and never duplicate live rotating tokens across machines.
 Keep device-bound accounts (`system`, OS-keychain-only and enterprise-bound sign-ins) on their origin machine. Pull eligible work there.
-Prefer running near an existing sign-in. Show accounts once with their eligible machines. Test a portable account on a second authorized worker and a device-bound account that must stay on its original machine. Withhold a required grant and verify the task routes to an eligible machine or waits. Revoke a device and reject subsequent access, including after reconnect.
+Prefer running near an existing sign-in. Show accounts once with their eligible machines. Test a portable account on a second authorized worker and a device-bound account that must stay on its original machine. Withhold a required grant and verify the task routes to an eligible machine or waits. Revoke a device and reject subsequent access, including after reconnect. Ignore delayed installation receipts from a removed worker and keep the pending revision visible.
 A remote peer receives credentials, environment values and authority scoped to the approved work. Run the same operation under Personal, Worker and Restricted profiles. Verify Personal can use authorized personal settings, Worker gets settings scoped to its assignment, and Restricted honors the narrower explicit grants.
 Provision a missing approved dependency automatically inside the isolated workspace. Withhold consent for a system-level change and verify it waits.
 When seeking a new grant to send data or change a trust boundary, show the target machine or service, exact operation and affected data, requested scope and consequence.
@@ -197,7 +197,7 @@ Submit a simple fix within existing grants and verify it is completed, checked a
 Run standalone with one coordinator. For continuous operation, place the active coordinator and replicated standbys on always-on machines. Close the laptop while work runs and reconnect to the same task, conversation and progress.
 In a two-machine fleet, test planned handoff and manual recovery. Fence the old coordinator before the standby takes authority. If fencing cannot be established, keep promotion blocked.
 With three data-bearing voters or two data-bearing machines plus an independent witness, kill the coordinator and verify automatic failover in v1. A majority must authorize a new coordinator and fence the prior coordinator. Only a standby current through the acknowledged task state, requests and approvals may take authority. The witness is eligible to vote only. Additional workers contribute capacity without increasing the voter count.
-Partition the fleet, test a stale standby, and return the old coordinator. Verify a minority cannot take authority, promotion waits when no eligible standby exists, and stale authority cannot write or dispatch. At any moment there is at most one writer and recovery produces no duplicate effects.
+Partition the fleet, test a stale standby, and return the old coordinator. Verify a minority cannot take authority, promotion waits when no eligible standby exists, and stale authority cannot write or dispatch, even before an offline worker reconnects. At any moment there is at most one writer and recovery produces no duplicate effects.
 
 <a id="n06"></a>
 ### N06 · Checkpoints and effect recovery
@@ -220,7 +220,7 @@ Select accounts deterministically in `Auto` with zero model tokens. Require an e
 Exclude accounts reserved for interactive or first-mate work from automatic crew selection. An explicit pin can use the reserve but must pass the other checks.
 Rank eligible accounts by burn-adjusted headroom and reset urgency (spend soon-expiring quota first), locality (current holder and warm worktree or session), fewest active runs, account priority, then least recently used. Break remaining ties by stable account ID. Verify concurrent crewmates spread across otherwise equal accounts.
 
-On a quota, rate-limit or auth cut-off, mark the affected `(account, pool)` exhausted until reset. In `Auto` or `Pinned` with auto-failover, bind the next turn to the next-ranked eligible sibling and preserve context under [N03](#n03).
+On a quota, rate-limit or auth cut-off, mark the affected `(account, pool)` exhausted until reset. A late sample cannot replenish the pool before reset. In `Auto` or `Pinned` with auto-failover, bind the next turn to the next-ranked eligible sibling and preserve context under [N03](#n03).
 In strict `Pinned`, hold and offer one switch action naming the eligible sibling with the most headroom. If none qualifies, explain the hold.
 
 <a id="n08"></a>
@@ -229,7 +229,7 @@ In strict `Pinned`, hold and offer one switch action naming the eligible sibling
 Reach the landing page, documentation and generated What's New on one GitHub Pages site.
 Install desktop or headless Orbist in one line on macOS, Linux, WSL and Windows. Verify the platform archive checksum before extraction and preserve the installed copy on failure.
 Scan a mobile QR code and reach the correct verified store listing. Deliver the same release ledger through automated App Store and Google Play test and production tracks with changelogs.
-Offer one-click updates and separately opt-in auto-updates. Reject downgrades across channels, drain crew safely, preserve in-flight work and verify coordinator and worker versions match before resuming placement.
+Offer one-click updates and separately opt-in auto-updates. Reject downgrades across channels, drain crew safely, preserve in-flight work and verify coordinator and worker versions match before resuming placement. Keep interrupted workers excluded until they report a fresh matching version and channel after recovery.
 Exercise failed verification, interrupted restart and rollback. After a successful update, show one dismissible What's New notification with highlights and a link to the full notes.
 See the [release plan](release.md) for publication gates and outstanding journeys.
 
@@ -239,7 +239,7 @@ See the [release plan](release.md) for publication gates and outstanding journey
 Use the smallest implementation that passes comparable journeys.
 Orbist owns its orchestrator and native harness drivers and controls routing, task identity, placement, consent and recovery.
 SO is reference only for separating eligibility from ranking and fencing single-holder login leases by epoch. Discovery and execution must work without SO.
-Verify that an unavailable selection yields a refusal and that no other selection launches under the original approval.
+Bind approval to the selected account across restarts. Verify that an unavailable selection yields a refusal and that no other selection launches under the original approval.
 Reuse Sorcar's GPUI components, diff and terminal/worktree pieces where compatible.
 Use `stablyai/orca` as a reference for worktrees and sessions, instant account switching (`Auto`, `Pinned`, `system`), shared Codex sessions across `CODEX_HOME` directories and mid-turn `agy acp` steering (concurrent `session/prompt` with `session/cancel` and continue as fallback).
 Use rust-anything selectively to record deterministic legacy TypeScript behavior and compare it to Rust, with scrubbed inputs and pinned fixtures.

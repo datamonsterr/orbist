@@ -1,17 +1,23 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::net::SocketAddr;
+#[cfg(unix)]
+use std::path::PathBuf;
 
+#[cfg(unix)]
+use orbist_net::LocalApiError;
 use orbist_net::{
-    Connection, LocalApi, LocalApiError, NetError, SystemNode, TailnetNode, TailscaleTransport,
-    Transport,
+    Connection, LocalApi, NetError, SystemNode, TailnetNode, TailscaleTransport, Transport,
 };
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+use tokio::net::{TcpListener, TcpStream};
+#[cfg(unix)]
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream, UnixListener},
+    net::UnixListener,
 };
 
+#[cfg(unix)]
 fn serve_local_api(name: &str, status: &'static str, body: &'static str) -> PathBuf {
     let path = std::env::temp_dir().join(format!("orbist-{name}-{}.sock", std::process::id()));
     std::fs::remove_file(&path).ok();
@@ -39,6 +45,7 @@ fn identity(name: &str, tailnet: &str) -> PeerIdentity {
     }
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn whois_yields_the_stable_node_tailnet_and_device_name() {
     let socket = serve_local_api(
@@ -60,6 +67,7 @@ async fn whois_yields_the_stable_node_tailnet_and_device_name() {
     );
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn whois_without_a_tailnet_id_fails_closed() {
     let socket = serve_local_api(
@@ -73,6 +81,7 @@ async fn whois_without_a_tailnet_id_fails_closed() {
     assert!(matches!(result, Err(LocalApiError::NoTailnet)));
 }
 
+#[cfg(unix)]
 #[tokio::test]
 async fn whois_for_an_unknown_address_reports_the_status() {
     let socket = serve_local_api("unknown", "404 Not Found", "no match");

@@ -1,25 +1,37 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
-use std::{net::SocketAddr, path::PathBuf};
+use std::net::SocketAddr;
+#[cfg(unix)]
+use std::path::PathBuf;
 
+#[cfg(unix)]
+use orbist_net::LocalApi;
 use orbist_net::{
-    Connection, EmbeddedConfig, EmbeddedNode, LocalApi, NetError, TailnetNode, TailscaleTransport,
-    Transport, embedded_identity,
+    Connection, EmbeddedConfig, EmbeddedNode, NetError, TailnetNode, TailscaleTransport, Transport,
+    embedded_identity,
 };
 use orbist_protocol::PeerIdentity;
+use tokio::net::{TcpListener, TcpStream};
+#[cfg(unix)]
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
-    net::{TcpListener, TcpStream, UnixListener},
+    net::UnixListener,
 };
 
 #[derive(Debug, Clone, Copy)]
 enum Backend {
+    #[cfg(unix)]
     System,
     Embedded,
 }
 
-const BACKENDS: [Backend; 2] = [Backend::System, Backend::Embedded];
+const BACKENDS: &[Backend] = &[
+    #[cfg(unix)]
+    Backend::System,
+    Backend::Embedded,
+];
 
+#[cfg(unix)]
 fn serve_whois(name: &str, body: String) -> PathBuf {
     let path = std::env::temp_dir().join(format!("orbist-{name}-{}.sock", std::process::id()));
     std::fs::remove_file(&path).ok();
@@ -39,8 +51,10 @@ fn serve_whois(name: &str, body: String) -> PathBuf {
     path
 }
 
+#[cfg_attr(not(unix), allow(clippy::unused_async))]
 async fn identify(backend: Backend, stable_id: &str, fqdn: &str) -> Option<PeerIdentity> {
     match backend {
+        #[cfg(unix)]
         Backend::System => {
             let body = format!(r#"{{"Node":{{"StableID":"{stable_id}","Name":"{fqdn}"}}}}"#);
             LocalApi::new(serve_whois(stable_id, body))
@@ -102,15 +116,18 @@ async fn transport(
 
 #[tokio::test]
 async fn both_backends_derive_the_same_identity() {
-    let system = identify(Backend::System, "nHome", "desk.acme.ts.net.").await;
     let embedded = identify(Backend::Embedded, "nHome", "desk.acme.ts.net.").await;
-    assert_eq!(system, embedded);
-    assert_eq!(system.unwrap().tailnet_id.0, "acme.ts.net");
+    #[cfg(unix)]
+    assert_eq!(
+        identify(Backend::System, "nHome", "desk.acme.ts.net.").await,
+        embedded
+    );
+    assert_eq!(embedded.unwrap().tailnet_id.0, "acme.ts.net");
 }
 
 #[tokio::test]
 async fn both_backends_refuse_a_node_without_a_tailnet() {
-    for backend in BACKENDS {
+    for &backend in BACKENDS {
         assert_eq!(
             identify(backend, "nBare", "desk").await,
             None,
@@ -121,8 +138,8 @@ async fn both_backends_refuse_a_node_without_a_tailnet() {
 
 #[tokio::test]
 async fn pinning_is_identical_across_backends() {
-    for pinned_by in BACKENDS {
-        for seen_by in BACKENDS {
+    for &pinned_by in BACKENDS {
+        for &seen_by in BACKENDS {
             let pinned = identify(pinned_by, "nPin", "desk.acme.ts.net.")
                 .await
                 .unwrap();

@@ -37,6 +37,11 @@ def archive(path, entries):
 
 class Installer(unittest.TestCase):
     def setUp(self):
+        if platform.system() == "Darwin":
+            import faulthandler
+            # Bound hangs outside subprocess timeouts, including test cleanup.
+            faulthandler.dump_traceback_later(240, exit=True)
+            self.addCleanup(faulthandler.cancel_dump_traceback_later)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
@@ -44,6 +49,9 @@ class Installer(unittest.TestCase):
         self.target = self.prefix / "bin" / NAME
         self.env = dict(os.environ, HOME=str(self.root), LOCALAPPDATA=str(self.root))
         self.env.pop("ORBIST_MANIFEST_URL", None)
+        if WINDOWS:
+            # Let powershell.exe build its default module path even when launched from pwsh.
+            self.env.pop("PSMODULEPATH", None)
 
     def release(self, body=b"new build", version="v1.2.3", channel="stable", extra=(), name=NAME):
         self.artifact = self.root / ("orbist.zip" if WINDOWS else "orbist.tar.gz")
@@ -105,11 +113,18 @@ class CleanHost(Installer):
             declined = subprocess.run(**command, input="n\n", capture_output=True, text=True, timeout=60)
         else:
             import pty
+            import termios
+
             master, slave = pty.openpty()
-            self.addCleanup(os.close, master)
             self.addCleanup(os.close, slave)
+            self.addCleanup(os.close, master)
+            # Darwin can block draining unread echo while the child exits.
+            attrs = termios.tcgetattr(slave)
+            attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+            termios.tcsetattr(slave, termios.TCSANOW, attrs)
             os.write(master, b"n\n")
             declined = subprocess.run(**command, stdin=slave, capture_output=True, text=True, timeout=60)
+            self.assertIn("Install or replace Orbist?", declined.stdout)
         self.assertNotEqual(declined.returncode, 0, declined)
         self.assertIn("Cancelled", declined.stderr)
         self.assertFalse(self.prefix.exists())
@@ -264,7 +279,14 @@ class Replacement(Installer):
             self.assertTrue((self.root / "interrupted").exists())
         self.assert_kept(result)
 
+    def test_racing_first_install(self):
+        self.target.unlink()
+        self.assert_racing_installers()
+
     def test_racing_installers(self):
+        self.assert_racing_installers()
+
+    def assert_racing_installers(self):
         bodies = [bytes([i]) * 1_000_000 for i in range(1, 4)]
         commands = []
         for i, body in enumerate(bodies):
@@ -279,4 +301,4 @@ class Replacement(Installer):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(verbosity=2 if platform.system() == "Darwin" else 1)

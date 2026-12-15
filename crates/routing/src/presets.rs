@@ -86,3 +86,31 @@ pub fn admission(reading: &Reading, limits: &Limits) -> Admission {
         gpu: budget(preset, reading.gpu),
     }
 }
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Pressure {
+    pub free_mib: u64,
+    pub agent_limit: u32,
+    pub build_limit: u32,
+    pub agents: u32,
+    pub builds: u32,
+    pub battery_percent: Option<u8>,
+    pub min_battery: u8,
+    pub celsius: u8,
+    pub max_celsius: u8,
+}
+
+impl Pressure {
+    pub fn constrain(self, worker: &mut crate::Worker<'_>) {
+        let a = &mut worker.admission;
+        a.ram.headroom = a.ram.headroom.min(self.free_mib);
+        a.battery_blocked |= self
+            .battery_percent
+            .is_some_and(|pct| pct < self.min_battery || pct > 100);
+        a.thermal_blocked |= self.celsius > self.max_celsius;
+        worker.agent_slots.capacity = worker.agent_slots.capacity.min(self.agent_limit);
+        worker.build_slots.capacity = worker.build_slots.capacity.min(self.build_limit);
+        worker.agent_slots.active = worker.agent_slots.active.max(self.agents);
+        worker.build_slots.active = worker.build_slots.active.max(self.builds);
+    }
+}

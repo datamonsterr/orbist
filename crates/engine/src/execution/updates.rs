@@ -184,7 +184,7 @@ impl UpdateState {
 
     #[must_use]
     pub fn places(&self, member: &str) -> bool {
-        !self.absent.iter().any(|absent| absent == member)
+        self.admits() && !self.absent.iter().any(|absent| absent == member)
     }
 
     fn defer(&mut self, blocker: Blocker) {
@@ -210,6 +210,9 @@ impl UpdateState {
     }
 
     fn check(&mut self) -> bool {
+        if !self.admits() {
+            return false;
+        }
         let retries = self.manifest().ok().flatten();
         if retries.is_some_and(|offered| self.blocked.contains(&offered.version)) {
             return false;

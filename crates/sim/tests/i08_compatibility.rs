@@ -180,7 +180,6 @@ async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::err
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I08-E22"]
 async fn block_dispatch_from_unrecoverable_home() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     for device in ["home", "worker"] {
@@ -195,6 +194,7 @@ async fn block_dispatch_from_unrecoverable_home() -> Result<(), Box<dyn std::err
     sim.act("home", Action::Updater("update now"))?;
     sim.kill("home");
     sim.restart("home");
+    sim.act("home", Action::Updater("scheduled check"))?;
     assert_eq!(
         sim.history("home", Record::UpdateData)?,
         ["v1.10.0", "unopened"]

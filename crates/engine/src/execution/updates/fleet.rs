@@ -168,6 +168,9 @@ pub fn roll_fleet(
     peers: &mut impl Peers,
 ) -> Result<(), UpdateError> {
     let machine = load(journal, home)?;
+    if !machine.admits() {
+        return Ok(());
+    }
     let Some(offered) = machine.manifest()? else {
         return Ok(());
     };
@@ -199,6 +202,7 @@ pub fn roll_fleet(
         match outcome {
             Ok(census) => seen = seen.worst(census),
             Err(reason) => {
+                absent.push(member.clone());
                 problems.extend([member.clone(), reason, "manual upgrade".to_owned()]);
             }
         }

@@ -613,10 +613,14 @@ async fn recover_interrupted_member() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N08-E41"]
 async fn withhold_work_from_interrupted_member() -> Result {
     let mut sim = interrupted_rollout().await?;
     sim.act("home", Action::Start("early", "worker"))?;
+    sim.act("home", Action::Updater("recheck fleet"))?;
+    sim.act("home", Action::Start("still migrating", "worker"))?;
+    sim.kill("worker");
+    sim.restart("worker");
+    sim.act("home", Action::Start("before recheck", "worker"))?;
     assert_eq!(
         sim.history("worker", Record::Running)?,
         Vec::<String>::new()

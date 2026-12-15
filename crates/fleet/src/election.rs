@@ -61,6 +61,7 @@ impl Watchdog {
             })
             .count();
         if (answered + 1) * 2 <= voters {
+            orbist_trace::event!("fleet.quorum_lost", "voters": voters, "available": answered + 1);
             return Ok(Tick::Blocked);
         }
         match replica.campaign(peers) {

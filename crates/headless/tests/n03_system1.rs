@@ -316,7 +316,7 @@ fn isolate_concurrent_hooks() {
             .unwrap()
             .contains("additionalContext")
     );
-    std::fs::remove_file(state.join("vault/test-provider")).unwrap();
+    token::credential(&state, None).unwrap();
     assert_eq!(run(0), b"");
     let rows = client.call(&LocalRequest::Records {
         scope: "engine".into(),
@@ -392,7 +392,7 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
         }),
         LocalReply::Done
     );
-    std::fs::remove_file(state.join("vault/test-provider")).unwrap();
+    token::credential(&state, None).unwrap();
     assert!(!command.status().unwrap().success());
     token::provision(&state).unwrap();
     let mut child = command.spawn().unwrap();
@@ -456,7 +456,7 @@ fn opt_in_requires_a_device_token_and_survives_restart() {
         matches!(client.call(&edit(0,true)), LocalReply::Refused { reason } if reason.contains("API token"))
     );
     token::provision(&state).unwrap();
-    let key = state.join("vault/test-provider");
+
     for invalid in [
         "",
         "  ",
@@ -464,7 +464,12 @@ fn opt_in_requires_a_device_token_and_survives_restart() {
         "ya29.fixture",
         "eyJfixture.fake.token",
     ] {
-        std::fs::write(&key, invalid).unwrap();
+        if invalid.trim().is_empty() {
+            assert!(token::credential(&state, Some(invalid)).is_err());
+            token::credential(&state, None).unwrap();
+        } else {
+            token::credential(&state, Some(invalid)).unwrap();
+        }
         assert!(matches!(
             client.call(&edit(0, true)),
             LocalReply::Refused { .. }
@@ -484,7 +489,7 @@ fn opt_in_requires_a_device_token_and_survives_restart() {
     let (_service, _) = coordinator(&state, dir.path(), &[]);
     let mut client = Client::connect(&state);
     assert_eq!(client.call(&read), saved);
-    std::fs::remove_file(key).unwrap();
+    token::credential(&state, None).unwrap();
     assert!(matches!(
         client.call(&edit(1, true)),
         LocalReply::Refused { .. }

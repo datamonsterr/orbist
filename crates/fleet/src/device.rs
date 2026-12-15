@@ -1,3 +1,4 @@
+use orbist_protocol::workload::{Batch, EXECUTION, Poll};
 use std::{collections::BTreeMap, time::Duration};
 
 use orbist_domain::tasks::AttemptRef;
@@ -212,26 +213,36 @@ impl Device {
     }
 
     pub async fn sync<T: Transport>(&mut self, transport: &T) -> Result<(), SessionError> {
+        self.sync_work(transport, None).await.map(drop)
+    }
+
+    pub async fn sync_work<T: Transport>(
+        &mut self,
+        transport: &T,
+        poll: Option<&Poll>,
+    ) -> Result<Option<Batch>, SessionError> {
         self.session = None;
         let home = self.home.clone().ok_or(SessionError::NotPaired)?;
-        let mut failure = match self.sync_with(transport, &home).await {
-            Ok(()) => return Ok(()),
+        let mut failure = match self.sync_with(transport, &home, poll).await {
+            Ok(reply) => return Ok(reply),
             Err(error) => error,
         };
         for standby in self.standbys.clone() {
             if standby == home || !failure.allows_another_home() {
                 continue;
             }
-            match self.sync_with(transport, &standby).await {
-                Ok(()) => {
+            match self.sync_with(transport, &standby, poll).await {
+                Ok(reply) => {
                     self.standbys.retain(|pin| *pin != standby);
                     self.standbys.push(home);
                     self.home = Some(standby);
-                    return Ok(self.remember_homes()?);
+                    self.remember_homes()?;
+                    return Ok(reply);
                 }
                 Err(error) => failure = error,
             }
         }
+        self.session = None;
         Err(failure)
     }
 
@@ -248,7 +259,8 @@ impl Device {
         &mut self,
         transport: &T,
         home: &HomePin,
-    ) -> Result<(), SessionError> {
+        poll: Option<&Poll>,
+    ) -> Result<Option<Batch>, SessionError> {
         let mut connection = transport.connect(home.address, &home.identity).await?;
         let nonce = match self.receive(&mut connection).await? {
             Message::Challenge { nonce } => nonce,
@@ -259,7 +271,10 @@ impl Device {
             identity: transport.local_identity(),
             role: self.role,
         })?;
-        let advertisement = self.advertisement();
+        let mut advertisement = self.advertisement();
+        if poll.is_none() || !self.role.runs_work() {
+            advertisement.capabilities.remove(EXECUTION);
+        }
         let greeting = match &self.credential {
             Some((offer_id, secret)) => Message::PairingAccept(PairingAccept {
                 offer_id: *offer_id,
@@ -275,7 +290,7 @@ impl Device {
             },
         };
         self.send(&mut connection, greeting).await?;
-        let (steps, discovery) = match self.receive(&mut connection).await? {
+        let (steps, discovery, execution) = match self.receive(&mut connection).await? {
             Message::Welcome {
                 advertisement,
                 role,
@@ -300,6 +315,7 @@ impl Device {
                 (
                     advertisement.capabilities.contains(PROGRESS_STEPS),
                     advertisement.capabilities.contains(DRIVER_DISCOVERY),
+                    advertisement.capabilities.contains(EXECUTION),
                 )
             }
             other => return Err(SessionError::from_reply(other)),
@@ -346,7 +362,29 @@ impl Device {
             }
         }
         self.session = Some(home.identity.node_key.clone());
-        Ok(())
+        if let Some(poll) =
+            poll.filter(|_| execution && self.role.runs_work() && self.control.is_none())
+        {
+            let mut authenticated = poll.clone();
+            authenticated.generation = self.generation;
+            self.send(&mut connection, Message::WorkPoll(Box::new(authenticated)))
+                .await?;
+            return match self.receive(&mut connection).await? {
+                Message::WorkBatch(batch) if batch.generation != self.generation => {
+                    Err(SessionError::Refused(Refusal::StaleGeneration))
+                }
+                Message::WorkBatch(batch)
+                    if batch.order.as_ref().is_some_and(|order| {
+                        order.worker != transport.local_identity().node_key
+                    }) =>
+                {
+                    Err(SessionError::Refused(Refusal::OutOfScope))
+                }
+                Message::WorkBatch(batch) => Ok(Some(*batch)),
+                other => Err(SessionError::from_reply(other)),
+            };
+        }
+        Ok(None)
     }
 
     fn heartbeat(&mut self) -> Message {

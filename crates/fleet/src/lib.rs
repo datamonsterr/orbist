@@ -47,6 +47,7 @@ const ATTEMPT_WITHDRAWAL: &str = "attempt-withdrawal";
 const DRIVER_DISCOVERY: &str = "driver-discovery";
 const CAPABILITIES: &[&str] = &[
     DRIVER_DISCOVERY,
+    orbist_protocol::workload::EXECUTION,
     "assignment",
     "heartbeat",
     "reconcile",

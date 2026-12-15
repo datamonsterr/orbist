@@ -1,0 +1,202 @@
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+use orbist_domain::projects::{GitSelection, GitTarget, ProjectId, RepositoryId};
+use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_protocol::Refusal;
+use serde::{Deserialize, Serialize};
+
+use crate::journal;
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+struct Registration {
+    id: u64,
+    folder: PathBuf,
+    repositories: Vec<PathBuf>,
+    selection: GitSelection,
+    ready: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RemovalScope {
+    pub folder: PathBuf,
+    pub repositories: Vec<PathBuf>,
+    pub uncommitted: Vec<String>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum RegistryError {
+    #[error("no such project")]
+    UnknownProject,
+    #[error("no repository is selected")]
+    NoRepository,
+    #[error("the selection changed since this action was prepared")]
+    StaleTarget,
+    #[error("the project is already set up")]
+    AlreadySetUp,
+    #[error("what would be removed changed since it was shown")]
+    ScopeChanged,
+    #[error("git failed: {0}")]
+    Git(String),
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error(transparent)]
+    Journal(#[from] ReplicaError),
+}
+
+const PREFIX: &str = "registration/";
+const SEQUENCE: &str = "sequence/registration";
+
+fn key(id: u64) -> String {
+    format!("{PREFIX}{id:020}")
+}
+
+fn load(home: &Coordinator, id: ProjectId) -> Result<Registration, RegistryError> {
+    journal::get(home, &key(id.0))?.ok_or(RegistryError::UnknownProject)
+}
+
+fn save(home: &mut Coordinator, registration: &Registration) -> Result<(), RegistryError> {
+    let change = journal::put(key(registration.id), registration)?;
+    Ok(home.commit_with(None, &[change])?)
+}
+
+fn all(home: &Coordinator) -> Result<Vec<Registration>, ReplicaError> {
+    journal::list(home, PREFIX)
+}
+
+fn forget(home: &mut Coordinator, id: ProjectId) -> Result<(), RegistryError> {
+    Ok(home.commit_with(None, &[journal::delete(key(id.0))])?)
+}
+
+fn git(directory: &Path, arguments: &[&str]) -> Result<String, RegistryError> {
+    let output = Command::new("git")
+        .arg("-C")
+        .arg(directory)
+        .args(arguments)
+        .output()
+        .map_err(|error| RegistryError::Git(error.to_string()))?;
+    if output.status.success() {
+        Ok(String::from_utf8_lossy(&output.stdout).into_owned())
+    } else {
+        Err(RegistryError::Git(
+            String::from_utf8_lossy(&output.stderr).into_owned(),
+        ))
+    }
+}
+
+pub fn register(
+    home: &mut Coordinator,
+    folder: &Path,
+    repositories: &[PathBuf],
+) -> Result<ProjectId, RegistryError> {
+    if let Some(existing) = all(home)?.into_iter().find(|known| known.folder == folder) {
+        return Ok(ProjectId(existing.id));
+    }
+    let id = journal::get::<u64>(home, SEQUENCE)?.unwrap_or_default() + 1;
+    let registration = Registration {
+        id,
+        folder: folder.to_path_buf(),
+        repositories: repositories.to_vec(),
+        selection: GitSelection::default(),
+        ready: false,
+    };
+    let changes = [
+        journal::put(SEQUENCE.to_owned(), &id)?,
+        journal::put(key(id), &registration)?,
+    ];
+    home.commit_with(None, &changes)?;
+    Ok(ProjectId(id))
+}
+
+pub fn registered(home: &Coordinator) -> Result<Vec<ProjectId>, ReplicaError> {
+    Ok(all(home)?
+        .into_iter()
+        .map(|registration| ProjectId(registration.id))
+        .collect())
+}
+
+pub fn finish_setup(home: &mut Coordinator, id: ProjectId) -> Result<(), RegistryError> {
+    let mut registration = load(home, id)?;
+    registration.ready = true;
+    save(home, &registration)
+}
+
+pub fn cancel_setup(home: &mut Coordinator, id: ProjectId) -> Result<(), RegistryError> {
+    if load(home, id)?.ready {
+        return Err(RegistryError::AlreadySetUp);
+    }
+    forget(home, id)
+}
+
+pub fn removal_scope(home: &Coordinator, id: ProjectId) -> Result<RemovalScope, RegistryError> {
+    let registration = load(home, id)?;
+    let mut uncommitted = Vec::new();
+    for repository in &registration.repositories {
+        let name = repository
+            .strip_prefix(&registration.folder)
+            .unwrap_or(repository);
+        let status = git(repository, &["status", "--porcelain", "-uall"])?;
+        uncommitted.extend(
+            status
+                .lines()
+                .filter_map(|line| line.get(3..))
+                .map(|file| name.join(file).display().to_string()),
+        );
+    }
+    Ok(RemovalScope {
+        folder: registration.folder,
+        repositories: registration.repositories,
+        uncommitted,
+    })
+}
+
+pub fn remove_project(
+    home: &mut Coordinator,
+    id: ProjectId,
+    shown: &RemovalScope,
+) -> Result<(), RegistryError> {
+    if removal_scope(home, id)? != *shown {
+        return Err(RegistryError::ScopeChanged);
+    }
+    forget(home, id)
+}
+
+pub fn select_repository(
+    home: &mut Coordinator,
+    id: ProjectId,
+    repository: RepositoryId,
+) -> Result<(), RegistryError> {
+    let mut registration = load(home, id)?;
+    let known =
+        usize::try_from(repository.0).is_ok_and(|index| index < registration.repositories.len());
+    if !known {
+        return Err(RegistryError::NoRepository);
+    }
+    registration.selection = registration.selection.select(repository);
+    save(home, &registration)
+}
+
+pub fn git_target(home: &Coordinator, id: ProjectId) -> Result<GitTarget, RegistryError> {
+    load(home, id)?
+        .selection
+        .target(id)
+        .ok_or(RegistryError::NoRepository)
+}
+
+pub fn run_git(
+    home: &Coordinator,
+    target: GitTarget,
+    arguments: &[&str],
+) -> Result<String, RegistryError> {
+    let registration = load(home, target.project)?;
+    if registration.selection.target(target.project) != Some(target) {
+        return Err(RegistryError::StaleTarget);
+    }
+    let repository = usize::try_from(target.repository)
+        .ok()
+        .and_then(|index| registration.repositories.get(index))
+        .ok_or(RegistryError::NoRepository)?;
+    git(repository, arguments)
+}

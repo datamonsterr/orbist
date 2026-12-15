@@ -1,0 +1,39 @@
+#![allow(dead_code)]
+
+use std::{
+    fs,
+    path::PathBuf,
+    sync::atomic::{AtomicU32, Ordering},
+};
+
+use orbist_fleet::{Link, Replica, Topology};
+use orbist_store::Store;
+
+static NEXT: AtomicU32 = AtomicU32::new(0);
+
+pub fn scratch(name: &str) -> PathBuf {
+    let unique = NEXT.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "orbist-fleet-{name}-{}-{unique}",
+        std::process::id()
+    ));
+    fs::remove_dir_all(&dir).ok();
+    fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+pub fn topology(data: &[&str], witness: Option<&str>) -> Topology {
+    Topology {
+        data_voters: data.iter().map(ToString::to_string).collect(),
+        witness: witness.map(ToString::to_string),
+    }
+}
+
+pub fn replica(id: &str, topology: &Topology) -> Replica {
+    let store = Store::open(&scratch(id).join("orbist.redb")).unwrap();
+    Replica::open(id, store, topology.clone()).unwrap()
+}
+
+pub fn links(replicas: &[&Link]) -> Vec<Link> {
+    replicas.iter().map(|link| (*link).clone()).collect()
+}

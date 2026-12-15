@@ -83,15 +83,26 @@ try {
     if ($item.sha256 -isnot [string] -or $item.sha256 -notmatch '^[0-9a-f]{64}\z' -or
         $item.url -isnot [string] -or !$item.url) { throw 'Invalid SHA256 or URL' }
     try { Get-ReleaseFile $item.url $archive } catch { throw "Artifact unavailable. $guidance $_" }
-    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $item.sha256) {
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($archive)
+        try {
+            $hash = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha256.Dispose()
+    }
+    if ($hash -ne $item.sha256) {
         throw 'SHA256 mismatch. Refusing to extract.'
     }
 
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
-        $entries = @($zip.Entries | Where-Object { $_.Name -eq 'orbist.exe' })
-        if ($entries.Count -ne 1 -or !$entries[0].Length) { throw 'Expected one nonempty orbist.exe' }
+        $entries = $zip.Entries
+        if ($entries.Count -ne 1 -or $entries[0].FullName -cne 'orbist.exe' -or !$entries[0].Length) { throw 'Expected one nonempty orbist.exe' }
         $dir = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($bin))
         $stage = Join-Path $dir.FullName ([IO.Path]::GetRandomFileName())
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $stage)
@@ -99,13 +110,29 @@ try {
         $zip.Dispose()
     }
     $target = Join-Path $dir.FullName 'orbist.exe'
-    if ([IO.File]::Exists($target)) {
-        [IO.File]::Replace($stage, $target, [NullString]::Value)
-    } else {
-        [IO.File]::Move($stage, $target)
+    # Serialize only the commit, including first installs through different path aliases.
+    $commit = [Threading.Mutex]::new($false, 'Global\OrbistInstallerCommit')
+    try {
+        try {
+            if (!$commit.WaitOne(30000)) { throw 'Timed out waiting for another Orbist installer' }
+        } catch [Threading.AbandonedMutexException] {
+            # WaitOne granted ownership after the previous installer exited.
+        }
+        try {
+            if ([IO.File]::Exists($target)) {
+                [IO.File]::Replace($stage, $target, [NullString]::Value)
+            } else {
+                [IO.File]::Move($stage, $target)
+            }
+        } finally {
+            $commit.ReleaseMutex()
+        }
+    } finally {
+        $commit.Dispose()
     }
     Write-Output "Installed $target"
-    if ($Headless) { Write-Output "Run & '$($target.Replace("'", "''"))' --headless" }
+    Write-Output "Add $($dir.FullName) to PATH to run orbist from your shell."
+    if ($Headless) { Write-Output "Run & '$($target.Replace("'", "''"))' --headless" "Pair separately after startup." }
 } finally {
     [Net.ServicePointManager]::SecurityProtocol = $protocol
     if ($stage) { [IO.File]::Delete($stage) }

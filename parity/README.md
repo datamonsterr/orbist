@@ -14,3 +14,5 @@ INFINITARY_DIR=/path/to/infinitary-apps scripts/record-parity --check
 ```
 
 Following Sorcar's parity method, the script reads the pinned Git blob, writes bridge metadata for the single export, and runs `rust-anything record --inputs … --count 0` in a fixed time zone and locale. It normalizes paths in the resulting fixture. npm installation, the extracted TypeScript, and recording intermediates are confined to a temporary directory.
+
+[`reuse.toml`](reuse.toml) records the origin, revision, digest, license and capture kind of every file here, and the notices for reused code. `cargo --locked xtask reuse` rejects untracked, changed, live-captured or credential-bearing evidence and licenses outside `deny.toml`.

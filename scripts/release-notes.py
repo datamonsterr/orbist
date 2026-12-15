@@ -115,12 +115,15 @@ def https(url):
 
 
 def manifest(args, items):
-    require(args.channel == "alpha" or "-" not in args.version, "prerelease requires alpha channel")
+    require(args.version == "v0.0.0" or (args.channel == "alpha") == ("-" in args.version),
+            "version must match release channel")
     artifacts = array(read(args.artifacts_json)) if args.artifacts_json else []
     seen = set()
     for artifact in artifacts:
-        fields(artifact, "os arch url sha256")
-        target = string(artifact["os"]), string(artifact["arch"])
+        fields(artifact, "os arch url sha256", ("kind",))
+        kind = artifact.get("kind", "desktop")
+        require(kind in ("desktop", "headless"), "invalid artifact kind")
+        target = string(artifact["os"]), string(artifact["arch"]), kind
         require(target[0] in ("macos", "linux", "windows") and target[1] in ("x86_64", "arm64"),
                 "invalid artifact target")
         require(target not in seen, "duplicate artifact target")

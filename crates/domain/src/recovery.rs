@@ -1,6 +1,3 @@
-//! Admission policy over supplied evidence. Callers handle consensus and fencing.
-//! Verify evidence and commit authority changes against the same committed topology and epoch.
-
 pub struct CommittedTopology<'a> {
     pub data_voters: &'a [&'a str],
     pub witness: Option<&'a str>,
@@ -9,11 +6,8 @@ pub struct CommittedTopology<'a> {
 }
 
 pub enum PromotionAuthorization<'a> {
-    /// Approved by the current leader for this candidate and proposed epoch.
     PlannedHandoff,
-    /// Authenticated and confirmed by an authorized operator for this promotion.
     AuthorizedManualRecovery,
-    /// Voter identities verified for this topology, candidate, and proposed epoch.
     VerifiedVotes(&'a [&'a str]),
 }
 
@@ -21,14 +15,12 @@ pub struct PromotionEvidence<'a> {
     pub candidate: &'a str,
     pub epoch: u64,
     pub eligible: bool,
-    /// Current through acknowledged task state, requests, approvals, and their consumption.
     pub data_current: bool,
-    /// Confirmed fence against the committed leader and its epoch.
     pub prior_leader_fenced: bool,
     pub authorization: PromotionAuthorization<'a>,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PromotionBlock {
     InvalidTopology,
     IneligibleCandidate,
@@ -40,11 +32,16 @@ pub enum PromotionBlock {
     MajorityRequired,
 }
 
+#[allow(clippy::missing_errors_doc)]
 pub fn admit_promotion(
     topology: &CommittedTopology<'_>,
     evidence: &PromotionEvidence<'_>,
 ) -> Result<(), PromotionBlock> {
-    use PromotionBlock::*;
+    use PromotionAuthorization::{AuthorizedManualRecovery, PlannedHandoff, VerifiedVotes};
+    use PromotionBlock::{
+        HandoffOrManualRecoveryRequired, IneligibleCandidate, InvalidTopology, InvalidVotes,
+        MajorityRequired, PriorLeaderUnfenced, StaleData, StaleEpoch,
+    };
 
     let data = topology.data_voters;
     let witness = topology.witness;
@@ -60,7 +57,9 @@ pub fn admit_promotion(
         }
     }
     let candidate = evidence.candidate;
-    if !evidence.eligible || candidate == topology.leader || !data.contains(&candidate) {
+    let restores_itself =
+        candidate == topology.leader && !matches!(evidence.authorization, VerifiedVotes(_));
+    if !evidence.eligible || restores_itself || !data.contains(&candidate) {
         return Err(IneligibleCandidate);
     }
     if evidence.epoch <= topology.epoch {
@@ -73,18 +72,23 @@ pub fn admit_promotion(
         return Err(PriorLeaderUnfenced);
     }
 
-    use PromotionAuthorization::*;
     let voter_count = data.len() + usize::from(witness.is_some());
     match (voter_count, &evidence.authorization) {
         (2, PlannedHandoff | AuthorizedManualRecovery) => Ok(()),
         (2, _) => Err(HandoffOrManualRecoveryRequired),
-        (3, VerifiedVotes(votes)) => {
-            if votes.iter().enumerate().any(|(i, id)| {
-                votes[..i].contains(id) || !(data.contains(id) || witness == Some(*id))
+        (3, VerifiedVotes(verified_voter_ids)) => {
+            if verified_voter_ids.iter().enumerate().any(|(i, id)| {
+                verified_voter_ids[..i].contains(id) || !(data.contains(id) || witness == Some(*id))
             }) {
                 return Err(InvalidVotes);
             }
-            if votes.len() < 2 {
+            if witness.is_some()
+                && !verified_voter_ids.contains(&candidate)
+                && verified_voter_ids.len() >= 2
+            {
+                return Err(InvalidVotes);
+            }
+            if verified_voter_ids.len() < 2 {
                 return Err(MajorityRequired);
             }
             Ok(())
@@ -93,8 +97,8 @@ pub fn admit_promotion(
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum EffectOutcome {
-    /// Reconciliation verified that the effect did not occur.
     ConfirmedNotApplied,
     Uncertain,
     ConfirmedSuccess,
@@ -107,7 +111,7 @@ pub enum EffectDecision {
     PreserveSuccess,
 }
 
-/// Decide from the recovered outcome of a durable intent.
+#[must_use]
 pub fn recover_effect(outcome: EffectOutcome) -> EffectDecision {
     match outcome {
         EffectOutcome::ConfirmedNotApplied => EffectDecision::MayAttempt,
@@ -200,6 +204,12 @@ mod tests {
             ..TWO
         };
         let mut evidence = HANDOFF;
+        evidence.authorization = VerifiedVotes(&["a", "w"]);
+        assert_eq!(admit(&topology, &evidence), Err(InvalidVotes));
+        evidence.authorization = VerifiedVotes(&["b"]);
+        assert_eq!(admit(&topology, &evidence), Err(MajorityRequired));
+        evidence.authorization = VerifiedVotes(&["a", "b"]);
+        assert_eq!(admit(&topology, &evidence), Ok(()));
         evidence.authorization = VerifiedVotes(&["b", "w"]);
         assert_eq!(admit(&topology, &evidence), Ok(()));
         evidence.data_current = false;

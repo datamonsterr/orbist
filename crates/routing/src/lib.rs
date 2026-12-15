@@ -1,94 +1,89 @@
-//! Deterministic task placement from a caller-supplied worker snapshot.
-//!
-//! Callers collect worker facts and enforce admission when dispatching. Selection
-//! performs no I/O and reserves no capacity.
+pub mod accounts;
+pub mod budget;
+pub mod forecast;
+pub mod judgment;
+pub mod presets;
+pub mod reuse;
+pub mod routes;
+pub use presets::Pressure;
 
-use std::collections::BTreeMap;
+use std::{cmp::Ordering, collections::BTreeMap};
 
-/// Requirements for a task that takes one capacity slot.
 #[derive(Debug, Clone, Copy)]
 pub struct Task<'a> {
-    /// Every listed permission must be granted to the worker for this task.
     pub required_permissions: &'a [&'a str],
-    /// Required configuration identity, compared exactly.
     pub config: &'a str,
-    /// If present, only this machine ID may run the task.
     pub pinned_machine: Option<&'a str>,
     pub kind: WorkKind,
     pub priority: Priority,
-    /// Estimated incremental resources for this task.
     pub demand: Resources,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum WorkKind {
+    #[default]
     Agent,
     Build,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Priority {
+    #[default]
     Interactive,
-    Background { opted_in: bool },
+    Background {
+        opted_in: bool,
+    },
 }
 
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, serde::Serialize, serde::Deserialize)]
 pub struct Resources {
     pub cpu_millicores: u64,
     pub ram_mib: u64,
     pub disk_mib: u64,
     pub network_kbps: u64,
-    /// GPU compute in thousandths of a device.
     pub gpu_milli_devices: u64,
 }
 
-/// Facts about a worker at selection time.
 #[derive(Debug, Clone, Copy)]
 pub struct Worker<'a> {
-    /// Permissions granted for this task, compared exactly.
     pub permissions: &'a [&'a str],
-    /// Configuration identity. An unknown identity is ineligible.
     pub config: Option<&'a str>,
-    /// Whether the caller trusts the worker.
     pub trusted: bool,
-    /// How the worker can be reached for dispatch.
     pub connection: Connection,
     pub agent_slots: Slots,
     pub build_slots: Slots,
     pub admission: Admission,
-    /// Project preference for this worker. Higher scores rank first.
     pub quality: u32,
 }
 
 #[derive(Debug, Clone, Copy)]
 pub struct Slots {
-    /// Slots already occupied, including any reservations known to the caller.
     pub active: u32,
-    /// Maximum simultaneous slots. Zero prevents admission.
     pub capacity: u32,
-    /// Number of slots that new background work must leave free.
     pub interactive_reserve: u32,
 }
 
-/// Machine conditions and limits after applying presets and user overrides.
+impl Slots {
+    fn compare_utilization(self, other: Self) -> Ordering {
+        (u64::from(self.active) * u64::from(other.capacity))
+            .cmp(&(u64::from(other.active) * u64::from(self.capacity)))
+    }
+}
+
+#[allow(
+    clippy::struct_excessive_bools,
+    reason = "Machine conditions are independent"
+)]
 #[derive(Debug, Clone, Copy)]
 pub struct Admission {
     pub paused: bool,
-    /// Whether the battery policy blocks starting work in this snapshot.
     pub battery_blocked: bool,
-    /// Whether the thermal policy blocks starting work in this snapshot.
     pub thermal_blocked: bool,
-    /// Whether the snapshot falls outside allowed hours.
     pub outside_schedule: bool,
-    /// CPU measured in millicores.
     pub cpu: ResourceBudget,
-    /// RAM measured in MiB.
     pub ram: ResourceBudget,
-    /// Disk measured in MiB.
     pub disk: ResourceBudget,
-    /// Network throughput measured in kilobits per second.
     pub network: ResourceBudget,
-    /// GPU compute measured in thousandths of a device.
     pub gpu: ResourceBudget,
 }
 
@@ -108,11 +103,8 @@ impl Admission {
 
 #[derive(Debug, Clone, Copy)]
 pub struct ResourceBudget {
-    /// Current usage counted against the effective limit.
     pub used: u64,
-    /// Effective cap after applying machine settings.
     pub limit: u64,
-    /// Additional physical capacity currently available.
     pub headroom: u64,
 }
 
@@ -132,38 +124,23 @@ impl ResourceBudget {
     }
 }
 
-/// How a worker connects to the dispatcher.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Connection {
-    /// The local machine can run work without network access.
     Local,
-    /// A remote worker must be online and reachable over Tailscale.
     Remote {
-        /// Whether the remote worker is currently online.
         online: bool,
-        /// Whether the remote worker is reachable over Tailscale.
         tailscale_connected: bool,
     },
 }
 
-/// Why a task cannot currently be placed.
-///
-/// Worker failures appear in eligibility check order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum HoldReason {
-    /// The unpinned task has no workers in its snapshot.
     NoWorkers,
-    /// The pinned machine is absent from the snapshot.
     UnknownPin,
-    /// The worker is not trusted.
     Untrusted,
-    /// The worker lacks at least one required permission.
     PermissionDenied,
-    /// The worker's configuration is unknown or differs from the task's.
     IncompatibleConfig,
-    /// The remote worker is offline.
     Offline,
-    /// The remote worker is unreachable over Tailscale.
     TailscaleDisconnected,
     Paused,
     BackgroundNotOptedIn,
@@ -175,46 +152,49 @@ pub enum HoldReason {
     DiskLimit,
     NetworkLimit,
     GpuLimit,
-    /// The worker has no free slot.
     AtCapacity,
-    /// The remaining slots are reserved for interactive work.
     InteractiveReserve,
 }
 
-/// Returns the eligible machine's ID from a snapshot keyed by unique machine ID.
-///
-/// A pin considers only the named machine and reports its first failed check.
-/// Without a pin, rank eligible workers by descending project quality, then by
-/// the lowest occupied fraction for the task's slot kind, then by machine ID.
-/// If every worker fails, report the furthest failed check.
+#[allow(clippy::missing_errors_doc)]
+pub fn rank<'id>(
+    task: &Task<'_>,
+    workers: &BTreeMap<&'id str, Worker<'_>>,
+) -> Result<Vec<&'id str>, HoldReason> {
+    if let Some(pin) = task.pinned_machine {
+        let (&id, worker) = workers.get_key_value(pin).ok_or(HoldReason::UnknownPin)?;
+        check_eligibility(task, worker)?;
+        return Ok(vec![id]);
+    }
+
+    let mut furthest_hold = HoldReason::NoWorkers;
+    let mut eligible = Vec::new();
+    for (&id, worker) in workers {
+        match check_eligibility(task, worker) {
+            Ok(slots) => eligible.push((id, worker.quality, slots)),
+            Err(reason) => furthest_hold = furthest_hold.max(reason),
+        }
+    }
+    if eligible.is_empty() {
+        return Err(furthest_hold);
+    }
+    eligible.sort_by(|(_, quality, slots), (_, other_quality, other_slots)| {
+        other_quality
+            .cmp(quality)
+            .then_with(|| slots.compare_utilization(*other_slots))
+    });
+    Ok(eligible.into_iter().map(|(id, _, _)| id).collect())
+}
+
+#[allow(clippy::missing_errors_doc)]
 pub fn select_machine<'id>(
     task: &Task<'_>,
     workers: &BTreeMap<&'id str, Worker<'_>>,
 ) -> Result<&'id str, HoldReason> {
-    if let Some(pin) = task.pinned_machine {
-        let (&id, worker) = workers.get_key_value(pin).ok_or(HoldReason::UnknownPin)?;
-        check_eligibility(task, worker)?;
-        return Ok(id);
-    }
-
-    let mut hold = HoldReason::NoWorkers;
-    let mut selected: Option<(&str, u32, Slots)> = None;
-    for (&id, worker) in workers {
-        match check_eligibility(task, worker) {
-            Ok(slots) => {
-                if selected.is_none_or(|(_, quality, best)| {
-                    worker.quality > quality
-                        || (worker.quality == quality
-                            && u64::from(slots.active) * u64::from(best.capacity)
-                                < u64::from(best.active) * u64::from(slots.capacity))
-                }) {
-                    selected = Some((id, worker.quality, slots));
-                }
-            }
-            Err(reason) => hold = hold.max(reason),
-        }
-    }
-    selected.map(|(id, _, _)| id).ok_or(hold)
+    rank(task, workers)?
+        .into_iter()
+        .next()
+        .ok_or(HoldReason::NoWorkers)
 }
 
 fn check_eligibility(task: &Task<'_>, worker: &Worker<'_>) -> Result<Slots, HoldReason> {

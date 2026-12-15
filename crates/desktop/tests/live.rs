@@ -1,0 +1,767 @@
+#![allow(clippy::expect_used)]
+#![cfg(unix)]
+
+mod common;
+
+use std::cell::RefCell;
+use std::fs;
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
+
+use common::served::Served;
+use common::{assert_seen, click, open_with, press, type_into};
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
+use orbist_desktop::model::Workspace;
+use orbist_desktop::pages::SettingsTab;
+use orbist_desktop::sources::{
+    AutomationSource, DeviceSource, IntegrationSource, IntelligenceSource, ModelSource,
+    ObserveSource, ProjectSource, RunbookSource, SecretSource, UsageSource,
+};
+use orbist_desktop::ui::Shell;
+use orbist_domain::projects::{NavigationTarget, ProjectId};
+use orbist_engine::execution::{
+    Authentication, CommandReader, Harness, Host, Method, Model, Probe, Programs, Scrubber,
+    connect, refresh_models, select_model, set_price, spend, spend_at, take_reading,
+};
+use orbist_engine::{desktop, work};
+use secrecy::SecretString;
+
+fn home(folder: &Path) -> Served {
+    Served::new(folder, Programs::none())
+}
+
+fn window<'a>(
+    cx: &'a mut TestAppContext,
+    home: &Rc<Home>,
+) -> (Entity<Shell>, &'a mut VisualTestContext) {
+    open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(home))))
+}
+
+fn project(folder: &Path, home: &Home, name: &str) -> String {
+    let path = folder.join(name);
+    fs::create_dir_all(&path).expect("a project folder");
+    home.add_project(&path.to_string_lossy(), &format!("Build {name}"));
+    home.settle();
+    let id = home.projects().len();
+    format!("project/{id}")
+}
+
+fn asks(home: &Home, target: NavigationTarget) -> Vec<String> {
+    work::tasks(&home.coordinator(), target)
+        .expect("readable tasks")
+        .into_iter()
+        .map(|task| task.input)
+        .collect()
+}
+
+fn active(shell: &Entity<Shell>, cx: &mut VisualTestContext) -> String {
+    shell.read_with(cx, |shell, _| shell.session().active().to_owned())
+}
+
+fn activate(shell: &Entity<Shell>, cx: &mut VisualTestContext, mate: &str) {
+    cx.update(|window, cx| {
+        shell.update(cx, |shell, cx| shell.activate(mate, window, cx));
+    });
+    cx.run_until_parked();
+}
+
+#[gpui::test]
+fn first_run_needs_no_import_and_no_git(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    assert_eq!(
+        LiveWorkspace::new(Rc::clone(&first)).legacy_installs(),
+        Vec::<String>::new()
+    );
+    let (shell, cx) = window(cx, &first);
+    assert!(shell.read_with(cx, |shell, _| shell.session().in_first_run()));
+    press(cx, "enter");
+    assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
+    assert!(!LiveWorkspace::new(Rc::clone(&first)).needs_first_run());
+}
+
+#[gpui::test]
+fn a_typed_ask_is_a_durable_task_in_its_project(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    {
+        let first = home(folder.path());
+        let notes = project(folder.path(), &first, "notes");
+        let (shell, cx) = window(cx, &first);
+        press(cx, "enter");
+        activate(&shell, cx, &notes);
+        type_into(cx, "index the field notes");
+        press(cx, "enter");
+        first.settle();
+        assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+        assert_eq!(
+            asks(&first, NavigationTarget::Project(ProjectId(1))),
+            ["index the field notes"]
+        );
+        assert_eq!(asks(&first, NavigationTarget::Global), Vec::<String>::new());
+        drop(shell);
+        cx.update(|window, _| window.remove_window());
+        cx.run_until_parked();
+    }
+    cx.run_until_parked();
+    let again = home(folder.path());
+    assert_eq!(
+        asks(&again, NavigationTarget::Project(ProjectId(1))),
+        ["index the field notes"]
+    );
+}
+
+#[gpui::test]
+fn each_first_mate_keeps_its_own_draft_session_and_place(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    let apps = project(folder.path(), &first, "apps");
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    assert_eq!(active(&shell, cx), "global");
+    activate(&shell, cx, &notes);
+    type_into(cx, "half a thought");
+    activate(&shell, cx, &apps);
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "");
+    press(cx, "ctrl-tab");
+    cx.simulate_modifiers_change(gpui::Modifiers::control());
+    cx.simulate_modifiers_change(gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx), notes);
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "half a thought");
+    first.settle();
+    let coordinator = first.coordinator();
+    let references: std::collections::BTreeSet<String> = [
+        NavigationTarget::Global,
+        NavigationTarget::Project(ProjectId(1)),
+        NavigationTarget::Project(ProjectId(2)),
+    ]
+    .into_iter()
+    .map(|target| {
+        work::session(&coordinator, target)
+            .expect("a session")
+            .reference
+    })
+    .collect();
+    assert_eq!(references.len(), 3);
+    drop(coordinator);
+    let workspace = LiveWorkspace::new(Rc::clone(&first));
+    let resume = workspace.resume().expect("a saved view");
+    assert_eq!(resume.active, notes);
+    assert_eq!(resume.recent[..2], [notes.clone(), apps]);
+    assert_eq!(resume.drafts, [(notes, "half a thought".to_owned())]);
+}
+
+#[gpui::test]
+fn a_notice_opens_its_card_and_the_answer_records_the_update_seen(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = question(folder.path(), &first);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    assert_eq!(active(&shell, cx), "global");
+    click(cx, "t1: Which phone?");
+    assert_eq!(active(&shell, cx), notes);
+    assert_seen(cx, &["Which phone?"]);
+    click(cx, "Your own answer");
+    type_into(cx, "the old one");
+    press(cx, "enter");
+    first.settle();
+    let decisions = first.decisions();
+    assert_eq!(decisions.len(), 1);
+    assert_eq!(decisions[0].card, "t1");
+    assert_eq!(decisions[0].update, "Which phone?");
+    assert_eq!(decisions[0].answer, "the old one");
+    assert_eq!(
+        work::blocked(&first.coordinator(), "t1").expect("readable questions"),
+        Vec::<String>::new()
+    );
+}
+
+#[gpui::test]
+fn every_settings_page_opens_on_an_empty_home(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    for tab in [
+        SettingsTab::General,
+        SettingsTab::Appearance,
+        SettingsTab::Keyboard,
+        SettingsTab::Panels,
+        SettingsTab::Projects,
+        SettingsTab::Intelligence,
+        SettingsTab::Models,
+        SettingsTab::Routing,
+        SettingsTab::Limits,
+        SettingsTab::Runbooks,
+        SettingsTab::Automation,
+        SettingsTab::Integrations,
+        SettingsTab::Secrets,
+        SettingsTab::Devices,
+        SettingsTab::Usage,
+    ] {
+        common::show_settings(&shell, cx, tab);
+        assert_seen(cx, &["Settings page"]);
+    }
+}
+
+#[gpui::test]
+fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    project(folder.path(), &first, "notes");
+    first.seed(|engine| {
+        let github = work::Integration {
+            name: "github".into(),
+            external: true,
+            actions: vec!["push".into()],
+        };
+        work::configure_integration(engine, &github).expect("an integration");
+        work::save_runbook(engine, ProjectId(1), "release", "tag, then publish")
+            .expect("a runbook");
+        let journal = &mut desktop::Journal(engine);
+        let model = Model {
+            name: "claude-sonnet-5-5".into(),
+            reasoning: Some("high".into()),
+            speed: None,
+        };
+        refresh_models(journal, Harness::Claude, std::slice::from_ref(&model)).expect("a list");
+        select_model(journal, "Deep", Harness::Claude, &model).expect("a slot");
+        spend(journal, "work account", "t1", 1200).expect("a charge");
+        desktop::save_rule(
+            engine,
+            &desktop::Rule {
+                id: 0,
+                name: "Standup".into(),
+                project: Some(1),
+                when: "every day at 09:00".into(),
+                what: "write the notes.".into(),
+                only_if: String::new(),
+                minutes: 5,
+                zone: "UTC".into(),
+                approved: None,
+            },
+        )
+        .expect("a rule");
+    });
+    first.add_secret("DEPLOY_KEY", "sk-never-stored");
+    first.settle();
+
+    let integration = first.integrations().remove(0);
+    assert_eq!(integration.name, "github");
+    assert!(!integration.checked);
+    first.set_paused("github", true);
+    first.settle();
+    first.set_action("github", "push", false);
+    first.settle();
+    let integration = first.integrations().remove(0);
+    assert!(integration.paused && !integration.actions[0].on);
+
+    assert_eq!(first.runbooks()[0].name, "release");
+    first.toggle_runbook("release");
+    first.settle();
+    assert!(!first.runbooks()[0].on);
+
+    assert_eq!(first.models().levels[0].preferred, "claude-sonnet-5-5");
+    assert_eq!(first.usage(30, 0).total.tokens, "1200");
+    assert_eq!(first.secrets().secrets[0].name, "DEPLOY_KEY");
+
+    let rule = first.rules().remove(0);
+    assert_eq!((rule.project.as_str(), rule.state()), ("notes", "Draft"));
+    assert!(first.approve(0, &rule.declared()));
+    first.settle();
+    assert_eq!(first.rules()[0].state(), "On");
+
+    drop(first);
+    let reopened = home(folder.path());
+    assert_eq!(reopened.rules()[0].state(), "On");
+    assert_eq!(reopened.secrets().secrets.len(), 1);
+    let stored = fs::read(folder.path().join("home/orbist.redb")).expect("a stored home");
+    assert!(
+        !stored
+            .windows(b"sk-never-stored".len())
+            .any(|window| window == b"sk-never-stored")
+    );
+
+    let (shell, cx) = window(cx, &reopened);
+    press(cx, "enter");
+    for (tab, shown) in [
+        (SettingsTab::Integrations, "github"),
+        (SettingsTab::Runbooks, "release: View"),
+        (SettingsTab::Secrets, "DEPLOY_KEY: not in use"),
+        (SettingsTab::Automation, "Standup: Open"),
+    ] {
+        cx.update(|window, cx| {
+            shell.update(cx, |shell, cx| shell.show_settings(tab, window, cx));
+        });
+        cx.run_until_parked();
+        assert_seen(cx, &[shown]);
+    }
+}
+
+#[gpui::test]
+fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    activate(&shell, cx, &notes);
+    type_into(cx, "Add search");
+    press(cx, "enter");
+    activate(&shell, cx, "global");
+
+    let posted = Rc::new(RefCell::new(Vec::new()));
+    let clicks = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|window, cx| {
+        let (posted, clicks) = (Rc::clone(&posted), Rc::clone(&clicks));
+        shell.update(cx, |shell, cx| {
+            shell.watch_notices(
+                move |notice| posted.borrow_mut().push(notice.clone()),
+                move || clicks.borrow_mut().pop(),
+                window,
+                cx,
+            );
+        });
+    });
+
+    first
+        .seed(|engine| work::block(engine, "t1", "Which key?"))
+        .expect("a question");
+    for _ in 0..3 {
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+    }
+    let announced: Vec<_> = posted
+        .borrow()
+        .iter()
+        .map(|notice| notice.id.clone())
+        .collect();
+    assert_eq!(announced, ["Which key?"]);
+    assert_eq!(active(&shell, cx), "global");
+
+    clicks.borrow_mut().push("Which key?".to_owned());
+    cx.executor().advance_clock(Duration::from_secs(2));
+    cx.run_until_parked();
+    assert_eq!(active(&shell, cx), notes);
+    assert_seen(cx, &["Decision, Add search"]);
+}
+
+#[test]
+fn the_commit_identity_comes_from_the_engine() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    first
+        .seed(|engine| {
+            desktop::save_identity(
+                engine,
+                &desktop::Author {
+                    name: "octo-example".into(),
+                    email: "octo@example.com".into(),
+                },
+            )
+        })
+        .expect("an identity");
+    let who = first.identity();
+    assert_eq!(
+        (who.name.as_str(), who.email.as_str()),
+        ("octo-example", "octo@example.com")
+    );
+}
+
+#[test]
+fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    project(folder.path(), &first, "notes");
+    let propose = |name: &str| {
+        let proposal = desktop::Proposal {
+            project: ProjectId(1),
+            name: name.into(),
+            steps: "tag, then publish".into(),
+        };
+        first
+            .seed(move |engine| desktop::propose_runbook(engine, &proposal))
+            .expect("a proposal");
+    };
+    assert_eq!(first.proposal(), None);
+    propose("release");
+    let facts = first.proposal().expect("a proposal to show");
+    let shown: Vec<_> = facts
+        .iter()
+        .map(|fact| (fact.label.as_str(), fact.value.as_str()))
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            ("Runbook", "release"),
+            ("Steps", "tag, then publish"),
+            ("Scope", "notes"),
+            ("Approval", "needed before it applies"),
+        ]
+    );
+    first.approve_proposal(None);
+    first.settle();
+    assert_eq!(first.proposal(), None);
+    assert_eq!(first.runbooks()[0].name, "release");
+    propose("rollback");
+    first.dismiss_proposal();
+    first.settle();
+    assert_eq!(first.proposal(), None);
+    assert_eq!(first.runbooks().len(), 1);
+}
+
+#[test]
+fn a_trace_lists_the_turns_the_engine_observed() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    assert!(LiveWorkspace::new(Rc::clone(&first)).ask(&notes, "index the field notes"));
+    first.settle();
+    let task = work::tasks(
+        &first.coordinator(),
+        NavigationTarget::Project(ProjectId(1)),
+    )
+    .expect("readable tasks")
+    .remove(0)
+    .id
+    .0;
+    first.seed(move |engine| {
+        spend(&mut desktop::Journal(engine), "work account", &task, 400).expect("a charge");
+        for (message, tokens) in [("reading the notes", 100), ("writing the index", 300)] {
+            let turn = desktop::Turn {
+                message: message.into(),
+                tokens,
+                calls: vec![desktop::Call {
+                    tool: "read".into(),
+                    arguments: "notes.md".into(),
+                    failed: tokens == 300,
+                }],
+            };
+            desktop::record_turn(engine, &task, &turn).expect("a turn");
+        }
+    });
+    let trace = first.traces().remove(0);
+    let turns: Vec<_> = trace
+        .turns
+        .iter()
+        .map(|turn| (turn.message.as_str(), turn.tokens.as_str(), turn.share))
+        .collect();
+    assert_eq!(
+        turns,
+        [
+            ("reading the notes", "100", 25),
+            ("writing the index", "300", 75)
+        ]
+    );
+    let call = &trace.turns[1].calls[0];
+    assert_eq!(
+        (call.tool.as_str(), call.args.as_str(), call.failed),
+        ("read", "notes.md", true)
+    );
+}
+
+#[test]
+fn usage_is_dated_priced_and_limited_to_the_period() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let day = 86_400_000;
+    let now = u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .expect("after 1970")
+            .as_millis(),
+    )
+    .expect("a time");
+    let today = now / day * day;
+    first.seed(move |engine| {
+        let journal = &mut desktop::Journal(engine);
+        set_price(journal, "work account", 4_000_000).expect("a price");
+        for (charge, amount, at) in [
+            ("t1", 500_000, today),
+            ("t2", 250_000, today - 2 * day),
+            ("t3", 900_000, today - 40 * day),
+        ] {
+            spend_at(journal, "work account", charge, amount, at).expect("a charge");
+        }
+    });
+    let board = first.usage(7, 0);
+    assert_eq!(
+        (board.total.tokens.as_str(), board.total.cost.as_str()),
+        ("750000", "$3.00")
+    );
+    assert_eq!(board.daily.len(), 7);
+    let bars: Vec<_> = board
+        .daily
+        .iter()
+        .map(|day| (day.amount.tokens.as_str(), day.share))
+        .collect();
+    assert_eq!(bars[4..], [("250000", 50), ("0", 0), ("500000", 100)]);
+    assert_eq!(board.daily[6].amount.cost, "$2.00");
+    assert_ne!(board.daily[6].date, board.daily[5].date);
+    assert_eq!(board.recent.len(), 2);
+    assert_eq!(first.usage(90, 0).total.tokens, "1650000");
+}
+
+struct Installed;
+
+impl Host for Installed {
+    fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+        Some(Probe {
+            version: "2".into(),
+            methods: vec![Method::Subscription],
+        })
+    }
+
+    fn authenticate(&mut self, harness: Harness, _method: Method) -> Authentication {
+        Authentication::Identity(format!("{harness:?}-team"))
+    }
+}
+
+#[cfg(unix)]
+fn signed_in(first: &Served, harnesses: &[Harness]) {
+    let harnesses = harnesses.to_vec();
+    first.seed(move |engine| {
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).expect("one");
+    let journal = &mut desktop::Journal(engine);
+    for harness in harnesses {
+        connect(
+            journal,
+            &mut Installed,
+            &scrubber,
+            harness,
+            Method::Subscription,
+        )
+        .expect("a sign-in");
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("after 1970")
+        .as_millis();
+    let resets = now + 2 * 3_600_000 + 10 * 60_000 + 30_000;
+    let reader = CommandReader {
+        program: "sh".into(),
+        arguments: vec![
+            "-c".into(),
+            format!(
+                "printf '%s' '{{\"window\":1,\"remaining\":250,\"limit\":1000,\"resets_at\":{resets}}}'"
+            ),
+        ],
+    };
+    take_reading(
+        journal,
+        &reader,
+        "Claude-team",
+        u64::try_from(now).expect("a time"),
+    )
+    .expect("a reading");
+    });
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn account_allowance_reaches_the_status_bar_meter(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude, Harness::Codex]);
+    let accounts = first.intelligence().accounts;
+    let claude = &accounts[0];
+    assert_eq!((claude.used, claude.expected), (75, 75));
+    assert_eq!(claude.reset.as_deref(), Some("in 2h 10m"));
+    assert_eq!((accounts[1].used, accounts[1].reset.as_deref()), (0, None));
+    let (_shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    assert_seen(cx, &["Claude quota 75% used"]);
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn the_meter_pins_a_login_or_leaves_the_choice_to_orbist(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    signed_in(&first, &[Harness::Claude]);
+    let workspace = LiveWorkspace::new(Rc::clone(&first));
+    let (_shell, cx) = window(cx, &first);
+    press(cx, "enter");
+
+    click(cx, "Claude quota 75% used");
+    assert_seen(cx, &["Auto", "Use the system login"]);
+    click(cx, "Use Claude · Claude-team");
+    first.settle();
+    assert_eq!(workspace.login_mode("global"), "Pinned:Claude-team");
+
+    click(cx, "Claude quota 75% used");
+    click(cx, "Auto");
+    first.settle();
+    assert_eq!(workspace.login_mode("global"), "Auto");
+}
+
+#[test]
+fn a_saved_artifact_is_copied_and_never_overwrites() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let (project, downloads) = (folder.path().join("notes"), folder.path().join("downloads"));
+    fs::create_dir_all(&project).expect("a project folder");
+    fs::write(project.join("shot.png"), b"one").expect("a picture");
+    let save = |name: &str| save_copy(&project, name, &downloads);
+    assert_eq!(save("shot.png"), Ok(downloads.join("shot.png")));
+    assert_eq!(save("shot.png"), Ok(downloads.join("shot (2).png")));
+    assert_eq!(
+        fs::read(downloads.join("shot (2).png")).expect("a copy"),
+        b"one"
+    );
+    assert!(save("../secret").is_err());
+    assert!(save("missing.png").is_err());
+}
+
+#[test]
+fn a_phone_invite_shows_a_link_until_it_is_revoked() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+
+    first.invite_phone();
+    first.settle();
+    let invite = first.devices().invite.expect("an invite");
+    assert!(invite.link.starts_with("orbist://join?as=view&at="));
+    assert_eq!(invite.minutes_left, Some(10));
+
+    first.revoke_invites();
+    first.settle();
+    assert_eq!(first.devices().invite, None);
+}
+
+fn tick(shell: &Entity<Shell>, cx: &mut VisualTestContext, home: &Home) {
+    home.settle();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+    cx.run_until_parked();
+}
+
+fn question(folder: &Path, home: &Served) -> String {
+    let notes = project(folder, home, "notes");
+    assert!(LiveWorkspace::new(Rc::clone(home)).ask(&notes, "pair the phone"));
+    home.seed(|engine| work::block(engine, "t1", "Which phone?"))
+        .expect("a question");
+    notes
+}
+
+fn replace_question(home: &Served) {
+    home.seed(|engine| {
+        desktop::answer(engine, "t1", "Which phone?", "office").expect("another view answered");
+        work::block(engine, "t1", "Which account?").expect("a follow-up");
+    });
+}
+
+fn assert_follow_up_waits(home: &Home) {
+    let engine = home.coordinator();
+    assert_eq!(
+        desktop::decisions(&engine).expect("decisions"),
+        [desktop::Decision {
+            card: "t1".into(),
+            update: "Which phone?".into(),
+            answer: "office".into(),
+        }]
+    );
+    assert_eq!(
+        work::resumed(&engine, "t1").expect("resumes"),
+        ["Which phone?"]
+    );
+    assert_eq!(
+        work::blocked(&engine, "t1").expect("pending"),
+        ["Which account?"]
+    );
+}
+
+fn send_old_reply(cx: &mut TestAppContext, refresh: bool) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    question(folder.path(), &first);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    click(cx, "t1: Which phone?");
+    click(cx, "Your own answer");
+    type_into(cx, "personal");
+    replace_question(&first);
+    if refresh {
+        tick(&shell, cx, &first);
+        assert_seen(cx, &["Which account?"]);
+    }
+    press(cx, "enter");
+    tick(&shell, cx, &first);
+    assert_follow_up_waits(&first);
+    if !refresh {
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.notice().map(str::to_owned)),
+            Some("The service refused: answered".to_owned())
+        );
+    }
+}
+
+#[gpui::test]
+fn stale_reply_cannot_overwrite_the_winner(cx: &mut TestAppContext) {
+    send_old_reply(cx, false);
+}
+
+#[gpui::test]
+fn refresh_cannot_retarget_a_typed_reply(cx: &mut TestAppContext) {
+    send_old_reply(cx, true);
+}
+
+#[gpui::test]
+fn a_project_draft_survives_service_loss_in_the_open_window(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    let client = Rc::clone(&first);
+    let (shell, cx) = window(cx, &client);
+    press(cx, "enter");
+    type_into(cx, "global draft");
+    activate(&shell, cx, &notes);
+    type_into(cx, "index");
+    client.settle();
+    drop(first);
+    tick(&shell, cx, &client);
+    let stopped = "The Orbist service stopped. Reconnecting…";
+    assert_seen(cx, &[stopped]);
+    type_into(cx, " notes");
+    press(cx, "enter");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "index notes");
+
+    let _service =
+        orbist_headless::testing::Embedded::start(&folder.path().join("home"), Programs::none())
+            .expect("restart the same home");
+    tick(&shell, cx, &client);
+    assert!(!common::seen(cx, stopped));
+    assert_eq!(active(&shell, cx), notes);
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "index notes");
+    let target = NavigationTarget::Project(ProjectId(1));
+    assert_eq!(asks(&client, target), Vec::<String>::new());
+    press(cx, "enter");
+    client.settle();
+    assert_eq!(asks(&client, target), ["index notes"]);
+    assert_eq!(
+        asks(&client, NavigationTarget::Global),
+        Vec::<String>::new()
+    );
+    activate(&shell, cx, "global");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "global draft");
+}
+
+#[gpui::test]
+fn a_delayed_click_does_not_open_a_replacement_question(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    question(folder.path(), &first);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "global draft");
+    replace_question(&first);
+    click(cx, "t1: Which phone?");
+    tick(&shell, cx, &first);
+    assert_follow_up_waits(&first);
+    assert!(!common::seen(cx, "Which account?"));
+    assert_eq!(active(&shell, cx), "global");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "global draft");
+    assert_eq!(common::overlay(&shell, cx), None);
+}

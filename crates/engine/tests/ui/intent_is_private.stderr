@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `orbist_engine::execution::commit_intent`
+ --> tests/ui/intent_is_private.rs:1:5
+  |
+1 | use orbist_engine::execution::commit_intent;
+  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^-------------
+  |                               |
+  |                               no `commit_intent` in `execution`

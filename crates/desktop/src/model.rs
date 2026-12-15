@@ -1,0 +1,400 @@
+use std::rc::Rc;
+
+use crate::card::Card;
+use crate::cases::crew_card;
+use crate::settings::SettingsSection;
+use crate::sources::SettingsSources;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Provider {
+    Claude,
+    Codex,
+    Antigravity,
+    Cursor,
+    Grok,
+    Pi,
+}
+
+impl Provider {
+    pub const ALL: [Self; 6] = [
+        Self::Claude,
+        Self::Codex,
+        Self::Antigravity,
+        Self::Cursor,
+        Self::Grok,
+        Self::Pi,
+    ];
+
+    #[must_use]
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Claude => "Claude",
+            Self::Codex => "Codex",
+            Self::Antigravity => "Antigravity",
+            Self::Cursor => "Cursor",
+            Self::Grok => "Grok",
+            Self::Pi => "Pi",
+        }
+    }
+
+    #[must_use]
+    pub const fn mark_path(self) -> &'static str {
+        match self {
+            Self::Claude => "marks/claude.svg",
+            Self::Codex => "marks/codex.svg",
+            Self::Antigravity => "marks/antigravity.svg",
+            Self::Cursor => "marks/cursor.svg",
+            Self::Grok => "marks/grok.svg",
+            Self::Pi => "marks/pi.svg",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum RingStyle {
+    Dashed,
+    Comet,
+    Beacon,
+    Broken,
+    Ticked,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CrewState {
+    Queued,
+    Working,
+    Asking,
+    Failed,
+    Landed,
+}
+
+impl CrewState {
+    pub const ALL: [Self; 5] = [
+        Self::Queued,
+        Self::Working,
+        Self::Asking,
+        Self::Failed,
+        Self::Landed,
+    ];
+
+    #[must_use]
+    pub const fn spoken(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Working => "working",
+            Self::Asking => "asking you",
+            Self::Failed => "failed",
+            Self::Landed => "landed",
+        }
+    }
+
+    #[must_use]
+    pub const fn ring(self) -> RingStyle {
+        match self {
+            Self::Queued => RingStyle::Dashed,
+            Self::Working => RingStyle::Comet,
+            Self::Asking => RingStyle::Beacon,
+            Self::Failed => RingStyle::Broken,
+            Self::Landed => RingStyle::Ticked,
+        }
+    }
+
+    #[must_use]
+    pub const fn primary_action(self) -> &'static str {
+        match self {
+            Self::Queued | Self::Working => "Open card",
+            Self::Asking => "Answer",
+            Self::Failed => "Retry",
+            Self::Landed => "Review",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PodSize {
+    Small,
+    Medium,
+    Large,
+    ExtraLarge,
+}
+
+impl PodSize {
+    #[must_use]
+    pub const fn from_complexity(complexity: u8) -> Self {
+        match complexity {
+            0 | 1 => Self::Small,
+            2 => Self::Medium,
+            3 => Self::Large,
+            _ => Self::ExtraLarge,
+        }
+    }
+
+    #[must_use]
+    pub const fn diameter(self) -> f32 {
+        match self {
+            Self::Small => 24.0,
+            Self::Medium => 32.0,
+            Self::Large => 44.0,
+            Self::ExtraLarge => 58.0,
+        }
+    }
+
+    #[must_use]
+    pub const fn letter(self) -> &'static str {
+        match self {
+            Self::Small => "S",
+            Self::Medium => "M",
+            Self::Large => "L",
+            Self::ExtraLarge => "XL",
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Crewmate {
+    pub key: String,
+    pub title: String,
+    pub provider: Provider,
+    pub state: CrewState,
+    pub size: PodSize,
+    pub note: String,
+    pub machine: String,
+    pub elapsed: String,
+    pub files: String,
+    pub steps_done: u8,
+    pub steps_total: u8,
+}
+
+impl Crewmate {
+    #[must_use]
+    pub fn accessible_label(&self) -> String {
+        format!(
+            "{} {}, {}, {}, size {}",
+            self.key,
+            self.title,
+            self.provider.name(),
+            self.state.spoken(),
+            self.size.letter()
+        )
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Speaker {
+    Captain,
+    FirstMate,
+}
+
+#[must_use]
+pub fn pinned(account: &str) -> String {
+    format!("Pinned:{account}")
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Event {
+    pub key: String,
+    pub text: String,
+    pub age: String,
+    pub state: CrewState,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Turn {
+    pub speaker: Speaker,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FirstMate {
+    pub id: String,
+    pub name: String,
+    pub folder: Option<String>,
+    pub branch: Option<String>,
+    pub purpose: String,
+    pub crew: Vec<Crewmate>,
+    pub history: Vec<Turn>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Quota {
+    pub provider: Provider,
+    pub used_percent: Option<u8>,
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Resume {
+    pub active: String,
+    pub recent: Vec<String>,
+    pub drafts: Vec<(String, String)>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Notice {
+    pub id: String,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceNotice {
+    pub text: String,
+    pub retry: bool,
+    pub pauses: Vec<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub text: String,
+    pub draft: Option<(String, String)>,
+    pub kept: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsent {
+    pub key: String,
+    pub words: String,
+}
+
+pub trait Workspace {
+    fn first_mates(&self) -> &[FirstMate];
+    fn quotas(&self) -> &[Quota];
+    fn computer(&self) -> &str;
+    fn needs_first_run(&self) -> bool;
+    fn general_settings(&self) -> &[SettingsSection];
+    fn sources(&self) -> &dyn SettingsSources;
+
+    fn resume(&self) -> Option<Resume> {
+        None
+    }
+
+    fn ask(&self, _mate: &str, _text: &str) -> bool {
+        false
+    }
+
+    fn save_draft(&self, _mate: &str, _text: &str) {}
+
+    fn viewing(&self, _mate: &str, _recent: &[String]) {}
+
+    fn task_tags(&self, _key: &str) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn knowledge_used(&self, _key: &str) -> usize {
+        0
+    }
+
+    fn backlogged(&self, _key: &str) -> bool {
+        false
+    }
+
+    fn save_artifact(&self, _mate: &str, _name: &str) -> Result<std::path::PathBuf, String> {
+        Err(tr!("This file is not on this computer").to_owned())
+    }
+
+    fn picture_details(&self, _name: &str) -> Option<String> {
+        None
+    }
+
+    fn finish_first_run(&self) {}
+
+    fn desktop_key(&self) -> Option<String> {
+        None
+    }
+
+    fn join_home(&self, _link: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn leave_home(&self) {}
+
+    fn home_failure(&self) -> Option<String> {
+        None
+    }
+
+    fn home_reached(&self) -> bool {
+        false
+    }
+
+    fn decide(&self, _card: &Card, _answer: &str, _replies: bool) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        Vec::new()
+    }
+
+    fn follow(&self, _notice: &str) -> Option<(String, String)> {
+        None
+    }
+
+    fn activity(&self, _mate: &str) -> Vec<Event> {
+        Vec::new()
+    }
+
+    fn service(&self) -> Option<ServiceNotice> {
+        None
+    }
+
+    fn retry_service(&self) {}
+
+    fn unsent(&self) -> Option<Unsent> {
+        None
+    }
+
+    fn resend(&self, _key: &str) {}
+
+    fn discard(&self, _key: &str) {}
+
+    fn failure(&self) -> Option<Failure> {
+        None
+    }
+
+    fn pump(&self) -> bool {
+        false
+    }
+
+    fn login_mode(&self, _mate: &str) -> String {
+        "Auto".to_owned()
+    }
+
+    fn choose_login(&self, _mate: &str, _mode: &str) -> Result<(), String> {
+        Ok(())
+    }
+
+    fn recovery(&self, _key: &str) -> Option<&orbist_protocol::RecoveryView> {
+        None
+    }
+
+    fn tool_budget(&self, _key: &str) -> Option<(usize, usize, bool)> {
+        None
+    }
+
+    fn refreshed(&self) -> Option<Rc<dyn Workspace>> {
+        None
+    }
+
+    fn legacy_installs(&self) -> Vec<String> {
+        Vec::new()
+    }
+
+    fn card_update(&self, _id: &str) -> Option<&str> {
+        None
+    }
+
+    fn deck(&self, id: &str) -> Vec<Card> {
+        self.cards(id).into_iter().map(crew_card).collect()
+    }
+
+    fn first_mate(&self, id: &str) -> Option<&FirstMate> {
+        self.first_mates().iter().find(|mate| mate.id == id)
+    }
+
+    fn cards(&self, id: &str) -> Vec<&Crewmate> {
+        let Some(mate) = self.first_mate(id) else {
+            return Vec::new();
+        };
+        [CrewState::Asking, CrewState::Failed, CrewState::Landed]
+            .into_iter()
+            .flat_map(|state| mate.crew.iter().filter(move |crew| crew.state == state))
+            .collect()
+    }
+}

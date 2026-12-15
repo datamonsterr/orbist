@@ -20,7 +20,7 @@ Set repository Actions secrets on trusted release refs. Encode each file with `b
 
 CI decodes the JKS to a temporary `ANDROID_KEYSTORE_PATH`. Gradle reads this path, both passwords and the alias from the environment. Running `:app:bundleRelease` produces `android/app/build/outputs/bundle/release/app-release.aab`.
 
-Dry runs work on any branch. Live test runs require `main` or a `mobile-vX.Y.Z` tag. Tag pushes select both apps and internal testing. Production requires dispatch on that tag for pinned notes and version. Manual `internal` and `testflight` target Play internal testing, `beta` targets beta and `production` targets production. Configure testers in Play Console. `bundle exec fastlane supply` uploads the bundle and changelog with release status `completed`. Production also uploads the listing and images and requests a full rollout subject to Play review.
+Protect the `mobile-release` environment with required reviewers and restrict it to `main` and `mobile-v*` tags. Dry runs work on any branch. Live test runs require `main` or a `mobile-vX.Y.Z` tag. Tag pushes select both apps and internal testing. Production requires dispatch on that tag for pinned notes and version. Manual `internal` and `testflight` target Play internal testing, `beta` targets beta and `production` targets production. Configure testers in Play Console. `bundle exec fastlane supply` uploads the bundle and changelog with release status `completed`. Production also uploads the listing and images and requests a full rollout subject to Play review.
 
 ## Listing and notes
 

@@ -1,0 +1,1749 @@
+pub(crate) mod boards;
+mod card_figures;
+mod card_parts;
+mod cards;
+mod chrome;
+mod common;
+mod draw;
+mod figures;
+mod first_run;
+mod forms;
+mod search_panel;
+mod settings_figures;
+mod settings_page;
+mod stage;
+mod stages;
+mod views;
+
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::time::Duration;
+
+use gpui::{
+    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
+    KeyBinding, KeyDownEvent, Keystroke, ModifiersChangedEvent, NoAction, ParentElement, Render,
+    ScrollHandle, Styled, Subscription, Window, WindowAppearance, actions, div, px,
+};
+use gpui_component::input::{InputEvent, InputState};
+use gpui_component::{Theme, ThemeMode};
+
+use self::forms::Forms;
+use crate::cloud::Action as CloudAction;
+use crate::sources::{AccountChange, ProjectChange, Visibility};
+use orbist_protocol::cloud::SignInChoice;
+
+use crate::card::{Card, Hotkey};
+use crate::deck::{Answer, CardSize, CardView, Deck};
+use crate::flows::{Event, Inbox, Scale};
+use crate::keys::{Command, Keymap, keycap_for, primary_keystroke};
+use crate::model::{Notice, PodSize, Workspace};
+use crate::pages::{self, Effect, Intent, PageState, SettingsTab};
+use crate::search::{SearchEntry, search};
+use crate::session::{Focus, Overlay, Panel, Session, Stage};
+use crate::sources::SettingsSources;
+use crate::theme;
+use crate::tray::TrayAction;
+
+actions!(
+    orbist,
+    [
+        OpenSearch,
+        OpenCards,
+        OpenSettings,
+        SwitchFirstMate,
+        PreviousCrew,
+        NextCrew,
+        RetryService,
+        Open,
+        Dismiss,
+        PreviousItem,
+        NextItem,
+        PreviousChoice,
+        NextChoice,
+        OpenBoard,
+        FindTask,
+        MainMessage,
+        PreviousCard,
+        NextCard,
+        PutAside,
+        PutAllAside,
+        Maximize,
+        ListView,
+        StackView,
+        ConversationView,
+    ]
+);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Motion {
+    Live,
+    Frozen(f32),
+}
+
+const ROOT: &str = "Orbist";
+const IN_INPUT: &str = "Orbist > Input";
+pub(crate) const RETRY_KEY: &str = "alt-r";
+pub(crate) const ALLOW_DESKTOP_KEY: &str = "alt-a";
+pub(crate) const REFUSE_DESKTOP_KEY: &str = "alt-f";
+pub(crate) const COPY_INVITE_KEY: &str = "alt-c";
+pub(crate) const NEW_INVITE_KEY: &str = "alt-n";
+pub(crate) const REVOKE_INVITE_KEY: &str = "alt-x";
+
+fn spelled(keystroke: &Keystroke) -> String {
+    let modifiers = keystroke.modifiers;
+    [
+        (modifiers.control, "ctrl-"),
+        (modifiers.platform, "cmd-"),
+        (modifiers.alt, "alt-"),
+        (modifiers.shift, "shift-"),
+    ]
+    .into_iter()
+    .filter_map(|(held, name)| held.then_some(name))
+    .chain([keystroke.key.as_str()])
+    .collect()
+}
+
+fn keep(keystroke: &str) -> &'static str {
+    Box::leak(keystroke.to_owned().into_boxed_str())
+}
+
+fn app_binding(command: Command, keystroke: &str, context: &str) -> Option<KeyBinding> {
+    let keystroke = keep(keystroke);
+    let context = Some(context);
+    Some(match command {
+        Command::Search => KeyBinding::new(keystroke, OpenSearch, context),
+        Command::Cards => KeyBinding::new(keystroke, OpenCards, context),
+        Command::Board => KeyBinding::new(keystroke, OpenBoard, context),
+        Command::FindTask => KeyBinding::new(keystroke, FindTask, context),
+        Command::Settings => KeyBinding::new(keystroke, OpenSettings, context),
+        Command::SwitchFirstMate => KeyBinding::new(keystroke, SwitchFirstMate, context),
+        Command::PreviousCrew => KeyBinding::new(keystroke, PreviousCrew, context),
+        Command::NextCrew => KeyBinding::new(keystroke, NextCrew, context),
+        Command::PreviousCard => KeyBinding::new(keystroke, PreviousCard, context),
+        Command::NextCard => KeyBinding::new(keystroke, NextCard, context),
+        Command::PutAside => KeyBinding::new(keystroke, PutAside, context),
+        Command::PutAllAside => KeyBinding::new(keystroke, PutAllAside, context),
+        Command::Maximize => KeyBinding::new(keystroke, Maximize, context),
+        Command::MainMessage => KeyBinding::new(keystroke, MainMessage, context),
+        Command::Dismiss => KeyBinding::new(keystroke, Dismiss, context),
+        Command::FindInCard | Command::PointAt | Command::Open => return None,
+    })
+}
+
+fn bindings(keymap: &Keymap) -> Vec<KeyBinding> {
+    let mut bindings = Vec::new();
+    for context in [ROOT, IN_INPUT] {
+        bindings.extend(
+            Command::ALL
+                .into_iter()
+                .filter_map(|command| app_binding(command, &keymap.keystroke(command)?, context)),
+        );
+        bindings.extend([
+            KeyBinding::new("alt-1", ListView, Some(context)),
+            KeyBinding::new("alt-2", StackView, Some(context)),
+            KeyBinding::new("alt-3", ConversationView, Some(context)),
+            KeyBinding::new(RETRY_KEY, RetryService, Some(context)),
+        ]);
+    }
+    bindings.extend([
+        KeyBinding::new(Command::Open.default_keystroke(), Open, Some(ROOT)),
+        KeyBinding::new("left", PreviousItem, Some(ROOT)),
+        KeyBinding::new("right", NextItem, Some(ROOT)),
+        KeyBinding::new("up", PreviousChoice, Some(IN_INPUT)),
+        KeyBinding::new("down", NextChoice, Some(IN_INPUT)),
+    ]);
+    bindings
+}
+
+pub fn init(cx: &mut App) {
+    gpui_component::init(cx);
+    dress(None, cx);
+    cx.bind_keys(bindings(&Keymap::default()));
+}
+
+fn dress(window: Option<&mut Window>, cx: &mut App) {
+    let mode = if theme::is_light() {
+        ThemeMode::Light
+    } else {
+        ThemeMode::Dark
+    };
+    let size = Theme::global(cx).font_size;
+    Theme::change(mode, window, cx);
+    let shared = Theme::global_mut(cx);
+    shared.font_size = size;
+    shared.font_family = theme::sans().into();
+    shared.mono_font_family = theme::mono().into();
+    shared.colors.background = theme::void();
+    shared.colors.foreground = theme::text();
+    shared.colors.muted_foreground = theme::quiet();
+    shared.colors.caret = theme::accent();
+    shared.colors.ring = theme::accent_glow();
+    shared.colors.title_bar = theme::void();
+    shared.colors.title_bar_border = theme::hairline();
+    shared.colors.selection = theme::accent_fill();
+}
+
+pub const CLOCK_FPS: f32 = 30.0;
+
+#[derive(Clone, Copy, Debug)]
+pub enum Change {
+    Grew { from: f32, revision: u32 },
+    Landed { from: (f32, f32), revision: u32 },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TaskRequest {
+    project: String,
+    query: String,
+}
+
+#[derive(Clone, Debug)]
+pub struct Views {
+    record_tab: usize,
+    browser_control: bool,
+    cards_only: bool,
+    speed: usize,
+    key_row: Command,
+    no_panel_slot: bool,
+    board: BoardFilter,
+    frame: Frame,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum Frame {
+    #[default]
+    Fitted,
+    Expanded,
+}
+
+#[derive(Clone, Debug, Default)]
+struct BoardFilter {
+    view: usize,
+    all: bool,
+    tag: Option<String>,
+}
+
+impl Default for Views {
+    fn default() -> Self {
+        Self {
+            record_tab: 0,
+            browser_control: false,
+            no_panel_slot: false,
+            board: BoardFilter::default(),
+            frame: Frame::default(),
+            cards_only: false,
+            speed: 2,
+            key_row: Command::Search,
+        }
+    }
+}
+
+pub struct Shell {
+    views: Views,
+    workspace: Rc<dyn Workspace>,
+    session: Session,
+    motion: Motion,
+    composer: Entity<InputState>,
+    joining: Joining,
+    query: Entity<InputState>,
+    root_focus: FocusHandle,
+    selected_result: usize,
+    results_scroll: ScrollHandle,
+    deck: Deck,
+    reply: Entity<InputState>,
+    keymap: Keymap,
+    pages: PageState,
+    desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
+    new_folder: Entity<InputState>,
+    new_goal: Entity<InputState>,
+    wording: Entity<InputState>,
+    forms: Forms,
+    recording: Option<Command>,
+    collision: Option<String>,
+    scale: Scale,
+    inbox: Inbox,
+    notice: Option<String>,
+    zoom: u16,
+    missing: HashSet<String>,
+    changes: HashMap<String, Change>,
+    revision: u32,
+    resumed: bool,
+    found: Vec<String>,
+    _subscriptions: Vec<Subscription>,
+}
+
+fn restored(
+    workspace: &dyn Workspace,
+    composer: &Entity<InputState>,
+    window: &mut Window,
+    cx: &mut Context<Shell>,
+) -> (Session, bool) {
+    let mut session = Session::new(workspace);
+    let resume = workspace.resume();
+    let resumed = resume.is_some();
+    if let Some(resume) = resume {
+        session.resume(resume);
+    }
+    let draft = session.draft().to_owned();
+    composer.update(cx, |composer, cx| composer.set_value(draft, window, cx));
+    (session, resumed)
+}
+
+pub(crate) struct Joining {
+    pub(crate) link: Entity<InputState>,
+    pub(crate) error: Option<String>,
+    _entered: Subscription,
+}
+
+impl Joining {
+    fn new(window: &mut Window, cx: &mut Context<Shell>) -> Self {
+        let link = hinted("orbist://home?…", window, cx);
+        let entered = cx.subscribe_in(&link, window, |shell, _, event, window, cx| {
+            if matches!(event, InputEvent::PressEnter { .. }) {
+                shell.connect_home(window, cx);
+            }
+        });
+        Self {
+            link,
+            error: None,
+            _entered: entered,
+        }
+    }
+}
+
+fn hinted(text: &'static str, window: &mut Window, cx: &mut Context<Shell>) -> Entity<InputState> {
+    cx.new(|cx| InputState::new(window, cx).placeholder(text))
+}
+
+impl Shell {
+    pub fn new(
+        workspace: Rc<dyn Workspace>,
+        motion: Motion,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        crate::locale::choose(&workspace.sources().appearance().language);
+        let composer = cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(tr!("give your first mate a task, or hold right ⌥ to talk"))
+        });
+        let query = hinted(tr!("Search commands, cards and settings"), window, cx);
+        let reply = hinted(tr!("Reply to your first mate…"), window, cx);
+        let new_goal = hinted(tr!("What it is for"), window, cx);
+        let wording = hinted(tr!("Reword it before you approve"), window, cx);
+        let forms = Forms::new(window, cx);
+        let mut subscriptions = forms.watch(window, cx);
+        subscriptions.extend([
+            cx.observe_window_appearance(window, Shell::apply_theme),
+            cx.subscribe_in(
+                &reply,
+                window,
+                |shell, state, event, window, cx| match event {
+                    InputEvent::Change => {
+                        if let Some(card) = shell.current_card() {
+                            let draft = state.read(cx).value().to_string();
+                            shell.deck.set_draft(&card.id, draft);
+                        }
+                    }
+                    InputEvent::PressEnter { .. } => {
+                        if let Some(card) = shell.current_card()
+                            && shell.deck.reply(&card)
+                        {
+                            shell.record(&card);
+                            shell.root_focus.focus(window, cx);
+                        }
+                        cx.notify();
+                    }
+                    InputEvent::Focus | InputEvent::Blur => {}
+                },
+            ),
+            cx.subscribe_in(&composer, window, |shell, state, event, window, cx| {
+                if matches!(event, InputEvent::PressEnter { .. }) {
+                    shell.ask(window, cx);
+                }
+                if matches!(event, InputEvent::Change) {
+                    let value = state.read(cx).value().to_string();
+                    let start = shell.quiet().then(|| views::start(&value)).flatten();
+                    if let Some(start) = start {
+                        shell.start_with(start, window, cx);
+                    } else {
+                        shell.workspace.save_draft(shell.session.active(), &value);
+                        shell.session.set_draft(value);
+                    }
+                }
+                if matches!(event, InputEvent::Focus) {
+                    shell.session.focus_composer();
+                    cx.notify();
+                }
+            }),
+            cx.subscribe_in(&query, window, |shell, _, event, window, cx| match event {
+                InputEvent::Change => {
+                    shell.selected_result = 0;
+                    cx.notify();
+                }
+                InputEvent::PressEnter { .. } => shell.run_selected(window, cx),
+                InputEvent::Focus | InputEvent::Blur => {}
+            }),
+        ]);
+        let (session, resumed) = restored(workspace.as_ref(), &composer, window, cx);
+        let mut shell = Self {
+            views: Views::default(),
+            workspace,
+            session,
+            motion,
+            composer,
+            joining: Joining::new(window, cx),
+            query,
+            root_focus: cx.focus_handle(),
+            selected_result: 0,
+            results_scroll: ScrollHandle::new(),
+            deck: Deck::default(),
+            reply,
+            keymap: Keymap::default(),
+            pages: PageState::default(),
+            desktop_request: std::cell::Cell::default(),
+            new_folder: hinted("~/work/project", window, cx),
+            new_goal,
+            wording,
+            forms,
+            recording: None,
+            collision: None,
+            scale: Scale::Percent(100),
+            inbox: Inbox::default(),
+            notice: None,
+            zoom: 100,
+            missing: HashSet::new(),
+            changes: HashMap::new(),
+            revision: 0,
+            resumed,
+            found: Vec::new(),
+            _subscriptions: subscriptions,
+        };
+        shell.apply_appearance(window, cx);
+        shell
+    }
+
+    fn apply_theme(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let appearance = self.sources().appearance();
+        let chosen = appearance.theme;
+        theme::set_look(theme::Look {
+            app: appearance.app_font,
+            reading: appearance.reading_font,
+            code: appearance.code_font,
+            style: appearance.style,
+        });
+        let system_light = matches!(
+            window.appearance(),
+            WindowAppearance::Light | WindowAppearance::VibrantLight
+        );
+        theme::set_light(theme::light_for(chosen, system_light));
+        dress(Some(window), cx);
+        window.refresh();
+        cx.notify();
+    }
+
+    fn apply_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.apply_theme(window, cx);
+        self.apply_card_size();
+    }
+
+    fn apply_card_size(&mut self) {
+        let chosen = self.sources().appearance().card_size;
+        if let Some(size) = CardSize::ALL.get(chosen) {
+            self.deck.set_size(*size);
+        }
+    }
+
+    #[must_use]
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    #[must_use]
+    pub fn composer_text(&self, cx: &App) -> String {
+        self.composer.read(cx).value().to_string()
+    }
+
+    #[must_use]
+    pub fn composer_is_focused(&self, window: &Window, cx: &App) -> bool {
+        self.composer.focus_handle(cx).is_focused(window)
+    }
+
+    pub fn open_overlay(&mut self, overlay: Overlay, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.in_first_run() {
+            return;
+        }
+        match &overlay {
+            Overlay::Search => {
+                self.selected_result = 0;
+                self.query
+                    .update(cx, |query, cx| query.set_value("", window, cx));
+            }
+            Overlay::Cards => {
+                let cards = self.cards();
+                let position = self.deck.position(&cards);
+                self.deck.select(&cards, position);
+                self.load_reply(window, cx);
+            }
+            Overlay::Settings => self.pages.tab = SettingsTab::General,
+            Overlay::TaskDetail(_) => {}
+        }
+        self.session.open(overlay);
+        self.sync_focus(window, cx);
+    }
+
+    pub fn dismiss(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.in_first_run() && !self.connects_first_run() {
+            self.account_choice(SignInChoice::Skip, window, cx);
+            return;
+        }
+        if self.session.overlay() == Some(&Overlay::Settings) {
+            let back = match self.pages.tab {
+                SettingsTab::PersonalCloud
+                    if self.pages.cloud.selected.is_some()
+                        || self.pages.cloud.preview.is_some()
+                        || self.pages.cloud.account
+                        || self.pages.cloud.plan.is_some() =>
+                {
+                    Some(SettingsTab::PersonalCloud)
+                }
+                SettingsTab::PersonalCloud
+                | SettingsTab::DeviceHealth(_)
+                | SettingsTab::MachineSetup(_) => Some(SettingsTab::Devices),
+                _ => None,
+            };
+            if let Some(tab) = back {
+                self.run_setting(&Intent::Open(tab), window, cx);
+                return;
+            }
+        }
+        self.recording = None;
+        if self.pages.menu.take().is_some() {
+            cx.notify();
+            return;
+        }
+        self.session.dismiss();
+        self.session.repair_focus(self.workspace.as_ref());
+        self.sync_focus(window, cx);
+    }
+
+    pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.activate(id);
+        self.remember_view();
+        self.show_first_mate(window, cx);
+    }
+
+    pub fn sync_focus(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.in_first_run() {
+            if !self.joining.link.focus_handle(cx).is_focused(window) {
+                self.root_focus.focus(window, cx);
+            }
+        } else {
+            match (self.session.focus(), self.session.overlay()) {
+                (Focus::Composer, _) => self.composer.focus_handle(cx).focus(window, cx),
+                (_, Some(Overlay::Search)) => self.query.focus_handle(cx).focus(window, cx),
+                _ => self.root_focus.focus(window, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn quiet(&self) -> bool {
+        self.workspace
+            .first_mate(self.session.active())
+            .is_some_and(|mate| mate.crew.is_empty() && mate.history.is_empty())
+    }
+
+    pub(crate) fn start_with(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.session.set_draft(text.to_owned());
+        self.show_first_mate(window, cx);
+        self.composer.focus_handle(cx).focus(window, cx);
+    }
+
+    fn remember_view(&self) {
+        self.workspace
+            .viewing(self.session.active(), self.session.recent());
+    }
+
+    fn ask(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let text = self.composer.read(cx).value().to_string();
+        if text.trim().is_empty() || !self.workspace.ask(self.session.active(), &text) {
+            return;
+        }
+        self.session.set_draft(String::new());
+        self.composer
+            .update(cx, |composer, cx| composer.set_value("", window, cx));
+        self.refresh(window, cx);
+    }
+
+    fn refresh(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(next) = self.workspace.refreshed() {
+            self.replace_workspace(next, window, cx);
+        }
+    }
+
+    pub fn search_for(&mut self, text: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let text = text.to_owned();
+        self.query
+            .update(cx, |query, cx| query.set_value(text, window, cx));
+        cx.notify();
+    }
+
+    pub fn tray(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
+        match action {
+            TrayAction::Open => {
+                window.activate_window();
+                cx.activate(true);
+            }
+            TrayAction::PauseAll => self.run_setting(&Intent::PauseAll, window, cx),
+            TrayAction::Quit => cx.quit(),
+        }
+    }
+
+    pub fn watch_tray(
+        &self,
+        next: impl Fn() -> Option<TrayAction> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |shell, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(Duration::from_millis(200))
+                    .await;
+                while let Some(action) = next() {
+                    let run = shell.update_in(cx, |shell, window, cx| {
+                        shell.tray(action, window, cx);
+                    });
+                    if run.is_err() {
+                        return;
+                    }
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn watch_runs(&self, window: &mut Window, cx: &mut Context<Self>) {
+        cx.spawn_in(window, async move |shell, cx| {
+            loop {
+                let run = shell.update_in(cx, Shell::tick);
+                if run.is_err() {
+                    return;
+                }
+                cx.background_executor()
+                    .timer(Duration::from_millis(300))
+                    .await;
+            }
+        })
+        .detach();
+    }
+
+    pub fn tick(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.workspace.pump() {
+            self.refresh(window, cx);
+        }
+        if self.session.in_first_run() && self.workspace.home_reached() {
+            self.session.finish_first_run();
+            self.workspace.finish_first_run();
+            self.sync_focus(window, cx);
+        }
+        let Some(failure) = self.workspace.failure() else {
+            return;
+        };
+        if let Some((mate, text)) = failure.draft
+            && mate == self.session.active()
+            && self.composer.read(cx).value().is_empty()
+        {
+            self.session.set_draft(text.clone());
+            self.composer
+                .update(cx, |composer, cx| composer.set_value(text, window, cx));
+            if let Some(key) = failure.kept {
+                self.workspace.discard(&key);
+            }
+        }
+        self.set_notice(Some(failure.text), cx);
+    }
+
+    pub fn retry_service(&mut self, cx: &mut Context<Self>) {
+        let Some(service) = self.workspace.service().filter(|service| service.retry) else {
+            self.resend(cx);
+            return;
+        };
+        let pauses = !service.pauses.is_empty();
+        if pauses && !self.pages.confirming_retry {
+            self.pages.confirming_retry = true;
+        } else {
+            self.pages.confirming_retry = false;
+            self.workspace.retry_service();
+        }
+        cx.notify();
+    }
+
+    pub fn resend(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            self.workspace.resend(&unsent.key);
+            cx.notify();
+        }
+    }
+
+    pub fn copy_unsent(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(unsent.words));
+        }
+    }
+
+    pub fn discard_unsent(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            self.workspace.discard(&unsent.key);
+            cx.notify();
+        }
+    }
+
+    pub fn keep_running(&mut self, cx: &mut Context<Self>) {
+        self.pages.confirming_retry = false;
+        cx.notify();
+    }
+
+    pub fn watch_notices(
+        &self,
+        post: impl Fn(&Notice) + 'static,
+        clicked: impl Fn() -> Option<String> + 'static,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        cx.spawn_in(window, async move |shell, cx| {
+            let mut announced = HashSet::new();
+            loop {
+                cx.background_executor().timer(Duration::from_secs(2)).await;
+                let run = shell.update_in(cx, |shell, window, cx| {
+                    let latest = shell
+                        .workspace
+                        .refreshed()
+                        .map_or_else(|| shell.workspace.notices(), |next| next.notices());
+                    let fresh: Vec<_> = latest
+                        .into_iter()
+                        .filter(|notice| announced.insert(notice.id.clone()))
+                        .collect();
+                    if !fresh.is_empty() {
+                        shell.refresh(window, cx);
+                        fresh.iter().for_each(&post);
+                    }
+                    while let Some(id) = clicked() {
+                        shell.follow_notice(&id, window, cx);
+                        window.activate_window();
+                        cx.activate(true);
+                    }
+                });
+                if run.is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+    }
+
+    pub fn follow_notice(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((mate, card)) = self.workspace.follow(id) else {
+            return;
+        };
+        self.activate(&mate, window, cx);
+        self.open_overlay(Overlay::Cards, window, cx);
+        let cards = self.workspace.deck(&mate);
+        if let Some(index) = self
+            .deck
+            .visible(&cards)
+            .iter()
+            .position(|known| known.id == card)
+        {
+            self.select_card(index, window, cx);
+        }
+        self.refresh(window, cx);
+    }
+
+    fn record(&mut self, card: &Card) {
+        let Some(answer) = self.deck.answer(&card.id) else {
+            return;
+        };
+        let (answer, replies) = match answer {
+            Answer::Choice(choice) => (card.choices.get(choice).cloned(), true),
+            Answer::Action(action) => (
+                card.actions.get(action).map(|action| action.label.clone()),
+                false,
+            ),
+            Answer::Free => (Some(self.deck.draft(&card.id).to_owned()), true),
+        };
+        let answer = answer.unwrap_or_default();
+        if let Err(error) = self.workspace.decide(card, &answer, replies) {
+            self.notice = Some(tr!("That card has changed: {error}", error = error));
+        }
+    }
+
+    fn show_first_mate(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self.session.draft().to_owned();
+        self.composer
+            .update(cx, |composer, cx| composer.set_value(draft, window, cx));
+        self.sync_focus(window, cx);
+    }
+
+    fn results(&self, cx: &App) -> Vec<SearchEntry> {
+        self.groups(cx)
+            .into_iter()
+            .flat_map(|group| group.entries)
+            .collect()
+    }
+
+    fn groups(&self, cx: &App) -> Vec<crate::search::SearchGroup> {
+        search(
+            self.workspace.as_ref(),
+            self.session.active(),
+            &self.query.read(cx).value(),
+        )
+    }
+
+    fn run_selected(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(entry) = self.results(cx).into_iter().nth(self.selected_result) else {
+            return;
+        };
+        self.run_entry(&entry, window, cx);
+    }
+
+    fn run_entry(&mut self, entry: &SearchEntry, window: &mut Window, cx: &mut Context<Self>) {
+        if entry.refused.is_some() {
+            return;
+        }
+        if entry.title == Command::Cards.name() {
+            self.open_overlay(Overlay::Cards, window, cx);
+        } else if entry.title == Command::Settings.name() || entry.detail == "General" {
+            self.open_overlay(Overlay::Settings, window, cx);
+        } else if entry.title == Command::SwitchFirstMate.name() {
+            self.dismiss(window, cx);
+            self.session.switch_recent();
+            self.session.end_switch();
+            self.remember_view();
+            self.show_first_mate(window, cx);
+        } else if !entry.detail.is_empty() {
+            self.open_overlay(Overlay::TaskDetail(entry.detail.clone()), window, cx);
+        }
+    }
+
+    fn select_crew(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay().is_some() || self.session.in_first_run() {
+            return;
+        }
+        self.session.select_crew(self.workspace.as_ref(), delta);
+        self.sync_focus(window, cx);
+    }
+
+    pub(crate) fn connects_first_run(&self) -> bool {
+        self.session.first_run_choice() > 0 && self.workspace.desktop_key().is_some()
+    }
+
+    pub(crate) fn connect_home(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let link = self.joining.link.read(cx).value().trim().to_owned();
+        if link.is_empty() {
+            self.joining.link.focus_handle(cx).focus(window, cx);
+        } else {
+            self.joining.error = self.workspace.join_home(&link).err();
+            if self.joining.error.is_none() {
+                self.joining
+                    .link
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
+        }
+        cx.notify();
+    }
+
+    fn account_choice(
+        &mut self,
+        choice: SignInChoice,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let skip = choice == SignInChoice::Skip;
+        self.pages
+            .cloud
+            .apply(&CloudAction::SignIn(choice), self.workspace.sources());
+        if skip
+            || self
+                .sources()
+                .cloud()
+                .is_some_and(|view| view.identity.issuer.is_some())
+        {
+            self.workspace.leave_home();
+            self.session.finish_first_run();
+            self.workspace.finish_first_run();
+            self.pages.cloud = crate::cloud::State::default();
+            self.sync_focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn open_focused(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.in_first_run() {
+            if self.connects_first_run() {
+                self.connect_home(window, cx);
+                return;
+            }
+            self.account_choice(SignInChoice::Skip, window, cx);
+            return;
+        } else if self.session.overlay() == Some(&Overlay::Settings) {
+            if let Some(action) = boards::cloud::main_action(self) {
+                self.run_setting(&action, window, cx);
+            }
+            return;
+        } else if matches!(self.session.stage(), Stage::Board) {
+            let first = self
+                .workspace
+                .first_mate(self.session.active())
+                .and_then(|mate| mate.crew.first())
+                .map(|crew| crew.key.clone());
+            if let Some(key) = first {
+                self.show_stage(Stage::Record(key), window, cx);
+                return;
+            }
+        } else if self.session.overlay() == Some(&Overlay::Cards) {
+            self.press(Hotkey::Enter, window, cx);
+            return;
+        } else if self.session.overlay().is_none() {
+            self.session.open_selected_detail();
+        }
+        self.sync_focus(window, cx);
+    }
+
+    pub(crate) fn move_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.in_first_run() {
+            self.session.move_first_run_choice(delta);
+        } else if let Stage::Viewer(index) = *self.session.stage() {
+            let length = self.current_card().map_or(0, |card| card.evidence.len());
+            self.session
+                .show_stage(Stage::Viewer(wrap(index, delta, length)));
+        } else if self.session.overlay() == Some(&Overlay::Cards) {
+            self.turn_card(delta, window, cx);
+        }
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn cards(&self) -> Vec<Card> {
+        self.workspace.deck(self.session.active())
+    }
+
+    #[must_use]
+    pub fn current_card(&self) -> Option<Card> {
+        let cards = self.cards();
+        self.deck.current(&cards).cloned()
+    }
+
+    #[must_use]
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    pub fn save_viewed(&mut self, cx: &mut Context<Self>) {
+        let Stage::Viewer(index) = *self.session.stage() else {
+            return;
+        };
+        let Some(name) = self
+            .current_card()
+            .and_then(|card| card.evidence.get(index).cloned())
+        else {
+            return;
+        };
+        self.notice = Some(
+            match self.workspace.save_artifact(self.session.active(), &name) {
+                Ok(path) => tr!("Saved to {path}", path = path.display()),
+                Err(error) => error,
+            },
+        );
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn deck(&self) -> &Deck {
+        &self.deck
+    }
+
+    #[must_use]
+    pub fn inbox(&self) -> &Inbox {
+        &self.inbox
+    }
+
+    fn load_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let draft = self
+            .current_card()
+            .map_or_else(String::new, |card| self.deck.draft(&card.id).to_owned());
+        self.reply
+            .update(cx, |reply, cx| reply.set_value(draft, window, cx));
+    }
+
+    pub fn focus_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.reply.focus_handle(cx).focus(window, cx);
+    }
+
+    pub fn turn_card(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() != Some(&Overlay::Cards) {
+            return;
+        }
+        let cards = self.cards();
+        let typing = self.reply.focus_handle(cx).is_focused(window);
+        self.deck.turn(&cards, delta);
+        self.load_reply(window, cx);
+        if typing {
+            self.release_hidden_reply(window, cx);
+        } else {
+            self.root_focus.focus(window, cx);
+        }
+        cx.notify();
+    }
+
+    fn select_card(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let cards = self.cards();
+        self.deck.select(&cards, index);
+        self.load_reply(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn show_cards_as(
+        &mut self,
+        view: CardView,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.deck.view = view;
+        self.release_hidden_reply(window, cx);
+        cx.notify();
+    }
+
+    fn release_hidden_reply(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !self.reply.focus_handle(cx).is_focused(window) {
+            return;
+        }
+        let shown = self
+            .current_card()
+            .is_some_and(|card| match self.deck.view {
+                CardView::List => false,
+                CardView::Conversation => true,
+                CardView::Stack => !self.deck.inert(&card) && cards::takes_reply(&card),
+            });
+        if !shown {
+            self.root_focus.focus(window, cx);
+        }
+    }
+
+    pub fn put_all_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() != Some(&Overlay::Cards) {
+            return;
+        }
+        let cards = self.cards();
+        self.deck.put_all_aside(&cards);
+        self.load_reply(window, cx);
+        self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    pub(crate) fn choose(&mut self, choice: usize, cx: &mut Context<Self>) {
+        if let Some(card) = self.current_card()
+            && self.deck.choose(&card, choice)
+        {
+            self.record(&card);
+        }
+        cx.notify();
+    }
+
+    fn act(&mut self, action: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(card) = self.current_card() else {
+            return;
+        };
+        let Some(chosen) = card.actions.get(action) else {
+            return;
+        };
+        if chosen.hotkey == Hotkey::Escape {
+            self.dismiss(window, cx);
+        } else if chosen.primary && !card.evidence.is_empty() {
+            self.show_stage(Stage::Viewer(0), window, cx);
+        } else if chosen.primary && matches!(chosen.label.as_ref(), "Answer" | "Choose") {
+            if self.deck.reply(&card) {
+                self.record(&card);
+            } else {
+                self.focus_reply(window, cx);
+            }
+        } else if self.deck.act(&card, action) {
+            self.record(&card);
+        }
+        cx.notify();
+    }
+
+    fn press(&mut self, hotkey: Hotkey, window: &mut Window, cx: &mut Context<Self>) {
+        let action = self.current_card().and_then(|card| {
+            card.actions
+                .iter()
+                .position(|action| action.hotkey == hotkey)
+        });
+        if let Some(action) = action {
+            self.act(action, window, cx);
+        }
+    }
+
+    pub fn toggle_detail(&mut self, detail: usize, cx: &mut Context<Self>) {
+        if let Some(card) = self.current_card() {
+            self.deck.toggle_detail(&card.id, detail);
+        }
+        cx.notify();
+    }
+
+    pub fn put_aside(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() != Some(&Overlay::Cards) {
+            return;
+        }
+        if let Some(card) = self.current_card() {
+            self.deck.put_aside(&card.id);
+        }
+        self.load_reply(window, cx);
+        cx.notify();
+    }
+
+    pub fn restore_card(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.deck.restore(id);
+        self.load_reply(window, cx);
+        cx.notify();
+    }
+
+    pub fn show_stage(&mut self, stage: Stage, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.in_first_run() {
+            return;
+        }
+        if matches!(stage, Stage::Record(_)) {
+            self.views.record_tab = 0;
+        }
+        self.session.show_stage(stage);
+        self.root_focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn follow_panel(&mut self, name: &str, cx: &mut Context<Self>) {
+        let panel = match name {
+            "Activity" => Panel::Activity,
+            "Tasks" => Panel::Tasks,
+            _ => return,
+        };
+        let shown = self.sources().panel_visibility(name) == Visibility::Shown;
+        if shown != (self.session.panel() == Some(panel)) {
+            self.toggle_panel(panel, cx);
+        }
+    }
+
+    pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
+        self.session.toggle_panel(panel);
+        cx.notify();
+    }
+
+    pub fn remove_source(&mut self, name: &str, window: &mut Window, cx: &mut Context<Self>) {
+        self.missing.insert(name.to_owned());
+        self.sync_focus(window, cx);
+    }
+
+    #[must_use]
+    pub fn begin_task_search(&mut self, query: &str) -> TaskRequest {
+        TaskRequest {
+            project: self.session.active().to_owned(),
+            query: query.to_owned(),
+        }
+    }
+
+    pub fn deliver_task_search(&mut self, request: &TaskRequest, found: Vec<String>) -> bool {
+        let current = request.project == self.session.active() && !request.query.is_empty();
+        if current {
+            self.found = found;
+        }
+        current
+    }
+
+    pub fn set_notice(&mut self, notice: Option<String>, cx: &mut Context<Self>) {
+        self.notice = notice;
+        cx.notify();
+    }
+
+    pub fn receive(&mut self, event: Event, cx: &mut Context<Self>) {
+        self.inbox.receive(event);
+        cx.notify();
+    }
+
+    pub fn set_scale(&mut self, scale: Scale, window: &mut Window, cx: &mut Context<Self>) {
+        self.scale = scale;
+        let size = px(16.0 * scale.factor());
+        Theme::global_mut(cx).font_size = size;
+        window.set_rem_size(size);
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn clock_paused(&self) -> bool {
+        matches!(self.session.overlay(), Some(overlay) if *overlay != Overlay::Settings)
+    }
+
+    #[must_use]
+    pub fn grew(&self, key: &str) -> bool {
+        matches!(self.changes.get(key), Some(Change::Grew { .. }))
+    }
+
+    pub fn replace_workspace(
+        &mut self,
+        workspace: Rc<dyn Workspace>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let active = self.session.active().to_owned();
+        let crew_of = |source: &dyn Workspace| {
+            source
+                .first_mate(&active)
+                .map_or_else(Vec::new, |mate| mate.crew.clone())
+        };
+        let before = crew_of(self.workspace.as_ref());
+        let placed = crate::layout::orbit(&before, 0.0);
+        self.revision += 1;
+        self.changes.clear();
+        for crew in crew_of(workspace.as_ref()) {
+            let Some(old) = before.iter().find(|old| old.key == crew.key) else {
+                continue;
+            };
+            let landed = crew.state == crate::model::CrewState::Landed && old.state != crew.state;
+            let grew = diameter(crew.size) > diameter(old.size);
+            let from = placed.iter().find(|placement| placement.key == crew.key);
+            let change = match from {
+                Some(placement) if landed => Some(Change::Landed {
+                    from: (
+                        placement.x - placement.diameter / 2.0,
+                        placement.y - placement.diameter / 2.0,
+                    ),
+                    revision: self.revision,
+                }),
+                _ => grew.then(|| Change::Grew {
+                    from: diameter(old.size),
+                    revision: self.revision,
+                }),
+            };
+            if let Some(change) = change {
+                self.changes.insert(crew.key.clone(), change);
+            }
+        }
+        let reply_target = |shell: &Self| {
+            shell.current_card().map(|card| {
+                let update = shell.workspace.card_update(&card.id).map(str::to_owned);
+                (card.id, update)
+            })
+        };
+        let previous = reply_target(self);
+        self.deck
+            .retain_replies(|id| self.workspace.card_update(id) == workspace.card_update(id));
+        self.workspace = workspace;
+        self.session.repair_focus(self.workspace.as_ref());
+        if self.session.overlay() == Some(&Overlay::Cards) && previous != reply_target(self) {
+            self.load_reply(window, cx);
+        }
+        if !self.resumed
+            && let Some(resume) = self.workspace.resume()
+        {
+            self.resumed = true;
+            self.session.resume(resume);
+            if self.composer.read(cx).value().is_empty() {
+                let draft = self.session.draft().to_owned();
+                self.composer
+                    .update(cx, |composer, cx| composer.set_value(draft, window, cx));
+            }
+        }
+        window.refresh();
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn keymap(&self) -> &Keymap {
+        &self.keymap
+    }
+
+    fn rebind(&mut self, previous: &Keymap, cx: &mut Context<Self>) {
+        let released = Command::ALL.into_iter().filter_map(|command| {
+            let old = previous.keystroke(command)?;
+            (self.keymap.keystroke(command).as_deref() != Some(old.as_str())).then_some(old)
+        });
+        let mut changed = Vec::new();
+        for old in released {
+            changed.push(KeyBinding::new(keep(&old), NoAction, Some(ROOT)));
+            changed.push(KeyBinding::new(keep(&old), NoAction, Some(IN_INPUT)));
+        }
+        changed.extend(bindings(&self.keymap));
+        cx.bind_keys(changed);
+        cx.notify();
+    }
+
+    pub fn record_key(
+        &mut self,
+        command: Command,
+        keystroke: &str,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Command> {
+        let previous = self.keymap.clone();
+        let outcome = self.keymap.record(command, keystroke);
+        self.collision = outcome.err().map(|other| {
+            tr!(
+                "{a0} already runs {a1}",
+                a0 = keycap_for(keystroke),
+                a1 = other.name()
+            )
+        });
+        self.rebind(&previous, cx);
+        outcome
+    }
+
+    pub fn remove_key(&mut self, command: Command, _: &mut Window, cx: &mut Context<Self>) {
+        let previous = self.keymap.clone();
+        self.keymap.remove(command);
+        self.rebind(&previous, cx);
+    }
+
+    pub fn reset_key(
+        &mut self,
+        command: Command,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<(), Command> {
+        let previous = self.keymap.clone();
+        self.keymap.reset(command);
+        self.collision = None;
+        self.rebind(&previous, cx);
+        Ok(())
+    }
+
+    fn show_record_tab(&mut self, tab: usize, window: &mut Window, cx: &mut Context<Self>) {
+        if tab == stages::BROWSER_TAB {
+            self.show_stage(Stage::Browser, window, cx);
+        } else {
+            self.views.record_tab = tab;
+            cx.notify();
+        }
+    }
+
+    pub fn show_settings(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.overlay() != Some(&Overlay::Settings) {
+            self.open_overlay(Overlay::Settings, window, cx);
+        }
+        self.pages.open(tab, self.workspace.sources());
+        self.fill_forms(window, cx);
+        cx.notify();
+    }
+
+    #[must_use]
+    pub fn sources(&self) -> &dyn SettingsSources {
+        self.workspace.sources()
+    }
+
+    pub(crate) fn run_setting(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(
+            intent,
+            Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel)
+                | Intent::Open(SettingsTab::PersonalCloud)
+        ) {
+            self.forms
+                .destination
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        let review = matches!(intent, Intent::Cloud(CloudAction::Review(_))).then(|| {
+            Intent::Cloud(CloudAction::Review(
+                self.forms.destination.read(cx).value().to_string(),
+            ))
+        });
+        let intent = review.as_ref().unwrap_or(intent);
+        if *intent == Intent::AddProject {
+            let folder = self.new_folder.read(cx).value().trim().to_owned();
+            let goal = self.new_goal.read(cx).value().trim().to_owned();
+            if !folder.is_empty() && !goal.is_empty() {
+                self.workspace.sources().add_project(&folder, &goal);
+                for input in [&self.new_folder, &self.new_goal] {
+                    input.update(cx, |input, cx| input.set_value("", window, cx));
+                }
+            }
+        }
+        if let Intent::CopyInvite(link) = intent {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+        }
+        if let Intent::Login { mode, account } = intent {
+            self.choose_login(mode, account.as_deref(), window, cx);
+            return;
+        }
+        let reworded = self
+            .reworded(intent, window, cx)
+            .or_else(|| self.drafted(intent, cx))
+            .or_else(|| self.secret_entry(intent, window, cx));
+        let intent = reworded.as_ref().unwrap_or(intent);
+        match pages::apply(intent, self.workspace.sources(), &mut self.pages) {
+            Effect::Size(scale) => self.set_scale(scale, window, cx),
+            Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
+            Effect::None => {}
+        }
+        if let Intent::CyclePanel(name) | Intent::RemovePanel(name) = intent {
+            self.follow_panel(name, cx);
+        }
+        if *intent == Intent::Close {
+            self.dismiss(window, cx);
+        }
+        if matches!(intent, Intent::Project(_, ProjectChange::Tag(_))) {
+            self.forms
+                .tag
+                .update(cx, |input, cx| input.set_value("", window, cx));
+        }
+        if let Intent::Ask(text) = intent {
+            self.dismiss(window, cx);
+            let text = text.clone();
+            self.composer
+                .update(cx, |input, cx| input.set_value(text, window, cx));
+        }
+        if matches!(
+            intent,
+            Intent::Theme(_) | Intent::NextFont(_) | Intent::NextStyle
+        ) {
+            self.apply_theme(window, cx);
+        }
+        if matches!(intent, Intent::CardSize(_)) {
+            self.apply_card_size();
+        }
+        if matches!(intent, Intent::Open(_) | Intent::SetRule(..)) {
+            self.fill_forms(window, cx);
+        }
+        self.refresh(window, cx);
+        cx.notify();
+    }
+
+    fn reworded(
+        &mut self,
+        intent: &Intent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Intent> {
+        if *intent != Intent::ApproveProposal {
+            return None;
+        }
+        let wording = self.wording.read(cx).value().trim().to_owned();
+        if wording.is_empty() {
+            return None;
+        }
+        self.wording
+            .update(cx, |input, cx| input.set_value("", window, cx));
+        Some(Intent::ApproveWording(wording))
+    }
+
+    pub fn show_keyboard_page(&mut self, cx: &mut Context<Self>) {
+        self.pages.tab = SettingsTab::Keyboard;
+        cx.notify();
+    }
+
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let keystroke = &event.keystroke;
+        if self.session.in_first_run() && !self.connects_first_run() && !event.is_held {
+            for (key, choice) in [("1", SignInChoice::GitHub), ("2", SignInChoice::Google)] {
+                if spelled(keystroke) == primary_keystroke(key) {
+                    self.account_choice(choice, window, cx);
+                    return;
+                }
+            }
+        }
+        if let Some(command) = self.recording.take() {
+            if matches!(
+                keystroke.key.as_str(),
+                "control" | "shift" | "alt" | "platform"
+            ) {
+                self.recording = Some(command);
+            } else {
+                let stroke = spelled(keystroke);
+                let _collision_is_shown = self.record_key(command, &stroke, window, cx);
+                cx.stop_propagation();
+            }
+            return;
+        }
+        if matches!(self.session.stage(), Stage::Viewer(_)) {
+            if spelled(keystroke) == primary_keystroke("s") {
+                self.save_viewed(cx);
+                return;
+            }
+            match keystroke.key.as_str() {
+                "+" | "=" => self.zoom = (self.zoom + 25).min(400),
+                "-" => self.zoom = self.zoom.saturating_sub(25).max(25),
+                "0" | "1" => self.zoom = 100,
+                _ => return,
+            }
+            cx.notify();
+            return;
+        }
+        if matches!(self.session.stage(), Stage::Record(_)) && self.session.overlay().is_none() {
+            if let Ok(number @ 1..=7) = keystroke.key.parse::<usize>() {
+                self.show_record_tab(number - 1, window, cx);
+            }
+            return;
+        }
+        if matches!(self.session.stage(), Stage::Board) && self.session.overlay().is_none() {
+            if keystroke.key == "w" {
+                self.open_overlay(Overlay::Cards, window, cx);
+            }
+            return;
+        }
+        if self.session.overlay() == Some(&Overlay::Settings) {
+            let stroke = spelled(keystroke);
+            if self.pages.has_tab_stops() && matches!(stroke.as_str(), "tab" | "shift-tab") {
+                if keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
+            if self.pages.tab == SettingsTab::Devices
+                && matches!(stroke.as_str(), ALLOW_DESKTOP_KEY | REFUSE_DESKTOP_KEY)
+            {
+                if !event.is_held
+                    && let Some(request) = self.desktop_request.take()
+                {
+                    self.run_setting(
+                        &Intent::DecideDesktop(request, stroke == ALLOW_DESKTOP_KEY),
+                        window,
+                        cx,
+                    );
+                }
+                return;
+            }
+            match self.invite_intent(&stroke) {
+                Some(intent) => self.run_setting(&intent, window, cx),
+                None => self.settings_key(&keystroke.key, window, cx),
+            }
+            return;
+        }
+        if self.session.overlay() != Some(&Overlay::Cards) {
+            return;
+        }
+        let stroke = spelled(keystroke);
+        for number in 1..=4_usize {
+            if stroke == primary_keystroke(&number.to_string()) {
+                if self
+                    .current_card()
+                    .is_some_and(|card| !card.choices.is_empty())
+                {
+                    self.choose(number - 1, cx);
+                } else {
+                    self.press_primary_key(&stroke, window, cx);
+                }
+                return;
+            }
+        }
+        self.press_primary_key(&stroke, window, cx);
+    }
+
+    fn invite_intent(&self, stroke: &str) -> Option<Intent> {
+        if self.pages.tab != SettingsTab::Devices || !stroke.starts_with("alt-") {
+            return None;
+        }
+        let invite = self.workspace.sources().devices().invite?;
+        match stroke {
+            COPY_INVITE_KEY => invite.minutes_left.map(|_| Intent::CopyInvite(invite.link)),
+            NEW_INVITE_KEY => Some(Intent::InvitePhone),
+            REVOKE_INVITE_KEY => Some(Intent::RevokeInvites),
+            _ => None,
+        }
+    }
+
+    fn press_primary_key(&mut self, stroke: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let pressed = self.current_card().and_then(|card| {
+            card.actions.iter().position(|action| match action.hotkey {
+                Hotkey::Primary(key) => primary_keystroke(key) == stroke,
+                Hotkey::PrimaryEnter => primary_keystroke("enter") == stroke,
+                Hotkey::None | Hotkey::Enter | Hotkey::Escape => false,
+            })
+        });
+        if let Some(action) = pressed {
+            self.act(action, window, cx);
+        }
+    }
+
+    fn move_result(&mut self, delta: isize, cx: &mut Context<Self>) {
+        let length = self.results(cx).len();
+        self.selected_result = wrap(self.selected_result, delta, length);
+        let mut row = 0;
+        let mut remaining = self.selected_result;
+        for group in self.groups(cx) {
+            row += 1;
+            if remaining < group.entries.len() {
+                break;
+            }
+            remaining -= group.entries.len();
+            row += group.entries.len();
+        }
+        self.results_scroll.scroll_to_item(row + remaining);
+        cx.notify();
+    }
+
+    fn modifiers_changed(
+        &mut self,
+        event: &ModifiersChangedEvent,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if !event.modifiers.modified() {
+            self.session.end_switch();
+            self.remember_view();
+            self.sync_focus(window, cx);
+        }
+    }
+}
+
+fn diameter(size: PodSize) -> f32 {
+    size.diameter()
+}
+
+fn wrap(index: usize, delta: isize, length: usize) -> usize {
+    if length == 0 {
+        return 0;
+    }
+    (index + delta.rem_euclid(length.cast_signed()).cast_unsigned()) % length
+}
+
+impl Shell {
+    fn choose_login(
+        &mut self,
+        mode: &str,
+        account: Option<&str>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.pages.menu = None;
+        match self.workspace.choose_login(self.session.active(), mode) {
+            Ok(()) => {
+                if let Some(account) = account {
+                    self.workspace
+                        .sources()
+                        .change_account(account, AccountChange::FirstMate);
+                }
+            }
+            Err(error) => self.set_notice(Some(error), cx),
+        }
+        self.refresh(window, cx);
+        cx.notify();
+    }
+
+    fn main_message(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if matches!(self.session.stage(), Stage::Browser) {
+            let address = stages::BROWSER_ADDRESS;
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(address.to_owned()));
+            self.set_notice(Some(tr!("Copied {command}", command = address)), cx);
+            return;
+        }
+        self.composer.focus_handle(cx).focus(window, cx);
+    }
+}
+
+impl Render for Shell {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let body = if self.session.in_first_run() {
+            first_run::view(self, cx)
+        } else if self.session.overlay() == Some(&Overlay::Settings) {
+            settings_page::view(self, window, cx)
+        } else {
+            chrome::main_view(self, window, cx)
+        };
+        let overlay = match self.session.overlay() {
+            Some(Overlay::Search) => Some(search_panel::view(self, cx)),
+            Some(Overlay::Cards) if matches!(self.session.stage(), Stage::Viewer(_)) => None,
+            Some(Overlay::Cards) => Some(cards::stack(self, window.viewport_size(), cx)),
+            Some(Overlay::TaskDetail(key)) => Some(cards::detail(self, &key.clone(), cx)),
+            Some(Overlay::Settings) | None => None,
+        };
+        div()
+            .key_context(ROOT)
+            .track_focus(&self.root_focus)
+            .relative()
+            .flex()
+            .flex_col()
+            .size_full()
+            .bg(theme::void())
+            .text_color(theme::text())
+            .font_family(theme::sans())
+            .on_action(cx.listener(|shell, _: &RetryService, _, cx| shell.retry_service(cx)))
+            .on_action(cx.listener(|shell, _: &OpenSearch, window, cx| {
+                shell.open_overlay(Overlay::Search, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenCards, window, cx| {
+                shell.open_overlay(Overlay::Cards, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenSettings, window, cx| {
+                shell.open_overlay(Overlay::Settings, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &SwitchFirstMate, window, cx| {
+                if !shell.session.in_first_run() {
+                    shell.session.switch_recent();
+                    shell.show_first_mate(window, cx);
+                }
+            }))
+            .on_action(cx.listener(|shell, _: &PreviousCrew, window, cx| {
+                shell.select_crew(-1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NextCrew, window, cx| {
+                shell.select_crew(1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &Open, window, cx| shell.open_focused(window, cx)))
+            .on_action(cx.listener(|shell, _: &Dismiss, window, cx| shell.dismiss(window, cx)))
+            .on_action(cx.listener(|shell, _: &PreviousItem, window, cx| {
+                shell.move_item(-1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NextItem, window, cx| {
+                shell.move_item(1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &OpenBoard, window, cx| {
+                shell.show_stage(Stage::Board, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &FindTask, _, cx| {
+                if shell.session.panel() != Some(Panel::Tasks) {
+                    shell.toggle_panel(Panel::Tasks, cx);
+                }
+            }))
+            .on_action(cx.listener(|shell, _: &MainMessage, window, cx| {
+                shell.main_message(window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &PreviousCard, window, cx| {
+                shell.turn_card(-1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &NextCard, window, cx| {
+                shell.turn_card(1, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &PutAside, window, cx| shell.put_aside(window, cx)))
+            .on_action(cx.listener(|shell, _: &PutAllAside, window, cx| {
+                shell.put_all_aside(window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &Maximize, _, cx| {
+                shell.deck.toggle_maximized();
+                cx.notify();
+            }))
+            .on_action(cx.listener(|shell, _: &ListView, window, cx| {
+                shell.show_cards_as(CardView::List, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &StackView, window, cx| {
+                shell.show_cards_as(CardView::Stack, window, cx);
+            }))
+            .on_action(cx.listener(|shell, _: &ConversationView, window, cx| {
+                shell.show_cards_as(CardView::Conversation, window, cx);
+            }))
+            .on_key_down(cx.listener(Shell::key_down))
+            .on_action(cx.listener(|shell, _: &PreviousChoice, _, cx| shell.move_result(-1, cx)))
+            .on_action(cx.listener(|shell, _: &NextChoice, _, cx| shell.move_result(1, cx)))
+            .on_modifiers_changed(cx.listener(Shell::modifiers_changed))
+            .child(body)
+            .children(overlay)
+            .children(match self.session.stage() {
+                Stage::Viewer(index) => Some(stages::viewer(self, *index, cx)),
+                _ => None,
+            })
+            .children(views::notices(self, cx))
+    }
+}

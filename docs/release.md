@@ -1,8 +1,10 @@
 # Orbist release plan
 
-[Product case N08](product.md#n08) covers distribution and upgrades. Foundation releases ship source. This checkout includes [native iOS and Android apps and a Rust companion](mobile.md). Desktop binaries, site deployment and automatic updates remain pending.
+[Product case N08](product.md#n08) covers distribution and upgrades. The checkout builds the desktop executable, and tagged releases publish source until desktop signing is configured. This checkout includes [native iOS and Android apps and a Rust companion](mobile.md). There is no published binary, deployed site or published release signing key yet. The headless node has a signed updater that stays idle until it is given a manifest and a key.
 
 Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins, staged store testing, crew drain and channel protections. Orbist uses one Python 3 standard-library generator for every audience. One Astro site serves the landing page and docs. Verified installers cover desktop and headless machines. Automatic installation requires a separate opt-in.
+
+Track [N08 edge cases](edge-cases/n08.md) against [lane C](engine-plan.md#lane-c--native-execution-recovery-and-distribution). E01–E04 use the [release CLI tests](../scripts/release_notes_test.py). E05–E17 and E34 require platform evidence. E18–E33 and E35 are [updater journeys](../crates/sim/tests/n08_updates.rs) for consent, verification, crew drain, restart, rollback, fleet placement and notices. The [release host](../crates/engine/tests/n08_release_host.rs) and the [headless schedule](../crates/headless/tests/update.rs) exercise download, signature checks and the swap against a local release with test keys.
 
 ## Release a source snapshot
 
@@ -10,7 +12,26 @@ Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins,
 2. Run `scripts/check`. Dispatch [Desktop and source release](../.github/workflows/release.yml) with `dry_run=true`. Branch previews use `v0.0.0`. Inspect the generated notes, manifest and archive. Verify with `sha256sum --check SHA256SUMS` in the downloaded artifact directory.
 3. Push a reviewed `vX.Y.Z` tag for stable or `vX.Y.Z-alpha.N` for an alpha prerelease. A manual real run also needs a tag and matching channel. The workflow verifies the archive and publishes GitHub Release notes, source, manifest and checksums using the publish job's write token. Never move a published tag. Fix forward with a new version.
 
-The [identity file](../packaging/release-identity.json) records public identifiers. Reserve `dev.orbist.desktop` for signed desktop builds. The future matrix must sign and notarize macOS, sign Windows, and package Linux for both architectures. Compute digests after signing. Add the final archives to the release and checksum list before exposing their URLs.
+The [identity file](../packaging/release-identity.json) records public identifiers. The release workflow builds Linux, macOS and Windows for x86_64 and arm64. [package.py](../scripts/package.py) signs and notarizes macOS as `dev.orbist.desktop`, signs Windows, archives only the executable and computes digests after signing, with [tests](../scripts/package_test.py) that use a fake signer accepted only for the `v0.0.0` preview. Dry runs build unsigned archives and never publish. No matrix run or real signature has been exercised.
+
+### Update signing
+
+Orbist verifies release signatures itself. Generate one minisign key pair with `minisign -G`, store the secret key file and its password as the `MINISIGN_SECRET_KEY` and `MINISIGN_PASSWORD` repository secrets, and give headless nodes the public key with `--update-key` or `ORBIST_UPDATE_KEY` together with `--update-manifest`. The publish job then signs the manifest and every archive. Without the secrets no signatures are published and the updater installs nothing. A node checks every `--update-interval` seconds and installs only with `--update-automatic`.
+
+### What signing needs from the owner
+
+Set the repository variable `DESKTOP_SIGNING=true`, create the `release` environment with required reviewers and a tag rule, and add these secrets to it.
+
+| Secret | Value | Account |
+| --- | --- | --- |
+| `MACOS_CERTIFICATE_BASE64`, `MACOS_CERTIFICATE_PASSWORD` | Developer ID Application certificate and its p12 password | Apple Developer Program |
+| `MACOS_SIGN_IDENTITY` | Certificate common name | Apple Developer Program |
+| `APPLE_API_KEY_BASE64`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER_ID` | App Store Connect API key for notarization | Apple Developer Program |
+| `WINDOWS_CERTIFICATE_BASE64`, `WINDOWS_CERTIFICATE_PASSWORD` | Code-signing pfx | Certificate authority |
+
+Many authorities now issue keys that cannot be exported as a pfx. Such a certificate needs a cloud signing step such as Azure Trusted Signing in place of the pfx one.
+
+Mobile uploads need the Apple and Android secrets listed in the [App Store](../packaging/app-store/README.md) and [Play](../packaging/play-store/README.md) guides, a `mobile-release` environment, a Google Play developer account, and the `ios/` and `android/` projects. After a store approves an app, record its HTTPS listing in [store-listings.json](../packaging/store-listings.json). The site shows a code only for a [valid listing](../site/stores.test.mjs) and otherwise says the download is pending.
 
 ## Pillar 1 · Public entry point
 
@@ -26,7 +47,7 @@ CI runs `scripts/release-notes.py whats-new-md --out site/src/content/docs/docs/
 
 ## Pillar 3 · Installation and phones
 
-After the first Pages deployment from `main`, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) will support these commands. Review the scripts before granting execution. For non-interactive automation, pipe to `sh -s -- --yes` or invoke the downloaded PowerShell script with `-Yes`. Today run the local files with `--dry-run` or `-DryRun`. For a Rust workspace build clone the repository, enter it and run `cargo build --locked --workspace`.
+After the first Pages deployment from `main`, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) will support these commands. Review the scripts before granting execution. For non-interactive automation, pipe to `sh -s -- --yes` or invoke the downloaded PowerShell script with `-Yes`. Today run the local files with `--dry-run` or `-DryRun`. For a library build clone the repository, enter it and run `cargo build --locked --workspace`.
 
 ```sh
 curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh
@@ -37,7 +58,7 @@ curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headles
 irm https://datamonsterr.github.io/orbist/install.ps1 | iex
 ```
 
-macOS, Linux and WSL require curl, Python 3 and sha256sum or shasum. Windows requires PowerShell 5.1+. Add the prefix's bin directory to PATH. Defaults are `~/.local` and `%LOCALAPPDATA%\Orbist`. Headless mode prints startup instructions including a Linux systemd user service. Pair separately using [N02](product.md#n02).
+macOS, Linux and WSL require curl, Python 3 and sha256sum or shasum. Windows requires PowerShell 5.1+. Add the prefix's bin directory to PATH. Defaults are `~/.local` and `%LOCALAPPDATA%\Orbist`. On Unix, `--headless` selects a separate archive containing the standalone service as `orbist`. Headless mode prints startup instructions including a Linux systemd user service. Pair separately using [N02](product.md#n02).
 
 Stable resolves GitHub Releases `latest/download/update-manifest.json`. Pin with `--version v1.0.0` or `--channel alpha --version v1.1.0-alpha.1` under `download/<tag>/`. PowerShell uses `-Channel`, `-Version`, `-Headless`, `-Prefix` and `-BaseUrl`. Installer `--base-url` replaces the GitHub releases root. `ORBIST_MANIFEST_URL` selects an exact trusted manifest, including a local `file://` fixture. Verify SHA-256 before extracting the single executable. A digest relies on trust in the manifest host. Require signed metadata and platform signature checks before automatic upgrades.
 
@@ -47,7 +68,7 @@ Publish one QR per verified App Store and Google Play listing with a readable HT
 
 [Mobile release](../.github/workflows/mobile-release.yml) runs only on manual dispatch or `mobile-v*` tag pushes. Protect release refs and use trusted runners. Manual `dry_run=true` (default) checks selected projects, root Bundler files and secret presence and previews notes without signing or uploading. Missing prerequisites block all selected uploads on real runs. Each platform reruns its native tests before signing. Both use Ruby 3.3 and the root Fastlane bundle.
 
-Live `mobile-vX.Y.Z` runs use version `X.Y.Z` and require `release-notes/releases/vX.Y.Z.json`. Tag pushes target both internal test tracks. Dry runs work on any branch. Live branch runs require `main` and a test track. Branch dispatch uses `0.0.<run number>` and unpublished notes. The workflow run number sets the iOS build number and Android version code. Check both exceed previous uploads. Dispatch a fresh run on the same tag for subsequent tracks with `dry_run=false`. Reruns reuse build numbers. Production requires manual dispatch on a `mobile-vX.Y.Z` tag so notes and version are pinned.
+Live `mobile-vX.Y.Z` runs use version `X.Y.Z` and require `release-notes/releases/vX.Y.Z.json`. Tag pushes target both internal test tracks. Dry runs work on any branch. Live branch runs require protected `main` and an internal or TestFlight track. Live tags also require protection. Branch dispatch uses `0.0.<run number>` and unpublished notes. The workflow run number sets the iOS build number and Android version code. Check both exceed previous uploads. Dispatch a fresh run on the same tag for subsequent tracks with `dry_run=false`. Reruns reuse build numbers and cannot upload. Beta and production dispatches require tester sign-off and an earlier successful same-tag, same-commit run ID for every selected platform. Beta accepts internal or TestFlight evidence. Production requires beta evidence. Set `MOBILE_ROLLOUT_PAUSED=true` after a crash regression to block live dispatches during review. Production requires manual dispatch on a `mobile-vX.Y.Z` tag so notes and version are pinned.
 
 - **iOS** · Xcode 27.1 signs `dev.orbist.ios` and its widget and notification extensions. Fastlane pilot targets TestFlight for all test tracks. Deliver submits production for review. See [Apple signing secrets and metadata](../packaging/app-store/README.md).
 - **Android** · Gradle signs the `dev.orbist.android` bundle. Fastlane supply maps `internal` and `testflight` to internal testing, `beta` to the configured beta track and `production` to full rollout. See [Play signing secrets and metadata](../packaging/play-store/README.md).
@@ -65,9 +86,9 @@ The [generator](../scripts/release-notes.py) emits UTF-8 JSON. Schema version 1 
 | publishedAt, minSupportedVersion | UTC timestamp and lowest supported starting version. Foundation uses v0.0.0. Older clients need guided migration. |
 | releaseNotesUrl | HTTPS What's New page under the public base. |
 | changes, highlights | Full selected ledger entries and ordered highlighted entry IDs, lowest rank first. |
-| artifacts | Array of unique OS and architecture pairs, empty for source only. |
+| artifacts | Array of unique OS, architecture and kind combinations, empty for source only. |
 
-Pass an array like this to `manifest --artifacts-json PATH` once binaries exist. Use macos, linux or windows with x86_64 or arm64. Each HTTPS archive contains orbist (tar.gz) or orbist.exe (ZIP). Replace the example digest and URL with real build outputs.
+Pass an array like this to `manifest --artifacts-json PATH` once binaries exist. Use macos, linux or windows with x86_64 or arm64. Set `kind` to `desktop` (default for older manifests) or `headless` (Linux and macOS). Each HTTPS archive contains orbist (tar.gz) or orbist.exe (ZIP). Replace the example digest and URL with real build outputs.
 
 ```json
 [{"os":"linux","arch":"arm64","url":"https://example.org/orbist.tar.gz","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]
@@ -80,6 +101,10 @@ Settings offers Check now, Update now and a separate automatic-install toggle, o
 Verify provenance, digest, target, space and compatibility before interrupting work. Stop new assignments, let active attempts finish or reach durable checkpoints and flush approvals and effects. Defer on timeout, cancellation, uncertain effects or lost quorum. Restore admission on cancellation. Preserve a backup of the executable and compatible data, persist the stage and atomically swap on restart. Health-check the new process before resuming. A failed restart restores the last known good pair as transaction recovery, blocks retry loops and reports recovery steps. Never open newer records with an unsafe older reader.
 
 The active coordinator proposes an exact version and channel to authorized workers. Each verifies independently. Roll one machine at a time while preserving [N05](product.md#n05) authority and quorum. Gate placement on a fresh authenticated version match. Recheck offline peers on return and show mismatches, refusal or manual upgrade instructions. Never force a newer worker backward.
+
+Headless does this on its update schedule. A coordinator with standbys that runs `--update-automatic` rolls an available release onto its standbys and witness, waits for each to return with the new version, then installs itself. A member accepts only from the coordinator it follows, only with its own `--update-automatic`, and verifies the release against its own `--update-manifest` feed. The coordinator installs itself only when the other voters keep quorum without it. A two-machine fleet can restart neither machine without losing quorum, so it is never rolled automatically: both keep their version and the rollout names each with the reason. Upgrade it by stopping both, replacing both and starting the coordinator first. This trades automatic updates for [N05](product.md#n05) authority.
+
+Paired workers follow the coordinator. A coordinator with `--update-automatic` orders each worker to its own version over the device session, after it has installed that version itself, and asks again on each update check, at most every five minutes, until the worker reports a match. A worker installs from its own feed and only with its own `--update-automatic`; otherwise the coordinator names it for manual upgrade. A worker gets no new work while such an order is unmatched. A worker is never downgraded.
 
 After healthy restart, compare the previous successful version with the installed version. Show one accessible, dismissible What's changed card per profile and version. Include version, channel, ordered highlight titles and bodies, docs links and a full What's New action. Fall back to a summary when highlights are empty. Persist seen state across restarts, keep history in Settings and suppress the card on fresh installation, failure or rollback.
 

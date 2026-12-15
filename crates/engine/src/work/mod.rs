@@ -1,0 +1,121 @@
+mod advice;
+mod artifacts;
+mod automation;
+mod browsers;
+mod cards;
+mod cleanup;
+mod conversations;
+mod copies;
+mod crew;
+mod delivery;
+mod drift;
+mod evidence;
+mod heavy;
+mod inbox;
+mod intake;
+mod integrations;
+mod memory;
+mod notifications;
+mod outside;
+mod preferences;
+mod projects;
+mod questions;
+mod registry;
+mod resources;
+mod retention;
+mod spec;
+mod spent;
+mod tools;
+mod turns;
+
+pub use advice::{
+    Advice, Interaction, Suggestion, correct, dismiss, note_correction, note_failure, suggestions,
+};
+pub use artifacts::{
+    ArtifactError, Installed, Manifest, install_artifact, read_confined, release_artifact,
+    share_artifact, snapshot, stage_chunk,
+};
+pub(crate) use automation::all_paused;
+pub use automation::{
+    DeclaredRule, RuleError, approve_rule, effective_rule, pause_all, pause_rule, preview,
+    run_history, schedule, tick,
+};
+pub use browsers::{
+    Browser, BrowserError, BrowserState, Page, browse, browser_holder, browser_state,
+    complete_sign_in, deliver_input, grant_site, queue_input, return_control, revoke_site,
+    take_control,
+};
+pub use cards::{
+    Card, CardDecision, CardError, answer_card, card_decisions, publish_card, seen_card,
+    seen_cards, unread_cards, withhold_cards,
+};
+pub use cleanup::{Target, confirm_cleanup, pending_cleanup, settle_cleanup};
+pub use conversations::{
+    Session, instruct, instructions, replace_session, select, selected, session,
+};
+pub use copies::{Unprepared, isolate_copy, prepare_copy};
+pub use crew::{
+    CrewError, Outcome, Progress, Report, open_plan, plan, report, resolve_step, reviews,
+    revise_plan, run_plan,
+};
+pub use delivery::{
+    DeliveryError, Waiting, delivery_evidence, head, mergeable, propose_head, record_review,
+    record_verification, request_review,
+};
+pub use drift::{Drift, Reading, Sources, spec_drift};
+pub use evidence::{
+    Resume, criteria, evidence, finish_task, finish_verified, finished_tasks, intend_edit,
+    record_check, require, resume_point,
+};
+pub use heavy::{
+    HeavyReport, Load, LoadProbe, Platform, ServiceAction, run_heavy, service_actions,
+};
+pub use inbox::{
+    SteerError, acknowledge, authorize, generation, inbox, pending, receive, steer, switch_model,
+};
+pub use intake::{
+    Receipt, SubmitError, Task, Turn, TurnKind, Unusable, draft, history, submit, tasks,
+};
+pub use integrations::{
+    Health, Integration, IntegrationError, Reachable, configure_integration, enable_action,
+    enable_integration, integration_actions, integration_health, invoke_integration,
+};
+pub use integrations::{IntegrationStatus, integration_statuses, probe_integrations};
+pub use memory::{
+    MemoryError, applicable, copy_runbook, correct_context, enable_runbook, recall, remember,
+    save_runbook, shared_context, teach,
+};
+pub use notifications::{
+    Link, NoticeState, PublishError, back, choose, compose, follow, notice, notice_state, path,
+    publish, settle_notice,
+};
+pub use outside::{OutsideError, OutsideEvent, admit_rule, receive_event, set_intake_rule};
+pub use preferences::{Reach, approve_preference, preferences, undo_preference};
+pub use projects::{
+    Brief, Dispatch, Dispatched, Hold, allows, assign_placed, brief, create_project, dispatch_task,
+    grant, grants, last_brief, move_task, remember_decision, restrict_project, retarget_project,
+    revoke_grants, start_task, task_summary,
+};
+pub use questions::{ReplyError, block, blocked, reply, resumed};
+pub use registry::{
+    RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, register, registered,
+    removal_scope, remove_project, run_git, select_repository,
+};
+pub use resources::{
+    Entry, Kind, Recalled, Skill, Source, enable_collection, home_instructions, recall_entries,
+    resolve_skills, save_entry,
+};
+pub use retention::{close_task, history_export, pin_task, retain_tasks};
+pub use spec::{
+    Layout, Published, SpecError, layout, maintenance, private_instructions, publish_spec,
+    record_outcome, replace_spec, save_instructions, set_maintenance, spec_digest,
+};
+pub use spent::{SpentError, answer_spent, hold_spent, spent_decisions};
+pub use tools::{
+    CommandRecord, LocalShell, Ran, Shell, Stop, ToolError, allow_commands, command_record,
+    run_command, withdraw_commands,
+};
+pub use turns::{
+    Attached, Binding, FollowError, attach, bind_worktree, checkpoint_turn, expire_session,
+    finish_turn, follow_worktree, turn_completed,
+};

@@ -1,0 +1,621 @@
+[[state]]
+name = "main-rest"
+width = 1440
+height = 900
+design = "The main screen"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "main-reduced-motion"
+width = 1440
+height = 900
+design = "The crew's state language"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state.board]]
+file = "States.dc.html"
+width = 960
+height = 900
+
+[[state]]
+name = "stack-open"
+width = 1440
+height = 1080
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "search-open"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Search.dc.html"
+width = 1440
+height = 900
+state = {sel=0}
+
+[[state]]
+name = "search-refused"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Search.dc.html"
+width = 1440
+height = 900
+state = {sel=0}
+
+[[state]]
+name = "first-run"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-FirstRun.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "connect-desktop"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-ConnectDesktop.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-general"
+width = 1280
+height = 1560
+design = "Settings"
+
+[[state.board]]
+file = "Set-General.dc.html"
+width = 1280
+height = 1560
+
+[[state]]
+name = "cards-list"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "cards-conversation"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Stg-Stack.dc.html"
+width = 1440
+height = 1080
+
+[[state]]
+name = "card-attention"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
+name = "card-attention-sign-in"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
+name = "card-attention-error"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
+name = "card-attention-stalled"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Attention.dc.html"
+width = 1440
+height = 1250
+
+[[state]]
+name = "card-action"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Actions.dc.html"
+width = 1440
+height = 1500
+
+[[state]]
+name = "card-merge"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Merge.dc.html"
+width = 1440
+height = 1400
+
+[[state]]
+name = "card-guide"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Guides.dc.html"
+width = 1440
+height = 1500
+
+[[state]]
+name = "card-tradeoff"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Viz.dc.html"
+width = 1440
+height = 800
+
+[[state]]
+name = "card-preview"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Crd-Kinds.dc.html"
+width = 1440
+height = 1850
+
+[[state]]
+name = "card-note"
+width = 1440
+height = 900
+design = "Cards and notes"
+
+[[state.board]]
+file = "Notes.dc.html"
+width = 960
+height = 1040
+
+[[state]]
+name = "stage-board"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Board.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-record"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Record.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-recovery"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Record.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-browser"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Browser.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-knowledge"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Knowledge.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "stage-viewer"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Viewer.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "greeting"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Greeting.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "panel-tasks"
+width = 1440
+height = 900
+design = "Panels"
+
+[[state.board]]
+file = "Pan-Rails.dc.html"
+width = 1440
+height = 900
+
+[[state]]
+name = "settings-keyboard"
+width = 1280
+height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Keyboard.dc.html"
+width = 1280
+height = 1900
+
+[[state]]
+name = "settings-appearance"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-panels"
+width = 1280
+height = 1040
+design = "Settings"
+
+[[state.board]]
+file = "Set-Panels.dc.html"
+width = 1280
+height = 1040
+
+[[state]]
+name = "settings-projects"
+width = 1280
+height = 1060
+design = "Settings"
+
+[[state.board]]
+file = "Set-Projects.dc.html"
+width = 1280
+height = 1060
+
+[[state]]
+name = "settings-project-page"
+width = 1280
+height = 2000
+design = "Settings"
+
+[[state.board]]
+file = "Set-ProjectPage.dc.html"
+width = 1280
+height = 2000
+
+[[state]]
+name = "settings-intelligence"
+width = 1280
+height = 1200
+design = "Settings"
+
+[[state.board]]
+file = "Set-Intelligence.dc.html"
+width = 1280
+height = 1200
+
+[[state]]
+name = "settings-models"
+width = 1280
+height = 1660
+design = "Settings"
+
+[[state.board]]
+file = "Set-Models.dc.html"
+width = 1280
+height = 1660
+
+[[state]]
+name = "settings-models-system1"
+width = 1280
+height = 1660
+design = "Settings"
+
+[[state.board]]
+file = "Set-Models.dc.html"
+width = 1280
+height = 1660
+
+[[state]]
+name = "settings-usage"
+width = 1280
+height = 1560
+design = "Settings"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 1560
+
+[[state]]
+name = "settings-usage-savings"
+width = 1280
+height = 1560
+design = "Settings"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 1560
+
+[[state]]
+name = "settings-runbooks"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Runbooks.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "settings-automation"
+width = 1280
+height = 880
+design = "Settings"
+
+[[state.board]]
+file = "Set-Automation.dc.html"
+width = 1280
+height = 880
+
+[[state]]
+name = "settings-automation-rule"
+width = 1280
+height = 940
+design = "Settings"
+
+[[state.board]]
+file = "Set-AutomationRule.dc.html"
+width = 1280
+height = 940
+
+[[state]]
+name = "settings-integrations"
+width = 1280
+height = 1240
+design = "Settings"
+
+[[state.board]]
+file = "Set-Integrations.dc.html"
+width = 1280
+height = 1240
+
+[[state]]
+name = "settings-secrets"
+width = 1280
+height = 1100
+design = "Settings"
+
+[[state.board]]
+file = "Set-Secrets.dc.html"
+width = 1280
+height = 1100
+
+[[state]]
+name = "settings-devices"
+width = 1280
+height = 1580
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
+name = "allow-desktop"
+width = 1280
+height = 1700
+design = "Settings"
+
+[[state.board]]
+file = "Set-AllowDesktop.dc.html"
+width = 1280
+height = 1700
+
+[[state]]
+name = "settings-devices-invite"
+width = 1280
+height = 1580
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices-Invite.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
+name = "settings-observe"
+width = 1280
+height = 920
+design = "Settings"
+
+[[state.board]]
+file = "Set-Observe.dc.html"
+width = 1280
+height = 920
+
+[[state]]
+name = "main-rest-light"
+width = 1440
+height = 900
+design = "The main screen"
+
+[[state.board]]
+file = "Main.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "settings-appearance-light"
+width = 1280
+height = 1720
+design = "Settings"
+
+[[state.board]]
+file = "Set-Appearance.dc.html"
+width = 1280
+height = 1720
+
+[[state]]
+name = "service-notice"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "service-retry-confirm"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-ServiceConfirm.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}
+
+[[state]]
+name = "sign-in"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Stg-SignIn.dc.html"
+width = 880
+height = 760
+
+[[state]]
+name = "settings-personal-cloud"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Set-PersonalCloud.dc.html"
+width = 880
+height = 760
+
+[[state]]
+name = "settings-device-health"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Set-DeviceHealth.dc.html"
+width = 880
+height = 760
+
+[[state]]
+name = "card-machine-setup"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Crd-MachineSetup.dc.html"
+width = 880
+height = 760

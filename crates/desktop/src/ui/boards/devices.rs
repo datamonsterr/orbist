@@ -1,0 +1,789 @@
+use std::f32::consts::{PI, TAU};
+
+use gpui::{
+    AnyElement, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
+    Stateful, Styled, Window, canvas, div, prelude::FluentBuilder, px,
+};
+use qrcodegen::{QrCode, QrCodeEcc};
+
+use super::super::common::{control, dot, icon, keycap, mono, size_of};
+use super::super::draw::Brush;
+use super::super::{
+    ALLOW_DESKTOP_KEY, COPY_INVITE_KEY, NEW_INVITE_KEY, REFUSE_DESKTOP_KEY, REVOKE_INVITE_KEY,
+    Shell,
+};
+use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
+use crate::flows::{Constraint, Enrollment, Pairing, Profile};
+use crate::keys::keycap_for;
+use crate::pages::{Intent, PageState};
+use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite};
+use crate::theme;
+
+const SPOTS: [(f32, f32); 4] = [(170.0, 60.0), (170.0, 180.0), (590.0, 60.0), (590.0, 180.0)];
+const CENTER: (f32, f32) = (380.0, 110.0);
+
+fn banner(glyph: &str, spoken: String, text: String, aside: AnyElement) -> AnyElement {
+    card()
+        .child(
+            row(spoken)
+                .min_h(px(40.0))
+                .child(icon(glyph, 15.0, theme::ember()))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w(px(150.0))
+                        .text_size(size_of(13.0))
+                        .child(text),
+                )
+                .child(aside),
+        )
+        .into_any_element()
+}
+
+fn banners(board: &DeviceBoard, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    let update = board.update.as_ref().map(|(computer, version)| {
+        let go = act(
+            tr!("Update {computer}", computer = computer),
+            Intent::Device(computer.clone(), DeviceAction::Update),
+            cx,
+        )
+        .h(px(24.0))
+        .px(px(6.0))
+        .child(mono(version.clone(), 12.0).text_color(theme::quiet()))
+        .child(icon("chevron", 11.0, theme::quiet()))
+        .into_any_element();
+        let text = tr!("An update waits on {computer}", computer = computer);
+        banner("download", format!("{text}: {version}"), text, go)
+    });
+    let moving = board.moving.as_ref().map(|(to, progress)| {
+        if *progress >= 100 {
+            let spoken = tr!("Move to {to}: arrived", to = to);
+            banner("check", spoken.clone(), spoken, div().into_any_element())
+        } else {
+            let spoken = tr!(
+                "Move to {to}: sending files, {progress}%, stalled",
+                to = to,
+                progress = progress
+            );
+            let retry = outline(
+                tr!("Move to {to}: Retry the move", to = to),
+                tr!("Retry the move"),
+                Intent::RetryMove,
+                cx,
+            )
+            .into_any_element();
+            banner("alert", spoken.clone(), spoken, retry)
+        }
+    });
+    update.into_iter().chain(moving).collect()
+}
+
+fn mates(mates: &[Mate], cx: &mut Context<Shell>) -> AnyElement {
+    divided(mates.iter().map(|mate| {
+        row(format!("{}: {}", mate.name, mate.computer))
+            .child(icon(
+                "brand",
+                22.0,
+                if mate.here {
+                    theme::accent()
+                } else {
+                    theme::muted()
+                },
+            ))
+            .child(
+                titled(mate.name.clone(), "")
+                    .child(mono(mate.computer.clone(), 12.0).text_color(theme::quiet())),
+            )
+            .child(outline(
+                format!("{}: {}", mate.name, mate.action),
+                mate.action.clone(),
+                Intent::Ask(format!("{} {}", mate.action, mate.name)),
+                cx,
+            ))
+            .into_any_element()
+    }))
+    .into_any_element()
+}
+
+fn stand(origin: Point<Pixels>, (x, y): (f32, f32), color: Hsla, window: &mut Window) {
+    let brush = Brush::solid(origin, 1.0, color);
+    brush.polyline(&[(x, y + 13.0), (x, y + 19.0)], false, window);
+    brush.polyline(&[(x - 11.0, y + 19.0), (x + 11.0, y + 19.0)], false, window);
+}
+
+fn draw_wires(
+    origin: Point<Pixels>,
+    lines: &[(Device, (f32, f32))],
+    phones: &[bool],
+    colors: (Hsla, Hsla, Hsla, Hsla, Hsla),
+    window: &mut Window,
+) {
+    let (wire, accent, fill, ember, muted) = colors;
+    for (device, spot) in lines {
+        let mut brush = Brush::solid(origin, 1.0, wire);
+        if device.restricted {
+            brush.dashes = &[5.0, 5.0];
+        }
+        brush.polyline(&[CENTER, *spot], false, window);
+        if let Some(progress) = device.progress {
+            Brush::solid(origin, 2.0, wire).circle(*spot, 34.0, window);
+            let end = -PI / 2.0 + TAU * f32::from(progress.min(100)) / 100.0;
+            Brush::solid(origin, 2.5, ember).arc(*spot, (34.0, 34.0), -PI / 2.0, end, window);
+        }
+    }
+    Brush::solid(origin, 1.0, fill).disc(CENTER, 34.0, window);
+    Brush::solid(origin, 1.5, accent).circle(CENTER, 34.0, window);
+    let spots =
+        std::iter::once((CENTER, accent)).chain(lines.iter().map(|(_, spot)| (*spot, muted)));
+    for ((spot, color), phone) in spots.zip(phones) {
+        if !phone {
+            stand(origin, spot, color, window);
+        }
+    }
+    for (device, (x, y)) in lines {
+        if device.progress.is_none() {
+            let color = if device.restricted { wire } else { muted };
+            let right = if device.phone { 17.0 } else { 27.0 };
+            Brush::solid(origin, 1.0, color).disc((x + right, y - 14.0), 4.0, window);
+        }
+    }
+}
+
+fn topology(devices: &[Device]) -> AnyElement {
+    let others: Vec<(Device, (f32, f32))> = devices
+        .iter()
+        .skip(1)
+        .zip(SPOTS)
+        .map(|(device, spot)| (device.clone(), spot))
+        .collect();
+    let lines = others.clone();
+    let colors = (
+        theme::hairline_strong(),
+        theme::accent(),
+        theme::accent_fill(),
+        theme::ember(),
+        theme::muted(),
+    );
+    let phones: Vec<bool> = devices.iter().map(|device| device.phone).collect();
+    let wires = canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            draw_wires(bounds.origin, &lines, &phones, colors, window);
+        },
+    )
+    .absolute()
+    .size_full();
+    let node = |name: &str, spot: (f32, f32), phone: bool, color: gpui::Hsla| {
+        let (width, height) = if phone { (18.0, 30.0) } else { (34.0, 26.0) };
+        div()
+            .absolute()
+            .left(px(spot.0 - 50.0))
+            .top(px(spot.1 - height / 2.0))
+            .w(px(100.0))
+            .flex()
+            .flex_col()
+            .items_center()
+            .gap(px(22.0))
+            .child(
+                div()
+                    .w(px(width))
+                    .h(px(height))
+                    .rounded(px(4.0))
+                    .border_1()
+                    .border_color(color)
+                    .bg(theme::raised()),
+            )
+            .child(div().text_size(size_of(11.5)).child(name.to_owned()))
+    };
+    let mut marks = vec![node(tr!("this computer"), CENTER, false, theme::accent())];
+    for (device, spot) in &others {
+        marks.push(node(&device.name, *spot, device.phone, theme::muted()));
+    }
+    let updating: Vec<_> = others
+        .iter()
+        .filter(|(device, _)| device.progress.is_some())
+        .map(|(device, spot)| {
+            div()
+                .absolute()
+                .left(px(spot.0 + 44.0))
+                .top(px(spot.1 - 16.0))
+                .text_size(size_of(11.0))
+                .text_color(theme::ember())
+                .child(device.status.clone())
+        })
+        .collect();
+    let names: Vec<&str> = devices.iter().map(|device| device.name.as_str()).collect();
+    let spoken = tr!("Topology: {a0}", a0 = names.join(", "));
+    div()
+        .flex()
+        .justify_center()
+        .overflow_hidden()
+        .child(
+            control(SharedString::from(spoken.clone()), Role::Image, spoken)
+                .relative()
+                .flex_none()
+                .w(px(760.0))
+                .h(px(236.0))
+                .child(wires)
+                .children(marks)
+                .children(updating),
+        )
+        .into_any_element()
+}
+
+fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
+    let name = device.name.clone();
+    let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
+    let act_on = |action| Intent::Device(name.clone(), action);
+    let phone = device.phone;
+    floating(
+        true,
+        [
+            ("download", tr!("Update app"), act_on(DeviceAction::Update)),
+            (
+                "refresh",
+                tr!("Restart Orbist"),
+                act_on(DeviceAction::Restart),
+            ),
+            ("pencil", tr!("Rename"), ask(tr!("Rename the computer"))),
+            (
+                "globe",
+                tr!("Change address"),
+                ask(tr!("Change the address of")),
+            ),
+            ("trash", tr!("Remove"), act_on(DeviceAction::Remove)),
+        ]
+        .into_iter()
+        .filter(|(_, entry, _)| !phone || *entry == tr!("Remove"))
+        .map(|(glyph, entry, intent)| {
+            item(format!("{name}: {entry}"), glyph, entry, intent, cx)
+                .when(entry == tr!("Remove"), |line| {
+                    line.text_color(theme::lava())
+                })
+                .into_any_element()
+        }),
+    )
+}
+
+fn device_row(
+    index: usize,
+    device: &Device,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let menu = tr!("menu {a0}", a0 = device.name);
+    let open = state.menu.as_deref() == Some(menu.as_str());
+    let color = if device.progress.is_some() {
+        theme::ember()
+    } else {
+        theme::muted()
+    };
+    let accounts = if device.accounts.is_empty() {
+        tr!("no accounts").to_owned()
+    } else {
+        device.accounts.join(", ")
+    };
+    row(format!(
+        "{}: {}, {}, {accounts}",
+        device.name, device.address, device.status
+    ))
+    .child(icon(
+        if device.phone { "phone" } else { "monitor" },
+        15.0,
+        theme::quiet(),
+    ))
+    .child(
+        div()
+            .flex_1()
+            .min_w(px(120.0))
+            .flex()
+            .items_center()
+            .gap(px(10.0))
+            .child(div().text_size(size_of(14.0)).child(device.name.clone()))
+            .child(
+                div()
+                    .text_size(size_of(12.5))
+                    .text_color(theme::quiet())
+                    .child(device.role.clone()),
+            ),
+    )
+    .children((!device.phone).then(|| {
+        super::link(
+            tr!("{name}: Health and history", name = device.name),
+            tr!("Health"),
+            Intent::Open(crate::pages::SettingsTab::DeviceHealth(index)),
+            cx,
+        )
+    }))
+    .child(mono(device.address.clone(), 12.0).text_color(theme::quiet()))
+    .child(
+        div()
+            .w(px(130.0))
+            .flex()
+            .items_center()
+            .gap(px(8.0))
+            .child(dot(color, 6.0))
+            .child(mono(device.status.clone(), 12.0).text_color(color)),
+    )
+    .child(
+        div()
+            .relative()
+            .child(
+                act(tr!("{a0}: More", a0 = device.name), Intent::Menu(menu), cx)
+                    .size(px(28.0))
+                    .child(icon("dots", 16.0, theme::muted())),
+            )
+            .children(open.then(|| device_menu(device, cx))),
+    )
+    .into_any_element()
+}
+
+fn yours(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    let mut rows = vec![topology(&board.devices)];
+    rows.extend(
+        board
+            .devices
+            .iter()
+            .enumerate()
+            .map(|(index, device)| device_row(index, device, state, cx)),
+    );
+    divided(rows).into_any_element()
+}
+
+fn code(link: &str) -> AnyElement {
+    let grid = QrCode::encode_text(link, QrCodeEcc::Medium).ok();
+    let size = grid.as_ref().map_or(0, QrCode::size);
+    let lines = (0..size).map(|y| {
+        div().flex().children((0..size).map(|x| {
+            let dark = grid.as_ref().is_some_and(|code| code.get_module(x, y));
+            div()
+                .size(px(3.0))
+                .when(dark, |module| module.bg(gpui::black()))
+        }))
+    });
+    div()
+        .flex_none()
+        .p(px(6.0))
+        .rounded(px(6.0))
+        .bg(gpui::white())
+        .children(lines)
+        .into_any_element()
+}
+
+fn framed<E: Styled>(tile: E) -> E {
+    tile.flex_1()
+        .min_w(px(200.0))
+        .justify_start()
+        .gap(px(16.0))
+        .p(px(16.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+        .text_size(size_of(14.0))
+}
+
+fn tile(spoken: &str, intent: Intent, cx: &mut Context<Shell>) -> Stateful<Div> {
+    framed(act(spoken.to_owned(), intent, cx))
+}
+
+fn invite_addresses(link: &str) -> impl Iterator<Item = &str> {
+    link.split(['?', '&'])
+        .filter_map(|field| field.split_once('='))
+        .filter(|(name, _)| matches!(*name, "at" | "also" | "addr"))
+        .flat_map(|(_, value)| value.split(','))
+        .filter(|address| address.parse::<std::net::SocketAddr>().is_ok())
+}
+
+fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
+    let action = |spoken: &str, text: &str, key: &str, intent: Intent, cx: &mut Context<Shell>| {
+        outline(spoken.to_owned(), text.to_owned(), intent, cx)
+            .gap(px(8.0))
+            .child(keycap(keycap_for(key)))
+    };
+    let (expiry, copy) = match invite.minutes_left {
+        Some(minutes) => (
+            tr!("Expires in {minutes} min", minutes = minutes),
+            Some(action(
+                tr!("Add a phone: Copy link"),
+                tr!("Copy link"),
+                COPY_INVITE_KEY,
+                Intent::CopyInvite(invite.link.clone()),
+                cx,
+            )),
+        ),
+        None => (tr!("This code has expired").to_owned(), None),
+    };
+    let actions = div()
+        .flex()
+        .flex_col()
+        .items_start()
+        .gap(px(8.0))
+        .children(copy)
+        .child(action(
+            tr!("Add a phone: New code"),
+            tr!("New code"),
+            NEW_INVITE_KEY,
+            Intent::InvitePhone,
+            cx,
+        ))
+        .child(
+            action(
+                tr!("Add a phone: Revoke"),
+                tr!("Revoke"),
+                REVOKE_INVITE_KEY,
+                Intent::RevokeInvites,
+                cx,
+            )
+            .text_color(theme::lava()),
+        );
+    framed(div())
+        .flex()
+        .items_start()
+        .child(code(&invite.link))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(titled(tr!("Add a phone"), expiry))
+                .children(
+                    invite_addresses(&invite.link)
+                        .map(|address| mono(address.to_owned(), 12.0).text_color(theme::quiet())),
+                )
+                .child(actions),
+        )
+        .into_any_element()
+}
+
+fn adders(shell: &Shell, invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) -> AnyElement {
+    let full = |resource, cx: &mut Context<Shell>| {
+        let message = if resource == orbist_protocol::cloud::Resource::Phones {
+            tr!("Phone limit reached")
+        } else {
+            tr!("Computer limit reached")
+        };
+        tile(
+            message,
+            Intent::Open(crate::pages::SettingsTab::PersonalCloud),
+            cx,
+        )
+        .child(message)
+        .child(tr!("View account limits"))
+        .into_any_element()
+    };
+    let phone = match invite {
+        None if super::cloud::full(shell, orbist_protocol::cloud::Resource::Phones) => {
+            full(orbist_protocol::cloud::Resource::Phones, cx)
+        }
+        Some(invite) => invitation(invite, cx),
+        None => tile(tr!("Add a phone"), Intent::InvitePhone, cx)
+            .child(code("orbist://join"))
+            .child(tr!("Add a phone"))
+            .into_any_element(),
+    };
+    div()
+        .flex()
+        .flex_none()
+        .flex_wrap()
+        .gap(px(12.0))
+        .child(
+            if super::cloud::full(shell, orbist_protocol::cloud::Resource::Computers) {
+                full(orbist_protocol::cloud::Resource::Computers, cx)
+            } else {
+                tile(tr!("Add a computer: Discover"), Intent::Discover, cx)
+                    .child(icon("monitor", 24.0, theme::muted()))
+                    .child(tr!("Add a computer"))
+                    .into_any_element()
+            },
+        )
+        .child(phone)
+        .into_any_element()
+}
+
+fn pairing(current: Option<Enrollment>, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    let enrollment = current?;
+    let chosen = enrollment.chosen.map(|profile| profile.explain().0);
+    let line = |spoken: String, title: String, text: String| row(spoken).child(titled(title, text));
+    let rows: Vec<AnyElement> = match enrollment.state {
+        Pairing::Discovered => Profile::ALL
+            .into_iter()
+            .map(|profile| {
+                let (name, text) = profile.explain();
+                line(format!("{name}: {text}"), name.to_owned(), text.to_owned())
+                    .child(outline(
+                        tr!("{name}: Choose", name = name),
+                        tr!("Choose"),
+                        Intent::Choose(profile),
+                        cx,
+                    ))
+                    .into_any_element()
+            })
+            .collect(),
+        Pairing::Waiting => vec![
+            line(
+                tr!("Pairing: waiting for the other computer").to_owned(),
+                tr!("Pairing").to_owned(),
+                tr!("Waiting for the other computer").to_owned(),
+            )
+            .child(outline(
+                tr!("Pairing: Authorize"),
+                tr!("Authorize"),
+                Intent::Authorize,
+                cx,
+            ))
+            .child(outline(
+                tr!("Pairing: Cancel"),
+                tr!("Cancel"),
+                Intent::CancelPairing,
+                cx,
+            ))
+            .into_any_element(),
+            line(
+                tr!("Code expires: in 4m 30s").to_owned(),
+                tr!("Code expires").to_owned(),
+                tr!("In 4m 30s").to_owned(),
+            )
+            .into_any_element(),
+        ],
+        Pairing::Paired => {
+            let text = tr!("paired as {a0}", a0 = chosen.unwrap_or(tr!("Worker")));
+            vec![
+                line(
+                    tr!("Pairing: {text}", text = text),
+                    tr!("Pairing").to_owned(),
+                    text,
+                )
+                .child(outline(
+                    tr!("Pairing: Revoke"),
+                    tr!("Revoke"),
+                    Intent::Revoke,
+                    cx,
+                ))
+                .into_any_element(),
+            ]
+        }
+        Pairing::Revoked => vec![
+            line(
+                tr!("Pairing: access revoked").to_owned(),
+                tr!("Pairing").to_owned(),
+                tr!("Access revoked").to_owned(),
+            )
+            .child(outline(
+                tr!("Pairing: Discover again"),
+                tr!("Discover again"),
+                Intent::Discover,
+                cx,
+            ))
+            .into_any_element(),
+        ],
+    };
+    Some(divided(rows).into_any_element())
+}
+
+fn connections(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
+    divided(board.connections.iter().map(|(address, added)| {
+        row(format!("{address}: {added}"))
+            .child(mono(address.clone(), 13.0).flex_1())
+            .child(
+                div()
+                    .text_size(size_of(12.5))
+                    .text_color(theme::quiet())
+                    .child(added.clone()),
+            )
+            .child(
+                act(
+                    tr!("{address}: End", address = address),
+                    Intent::EndConnection(address.clone()),
+                    cx,
+                )
+                .size(px(28.0))
+                .child(icon("x", 12.0, theme::quiet())),
+            )
+            .into_any_element()
+    }))
+    .into_any_element()
+}
+
+fn tailscale(address: Option<&String>) -> AnyElement {
+    let state = if address.is_some() {
+        tr!("Connected")
+    } else {
+        tr!("Not connected")
+    };
+    let shown = address.cloned().unwrap_or_default();
+    card()
+        .child(
+            row(tr!(
+                "Tailscale: {state} {shown}",
+                state = state,
+                shown = shown
+            ))
+            .child(div().flex_1().text_size(size_of(14.0)).child(state))
+            .child(mono(shown.clone(), 12.0).text_color(theme::quiet()))
+            .child(dot(
+                if address.is_some() {
+                    theme::accent()
+                } else {
+                    theme::idle()
+                },
+                7.0,
+            )),
+        )
+        .into_any_element()
+}
+
+fn fact(name: &str, value: &str) -> AnyElement {
+    let spoken = format!("{name}: {value}");
+    row(spoken)
+        .min_h(px(34.0))
+        .py(px(5.0))
+        .text_size(size_of(13.0))
+        .child(
+            div()
+                .w(px(150.0))
+                .text_color(theme::quiet())
+                .child(name.to_owned()),
+        )
+        .child(div().flex_1().min_w(px(150.0)).child(value.to_owned()))
+        .into_any_element()
+}
+
+fn standby(board: &DeviceBoard) -> AnyElement {
+    let standby = &board.standby;
+    let mut rows = vec![
+        fact(tr!("Active"), &standby.active),
+        fact(tr!("Last checkpoint"), &standby.checkpoint),
+    ];
+    for (name, value) in [
+        (tr!("Standby gap"), &standby.gap),
+        (tr!("Witness"), &standby.witness),
+        (tr!("Election"), &standby.election),
+        (tr!("Remedy"), &standby.remedy),
+    ] {
+        rows.extend(value.as_ref().map(|value| fact(name, value)));
+    }
+    divided(rows).into_any_element()
+}
+
+fn workload(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
+    let placement = &board.placement;
+    let order = placement.order();
+    let picked = order
+        .iter()
+        .position(|workload| *workload == placement.active())
+        .unwrap_or(0);
+    let options = order
+        .iter()
+        .map(|workload| (workload.name().to_owned(), Intent::Preset(*workload)))
+        .collect();
+    let choose = row(tr!("Setting Workload"))
+        .child(titled(
+            tr!("Workload"),
+            tr!("{a0} is recommended", a0 = placement.recommended.name()),
+        ))
+        .child(segmented(tr!("Workload"), options, picked, cx))
+        .into_any_element();
+    let mut rows = vec![
+        choose,
+        fact(tr!("Access profile"), tr!("Worker, set separately")),
+        fact(tr!("Advanced"), tr!("CPU, memory and crew slots")),
+    ];
+    rows.extend(
+        board
+            .refusals
+            .iter()
+            .copied()
+            .map(Constraint::refusal)
+            .map(|(route, reason)| fact(route, reason)),
+    );
+    divided(rows).into_any_element()
+}
+
+fn in_effect(board: &DeviceBoard) -> AnyElement {
+    divided(
+        board
+            .configuration
+            .rows()
+            .into_iter()
+            .map(|entry| fact(&entry.label, &entry.value)),
+    )
+    .into_any_element()
+}
+
+pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    let board = shell.sources().devices();
+    shell.desktop_request.set(board.requests.first().cloned());
+    let mut body = Vec::new();
+    if !board.requests.is_empty() {
+        let rows = board.requests.iter().enumerate().map(|(index, request)| {
+            let title = tr!(
+                "Desktop requesting {role} access",
+                role = format!("{:?}", request.role)
+            );
+            let action = |label: &str, key: &str, allow, cx: &mut Context<Shell>| {
+                outline(
+                    format!("{label} {}", request.fingerprint),
+                    label.to_owned(),
+                    Intent::DecideDesktop(request.clone(), allow),
+                    cx,
+                )
+                .gap(px(8.0))
+                .when(index == 0, |button| button.child(keycap(keycap_for(key))))
+            };
+            row(format!("{title} · {}", request.fingerprint))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(title)
+                        .child(mono(request.fingerprint.clone(), 12.0).text_color(theme::muted())),
+                )
+                .child(action(tr!("Allow"), ALLOW_DESKTOP_KEY, true, cx))
+                .child(
+                    action(tr!("Refuse"), REFUSE_DESKTOP_KEY, false, cx).text_color(theme::lava()),
+                )
+                .into_any_element()
+        });
+        body.push(section(tr!("Desktops asking to connect"), divided(rows)));
+    }
+    body.extend(banners(&board, cx));
+    body.push(super::cloud::summary(shell, cx));
+    body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
+    body.push(section(tr!("Your devices"), yours(&board, state, cx)));
+    body.push(adders(shell, board.invite.as_ref(), cx));
+    body.extend(pairing(board.enrollment, cx));
+    body.push(section(
+        tr!("Connections from other devices"),
+        connections(&board, cx),
+    ));
+    body.push(section(
+        tr!("Tailscale on this computer"),
+        tailscale(board.tailscale.as_ref()),
+    ));
+    body.push(section(tr!("Standby"), standby(&board)));
+    body.push(section(
+        tr!("How much work this computer takes"),
+        workload(&board, cx),
+    ));
+    body.push(section(tr!("Settings in effect"), in_effect(&board)));
+    (
+        Head::new(
+            tr!("Devices"),
+            tr!("Where your first mates live and which devices reach them."),
+        ),
+        body,
+    )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invitation_lists_only_phone_addresses() {
+        let link = "orbist://join?as=view&at=100.64.0.1:47624&key=pin&code=secret&also=[::1]:1234,192.168.1.2:47624";
+        assert_eq!(
+            super::invite_addresses(link).collect::<Vec<_>>(),
+            ["100.64.0.1:47624", "[::1]:1234", "192.168.1.2:47624"]
+        );
+    }
+}

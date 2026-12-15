@@ -1,0 +1,230 @@
+use std::collections::BTreeMap;
+
+use orbist_fleet::Coordinator;
+use orbist_protocol::PeerIdentity;
+use serde_json::{Map, Value};
+
+use super::routing::identified;
+use super::scrub::{Scrubbed, Scrubber};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Surface {
+    Log,
+    Diagnostic,
+    Timeline,
+    Fixture,
+    Card,
+}
+
+impl Surface {
+    pub const ALL: [Self; 5] = [
+        Self::Log,
+        Self::Diagnostic,
+        Self::Timeline,
+        Self::Fixture,
+        Self::Card,
+    ];
+}
+
+pub trait Surfaces {
+    fn write(&mut self, surface: Surface, body: &Scrubbed);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Channel {
+    Audit,
+    Usage,
+    Feedback,
+    Push,
+    Provider,
+}
+
+impl Channel {
+    pub const ALL: [Self; 5] = [
+        Self::Audit,
+        Self::Usage,
+        Self::Feedback,
+        Self::Push,
+        Self::Provider,
+    ];
+
+    #[must_use]
+    pub const fn baseline(self) -> &'static [&'static str] {
+        match self {
+            Self::Audit => &["action", "outcome", "task", "time"],
+            Self::Usage => &["account", "provider", "time", "tokens"],
+            Self::Feedback => &["message", "version"],
+            Self::Push => &["kind", "task"],
+            Self::Provider => &["model", "prompt"],
+        }
+    }
+
+    #[must_use]
+    pub const fn needs_preview(self) -> bool {
+        matches!(self, Self::Feedback)
+    }
+}
+
+pub trait Outbound {
+    fn send(&mut self, channel: Channel, destination: &str, body: Scrubbed);
+}
+
+#[derive(Debug, Default)]
+pub struct Settings {
+    destinations: BTreeMap<Channel, (String, u64)>,
+    changes: u64,
+}
+
+impl Settings {
+    pub fn enable(&mut self, channel: Channel, destination: &str) {
+        self.changes += 1;
+        self.destinations
+            .insert(channel, (destination.to_owned(), self.changes));
+    }
+
+    pub fn disable(&mut self, channel: Channel) {
+        self.destinations.remove(&channel);
+    }
+}
+
+#[derive(Debug, Clone)]
+pub struct Report {
+    channel: Channel,
+    consent: (String, u64),
+    body: Scrubbed,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+pub enum Withheld {
+    #[error("sharing was turned off or retargeted")]
+    Revoked,
+    #[error("the preview was not saved")]
+    PreviewFailed,
+    #[error("no decision was given for this preview")]
+    Unanswered,
+    #[error("sharing was declined")]
+    Declined,
+}
+
+#[must_use]
+pub fn prepare(
+    scrubber: &Scrubber,
+    settings: &Settings,
+    channel: Channel,
+    fields: &Map<String, Value>,
+) -> Option<Report> {
+    let consent = settings.destinations.get(&channel)?.clone();
+    let allowed: Map<String, Value> = channel
+        .baseline()
+        .iter()
+        .filter_map(|&name| Some((name.to_owned(), fields.get(name)?.clone())))
+        .collect();
+    Some(Report {
+        channel,
+        consent,
+        body: scrubber.value(&Value::Object(allowed)),
+    })
+}
+
+pub fn deliver(
+    report: Report,
+    settings: &Settings,
+    outbound: &mut impl Outbound,
+) -> Result<(), Withheld> {
+    if report.channel.needs_preview() {
+        return Err(Withheld::Unanswered);
+    }
+    send(report, settings, outbound)
+}
+
+fn send(report: Report, settings: &Settings, outbound: &mut impl Outbound) -> Result<(), Withheld> {
+    if settings.destinations.get(&report.channel) != Some(&report.consent) {
+        return Err(Withheld::Revoked);
+    }
+    outbound.send(report.channel, &report.consent.0, report.body);
+    Ok(())
+}
+
+pub trait PreviewStore {
+    fn save(&mut self, body: &Scrubbed) -> Option<u64>;
+}
+
+#[derive(Debug)]
+pub struct Preview {
+    id: u64,
+    report: Report,
+}
+
+pub struct QueuedPreview {
+    preview: Preview,
+    owner: PeerIdentity,
+}
+
+impl QueuedPreview {
+    pub fn release(
+        self,
+        home: &Coordinator,
+        sender: &PeerIdentity,
+        settings: &Settings,
+        outbound: &mut impl Outbound,
+    ) -> Result<(), Withheld> {
+        if (sender != home.identity() && sender != &self.owner)
+            || identified(home, &self.owner).is_err()
+        {
+            return Err(Withheld::Revoked);
+        }
+        send(self.preview.report, settings, outbound)
+    }
+}
+
+impl Preview {
+    pub fn approve(
+        self,
+        home: &Coordinator,
+        owner: PeerIdentity,
+        id: u64,
+    ) -> Result<QueuedPreview, Withheld> {
+        if id != self.id {
+            return Err(Withheld::Unanswered);
+        }
+        identified(home, &owner).map_err(|_| Withheld::Revoked)?;
+        Ok(QueuedPreview {
+            preview: self,
+            owner,
+        })
+    }
+
+    #[must_use]
+    pub fn id(&self) -> u64 {
+        self.id
+    }
+
+    #[must_use]
+    pub fn body(&self) -> &Scrubbed {
+        &self.report.body
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Answer {
+    Approve(u64),
+    Decline,
+}
+
+pub fn preview(report: Report, store: &mut impl PreviewStore) -> Result<Preview, Withheld> {
+    let id = store.save(&report.body).ok_or(Withheld::PreviewFailed)?;
+    Ok(Preview { id, report })
+}
+
+pub fn submit(
+    preview: Preview,
+    answer: Option<Answer>,
+    settings: &Settings,
+    outbound: &mut impl Outbound,
+) -> Result<(), Withheld> {
+    match answer {
+        Some(Answer::Approve(id)) if id == preview.id => send(preview.report, settings, outbound),
+        Some(Answer::Decline) => Err(Withheld::Declined),
+        _ => Err(Withheld::Unanswered),
+    }
+}

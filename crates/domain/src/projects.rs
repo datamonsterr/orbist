@@ -1,21 +1,36 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
-/// Stable identity supplied by the caller; it is never derived from list position.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct ProjectId(pub u64);
 
-/// Stable identity for a repository within its project.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct RepositoryId(pub u64);
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum NavigationTarget {
     Global,
     Project(ProjectId),
 }
 
-/// Notifications name their destination explicitly instead of following the active tab.
+#[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct ConversationId(pub String);
+
+impl NavigationTarget {
+    #[must_use]
+    pub fn conversation(self) -> ConversationId {
+        ConversationId(match self {
+            Self::Global => "global".to_owned(),
+            Self::Project(project) => format!("project/{}", project.0),
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct NotificationTarget(pub NavigationTarget);
 
@@ -47,12 +62,10 @@ pub enum NavigationError {
     },
 }
 
-/// In-memory navigation state. The global target is always present and pinned;
-/// project entries and their contexts are independent and keyed by stable IDs.
 #[derive(Debug)]
 pub struct ProjectNavigation {
     projects: HashMap<ProjectId, Project>,
-    mru: Vec<NavigationTarget>,
+    most_recent_first: Vec<NavigationTarget>,
     active: NavigationTarget,
 }
 
@@ -63,14 +76,16 @@ impl Default for ProjectNavigation {
 }
 
 impl ProjectNavigation {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             projects: HashMap::new(),
-            mru: vec![NavigationTarget::Global],
+            most_recent_first: vec![NavigationTarget::Global],
             active: NavigationTarget::Global,
         }
     }
 
+    #[allow(clippy::missing_errors_doc)]
     pub fn add_project(
         &mut self,
         id: ProjectId,
@@ -97,45 +112,50 @@ impl ProjectNavigation {
                 repositories,
             },
         );
-        self.mru.push(NavigationTarget::Project(id));
+        self.most_recent_first.push(NavigationTarget::Project(id));
         Ok(())
     }
 
+    #[allow(clippy::missing_errors_doc)]
     pub fn project(&self, id: ProjectId) -> Result<&Project, NavigationError> {
         self.projects
             .get(&id)
             .ok_or(NavigationError::UnknownProject(id))
     }
 
+    #[must_use]
     pub fn active(&self) -> NavigationTarget {
         self.active
     }
 
+    #[must_use]
     pub fn pinned_tab(&self) -> NavigationTarget {
         NavigationTarget::Global
     }
 
-    /// Returns most-recently-used targets, with the active target at position zero.
+    #[must_use]
     pub fn mru(&self) -> &[NavigationTarget] {
-        &self.mru
+        &self.most_recent_first
     }
 
+    #[allow(clippy::missing_errors_doc)]
     pub fn switch_to(&mut self, target: NavigationTarget) -> Result<(), NavigationError> {
         self.validate_target(target)?;
         self.activate(target);
         Ok(())
     }
 
-    /// Select by current MRU rank; rank zero is the active target.
+    #[allow(clippy::missing_errors_doc)]
     pub fn switch_to_mru(&mut self, rank: usize) -> Result<(), NavigationError> {
         let target = *self
-            .mru
+            .most_recent_first
             .get(rank)
             .ok_or(NavigationError::InvalidMruPosition(rank))?;
         self.activate(target);
         Ok(())
     }
 
+    #[allow(clippy::missing_errors_doc)]
     pub fn notification_target(
         &self,
         target: NotificationTarget,
@@ -144,10 +164,12 @@ impl ProjectNavigation {
         Ok(target.0)
     }
 
+    #[allow(clippy::missing_errors_doc)]
     pub fn git_enabled(&self, project: ProjectId) -> Result<bool, NavigationError> {
         Ok(!self.project(project)?.repositories.is_empty())
     }
 
+    #[allow(clippy::missing_errors_doc)]
     pub fn repository_folder(
         &self,
         project: ProjectId,
@@ -174,8 +196,8 @@ impl ProjectNavigation {
 
     fn activate(&mut self, target: NavigationTarget) {
         self.active = target;
-        self.mru.retain(|entry| *entry != target);
-        self.mru.insert(0, target);
+        self.most_recent_first.retain(|entry| *entry != target);
+        self.most_recent_first.insert(0, target);
     }
 }
 
@@ -325,5 +347,37 @@ mod tests {
             navigation.project(rejected),
             Err(NavigationError::UnknownProject(rejected))
         );
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitTarget {
+    pub project: ProjectId,
+    pub repository: u64,
+    pub revision: u64,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct GitSelection {
+    repository: Option<u64>,
+    revision: u64,
+}
+
+impl GitSelection {
+    #[must_use]
+    pub fn select(self, repository: RepositoryId) -> Self {
+        Self {
+            repository: Some(repository.0),
+            revision: self.revision + 1,
+        }
+    }
+
+    #[must_use]
+    pub fn target(self, project: ProjectId) -> Option<GitTarget> {
+        self.repository.map(|repository| GitTarget {
+            project,
+            repository,
+            revision: self.revision,
+        })
     }
 }

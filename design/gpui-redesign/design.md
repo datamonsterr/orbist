@@ -14,7 +14,7 @@ The app icon puts it on the void colour in a rounded square; below 32 px the inn
 The menu bar and tray use a one-colour template of the core and its orbit.
 The wordmark is "orbist" in Space Grotesk Light, lowercase.
 
-Board: `Brand`.
+Board: `Brand`. The drawn assets are in `crates/desktop/assets/brand`. The window icon and the tray use them (the tray template is tinted light where the system does not recolour it); packaging does not use them yet.
 
 ## What stays
 
@@ -78,7 +78,7 @@ The stage holds the first mate, its ring of crew, the shelf of landed work and t
 Clicking a crewmate opens its summary (steps as a track, time, files, tokens, size) with its one main action on ⏎.
 
 Global keeps its own first mate. Antigravity is available for Global, each project’s first mate and crewmates. Ask for an overview, create a project or send a task to a project from here. A project tab restores that project’s conversation, instructions, draft and last view. Closing a tab leaves work running.
-In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus.
+In the native app, use Ctrl+Tab for the previous project or Global and cycle by recency. The browser preview uses Ctrl+. (⌘. on Mac) to avoid switching browser tabs. Give this command a remappable binding. Preserve the operating system's app switcher. A notification opens its precise project, task and pending decision. Switching back restores the previous focus. The preview also answers the app's card, board, composer and put-aside keys and lists them under Settings. Its Settings pages mirror the live app’s page list, titles and main rows with static sample values; the boards in `canvas` show the full layouts.
 For a folder without a repository, hide branch, worktree and merge controls. If a project contains several repositories, name the target before a repository action.
 
 Boards: `Main`, `States`, `Marks`.
@@ -116,11 +116,19 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 | An automation rule | Setup reads as a sentence (When → What happens → Only if) over a seven-day run strip. |
 | Integrations | One row per service with a health dot and an action count; one chevron opens its actions. |
 | Secrets | A keyring banner, one row per secret with which crewmate may use it, and history as a small bar figure. |
-| Devices | A topology figure above the device rows; each device's actions behind ⋯; add a computer or a phone as tiles. Personal cloud opens from here. Select a computer for health and history. |
+| Devices | A topology figure above the device rows; each device's actions behind ⋯; add a computer or a phone as tiles. The phone tile becomes the invite: QR, minutes left, the addresses a phone can be given by hand, Copy link (Alt+C), New code (Alt+N) and Revoke (Alt+X, in lava); ⌥ on macOS. Every address a phone can reach is listed. A paired phone is a device row with Remove. Personal cloud opens from here. Select a computer for health and history. |
 | Usage | Three readouts plus a System 1 savings strip (subscription tokens saved vs System 1 spend across Orbist and standalone CLI hooks), daily bars, where it went, per-model bars and recent tasks, all following the figure rules. |
 | Observe | A two-pane session viewer, only in development and alpha builds. |
 
 Boards: `Set-*`.
+
+### Desktop access
+
+In the [preview](orbist.html), search for **First run** with Ctrl+K or ⌘K. Choose **Another computer** or **One already running** to open `connect-desktop`. Run `orbist --headless request-desktop KEY` on the home computer using the displayed fingerprint.
+
+On the home computer, **Settings → Devices** shows the fingerprint and requested role in `allow-desktop`. Compare the fingerprint before granting access. Alt+A allows the first request. Alt+F refuses it (lava). After approval, paste the link returned by the command on the requesting computer and choose **Connect**.
+
+The preview simulates both computers independently. Use `demo-home` as the sample link. Reload to reset the Worker request.
 
 ### Personal cloud
 
@@ -158,17 +166,31 @@ On first launch offer GitHub and Google for an Orbist account. Explain encrypted
 
 | View | What the redesign decides |
 | --- | --- |
-| First run | Use `Stg-SignIn` for optional account sign-in. Keep `Stg-FirstRun` as the imported reference. |
+| First run | The app's own question and three drawn choices; the sign-in step beside it with agent-mark chips. Choosing another computer swaps that step for the allow command for this computer, a link field and Connect; failures show under them. Use `Stg-SignIn` for optional account sign-in. Keep `Stg-FirstRun` as the imported reference. |
 | Stage greeting | Start fresh. Offer a folder, a project brief or a new request. |
 | Input, last turn, notices | Every state of the input and every notice strip drawn at real size; recording as Abandon, waveform, Accept, Submit. |
 | Command search | One grouped list (commands, cards, settings, tasks) with keys; a refused command stays visible with its reason. |
 | Top bar | Global and project tabs replace the focus pill. Keep updates, motion controls and shortcut help available. |
 | Task board | Each tile is the crewmate's pod (size = complexity, ring = state) with key, title and one word; Waiting on you sits on top. |
-| Task record | Tabs with number keys; Info as a grid of icon-and-number facts and the plan as a step track; Timeline as lanes on one clock. |
+| Task record | Tabs with number keys; Info as a grid of icon-and-number facts including the latest checkpoint, capture lag, missed targets and any checkpoint used to resume. Show the plan as a step track; Timeline as lanes on one clock. |
 | Task browser | One chrome row; the crewmate's mark is its pointer; Take control turns it violet. |
 | Knowledge browser | The graph as wire dots with one lit node; the inspector beside it. |
 | Stack, list, conversation | One card shape in three views behind one switch; the card tools in one row. |
 | File and picture viewer | A full-window overlay with zoom controls and a filmstrip. |
+
+### Service notice
+
+The window reads from the Orbist service on this computer and says when it cannot. The notice sits in the notice strip, above the status bar at the right, in ember, and never blocks the window.
+
+| State | Words | Actions |
+| --- | --- | --- |
+| Starting | Connecting to the Orbist service… | none |
+| Disconnected | The Orbist service stopped. Reconnecting… | none; it reconnects or restarts on its own |
+| Restarting | Restarting the Orbist service… | none |
+| Tailnet fallback | Could not join your tailnet: the reason. Running on this computer only. | Retry |
+| Unsent write | Not sent: the words | Retry, Copy, Discard; one write at a time, kept until retried or discarded |
+
+**Confirmation.** An action that would interrupt running work asks first, in the place it was pressed: one sentence that names what will pause, the action that goes ahead and the one that keeps things as they are. Retry and Pause and retry carry the Alt+R keycap (⌥R on macOS). With no work running it acts at once. Retry with work running reads "Retrying restarts the service and pauses this work until it is back: …" with Pause and retry and Keep running.
 
 Boards: `Stg-*`.
 
@@ -208,6 +230,9 @@ Boards: `Crd-*`, `Notes`, `Viz`.
 
 Under reduced motion every animation takes a zero duration; state still reads from place and shape.
 
+The native shell uses `gpui_component::input::Input` for the composer: sorcar's ui-kit targets `gpui` 0.3.0, while gpui-component 0.13 is built on `gpui-pre` 0.3.16, so their types do not mix.
+Ctrl+J (⌘J) opens the card stack; arrows move between cards and Alt+arrows select a crewmate on the orbit. Alt+1–3 switch list, stack and conversation; Ctrl+Shift+[ and ] move between cards; Ctrl+1–4 pick a choice. Ctrl+Shift+X (⇧⌘X) puts the card aside, Ctrl+Alt+X puts every card aside, Ctrl+Shift+E maximizes the card. A task record switches tabs with 1–7, and the picture viewer resets zoom with 0 or 1. A required action runs its command with Ctrl+R (⌘R) and is marked done with Ctrl+. (⌘.). The empty greeting picks one of its three starts with 1–3.
+
 ## Open decisions
 
 The desktop target is Rust and GPUI. These visual choices still need a decision before shipping the affected assets or motion.
@@ -221,3 +246,5 @@ The desktop target is Rust and GPUI. These visual choices still need a decision 
 
 Each `.dc.html` file is one board in the canvas's Design Component format; `canvas.json` lays the boards out on six pages (Overview, Settings, Panels, Stage views, Cards and notes, Personal cloud and devices · v1).
 The files render inside the canvas editor, which serves the `support.js` they load; the canvas link above shows the original import. The new boards are static studies. Settings studies show the 760 px content column inside the existing Devices view.
+
+Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `tests/i02_locales.rs` fails on view text that bypasses it.

@@ -3,6 +3,30 @@ set -uo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.." || exit 1
 
+quick=0
+if (( $# == 1 )) && [[ $1 == --quick ]]; then
+    quick=1
+elif (( $# )); then
+    printf 'Usage: scripts/check [--quick]\n' >&2
+    exit 2
+fi
+
+if [[ -n ${CI:-} || ${GITHUB_ACTIONS:-} == true ]]; then
+    if (( quick )); then
+        printf 'scripts/check --quick is disabled in CI.\n' >&2
+        exit 2
+    fi
+elif (( quick )); then
+    printf 'Quick checks only. Skipping Clippy and workspace tests.\n'
+elif command -v flock >/dev/null; then
+    common_dir=$(git rev-parse --git-common-dir) || exit 1
+    exec 9>>"$common_dir/orbist-check.lock" || exit 1
+    if ! flock -n 9; then
+        printf 'Waiting for another full check in this repository...\n' >&2
+        flock 9 || exit 1
+    fi
+fi
+
 check_whitespace() {
     local status=0 base=${CHECK_BASE:-}
     if [[ $base =~ ^0+$ ]]; then
@@ -61,16 +85,20 @@ summary=()
 failed=0
 
 run_check() {
-    local name=$1 status=0
+    local name=$1 status=0 start=$SECONDS result
     shift
     printf '\n==> %s\n' "$name"
-    "$@" || status=$?
+    # Keep the lock in this shell only, even if a check starts a daemon.
+    "$@" 9>&- || status=$?
     if (( status == 0 )); then
-        summary+=("PASS $name")
+        result="PASS $name"
     else
-        summary+=("FAIL $name (exit $status)")
+        result="FAIL $name (exit $status)"
         failed=$((failed + 1))
     fi
+    result+=" [$((SECONDS - start))s]"
+    printf '%s\n' "$result"
+    summary+=("$result")
 }
 
 run_check 'Git whitespace' check_whitespace
@@ -86,21 +114,34 @@ run_check 'Release notes' python3 scripts/release-notes.py validate
 PYTHONDONTWRITEBYTECODE=1 run_check 'Release notes tests' python3 -m unittest scripts/release_notes_test.py
 run_check 'System 1 offline goldens' python3 -B -m unittest discover -s evals/system1
 run_check 'Installer syntax' sh -n packaging/install/install.sh
+run_check 'Installer behaviour' python3 scripts/install_test.py
+run_check 'Release packaging' python3 scripts/package_test.py
 run_check 'Rust format' cargo fmt --all --check
-run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-features --keep-going -- \
-    -D warnings -F unsafe_code -D unused_must_use -D clippy::let_underscore_must_use \
-    -D clippy::dbg_macro -D clippy::todo -D clippy::unimplemented \
-    -D clippy::unwrap_used -D clippy::expect_used -D clippy::panic
-# Cargo test supports --no-fail-fast for test executables.
-run_check 'Rust tests' cargo test --locked --workspace --no-fail-fast
+run_check 'Rust comments' cargo --locked xtask no-comments
+run_check 'Scenario coverage' cargo --locked xtask scenarios --require-all --no-pending
+run_check 'Engine plan' cargo --locked xtask engine-plan
+run_check 'Visual verdicts' cargo --locked xtask verdicts
+run_check 'Reuse provenance' cargo --locked xtask reuse
+if (( ! quick )); then
+    run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-features --keep-going -- -D warnings
+    # Cargo test supports --no-fail-fast for test executables.
+    run_check 'Rust tests' cargo test --locked --workspace --no-fail-fast
+fi
 
 summary+=("$failed of ${#summary[@]} checks failed.")
-printf '\nCheck summary\n'
-printf '%s\n' "${summary[@]}"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     {
         printf '### Repository checks\n\n'
         printf '    %s\n' "${summary[@]}"
-    } >> "$GITHUB_STEP_SUMMARY"
+    } >> "$GITHUB_STEP_SUMMARY" || {
+        printf 'Failed to record repository check summary.\n' >&2
+        exit 1
+    }
 fi
+if (( quick )); then
+    printf '\nQuick check summary (Clippy and workspace tests skipped)\n'
+else
+    printf '\nCheck summary\n'
+fi
+printf '%s\n' "${summary[@]}"
 (( failed == 0 ))

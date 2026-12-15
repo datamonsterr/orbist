@@ -1,0 +1,539 @@
+#![allow(clippy::unwrap_used)]
+
+mod support;
+
+use std::net::SocketAddr;
+use std::path::PathBuf;
+
+use orbist_domain::{projects::ProjectId, tasks::TaskId};
+use orbist_engine::desktop::{
+    AccountChange, Author, Call, Journal, Proposal, Rule, RuleEvent, Secret, Settings, Turn,
+    accounts, answer, approve_proposal, assign, change_account, decisions, dismiss_proposal,
+    identity_of, integrations, jobs, members, note_run, pause_runner_rule, pending_proposals,
+    projects, propose_runbook, record_decision, record_turn, remove_integration, remove_job,
+    remove_rule, remove_secret, rule_runs, rules, run_rules, runbooks, save_identity, save_project,
+    save_rule, save_secret, secrets, slots, spends, traces, turns, usage_by_day,
+};
+use orbist_engine::execution::{
+    Authentication, Harness, Host, Method, Model, Probe, Scrubber, connect, held_reason,
+    refresh_models, select_model, set_price, spend, spend_at,
+};
+use orbist_engine::work::{self, Integration};
+use orbist_fleet::{Device, Identity, Job, SessionError, exchange, register_job};
+use orbist_net::{MemoryNetwork, MemoryTransport};
+use orbist_protocol::{
+    Capture, Command, DeviceKey, NodeKey, PeerIdentity, RequestId, Role, TailnetId, Timestamp,
+};
+use secrecy::SecretString;
+
+use support::{home, scratch};
+
+fn ask(home: &mut orbist_fleet::Coordinator, project: ProjectId, text: &str) -> TaskId {
+    let command = Command::Ask {
+        request: RequestId(text.to_owned()),
+        target: orbist_domain::projects::NavigationTarget::Project(project),
+        capture: Capture::Typed(text.to_owned()),
+    };
+    work::submit(home, "captain", &command)
+        .unwrap()
+        .unwrap()
+        .task
+}
+
+fn folder(root: &std::path::Path, name: &str) -> PathBuf {
+    let folder = root.join(name);
+    std::fs::create_dir_all(&folder).unwrap();
+    folder
+}
+
+fn project(home: &mut orbist_fleet::Coordinator, root: &std::path::Path, goal: &str) -> ProjectId {
+    let id = work::register(home, &folder(root, "rail"), &[]).unwrap();
+    work::finish_setup(home, id).unwrap();
+    work::create_project(home, id, goal).unwrap();
+    id
+}
+
+#[test]
+fn a_decision_keeps_the_update_the_view_saw_and_the_answer_across_reconnect() {
+    let path = scratch("desktop-decision");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let task = ask(&mut engine, id, "Fix login").0;
+    work::block(&mut engine, &task, "Which key?").unwrap();
+
+    let stale = answer(&mut engine, &task, "Which door?", "the red one");
+    assert_eq!(stale, Err(work::ReplyError::Stale));
+    assert_eq!(decisions(&engine).unwrap(), []);
+
+    answer(&mut engine, &task, "Which key?", "the old one").unwrap();
+    record_decision(&mut engine, "other", "rev-7", "Approve").unwrap();
+    drop(engine);
+
+    let engine = home(&path);
+    let seen: Vec<_> = decisions(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|decision| (decision.card, decision.update, decision.answer))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (task.clone(), "Which key?".into(), "the old one".into()),
+            ("other".into(), "rev-7".into(), "Approve".into()),
+        ]
+    );
+    assert_eq!(work::resumed(&engine, &task).unwrap(), ["Which key?"]);
+}
+
+#[test]
+fn projects_keep_their_settings_beside_the_registration() {
+    let path = scratch("desktop-projects");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship the rail");
+
+    let listed = projects(&engine).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].folder, path.join("rail"));
+    assert_eq!(listed[0].summary, "Ship the rail");
+    assert_eq!(listed[0].settings.name, "rail");
+    assert_eq!(listed[0].settings.goal, "Ship the rail");
+
+    let settings = Settings {
+        name: "Rail".into(),
+        goal: "Ship it".into(),
+        tags: vec!["work".into()],
+        delivery: 2,
+        autonomy: 0,
+        rigor: 2,
+        cost_limit: 1,
+    };
+    save_project(&mut engine, id, &settings).unwrap();
+    drop(engine);
+
+    let mut engine = home(&path);
+    assert_eq!(projects(&engine).unwrap()[0].settings, settings);
+    let scope = work::removal_scope(&engine, id).unwrap();
+    work::remove_project(&mut engine, id, &scope).unwrap();
+    assert_eq!(projects(&engine).unwrap(), []);
+}
+
+fn identity(name: &str) -> PeerIdentity {
+    PeerIdentity {
+        node_key: NodeKey(format!("node-{name}")),
+        tailnet_id: TailnetId("team".into()),
+        device_name: name.to_owned(),
+    }
+}
+
+async fn enroll(engine: &mut orbist_fleet::Coordinator, name: &str) -> NodeKey {
+    let network = MemoryNetwork::new();
+    let home_address: SocketAddr = ([100, 64, 0, 1], 4100).into();
+    let address: SocketAddr = ([100, 64, 0, 9], 4100).into();
+    let home_transport: MemoryTransport = network.bind(engine.identity().clone(), home_address);
+    let transport = network.bind(identity(name), address);
+    let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    let offer = engine
+        .issue_offer(name, Role::Worker, Timestamp(1_000_000))
+        .unwrap();
+    device.accept_offer(offer);
+    let outcome: Result<(), SessionError> = exchange(
+        engine,
+        &home_transport,
+        &mut device,
+        &transport,
+        Timestamp(10),
+    )
+    .await;
+    outcome.unwrap();
+    identity(name).node_key
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn tasks_are_assigned_only_through_the_dispatch_gate() {
+    let path = scratch("desktop-assign");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let task = ask(&mut engine, id, "Fix login");
+    let target = orbist_domain::projects::NavigationTarget::Project(id);
+
+    let local = engine.identity().node_key.clone();
+    let held = assign(&mut engine, "captain", id, &task, &local).unwrap();
+    assert_eq!(held, work::Dispatched::Held(work::Hold::Unsupported));
+    assert!(
+        held_reason(&Journal(&mut engine), &task.0)
+            .unwrap()
+            .is_some()
+    );
+
+    let worker = enroll(&mut engine, "mini").await;
+    let launched = assign(&mut engine, "captain", id, &task, &worker).unwrap();
+    assert!(matches!(launched, work::Dispatched::Launched(_)));
+    let listed: Vec<_> = work::tasks(&engine, target)
+        .unwrap()
+        .into_iter()
+        .map(|task| task.input)
+        .collect();
+    assert_eq!(listed, ["Fix login"]);
+
+    assert!(assign(&mut engine, "captain", id, &TaskId("t99".into()), &worker).is_err());
+
+    let listed = members(&engine).unwrap();
+    assert_eq!(listed.len(), 1);
+    assert_eq!(listed[0].node, worker);
+    assert_eq!(listed[0].status.role, Role::Worker);
+    engine.revoke(&worker).unwrap();
+    assert_eq!(members(&engine).unwrap().len(), 0);
+}
+
+struct Installed;
+
+impl Host for Installed {
+    fn probe(&mut self, _harness: Harness) -> Option<Probe> {
+        Some(Probe {
+            version: "2".into(),
+            methods: vec![Method::Subscription],
+        })
+    }
+
+    fn authenticate(&mut self, harness: Harness, _method: Method) -> Authentication {
+        Authentication::Identity(format!("{harness:?}-team"))
+    }
+}
+
+#[test]
+fn accounts_usage_and_models_are_listed_and_changed() {
+    let path = scratch("desktop-accounts");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let task = ask(&mut engine, id, "Fix login");
+    let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).unwrap();
+    let model = Model {
+        name: "claude-sonnet-5-5".into(),
+        reasoning: Some("high".into()),
+        speed: None,
+    };
+    {
+        let journal = &mut Journal(&mut engine);
+        for harness in [Harness::Claude, Harness::Codex] {
+            connect(
+                journal,
+                &mut Installed,
+                &scrubber,
+                harness,
+                Method::Subscription,
+            )
+            .unwrap();
+        }
+        refresh_models(journal, Harness::Claude, std::slice::from_ref(&model)).unwrap();
+        select_model(journal, "Deep", Harness::Claude, &model).unwrap();
+        spend(journal, "Claude-team", &task.0, 40).unwrap();
+    }
+    assert_eq!(slots(&engine).unwrap()[0].model, model);
+    let listed = accounts(&engine).unwrap();
+    assert_eq!(listed.len(), 2);
+    assert_eq!(listed[0].sign_in.identity, "Claude-team");
+    assert!(!listed[0].paused);
+
+    change_account(&mut engine, "Claude-team", AccountChange::Pause).unwrap();
+    change_account(&mut engine, "Codex-team", AccountChange::FirstMate).unwrap();
+    let listed = accounts(&engine).unwrap();
+    assert!(listed[0].paused);
+    assert!(listed[1].first_mate);
+    change_account(&mut engine, "Claude-team", AccountChange::Activate).unwrap();
+    assert!(!accounts(&engine).unwrap()[0].paused);
+    change_account(&mut engine, "Codex-team", AccountChange::Disconnect).unwrap();
+    assert_eq!(accounts(&engine).unwrap().len(), 1);
+
+    let spent = spends(&engine).unwrap();
+    assert_eq!(spent.len(), 1);
+    assert_eq!(
+        (
+            spent[0].account.as_str(),
+            spent[0].charge.as_str(),
+            spent[0].cost
+        ),
+        ("Claude-team", task.0.as_str(), 40)
+    );
+
+    let traced = traces(&mut engine).unwrap();
+    assert_eq!(traced.len(), 1);
+    assert_eq!(traced[0].task.input, "Fix login");
+    assert_eq!(traced[0].tokens, 40);
+}
+
+#[test]
+fn integrations_runbooks_and_jobs_are_listed_and_removed() {
+    let path = scratch("desktop-catalog");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let github = Integration {
+        name: "github".into(),
+        external: true,
+        actions: vec!["push".into(), "read".into()],
+    };
+    work::configure_integration(&mut engine, &github).unwrap();
+    work::enable_action(&mut engine, "github", "push", false).unwrap();
+    work::save_runbook(&mut engine, id, "release", "tag, then publish").unwrap();
+    work::enable_runbook(&mut engine, id, "release", false).unwrap();
+    let job = Job {
+        pid: 41,
+        identity: Identity {
+            started: 1,
+            command: "npm run dev".into(),
+        },
+        scope: "desk".into(),
+    };
+    register_job(&mut Journal(&mut engine), &job).unwrap();
+
+    let listed = integrations(&engine).unwrap();
+    assert_eq!(listed[0].integration, github);
+    assert!(listed[0].enabled);
+    assert!(listed[0].disabled_actions.contains("push"));
+    let books = runbooks(&engine).unwrap();
+    assert_eq!(books[0].name, "release");
+    assert_eq!(books[0].steps, "tag, then publish");
+    assert_eq!((books[0].project, books[0].enabled), (id, false));
+    assert_eq!(jobs(&engine).unwrap(), [job]);
+
+    remove_integration(&mut engine, "github").unwrap();
+    remove_job(&mut engine, "desk", 41).unwrap();
+    assert_eq!(integrations(&engine).unwrap().len(), 0);
+    assert_eq!(jobs(&engine).unwrap(), []);
+}
+
+#[test]
+fn secrets_are_references_and_rules_survive_a_restart() {
+    let path = scratch("desktop-rules");
+    let mut engine = home(&path);
+    let secret = Secret {
+        name: "DEPLOY_KEY".into(),
+        use_note: "Deploys".into(),
+        protected: true,
+    };
+    save_secret(&mut engine, &secret).unwrap();
+    let rule = Rule {
+        id: 0,
+        name: "Standup".into(),
+        project: None,
+        when: "every day at 09:00".into(),
+        what: "write the notes.".into(),
+        only_if: String::new(),
+        minutes: 5,
+        zone: "UTC".into(),
+        approved: None,
+    };
+    let saved = save_rule(&mut engine, &rule).unwrap();
+    save_rule(
+        &mut engine,
+        &Rule {
+            id: saved,
+            approved: Some("yes".into()),
+            ..rule.clone()
+        },
+    )
+    .unwrap();
+    drop(engine);
+
+    let mut engine = home(&path);
+    assert_eq!(secrets(&engine).unwrap(), [secret]);
+    let kept = rules(&engine).unwrap();
+    assert_eq!(kept.len(), 1);
+    assert_eq!(kept[0].approved.as_deref(), Some("yes"));
+    remove_secret(&mut engine, "DEPLOY_KEY").unwrap();
+    remove_rule(&mut engine, saved).unwrap();
+    assert_eq!(secrets(&engine).unwrap(), []);
+    assert_eq!(rules(&engine).unwrap(), []);
+}
+
+#[test]
+fn usage_carries_time_and_price_by_day_and_task() {
+    let path = scratch("desktop-priced-usage");
+    let mut engine = home(&path);
+    let day = 86_400_000;
+    set_price(&mut Journal(&mut engine), "pro", 4_000_000).unwrap();
+    spend_at(&mut Journal(&mut engine), "pro", "t1", 500_000, 10).unwrap();
+    spend_at(&mut Journal(&mut engine), "pro", "t2", 250_000, day + 10).unwrap();
+    set_price(&mut Journal(&mut engine), "pro", 8_000_000).unwrap();
+    spend_at(&mut Journal(&mut engine), "free", "t1", 100, day + 20).unwrap();
+
+    let priced: Vec<_> = spends(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|spend| (spend.charge, spend.account, spend.at, spend.money))
+        .collect();
+    assert_eq!(
+        priced,
+        [
+            ("t1".to_owned(), "free".to_owned(), Some(day + 20), None),
+            ("t1".to_owned(), "pro".to_owned(), Some(10), Some(2_000_000)),
+            (
+                "t2".to_owned(),
+                "pro".to_owned(),
+                Some(day + 10),
+                Some(1_000_000)
+            ),
+        ]
+    );
+    let days: Vec<_> = usage_by_day(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|used| (used.day, used.tokens, used.money))
+        .collect();
+    assert_eq!(
+        days,
+        [(0, 500_000, Some(2_000_000)), (1, 250_100, Some(1_000_000))]
+    );
+}
+
+#[test]
+fn approved_rules_run_on_time_and_on_events_once() {
+    let path = scratch("desktop-rule-runner");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let monday = 1_767_571_200_000;
+    let hour = 3_600_000;
+    let day = 24 * hour;
+    let rule = |name: &str, when: &str, approved: bool| Rule {
+        id: 0,
+        name: name.to_owned(),
+        project: Some(id.0),
+        when: when.to_owned(),
+        what: format!("Do {name}"),
+        only_if: String::new(),
+        minutes: 8 * 60 + 30,
+        zone: "Europe/Berlin".to_owned(),
+        approved: approved.then(|| "text".to_owned()),
+    };
+    let morning = save_rule(&mut engine, &rule("review", "every day at 08:30", true)).unwrap();
+    save_rule(&mut engine, &rule("friday", "every Friday at 08:30", true)).unwrap();
+    let reply = save_rule(&mut engine, &rule("reply", "a customer writes", true)).unwrap();
+    save_rule(&mut engine, &rule("draft", "every day at 08:30", false)).unwrap();
+    let ran = |engine: &mut orbist_fleet::Coordinator, now: u64, events: &[RuleEvent]| {
+        run_rules(engine, now, events)
+            .unwrap()
+            .into_iter()
+            .map(|run| (run.rule, run.at))
+            .collect::<Vec<_>>()
+    };
+
+    assert_eq!(ran(&mut engine, monday, &[]), []);
+    assert_eq!(ran(&mut engine, monday + 7 * hour, &[]), []);
+    let first = monday + 7 * hour + hour / 2;
+    assert_eq!(ran(&mut engine, first + 1, &[]), [(morning, first)]);
+    drop(engine);
+    let mut engine = home(&path);
+    assert_eq!(ran(&mut engine, first + 2, &[]), []);
+
+    pause_runner_rule(&mut engine, morning, true).unwrap();
+    assert_eq!(ran(&mut engine, first + day, &[]), []);
+    pause_runner_rule(&mut engine, morning, false).unwrap();
+    assert_eq!(ran(&mut engine, first + day + 1, &[]), []);
+    assert_eq!(
+        ran(&mut engine, first + 2 * day, &[]),
+        [(morning, first + 2 * day)]
+    );
+
+    let written = [RuleEvent {
+        name: "a customer writes".to_owned(),
+        id: "mail-1".to_owned(),
+    }];
+    let later = first + 2 * day + 1;
+    assert_eq!(ran(&mut engine, later, &written), [(reply, later)]);
+    assert_eq!(ran(&mut engine, later + 1, &written), []);
+
+    note_run(&mut engine, morning, first, "nothing landed").unwrap();
+    let history: Vec<_> = rule_runs(&engine, morning)
+        .unwrap()
+        .into_iter()
+        .map(|run| (run.at, run.note, run.task.is_some()))
+        .collect();
+    assert_eq!(
+        history,
+        [
+            (first, Some("nothing landed".to_owned()), true),
+            (first + 2 * day, None, true),
+        ]
+    );
+}
+
+#[test]
+fn probing_records_the_status_of_each_configured_integration() {
+    let path = scratch("desktop-probe");
+    let mut engine = home(&path);
+    for name in ["github", "mail", "off"] {
+        let integration = Integration {
+            name: name.into(),
+            external: true,
+            actions: Vec::new(),
+        };
+        work::configure_integration(&mut engine, &integration).unwrap();
+    }
+    work::enable_integration(&mut engine, "off", false).unwrap();
+    work::probe_integrations(&mut engine, &|name: &str| name == "github", 7).unwrap();
+    drop(engine);
+
+    let engine = home(&path);
+    let seen: Vec<_> = work::integration_statuses(&engine)
+        .unwrap()
+        .into_iter()
+        .map(|status| (status.name, status.health, status.at))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            ("github".to_owned(), work::Health::Ready, 7),
+            ("mail".to_owned(), work::Health::Unreachable, 7),
+            ("off".to_owned(), work::Health::Disabled, 7),
+        ]
+    );
+}
+
+#[test]
+fn identity_proposals_and_turns_are_recorded_for_the_views() {
+    let path = scratch("desktop-records");
+    let mut engine = home(&path);
+    let id = project(&mut engine, &path, "Ship");
+    let author = Author {
+        name: "Ada".into(),
+        email: "ada@example.invalid".into(),
+    };
+    save_identity(&mut engine, &author).unwrap();
+    let proposal = Proposal {
+        project: id,
+        name: "release".into(),
+        steps: "tag, then publish".into(),
+    };
+    propose_runbook(&mut engine, &proposal).unwrap();
+    let turn = Turn {
+        message: "Read the failing test".into(),
+        tokens: 900,
+        calls: vec![Call {
+            tool: "read".into(),
+            arguments: "tests/a.rs".into(),
+            failed: false,
+        }],
+    };
+    record_turn(&mut engine, "t1", &turn).unwrap();
+    record_turn(&mut engine, "t1", &turn).unwrap();
+    drop(engine);
+
+    let mut engine = home(&path);
+    assert_eq!(identity_of(&engine).unwrap(), Some(author));
+    assert_eq!(turns(&engine, "t1").unwrap(), [turn.clone(), turn]);
+    assert_eq!(pending_proposals(&engine).unwrap(), [proposal]);
+    approve_proposal(&mut engine, "release", Some("tag, sign, publish")).unwrap();
+    assert_eq!(pending_proposals(&engine).unwrap(), []);
+    assert_eq!(runbooks(&engine).unwrap()[0].steps, "tag, sign, publish");
+    propose_runbook(
+        &mut engine,
+        &Proposal {
+            project: id,
+            name: "cleanup".into(),
+            steps: "delete branches".into(),
+        },
+    )
+    .unwrap();
+    dismiss_proposal(&mut engine, "cleanup").unwrap();
+    assert_eq!(pending_proposals(&engine).unwrap(), []);
+    assert_eq!(runbooks(&engine).unwrap().len(), 1);
+}

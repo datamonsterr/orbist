@@ -1,0 +1,13 @@
+
+HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\Git_is1
+    DisplayName    REG_SZ    Git
+    DisplayVersion    REG_SZ    2.44.0
+    Publisher    REG_SZ    The Git Development Community
+
+HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\{0A1B}
+    DisplayName    REG_SZ    Visual Studio Code
+    DisplayVersion    REG_SZ    1.89.1
+
+HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoVersion
+    DisplayName    REG_SZ    Orphan Entry
+

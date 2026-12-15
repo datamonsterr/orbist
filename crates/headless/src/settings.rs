@@ -1,0 +1,209 @@
+use std::path::{Path, PathBuf};
+
+use orbist_domain::projects::{NavigationTarget, ProjectId};
+use orbist_engine::{
+    desktop::{self, Journal},
+    execution, work,
+};
+use orbist_fleet::Coordinator;
+use orbist_protocol::{AccountAction, LocalReply, LocalRequest, NodeKey, ProjectEdit, RuleEdit};
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+use crate::view::PRINCIPAL;
+
+type Outcome = Result<(), String>;
+
+#[allow(clippy::needless_pass_by_value)]
+fn text(error: impl ToString) -> String {
+    error.to_string()
+}
+
+fn decode<T: DeserializeOwned>(value: Value) -> Result<T, String> {
+    serde_json::from_value(value).map_err(text)
+}
+
+fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
+    let records = home
+        .records(decode(Value::String(scope))?)
+        .map_err(text)?
+        .iter()
+        .filter(|record| {
+            ![crate::service::cloud::PREFIX, "health/", "setup/session/"]
+                .iter()
+                .any(|prefix| record.key.starts_with(prefix))
+        })
+        .map(serde_json::to_value)
+        .collect::<Result<_, _>>()
+        .map_err(text)?;
+    Ok(LocalReply::Records { records })
+}
+
+fn add_project(home: &mut Coordinator, folder: &str, goal: &str) -> Outcome {
+    let path = Path::new(folder).canonicalize().map_err(text)?;
+    if !path.is_dir() {
+        return Err(format!("{} is not a folder", path.display()));
+    }
+    let repositories: Vec<PathBuf> = path
+        .join(".git")
+        .exists()
+        .then(|| path.clone())
+        .into_iter()
+        .collect();
+    let id = work::register(home, &path, &repositories).map_err(text)?;
+    work::finish_setup(home, id).map_err(text)?;
+    work::create_project(home, id, goal).map_err(|refusal| format!("{refusal:?}"))
+}
+
+fn edit_project(home: &mut Coordinator, id: u64, edit: ProjectEdit) -> Outcome {
+    let mut saved = desktop::projects(home)
+        .map_err(text)?
+        .into_iter()
+        .find(|project| project.id == ProjectId(id))
+        .ok_or("no such project")?;
+    let settings = &mut saved.settings;
+    match edit {
+        ProjectEdit::Name(name) => settings.name = name,
+        ProjectEdit::Tag(tag) => {
+            if !settings.tags.contains(&tag) {
+                settings.tags.push(tag);
+            }
+        }
+        ProjectEdit::Rigor(rigor) => settings.rigor = rigor,
+        ProjectEdit::CostLimit(limit) => settings.cost_limit = limit,
+        ProjectEdit::Delivery(delivery) => settings.delivery = delivery,
+        ProjectEdit::Autonomy(autonomy) => settings.autonomy = autonomy,
+    }
+    desktop::save_project(home, saved.id, settings).map_err(text)
+}
+
+fn edit_rule(home: &mut Coordinator, id: u64, edit: RuleEdit) -> Outcome {
+    let mut rule = desktop::rules(home)
+        .map_err(text)?
+        .into_iter()
+        .find(|rule| rule.id == id)
+        .ok_or("no such rule")?;
+    match edit {
+        RuleEdit::Approve(declared) => rule.approved = Some(declared),
+        RuleEdit::What(what) => rule.what = what,
+        RuleEdit::Draft {
+            when,
+            what,
+            only_if,
+            minutes,
+        } => {
+            rule.when = when;
+            rule.what = what;
+            rule.only_if = only_if;
+            rule.minutes = minutes;
+        }
+        RuleEdit::Frequency(frequency) => {
+            rule.when = match rule.when.split_once(" at ") {
+                Some((_, time)) => format!("{frequency} at {time}"),
+                None => frequency,
+            };
+        }
+        RuleEdit::Zone(zone) => rule.zone = zone,
+        RuleEdit::Project(project) => rule.project = project,
+    }
+    desktop::save_rule(home, &rule).map(drop).map_err(text)
+}
+
+fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: &str) -> Outcome {
+    let link = work::Link {
+        target,
+        task,
+        notice,
+    };
+    work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
+}
+
+pub(crate) fn answer(home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+    let done = match request {
+        LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
+            return crate::system1::settings(home, &request);
+        }
+        LocalRequest::Records { scope } => {
+            return records(home, scope).unwrap_or_else(|reason| LocalReply::Refused { reason });
+        }
+        LocalRequest::AddProject { folder, goal } => add_project(home, &folder, &goal),
+        LocalRequest::RemoveProject { project } => {
+            let id = ProjectId(project);
+            work::removal_scope(home, id)
+                .and_then(|shown| work::remove_project(home, id, &shown))
+                .map(drop)
+                .map_err(text)
+        }
+        LocalRequest::EditProject { project, edit } => edit_project(home, project, edit),
+        LocalRequest::SelectModel {
+            slot,
+            harness,
+            model,
+        } => decode(harness).and_then(|harness| {
+            execution::select_model(&mut Journal(home), &slot, harness, &decode(model)?)
+                .map(drop)
+                .map_err(text)
+        }),
+        LocalRequest::EditRule { rule, edit } => edit_rule(home, rule, edit),
+        LocalRequest::RemoveRule { rule } => desktop::remove_rule(home, rule).map_err(text),
+        LocalRequest::EnableRunbook {
+            project,
+            name,
+            enabled,
+        } => work::enable_runbook(home, ProjectId(project), &name, enabled)
+            .map(drop)
+            .map_err(text),
+        LocalRequest::ApproveProposal { name, wording } => {
+            desktop::approve_proposal(home, &name, wording.as_deref()).map_err(text)
+        }
+        LocalRequest::DismissProposal { name } => {
+            desktop::dismiss_proposal(home, &name).map_err(text)
+        }
+        LocalRequest::RemoveJob { scope, pid } => {
+            desktop::remove_job(home, &scope, pid).map_err(text)
+        }
+        LocalRequest::Follow {
+            target,
+            task,
+            notice,
+        } => follow(home, target, &task, &notice),
+        LocalRequest::Revoke { node } => home
+            .revoke(&NodeKey(node))
+            .map_err(|refusal| format!("{refusal:?}")),
+        LocalRequest::SaveSecret { name, use_note } => desktop::save_secret(
+            home,
+            &desktop::Secret {
+                name,
+                use_note,
+                protected: true,
+            },
+        )
+        .map_err(text),
+        LocalRequest::RemoveSecret { name } => desktop::remove_secret(home, &name).map_err(text),
+        LocalRequest::ChangeAccount { identity, change } => {
+            let change = match change {
+                AccountAction::Activate => desktop::AccountChange::Activate,
+                AccountAction::Pause => desktop::AccountChange::Pause,
+                AccountAction::Disconnect => desktop::AccountChange::Disconnect,
+                AccountAction::FirstMate => desktop::AccountChange::FirstMate,
+            };
+            desktop::change_account(home, &identity, change).map_err(text)
+        }
+        LocalRequest::EnableIntegration { name, enabled } => {
+            work::enable_integration(home, &name, enabled).map_err(text)
+        }
+        LocalRequest::EnableAction {
+            name,
+            action,
+            enabled,
+        } => work::enable_action(home, &name, &action, enabled).map_err(text),
+        LocalRequest::RemoveIntegration { name } => {
+            desktop::remove_integration(home, &name).map_err(text)
+        }
+        other => Err(format!("{other:?} is not a settings request")),
+    };
+    done.map_or_else(
+        |reason| LocalReply::Refused { reason },
+        |()| LocalReply::Done,
+    )
+}

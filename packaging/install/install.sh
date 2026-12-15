@@ -70,6 +70,7 @@ headless_help() {
     "$headless" || return 0
     quoted=$(printf '%s' "$target" | sed "s/'/'\\\\''/g")
     printf "Run '%s' --headless\\n" "$quoted"
+    echo 'Pair separately after startup.'
     if [ "$os" = linux ]; then
         echo "With systemd, start a transient user service with"
         printf "systemd-run --user --unit=orbist '%s' --headless\n" "$quoted"
@@ -114,10 +115,11 @@ fetch() {
 }
 guidance="Foundation has no published binary yet. Run git clone https://github.com/datamonsterr/orbist.git then cd orbist && cargo build --workspace to build the Rust libraries."
 fetch "$manifest" "$work/manifest" || fail "Manifest unavailable. $guidance"
-python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" > "$work/artifact" <<'PY' || fail "$guidance"
+python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" "$headless" > "$work/artifact" <<'PY' || fail "$guidance"
 import json, re, sys
 
-path, channel, version, system, arch = sys.argv[1:]
+path, channel, version, system, arch, headless = sys.argv[1:]
+kind = "headless" if headless == "true" else "desktop"
 with open(path, encoding="utf-8") as source:
     data = json.load(source)
 pattern = r"v[0-9]+\.[0-9]+\.[0-9]+"
@@ -127,9 +129,10 @@ if (type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 1
         or data.get("channel") != channel or not re.fullmatch(pattern, data.get("version", ""))
         or version and data["version"] != version or not isinstance(data.get("artifacts"), list)):
     sys.exit("Unexpected manifest schema, channel or version")
-matches = [item for item in data["artifacts"] if item.get("os") == system and item.get("arch") == arch]
+matches = [item for item in data["artifacts"] if item.get("os") == system
+           and item.get("arch") == arch and item.get("kind", "desktop") == kind]
 if len(matches) != 1:
-    sys.exit("Expected exactly one matching artifact")
+    sys.exit("Expected exactly one matching artifact for " + kind)
 artifact = matches[0]
 if not re.fullmatch(r"[0-9a-fA-F]{64}", artifact.get("sha256", "")) or not re.fullmatch(r"[^\x00-\x1f\x7f]+", artifact.get("url", "")):
     sys.exit("Invalid SHA256 or URL")
@@ -155,14 +158,18 @@ import shutil, sys, tarfile, zipfile
 path = sys.argv[1]
 if zipfile.is_zipfile(path):
     with zipfile.ZipFile(path) as archive:
-        entry, = [e for e in archive.infolist() if e.filename.split("/")[-1] == "orbist"]
-        if (entry.external_attr >> 16) & 0o170000 not in (0, 0o100000):
+        if len(archive.infolist()) != 1:
+            sys.exit("Expected a single archive entry")
+        entry = archive.infolist()[0]
+        if entry.filename != "orbist" or (entry.external_attr >> 16) & 0o170000 not in (0, 0o100000):
             sys.exit("Expected a regular orbist file")
         shutil.copyfileobj(archive.open(entry), sys.stdout.buffer)
 else:
     with tarfile.open(path, "r:gz") as archive:
-        entry, = [e for e in archive if e.name.split("/")[-1] == "orbist"]
-        if not entry.isfile():
+        entry = archive.next()
+        if entry is None or archive.next() is not None:
+            sys.exit("Expected a single archive entry")
+        if entry.name != "orbist" or not entry.isfile():
             sys.exit("Expected a regular orbist file")
         shutil.copyfileobj(archive.extractfile(entry), sys.stdout.buffer)
 PY
@@ -174,4 +181,5 @@ cat "$work/orbist" > "$stage"
 chmod 755 "$stage"
 mv -f "$stage" "$target"
 echo "Installed $target"
+printf 'Add %s to PATH to run orbist from your shell.\n' "$prefix/bin"
 headless_help

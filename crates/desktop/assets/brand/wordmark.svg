@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="320" height="96" viewBox="0 0 320 96">
+  <g transform="translate(0 16) scale(.4)">
+    <g transform="rotate(-20 60 60)"><path d="M10 60 A50 20 0 0 1 110 60" fill="none" stroke="#7fdcff" stroke-opacity=".32" stroke-width="3"/></g>
+    <circle cx="60" cy="60" r="15" fill="none" stroke="#7fdcff" stroke-opacity=".55" stroke-width="2.4"/>
+    <circle cx="60" cy="60" r="8.5" fill="#7fdcff"/>
+    <g transform="rotate(-20 60 60)"><path d="M10 60 A50 20 0 0 0 110 60" fill="none" stroke="#7fdcff" stroke-width="3.4" stroke-linecap="round"/><circle cx="103.3" cy="70" r="7.5" fill="#05070d" stroke="#7fdcff" stroke-width="3"/></g>
+  </g>
+  <text x="60" y="62" font-family="Space Grotesk" font-weight="300" font-size="64" letter-spacing="-2.24" fill="#e9eef8">orbist</text>
+</svg>

@@ -10,7 +10,10 @@ use tokio_rustls::{
     client::TlsStream,
     rustls::{ClientConfig, RootCertStore, pki_types::PrivatePkcs8KeyDer},
 };
-use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
+use tokio_tungstenite::{
+    WebSocketStream, client_async,
+    tungstenite::{Error, Message},
+};
 
 type Socket = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -66,16 +69,45 @@ async fn request_on(mut stream: TlsStream<TcpStream>, route: &str, body: Value) 
     Ok(reply)
 }
 
-async fn socket(host: &Host, key: &KeyPair) -> Result<Socket> {
-    let (mut ws, _) = client_async(
+async fn upgrade(host: &Host, key: &KeyPair) -> Result<Socket> {
+    let (ws, _) = client_async(
         format!("wss://{}/connection", host.addr),
         connect(host, Some(key)).await?,
     )
     .await?;
+    Ok(ws)
+}
+
+async fn refused(host: &Host, key: &KeyPair) -> Result<()> {
+    let Err(error) = upgrade(host, key).await else {
+        anyhow::bail!("unexpected upgrade");
+    };
+    ensure!(
+        matches!(error.downcast_ref::<Error>(), Some(Error::Http(reply)) if reply.status() == 401),
+        "expected HTTP 401, got {error}"
+    );
+    Ok(())
+}
+
+async fn hello(ws: &mut Socket, system: &str) -> Result<()> {
     ws.send(Message::text(
-        json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"}).to_string(),
+        json!({"t":"hello","as":"view","system":system,"protocolVersion":"16.0.0"}).to_string(),
     ))
     .await?;
+    Ok(())
+}
+
+async fn expect_close(ws: &mut Socket, code: u16) -> Result<()> {
+    let frame = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await?
+        .context("missing close")??;
+    assert!(matches!(frame, Message::Close(Some(c)) if u16::from(c.code) == code));
+    Ok(())
+}
+
+async fn socket(host: &Host, key: &KeyPair, system: &str) -> Result<Socket> {
+    let mut ws = upgrade(host, key).await?;
+    hello(&mut ws, system).await?;
     assert_eq!(receive(&mut ws).await?["t"], "welcome");
     Ok(ws)
 }
@@ -150,9 +182,12 @@ async fn native_roundtrip() -> Result<()> {
         serde_json::from_str::<Value>(data)?,
         json!({"refused":"used"})
     );
-    assert!(socket(&host, &stranger).await.is_err());
-    let mut ws = socket(&host, &phone).await?;
-    let mut second = socket(&host, &phone).await?;
+    refused(&host, &stranger).await?;
+    let mut mismatch = upgrade(&host, &phone).await?;
+    hello(&mut mismatch, "ios").await?;
+    expect_close(&mut mismatch, 1008).await?;
+    let mut ws = socket(&host, &phone, "android").await?;
+    let mut second = socket(&host, &phone, "android").await?;
     ws.send(Message::text(
         json!({"t":"invoke","channel":"inf:converse","id":1,"args":[{"text":"Hello","images":[]}]})
             .to_string(),
@@ -198,9 +233,12 @@ async fn native_roundtrip() -> Result<()> {
         .as_str()
         .context("id")?
         .to_string();
+    let mut pending = upgrade(&host, &phone).await?;
     host.command(&format!("remove {device}"))?;
-    assert!(matches!(ws.next().await,Some(Ok(Message::Close(Some(c)))) if u16::from(c.code)==4401));
-    assert!(socket(&host, &phone).await.is_err());
+    hello(&mut pending, "android").await?;
+    expect_close(&mut pending, 4401).await?;
+    expect_close(&mut ws, 4401).await?;
+    refused(&host, &phone).await?;
     task.abort();
     Ok(())
 }
@@ -220,26 +258,26 @@ async fn restart_and_refusals() -> Result<()> {
     let link = host.invite()?;
     let (_, code) = link.split_once("&code=").context("code")?;
     let mut pair = json!({"code":code,"kind":"work","system":"ios","name":"Phone"});
-    assert_eq!(host.pair("key".into(), pair.clone()).0, 400);
+    assert_eq!(host.pair("key".into(), &pair).0, 400);
     pair["kind"] = json!("view");
     host.lock()?.invite.as_mut().context("invite")?.1 = Instant::now();
-    let (status, body) = host.pair("key".into(), pair.clone());
+    let (status, body) = host.pair("key".into(), &pair);
     assert_eq!(status, 410);
     assert_eq!(body.0, json!({"refused":"expired"}));
     pair["code"] = json!(token()?);
-    let (status, body) = host.pair("key".into(), pair.clone());
+    let (status, body) = host.pair("key".into(), &pair);
     assert_eq!(status, 401);
     assert_eq!(body.0, json!({"refused":"unknown"}));
     pair["code"] = json!(host.invite()?.split_once("&code=").context("code")?.1);
-    assert_eq!(host.pair("key".into(), pair.clone()).0, 201);
+    assert_eq!(host.pair("key".into(), &pair).0, 201);
     let next = host.invite()?;
-    let (status, body) = host.pair("key".into(), pair.clone());
+    let (status, body) = host.pair("key".into(), &pair);
     assert_eq!(status, 410);
     assert_eq!(body.0, json!({"refused":"used"}));
     host.lock()?.used_invite.as_mut().context("used")?.1 = Instant::now();
-    assert_eq!(host.pair("key".into(), pair.clone()).0, 401);
+    assert_eq!(host.pair("key".into(), &pair).0, 401);
     pair["code"] = json!(next.split_once("&code=").context("code")?.1);
-    assert_eq!(host.pair("key".into(), pair).0, 409);
+    assert_eq!(host.pair("key".into(), &pair).0, 409);
     let id = host.command("question Ship?")?["cardId"].clone();
     {
         let mut guard = host.lock()?;
@@ -260,4 +298,110 @@ async fn restart_and_refusals() -> Result<()> {
         0o600
     );
     Ok(())
+}
+
+#[tokio::test]
+async fn one_invitation_race_then_offline_removal() -> Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let dir = tmp.path().join("host");
+    let addr = "127.0.0.1:0".parse()?;
+    let phones = [
+        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?,
+        KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256)?,
+    ];
+    let (host, listener) = Host::bind(&dir, addr).await?;
+    let task = tokio::spawn(host.clone().serve(listener));
+    let link = host.invite()?;
+    let code = link.split_once("&code=").context("code")?.1;
+    let pair = |system| json!({"code":code,"kind":"view","system":system,"name":"Phone"});
+    let (ios, android) = tokio::try_join!(
+        request(&host, Some(&phones[0]), "POST /pair", pair("ios")),
+        request(&host, Some(&phones[1]), "POST /pair", pair("android"))
+    )?;
+    let (winner, system, loser) = if ios.starts_with("HTTP/1.1 201 ") {
+        (0, "ios", android)
+    } else {
+        assert!(android.starts_with("HTTP/1.1 201 "));
+        (1, "android", ios)
+    };
+    assert!(loser.starts_with("HTTP/1.1 410 "));
+    refused(&host, &phones[1 - winner]).await?;
+    socket(&host, &phones[winner], system)
+        .await?
+        .close(None)
+        .await?;
+    let devices = host.command("list")?;
+    assert_eq!(devices.as_array().context("phones")?.len(), 1);
+    let id = devices[0]["id"].as_str().context("id")?;
+    host.command("question Continue?")?;
+    host.command(&format!("remove {id}"))?;
+    let history = host.command("history")?;
+    task.abort();
+    drop(task.await);
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while Arc::strong_count(&host.inner) > 1 {
+            tokio::task::yield_now().await;
+        }
+    })
+    .await?;
+    drop(host);
+    let (again, listener) = Host::bind(&dir, addr).await?;
+    let task = tokio::spawn(again.clone().serve(listener));
+    for key in &phones {
+        refused(&again, key).await?;
+    }
+    assert_eq!(again.command("list")?, json!([]));
+    assert_eq!(again.command("history")?, history);
+    task.abort();
+    Ok(())
+}
+
+#[test]
+fn offline_revoke_fences_existing_companion_and_preserves_history() -> Result<()> {
+    use crate::outbox::{Action, Grants, Outbox};
+    let dir = tempfile::tempdir()?;
+    let queue = tempfile::tempdir()?;
+    let old = json!({
+        "key": "existing",
+        "board": {"history":[{"text":"prior"}],"cards":[],"threads":{},"turn":null,"submissions":{}},
+        "phones": {
+            "a": {"id":"captain","name":"one","system":"ios"},
+            "b": {"id":"lost","name":"two","system":"android"}
+        }
+    });
+    let mut inner = Inner {
+        dir: dir.path().into(),
+        directory: File::open(dir.path())?,
+        invite: None,
+        used_invite: None,
+        data: serde_json::from_value(old)?,
+        seq: 0,
+        changes: broadcast::channel(32).0,
+        events: broadcast::channel(64).0,
+    };
+    let mut phone = Outbox::open(queue.path(), "work", "captain", &[4; 32])?;
+    phone.queue("remove", Action::Revoke("lost".into()))?;
+    phone.queue("ask", Action::Ask("next".into()))?;
+    inner.update_offline("work", |home| {
+        home.set_grants(
+            "captain",
+            Grants {
+                manage_devices: true,
+                ..Grants::default()
+            },
+        )
+    })?;
+    inner.replay("work", &mut [&mut phone], 1, 10)?;
+    inner.replay("work", &mut [&mut phone], 1, 11)?;
+    let saved: Data = serde_json::from_slice(&fs::read(dir.path().join("state.json"))?)?;
+    assert_eq!(saved.key, "existing");
+    assert!(!saved.phones.contains_key("b"));
+    assert_eq!(saved.board.history.len(), 2);
+    assert_eq!(saved.board.history[0]["text"], "prior");
+    assert_eq!(saved.board.history[1]["args"][0]["text"], "next");
+    inner.revoke("captain")?;
+    inner.update_offline("work", |home| {
+        assert!(home.set_grants("captain", Grants::default()).is_err());
+        Ok(())
+    })
 }

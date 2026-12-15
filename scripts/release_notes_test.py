@@ -87,6 +87,31 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertNotIn("Internal", full)
         self.cli("changelog", "--version", "nightly", fails=True)
 
+    def test_pinned_audiences(self):
+        self.pin.write_text(json.dumps(dict(version="v1.0.0", entries=["one", "two"])))
+        self.data["entries"].append(dict(self.entry, id="later", title="New draft"))
+        self.save()
+        version = ["--version", "v1.0.0"]
+        manifest = json.loads(self.cli("manifest", *version, "--channel", "stable"))
+        self.assertEqual(manifest["changes"], [self.entry, self.other])
+        self.assertEqual(manifest["highlights"], ["two", "one"])
+        notes = self.cli("changelog", *version)
+        store = self.cli("store-notes", *version, "--max-chars", "500")
+        self.assertEqual(store, "\n".join(f"- {e['title']}: {e['body']}" for e in manifest["changes"]))
+        for output in (notes, store):
+            self.assertNotIn("New draft", output)
+            self.assertNotIn("Internal", output)
+            for entry in manifest["changes"]:
+                self.assertEqual(output.count(entry["title"]), 1)
+        for command in ("changelog", "whats-new-md"):
+            draft, released = self.cli(command).split("## v1.0.0")
+            self.assertIn("New draft", draft)
+            self.assertNotIn("New draft", released)
+            self.assertNotIn("Internal", released)
+            for entry in manifest["changes"]:
+                self.assertNotIn(entry["title"], draft)
+                self.assertEqual(released.count(entry["title"]), 1)
+
     def test_starlight(self):
         self.cli("whats-new-md", "--out", "docs/whats-new.md")
         md = (self.root / "docs/whats-new.md").read_text()
@@ -95,6 +120,11 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertIn("#### Features", md)
 
     def test_store_limits(self):
+        self.entry["body"] = "é" * (500 - len(self.cli("store-notes")) + len(self.entry["body"]))
+        self.save()
+        exact = self.cli("store-notes")
+        self.assertEqual(len(exact), 500)
+        self.assertFalse(exact.endswith("…"))
         self.entry["body"] = "é" * 600
         self.save()
         self.assertEqual(len(self.cli("store-notes")), 500)
@@ -124,11 +154,13 @@ class ReleaseNotesTest(unittest.TestCase):
         data = json.loads((self.root / "manifest.json").read_text())
         self.assertEqual(data["releaseNotesUrl"], "https://example.org/docs/whats-new/")
         self.assertEqual(data["artifacts"], [artifact])
-        for invalid in [[artifact, artifact], [dict(artifact, sha256="bad")],
+        for invalid in [[artifact, artifact], [artifact, dict(artifact, kind="desktop")],
+                        [dict(artifact, kind="unknown")], [dict(artifact, sha256="bad")],
                         [dict(artifact, url="file:///tmp/pkg")], {}]:
             path.write_text(json.dumps(invalid))
             self.cli(*cmd, fails=True)
         self.cli("manifest", "--version", "v1.0.0", "--channel", "beta", fails=True)
+        self.cli("manifest", "--version", "v1.0.0", "--channel", "alpha", fails=True)
         alpha = ["manifest", "--version", "v1.0.0-alpha.1", "--channel"]
         self.cli(*alpha, "stable", fails=True)
         self.assertEqual(json.loads(self.cli(*alpha, "alpha"))["channel"], "alpha")

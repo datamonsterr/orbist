@@ -1,0 +1,761 @@
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Sender, channel},
+    },
+    thread,
+    time::{Duration, Instant},
+};
+
+use orbist_domain::tasks::TaskId;
+use orbist_engine::{
+    desktop::{self, Ruled, RunState, Setup},
+    execution::{self, Ask, Client, Programs, ToolServer, Turn},
+    work,
+};
+use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_protocol::{Command, LocalReply, LocalRequest, LocalView};
+use orbist_store::{Change, Record, Scope};
+use serde_json::{Value, json};
+use tokio::sync::{mpsc, oneshot, watch};
+
+use crate::{
+    phone::{self, Door},
+    remote::Desktops,
+    settings,
+    staged::Batch,
+    tools,
+    view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
+};
+
+pub mod cloud;
+
+pub(crate) enum Report {
+    Session(String, String),
+    Ask(String, Ask, Sender<bool>),
+    Done(
+        String,
+        Result<Turn, String>,
+        Option<Box<(execution::Operation, execution::System1Receipt)>>,
+    ),
+}
+
+struct Reporter {
+    task: String,
+    reports: mpsc::UnboundedSender<Report>,
+}
+
+impl Client for Reporter {
+    fn started(&self, session: &str) {
+        drop(
+            self.reports
+                .send(Report::Session(self.task.clone(), session.to_owned())),
+        );
+    }
+
+    fn allow(&self, ask: &Ask) -> bool {
+        let (answer, decided) = channel();
+        let asked = Report::Ask(self.task.clone(), ask.clone(), answer);
+        self.reports.send(asked).is_ok() && decided.recv().unwrap_or(false)
+    }
+}
+
+type Waiter = Box<dyn FnOnce(bool)>;
+
+const STOPPED: &str = "stopped";
+const KEPT_KEYS: usize = 256;
+const CAPTURE_EVERY: Duration = Duration::from_secs(2);
+const SAMPLE_EVERY: Duration = Duration::from_secs(5);
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
+
+#[cfg(test)]
+thread_local! {
+    static CRASH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn crash_point() {
+    #[cfg(test)]
+    assert!(!CRASH.get(), "injected crash");
+}
+
+pub(crate) struct Service {
+    data: PathBuf,
+    programs: Programs,
+    actions: ToolServer,
+    batch: Batch,
+    reports: mpsc::UnboundedSender<Report>,
+    waiting: HashMap<String, Vec<Waiter>>,
+    deliveries: crate::system1::Deliveries,
+    proxies: crate::proxy_service::Proxies,
+    stops: HashMap<String, Arc<AtomicBool>>,
+    views: watch::Sender<LocalView>,
+    door: Option<Door>,
+    desktops: Option<Desktops>,
+    captured: Instant,
+    sampled: Instant,
+    swept: Instant,
+    recovery: view::Recovery,
+    cloud: cloud::Runtime,
+}
+
+fn refused(reason: &impl ToString) -> LocalReply {
+    LocalReply::Refused {
+        reason: reason.to_string(),
+    }
+}
+
+fn done<E: ToString>(outcome: Result<(), E>) -> LocalReply {
+    outcome.map_or_else(|error| refused(&error), |()| LocalReply::Done)
+}
+
+impl Service {
+    pub(crate) fn start(
+        home: &mut Coordinator,
+        data: PathBuf,
+        programs: Programs,
+        actions: ToolServer,
+        batch: Batch,
+        cloud: cloud::Runtime,
+    ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
+        let (reports, received) = mpsc::unbounded_channel();
+        let setup = Setup {
+            data: &data,
+            programs: &programs,
+        };
+        if let Err(error) = desktop::recover_runs(home, setup) {
+            eprintln!("cannot recover the runs: {error}");
+        } else {
+            cloud.sample_health(home);
+        }
+        if let Err(error) = adopt_selection(home) {
+            eprintln!("cannot carry the selected conversation over: {error}");
+        }
+        let mut recovery = view::Recovery::default();
+        let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
+        let service = Self {
+            data,
+            programs,
+            actions,
+            batch,
+            reports,
+            waiting: HashMap::new(),
+            deliveries: crate::system1::Deliveries::default(),
+            proxies: crate::proxy_service::Proxies::default(),
+            stops: HashMap::new(),
+            views,
+            door: None,
+            desktops: None,
+            captured: Instant::now(),
+            sampled: Instant::now(),
+            swept: Instant::now(),
+            recovery,
+            cloud,
+        };
+        Ok((service, received))
+    }
+
+    pub(crate) fn door(&self) -> Option<&Door> {
+        self.door.as_ref()
+    }
+
+    pub(crate) fn open_desktops(&mut self, desktops: Desktops) {
+        self.desktops = Some(desktops);
+    }
+
+    pub(crate) fn reaches_desktops(&self) -> bool {
+        self.desktops.is_some()
+    }
+
+    pub(crate) fn open_door(&mut self, door: Door) {
+        self.door = Some(door);
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        &self.data
+    }
+
+    pub(crate) fn views(&self) -> watch::Receiver<LocalView> {
+        self.views.subscribe()
+    }
+
+    fn setup(&self) -> Setup<'_> {
+        Setup {
+            data: &self.data,
+            programs: &self.programs,
+        }
+    }
+
+    pub(crate) fn advance(&mut self, home: &mut Coordinator) {
+        let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
+            eprintln!("cannot start the runs: {error}");
+            Vec::new()
+        });
+        for mut order in orders {
+            let mut actions = self.actions.clone();
+            actions
+                .arguments
+                .extend(["--agent".to_owned(), order.task.clone()]);
+            order.serve_actions(&actions);
+            self.stops.insert(order.task.clone(), order.stop_switch());
+            let reporter = Reporter {
+                task: order.task.clone(),
+                reports: self.reports.clone(),
+            };
+            thread::spawn(move || {
+                let outcome = desktop::drive(&order, &reporter).map_err(|error| error.to_string());
+                drop(reporter.reports.send(Report::Done(
+                    reporter.task.clone(),
+                    outcome,
+                    order.delivery,
+                )));
+            });
+        }
+        if self.captured.elapsed() >= CAPTURE_EVERY {
+            self.capture(home);
+        }
+        if self.sampled.elapsed() >= SAMPLE_EVERY {
+            self.cloud.sample_health(home);
+            self.sampled = Instant::now();
+        }
+        if self.swept.elapsed() >= SWEEP_EVERY {
+            self.swept = Instant::now();
+            crate::system1::sweep(&self.data);
+        }
+        if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
+            eprintln!("Inventory paused. {reason}");
+        }
+        self.cloud.advance(home);
+        self.cloud.auto_sync(home);
+        self.refresh(home);
+    }
+
+    fn refresh(&mut self, home: &mut Coordinator) {
+        match view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)) {
+            Ok(latest) => {
+                self.views.send_if_modified(|held| {
+                    let changed = *held != latest;
+                    *held = latest;
+                    changed
+                });
+            }
+            Err(error) => eprintln!("cannot read the view: {error}"),
+        }
+    }
+
+    fn capture(&mut self, home: &mut Coordinator) {
+        self.captured = Instant::now();
+        self.recovery.invalidate_active();
+        let millis = view::millis();
+        match desktop::capture_runs(home, millis) {
+            Ok(failures) => {
+                for failure in failures {
+                    eprintln!("cannot keep a recoverable copy of {failure}");
+                }
+            }
+            Err(error) => eprintln!("cannot keep recoverable copies: {error}"),
+        }
+    }
+
+    pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
+        let recorded = match report {
+            Report::Session(task, session) => {
+                self.recovery.invalidate_active();
+                desktop::note_session(home, &task, &session)
+            }
+            Report::Ask(task, ask, answer) => {
+                desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
+                    Ruled::Waiting(approval) => {
+                        self.waiting.entry(approval.id).or_default().push(Box::new(
+                            move |allowed| {
+                                answer.send(allowed).ok();
+                            },
+                        ));
+                    }
+                    ruled => {
+                        answer.send(matches!(ruled, Ruled::Allowed)).ok();
+                    }
+                })
+            }
+            Report::Done(task, outcome, delivery) => {
+                if let (Ok(turn), Some(mut entry)) = (&outcome, delivery) {
+                    entry.0.session.clone_from(&turn.session);
+                    if execution::record_system1(&mut desktop::Journal(home), &entry.0, &entry.1)
+                        .is_err()
+                    {
+                        eprintln!("cannot record System 1 usage");
+                    }
+                }
+                let prefix = format!("{task}/");
+                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                self.stops.remove(&task);
+                self.capture(home);
+                desktop::settle_run(home, self.setup(), &task, outcome)
+            }
+        };
+        if let Err(error) = recorded {
+            eprintln!("cannot record the run: {error}");
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn handle(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        reply: oneshot::Sender<LocalReply>,
+    ) {
+        self.handle_as(home, request, reply, &cloud::Caller::owner());
+    }
+
+    pub(crate) fn handle_as(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        reply: oneshot::Sender<LocalReply>,
+        caller: &cloud::Caller,
+    ) {
+        if request.is_cloud()
+            || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
+        {
+            self.batch.begin();
+            let mut answered = self.cloud.handle(home, &request, &self.data, caller);
+            let writes = self.batch.take();
+            if !matches!(answered, LocalReply::Refused { .. })
+                && !writes.is_empty()
+                && home.commit_with(None, &writes).is_err()
+            {
+                answered = refused(&"Cannot save cloud settings. Retry this operation");
+            }
+            if !matches!(answered, LocalReply::Refused { .. })
+                && matches!(&request, LocalRequest::Keyed { .. })
+            {
+                self.refresh(home);
+            }
+            reply.send(answered).ok();
+            return;
+        }
+        let answered = match request {
+            LocalRequest::System1Hook { event } if event.harness == "mcp" => self
+                .proxies
+                .handle(home, &self.actions, &self.data, &event)
+                .unwrap_or_else(|| refused(&"MCP launch unavailable")),
+            LocalRequest::System1Hook { event } => self.deliveries.hook(home, &self.data, &event),
+            LocalRequest::RequerySystem1 {
+                handle,
+                offset,
+                limit,
+            } => crate::system1::requery(home, &self.data, &handle, offset, limit),
+            LocalRequest::Tool {
+                agent,
+                name,
+                arguments,
+            } => match tools::offered(home, &agent) {
+                Ok(offered) if !offered.contains(&name) => {
+                    refused(&format!("{name} is not offered to {agent}"))
+                }
+                Ok(_) if name == "system1_requery" => {
+                    crate::system1::tool(home, &self.data, &agent, arguments)
+                }
+                Ok(_) if name == tools::APPROVAL => {
+                    return self.request(home, &agent, &arguments, reply);
+                }
+                Ok(_) => tools::act(home, &agent, &name, arguments)
+                    .map_or_else(|error| refused(&error), LocalReply::Output),
+                Err(error) => refused(&error),
+            },
+            request => self.answer(home, request),
+        };
+        self.advance(home);
+        reply.send(answered).ok();
+    }
+
+    fn request(
+        &mut self,
+        home: &mut Coordinator,
+        agent: &str,
+        arguments: &Value,
+        reply: oneshot::Sender<LocalReply>,
+    ) {
+        let decided = |allowed: bool| LocalReply::Output(json!({ "allowed": allowed }));
+        let Some(summary) = arguments["summary"].as_str() else {
+            reply.send(refused(&"summary is missing")).ok();
+            return;
+        };
+        let ask = Ask {
+            tool: tools::APPROVAL.to_owned(),
+            detail: summary.to_owned(),
+        };
+        match desktop::request_approval(home, agent, &ask) {
+            Ok(Ruled::Waiting(approval)) => {
+                self.waiting
+                    .entry(approval.id)
+                    .or_default()
+                    .push(Box::new(move |allowed| {
+                        reply.send(decided(allowed)).ok();
+                    }));
+                self.advance(home);
+            }
+            Ok(ruled) => {
+                reply.send(decided(matches!(ruled, Ruled::Allowed))).ok();
+            }
+            Err(error) => {
+                reply.send(refused(&error)).ok();
+            }
+        }
+    }
+
+    fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
+        if matches!(
+            request,
+            LocalRequest::Keyed { .. }
+                | LocalRequest::DecideDesktop { .. }
+                | LocalRequest::System1Hook { .. }
+                | LocalRequest::RequerySystem1 { .. }
+                | LocalRequest::AllowDesktop { .. }
+                | LocalRequest::ForgetDesktop { .. }
+        ) {
+            return refused(&"this request must be sent directly");
+        }
+        let key = format!("keyed/{key}");
+        let mut applied: Vec<Record> = match home.records(Scope::Engine) {
+            Ok(records) => records
+                .into_iter()
+                .filter(|record| record.key.starts_with("keyed/"))
+                .collect(),
+            Err(error) => return refused(&error),
+        };
+        if applied.iter().any(|record| record.key == key) {
+            return LocalReply::Done;
+        }
+        self.batch.begin();
+        let reply = self.answer(home, request);
+        crash_point();
+        let mut changes = self.batch.take();
+        if !matches!(reply, LocalReply::Refused { .. }) {
+            applied.sort_by_key(|record| record.updated_at);
+            let next = applied.last().map_or(0, |record| record.updated_at + 1);
+            let stale = (applied.len() + 1).saturating_sub(KEPT_KEYS);
+            changes.extend(
+                applied
+                    .into_iter()
+                    .take(stale)
+                    .map(|record| Change::Delete {
+                        scope: Scope::Engine,
+                        key: record.key,
+                    }),
+            );
+            changes.push(Change::Put(Record {
+                scope: Scope::Engine,
+                key,
+                updated_at: next,
+                value: Value::Null,
+            }));
+        }
+        match home.commit_with(None, &changes) {
+            Ok(()) => reply,
+            Err(refusal) => refused(&format!("the change could not be saved: {refusal:?}")),
+        }
+    }
+
+    fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+        match request {
+            LocalRequest::Tools { agent } => {
+                tools::offered(home, &agent).map_or_else(|error| refused(&error), LocalReply::Tools)
+            }
+            LocalRequest::Tool { name, .. } => refused(&format!("{name} was not routed")),
+            LocalRequest::Submit(command) => submit(home, &command),
+            LocalRequest::Keyed { key, request } => self.once(home, &key, *request),
+            LocalRequest::Select { target } => done(work::select(home, PRINCIPAL, target)),
+            LocalRequest::Answer {
+                task,
+                question,
+                answer,
+            } => done(desktop::answer(home, &task, &question, &answer)),
+            LocalRequest::Decide {
+                card,
+                update,
+                answer,
+            } => done(desktop::record_decision(home, &card, &update, &answer)),
+            LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
+            LocalRequest::Retry { task } => retry(home, &task),
+            LocalRequest::Stop { task } => self.stop(home, &task),
+            LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            LocalRequest::DecideDesktop { request, allow } => match &self.desktops {
+                Some(desktops) => done(desktops.decide(home, &request, allow)),
+                None => refused(&"the listener for other computers is off"),
+            },
+            LocalRequest::RequestDesktop { fingerprint, role } => match &self.desktops {
+                Some(desktops) => desktops.request(home, fingerprint, role).map_or_else(
+                    |error| refused(&error),
+                    |link| LocalReply::Output(json!({ "link": link })),
+                ),
+                None => refused(&"the listener for other computers is off"),
+            },
+            LocalRequest::AllowDesktop { fingerprint, role } => match &self.desktops {
+                Some(desktops) => desktops.allow(home, &fingerprint, role).map_or_else(
+                    |error| refused(&error),
+                    |link| LocalReply::Output(json!({ "link": link })),
+                ),
+                None => refused(&"the listener for other computers is off"),
+            },
+            LocalRequest::ForgetDesktop { fingerprint } => match &self.desktops {
+                Some(desktops) => done(desktops.forget(home, &fingerprint)),
+                None => refused(&"no other computer is allowed"),
+            },
+            LocalRequest::InvitePhone => match &self.door {
+                Some(door) => phone::invite(home, door).map_or_else(
+                    |error| refused(&error),
+                    |(link, expires)| {
+                        LocalReply::Output(json!({ "link": link, "expires": expires }))
+                    },
+                ),
+                None => refused(&"the phone listener is off"),
+            },
+            LocalRequest::RevokeInvites => done(phone::revoke_invites(home)),
+            LocalRequest::RemovePhone { device } => done(phone::remove(home, &device)),
+            LocalRequest::ChooseLogin { agent, mode } => {
+                done(desktop::choose_login(home, self.setup(), &agent, &mode))
+            }
+            LocalRequest::View | LocalRequest::Watch => {
+                view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)).map_or_else(
+                    |error| refused(&error),
+                    |view| LocalReply::View(Box::new(view)),
+                )
+            }
+            request => settings::answer(home, request),
+        }
+    }
+
+    fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
+        let held = desktop::runs(home).map(|runs| {
+            runs.into_iter()
+                .find(|run| run.task == task)
+                .map(|run| run.state)
+        });
+        match held {
+            Ok(Some(RunState::Working)) => {
+                let prefix = format!("{task}/");
+                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                match self.stops.get(task) {
+                    Some(stop) => {
+                        stop.store(true, Ordering::SeqCst);
+                        LocalReply::Done
+                    }
+                    None => refused(&"nothing is running"),
+                }
+            }
+            Ok(Some(RunState::Waiting)) => done(desktop::settle_run(
+                home,
+                self.setup(),
+                task,
+                Err(STOPPED.to_owned()),
+            )),
+            Ok(_) => refused(&"nothing is running"),
+            Err(error) => refused(&error),
+        }
+    }
+
+    fn approve(&mut self, home: &mut Coordinator, id: &str, allow: bool) -> LocalReply {
+        let found = desktop::pending_approvals(home)
+            .map(|pending| pending.into_iter().find(|approval| approval.id == id));
+        let approval = match found {
+            Ok(Some(approval)) => approval,
+            Ok(None) => return refused(&"nothing waits on this approval"),
+            Err(error) => return refused(&error),
+        };
+        match self.waiting.remove(id) {
+            Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
+                |allowed| {
+                    for waiter in waiters {
+                        waiter(allowed);
+                    }
+                },
+            )),
+            None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
+        }
+    }
+}
+
+fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {
+    let failed = |error: ReplicaError| error.to_string();
+    if work::selected(home, PRINCIPAL).map_err(failed)?.is_some() {
+        return Ok(());
+    }
+    match work::selected(home, EARLIER_PRINCIPAL).map_err(failed)? {
+        Some(target) => {
+            work::select(home, PRINCIPAL, target).map_err(|refusal| format!("{refusal:?}"))
+        }
+        None => Ok(()),
+    }
+}
+
+fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
+    let receipt = match work::submit(home, PRINCIPAL, command) {
+        Ok(Some(receipt)) => receipt,
+        Ok(None) => return LocalReply::Done,
+        Err(error) => return refused(&error),
+    };
+    let task = receipt.task.0;
+    let queued = desktop::runs(home).and_then(|runs| {
+        if runs.iter().any(|run| run.task == task) {
+            Ok(())
+        } else {
+            desktop::queue_run(home, &task)
+        }
+    });
+    queued.map_or_else(|error| refused(&error), |()| LocalReply::Accepted { task })
+}
+
+fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {
+    let captain = home.identity().clone();
+    let task = TaskId(task.to_owned());
+    match work::generation(home, &task) {
+        Ok(generation) => done(work::steer(home, &captain, &task, generation, message)),
+        Err(error) => refused(&error),
+    }
+}
+
+fn retry(home: &mut Coordinator, task: &str) -> LocalReply {
+    let held = desktop::runs(home).map(|runs| {
+        runs.into_iter()
+            .find(|run| run.task == task)
+            .map(|run| run.state)
+    });
+    match held {
+        Ok(Some(RunState::Done | RunState::Failed)) => done(desktop::queue_run(home, task)),
+        Ok(_) => refused(&"this task has no finished run to retry"),
+        Err(error) => refused(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{net::SocketAddr, panic::AssertUnwindSafe, path::Path};
+
+    use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+    use orbist_store::Store;
+
+    use super::*;
+    use crate::staged::Staged;
+
+    pub(super) fn open(folder: &Path) -> (Coordinator, Service) {
+        open_with(folder, cloud::Runtime::default())
+    }
+
+    pub(super) fn open_with(folder: &Path, runtime: cloud::Runtime) -> (Coordinator, Service) {
+        let identity = PeerIdentity {
+            node_key: NodeKey("local".to_owned()),
+            tailnet_id: TailnetId("local".to_owned()),
+            device_name: "desk".to_owned(),
+        };
+        let store = Staged::new(Store::open(&folder.join("orbist.redb")).unwrap());
+        let batch = store.batch();
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let mut home = Coordinator::restore(identity, address, store).unwrap();
+        let actions = ToolServer {
+            program: "true".to_owned(),
+            arguments: Vec::new(),
+        };
+        let programs = Programs::none();
+        let (service, _) = Service::start(
+            &mut home,
+            folder.to_owned(),
+            programs,
+            actions,
+            batch,
+            runtime,
+        )
+        .unwrap();
+        (home, service)
+    }
+
+    fn keyed(key: &str, request: LocalRequest) -> LocalRequest {
+        LocalRequest::Keyed {
+            key: key.to_owned(),
+            request: Box::new(request),
+        }
+    }
+
+    pub(super) fn call(
+        home: &mut Coordinator,
+        service: &mut Service,
+        request: LocalRequest,
+    ) -> LocalReply {
+        let (reply, mut answered) = oneshot::channel();
+        service.handle(home, request, reply);
+        answered.try_recv().unwrap()
+    }
+
+    fn count(home: &Coordinator, prefix: &str) -> usize {
+        let records = home.records(Scope::Engine).unwrap();
+        records
+            .iter()
+            .filter(|record| record.key.starts_with(prefix))
+            .count()
+    }
+
+    #[test]
+    fn a_crash_while_noting_a_write_never_applies_it_twice() {
+        let folder = tempfile::tempdir().unwrap();
+        let notes = folder.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let add = keyed(
+            "first",
+            LocalRequest::AddProject {
+                folder: notes.to_string_lossy().into_owned(),
+                goal: "Keep notes".to_owned(),
+            },
+        );
+        let (mut home, mut service) = open(folder.path());
+        CRASH.set(true);
+        let crashed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            call(&mut home, &mut service, add.clone())
+        }));
+        CRASH.set(false);
+        assert!(crashed.is_err());
+        drop((home, service));
+
+        let (mut home, mut service) = open(folder.path());
+        assert_eq!(count(&home, "project/"), 0);
+        for _ in 0..2 {
+            assert_eq!(call(&mut home, &mut service, add.clone()), LocalReply::Done);
+        }
+        assert_eq!(count(&home, "project/"), 1);
+    }
+
+    #[test]
+    fn only_the_latest_applied_keys_are_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        let secret = |number: usize| {
+            keyed(
+                &format!("key-{number}"),
+                LocalRequest::SaveSecret {
+                    name: "DEPLOY_KEY".to_owned(),
+                    use_note: number.to_string(),
+                },
+            )
+        };
+        for number in 0..KEPT_KEYS + 3 {
+            assert_eq!(
+                call(&mut home, &mut service, secret(number)),
+                LocalReply::Done
+            );
+        }
+        let records = home.records(Scope::Engine).unwrap();
+        let kept = |number: usize| {
+            records
+                .iter()
+                .any(|record| record.key == format!("keyed/key-{number}"))
+        };
+        assert_eq!(count(&home, "keyed/"), KEPT_KEYS);
+        assert!(!kept(2));
+        assert!(kept(3) && kept(KEPT_KEYS + 2));
+    }
+}
+
+#[cfg(test)]
+mod cloud_tests;

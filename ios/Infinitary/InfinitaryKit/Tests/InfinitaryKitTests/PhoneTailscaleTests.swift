@@ -429,7 +429,8 @@ final class PhoneTailscaleTests: XCTestCase {
 }
 
 /// Minimal in-process TLS 1.3 WebSocket server that completes RFC 6455 handshake on `GET /connection` and tracks
-/// currently open client connections.
+/// currently open client connections. A connection counts as open only once its TLS handshake is established; one
+/// the client abandons mid-handshake never counts.
 private enum LocalPinnedWebSocketStub {
     struct Handle: Sendable {
         let port: UInt16
@@ -463,14 +464,25 @@ private enum LocalPinnedWebSocketStub {
                 }
             }
             listener.newConnectionHandler = { conn in
-                let trackedClosed = OSAllocatedUnfairLock(initialState: false)
+                let tracking = OSAllocatedUnfairLock(initialState: (established: false, closed: false))
                 let markClosed: @Sendable () -> Void = {
-                    if trackedClosed.withLock({ let was = $0; $0 = true; return !was }) {
-                        openCount.withLock { $0 -= 1 }
+                    let release = tracking.withLock { state -> Bool in
+                        let counted = state.established && !state.closed
+                        state.closed = true
+                        return counted
                     }
+                    if release { openCount.withLock { $0 -= 1 } }
                 }
-                openCount.withLock { $0 += 1 }
+                let markEstablished: @Sendable () -> Void = {
+                    let admit = tracking.withLock { state -> Bool in
+                        guard !state.established, !state.closed else { return false }
+                        state.established = true
+                        return true
+                    }
+                    if admit { openCount.withLock { $0 += 1 } }
+                }
                 conn.stateUpdateHandler = { state in
+                    if case .ready = state { markEstablished() }
                     if case .failed = state { markClosed() }
                     if case .cancelled = state { markClosed() }
                 }

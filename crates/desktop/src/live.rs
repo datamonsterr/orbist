@@ -1,0 +1,731 @@
+use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
+use std::fs;
+use std::net::SocketAddr;
+use std::path::{Component, Path, PathBuf};
+use std::rc::Rc;
+
+use anyhow::Context as _;
+use orbist_domain::projects::{NavigationTarget, ProjectId};
+use orbist_engine::desktop;
+use orbist_engine::execution::{Custodian, Harness};
+use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_protocol::{
+    Capture, CardKind, CardView, Command, CrewStatus, DecisionView, LocalRequest, LocalView,
+    MateView, NodeKey, PeerIdentity, RequestId, TailnetId,
+};
+use orbist_store::{Change, Record, Scope, Store};
+
+use crate::card::{Card, Chip, Hotkey, primary, secondary};
+use crate::cases::crew_card;
+use crate::model::{
+    CrewState, Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume,
+    ServiceNotice, Speaker, Turn, Unsent, Workspace,
+};
+use crate::settings::SettingsSection;
+use crate::sources::SettingsSources;
+
+mod link;
+mod outbox;
+mod prefs;
+mod runs;
+pub mod service;
+mod settings;
+
+use link::{Link, Records, State};
+use prefs::Prefs;
+
+const GLOBAL: &str = "global";
+const PREFS: &str = "desktop";
+
+pub fn data_dir() -> anyhow::Result<PathBuf> {
+    if let Some(chosen) = std::env::var_os("ORBIST_DATA_DIR") {
+        return Ok(chosen.into());
+    }
+    let home = || {
+        std::env::var_os("HOME")
+            .map(PathBuf::from)
+            .context("HOME is not set")
+    };
+    Ok(if cfg!(target_os = "macos") {
+        home()?.join("Library/Application Support/Orbist")
+    } else if cfg!(windows) {
+        PathBuf::from(std::env::var_os("APPDATA").context("APPDATA is not set")?).join("Orbist")
+    } else {
+        match std::env::var_os("XDG_DATA_HOME") {
+            Some(data) => PathBuf::from(data).join("orbist"),
+            None => home()?.join(".local/share/orbist"),
+        }
+    })
+}
+
+fn downloads() -> anyhow::Result<PathBuf> {
+    if let Some(chosen) = std::env::var_os("XDG_DOWNLOAD_DIR") {
+        return Ok(chosen.into());
+    }
+    let home = std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" })
+        .context("HOME is not set")?;
+    Ok(PathBuf::from(home).join("Downloads"))
+}
+
+pub fn save_copy(folder: &Path, name: &str, into: &Path) -> Result<PathBuf, String> {
+    let inside = Path::new(name)
+        .components()
+        .all(|part| matches!(part, Component::Normal(_)));
+    let source = folder.join(name);
+    if !inside || !source.is_file() {
+        return Err(tr!("This file is not on this computer").to_owned());
+    }
+    let file = Path::new(source.file_name().unwrap_or_default());
+    let part = |part: Option<&std::ffi::OsStr>| {
+        part.map_or_else(String::new, |part| part.to_string_lossy().into_owned())
+    };
+    let (stem, extension) = (part(file.file_stem()), part(file.extension()));
+    fs::create_dir_all(into).map_err(|error| error.to_string())?;
+    let mut number = 1_u32;
+    loop {
+        let mut name = match number {
+            1 => stem.clone(),
+            _ => format!("{stem} ({number})"),
+        };
+        if !extension.is_empty() {
+            name = format!("{name}.{extension}");
+        }
+        let target = into.join(name);
+        match fs::File::create_new(&target) {
+            Ok(mut made) => {
+                return fs::File::open(&source)
+                    .and_then(|mut read| std::io::copy(&mut read, &mut made))
+                    .map(|_| target)
+                    .map_err(|error| error.to_string());
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => number += 1,
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+}
+
+fn restore(records: Records) -> Result<Coordinator, ReplicaError> {
+    let identity = PeerIdentity {
+        node_key: NodeKey("local".to_owned()),
+        tailnet_id: TailnetId("local".to_owned()),
+        device_name: "This computer".to_owned(),
+    };
+    let address = SocketAddr::from(([127, 0, 0, 1], 0));
+    Coordinator::restore(identity, address, records)
+}
+
+pub struct Home {
+    link: Link,
+    folder: PathBuf,
+    key: OnceCell<Option<String>>,
+    coordinator: RefCell<Coordinator>,
+    desktop: Store,
+    prefs: RefCell<Prefs>,
+    computer: String,
+    requests: RefCell<u64>,
+    custodian: RefCell<Custodian>,
+}
+
+impl Home {
+    pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
+        let data = folder.to_owned();
+        Self::supervised(folder, Box::new(move || service::find_or_start(&data)))
+    }
+
+    pub fn connect(folder: &Path, served: &Path) -> anyhow::Result<Rc<Self>> {
+        let directory = served.to_owned();
+        let home = Self::supervised(
+            folder,
+            Box::new(move || {
+                anyhow::ensure!(link::answers(&directory), "the service is not running");
+                Ok(service::Found {
+                    directory: directory.clone(),
+                    fallback: None,
+                    remote: false,
+                })
+            }),
+        )?;
+        Ok(home)
+    }
+
+    pub fn supervised(folder: &Path, start: link::Start) -> anyhow::Result<Rc<Self>> {
+        fs::create_dir_all(folder)
+            .with_context(|| format!("cannot create {}", folder.display()))?;
+        let desktop = Store::open(&folder.join("desktop.redb"))?;
+        let prefs = desktop
+            .records(Scope::Engine)?
+            .into_iter()
+            .find(|record| record.key == PREFS)
+            .map(|record| serde_json::from_value(record.value))
+            .transpose()
+            .context("the saved desktop settings are unreadable")?
+            .unwrap_or_default();
+        let link = Link::new(start, folder.join("outbox.json"));
+        let coordinator = restore(link.records())?;
+        Ok(Rc::new(Self {
+            link,
+            folder: folder.to_owned(),
+            key: OnceCell::new(),
+            coordinator: RefCell::new(coordinator),
+            desktop,
+            prefs: RefCell::new(prefs),
+            computer: "This computer".to_owned(),
+            requests: RefCell::new(0),
+            custodian: RefCell::new(Custodian::default()),
+        }))
+    }
+
+    pub fn set_system1_scope(&self, scope: orbist_system1::Scope) {
+        self.link.set_system1_scope(scope);
+    }
+
+    pub fn settle(&self) {
+        self.link.settle();
+        self.reload();
+    }
+
+    #[must_use]
+    pub fn coordinator(&self) -> std::cell::RefMut<'_, Coordinator> {
+        self.coordinator.borrow_mut()
+    }
+
+    #[must_use]
+    pub fn decisions(&self) -> Vec<DecisionView> {
+        self.link
+            .mirror()
+            .view
+            .as_ref()
+            .map_or_else(Vec::new, |view| view.decisions.clone())
+    }
+
+    fn reload(&self) {
+        match restore(self.link.records()) {
+            Ok(coordinator) => *self.coordinator.borrow_mut() = coordinator,
+            Err(error) => eprintln!("Cannot read what the Orbist service holds: {error}"),
+        }
+    }
+
+    fn send(&self, request: &LocalRequest) -> Result<(), String> {
+        self.link.send(request.clone(), None)
+    }
+
+    fn change<T>(&self, edit: impl FnOnce(&mut Prefs) -> T) -> T {
+        let mut prefs = self.prefs.borrow_mut();
+        let outcome = edit(&mut prefs);
+        let saved = serde_json::to_value(&*prefs)
+            .map_err(anyhow::Error::from)
+            .and_then(|value| {
+                let record = Record {
+                    scope: Scope::Engine,
+                    key: PREFS.to_owned(),
+                    updated_at: 0,
+                    value,
+                };
+                Ok(self.desktop.apply(&[Change::Put(record)])?)
+            });
+        if let Err(error) = saved {
+            eprintln!("Cannot save the desktop settings: {error:#}");
+        }
+        outcome
+    }
+}
+
+const fn provider(harness: Harness) -> Provider {
+    match harness {
+        Harness::Claude => Provider::Claude,
+        Harness::Codex => Provider::Codex,
+        Harness::Antigravity => Provider::Antigravity,
+        Harness::Cursor => Provider::Cursor,
+        Harness::Grok => Provider::Grok,
+        Harness::Pi => Provider::Pi,
+    }
+}
+
+fn target(mate: &str) -> Option<NavigationTarget> {
+    if mate == GLOBAL {
+        return Some(NavigationTarget::Global);
+    }
+    let number = mate.strip_prefix("project/")?.parse().ok()?;
+    Some(NavigationTarget::Project(ProjectId(number)))
+}
+
+pub struct LiveWorkspace {
+    home: Rc<Home>,
+    first_mates: Vec<FirstMate>,
+    cards: HashMap<String, Vec<Card>>,
+    updates: HashMap<String, String>,
+    notices: Vec<(Notice, String, String)>,
+    quotas: Vec<Quota>,
+    shown: Option<LocalView>,
+    version: u64,
+    service: Option<ServiceNotice>,
+}
+
+impl LiveWorkspace {
+    #[must_use]
+    pub fn new(home: Rc<Home>) -> Self {
+        home.reload();
+        let (shown, version, service) = {
+            let mirror = home.link.mirror();
+            let service = match (mirror.state, &mirror.fallback) {
+                (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
+                (State::Restarting, _) => Some((tr!("Restarting the Orbist service…"), None)),
+                (State::Lost, _) => Some((tr!("The Orbist service stopped. Reconnecting…"), None)),
+                (State::Connected, reason) => {
+                    reason.as_ref().map(|reason| ("", Some(reason.clone())))
+                }
+            };
+            let pauses = mirror.view.as_ref().map_or_else(Vec::new, |view| {
+                view.mates
+                    .iter()
+                    .flat_map(|mate| &mate.crew)
+                    .filter(|crew| {
+                        view.runs
+                            .iter()
+                            .any(|run| run.task == crew.task && run.status == CrewStatus::Working)
+                    })
+                    .map(|crew| crew.title.clone())
+                    .collect()
+            });
+            let service = service.map(|(text, reason)| ServiceNotice {
+                retry: reason.is_some(),
+                pauses,
+                text: reason.map_or_else(
+                    || text.to_owned(),
+                    |reason| {
+                        tr!(
+                            "Could not join your tailnet: {reason}. Running on this computer only.",
+                            reason = reason
+                        )
+                        .to_owned()
+                    },
+                ),
+            });
+            (mirror.view.clone(), mirror.version, service)
+        };
+        let mut workspace = Self {
+            home,
+            first_mates: Vec::new(),
+            cards: HashMap::new(),
+            updates: HashMap::new(),
+            notices: Vec::new(),
+            quotas: Vec::new(),
+            shown,
+            version,
+            service,
+        };
+        workspace.read();
+        workspace
+    }
+
+    fn run(&self, key: &str) -> Option<&orbist_protocol::RunView> {
+        self.shown.as_ref()?.runs.iter().find(|run| run.task == key)
+    }
+
+    fn read(&mut self) {
+        let mut accounts = self.home.accounts();
+        accounts.retain(|account| !account.paused);
+        accounts.sort_by_key(|account| (account.sign_in.harness, !account.first_mate));
+        accounts.dedup_by_key(|account| account.sign_in.harness);
+        let mut metered: Vec<(Harness, String)> = accounts
+            .into_iter()
+            .map(|account| (account.sign_in.harness, account.sign_in.identity))
+            .collect();
+        for (harness, system) in desktop::system_logins(&mut self.home.coordinator()) {
+            if metered.iter().all(|(known, _)| *known != harness) {
+                metered.push((harness, system));
+            }
+        }
+        metered.sort_by_key(|(harness, _)| *harness);
+        self.quotas = metered
+            .into_iter()
+            .map(|(harness, identity)| Quota {
+                provider: provider(harness),
+                used_percent: self.home.meter(&identity).used,
+            })
+            .collect();
+        let projects = desktop::projects(&self.home.coordinator()).unwrap_or_default();
+        self.add_mate(NavigationTarget::Global, None);
+        for project in &projects {
+            self.add_mate(NavigationTarget::Project(project.id), Some(project));
+        }
+    }
+
+    fn add_mate(&mut self, target: NavigationTarget, project: Option<&desktop::Project>) {
+        let id = target.conversation().0;
+        let view = self.shown.as_ref();
+        let seen: Option<&MateView> =
+            view.and_then(|view| view.mates.iter().find(|mate| mate.id == id));
+        let mut crew = Vec::new();
+        let mut cards = Vec::new();
+        for task in seen.map_or(&[][..], |mate| &mate.crew) {
+            let key = task.task.clone();
+            let run = view.and_then(|view| view.runs.iter().find(|run| run.task == key));
+            let asked: Option<&CardView> =
+                view.and_then(|view| view.cards.iter().find(|card| card.task == key));
+            let state = runs::state_of(task.status);
+            let mate = Crewmate {
+                key: key.clone(),
+                title: task.title.clone(),
+                provider: run.map_or(Provider::Claude, runs::provider_of),
+                state,
+                size: PodSize::Small,
+                note: if task.status == CrewStatus::Asking {
+                    task.note.clone()
+                } else {
+                    runs::note_of(state, run)
+                },
+                machine: self.home.computer.clone(),
+                elapsed: run.map_or_else(String::new, runs::elapsed_of),
+                files: String::new(),
+                steps_done: 0,
+                steps_total: 0,
+            };
+            let byline = format!("{key} · {}", mate.machine);
+            match asked {
+                Some(asked) if asked.kind == CardKind::Question => {
+                    let card = Card::new(&key, Chip::Decision, &mate.title, &byline)
+                        .lead(&asked.lead)
+                        .action(primary("Answer"))
+                        .action(secondary("Not now", Hotkey::Primary("shift-m")));
+                    cards.push(card);
+                    self.updates.insert(key.clone(), asked.update.clone());
+                }
+                Some(asked) if asked.kind == CardKind::Approval => {
+                    let card = Card::new(&asked.id, Chip::RequiredAction, &mate.title, &byline)
+                        .lead(&asked.lead)
+                        .action(primary("Allow once"))
+                        .action(secondary("Deny", Hotkey::Primary("shift-m")));
+                    cards.push(card);
+                }
+                _ => {
+                    if matches!(state, CrewState::Landed | CrewState::Failed) {
+                        cards.push(crew_card(&mate));
+                    }
+                    self.updates.insert(key.clone(), format!("{key}:{state:?}"));
+                }
+            }
+            crew.push(mate);
+        }
+        for notice in view.map_or(&[][..], |view| &view.notices) {
+            if notice.mate == id {
+                let text = tr!(
+                    "{key}: {question}",
+                    key = &notice.task,
+                    question = &notice.id
+                );
+                let shown = Notice {
+                    id: notice.id.clone(),
+                    text,
+                };
+                self.notices.push((shown, id.clone(), notice.task.clone()));
+            }
+        }
+        let history = seen
+            .map_or(&[][..], |mate| &mate.history)
+            .iter()
+            .map(|text| Turn {
+                speaker: Speaker::Captain,
+                text: text.clone(),
+            })
+            .collect();
+        self.cards.insert(id.clone(), cards);
+        self.first_mates.push(FirstMate {
+            id,
+            name: project.map_or_else(
+                || "Global".to_owned(),
+                |project| project.settings.name.clone(),
+            ),
+            folder: project.map(|project| project.folder.to_string_lossy().into_owned()),
+            branch: None,
+            purpose: project.map_or_else(
+                || tr!("Everything that belongs to no one project").to_owned(),
+                |project| project.settings.goal.clone(),
+            ),
+            crew,
+            history,
+        });
+    }
+}
+
+impl Workspace for LiveWorkspace {
+    fn first_mates(&self) -> &[FirstMate] {
+        &self.first_mates
+    }
+
+    fn quotas(&self) -> &[Quota] {
+        &self.quotas
+    }
+
+    fn computer(&self) -> &str {
+        &self.home.computer
+    }
+
+    fn needs_first_run(&self) -> bool {
+        !self.home.prefs.borrow().first_run_done
+    }
+
+    fn general_settings(&self) -> &[SettingsSection] {
+        &[]
+    }
+
+    fn sources(&self) -> &dyn SettingsSources {
+        &*self.home
+    }
+
+    fn card_update(&self, id: &str) -> Option<&str> {
+        self.updates.get(id).map(String::as_str)
+    }
+
+    fn deck(&self, id: &str) -> Vec<Card> {
+        self.cards.get(id).cloned().unwrap_or_default()
+    }
+
+    fn resume(&self) -> Option<Resume> {
+        let view = self.shown.as_ref()?;
+        let drafts = view
+            .mates
+            .iter()
+            .filter_map(|mate| Some((mate.id.clone(), mate.draft.clone()?)))
+            .collect();
+        let active = view.selected.conversation().0;
+        Some(Resume {
+            active,
+            recent: self.home.prefs.borrow().recent.clone(),
+            drafts,
+        })
+    }
+
+    fn ask(&self, mate: &str, text: &str) -> bool {
+        let Some(target) = target(mate) else {
+            return false;
+        };
+        let number = {
+            let mut requests = self.home.requests.borrow_mut();
+            *requests += 1;
+            *requests
+        };
+        let started = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_nanos());
+        let command = Command::Ask {
+            request: RequestId(format!("desktop-{started}-{number}")),
+            target,
+            capture: Capture::Typed(text.to_owned()),
+        };
+        let draft = Some((mate.to_owned(), text.to_owned()));
+        match self.home.link.send(LocalRequest::Submit(command), draft) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!("Cannot take the ask: {error}");
+                false
+            }
+        }
+    }
+
+    fn save_draft(&self, mate: &str, text: &str) {
+        let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {
+            return;
+        };
+        let command = Command::SaveDraft {
+            target,
+            text: text.to_owned(),
+        };
+        if let Err(error) = self.home.send(&LocalRequest::Submit(command)) {
+            eprintln!("Cannot keep the draft: {error}");
+        }
+    }
+
+    fn viewing(&self, mate: &str, recent: &[String]) {
+        let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {
+            return;
+        };
+        if let Err(error) = self.home.send(&LocalRequest::Select { target }) {
+            eprintln!("Cannot remember the view: {error}");
+        }
+        if self.home.prefs.borrow().recent != recent {
+            self.home.change(|prefs| prefs.recent = recent.to_vec());
+        }
+    }
+
+    fn desktop_key(&self) -> Option<String> {
+        let key = self
+            .home
+            .key
+            .get_or_init(|| orbist_headless::desktop_key(&self.home.folder).ok());
+        key.clone()
+    }
+
+    fn join_home(&self, link: &str) -> Result<(), String> {
+        orbist_headless::join_home(&self.home.folder, link).map_err(|error| error.to_string())?;
+        self.home.link.rejoin(self.home.folder.clone());
+        Ok(())
+    }
+
+    fn leave_home(&self) {
+        if !orbist_headless::joined_home(&self.home.folder) {
+            return;
+        }
+        match orbist_headless::leave_home(&self.home.folder) {
+            Ok(()) => self.home.link.rejoin(self.home.folder.clone()),
+            Err(error) => eprintln!("Cannot leave the other computer: {error}"),
+        }
+    }
+
+    fn home_failure(&self) -> Option<String> {
+        self.home.link.mirror().refused.clone()
+    }
+
+    fn home_reached(&self) -> bool {
+        let mirror = self.home.link.mirror();
+        mirror.remote && mirror.state == State::Connected
+    }
+
+    fn finish_first_run(&self) {
+        self.home.change(|prefs| prefs.first_run_done = true);
+    }
+
+    fn save_artifact(&self, mate: &str, name: &str) -> Result<PathBuf, String> {
+        let folder = self
+            .first_mates
+            .iter()
+            .find(|known| known.id == mate)
+            .and_then(|known| known.folder.as_deref())
+            .ok_or_else(|| tr!("This file is not on this computer").to_owned())?;
+        let into = downloads().map_err(|error| error.to_string())?;
+        save_copy(Path::new(folder), name, &into)
+    }
+
+    fn decide(&self, card: &Card, answer: &str, replies: bool) -> Result<(), String> {
+        let id = card.id.clone();
+        let question = self.updates.get(&card.id).filter(|_| replies);
+        let request = if card.chip == Chip::Attention && answer == "Retry" {
+            LocalRequest::Retry { task: id }
+        } else if card.chip == Chip::RequiredAction {
+            LocalRequest::Approve {
+                approval: id,
+                allow: answer == "Allow once",
+            }
+        } else if let Some(question) = question
+            && card.chip == Chip::Decision
+        {
+            LocalRequest::Answer {
+                task: id,
+                question: question.clone(),
+                answer: answer.to_owned(),
+            }
+        } else {
+            LocalRequest::Decide {
+                card: id,
+                update: self.updates.get(&card.id).cloned().unwrap_or_default(),
+                answer: answer.to_owned(),
+            }
+        };
+        self.home.send(&request)
+    }
+
+    fn notices(&self) -> Vec<Notice> {
+        self.notices
+            .iter()
+            .map(|(notice, ..)| notice.clone())
+            .collect()
+    }
+
+    fn follow(&self, notice: &str) -> Option<(String, String)> {
+        let (_, mate, task) = self.notices.iter().find(|(known, ..)| known.id == notice)?;
+        self.home
+            .link
+            .mirror()
+            .view
+            .as_ref()?
+            .notices
+            .iter()
+            .find(|current| {
+                current.id == notice && current.mate == *mate && current.task == *task
+            })?;
+        let request = LocalRequest::Follow {
+            target: target(mate)?,
+            task: task.clone(),
+            notice: notice.to_owned(),
+        };
+        self.home.send(&request).ok()?;
+        Some((mate.clone(), task.clone()))
+    }
+
+    fn activity(&self, mate: &str) -> Vec<Event> {
+        let Some(known) = self.first_mates.iter().find(|known| known.id == mate) else {
+            return Vec::new();
+        };
+        let Some(view) = &self.shown else {
+            return Vec::new();
+        };
+        known
+            .crew
+            .iter()
+            .filter_map(|crew| {
+                let run = view.runs.iter().find(|run| run.task == crew.key)?;
+                runs::event_of(crew, run)
+            })
+            .collect()
+    }
+
+    fn pump(&self) -> bool {
+        self.home.link.mirror().version != self.version
+    }
+
+    fn service(&self) -> Option<ServiceNotice> {
+        self.service.clone()
+    }
+
+    fn retry_service(&self) {
+        self.home.link.retry();
+    }
+
+    fn unsent(&self) -> Option<Unsent> {
+        let (words, key) = self.home.link.unsent()?;
+        Some(Unsent { key, words })
+    }
+
+    fn resend(&self, key: &str) {
+        self.home.link.resend(key);
+    }
+
+    fn discard(&self, key: &str) {
+        self.home.link.discard(key);
+    }
+
+    fn failure(&self) -> Option<Failure> {
+        let failure = self.home.link.mirror().failures.pop()?;
+        Some(Failure {
+            text: tr!("The service refused: {error}", error = failure.error).to_owned(),
+            draft: failure.draft,
+            kept: failure.kept,
+        })
+    }
+
+    fn login_mode(&self, mate: &str) -> String {
+        desktop::login_mode(&mut self.home.coordinator(), mate)
+            .unwrap_or_else(|_| "Auto".to_owned())
+    }
+
+    fn choose_login(&self, mate: &str, mode: &str) -> Result<(), String> {
+        self.home.send(&LocalRequest::ChooseLogin {
+            agent: mate.to_owned(),
+            mode: mode.to_owned(),
+        })
+    }
+
+    fn recovery(&self, key: &str) -> Option<&orbist_protocol::RecoveryView> {
+        self.run(key)?.recovery.as_ref()
+    }
+
+    fn tool_budget(&self, key: &str) -> Option<(usize, usize, bool)> {
+        let run = self.run(key)?;
+        Some((run.tools, run.tool_limit, run.tools_held))
+    }
+
+    fn refreshed(&self) -> Option<Rc<dyn Workspace>> {
+        Some(Rc::new(Self::new(Rc::clone(&self.home))))
+    }
+}

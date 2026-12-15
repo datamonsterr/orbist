@@ -279,7 +279,14 @@ class Replacement(Installer):
             self.assertTrue((self.root / "interrupted").exists())
         self.assert_kept(result)
 
+    def test_racing_first_install(self):
+        self.target.unlink()
+        self.assert_racing_installers()
+
     def test_racing_installers(self):
+        self.assert_racing_installers()
+
+    def assert_racing_installers(self):
         bodies = [bytes([i]) * 1_000_000 for i in range(1, 4)]
         commands = []
         for i, body in enumerate(bodies):

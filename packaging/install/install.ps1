@@ -99,10 +99,25 @@ try {
         $zip.Dispose()
     }
     $target = Join-Path $dir.FullName 'orbist.exe'
-    if ([IO.File]::Exists($target)) {
-        [IO.File]::Replace($stage, $target, [NullString]::Value)
-    } else {
-        [IO.File]::Move($stage, $target)
+    # Serialize only the commit, including first installs through different path aliases.
+    $commit = [Threading.Mutex]::new($false, 'Global\OrbistInstallerCommit')
+    try {
+        try {
+            if (!$commit.WaitOne(30000)) { throw 'Timed out waiting for another Orbist installer' }
+        } catch [Threading.AbandonedMutexException] {
+            # WaitOne granted ownership after the previous installer exited.
+        }
+        try {
+            if ([IO.File]::Exists($target)) {
+                [IO.File]::Replace($stage, $target, [NullString]::Value)
+            } else {
+                [IO.File]::Move($stage, $target)
+            }
+        } finally {
+            $commit.ReleaseMutex()
+        }
+    } finally {
+        $commit.Dispose()
     }
     Write-Output "Installed $target"
     Write-Output "Add $($dir.FullName) to PATH to run orbist from your shell."

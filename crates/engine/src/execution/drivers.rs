@@ -105,7 +105,11 @@ fn version_of(program: &Path, programs: &Programs) -> Option<String> {
     }
     let remaining = deadline.saturating_duration_since(Instant::now());
     let bytes = rx.recv_timeout(remaining.max(PROBE_POLL)).ok()?;
-    let line = String::from_utf8_lossy(&bytes).lines().next()?.trim().to_owned();
+    let line = String::from_utf8_lossy(&bytes)
+        .lines()
+        .next()?
+        .trim()
+        .to_owned();
     (!line.is_empty()).then_some(line)
 }
 

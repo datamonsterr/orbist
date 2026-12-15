@@ -511,18 +511,18 @@ fn prepare(
         ..run
     };
     let driver = installed.iter().find(|driver| driver.harness == harness);
-    let native = driver.and_then(|_| native_launch(harness, &setup.logins().join(&launch.account)));
+    let native = driver.and_then(|_| {
+        if launch.account == format!("system-{}", run.provider) {
+            NativeLaunch::system(harness)
+        } else {
+            native_launch(harness, &setup.logins().join(&launch.account))
+        }
+    });
     let Some(mut native) = native else {
         release(home, setup, &run.task)?;
         let reason = format!("{} is not installed on this computer", run.provider);
         return refuse(home, run, &reason).map(|()| None);
     };
-    if launch.account.starts_with("system-") {
-        native.environment.clear();
-    }
-    if let Some(path) = setup.programs.search_path().to_str() {
-        native.environment.push(("PATH", path.to_owned()));
-    }
     let mut instructions = launch.instructions;
     let scope = system1_scope(home, &task);
     let snapshot = execution::system1::read(&Journal(home), &scope).ok();

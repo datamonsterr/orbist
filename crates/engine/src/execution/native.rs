@@ -69,8 +69,6 @@ const SYSTEM_HOME_ENV: &[&str] = &[
     "XDG_STATE_HOME",
     "XDG_CACHE_HOME",
     "XDG_RUNTIME_DIR",
-    "DBUS_SESSION_BUS_ADDRESS",
-    "SSH_AUTH_SOCK",
     #[cfg(windows)]
     "USERPROFILE",
     #[cfg(windows)]
@@ -174,7 +172,11 @@ impl NativeLaunch {
             }
         }
         if include_system_home {
-            for name in SYSTEM_HOME_ENV {
+            for name in SYSTEM_HOME_ENV
+                .iter()
+                .copied()
+                .chain(["DBUS_SESSION_BUS_ADDRESS"])
+            {
                 if let Some(value) = env::var_os(name) {
                     command.env(name, value);
                 }
@@ -219,41 +221,9 @@ impl NativeLaunch {
         }
     }
 
-    fn env_path(&self, key: &str) -> Option<PathBuf> {
-        self.environment
-            .iter()
-            .rev()
-            .find(|(name, value)| *name == key && !value.is_empty())
-            .map(|(_, value)| PathBuf::from(value))
-    }
-
-    fn managed_root(&self) -> Option<PathBuf> {
-        match self.program {
-            "codex" => self.env_path("CODEX_HOME"),
-            "claude" => self.env_path("CLAUDE_CONFIG_DIR"),
-            "pi" => self.env_path("PI_CODING_AGENT_DIR"),
-            "agy" => self
-                .environment
-                .iter()
-                .any(|(name, value)| {
-                    *name == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE" && !value.is_empty()
-                })
-                .then(|| {
-                    self.managed_root.clone().or_else(|| {
-                        self.arguments
-                            .windows(2)
-                            .find(|pair| pair[0] == "--gemini_dir")
-                            .and_then(|pair| Path::new(&pair[1]).parent().map(Path::to_path_buf))
-                    })
-                })
-                .flatten(),
-            _ => None,
-        }
-    }
-
     #[must_use]
     pub fn is_managed(&self) -> bool {
-        self.managed_root().is_some()
+        self.managed_root.is_some()
     }
 
     fn isolate_home(command: &mut Command, root: &Path) {
@@ -300,8 +270,21 @@ impl NativeLaunch {
     }
 
     pub fn command(&self, programs: &Programs) -> io::Result<Command> {
-        let managed_root = self.managed_root();
-        if self.program == "agy" && managed_root.is_none() {
+        let managed_root = self.managed_root.as_deref();
+        if self.program == "agy"
+            && !managed_root.is_some_and(|root| {
+                self.environment
+                    .iter()
+                    .rev()
+                    .find(|(name, _)| *name == "AGY_CLI_FORCE_FILE_TOKEN_STORAGE")
+                    .is_some_and(|(_, value)| value == "1")
+                    && self
+                        .arguments
+                        .windows(2)
+                        .find(|pair| pair[0] == "--gemini_dir")
+                        .is_some_and(|pair| Path::new(&pair[1]) == root.join(".gemini"))
+            })
+        {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "antigravity requires a managed account",
@@ -313,12 +296,10 @@ impl NativeLaunch {
         let mut command = Command::new(program);
         Self::apply_base_env(&mut command, managed_root.is_none());
         if let Some(root) = managed_root {
-            Self::isolate_home(&mut command, &root);
+            Self::isolate_home(&mut command, root);
         }
         let has_path = self.environment.iter().any(|(name, _)| *name == "PATH");
-        if !has_path
-            && let Some(path) = programs.launch_path()
-        {
+        if !has_path && let Some(path) = programs.launch_path() {
             command.env("PATH", path);
         }
         command.args(&self.arguments).envs(
@@ -410,13 +391,6 @@ const CLAUDE_STREAM: [&str; 8] = [
 
 #[must_use]
 pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
-    if root
-        .file_name()
-        .and_then(|name| name.to_str())
-        .is_some_and(|name| name.starts_with("system-"))
-    {
-        return NativeLaunch::system(harness);
-    }
     let (program, arguments) = driver_command(harness)?;
     let gemini_directory = root.join(".gemini").display().to_string();
     let root_text = root.display().to_string();

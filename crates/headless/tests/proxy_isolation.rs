@@ -20,8 +20,12 @@ const POISON: &[(&str, &str)] = &[
 fn mcp_proxy_relay_strips_ambient_provider_env() -> Result {
     if env::var_os("ORBIST_PROXY_POISON_CHILD").is_none() {
         let mut cmd = Command::new(env::current_exe()?);
-        cmd.args(["--exact", "mcp_proxy_relay_strips_ambient_provider_env", "--nocapture"])
-            .env("ORBIST_PROXY_POISON_CHILD", "1");
+        cmd.args([
+            "--exact",
+            "mcp_proxy_relay_strips_ambient_provider_env",
+            "--nocapture",
+        ])
+        .env("ORBIST_PROXY_POISON_CHILD", "1");
         for &(k, v) in POISON {
             cmd.env(k, v);
         }
@@ -38,7 +42,10 @@ fn mcp_proxy_relay_strips_ambient_provider_env() -> Result {
     let temp = tempfile::tempdir()?;
     let dump = temp.path().join("env.txt");
     let server = temp.path().join("fake-mcp");
-    fs::write(&server, format!("#!/bin/sh\n/usr/bin/env > '{}'\nexit 0\n", dump.display()))?;
+    fs::write(
+        &server,
+        format!("#!/bin/sh\n/usr/bin/env > '{}'\nexit 0\n", dump.display()),
+    )?;
     fs::set_permissions(&server, fs::Permissions::from_mode(0o755))?;
 
     let rt = tokio::runtime::Builder::new_multi_thread()
@@ -56,7 +63,10 @@ fn mcp_proxy_relay_strips_ambient_provider_env() -> Result {
 
     let captured = fs::read_to_string(&dump)?;
     for &(k, v) in POISON {
-        assert!(!captured.lines().any(|l| l.starts_with(&format!("{k}="))), "leaked {k}");
+        assert!(
+            !captured.lines().any(|l| l.starts_with(&format!("{k}="))),
+            "leaked {k}"
+        );
         assert!(!captured.contains(v), "leaked value {v}");
     }
     Ok(())

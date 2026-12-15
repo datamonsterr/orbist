@@ -176,7 +176,7 @@
    "x": 2720,
    "y": 2120,
    "w": 1280,
-   "h": 1660,
+   "h": 2020,
    "title": "Settings — Intelligence: models and routing",
    "page": "settings",
    "is_interactive": true
@@ -383,7 +383,7 @@
    "x": 5440,
    "y": 4240,
    "w": 1280,
-   "h": 1560,
+   "h": 1680,
    "title": "Settings — Usage",
    "page": "settings",
    "is_interactive": true

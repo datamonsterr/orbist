@@ -160,7 +160,7 @@ jobs:
         run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+        run: cargo test --locked --no-fail-fast -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   platform-windows:
     runs-on: windows-2025
@@ -190,7 +190,7 @@ jobs:
         run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+        run: cargo test --locked --no-fail-fast -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   model-sweep:
     runs-on: ubuntu-24.04

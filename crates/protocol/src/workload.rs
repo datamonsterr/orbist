@@ -89,6 +89,7 @@ pub enum Transfer {
         base64: String,
     },
     Import {
+        attempt: AttemptRef,
         profile: Profile,
         manifest: Box<HandoffManifest>,
     },

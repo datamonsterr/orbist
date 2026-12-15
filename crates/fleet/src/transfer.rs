@@ -97,7 +97,7 @@ impl Move {
         match message {
             Transfer::Have { commits, .. } if target => {
                 if matches!(self.stage, Stage::Probe) {
-                    if commits.len() > 64
+                    if commits.len() > orbist_remote::handoff::MAX_DESTINATION_HAVES
                         || commits.iter().any(|id| {
                             !matches!(id.len(), 40 | 64)
                                 || !id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -188,6 +188,7 @@ impl Move {
                 commits: commits.clone(),
             }),
             Stage::Import if target => Some(Transfer::Import {
+                attempt: self.successor.attempt.clone(),
                 profile: self.successor.profile.clone(),
                 manifest: self.manifest.clone()?,
             }),

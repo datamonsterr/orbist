@@ -1,4 +1,5 @@
 use orbist_domain::projects::NavigationTarget;
+pub use orbist_system1::{Handle, HookEvent, HookResult, Overrides, Page, Scope, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -14,6 +15,23 @@ pub struct DesktopRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum LocalRequest {
+    ReadSystem1 {
+        scope: Scope,
+    },
+    EditSystem1 {
+        scope: Scope,
+        revision: u64,
+        computer_revision: u64,
+        overrides: Overrides,
+    },
+    System1Hook {
+        event: HookEvent,
+    },
+    RequerySystem1 {
+        handle: Handle,
+        offset: u64,
+        limit: u32,
+    },
     Submit(Command),
     Select {
         target: NavigationTarget,
@@ -195,6 +213,10 @@ pub enum RuleEdit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum LocalReply {
+    System1(Snapshot),
+    System1Conflict(Snapshot),
+    System1Hook(HookResult),
+    System1Page(Page),
     Done,
     Accepted { task: String },
     View(Box<LocalView>),

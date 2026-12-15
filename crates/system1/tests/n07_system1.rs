@@ -76,7 +76,7 @@ fn reject_bad_answers() {
                 blocks: vec![(0, "a".into())]
             },
             vec![
-                Ok(Answer::Spans(Vec::from([0..2]))),
+                Ok(Answer::Spans(std::iter::once(0..2).collect())),
                 Ok(Answer::Skills(vec![]))
             ]
         ),
@@ -157,9 +157,9 @@ fn hide_irrelevant_skills() {
 #[test]
 fn skip_empty_bank() {
     let mut b = bank();
-    assert!(select(&b, "rusty", None, 100).is_empty());
+    assert_eq!(select(&b, "rusty", None, 100), Vec::<&Skill>::new());
     b.skills.clear();
-    assert!(select(&b, "rust", None, 100).is_empty());
+    assert_eq!(select(&b, "rust", None, 100), Vec::<&Skill>::new());
     assert_eq!(
         run(
             vec![CheapestSlotted],
@@ -177,11 +177,11 @@ fn validate_bank() {
     let mut b = bank();
     for id in ["a", "../a"] {
         b.skills[0].id = id.into();
-        assert!(select(&b, "rust", None, 100).is_empty());
+        assert_eq!(select(&b, "rust", None, 100), Vec::<&Skill>::new());
     }
     b.skills[0].id = "x".into();
     b.skills[0].description = "x".repeat(4097);
-    assert!(select(&b, "rust", None, 100).is_empty());
+    assert_eq!(select(&b, "rust", None, 100), Vec::<&Skill>::new());
 }
 #[test]
 fn preserve_diagnostics() {

@@ -54,3 +54,17 @@ fn encoded_messages_round_trip() {
     let wire = Envelope::new(message.clone()).encode().unwrap();
     assert_eq!(Envelope::decode(&wire).unwrap().message, message);
 }
+
+#[test]
+fn system1_local_wire() {
+    use orbist_protocol::LocalRequest;
+    use orbist_system1::Scope;
+    let wire = r#"{"type":"read_system1","body":{"scope":{"computer":{"machine":"home"}}}}"#;
+    let read = LocalRequest::ReadSystem1 {
+        scope: Scope::Computer {
+            machine: "home".into(),
+        },
+    };
+    assert_eq!(serde_json::to_string(&read).unwrap(), wire);
+    assert_eq!(serde_json::from_str::<LocalRequest>(wire).unwrap(), read);
+}

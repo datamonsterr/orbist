@@ -275,3 +275,61 @@ fn bound_identity_encrypted_retry_and_verified_move() {
     .keyed("cleanup".into());
     assert_eq!(call(&mut home, &mut service, clean), LocalReply::Done);
 }
+
+#[tokio::test]
+async fn health_is_scoped_to_live_membership() {
+    use orbist_fleet::{Device, exchange};
+    use orbist_net::MemoryNetwork;
+    use orbist_protocol::{DeviceKey, NodeKey, PeerIdentity, Role, Timestamp};
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open(folder.path());
+    let network = MemoryNetwork::new();
+    let worker = NodeKey("worker-key".into());
+    let peer = PeerIdentity {
+        node_key: worker.clone(),
+        device_name: "worker".into(),
+        tailnet_id: home.identity().tailnet_id.clone(),
+    };
+    let local = network.bind(home.identity().clone(), ([100, 64, 0, 1], 4100).into());
+    let remote = network.bind(peer, ([100, 64, 0, 2], 4100).into());
+    let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    device.accept_offer(
+        home.issue_offer("worker", Role::Worker, Timestamp(1_000_000))
+            .unwrap(),
+    );
+    exchange(&mut home, &local, &mut device, &remote, Timestamp(10))
+        .await
+        .unwrap();
+    service.advance(&mut home);
+    let view = service.views().borrow().cloud.clone().unwrap();
+    let id = *view
+        .device_names
+        .iter()
+        .find(|(_, name)| **name == worker.0)
+        .unwrap()
+        .0;
+    let power = PowerChange {
+        device: id,
+        wake: true,
+        sleep: false,
+        start_hour: 9,
+        end_hour: 18,
+    };
+    let request = LocalRequest::SetPower(Change::new(&view, power.clone())).keyed("power".into());
+    let LocalReply::Health(target) = call(&mut home, &mut service, request.clone()) else {
+        panic!()
+    };
+    assert_eq!(target.policy, power);
+    assert!(
+        !service.views().borrow().cloud.as_ref().unwrap().health[0]
+            .policy
+            .wake
+    );
+    home.revoke(&worker).unwrap();
+    denied(call(
+        &mut home,
+        &mut service,
+        LocalRequest::DeviceHealth(id),
+    ));
+    denied(call(&mut home, &mut service, request));
+}

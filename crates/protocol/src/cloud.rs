@@ -305,6 +305,8 @@ pub struct HistoryPage {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CloudView {
     #[serde(default)]
+    pub destinations: Vec<Destination>,
+    #[serde(default)]
     pub device_names: BTreeMap<Id, String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub proof: Option<Id>,

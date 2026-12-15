@@ -136,10 +136,10 @@ impl Runtime {
         };
         view.revision = next;
         view.proof = None;
-        if let Ok(write) = put(STATE.into(), next, &view) {
-            if home.commit_with(None, &[write]).is_err() {
-                eprintln!("Cannot save migration progress. Rechecking provider receipts");
-            }
+        if let Ok(write) = put(STATE.into(), next, &view)
+            && home.commit_with(None, &[write]).is_err()
+        {
+            eprintln!("Cannot save migration progress. Rechecking provider receipts");
         }
     }
     pub(super) fn resume(

@@ -136,7 +136,37 @@ impl setup::HostPackageManager for Isolated {
     }
 }
 
+fn verify(
+    session: &mut SetupSession,
+    request: &orbist_protocol::cloud::SetupRequest,
+) -> Result<()> {
+    let relative = std::path::PathBuf::from("profile.json");
+    let file = setup::ensure_inside_workspace(&session.workspace, &relative).map_err(|_| FAILED)?;
+    let expected = serde_json::to_vec(request).map_err(|_| FAILED)?;
+    let verified = std::fs::symlink_metadata(&file)
+        .is_ok_and(|m| m.is_file() && m.len() == expected.len() as u64)
+        && std::fs::read(file).is_ok_and(|bytes| bytes == expected);
+    let mut verifier = setup::FsReadinessVerifier {
+        versions: std::collections::BTreeMap::new(),
+        project_check: verified
+            .then_some(())
+            .ok_or_else(|| "Profile changed".to_owned()),
+    };
+    let spec = setup::ReadinessSpec {
+        required_paths: vec![relative.clone()],
+        expected_versions: vec![],
+        permission_checks: vec![setup::PermissionExpectation {
+            relative_path: relative,
+            require_executable: false,
+        }],
+        project_check_name: "Verify profile".into(),
+    };
+    session.verify_readiness(&mut verifier, &spec);
+    Ok(())
+}
+
 fn session(
+    runtime: &super::Runtime,
     home: &mut Coordinator,
     view: &mut CloudView,
     request: &Request,
@@ -205,9 +235,10 @@ fn session(
     if matches!(request, Request::RollbackSetup(_)) {
         session.rollback().map_err(|_| FAILED)?;
     } else {
-        session
-            .resume(&setup::SetupGrants::local_only(), &mut Isolated)
-            .map_err(|_| FAILED)?;
+        let local = setup::SetupGrants::local_only();
+        let grants = runtime.setup_grants.get(&id).unwrap_or(&local);
+        session.resume(grants, &mut Isolated).map_err(|_| FAILED)?;
+        verify(&mut session, &setup)?;
     }
     session
         .save_to_journal(&mut Journal(home))
@@ -230,6 +261,7 @@ fn session(
 }
 
 pub(super) fn change(
+    runtime: &super::Runtime,
     home: &mut Coordinator,
     view: &mut CloudView,
     request: &Request,
@@ -301,6 +333,6 @@ pub(super) fn change(
                 reclaimed: 0,
             }))
         }
-        _ => session(home, view, request, data),
+        _ => session(runtime, home, view, request, data),
     }
 }

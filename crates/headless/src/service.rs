@@ -208,6 +208,9 @@ impl Service {
         if self.captured.elapsed() >= CAPTURE_EVERY {
             self.capture(home);
         }
+        if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
+            eprintln!("Inventory paused. {reason}");
+        }
         self.cloud.advance(home);
         self.refresh(home);
     }

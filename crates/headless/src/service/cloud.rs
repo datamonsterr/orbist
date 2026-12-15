@@ -6,9 +6,9 @@ use orbist_protocol::{
     cloud::{
         Action, ApprovedPlan, ApprovedPrune, Capability, Category, Change, CloudView, Decision,
         Destination, Effective, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, Issuer,
-        MovePlan, MoveStatus, Phase, PowerChange, Preview, ProviderKind, RepoChoice, Resource,
-        RestoreRequest, RouteChange, ScanMode, SessionView, SignInChoice, SyncState, UpgradeChoice,
-        Usage, VERSION,
+        MovePlan, MoveStatus, Phase, PolicyChange, PowerChange, Preview, ProviderKind, RepoChoice,
+        Resource, RestoreRequest, RouteChange, ScanMode, SessionView, SignInChoice, SyncState,
+        UpgradeChoice, Usage, VERSION,
     },
 };
 use orbist_store::{Change as Write, Record, Scope};
@@ -19,7 +19,12 @@ pub(crate) const PREFIX: &str = "personal-cloud/";
 const STATE: &str = "personal-cloud/state";
 type Result<T> = std::result::Result<T, &'static str>;
 
+mod inventory;
 mod machine;
+mod mobile;
+use orbist_engine::inventory::{GitInventory, MachineAdapter, MachineScanner, SanitizedValue};
+use orbist_mobile::outbox::{Authority, Challenge, Outbox};
+use std::collections::BTreeMap;
 mod migration;
 pub mod recovery;
 use orbist_engine::personal_cloud::Sync;
@@ -27,6 +32,16 @@ use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub struct Runtime {
+    pub setup_grants: BTreeMap<Id, orbist_engine::setup::SetupGrants>,
+    pub conflicts: BTreeMap<Id, (u64, BTreeMap<Id, PolicyChange>)>,
+    pub upgrade: Option<(Destination, Id, Box<dyn cloud::UpgradeHost + Send>)>,
+    pub inventory: Option<(MachineScanner, Box<dyn MachineAdapter + Send>)>,
+    pub repositories: Vec<(RepoChoice, GitInventory)>,
+    pub corrections: BTreeMap<Id, SanitizedValue>,
+    pub mobile: Option<(Authority, u64)>,
+    pub challenges: BTreeMap<Id, (Id, Challenge)>,
+    pub phones: BTreeMap<Id, Outbox>,
+    pub mobile_devices: BTreeMap<Id, String>,
     pub recovery: Option<recovery::Unlocked>,
     pub providers: Vec<(cloud::Service, cloud::Store)>,
     pub login: Option<Box<dyn cloud::OidcClient + Send>>,
@@ -164,12 +179,14 @@ fn history(home: &mut Coordinator, view: &CloudView, query: &HistoryQuery) -> Re
         .take(query.limit as usize)
         .cloned()
         .collect();
-    let next = sessions
-        .next()
-        .and_then(|_| query.offset.checked_add(query.limit));
+    let entries = machine::entries(home, view, query.device)?;
+    let next = query
+        .offset
+        .checked_add(query.limit)
+        .filter(|n| sessions.next().is_some() || entries.len() > *n as usize);
     Ok(Reply::History(HistoryPage {
         device: query.device,
-        entries: machine::entries(home, view, query.device)?
+        entries: entries
             .into_iter()
             .skip(query.offset as usize)
             .take(query.limit as usize)
@@ -199,6 +216,11 @@ impl Runtime {
             .map_err(|_| "Cannot read workspace")?;
         let mut view = load(&records)?;
         view.proof = self.recovery.as_ref().map(recovery::Unlocked::proof);
+        view.destinations = self
+            .providers
+            .iter()
+            .map(|(provider, _)| provider.destination())
+            .collect();
         view.effective = effective(self, &view.routes);
         if let Some((sync, _, _)) = &self.sync {
             let state = sync.status();
@@ -311,33 +333,10 @@ impl Runtime {
             | Request::ResumeSetup(_)
             | Request::RollbackSetup(_)
             | Request::SetPower(_)
-            | Request::Maintain(_) => machine::change(home, view, request, data),
-            Request::ScanMachine(change) => {
-                let scan = checked(view, change)?;
-                device(view, scan.device)?;
-                if scan.mode != ScanMode::Off {
-                    return Err("Authorize inventory scopes on the target first");
-                }
-                view.inventory.mode = scan.mode;
-                Ok(Reply::Inventory(view.inventory.clone()))
-            }
-            Request::ConfigureInventory(change) => {
-                if *checked(view, change)? != RepoChoice::Local {
-                    return Err("Verify a private repository on the target first");
-                }
-                view.inventory.repo = RepoChoice::Local;
-                Ok(Reply::Inventory(view.inventory.clone()))
-            }
-            Request::EditInventory(change) => {
-                let edit = checked(view, change)?;
-                if edit.device != view.inventory.device
-                    || edit.correction.is_some()
-                    || view.inventory.items.remove(&edit.item).is_none()
-                {
-                    return Err("Inspect the current inventory on the target first");
-                }
-                Ok(Reply::Inventory(view.inventory.clone()))
-            }
+            | Request::Maintain(_) => machine::change(self, home, view, request, data),
+            Request::ScanMachine(_)
+            | Request::ConfigureInventory(_)
+            | Request::EditInventory(_) => self.inventory_change(home, view, request, data),
             Request::ResumeMove(change) | Request::RollbackMove(change) => self.resume(
                 home,
                 view,
@@ -352,31 +351,53 @@ impl Runtime {
                 view.pinned = match checked(view, change)? {
                     UpgradeChoice::Automatic => false,
                     UpgradeChoice::Pin => true,
-                    UpgradeChoice::Confirm(_) => return Err("Review the current upgrade first"),
+                    UpgradeChoice::Confirm(id) => {
+                        let (destination, choice, host) = self
+                            .upgrade
+                            .as_mut()
+                            .ok_or("Review the current upgrade first")?;
+                        if destination != &view.routes.primary || choice != id {
+                            return Err("Review the current upgrade first");
+                        }
+                        let (provider, _) = self
+                            .providers
+                            .iter()
+                            .find(|(p, _)| p.destination() == *destination)
+                            .ok_or("Reconnect the service")?;
+                        provider
+                            .upgrade(
+                                host.as_mut(),
+                                cloud::Compatibility::Breaking { confirmed: true },
+                            )
+                            .map_err(|_| "Upgrade failed. Check service backup and health")?;
+                        false
+                    }
                 };
                 Ok(Reply::Done)
             }
-            Request::ApproveDevice(change) => {
-                checked(view, change)?;
-                Err("Open a current pairing challenge on the trusted device")
-            }
-            Request::RevokeDevice(change) => {
-                checked(view, change)?;
-                Err("Use the paired device entry to remove access")
+            Request::ApproveDevice(_) | Request::RevokeDevice(_) | Request::QueueMobile(_) => {
+                self.mobile_change(home, view, request)
             }
             Request::ResolveSync(change) => {
-                checked(view, change)?;
-                Err("No matching conflict to resolve")
+                let resolution = checked(view, change)?;
+                let policy = self
+                    .conflicts
+                    .get(&resolution.conflict)
+                    .filter(|(revision, _)| *revision == view.revision)
+                    .and_then(|(_, choices)| choices.get(&resolution.choice))
+                    .ok_or("No matching conflict to resolve")?;
+                if policy.edits != view.sync.policy.edits
+                    || policy.secrets != view.sync.policy.secrets
+                {
+                    return Err("Review grants separately before resolving this conflict");
+                }
+                self.configure(view, &Request::SetSync(Change::new(view, policy.clone())))
             }
             Request::ConfirmRestore(change) => self
                 .recovery
                 .as_mut()
                 .ok_or("Preview a verified copy again")?
                 .confirm(view, *checked(view, change)?),
-            Request::QueueMobile(change) => {
-                checked(view, change)?;
-                Err("Queue actions from an authorized phone")
-            }
             _ => Err("Unsupported cloud request"),
         }
     }

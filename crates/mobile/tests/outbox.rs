@@ -11,8 +11,22 @@ fn protected_history_and_pending_actions_survive_restart() -> Result<()> {
         let mut phone = open()?;
         phone.cache(vec!["private history".into()])?;
         phone.queue("ask", Action::Ask("private ask".into()))?;
-        phone.queue("schedule", Action::Schedule { id: "daily".into(), revision: 1, value: "09:00".into() })?;
-        phone.queue("decision", Action::Decision { id: "card".into(), revision: 1, reply: "yes".into() })?;
+        phone.queue(
+            "schedule",
+            Action::Schedule {
+                id: "daily".into(),
+                revision: 1,
+                value: "09:00".into(),
+            },
+        )?;
+        phone.queue(
+            "decision",
+            Action::Decision {
+                id: "card".into(),
+                revision: 1,
+                reply: "yes".into(),
+            },
+        )?;
         assert!(open().is_err());
         drop(phone);
         for file in dir.path().read_dir()? {

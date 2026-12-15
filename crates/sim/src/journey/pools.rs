@@ -50,7 +50,9 @@ impl Sim {
                     self.pool(Action::SelectAccount(task, pool, "Auto"))?;
                 }
             }
-            Action::CutOff(task, _) => cut_off(&mut journal, task).map_err(|_| FAILED)?,
+            Action::CutOff(task, _) => {
+                cut_off(&mut journal, task, self.now / 1000).map_err(|_| FAILED)?
+            }
             Action::NextTurn(task) => {
                 let point = interrupted_point(&journal, task).map_err(|_| FAILED)?;
                 next_turn(&mut journal, task, &point).map_err(|_| FAILED)?;

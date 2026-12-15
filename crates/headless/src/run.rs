@@ -890,6 +890,12 @@ async fn coordinate_heartbeat<T: Transport>(
     standbys: &mut Vec<Peer>,
     pins: &mut Vec<HomePin>,
 ) {
+    if let Err(error) = execution::resume_pools(
+        &mut orbist_engine::desktop::Journal(coordinator),
+        now().0 / 1000,
+    ) {
+        eprintln!("cannot resume held account turns: {error}");
+    }
     if let Some(updater) = &agents.updater
         && let Err(error) = updater.lead_workers(coordinator, workers)
     {

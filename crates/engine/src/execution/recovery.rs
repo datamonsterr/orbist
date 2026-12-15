@@ -148,9 +148,11 @@ pub fn record_start(journal: &mut impl Durable, cause: &str) -> Result<(), Repli
 
 pub fn interrupted(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaError> {
     let start = service_starts(journal)?.len() - 1;
+    // A service restart must not bypass a pool hold or spend its recovery budget.
+    let held = super::held_assignments(journal)?;
     Ok(attempts(journal)?
         .into_iter()
-        .filter(|known| known.interrupted_in(start))
+        .filter(|known| known.interrupted_in(start) && !held.contains(&known.task))
         .collect())
 }
 
@@ -170,7 +172,9 @@ pub(crate) fn recovery_change(
 
 pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
     let start = service_starts(journal)?.len() - 1;
-    if let Some(known) = tracked(journal, task)?.filter(|known| known.interrupted_in(start)) {
+    if let Some(known) = tracked(journal, task)?.filter(|known| known.interrupted_in(start))
+        && !super::assignment(journal, task)?.is_some_and(|held| held.held)
+    {
         journal.record(&[known.recover(start)?])?;
     }
     Ok(())

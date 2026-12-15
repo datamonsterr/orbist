@@ -34,6 +34,17 @@ pub(crate) enum Command {
         #[arg(long, value_name = "TASK")]
         agent: String,
     },
+    #[command(
+        name = "system1-token",
+        about = "Store a configured provider API token from stdin or remove it"
+    )]
+    System1Token {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        name: String,
+        #[arg(long)]
+        remove: bool,
+    },
     RequestDesktop {
         #[arg(long)]
         state: Option<PathBuf>,

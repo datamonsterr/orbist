@@ -85,6 +85,33 @@ impl Binding {
     }
 }
 
+pub fn store_token(
+    data: &std::path::Path,
+    name: &str,
+    input: Option<String>,
+) -> std::io::Result<()> {
+    let token = input.map(SecretString::from);
+    if !bindings(data)
+        .iter()
+        .any(|binding| binding.key == name && binding.valid())
+    {
+        return Err(std::io::Error::other(
+            "Configure the provider and its API key name in system1-providers.json first.",
+        ));
+    }
+    let vault = crate::execution::DeviceVault::new(data);
+    match token {
+        Some(value) if valid_api_key(value.expose_secret()) => vault.store(name, &value),
+        Some(_) => {
+            return Err(std::io::Error::other(
+                "Supply one provider API token, without a session or OAuth credential.",
+            ));
+        }
+        None => vault.remove(name),
+    }
+    .map_err(std::io::Error::other)
+}
+
 #[must_use]
 pub fn available(data: &std::path::Path, config: &Config) -> bool {
     if !config.enabled {

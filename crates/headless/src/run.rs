@@ -103,6 +103,36 @@ pub(crate) async fn run(
     open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
     let (node, task) = match cli.command {
+        Command::System1Token {
+            state,
+            name,
+            remove,
+        } => {
+            use std::io::{IsTerminal, Read};
+            let directory = state::directory(state, "coordinator")?;
+            let token = if remove {
+                None
+            } else {
+                let stdin = io::stdin();
+                if stdin.is_terminal() {
+                    return Err(io::Error::other(
+                        "Pipe the token through stdin from a secret manager.",
+                    )
+                    .into());
+                }
+                let mut raw = zeroize::Zeroizing::new(String::new());
+                stdin.lock().take(4099).read_to_string(&mut raw)?;
+                if raw.len() > 4098 {
+                    return Err(io::Error::other("API token too long.").into());
+                }
+                let single = raw
+                    .strip_suffix("\r\n")
+                    .or_else(|| raw.strip_suffix('\n'))
+                    .unwrap_or(&raw);
+                Some(single.to_owned())
+            };
+            return Ok(execution::provider::store_token(&directory, &name, token)?);
+        }
         Command::ServiceUnit {
             platform,
             arguments,

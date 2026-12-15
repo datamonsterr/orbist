@@ -498,3 +498,45 @@ fn opt_in_requires_a_device_token_and_survives_restart() {
         matches!(client.call(&edit(1,false)), LocalReply::System1(s) if !s.effective.enabled && s.effective.terse)
     );
 }
+
+#[test]
+fn token_management_reads_stdin_without_echo_or_automatic_activation() {
+    use orbist_engine::execution::{DeviceVault, Vault};
+    use std::{io::Write as _, process::Stdio};
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path();
+    token::provision(state).unwrap();
+    let run = |name: &str, value: Option<&str>| {
+        let mut cmd = std::process::Command::new(env!("CARGO_BIN_EXE_orbist-headless"));
+        cmd.arg("system1-token")
+            .arg("--state")
+            .arg(state)
+            .arg(name)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
+        if value.is_none() {
+            cmd.arg("--remove");
+        }
+        let mut child = cmd.spawn().unwrap();
+        if let Some(value) = value {
+            child
+                .stdin
+                .take()
+                .unwrap()
+                .write_all(value.as_bytes())
+                .unwrap();
+        }
+        let result = child.wait_with_output().unwrap();
+        for stream in [&result.stdout, &result.stderr] {
+            assert!(!String::from_utf8_lossy(stream).contains("private-test-value"));
+        }
+        result.status.success()
+    };
+    assert!(!run("other", Some("private-test-value")));
+    assert!(!run("test-provider", Some("private-test-value\nextra")));
+    assert!(run("test-provider", Some("private-test-value\r\n")));
+    assert!(DeviceVault::new(state).contains("test-provider").unwrap());
+    assert!(run("test-provider", None));
+    assert!(!DeviceVault::new(state).contains("test-provider").unwrap());
+}

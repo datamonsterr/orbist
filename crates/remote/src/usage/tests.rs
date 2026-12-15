@@ -141,3 +141,92 @@ fn zero_input_yields_zero_cache_hit_rate_and_overflow_saturates() {
     assert_eq!(huge.input_tokens, u64::MAX);
     assert_eq!(huge.total_tokens(), u64::MAX);
 }
+
+#[test]
+fn codex_snapshot_tracker_suppresses_duplicates_and_computes_deltas() {
+    let mut tracker = CodexSnapshotTracker::default();
+    let first = CodexUsage {
+        input_tokens: 1000,
+        cached_input_tokens: 400,
+        cache_write_input_tokens: 100,
+        output_tokens: 200,
+        reasoning_output_tokens: 50,
+        total_tokens: Some(1200),
+    };
+    let delta1 = tracker.record_snapshot(Some(first), None);
+    assert_eq!(
+        delta1,
+        Some(TokenCounts {
+            input_tokens: 500,
+            cache_read_tokens: 400,
+            cache_write_tokens: 100,
+            output_tokens: 150,
+            reasoning_tokens: 50,
+        })
+    );
+    assert_eq!(tracker.record_snapshot(Some(first), None), None);
+
+    let second = CodexUsage {
+        input_tokens: 1600,
+        cached_input_tokens: 900,
+        cache_write_input_tokens: 100,
+        output_tokens: 350,
+        reasoning_output_tokens: 80,
+        total_tokens: Some(1950),
+    };
+    let delta2 = tracker.record_snapshot(Some(second), None);
+    assert_eq!(
+        delta2,
+        Some(TokenCounts {
+            input_tokens: 100,
+            cache_read_tokens: 500,
+            cache_write_tokens: 0,
+            output_tokens: 120,
+            reasoning_tokens: 30,
+        })
+    );
+}
+
+#[test]
+fn deduplicate_events_collapses_duplicate_snapshots_and_refuses_estimate_billing() {
+    let events = [
+        SnapshotEvent {
+            provider: "claude".into(),
+            dedup_key: Some("msg-1".into()),
+            event: UsageEvent {
+                tokens: TokenCounts::claude(500, 1000, Some(200), None, None, 100, 0),
+                reported_cost_pico: Some(50),
+                estimated_cost_pico: Some(90),
+            },
+        },
+        SnapshotEvent {
+            provider: "claude".into(),
+            dedup_key: Some("msg-1".into()),
+            event: UsageEvent {
+                tokens: TokenCounts::claude(500, 1000, Some(200), None, None, 180, 0),
+                reported_cost_pico: Some(60),
+                estimated_cost_pico: Some(95),
+            },
+        },
+        SnapshotEvent {
+            provider: "claude".into(),
+            dedup_key: Some("msg-2".into()),
+            event: UsageEvent {
+                tokens: TokenCounts::claude(100, 0, Some(0), None, None, 50, 0),
+                reported_cost_pico: None,
+                estimated_cost_pico: Some(25),
+            },
+        },
+    ];
+    let collapsed = deduplicate_events(&events);
+    assert_eq!(collapsed.len(), 2);
+    let reported_only = aggregate(&collapsed[..1]);
+    assert_eq!(reported_only.billed_cost_pico(), Some(60));
+    assert_eq!(reported_only.tokens.map(|t| t.total_tokens()), Some(1880));
+
+    let mixed = aggregate(&collapsed);
+    assert_eq!(mixed.billed_cost_pico(), None);
+    assert_eq!(mixed.reported_cost_pico, Some(60));
+    assert_eq!(mixed.estimated_cost_pico, Some(25));
+    assert_eq!(mixed.tokens.map(|t| t.total_tokens()), Some(2030));
+}

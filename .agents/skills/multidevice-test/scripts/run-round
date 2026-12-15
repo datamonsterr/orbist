@@ -33,6 +33,7 @@ from lib.budgets import (  # noqa: E402
     classify_error,
     TierBudget,
 )
+from lib.evidence import assertions, component, record_step
 from lib.hosts_client import (  # noqa: E402
     HostCommandError,
     HostsClient,
@@ -40,7 +41,6 @@ from lib.hosts_client import (  # noqa: E402
 )
 from lib.journeys import (  # noqa: E402
     filter_journeys,
-    format_command_preview,
     load_journeys,
     resolve_journey,
 )
@@ -192,158 +192,84 @@ def _substitute_tokens(
     return result
 
 
-def _check_assertions(
-    expect: dict[str, Any],
-    *,
-    exit_code: int,
-    stdout: str,
-    stderr: str,
-) -> tuple[bool, str]:
-    want_rc = expect.get("exit_code", 0)
-    if want_rc is not None and exit_code != want_rc:
-        return False, f"expected exit_code {want_rc}, got {exit_code}"
-    for needle in expect.get("stdout_contains", []):
-        if needle not in stdout:
-            return False, f"stdout missing expected substring: {needle!r}"
-    for forbidden in expect.get("stdout_not_contains", []):
-        if forbidden in stdout:
-            return False, f"stdout contained forbidden substring: {forbidden!r}"
-    for forbidden in expect.get("stderr_not_contains", []):
-        if forbidden in stderr:
-            return False, f"stderr contained forbidden substring: {forbidden!r}"
-    return True, "ok"
-
-
-def _run_step(
-    client: HostsClient,
-    step: dict[str, Any],
-    host_map: dict[str, str],
-    context: dict[str, str],
-    headless_commands: dict[str, list[str]],
-) -> dict[str, Any]:
+def _run_step(client, step, host_map, context, headless_commands):
     action = step["action"]
-    target_role = step.get("host", "coordinator")
-    host = host_map.get(target_role, target_role)
-    timeout = int(step.get("timeout_seconds", 120))
-    expect = step.get("expect", {})
-
+    role = step.get("host", "coordinator")
+    host = "phone" if action == "phone" else host_map.get(role, role)
+    timeout = {"netfault": 60, "install": 300, "collect_logs": 120}.get(
+        action, int(step.get("timeout_seconds", 120)))
+    directory = None
+    tokens = dict(context)
+    if context.get("evidence_dir"):
+        directory = (Path(context["evidence_dir"]) / component(context["journey_id"])
+                     / component(step["id"]) / component(host_map["coordinator"]))
+        directory.mkdir(parents=True, exist_ok=True)
+        tokens["evidence_dir"] = str(directory)
+    argv = _substitute_tokens(step.get("command", step.get("args", [])), tokens)
+    if argv[:1] == ["{headless}"]:
+        argv[:1] = headless_commands.get(host, ["orbist", "--headless"])
+    expect = {k: _substitute_tokens(v, tokens) if isinstance(v, list) else v
+              for k, v in step.get("expect", {}).items()}
+    timestamp = dt.datetime.now(dt.timezone.utc).isoformat()
     started = time.monotonic()
+    failure, reason = None, "ok"
     try:
         if action == "exec":
-            cmd = _substitute_tokens(step["command"], context)
-            if cmd[0] == "{headless}":
-                cmd[:1] = headless_commands.get(host, ["orbist", "--headless"])
-            res = client.exec(host, cmd, timeout=timeout)
-            rc = int(res.get("exit_code", 0))
-            out = str(res.get("stdout", ""))
-            err = str(res.get("stderr", ""))
-            ok, reason = _check_assertions(expect, exit_code=rc, stdout=out, stderr=err)
-            failure = None if ok else classify_error(rc, err + "\n" + out)
-            return {
-                "step_id": step["id"],
-                "host": host,
-                "action": action,
-                "command": format_command_preview(cmd),
-                "status": "pass" if ok else "infra_error" if failure == FAILURE_INFRA else "fail",
-                "failure_class": failure,
-                "reason": reason,
-                "elapsed_seconds": round(time.monotonic() - started, 2),
-                "stdout": out[-4000:],
-                "stderr": err[-2000:],
-            }
-        if action == "netfault":
-            fault_args = _substitute_tokens(step.get("args", []), context)
+            result = client.exec(host, argv, timeout=timeout)
+        elif action == "netfault":
             ttl = int(step.get("ttl", 600))
-            res = client.netfault(host, fault_args, ttl=ttl)
-            return {
-                "step_id": step["id"],
-                "host": host,
-                "action": action,
-                "status": "pass",
-                "failure_class": None,
-                "result": res,
-                "elapsed_seconds": round(time.monotonic() - started, 2),
-            }
-        if action == "phone":
-            phone_args = _substitute_tokens(step.get("args", []), context)
-            res = client.phone(phone_args, timeout=timeout)
-            return {
-                "step_id": step["id"],
-                "host": "phone",
-                "action": action,
-                "status": "pass",
-                "failure_class": None,
-                "result": res,
-                "elapsed_seconds": round(time.monotonic() - started, 2),
-            }
-        if action == "install":
-            manifest_url = context.get("manifest_url", "")
-            scp_dir = Path(context["scp_dir"]) if context.get("scp_dir") else None
-            res = client.install(host, manifest_url, scp_dir=scp_dir)
-            return {
-                "step_id": step["id"],
-                "host": host,
-                "action": action,
-                "status": "pass",
-                "failure_class": None,
-                "result": res,
-                "elapsed_seconds": round(time.monotonic() - started, 2),
-            }
-        if action == "collect_logs":
-            outdir = Path(context["evidence_dir"]) / host / step["id"]
-            outdir.mkdir(parents=True, exist_ok=True)
-            res = client.collect_logs(host, outdir)
-            return {
-                "step_id": step["id"],
-                "host": host,
-                "action": action,
-                "status": "pass",
-                "failure_class": None,
-                "evidence_path": str(outdir),
-                "result": res,
-                "elapsed_seconds": round(time.monotonic() - started, 2),
-            }
-        if action == "human":
-            return {
-                "step_id": step["id"],
-                "host": host,
-                "action": action,
-                "status": "blocked",
-                "failure_class": FAILURE_BLOCKED_HUMAN,
-                "reason": "deferred to batched human checklist",
-                "elapsed_seconds": 0.0,
-            }
-        return {
-            "step_id": step["id"],
-            "host": host,
-            "action": action,
-            "status": "fail",
-            "failure_class": FAILURE_PRODUCT,
-            "reason": f"unsupported action: {action}",
-            "elapsed_seconds": 0.0,
-        }
+            args = argv
+            argv = ["hosts/netfault", host, *args]
+            if args and args[0] != "clear":
+                argv.extend(["--ttl", str(ttl)])
+            result = client.netfault(host, args, ttl=ttl)
+        elif action == "phone":
+            argv = ["hosts/phone", *argv]
+            result = client.phone(argv[1:], timeout=timeout)
+        elif action == "install":
+            url = context.get("manifest_url", "")
+            scp = Path(context["scp_dir"]) if context.get("scp_dir") else None
+            argv = ["hosts/install", host, url] + (["--scp", str(scp)] if scp else [])
+            result = client.install(host, url, scp_dir=scp)
+        elif action == "collect_logs":
+            argv = ["hosts/collect-logs", host, str(directory)]
+            result = client.collect_logs(host, directory)
+        elif action == "human":
+            argv = [step["description"]]
+            failure, reason = FAILURE_BLOCKED_HUMAN, "deferred to batched human checklist"
+            result = {"exit_code": None}
+        else:
+            failure, reason = FAILURE_PRODUCT, f"unsupported action: {action}"
+            result = {"exit_code": None}
+        result.setdefault("exit_code", 0)
     except ToolingMissingError as exc:
-        return {
-            "step_id": step["id"],
-            "host": host,
-            "action": action,
-            "status": "blocked",
-            "failure_class": FAILURE_BLOCKED_TOOLING,
-            "reason": str(exc),
-            "elapsed_seconds": round(time.monotonic() - started, 2),
-        }
+        failure, reason = FAILURE_BLOCKED_TOOLING, str(exc)
+        result = {"exit_code": None}
     except HostCommandError as exc:
-        return {
-            "step_id": step["id"],
-            "host": host,
-            "action": action,
-            "status": "infra_error" if exc.failure_class == FAILURE_INFRA else "fail",
-            "failure_class": exc.failure_class,
-            "reason": str(exc),
-            "stdout": exc.stdout[-2000:],
-            "stderr": exc.stderr[-2000:],
-            "elapsed_seconds": round(time.monotonic() - started, 2),
-        }
+        failure, reason = exc.failure_class, str(exc)
+        result = {"exit_code": exc.exit_code, "stdout": exc.stdout, "stderr": exc.stderr}
+
+    rc = result["exit_code"]
+    out, err = str(result.get("stdout", "")), str(result.get("stderr", ""))
+    checks = assertions(expect, rc, out, err)
+    for check in checks:
+        if not check["ok"] and not failure:
+            failure, reason = classify_error(rc, err + "\n" + out), check["why"]
+    status = {None: "pass", FAILURE_INFRA: "infra_error", FAILURE_PRODUCT: "fail"}.get(failure, "blocked")
+    return record_step(step, host, host_map, context, argv, timestamp, timeout, result,
+                       round(time.monotonic() - started, 2), status, failure, reason, checks, directory)
+
+
+def _open_pr(branch):
+    try:
+        proc = subprocess.run(
+            ["gh", "pr", "list", "--state", "open", "--head", branch, "--json", "number"],
+            cwd=SKILL_DIR, capture_output=True, text=True, check=True, timeout=20)
+        matches = json.loads(proc.stdout)
+        return matches[0]["number"] if matches else None
+    except (OSError, subprocess.SubprocessError, ValueError, KeyError):
+        _log("Could not detect an open PR for this branch.")
+        return None
 
 
 def _common_first_failure(journeys: list[dict[str, Any]]) -> bool:
@@ -382,7 +308,7 @@ def _batch_human_journeys(
     ]
     for j in human_journeys:
         checklist_lines.append(f"- [{j['id']}] {j['title']} (cases: {', '.join(j['spec_cases'])})")
-        for step in j["steps"]:
+        for step in j["_resolved_steps"]:
             if step["action"] == "human":
                 checklist_lines.append(f"    * {step['id']}: {step['description']}")
     checklist = "\n".join(checklist_lines)
@@ -728,6 +654,7 @@ def main(argv: list[str] | None = None) -> int:
                 step_results: list[dict[str, Any]] = []
                 journey_status = "pass"
                 context = {
+                    "journey_id": p["id"],
                     "seed": seed,
                     "canary": canary,
                     "manifest_url": manifest_url,
@@ -739,6 +666,10 @@ def main(argv: list[str] | None = None) -> int:
                     "witness": rot["witness"],
                 }
                 for step in p["_resolved_steps"]:
+                    role = step.get("host", "coordinator")
+                    host = rot.get(role, role)
+                    context["host_os"] = next((h["os"] for h in hosts_info if h["name"] == host and h.get("os")),
+                                              "android" if host == "phone" else "unknown")
                     sres = _run_step(client, step, rot, context, headless_commands)
                     step_results.append(sres)
                     if sres["status"] != "pass":
@@ -809,7 +740,7 @@ def main(argv: list[str] | None = None) -> int:
         {
             "round_id": ts,
             "date": date_str,
-            "pr_number": args.pr,
+            "pr_number": args.pr or _open_pr(args.branch),
             "branch": args.branch,
             "sha": sha,
             "source_dir": str(checkout_dir),

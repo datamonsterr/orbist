@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import html
+import shlex
 import json
 import re
 import subprocess
@@ -19,6 +21,7 @@ FINGERPRINT_COMMENT_RE = re.compile(
 DEFAULT_LABEL_COLORS: dict[str, str] = {
     "bug": "d73a4a",
     "ux": "a2eeef",
+    "docs": "0075ca",
     "needs-decision": "fbca04",
     "partial": "d4c5f9",
     "multidevice-test": "0e8a16",
@@ -56,94 +59,277 @@ def build_round_title(round_data: dict[str, Any]) -> str:
     return f"Round {date_str} @ {sha} ({target}){partial_tag}"
 
 
-def build_round_body(round_data: dict[str, Any], canaries: list[str]) -> str:
-    """Build the markdown body for the per-round sub-issue."""
-    date_str = round_data.get("date", "unknown")
-    sha = round_data.get("sha", "unknown")
-    pr_number = round_data.get("pr_number")
-    branch = round_data.get("branch", "unknown")
-    target = f"PR #{pr_number} (`{branch}`)" if pr_number else f"branch `{branch}`"
-    tier = round_data.get("tier", "both")
-    coordinator = round_data.get("coordinator", "unassigned")
-    overall = round_data.get("overall_result", "unknown")
-    partial = bool(round_data.get("partial", False))
+BODY_LIMIT = 65_536
+SECTIONS = ("Failed", "Blocked / infra", "Passed", "Not implemented / stale")
 
-    lines = [
-        f"## Multi-device test round — {date_str}",
+
+def _body(lines, canaries):
+    """Reserve space for links, headings and fingerprints before allocating excerpts."""
+    clean = [redact_text(line, canaries) for line in lines]
+    for limit in (4000, 1500, 500, 200, 80, 32):
+        body = "\n".join(
+            line if len(line) <= limit or line.startswith(("[", "![", "#", "<", "**"))
+            else "…" + line[-limit:] for line in clean
+        )
+        if len(body) <= BODY_LIMIT:
+            return body
+    # Exceptional rounds with more steps than fit even without stream excerpts.
+    essential = list(dict.fromkeys(line for line in clean if line.startswith(
+        ("## ", "### ", "[", "![", "<!--", "Issues "))))
+    body = "\n".join(["Excerpts omitted due to GitHub's issue size limit.", *essential])
+    if len(body) > BODY_LIMIT:
+        raise ValueError("Evidence links alone exceed GitHub's issue size limit")
+    return body
+
+
+def _step_input_lines(step, journey, *, include_heading=True):
+    inputs = step.get("input", {})
+    output = step.get("output", step.get("result", step))
+    argv = inputs.get("argv") or step.get("command") or step.get("action", "unknown")
+    if isinstance(argv, list):
+        argv = shlex.join(argv)
+    if step.get("action") == "install" and not inputs and output.get("manifest_url"):
+        argv = f"hosts/install {step.get('host')} {output['manifest_url']}"
+    host = inputs.get("host", step.get("host", "unknown"))
+    context = [f"host={host}", f"coordinator={inputs.get('coordinator', journey.get('coordinator', '?'))}"]
+    for key in ("os", "user", "cwd", "timestamp", "timeout_seconds", "rotation", "env_keys"):
+        if key in inputs:
+            context.append(f"{key}={inputs[key]}")
+    lines = ["**Input context**"] if include_heading else []
+    lines.extend([" · ".join(context), "```sh", str(argv), "```"])
+    return lines
+
+
+def _step_output_lines(step, *, include_heading=True):
+    output = step.get("output", step.get("result", step))
+    rc = output.get("exit_code")
+    if rc is None:
+        match = re.search(r"exit (\d+)", step.get("reason", ""))
+        rc = match[1] if match else 0 if step.get("status") == "pass" else "unknown"
+    elapsed = output.get("duration_seconds", step.get("elapsed_seconds", "?"))
+    header = f"**Output evidence** · exit {rc} · {elapsed}s" if include_heading else f"exit {rc} · {elapsed}s"
+    lines = [header]
+    for check in output.get("assertions", []):
+        lines.append(f"- {check['rule']} {check.get('expected', '')!r} — {check['why']}")
+    for stream in ("stdout", "stderr"):
+        value = output.get(stream + "_tail", output.get(stream, ""))
+        if value:
+            lines.extend([stream, "```text", value.rstrip().replace("```", "``\u200b`"), "```"])
+    if step.get("reason") and step["reason"] != "ok" and not output.get("stderr_tail", output.get("stderr")):
+        lines.append(step["reason"])
+    lines.extend(step.get("links", []))
+    return lines
+
+
+def _step_lines(step, journey):
+    return [
         "",
-        f"- **Target**: {target} @ `{sha}`",
-        f"- **Tier**: `{tier}`",
-        f"- **Coordinator**: `{coordinator}`",
-        f"- **Partial**: `{'yes' if partial else 'no'}`",
-        f"- **Overall result**: `{overall}`",
+        f"**{step.get('step_id', '?')}** · {step.get('status', '?')}",
+        *_step_input_lines(step, journey),
+        *_step_output_lines(step),
     ]
+
+
+def _normalize_explorer_goals(round_data):
+    raw = round_data.get("explorer") if round_data.get("explorer") is not None else round_data.get("explore")
+    goals = []
+    if isinstance(raw, dict):
+        for goal_id, item in raw.items():
+            if isinstance(item, dict):
+                goals.append(dict(item, goal=str(item.get("goal") or item.get("id") or goal_id)))
+    elif isinstance(raw, list):
+        for idx, item in enumerate(raw):
+            if isinstance(item, dict):
+                goals.append(dict(item, goal=str(item.get("goal") or item.get("id") or f"goal-{idx + 1}")))
+    return goals
+
+
+def _explorer_lines(goal):
+    hosts = goal.get("hosts")
+    host_str = ", ".join(hosts) if isinstance(hosts, list) else str(hosts or "unspecified")
+    context = [f"mode=explorer", f"goal={goal['goal']}", f"hosts={host_str}"]
+    if goal.get("tier"):
+        context.append(f"tier={goal['tier']}")
+    lines = [
+        "",
+        "**Input context**",
+        " · ".join(context),
+        f"**Output evidence** · status {goal.get('status', 'unknown')} · "
+        f"{goal.get('steps_taken', '?')} steps · {goal.get('time_to_goal_s', '?')}s",
+    ]
+    for item in goal.get("friction", []):
+        if isinstance(item, dict):
+            sev = item.get("severity", "info")
+            kind = item.get("kind", "ux")
+            title = item.get("title", "Untitled friction")
+            detail = item.get("what_happened", "")
+            expected = item.get("expected", "")
+            line = f"- [{kind}/{sev}] {title}"
+            if detail:
+                line += f": {detail}"
+            if expected:
+                line += f" (expected: {expected})"
+            lines.append(line)
+    if goal.get("transcript") and not goal.get("links"):
+        lines.append(f"Transcript: `{goal['transcript']}`")
+    lines.extend(goal.get("links", []))
+    return lines
+
+
+def _section(journey, refs):
+    status = journey.get("status")
+    if status in ("not-implemented", "stale"):
+        return SECTIONS[3]
+    if status in ("pass", "passed"):
+        return SECTIONS[2]
+    if refs or (status in ("fail", "failed") and not _is_infra(journey)):
+        return SECTIONS[0]
+    return SECTIONS[1]
+
+
+def build_round_body(round_data, canaries, actions=()):
+    sections = {key: [] for key in SECTIONS}
+    passed_steps = []
+    for j in round_data.get("journeys", []):
+        refs = [a["issue_ref"] for a in actions if a["journey_id"] == j["id"]
+                and (not a.get("tier") or a["tier"] == j.get("tier"))]
+        section = _section(j, refs)
+        steps = j.get("steps", [])
+        if section != "Passed":
+            passed = [s for s in steps if s.get("status") == "pass"]
+            if passed:
+                passed_steps.append(("journey", j, passed, []))
+            steps = [s for s in steps if s.get("status") != "pass"]
+        sections[section].append(("journey", j, steps, refs))
+
+    explorer_counts = {key: 0 for key in SECTIONS[:3]}
+    for goal in _normalize_explorer_goals(round_data):
+        refs = [a["issue_ref"] for a in actions if a.get("goal") == goal["goal"]
+                or a.get("journey_id") == goal["goal"]]
+        status = goal.get("status", "blocked")
+        if status in ("pass", "passed"):
+            section = SECTIONS[2]
+        elif refs or status in ("fail", "failed"):
+            section = SECTIONS[0]
+        else:
+            section = SECTIONS[1]
+        explorer_counts[section] += 1
+        sections[section].append(("explorer", goal, [], refs))
+
+    pr_num = round_data.get("pr_number")
+    branch = round_data.get("branch")
+    target = f"PR #{pr_num}" + (f" (`{branch}`)" if branch else "") if pr_num else f"`{branch or 'PR head'}`"
+    lines = [f"## {build_round_title(round_data)}", "",
+             f"- **Target**: {target} @ `{round_data.get('sha')}`",
+             f"- **Tier**: {round_data.get('tier')} · **Coordinator**: {round_data.get('coordinator')}",
+             f"- **Partial**: {'yes' if round_data.get('partial') else 'no'} · **Overall result**: {round_data.get('overall_result')}",
+             "- **Journeys**: " + " · ".join(
+                 f"{key} {sum(1 for kind, *_ in items if kind == 'journey')}" for key, items in sections.items()
+             )]
+    if any(explorer_counts.values()):
+        lines.append("- **Explorer**: " + " · ".join(f"{key} {count}" for key, count in explorer_counts.items()))
     if round_data.get("budget_stop_reason"):
         lines.append(f"- **Budget stop**: {round_data['budget_stop_reason']}")
+    for key, items in sections.items():
+        lines.extend(["", "### " + key])
+        render_items = list(items) + (passed_steps if key == "Passed" else [])
+        if not render_items:
+            lines.append("None")
+        for kind, entry, steps, refs in render_items:
+            if kind == "explorer":
+                title = f"Explorer: {entry['goal']} · {entry.get('status', 'unknown')} · {entry.get('steps_taken', '?')} steps"
+                if key == "Passed":
+                    lines.extend(["", f"<details><summary>{html.escape(title)}</summary>", ""])
+                else:
+                    lines.extend(["", "#### " + title])
+                if refs:
+                    lines.append("Issues " + ", ".join(refs))
+                lines.extend(_explorer_lines(entry))
+                if key == "Passed":
+                    lines.extend(["", "</details>"])
+                continue
+            j = entry
+            title = f"{j['id']} {j.get('title', '')} · {', '.join(j.get('spec_cases', []))} · {j.get('tier', '-')} · {j.get('coordinator', '-')}"
+            if key == "Passed":
+                if j.get("status") not in ("pass", "passed"):
+                    title += " (passed steps only)"
+                lines.extend(["", f"<details><summary>{html.escape(title)}</summary>", ""])
+            else:
+                lines.extend(["", "#### " + title])
+            if refs:
+                lines.append("Issues " + ", ".join(refs))
+            if not steps or key != "Passed":
+                lines.append(j.get("summary", ""))
+            for step in steps:
+                lines.extend(_step_lines(step, j))
+            if key == "Passed":
+                lines.extend(["", "</details>"])
+    return _body(lines, canaries)
 
-    lines.extend(["", "### Per-case summary", "", "| Case | Status | Journeys |", "| --- | --- | --- |"])
-    case_summary = round_data.get("case_summary", {})
-    if case_summary:
-        for case_id in sorted(case_summary.keys()):
-            entry = case_summary[case_id]
-            jids = ", ".join(entry.get("journeys", []))
-            lines.append(f"| {case_id} | `{entry.get('status', 'unknown')}` | {jids} |")
-    else:
-        lines.append("| (none) | - | - |")
 
-    lines.extend(["", "### Journeys tested", "", "| Journey | Cases | Tier | Status | Notes |", "| --- | --- | --- | --- | --- |"])
-    for j in round_data.get("journeys", []):
-        cases = ", ".join(j.get("spec_cases", []))
-        lines.append(
-            f"| {j.get('id')} | {cases} | {j.get('tier', '-')} | `{j.get('status', 'unknown')}` | {j.get('summary', '')} |"
-        )
-
-    return redact_text("\n".join(lines), canaries)
-
-
-def build_finding_body(finding: dict[str, Any], canaries: list[str]) -> tuple[str, str]:
-    """Build the bug/ux sub-issue markdown body + fingerprint."""
+def build_finding_body(finding, canaries, matches=(), prefix=""):
     fp = compute_fingerprint(finding)
-    evidence_lines = finding.get("evidence", [])
-    if isinstance(evidence_lines, list):
-        evidence_block = "\n".join(str(x) for x in evidence_lines)
+    evidence = finding.get("evidence", [])
+    if isinstance(evidence, list):
+        evidence = "\n".join(map(str, evidence))
+    lines = []
+    if prefix:
+        lines.append(prefix)
+    lines.append(f"**Case**: {finding.get('case', 'unknown')}")
+    if finding.get("journey_id"):
+        lines.append(f"**Journey**: {finding['journey_id']}")
+    elif finding.get("goal"):
+        lines.append(f"**Explorer goal**: {finding['goal']}")
     else:
-        evidence_block = str(evidence_lines)
+        lines.append("**Journey**: unknown")
+    tested = [str(finding.get("what_was_tested", finding.get("title", "")))]
+    if finding.get("what_happened"):
+        tested.append(f"What happened: {finding['what_happened']}")
+    if finding.get("expected"):
+        tested.append(f"Expected: {finding['expected']}")
+    lines.extend(["", "### What was tested", *tested, "", "### Input context"])
 
-    body = "\n".join(
-        [
-            f"**Case**: {finding.get('case', 'unknown')}",
-            f"**Journey**: {finding.get('journey_id', 'unknown')}",
-            "",
-            "### What was tested",
-            str(finding.get("what_was_tested", "Not provided.")),
-            "",
-            "### Repro",
-            str(finding.get("repro", "Not provided.")),
-            "",
-            "### Evidence",
-            "```text",
-            evidence_block or "(no log lines attached)",
-            "```",
-            "",
-            "### Root cause",
-            str(finding.get("root_cause", "TBD (triage pending)")),
-            "",
-            "### Proposed fix",
-            str(finding.get("proposed_fix", "TBD (triage pending)")),
-            "",
-            "### Verify",
-            str(finding.get("verify", "Rerun failed journey via scripts/run-round --rerun-failed")),
-            "",
-            f"<!-- multidevice-test-fingerprint: {fp} -->",
-        ]
-    )
-    return redact_text(body, canaries), fp
+    has_input = False
+    for j in matches:
+        lines.append(f"Tier {j.get('tier', '-')} · coordinator {j.get('coordinator', '-')}")
+        has_input = True
+        for step in j.get("steps", []):
+            lines.append(f"**{step.get('step_id', '?')}** · {step.get('status', '?')}")
+            lines.extend(_step_input_lines(step, j, include_heading=False))
+    if not has_input:
+        ctx_parts = []
+        for key in ("goal", "host", "tier", "coordinator", "step_id"):
+            if finding.get(key):
+                ctx_parts.append(f"{key}={finding[key]}")
+        lines.append(" · ".join(ctx_parts) if ctx_parts else "Not recorded.")
+
+    lines.extend(["", "### Repro", str(finding.get("repro", "Not provided.")), "", "### Output evidence"])
+    if evidence:
+        lines.extend(["```text", str(evidence), "```"])
+    for j in matches:
+        for step in j.get("steps", []):
+            lines.append(f"**{step.get('step_id', '?')}** · {step.get('status', '?')}")
+            lines.extend(_step_output_lines(step, include_heading=False))
+    if finding.get("links"):
+        lines.extend(finding["links"])
+    elif finding.get("evidence_refs"):
+        for ref in finding["evidence_refs"]:
+            lines.append(f"- `{ref}`")
+    if not evidence and not matches and not finding.get("links") and not finding.get("evidence_refs"):
+        lines.extend(["```text", "(no additional lines)", "```"])
+
+    lines.extend(["", "### Root cause", str(finding.get("root_cause", "TBD (triage pending)")),
+                  "", "### Proposed fix", str(finding.get("proposed_fix", "TBD (triage pending)")),
+                  "", "### Verify", str(finding.get("verify", "Rerun failed journey via scripts/run-round --rerun-failed")),
+                  "", f"<!-- multidevice-test-fingerprint: {fp} -->"])
+    return _body(lines, canaries), fp
 
 
 def labels_for_finding(finding: dict[str, Any], *, partial: bool = False) -> list[str]:
     """Compute required GitHub labels for a bug/ux finding."""
     kind = str(finding.get("kind", "bug")).lower()
-    labels = ["multidevice-test", "ux" if kind == "ux" else "bug"]
+    kind_label = "ux" if kind == "ux" else "docs" if kind == "docs" else "bug"
+    labels = ["multidevice-test", kind_label]
     case_id = str(finding.get("case", "")).strip().lower()
     if case_id:
         labels.append(case_id)
@@ -175,6 +361,12 @@ def build_pr_summary_comment(
     if round_data.get("partial"):
         lines.append("- **Note**: Partial round (`--partial`).")
 
+    failed = [j["id"] for j in round_data.get("journeys", []) if j.get("status") in ("fail", "failed")]
+    failed.extend(
+        f"explorer:{g['goal']}" for g in _normalize_explorer_goals(round_data)
+        if g.get("status") in ("fail", "failed")
+    )
+    lines.append("- **Failed**: " + (", ".join(failed) or "none"))
     if finding_actions:
         lines.extend(["", "### Issues filed / updated"])
         for action in finding_actions:
@@ -194,7 +386,7 @@ def build_pr_summary_comment(
         for pr in fix_prs:
             lines.append(f"- {pr}")
 
-    return redact_text("\n".join(lines), canaries)
+    return _body(lines, canaries)
 
 
 def _is_infra(result: dict[str, Any]) -> bool:
@@ -231,24 +423,19 @@ def build_report_plan(
         required_labels.add("partial")
 
     round_title = redact_text(build_round_title(round_data), canaries)
-    round_body = build_round_body(round_data, canaries)
     round_labels = ["multidevice-test"] + (["partial"] if partial else [])
 
     finding_plans: list[dict[str, Any]] = []
     for finding in round_data.get("findings", []):
+        matches = [j for j in round_data.get("journeys", [])
+                   if j.get("id") == finding.get("journey_id")
+                   and (not finding.get("tier") or j.get("tier") == finding["tier"])]
         if finding.get("failure_class") != FAILURE_PRODUCT:
-            if _is_infra(finding):
-                continue
-            matches = [
-                journey for journey in round_data.get("journeys", [])
-                if journey.get("id") == finding.get("journey_id")
-                and (not finding.get("tier") or journey.get("tier") == finding["tier"])
-            ]
-            if any(map(_is_infra, matches)) and not any(
+            if _is_infra(finding) or (any(map(_is_infra, matches)) and not any(
                 j.get("status") in ("fail", "failed") and not _is_infra(j) for j in matches
-            ):
+            )):
                 continue
-        body, fp = build_finding_body(finding, canaries)
+        body, fp = build_finding_body(finding, canaries, matches)
         labels = labels_for_finding(finding, partial=partial)
         required_labels.update(labels)
         title = redact_text(
@@ -258,12 +445,7 @@ def build_report_plan(
 
         if fp in existing_by_fp:
             matched = existing_by_fp[fp]
-            comment_body = redact_text(
-                f"Still reproduces in {round_title}.\n\nEvidence:\n```text\n"
-                + "\n".join(str(x) for x in finding.get("evidence", []))
-                + "\n```",
-                canaries,
-            )
+            comment_body, _ = build_finding_body(finding, canaries, matches, f"Still reproduces in {round_title}.\n")
             finding_plans.append(
                 {
                     "action": "comment_existing",
@@ -294,6 +476,12 @@ def build_report_plan(
                     "link_payload": {"sub_issue_id": "<child_numeric_issue_id>"},
                 }
             )
+
+        finding_plans[-1].update(
+            journey_id=finding.get("journey_id"),
+            goal=finding.get("goal"),
+            tier=finding.get("tier"),
+        )
 
     label_plans = [
         {
@@ -327,7 +515,7 @@ def build_report_plan(
         "create_endpoint": f"POST /repos/{repo}/issues",
         "create_payload": {
             "title": round_title,
-            "body": round_body,
+            "body": build_round_body(round_data, canaries, finding_plans),
             "labels": round_labels,
         },
         "link_to_parent_endpoint": f"POST /repos/{repo}/issues/<parent_issue_number>/sub_issues",
@@ -499,6 +687,13 @@ def execute_report_plan(
                     "issue_ref": f"#{child_num}",
                 }
             )
+
+    if executed_findings:
+        for action, executed in zip(plan["findings"], executed_findings):
+            action["issue_ref"] = executed["issue_ref"]
+        linked = build_round_body(round_data, canaries, plan["findings"])
+        if linked != plan["round_issue"]["create_payload"]["body"]:
+            _gh_api(f"repos/{repo}/issues/{round_number}", method="PATCH", payload={"body": linked})
 
     # 5. One PR summary comment
     pr_comment_url = None

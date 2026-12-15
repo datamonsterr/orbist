@@ -31,6 +31,7 @@ class RoundTests(unittest.TestCase):
         with (
             tempfile.TemporaryDirectory() as tmp,
             mock.patch.dict(main.__globals__, STATE_DIR=Path(tmp),
+                            _open_pr=mock.Mock(return_value=None),
                             HostsClient=mock.Mock(return_value=client),
                             evaluate_readiness=mock.Mock(return_value=readiness),
                             _git_sha=mock.Mock(return_value="abc")),

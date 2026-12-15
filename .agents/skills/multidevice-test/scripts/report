@@ -12,6 +12,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
+from lib.evidence import prepare_artifacts, publish
 from lib.reporting import build_report_plan, execute_report_plan  # noqa: E402
 
 
@@ -62,6 +63,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         action="store_true",
         help="Print planned GitHub API payloads without calling GitHub.",
     )
+    parser.add_argument("--no-publish", action="store_true", help="Skip artifact upload.")
     return parser.parse_args(argv)
 
 
@@ -71,6 +73,7 @@ def main(argv: list[str] | None = None) -> int:
     repo = args.repo or detect_repo()
 
     if args.dry_run:
+        prepare_artifacts(round_data, args.round_json.parent, repo)
         existing = []
         if args.existing_issues_json:
             existing = json.loads(args.existing_issues_json.read_text(encoding="utf-8"))
@@ -78,6 +81,8 @@ def main(argv: list[str] | None = None) -> int:
         print(json.dumps(plan, indent=2))
         return 0
 
+    if not args.no_publish:
+        publish(round_data, args.round_json.parent, repo, SCRIPT_DIR.parent / "state")
     result = execute_report_plan(round_data, repo=repo)
     print(json.dumps(result, indent=2))
     return 0

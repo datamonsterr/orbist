@@ -268,7 +268,6 @@ async fn isolate_late_attempt_output() -> Result<(), Box<dyn std::error::Error>>
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N02-E23"]
 async fn recheck_checkpoint_destination() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("left", Role::Worker), ("right", Role::Worker)]).await?;
     sim.act("home", Action::Start("t", "left"))?;

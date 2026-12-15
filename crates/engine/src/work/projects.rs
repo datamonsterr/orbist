@@ -10,7 +10,10 @@ use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
 use super::{instructions, intake};
-use crate::journal;
+use crate::{
+    execution::{Blocked, check_destination},
+    journal,
+};
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Project {
@@ -248,7 +251,7 @@ pub fn start_task(
         .map_err(|_| ReplicaError::Unreplicated)
 }
 
-pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Refusal> {
+pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Blocked> {
     let (prior, latest) = home
         .assignments()
         .filter(|(attempt, _)| attempt.task_id == *task)
@@ -265,7 +268,10 @@ pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Res
         task_id: task.clone(),
         attempt_id: AttemptId((latest + 1_u64).to_string()),
     };
-    home.supersede(&prior.ok_or(Refusal::OutOfScope)?, worker, next, &[])
+    let prior = prior.ok_or(Refusal::OutOfScope)?;
+    check_destination(home, worker)?;
+    home.supersede(&prior, worker, next, &[])?;
+    Ok(())
 }
 
 fn task_project(home: &Coordinator, task: &TaskId) -> Result<Option<ProjectId>, ReplicaError> {

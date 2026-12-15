@@ -442,6 +442,11 @@ impl Coordinator {
         })
     }
 
+    #[must_use]
+    pub fn member_name(&self, node: &NodeKey) -> Option<&str> {
+        self.members.get(node).map(|member| member.name.as_str())
+    }
+
     pub(crate) fn workers(&self) -> Vec<(NodeKey, String)> {
         self.members
             .iter()

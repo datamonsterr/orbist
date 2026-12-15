@@ -134,6 +134,10 @@ fn main() -> ExitCode {
         .collect::<Vec<_>>()
         .as_slice()
     {
+        ["--version"] => {
+            println!("orbist {}", env!("CARGO_PKG_VERSION"));
+            ExitCode::SUCCESS
+        }
         [] => match live::data_dir().and_then(|folder| Home::open(&folder)) {
             Ok(home) => {
                 run_window(home);
@@ -147,7 +151,9 @@ fn main() -> ExitCode {
         #[cfg(feature = "snapshot")]
         ["--snapshot", state, output, width, height] => snapshot(state, output, width, height),
         _ => {
-            eprintln!("Usage: orbist [--snapshot <state> <output.png> <width> <height>]");
+            eprintln!(
+                "Usage: orbist [--version | --snapshot <state> <output.png> <width> <height>]"
+            );
             ExitCode::FAILURE
         }
     }

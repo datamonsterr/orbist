@@ -1,8 +1,13 @@
 {
   "id": "J12",
   "title": "Desktop UI/UX walk (GPUI stage, keyboard, cards, rails, Devices)",
-  "spec_cases": ["I02", "N01"],
-  "tiers": ["real"],
+  "spec_cases": [
+    "I02",
+    "N01"
+  ],
+  "tiers": [
+    "real"
+  ],
   "required_commands": [
     "orbist"
   ],
@@ -10,14 +15,14 @@
   "timeout_seconds": 300,
   "steps": [
     {
-      "id": "snapshot-main-stage",
+      "id": "snapshot-main",
       "action": "exec",
       "host": "thinkbook",
-      "description": "Capture main stage snapshot at rest (collapsed rails, pinned Global tab, one composer).",
+      "description": "Capture main stage at rest.",
       "command": [
-        "orbist",
-        "discover:--snapshot",
-        "main",
+        "{snapshot_bin}",
+        "--snapshot",
+        "main-rest",
         "{evidence_dir}/j12-main.png",
         "1440",
         "900"
@@ -28,17 +33,52 @@
       "timeout_seconds": 60
     },
     {
-      "id": "snapshot-cards-and-devices",
+      "id": "snapshot-cards",
       "action": "exec",
       "host": "thinkbook",
-      "description": "Capture card stack and Settings -> Devices snapshots for UX review against design/gpui-redesign/design.md.",
+      "description": "Capture the card stack.",
       "command": [
-        "orbist",
-        "discover:--snapshot",
-        "devices",
+        "{snapshot_bin}",
+        "--snapshot",
+        "stack-open",
+        "{evidence_dir}/j12-cards.png",
+        "1440",
+        "900"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "snapshot-devices",
+      "action": "exec",
+      "host": "thinkbook",
+      "description": "Capture Settings → Devices.",
+      "command": [
+        "{snapshot_bin}",
+        "--snapshot",
+        "settings-devices",
         "{evidence_dir}/j12-devices.png",
         "1440",
         "900"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "live-desktop",
+      "action": "exec",
+      "host": "thinkbook",
+      "description": "Capture the installed desktop on Wayland.",
+      "command": [
+        "{hosts_dir}/screenshot",
+        "thinkbook",
+        "{evidence_dir}/j12-live.png",
+        "--mode",
+        "live"
       ],
       "expect": {
         "exit_code": 0

@@ -21,7 +21,8 @@ from lib.autopilot import (  # noqa: E402
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="scripts/autopilot",
-        description="Inspect a multi-device test round and print next actions as JSON.",
+        description="Inspect a multi-device test round and print next actions as JSON. "
+        "Stop on waiting (see reasons) or done.",
     )
     parser.add_argument(
         "--round-dir",

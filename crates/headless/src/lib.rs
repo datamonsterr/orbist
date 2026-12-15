@@ -57,11 +57,22 @@ pub fn start_with_cloud(
     arguments: impl IntoIterator<Item = OsString>,
     open_cloud: OpenCloud,
 ) -> ExitCode {
-    let arguments: Vec<OsString> = arguments.into_iter().collect();
+    let mut arguments: Vec<OsString> = arguments.into_iter().collect();
+    let standalone = service_prefix.is_empty();
+    let service_prefix = if standalone && arguments.get(1).is_some_and(|arg| arg == "--headless") {
+        arguments.remove(0);
+        arguments[0] = "orbist --headless".into();
+        if arguments.len() == 1 {
+            arguments.push("coordinator".into());
+        }
+        &["--headless"][..]
+    } else {
+        service_prefix
+    };
     if let Some(code) = dispatch(&arguments, None) {
         return code;
     }
-    let restart = update::Restart::new(service_prefix, &arguments);
+    let restart = update::Restart::new(service_prefix, &arguments, standalone);
     let cli = args::Cli::parse_from(arguments);
     let ran = tokio::runtime::Builder::new_multi_thread()
         .enable_all()

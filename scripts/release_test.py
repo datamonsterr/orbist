@@ -55,17 +55,17 @@ class ReleaseTest(unittest.TestCase):
             self.assertIn(f"orbist-{version}/Cargo.lock", source.getnames())
 
     def test_archives(self):
-        targets = json.loads((DIST / "update-manifest.json").read_text())["artifacts"]
+        manifest = json.loads((DIST / "update-manifest.json").read_text())
+        targets = manifest["artifacts"]
         if os.environ["BINARIES"] != "success":
             self.assertEqual(targets, [])
             return
-        self.assertEqual(len(targets), 6)
-        self.assertEqual({(t["os"], t["arch"]) for t in targets},
-                         {(os_name, arch) for os_name in ("macos", "windows", "linux")
-                          for arch in ("arm64", "x86_64")})
+        from scripts.package_test import TARGETS
+        self.assertCountEqual([(t["os"], t["arch"], t["kind"]) for t in targets], TARGETS)
         for target in targets:
             self.assertTrue(target["url"].startswith("https://"))
             archive = DIST / target["url"].split("/")[-1]
+            target["url"] = archive.resolve().as_uri()
             self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), target["sha256"])
             if target["os"] == "windows":
                 with zipfile.ZipFile(archive) as package:
@@ -75,3 +75,18 @@ class ReleaseTest(unittest.TestCase):
                 with tarfile.open(archive, "r:gz") as package:
                     self.assertEqual(package.getnames(), ["orbist"])
                     self.assertTrue(package.getmember("orbist").isfile())
+
+        with tempfile.TemporaryDirectory() as home:
+            local = Path(home) / "manifest.json"
+            local.write_text(json.dumps(manifest))
+            subprocess.run(["sh", "packaging/install/install.sh", "--yes", "--headless",
+                            "--channel", manifest["channel"], "--version", manifest["version"]],
+                           env=dict(os.environ, HOME=home, ORBIST_MANIFEST_URL=local.as_uri()), check=True)
+            binary = Path(home) / ".local/bin/orbist"
+            libs = subprocess.check_output(["ldd", binary], text=True)
+            self.assertNotRegex(libs, r"(?i)lib(x11|xcb|xkb|wayland)")
+            help_text = subprocess.check_output([binary, "--headless", "--help"], text=True)
+            self.assertIn("coordinator", help_text)
+            unit = subprocess.check_output([binary, "--headless", "service-unit", "--platform",
+                                            "linux", "coordinator"], text=True)
+            self.assertIn('" "--headless" "coordinator"', unit)

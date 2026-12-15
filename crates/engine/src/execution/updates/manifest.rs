@@ -28,8 +28,18 @@ pub struct Change {
     pub docs_pages: Vec<String>,
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ArtifactKind {
+    #[default]
+    Desktop,
+    Headless,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Artifact {
+    #[serde(default)]
+    pub kind: ArtifactKind,
     pub os: String,
     pub arch: String,
     pub url: String,

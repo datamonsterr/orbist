@@ -3,8 +3,8 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::{
-    Drain, InstallError, InstallStep, Rejection, ReleaseChannel, UpdateError, UpdateHost, load,
-    manifest::release_version, offer_release, save, update_now, verify::verify,
+    ArtifactKind, Drain, InstallError, InstallStep, Rejection, ReleaseChannel, UpdateError,
+    UpdateHost, load, manifest::release_version, offer_release, save, update_now, verify::verify,
 };
 
 const QUORUM_NEEDED: &str = "restarting it would lose quorum";
@@ -81,6 +81,10 @@ impl<H: UpdateHost, P: Peers> UpdateHost for Watched<'_, H, P> {
 
     fn target(&self) -> (String, String) {
         self.host.target()
+    }
+
+    fn artifact_kind(&self) -> ArtifactKind {
+        self.host.artifact_kind()
     }
 
     fn download(&mut self, url: &str) -> Option<Vec<u8>> {

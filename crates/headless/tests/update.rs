@@ -23,7 +23,14 @@ fn a_scheduled_automatic_update_replaces_the_program_and_restarts_it() {
     let programs = directory.path().join("programs");
     fs::create_dir_all(&programs).unwrap();
     let mut child = Command::new(&program)
-        .args(["coordinator", "--node", "loopback", "--name", "desk"])
+        .args([
+            "--headless",
+            "coordinator",
+            "--node",
+            "loopback",
+            "--name",
+            "desk",
+        ])
         .args(["--tailnet", "acme", "--port", "0", "--state"])
         .arg(directory.path().join("state"))
         .arg("--confine-programs")

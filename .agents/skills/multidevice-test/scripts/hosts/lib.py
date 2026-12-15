@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import datetime
+import hashlib
 import ipaddress
 import json
 import os
@@ -121,6 +122,17 @@ def thinkbook_home() -> Path:
     return state_dir() / "thinkbook-home"
 
 
+def desktop_locked(run=None) -> bool | None:
+    """Query the user's graphical session even when invoked over SSH."""
+    run = run or run_cmd
+    display = run(["loginctl", "show-user", str(os.getuid()), "-p", "Display", "--value"], timeout=5)
+    session = display["stdout"].strip() or "auto"
+    hint = run(["loginctl", "show-session", session, "-p", "LockedHint", "--value"], timeout=5)
+    if hint["exit_code"] == 0:
+        return {"yes": True, "no": False}.get(hint["stdout"].strip())
+    return None
+
+
 def fingerprints_dir() -> Path:
     return state_dir() / "fingerprints"
 
@@ -182,8 +194,19 @@ def normalize_host(host: str) -> str:
 
 def thinkbook_env(base_env: dict[str, str] | None = None) -> dict[str, str]:
     """Return an isolated environment for local thinkbook orbist-test runs."""
-    home = thinkbook_home()
+    home = thinkbook_home().resolve()
     env = dict(os.environ if base_env is None else base_env)
+    if len(os.fsencode(home / ".local/share/orbist/local.sock")) >= 100:
+        # Keep reset's process marker and backing storage under the original state root.
+        env["MDT_THINKBOOK_HOME"] = str(home)
+        digest = hashlib.sha256(os.fsencode(home)).hexdigest()[:16]
+        alias = Path(f"/tmp/mdt-{os.getuid()}-{digest}")
+        try:
+            alias.symlink_to(home, target_is_directory=True)
+        except FileExistsError:
+            if alias.lstat().st_uid != os.getuid() or alias.readlink() != home:
+                raise
+        home = alias
     local_bin = str(home / ".local" / "bin")
     env["HOME"] = str(home)
     env["XDG_CONFIG_HOME"] = str(home / ".config")

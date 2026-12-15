@@ -7,7 +7,7 @@ use thiserror::Error;
 
 use super::{
     UpdateHost,
-    manifest::{Artifact, ReleaseManifest, release_version},
+    manifest::{Artifact, ArtifactKind, ReleaseManifest, release_version},
 };
 
 const SCHEMA: u32 = 1;
@@ -72,7 +72,7 @@ pub(super) fn fetch(
     offered: &ReleaseManifest,
     host: &mut impl UpdateHost,
 ) -> Result<Vec<u8>, Rejection> {
-    let artifact = target(&offered.artifacts, &host.target())?;
+    let artifact = target(&offered.artifacts, &host.target(), host.artifact_kind())?;
     let bytes = host.download(&artifact.url).ok_or(Rejection::NoArtifact)?;
     if u64::try_from(bytes.len()).map_or(true, |size| size > host.free_bytes()) {
         return Err(Rejection::Space);
@@ -89,6 +89,7 @@ pub(super) fn fetch(
 fn target<'a>(
     artifacts: &'a [Artifact],
     (os, arch): &(String, String),
+    kind: ArtifactKind,
 ) -> Result<&'a Artifact, Rejection> {
     if artifacts.is_empty() {
         return Err(Rejection::NoArtifact);
@@ -96,7 +97,7 @@ fn target<'a>(
     let mut targets = BTreeSet::new();
     if !artifacts
         .iter()
-        .all(|artifact| targets.insert((&artifact.os, &artifact.arch)))
+        .all(|artifact| targets.insert((&artifact.os, &artifact.arch, artifact.kind)))
     {
         return Err(Rejection::DuplicateTarget);
     }
@@ -107,8 +108,11 @@ fn target<'a>(
     if same_os.is_empty() {
         return Err(Rejection::Os);
     }
+    if !same_os.iter().any(|artifact| artifact.arch == *arch) {
+        return Err(Rejection::Architecture);
+    }
     same_os
         .into_iter()
-        .find(|artifact| artifact.arch == *arch)
-        .ok_or(Rejection::Architecture)
+        .find(|artifact| artifact.arch == *arch && artifact.kind == kind)
+        .ok_or(Rejection::NoArtifact)
 }

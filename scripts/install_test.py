@@ -69,6 +69,15 @@ class Installer(unittest.TestCase):
             }],
         }
 
+    def both_builds(self, body=b"new build"):
+        data = self.release(body)
+        if not WINDOWS:
+            path = self.root / "headless.tar.gz"
+            archive(path, [(NAME, body + b"# headless")])
+            data["artifacts"].append(dict(data["artifacts"][0], kind="headless", url=path.as_uri(),
+                                          sha256=hashlib.sha256(path.read_bytes()).hexdigest()))
+        return self.manifest(data)
+
     def manifest(self, data, path="trusted.json"):
         file = self.root / path
         file.parent.mkdir(parents=True, exist_ok=True)
@@ -130,7 +139,7 @@ class CleanHost(Installer):
         self.assertFalse(self.prefix.exists())
 
     def test_one_line_install(self):
-        env = dict(self.env, ORBIST_MANIFEST_URL=self.manifest(self.release()))
+        env = dict(self.env, ORBIST_MANIFEST_URL=self.both_builds())
         if WINDOWS:
             env["INSTALLER"] = str(INSTALLER)
             command = [*POWERSHELL, "-Command", "Get-Content -Raw -LiteralPath $env:INSTALLER | iex"]
@@ -143,7 +152,7 @@ class CleanHost(Installer):
                     ["sh", "-s", "--", "--yes", *mode], env=env, input=script.decode(),
                     capture_output=True, text=True, timeout=60, start_new_session=True,
                 )
-                self.installed(result, target=self.root / ".local/bin/orbist")
+                self.installed(result, b"new build# headless" if mode else b"new build", self.root / ".local/bin/orbist")
                 self.assertEqual("--headless" in result.stdout, bool(mode))
             refused = subprocess.run(
                 ["sh"], env=env, input=script.decode(), capture_output=True, text=True,
@@ -166,18 +175,25 @@ class CleanHost(Installer):
         self.assertIn(expected, result.stderr)
         self.assertFalse(self.prefix.exists())
 
+    @unittest.skipIf(WINDOWS, "shell installer")
+    def test_headless_never_falls_back_to_desktop(self):
+        result = self.install("--yes", "--headless", manifest=self.manifest(self.release()))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("matching artifact for headless", result.stderr)
+        self.assertFalse(self.target.exists())
+
     def test_default_and_selected_prefix(self):
         if WINDOWS:
             body = (Path(os.environ["SystemRoot"]) / "System32/hostname.exe").read_bytes()
         else:
             body = b"#!/bin/sh\necho orbist\n"
-        manifest = self.manifest(self.release(body))
+        manifest = self.both_builds(body)
         default = self.root / ("Orbist" if WINDOWS else ".local") / "bin" / NAME
         desktop = self.install("--yes", manifest=manifest, default=True)
         self.installed(desktop, body, default)
         self.assertNotIn("--headless", desktop.stdout)
         headless = self.install("--yes", "--headless", manifest=manifest)
-        self.installed(headless, body)
+        self.installed(headless, body if WINDOWS else body + b"# headless")
         for result, target in [(desktop, default), (headless, self.target)]:
             self.assertIn("PATH", result.stdout)
             self.assertIn(str(target.parent), result.stdout)

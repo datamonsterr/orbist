@@ -7,6 +7,7 @@ import hashlib
 import html
 import shlex
 import json
+from pathlib import Path
 import re
 import subprocess
 from typing import Any
@@ -281,13 +282,12 @@ def _journey_failing_fingerprints(journey: dict[str, Any]) -> list[str]:
 def _index_triage_findings(round_data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     by_fp: dict[str, dict[str, Any]] = {}
     for finding in round_data.get("findings", []):
-        fp = finding.get("fingerprint")
-        if not fp:
-            continue
-        key = str(fp).strip().lower()
-        # Prefer infra or explicit triage findings if multiple share a fingerprint.
-        if key not in by_fp or finding.get("failure_class") == FAILURE_INFRA:
-            by_fp[key] = finding
+        for fp in finding.get("fingerprints") or [finding.get("fingerprint")]:
+            if not fp:
+                continue
+            key = str(fp).strip().lower()
+            if key not in by_fp or _is_infra(finding):
+                by_fp[key] = finding
     return by_fp
 
 
@@ -333,7 +333,7 @@ def _section(journey, refs, triage_finding=None):
     if status in ("pass", "passed"):
         return SECTIONS[2]
     if triage_finding is not None:
-        if triage_finding.get("failure_class") == FAILURE_INFRA:
+        if _is_infra(triage_finding):
             return SECTIONS[1]
         if triage_finding.get("failure_class") == FAILURE_PRODUCT:
             return SECTIONS[0]
@@ -460,6 +460,9 @@ def format_coordinator(round_data: dict[str, Any]) -> str:
 def build_round_body(round_data, canaries, actions=()):
     sections = {key: [] for key in SECTIONS}
     passed_steps = []
+    for finding in round_data.get("findings", []):
+        if finding.get("failure_class") == "environment":
+            sections[SECTIONS[1]].append(("environment", finding, [], []))
 
     explorer_counts = {key: 0 for key in SECTIONS[:3]}
     for goal in _normalize_explorer_goals(round_data):
@@ -476,10 +479,11 @@ def build_round_body(round_data, canaries, actions=()):
             )
         )
         status = str(goal.get("status", "blocked")).lower()
-        if status in ("pass", "passed"):
+        if status == "blocked" and any(f.get("failure_class") == "environment" for f in goal.get("friction", [])):
+            section = SECTIONS[1]
+        elif status in ("pass", "passed"):
             section = SECTIONS[2]
         else:
-            # Failed and blocked explorer goals go in Failed (first).
             section = SECTIONS[0]
         explorer_counts[section] += 1
         sections[section].append(("explorer", goal, [], refs))
@@ -532,6 +536,10 @@ def build_round_body(round_data, canaries, actions=()):
         if not render_items:
             lines.append("None")
         for kind, entry, _steps, refs in render_items:
+            if kind == "environment":
+                fix = entry.get("fix") or entry.get("proposed_fix") or "restore the test environment"
+                lines.append(f"- {entry['title']} — {fix}")
+                continue
             if kind == "explorer":
                 title = (
                     f"Explorer: {entry['goal']} · {entry.get('status', 'unknown')} · "
@@ -640,7 +648,15 @@ def _finding_steps(finding, journey):
         if matched:
             return matched
     failed = [s for s in steps if s.get("status") not in ("pass", "passed")]
-    return failed if failed else steps[-1:]
+    if failed:
+        return failed
+    png_steps = [
+        s
+        for s in steps
+        if any(str(a).lower().endswith(".png") for a in s.get("artifacts", []))
+        or any("?raw=true" in str(lnk) for lnk in s.get("links", []))
+    ]
+    return png_steps if png_steps else steps[-1:]
 
 
 def build_finding_body(finding, canaries, matches=(), prefix=""):
@@ -783,7 +799,7 @@ def build_pr_summary_comment(
 
 
 def _is_infra(result: dict[str, Any]) -> bool:
-    return result.get("failure_class") == FAILURE_INFRA or result.get("status") == "infra_error"
+    return result.get("failure_class") in (FAILURE_INFRA, "environment") or result.get("status") == "infra_error"
 
 
 def is_finding_issue(issue):
@@ -1163,7 +1179,7 @@ def _match_existing_sub_issues(
     actions: list[dict[str, Any]] = []
     seen_nums: set[int] = set()
     for finding in round_data.get("findings", []):
-        if finding.get("failure_class") == FAILURE_INFRA:
+        if _is_infra(finding):
             continue
         fp = compute_fingerprint(finding)
         title = redact_text(
@@ -1399,4 +1415,215 @@ def execute_report_plan(
         "findings": executed_findings,
         "pr_comment_url": pr_comment_url,
         "pr_comment_skipped": pr_comment_skipped,
+    }
+
+
+PASS_STATUSES = {"pass", "passed"}
+NON_PASS_OVERALL_STATUSES = {"fail", "failed", "infra_error", "blocked", "skipped"}
+
+
+def fix_issue_numbers(pr_body: str) -> set[int]:
+    return {int(n) for n in re.findall(r"\bFixes\s+#(\d+)\b", pr_body, re.I)}
+
+
+def evaluate_verify_fix_pass(round_data: dict[str, Any]) -> tuple[bool, list[str]]:
+    """Allow partial preflight only when every requested journey passed."""
+    reasons = []
+    overall = round_data.get("overall_result")
+    if overall in NON_PASS_OVERALL_STATUSES:
+        reasons.append(f"overall_result is `{overall}`")
+    if round_data.get("budget_stop_reason"):
+        reasons.append(f"budget stopped: {round_data['budget_stop_reason']}")
+    if round_data.get("skipped_journeys"):
+        reasons.append("skipped journeys: " + ", ".join(round_data["skipped_journeys"]))
+
+    journeys = round_data.get("journeys", [])
+    if not journeys:
+        reasons.append("no journeys executed")
+    for journey in journeys:
+        jid = journey["id"]
+        if journey.get("skipped") or journey.get("status") not in PASS_STATUSES:
+            reasons.append(f"{jid} status is `{journey.get('status', 'unknown')}`")
+        for step in journey.get("steps", []):
+            if step.get("skipped") or step.get("status") not in PASS_STATUSES:
+                reasons.append(f"{jid}/{step.get('step_id', '?')} status is `{step.get('status')}`")
+    requested = round_data.get("requested_journeys") or round_data.get("only") or []
+    missing = set(requested).difference(j["id"] for j in journeys)
+    if missing:
+        reasons.append("missing requested journeys: " + ", ".join(sorted(missing)))
+    for goal in _normalize_explorer_goals(round_data):
+        if goal.get("status") not in PASS_STATUSES:
+            reasons.append(f"explorer:{goal['goal']} status is `{goal.get('status')}`")
+    return not reasons, reasons
+
+
+def verify_fix_comment_marker(pr_number: int, round_data: dict[str, Any]) -> str:
+    """Stable HTML comment marker used to avoid duplicate fix-verification comments."""
+    ident = str(round_data.get("round_id") or round_data.get("date") or "unknown").strip()
+    sha = str(round_data.get("sha") or "unknown").strip()[:12]
+    return f"<!-- multidevice-test-verify-fix: pr={int(pr_number)} round={ident} sha={sha} -->"
+
+
+def build_verify_fix_comment(
+    round_data: dict[str, Any],
+    source_round_data: dict[str, Any],
+    *,
+    pr_number: int,
+    passed: bool,
+    reasons: list[str],
+    matched_issues: list[int],
+    canaries: list[str],
+) -> str:
+    """Build the fix-verification pass/fail evidence comment for a PR and matching issues."""
+    verdict = "PASS" if passed else "FAIL"
+    lines = [
+        f"## Fix verification {verdict}: PR #{pr_number}",
+        verify_fix_comment_marker(pr_number, round_data),
+    ]
+    source = source_round_data.get("filed_issues", {}).get("round_issue_number")
+    if source:
+        lines.append(f"Source round #{source}")
+    if matched_issues:
+        lines.append("Issues " + ", ".join(f"#{n}" for n in matched_issues))
+    lines.extend(f"- {reason}" for reason in reasons)
+    lines.extend(build_round_body(round_data, canaries).splitlines())
+    return _body(lines, canaries)
+
+
+def build_verify_fix_plan(
+    round_data: dict[str, Any],
+    source_round_data: dict[str, Any],
+    *,
+    repo: str,
+    pr_number: int,
+    pr_body: str = "",
+) -> dict[str, Any]:
+    """Build the pure, deterministic, redacted verify-fix GitHub comment plan."""
+    canaries = [str(c) for c in round_data.get("canaries", []) if c]
+    passed, reasons = evaluate_verify_fix_pass(round_data)
+    filed = source_round_data.get("filed_issues", {}).get("issues", [])
+    matched_issues = sorted(fix_issue_numbers(pr_body).intersection(
+        int(issue["number"]) for issue in filed if issue.get("number")
+    ))
+    comment_body = build_verify_fix_comment(
+        round_data,
+        source_round_data,
+        pr_number=int(pr_number),
+        passed=passed,
+        reasons=reasons,
+        matched_issues=matched_issues,
+        canaries=canaries,
+    )
+    marker = verify_fix_comment_marker(pr_number, round_data)
+    new_round_sha = str(round_data.get("sha") or "")
+
+    pr_comment = {
+        "pr_number": int(pr_number),
+        "endpoint": f"POST /repos/{repo}/issues/{int(pr_number)}/comments",
+        "payload": {"body": comment_body},
+    }
+    issue_comments = [
+        {
+            "issue_number": num,
+            "endpoint": f"POST /repos/{repo}/issues/{num}/comments",
+            "payload": {"body": comment_body},
+        }
+        for num in matched_issues
+    ]
+    verified_fix_record = {
+        "sha": new_round_sha,
+        "issues": matched_issues,
+        "passed": passed,
+    }
+    return redact_structure(
+        {
+            "repo": repo,
+            "pr_number": int(pr_number),
+            "passed": passed,
+            "reasons": reasons,
+            "matched_issues": matched_issues,
+            "marker": marker,
+            "pr_comment": pr_comment,
+            "issue_comments": issue_comments,
+            "verified_fix_record": verified_fix_record,
+        },
+        canaries,
+    )
+
+
+def execute_verify_fix(
+    round_data: dict[str, Any],
+    *,
+    repo: str,
+    pr_number: int,
+) -> dict[str, Any]:
+    """Post verify-fix pass/fail evidence to PR #pr_number and matching source-round issues,
+    and persist `verified_fixes[str(pr_number)]` in the source round's round.json."""
+    if round_data.get("fix_pr") is not None and int(round_data["fix_pr"]) != int(pr_number):
+        raise ValueError(
+            f"--verify-fix {pr_number} does not match round fix_pr {round_data['fix_pr']}"
+        )
+
+    raw_verifies = round_data.get("verifies_round")
+    if not raw_verifies:
+        raise ValueError(
+            "New round JSON must include `verifies_round` pointing to the source round directory"
+        )
+    source_dir = Path(str(raw_verifies))
+    source_round_json = source_dir / "round.json"
+    if not source_round_json.is_file():
+        raise FileNotFoundError(f"Source round.json not found: {source_round_json}")
+
+    source_round_data = json.loads(source_round_json.read_text(encoding="utf-8"))
+
+    pr_info = _gh_api(f"repos/{repo}/pulls/{int(pr_number)}")
+    pr_body = str(pr_info.get("body") or "") if isinstance(pr_info, dict) else ""
+
+    plan = build_verify_fix_plan(
+        round_data,
+        source_round_data,
+        repo=repo,
+        pr_number=int(pr_number),
+        pr_body=pr_body,
+    )
+
+    marker = plan["marker"]
+    comment_body = plan["pr_comment"]["payload"]["body"]
+
+    pr_comment_url, pr_comment_skipped = _post_pr_comment_if_missing(
+        repo, int(pr_number), comment_body, marker
+    )
+
+    issue_results: list[dict[str, Any]] = []
+    for ic in plan["issue_comments"]:
+        iss_num = int(ic["issue_number"])
+        url, skipped = _post_pr_comment_if_missing(repo, iss_num, comment_body, marker)
+        issue_results.append(
+            {
+                "issue_number": iss_num,
+                "comment_url": url,
+                "skipped": skipped,
+            }
+        )
+
+    verified_fixes = source_round_data.get("verified_fixes")
+    if not isinstance(verified_fixes, dict):
+        verified_fixes = {}
+    verified_fixes[str(int(pr_number))] = plan["verified_fix_record"]
+    source_round_data["verified_fixes"] = verified_fixes
+    source_round_json.write_text(
+        json.dumps(source_round_data, indent=2) + "\n", encoding="utf-8"
+    )
+
+    return {
+        "repo": repo,
+        "pr_number": int(pr_number),
+        "verifies_round": str(source_dir),
+        "passed": plan["passed"],
+        "reasons": plan["reasons"],
+        "matched_issues": plan["matched_issues"],
+        "pr_comment_url": pr_comment_url,
+        "pr_comment_skipped": pr_comment_skipped,
+        "issue_comments": issue_results,
+        "verified_fix_record": plan["verified_fix_record"],
     }

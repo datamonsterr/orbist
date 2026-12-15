@@ -1,4 +1,10 @@
-use std::fmt::Debug;
+use std::{
+    fmt::Debug,
+    path::Path,
+    process::{Command, ExitStatus},
+};
+
+use super::{Scrubbed, Scrubber};
 
 use secrecy::{ExposeSecret, SecretString};
 
@@ -49,5 +55,69 @@ impl Vault for Keyring {
             Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
             Err(error) => Err(failed(&error)),
         }
+    }
+}
+
+pub struct ChildGrant<'a> {
+    pub program: &'a Path,
+    pub args: &'a [&'a str],
+    pub variable: &'a str,
+    pub reference: &'a str,
+}
+
+#[derive(Debug)]
+pub struct ChildOutput {
+    pub status: ExitStatus,
+    pub stdout: Scrubbed,
+    pub stderr: Scrubbed,
+}
+
+#[derive(Debug, PartialEq, Eq, thiserror::Error)]
+pub enum LaunchError {
+    #[error("the requested child is outside the grant")]
+    Denied,
+    #[error("waiting for vault access")]
+    WaitingForVault,
+    #[error("the credential is missing or unusable")]
+    Missing,
+    #[error("the child could not run")]
+    Failed,
+}
+
+impl ChildGrant<'_> {
+    pub fn run(
+        &self,
+        vault: &dyn Vault,
+        program: &Path,
+        args: &[&str],
+    ) -> Result<ChildOutput, LaunchError> {
+        if !program.is_absolute()
+            || self.program.as_os_str() != program.as_os_str()
+            || self.args != args
+            || self.variable.is_empty()
+            || self.variable.contains(['=', '\0'])
+            || self.reference.is_empty()
+        {
+            return Err(LaunchError::Denied);
+        }
+        let secret = vault
+            .load(self.reference)
+            .map_err(|_| LaunchError::WaitingForVault)?
+            .filter(|value| {
+                !value.expose_secret().is_empty() && !value.expose_secret().contains('\0')
+            })
+            .ok_or(LaunchError::Missing)?;
+        let scrubber = Scrubber::new([secret.clone()]).map_err(|_| LaunchError::Failed)?;
+        let output = Command::new(program)
+            .args(args)
+            .env_clear()
+            .env(self.variable, secret.expose_secret())
+            .output()
+            .map_err(|_| LaunchError::Failed)?;
+        Ok(ChildOutput {
+            status: output.status,
+            stdout: scrubber.text(&String::from_utf8_lossy(&output.stdout)),
+            stderr: scrubber.text(&String::from_utf8_lossy(&output.stderr)),
+        })
     }
 }

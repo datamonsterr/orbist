@@ -54,7 +54,12 @@ pub fn lease(journal: &impl Durable, account: &str) -> Result<Option<Lease>, Rep
 }
 
 fn held(journal: &impl Durable, account: &str) -> Result<Lease, LeaseError> {
-    lease(journal, account)?.ok_or(LeaseError::Unknown)
+    if account.trim().is_empty() {
+        return Err(LeaseError::Unknown);
+    }
+    lease(journal, account)?
+        .filter(|lease| lease.account == account)
+        .ok_or(LeaseError::Unknown)
 }
 
 pub fn store_lease(journal: &mut impl Durable, lease: &Lease) -> Result<(), ReplicaError> {
@@ -68,6 +73,12 @@ pub fn import_login(
     device: &str,
     origin: &str,
 ) -> Result<Lease, LeaseError> {
+    if account.trim().is_empty() || device.trim().is_empty() {
+        return Err(LeaseError::Unknown);
+    }
+    if barred(journal, device)? {
+        return Err(LeaseError::Revoked);
+    }
     if let Some(known) = lease(journal, account)? {
         return Ok(known);
     }
@@ -103,10 +114,14 @@ pub fn transfer_lease(
     if lease.bound {
         return Err(LeaseError::Bound);
     }
-    if barred(journal, target)? {
+    if barred(journal, target)? || barred(journal, &lease.holder)? {
         return Err(LeaseError::Revoked);
     }
-    if lease.epoch != epoch {
+    if lease.epoch != epoch
+        || lease.holder.trim().is_empty()
+        || target.trim().is_empty()
+        || target == lease.holder
+    {
         return Err(LeaseError::Stale);
     }
     if busy(journal, &lease)? {
@@ -114,7 +129,7 @@ pub fn transfer_lease(
     }
     let moved = Lease {
         holder: target.to_owned(),
-        epoch: epoch + 1,
+        epoch: epoch.checked_add(1).ok_or(LeaseError::Stale)?,
         ..lease
     };
     store_lease(journal, &moved)?;
@@ -131,10 +146,20 @@ pub fn authorize_epoch(
     if barred(journal, device)? {
         return Err(LeaseError::Revoked);
     }
-    if lease.holder != device || lease.epoch != epoch {
+    if device.trim().is_empty() || lease.holder != device || lease.epoch != epoch {
         return Err(LeaseError::Stale);
     }
     Ok(lease)
+}
+
+#[derive(Debug)]
+pub struct RefreshAttempt {
+    lease: Lease,
+    sequence: u64,
+}
+
+fn refresh_key(account: &str) -> String {
+    format!("refresh-sequence/{account}")
 }
 
 pub fn begin_refresh(
@@ -142,22 +167,35 @@ pub fn begin_refresh(
     account: &str,
     device: &str,
     epoch: u64,
-) -> Result<(), LeaseError> {
-    let lease = authorize_epoch(journal, account, device, epoch)?;
+) -> Result<RefreshAttempt, LeaseError> {
+    let mut lease = authorize_epoch(journal, account, device, epoch)?;
     if lease.refreshing {
         return Err(LeaseError::Busy);
     }
-    let lease = Lease {
-        refreshing: true,
-        ..lease
-    };
-    Ok(store_lease(journal, &lease)?)
+    let counter = refresh_key(account);
+    let sequence = journal::read::<u64>(journal, &counter)?
+        .unwrap_or_default()
+        .checked_add(1)
+        .ok_or(LeaseError::Stale)?;
+    lease.refreshing = true;
+    journal.record(&[
+        journal::put(key(account), &lease)?,
+        journal::put(counter, &sequence)?,
+    ])?;
+    Ok(RefreshAttempt { lease, sequence })
 }
 
-pub fn finish_refresh(journal: &mut impl Durable, account: &str) -> Result<(), LeaseError> {
-    let lease = Lease {
-        refreshing: false,
-        ..held(journal, account)?
-    };
-    Ok(store_lease(journal, &lease)?)
+pub fn finish_refresh(
+    journal: &mut impl Durable,
+    attempt: &RefreshAttempt,
+) -> Result<(), LeaseError> {
+    let expected = &attempt.lease;
+    let mut actual = authorize_epoch(journal, &expected.account, &expected.holder, expected.epoch)?;
+    if actual != *expected
+        || journal::read::<u64>(journal, &refresh_key(&expected.account))? != Some(attempt.sequence)
+    {
+        return Err(LeaseError::Stale);
+    }
+    actual.refreshing = false;
+    Ok(store_lease(journal, &actual)?)
 }

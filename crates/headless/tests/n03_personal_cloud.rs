@@ -1,5 +1,8 @@
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
-use orbist_engine::execution::{begin_refresh, finish_refresh, import_login, lease, login};
+use orbist_engine::execution::{
+    LeaseError, bar_device, begin_refresh, finish_refresh, import_login, lease, login, store_lease,
+    transfer_lease,
+};
 use orbist_headless::access::{
     Delegation, Flow, Outcome, Placement, RemoteLogin, current, reconcile, revoke, transfer,
 };
@@ -94,10 +97,10 @@ fn single_holder() -> anyhow::Result<()> {
     let path = tmp.path().join("leases");
     let mut db = Store::open(&path)?;
     let holder = import_login(&mut db, "alice", "provider", "home", "rotating OAuth")?;
-    begin_refresh(&mut db, "alice", "home", 1)?;
+    let attempt = begin_refresh(&mut db, "alice", "home", 1)?;
     let unreachable = || -> Outcome { unreachable!() };
     assert!(transfer(&mut db, &holder, "worker", unreachable).is_err());
-    finish_refresh(&mut db, "alice")?;
+    finish_refresh(&mut db, &attempt)?;
     let bound = import_login(&mut db, "bob", "provider", "home", "system")?;
     assert!(transfer(&mut db, &bound, "worker", unreachable).is_err());
     let kept = transfer(&mut db, &holder, "worker", || Outcome::Unsupported)?;
@@ -116,5 +119,29 @@ fn single_holder() -> anyhow::Result<()> {
     assert_eq!(back.holder, "home");
     assert!(current(&db, &moved).is_err());
     assert!(current(&db, &holder).is_err());
+    Ok(())
+}
+
+#[test]
+fn invalid_lease_changes_preserve_state() -> anyhow::Result<()> {
+    let tmp = tempfile::tempdir()?;
+    let mut db = Store::open(&tmp.path().join("leases"))?;
+    let mut held = import_login(&mut db, "alice", "provider", "home", "rotating OAuth")?;
+    assert!(transfer_lease(&mut db, "unknown", "worker", 1).is_err());
+    for target in ["", " ", "home"] {
+        assert!(transfer_lease(&mut db, "alice", target, held.epoch).is_err());
+    }
+    current(&db, &held)?;
+    held.epoch = u64::MAX;
+    store_lease(&mut db, &held)?;
+    assert!(transfer(&mut db, &held, "worker", || unreachable!()).is_err());
+    current(&db, &held)?;
+    let attempt = begin_refresh(&mut db, "alice", "home", held.epoch)?;
+    bar_device(&mut db, "home")?;
+    assert!(matches!(
+        finish_refresh(&mut db, &attempt),
+        Err(LeaseError::Revoked)
+    ));
+    assert!(lease(&db, "alice")?.is_some_and(|lease| lease.refreshing));
     Ok(())
 }

@@ -1,8 +1,9 @@
 use std::{
+    collections::HashSet,
     env,
     ffi::{OsStr, OsString},
     fs,
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
 };
 
@@ -78,12 +79,33 @@ impl Programs {
     }
 
     #[must_use]
+    pub fn launch_path(&self) -> Option<OsString> {
+        let mut seen = HashSet::new();
+        let mut directories = Vec::new();
+        for directory in env::split_paths(&self.search_path) {
+            if directory.is_absolute() && seen.insert(directory.clone()) {
+                directories.push(directory);
+            }
+        }
+        (!directories.is_empty())
+            .then(|| env::join_paths(directories).ok())
+            .flatten()
+    }
+
+    #[must_use]
     #[allow(clippy::missing_panics_doc)]
     pub fn resolve(&self, name: &str) -> Option<PathBuf> {
         if let Some(log) = &self.log
             && let Ok(mut names) = log.lock()
         {
             names.push(name.to_owned());
+        }
+        let mut components = Path::new(name).components();
+        if !matches!(
+            (components.next(), components.next()),
+            (Some(Component::Normal(_)), None)
+        ) {
+            return None;
         }
         let file = format!("{name}{}", env::consts::EXE_SUFFIX);
         let path = env::split_paths(&self.search_path)

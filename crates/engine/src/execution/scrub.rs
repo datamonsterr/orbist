@@ -51,18 +51,50 @@ impl Scrubber {
     fn walk(&self, value: &Value) -> Value {
         match value {
             Value::String(text) => Value::String(self.mask(text)),
-            Value::Array(items) => items.iter().map(|item| self.walk(item)).collect(),
-            Value::Object(fields) => Value::Object(
-                fields
-                    .iter()
-                    .map(|(key, item)| (self.mask(key), self.walk(item)))
-                    .collect::<Map<_, _>>(),
-            ),
+            Value::Array(items) => self.scrub_arguments(items),
+            Value::Object(fields) => {
+                let mut clean = Map::new();
+                for (key, item) in fields {
+                    let value = if is_secret_name(key) && !item.is_null() {
+                        Value::from(MASK)
+                    } else {
+                        self.walk(item)
+                    };
+                    insert_apart(&mut clean, &self.mask(key), value);
+                }
+                Value::Object(clean)
+            }
             Value::Number(number) if self.matcher.is_match(&number.to_string()) => {
                 Value::String(MASK.to_owned())
             }
             other => other.clone(),
         }
+    }
+
+    fn scrub_arguments(&self, items: &[Value]) -> Value {
+        let mut hide_value = false;
+        let mut flags = true;
+        let mut out = Vec::with_capacity(items.len());
+        for item in items {
+            if std::mem::take(&mut hide_value) {
+                out.push(Value::from(MASK));
+                continue;
+            }
+            if flags && let Some(arg) = item.as_str() {
+                if arg == "--" {
+                    flags = false;
+                } else if let Some((flag, _)) = arg.split_once('=')
+                    && is_secret_flag_name(flag)
+                {
+                    out.push(Value::String(format!("{}={MASK}", self.mask(flag))));
+                    continue;
+                } else {
+                    hide_value = is_secret_flag_name(arg);
+                }
+            }
+            out.push(self.walk(item));
+        }
+        Value::Array(out)
     }
 
     fn mask(&self, text: &str) -> String {
@@ -82,6 +114,137 @@ impl Scrubber {
             copied = copied.max(end);
         }
         masked.push_str(&text[copied..]);
-        masked
+        scrub_url_userinfo(&scrub_headers(&masked))
+    }
+}
+
+fn scrub_headers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive(['\r', '\n']) {
+        if let Some((name, rest)) = line.split_once(':')
+            && matches!(
+                name.trim().to_ascii_lowercase().as_str(),
+                "authorization" | "proxy-authorization" | "cookie" | "set-cookie"
+            )
+        {
+            out.push_str(name);
+            out.push_str(": [redacted]");
+            out.push_str(&rest[rest.trim_end_matches(['\r', '\n']).len()..]);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
+}
+
+fn is_secret_flag_name(flag: &str) -> bool {
+    matches!(flag, "-u" | "--user" | "--proxy-user")
+        || flag.strip_prefix("--").is_some_and(|name| {
+            matches!(name, "passphrase" | "signing-key" | "access-key") || is_secret_name(name)
+        })
+}
+
+fn scrub_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some((prefix, url)) = rest.split_once("://") {
+        out.push_str(prefix);
+        out.push_str("://");
+        let end = url
+            .find(['/', '?', '#', ' ', '\t', '\n', '\r', '"', '\''])
+            .unwrap_or(url.len());
+        let (authority, tail) = url.split_at(end);
+        if let Some((_, host)) = authority.rsplit_once('@') {
+            out.push_str(MASK);
+            out.push('@');
+            out.push_str(host);
+        } else {
+            out.push_str(authority);
+        }
+        rest = tail;
+    }
+    out.push_str(rest);
+    out
+}
+
+fn is_secret_name(key: &str) -> bool {
+    let name = key.to_ascii_lowercase().replace(['-', '_'], "");
+    name == "auth"
+        || [
+            "token",
+            "secret",
+            "passw",
+            "session",
+            "cookie",
+            "credential",
+            "authoriz",
+            "apikey",
+            "csrf",
+            "xsrf",
+            "otp",
+            "cvc",
+            "cvv",
+            "privatekey",
+            "bearer",
+        ]
+        .iter()
+        .any(|part| name.contains(part))
+}
+
+fn insert_apart(map: &mut Map<String, Value>, key: &str, value: Value) {
+    let mut candidate = key.to_owned();
+    let mut n = 2;
+    while map.contains_key(&candidate) {
+        candidate = format!("{key} {n}");
+        n += 1;
+    }
+    map.insert(candidate, value);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn mask_unregistered_arguments_and_url_credentials() -> Result<(), BuildError> {
+        let scrub = Scrubber::new([])?;
+        let args = json!([
+            "run",
+            "--token=hidden",
+            "--api-key",
+            "hidden",
+            "https://user:hidden@local/path"
+        ]);
+        assert_eq!(
+            scrub.value(&args).value(),
+            &json!([
+                "run",
+                "--token=[masked]",
+                "--api-key",
+                MASK,
+                "https://[masked]@local/path"
+            ])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn mask_credentials_and_keep_colliding_keys() -> Result<(), BuildError> {
+        let scrub = Scrubber::new(["alpha".into(), "beta".into(), "phabet".into()])?;
+        let clean = scrub.value(&json!({
+            "alpha": 1, "beta": 2, "message": "alphabet",
+            "credentials": {"nested": "hidden"}, "api-key": 123,
+            "headers": "Authorization: Bearer hidden\r\nCookie: hidden\nOK",
+        }));
+        assert_eq!(
+            clean.value(),
+            &json!({
+                "[masked]": 1, "[masked] 2": 2, "message": MASK,
+                "credentials": MASK, "api-key": MASK,
+                "headers": "Authorization: [redacted]\r\nCookie: [redacted]\nOK",
+            })
+        );
+        Ok(())
     }
 }

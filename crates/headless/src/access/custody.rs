@@ -39,10 +39,7 @@ pub(super) fn atomic<T>(
 pub fn current(db: &impl Durable, held: &Lease) -> Result<()> {
     ensure!(db.authority().is_some(), "no current authority");
     let actual = authorize_epoch(db, &held.account, &held.holder, held.epoch)?;
-    ensure!(
-        !actual.refreshing && !actual.holder.is_empty() && actual == *held,
-        "custody unavailable"
-    );
+    ensure!(!actual.refreshing && actual == *held, "custody unavailable");
     Ok(())
 }
 
@@ -157,20 +154,17 @@ pub fn transfer(
     handoff: impl FnOnce() -> Outcome,
 ) -> Result<Lease> {
     current(db, held)?;
-    ensure!(
-        held.epoch < u64::MAX && !target.trim().is_empty() && target != held.holder,
-        "invalid transfer"
-    );
-    atomic(db, |tx| {
+    let epoch = atomic(db, |tx| {
         let next = transfer_lease(tx, &held.account, target, held.epoch)?;
-        hold(tx, held, target, next.epoch)
+        hold(tx, held, target, next.epoch)?;
+        Ok(next.epoch)
     })?;
     let owner = match handoff() {
         Outcome::Exclusive => target,
         Outcome::Unsupported => &held.holder,
         Outcome::Unknown => bail!("verify exclusive custody before resuming"),
     };
-    reconcile(db, &held.account, held.epoch + 1, owner)
+    reconcile(db, &held.account, epoch, owner)
 }
 
 pub fn reconcile(

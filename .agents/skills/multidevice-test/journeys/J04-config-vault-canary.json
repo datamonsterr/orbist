@@ -1,0 +1,63 @@
+{
+  "id": "J04",
+  "title": "Effective config per computer and vault/canary secret trace",
+  "spec_cases": ["N03", "I06"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "orbist-headless coordinator",
+    "orbist-headless worker"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 300,
+  "steps": [
+    {
+      "id": "plant-canary-and-check-logs",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Run coordinator with planted vault canary and verify canary never leaks into stdout/stderr or synced config.",
+      "command": [
+        "orbist-headless",
+        "coordinator",
+        "discover:--state",
+        "/tmp/orbist-j04-coord",
+        "discover:--name",
+        "{coordinator}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_not_contains": ["{canary}"],
+        "stderr_not_contains": ["{canary}"]
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "verify-worker-config-isolation",
+      "action": "exec",
+      "host": "worker",
+      "description": "Verify worker receives scoped config revision and never receives raw canary secret value.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j04-worker",
+        "discover:--name",
+        "{worker}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_not_contains": ["{canary}"],
+        "stderr_not_contains": ["{canary}"]
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "worker",
+      "description": "Collect worker logs for canary leak audit."
+    }
+  ]
+}

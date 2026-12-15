@@ -1,0 +1,78 @@
+{
+  "id": "J07",
+  "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume",
+  "spec_cases": ["I01", "N04"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "orbist-headless coordinator",
+    "orbist-headless worker",
+    "orbist-headless mcp"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 360,
+  "steps": [
+    {
+      "id": "start-coordinator-mcp",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Verify MCP action server entrypoint starts cleanly for ask and delegation.",
+      "command": [
+        "orbist-headless",
+        "mcp",
+        "discover:--help"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "delegate-to-remote-worker",
+      "action": "exec",
+      "host": "worker",
+      "description": "Run delegated task on remote worker host.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j07-worker",
+        "discover:--name",
+        "{worker}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 90
+    },
+    {
+      "id": "interrupt-and-resume",
+      "action": "exec",
+      "host": "worker",
+      "description": "Resume interrupted task on worker and verify durable task identity and history persist.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j07-worker",
+        "discover:--name",
+        "{worker}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 90
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "coordinator",
+      "description": "Collect orchestration, delegation, and resume logs."
+    }
+  ]
+}

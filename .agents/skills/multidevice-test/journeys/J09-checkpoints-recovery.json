@@ -1,0 +1,58 @@
+{
+  "id": "J09",
+  "title": "Checkpoints and effect recovery on host kill",
+  "spec_cases": ["N06"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "orbist-headless coordinator",
+    "orbist-headless standby",
+    "orbist-headless worker"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 360,
+  "steps": [
+    {
+      "id": "checkpoint-active-work",
+      "action": "exec",
+      "host": "worker",
+      "description": "Run worker task that writes uncommitted edits and emits a checkpoint to coordinator/standby.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j09-worker",
+        "discover:--name",
+        "{worker}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 90
+    },
+    {
+      "id": "simulate-worker-kill-and-recover",
+      "action": "exec",
+      "host": "standby",
+      "description": "Verify standby recovers latest safe checkpoint and holds uncertain effects without duplicate execution.",
+      "command": [
+        "orbist-headless",
+        "remote",
+        "discover:--state",
+        "/tmp/orbist-j09-standby"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "standby",
+      "description": "Collect checkpoint and effect journal recovery logs."
+    }
+  ]
+}

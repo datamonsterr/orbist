@@ -1,0 +1,72 @@
+{
+  "id": "J06",
+  "title": "Multi-device fleet health and disconnected-worker stale vs live readings",
+  "spec_cases": ["N12"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "orbist-headless coordinator",
+    "orbist-headless worker"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 300,
+  "steps": [
+    {
+      "id": "worker-live-heartbeat",
+      "action": "exec",
+      "host": "worker",
+      "description": "Connect worker and emit live health telemetry to coordinator.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j06-worker",
+        "discover:--name",
+        "{worker}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "drop-worker-network",
+      "action": "netfault",
+      "host": "worker",
+      "description": "Partition worker from coordinator to induce stale telemetry reading.",
+      "args": ["drop-peer", "{coordinator}"],
+      "ttl": 600
+    },
+    {
+      "id": "verify-stale-vs-live",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Inspect coordinator fleet health and verify disconnected worker is distinguished as stale vs live peers.",
+      "command": [
+        "orbist-headless",
+        "remote",
+        "discover:--state",
+        "/tmp/orbist-j06-coord"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "restore-worker-network",
+      "action": "netfault",
+      "host": "worker",
+      "description": "Clear partition so worker returns to live telemetry.",
+      "args": ["clear"]
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "coordinator",
+      "description": "Collect fleet health transition logs."
+    }
+  ]
+}

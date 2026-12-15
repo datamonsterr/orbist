@@ -1,0 +1,87 @@
+#!/usr/bin/env python3
+"""Report CLI: file parent/round/bug/ux GitHub sub-issues and PR summary comment."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import subprocess
+import sys
+from pathlib import Path
+
+SCRIPT_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(SCRIPT_DIR))
+
+from lib.reporting import build_report_plan, execute_report_plan  # noqa: E402
+
+
+def detect_repo() -> str:
+    """Detect owner/repo from git origin remote, defaulting to datamonsterr/orbist."""
+    try:
+        proc = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        url = proc.stdout.strip()
+        if "github.com" in url:
+            tail = url.split("github.com")[-1].lstrip(":/")
+            if tail.endswith(".git"):
+                tail = tail[:-4]
+            if "/" in tail:
+                return tail
+    except OSError:
+        pass
+    return "datamonsterr/orbist"
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="File GitHub sub-issues and PR summary comment from a round.json file."
+    )
+    parser.add_argument(
+        "--round-json",
+        type=Path,
+        required=True,
+        help="Path to state/rounds/<ts>/round.json.",
+    )
+    parser.add_argument(
+        "--repo",
+        default=None,
+        help="Target GitHub repository in owner/repo format (auto-detected if omitted).",
+    )
+    parser.add_argument(
+        "--existing-issues-json",
+        type=Path,
+        default=None,
+        help="Optional JSON list of open issues for offline/dry-run dedupe testing.",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Print planned GitHub API payloads without calling GitHub.",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = parse_args(argv)
+    round_data = json.loads(args.round_json.read_text(encoding="utf-8"))
+    repo = args.repo or detect_repo()
+
+    if args.dry_run:
+        existing = []
+        if args.existing_issues_json:
+            existing = json.loads(args.existing_issues_json.read_text(encoding="utf-8"))
+        plan = build_report_plan(round_data, repo=repo, existing_open_issues=existing)
+        print(json.dumps(plan, indent=2))
+        return 0
+
+    result = execute_report_plan(round_data, repo=repo)
+    print(json.dumps(result, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

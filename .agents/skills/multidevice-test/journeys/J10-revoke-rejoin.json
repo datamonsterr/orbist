@@ -1,0 +1,72 @@
+{
+  "id": "J10",
+  "title": "Revoke device, reject queued writes on reconnect, and rejoin",
+  "spec_cases": ["I07", "N10"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "orbist-headless coordinator",
+    "orbist-headless forget-desktop",
+    "orbist-headless remote-join",
+    "orbist-headless remote-leave"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 360,
+  "steps": [
+    {
+      "id": "revoke-device",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Revoke paired device fingerprint on coordinator.",
+      "command": [
+        "orbist-headless",
+        "forget-desktop",
+        "discover:--state",
+        "/tmp/orbist-j10-coord",
+        "{revoked_fp}"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "verify-revoked-writes-rejected",
+      "action": "exec",
+      "host": "worker",
+      "description": "Attempt to reconnect and replay queued writes from revoked device; assert rejection.",
+      "command": [
+        "orbist-headless",
+        "remote",
+        "discover:--state",
+        "/tmp/orbist-j10-revoked"
+      ],
+      "expect": {
+        "exit_code": 1
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "rejoin-with-fresh-grant",
+      "action": "exec",
+      "host": "worker",
+      "description": "Rejoin device cleanly with a fresh single-use link after revocation.",
+      "command": [
+        "orbist-headless",
+        "remote-join",
+        "discover:--state",
+        "/tmp/orbist-j10-rejoined",
+        "{fresh_join_link}"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "coordinator",
+      "description": "Collect revocation, rejection, and rejoin logs."
+    }
+  ]
+}

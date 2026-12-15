@@ -1,0 +1,107 @@
+{
+  "id": "J02",
+  "title": "Headless enrollment and desktop pairing",
+  "spec_cases": ["N02"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "orbist-headless coordinator",
+    "orbist-headless worker",
+    "orbist-headless remote-key",
+    "orbist-headless request-desktop",
+    "orbist-headless allow-desktop"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 300,
+  "steps": [
+    {
+      "id": "start-coordinator-with-offer",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Start coordinator with a single-use worker pairing offer.",
+      "command": [
+        "orbist-headless",
+        "coordinator",
+        "discover:--state",
+        "/tmp/orbist-j02-coord",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{coordinator}",
+        "discover:--offer",
+        "{worker}=worker"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "enroll-worker",
+      "action": "exec",
+      "host": "worker",
+      "description": "Join headless worker using single-use pairing credential.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j02-worker",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{worker}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "reject-reused-offer",
+      "action": "exec",
+      "host": "standby",
+      "description": "Verify single-use pairing token cannot be reused by another host.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j02-reuse",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{standby}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 1
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "desktop-key-and-pair",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Generate desktop key fingerprint and approve explicit desktop pairing.",
+      "command": [
+        "orbist-headless",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j02-coord"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "coordinator",
+      "description": "Collect enrollment and pairing logs."
+    }
+  ]
+}

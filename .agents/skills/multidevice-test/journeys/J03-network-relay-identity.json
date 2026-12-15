@@ -1,0 +1,104 @@
+{
+  "id": "J03",
+  "title": "LAN direct, blocked-direct relay fallback, and wrong-identity rejection",
+  "spec_cases": ["N02"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "orbist-headless coordinator",
+    "orbist-headless worker"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 360,
+  "steps": [
+    {
+      "id": "direct-lan-connect",
+      "action": "exec",
+      "host": "worker",
+      "description": "Verify worker connects over direct LAN path with pinned coordinator fingerprint.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j03-worker",
+        "discover:--node",
+        "lan",
+        "discover:--pin",
+        "{coordinator}={coordinator_fp}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "block-direct-path",
+      "action": "netfault",
+      "host": "worker",
+      "description": "Block direct connectivity between worker and coordinator with auto-rollback TTL.",
+      "args": ["block-direct"],
+      "ttl": 600
+    },
+    {
+      "id": "verify-relay-fallback",
+      "action": "exec",
+      "host": "worker",
+      "description": "Verify worker falls back to encrypted relay without re-pairing.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j03-worker",
+        "discover:--node",
+        "system",
+        "discover:--pin",
+        "{coordinator}={coordinator_fp}",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "clear-netfault",
+      "action": "netfault",
+      "host": "worker",
+      "description": "Restore direct LAN path and verify recovery without repeating pairing.",
+      "args": ["clear"]
+    },
+    {
+      "id": "reject-wrong-identity",
+      "action": "exec",
+      "host": "worker",
+      "description": "Connect to correct address pinned to a mismatched identity fingerprint and verify refusal.",
+      "command": [
+        "orbist-headless",
+        "worker",
+        "discover:--state",
+        "/tmp/orbist-j03-wrong-id",
+        "discover:--node",
+        "lan",
+        "discover:--pin",
+        "{coordinator}=deadbeef00000000",
+        "discover:--join",
+        "{pairing_token}",
+        "discover:--once"
+      ],
+      "expect": {
+        "exit_code": 1
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "worker",
+      "description": "Collect transport and relay fallback logs."
+    }
+  ]
+}

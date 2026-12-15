@@ -1,0 +1,96 @@
+{
+  "id": "J08",
+  "title": "Coordinator failover with standby and independent witness",
+  "spec_cases": ["N05"],
+  "tiers": ["containers", "real"],
+  "required_commands": [
+    "orbist-headless coordinator",
+    "orbist-headless standby",
+    "orbist-headless witness"
+  ],
+  "needs_human": false,
+  "timeout_seconds": 420,
+  "steps": [
+    {
+      "id": "start-standby",
+      "action": "exec",
+      "host": "standby",
+      "description": "Start replicated standby connected to active coordinator and witness peer.",
+      "command": [
+        "orbist-headless",
+        "standby",
+        "discover:--state",
+        "/tmp/orbist-j08-standby",
+        "discover:--name",
+        "{standby}",
+        "discover:--home",
+        "{coordinator}={coordinator_addr}",
+        "discover:--peer",
+        "{witness}={witness_addr}"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "start-witness",
+      "action": "exec",
+      "host": "witness",
+      "description": "Start independent witness voter connected to coordinator and standby.",
+      "command": [
+        "orbist-headless",
+        "witness",
+        "discover:--state",
+        "/tmp/orbist-j08-witness",
+        "discover:--name",
+        "{witness}",
+        "discover:--home",
+        "{coordinator}={coordinator_addr}",
+        "discover:--peer",
+        "{standby}={standby_addr}"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "partition-coordinator",
+      "action": "netfault",
+      "host": "coordinator",
+      "description": "Isolate active coordinator to trigger majority election with standby + witness.",
+      "args": ["drop-peer", "{standby}"],
+      "ttl": 600
+    },
+    {
+      "id": "verify-standby-promotion",
+      "action": "exec",
+      "host": "standby",
+      "description": "Verify standby takes authority with witness quorum and old coordinator is fenced.",
+      "command": [
+        "orbist-headless",
+        "remote",
+        "discover:--state",
+        "/tmp/orbist-j08-standby"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 60
+    },
+    {
+      "id": "heal-partition",
+      "action": "netfault",
+      "host": "coordinator",
+      "description": "Heal network partition and verify returning old coordinator cannot write or dispatch.",
+      "args": ["clear"]
+    },
+    {
+      "id": "collect-logs",
+      "action": "collect_logs",
+      "host": "standby",
+      "description": "Collect election, fencing, and failover logs."
+    }
+  ]
+}

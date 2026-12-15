@@ -39,6 +39,8 @@ impl Default for Phones {
 
 type Job = Box<dyn FnOnce(&mut Coordinator) + Send>;
 
+type Ready = std::sync::mpsc::Sender<io::Result<Option<SocketAddr>>>;
+
 pub struct Embedded {
     jobs: Option<mpsc::UnboundedSender<Job>>,
     thread: Option<JoinHandle<()>>,
@@ -49,7 +51,7 @@ async fn serve(
     programs: Programs,
     mut jobs: mpsc::UnboundedReceiver<Job>,
     phones: Phones,
-    ready: std::sync::mpsc::Sender<Option<SocketAddr>>,
+    ready: Ready,
 ) -> io::Result<()> {
     let identity = PeerIdentity {
         node_key: NodeKey("loopback-embedded".to_owned()),
@@ -72,7 +74,7 @@ async fn serve(
         calling = Some(gate.open(&directory, &mut service).await?);
     }
     let door = service.door().map(|door| door.address);
-    ready.send(door).ok();
+    ready.send(Ok(door)).ok();
     loop {
         tokio::select! {
             job = jobs.recv() => match job {
@@ -91,6 +93,10 @@ async fn serve(
         }
         service.advance(&mut home);
     }
+}
+
+fn not_started(reason: &str) -> io::Error {
+    io::Error::other(format!("the embedded service did not start: {reason}"))
 }
 
 impl Embedded {
@@ -129,16 +135,21 @@ impl Embedded {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()?;
+        let failed = ready.clone();
         let thread = thread::spawn(move || {
             if let Err(error) =
                 runtime.block_on(serve(directory, programs, received, phones, ready))
+                && let Err(unsent) = failed.send(Err(error))
+                && let Err(error) = unsent.0
             {
                 eprintln!("embedded service: {error}");
             }
         });
-        let door = started
-            .recv()
-            .map_err(|_| io::Error::other("the embedded service did not start"))?;
+        let door = match started.recv() {
+            Ok(Ok(door)) => door,
+            Ok(Err(error)) => return Err(not_started(&error.to_string())),
+            Err(_) => return Err(not_started("its thread panicked")),
+        };
         let service = Self {
             jobs: Some(jobs),
             thread: Some(thread),
@@ -167,5 +178,25 @@ impl Drop for Embedded {
         if let Some(thread) = self.thread.take() {
             thread.join().ok();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_service_that_cannot_start_says_why() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::create_dir(folder.path().join("orbist.redb")).unwrap();
+        let refused = Embedded::start(folder.path(), Programs::none())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            refused.starts_with("the embedded service did not start: ")
+                && refused.contains("regular file"),
+            "{refused}"
+        );
     }
 }

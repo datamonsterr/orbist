@@ -355,3 +355,53 @@ async fn one_invitation_race_then_offline_removal() -> Result<()> {
     task.abort();
     Ok(())
 }
+
+#[test]
+fn offline_revoke_fences_existing_companion_and_preserves_history() -> Result<()> {
+    use crate::outbox::{Action, Grants, Outbox};
+    let dir = tempfile::tempdir()?;
+    let queue = tempfile::tempdir()?;
+    let old = json!({
+        "key": "existing",
+        "board": {"history":[{"text":"prior"}],"cards":[],"threads":{},"turn":null,"submissions":{}},
+        "phones": {
+            "a": {"id":"captain","name":"one","system":"ios"},
+            "b": {"id":"lost","name":"two","system":"android"}
+        }
+    });
+    let mut inner = Inner {
+        dir: dir.path().into(),
+        directory: File::open(dir.path())?,
+        invite: None,
+        used_invite: None,
+        data: serde_json::from_value(old)?,
+        seq: 0,
+        changes: broadcast::channel(32).0,
+        events: broadcast::channel(64).0,
+    };
+    let mut phone = Outbox::open(queue.path(), "work", "captain", &[4; 32])?;
+    phone.queue("remove", Action::Revoke("lost".into()))?;
+    phone.queue("ask", Action::Ask("next".into()))?;
+    inner.update_offline("work", |home| {
+        home.set_grants(
+            "captain",
+            Grants {
+                manage_devices: true,
+                ..Grants::default()
+            },
+        )
+    })?;
+    inner.replay("work", &mut [&mut phone], 1, 10)?;
+    inner.replay("work", &mut [&mut phone], 1, 11)?;
+    let saved: Data = serde_json::from_slice(&fs::read(dir.path().join("state.json"))?)?;
+    assert_eq!(saved.key, "existing");
+    assert!(!saved.phones.contains_key("b"));
+    assert_eq!(saved.board.history.len(), 2);
+    assert_eq!(saved.board.history[0]["text"], "prior");
+    assert_eq!(saved.board.history[1]["args"][0]["text"], "next");
+    inner.revoke("captain")?;
+    inner.update_offline("work", |home| {
+        assert!(home.set_grants("captain", Grants::default()).is_err());
+        Ok(())
+    })
+}

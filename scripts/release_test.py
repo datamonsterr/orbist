@@ -1,0 +1,73 @@
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import tarfile
+import tempfile
+import unittest
+import zipfile
+
+DIST = Path("dist")
+
+
+class ReleaseTest(unittest.TestCase):
+    def test_identity(self):
+        with tempfile.TemporaryDirectory() as folder:
+            output = Path(folder) / "outputs"
+            for kind, ref, channel, dry, expected in [
+                ("branch", "main", "stable", True, "v0.0.0"),
+                ("branch", "main", "stable", False, None),
+                ("tag", "v2.0.0", "alpha", False, None),
+                ("tag", "v2.0.0-alpha.1", "stable", False, None),
+                ("tag", "v2.0.0-alpha.1", "", False, "v2.0.0-alpha.1"),
+                ("tag", "v2.0.0", "stable", False, "v2.0.0"),
+            ]:
+                output.write_text("")
+                result = subprocess.run(["bash", "scripts/release-identity"], capture_output=True,
+                    env=dict(os.environ, GITHUB_OUTPUT=str(output), GITHUB_REF_TYPE=kind,
+                             GITHUB_REF_NAME=ref, CHANNEL=channel, DRY_RUN=str(dry).lower(), SIGNING="true"))
+                self.assertEqual(result.returncode == 0, bool(expected), ref)
+                if expected:
+                    self.assertEqual(output.read_text().splitlines(), [
+                        f"version={expected}", f"channel={channel or 'alpha'}",
+                        f"signed={str(not dry).lower()}"])
+        workflow = Path(".github/workflows/release.yml").read_text()
+        before, publish = workflow.split("\n  publish:")
+        self.assertNotIn("contents: write", before)
+        self.assertIn("contents: write", publish)
+        self.assertIn("!inputs.dry_run && github.ref_type == 'tag'", publish)
+        self.assertIn("--prerelease", publish)
+        self.assertIn('[[ $current == "$GITHUB_SHA" ]]', publish)
+
+    def test_distribution(self):
+        version = os.environ["VERSION"]
+        manifest = json.loads((DIST / "update-manifest.json").read_text())
+        self.assertEqual(manifest["version"], version)
+        self.assertEqual(manifest["channel"], os.environ["CHANNEL"])
+        self.assertTrue((DIST / "RELEASE_NOTES.md").read_text().strip())
+        subprocess.run(["sha256sum", "--check", "SHA256SUMS"], check=True, cwd=DIST)
+        with tarfile.open(DIST / f"orbist-{version}-source.tar.gz") as source:
+            self.assertIn(f"orbist-{version}/Cargo.lock", source.getnames())
+
+    def test_archives(self):
+        targets = json.loads((DIST / "update-manifest.json").read_text())["artifacts"]
+        if os.environ["BINARIES"] != "success":
+            self.assertEqual(targets, [])
+            return
+        self.assertEqual(len(targets), 6)
+        self.assertEqual({(t["os"], t["arch"]) for t in targets},
+                         {(os_name, arch) for os_name in ("macos", "windows", "linux")
+                          for arch in ("arm64", "x86_64")})
+        for target in targets:
+            self.assertTrue(target["url"].startswith("https://"))
+            archive = DIST / target["url"].split("/")[-1]
+            self.assertEqual(hashlib.sha256(archive.read_bytes()).hexdigest(), target["sha256"])
+            if target["os"] == "windows":
+                with zipfile.ZipFile(archive) as package:
+                    self.assertEqual(package.namelist(), ["orbist.exe"])
+                    self.assertIsNone(package.testzip())
+            else:
+                with tarfile.open(archive, "r:gz") as package:
+                    self.assertEqual(package.getnames(), ["orbist"])
+                    self.assertTrue(package.getmember("orbist").isfile())

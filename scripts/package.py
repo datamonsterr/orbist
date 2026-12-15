@@ -47,11 +47,13 @@ def sign(args):
         subprocess.run(["xcrun", "notarytool", "submit", upload, "--wait",
                         "--key", env["APPLE_API_KEY_PATH"], "--key-id", env["APPLE_API_KEY_ID"],
                         "--issuer", env["APPLE_API_ISSUER_ID"]], check=True)
+        subprocess.run(["codesign", "--verify", "--strict", args.binary], check=True)
         upload.unlink()
     elif args.os == "windows":
         subprocess.run(["signtool", "sign", "/fd", "SHA256", "/tr", "http://timestamp.digicert.com",
                         "/td", "SHA256", "/f", env["WINDOWS_CERTIFICATE_PATH"],
                         "/p", env["WINDOWS_CERTIFICATE_PASSWORD"], args.binary], check=True)
+        subprocess.run(["signtool", "verify", "/pa", args.binary], check=True)
 
 
 def archive(args):

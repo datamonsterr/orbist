@@ -159,6 +159,7 @@ class ReleaseNotesTest(unittest.TestCase):
             path.write_text(json.dumps(invalid))
             self.cli(*cmd, fails=True)
         self.cli("manifest", "--version", "v1.0.0", "--channel", "beta", fails=True)
+        self.cli("manifest", "--version", "v1.0.0", "--channel", "alpha", fails=True)
         alpha = ["manifest", "--version", "v1.0.0-alpha.1", "--channel"]
         self.cli(*alpha, "stable", fails=True)
         self.assertEqual(json.loads(self.cli(*alpha, "alpha"))["channel"], "alpha")

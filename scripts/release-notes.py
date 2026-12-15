@@ -115,7 +115,8 @@ def https(url):
 
 
 def manifest(args, items):
-    require(args.channel == "alpha" or "-" not in args.version, "prerelease requires alpha channel")
+    require(args.version == "v0.0.0" or (args.channel == "alpha") == ("-" in args.version),
+            "version must match release channel")
     artifacts = array(read(args.artifacts_json)) if args.artifacts_json else []
     seen = set()
     for artifact in artifacts:

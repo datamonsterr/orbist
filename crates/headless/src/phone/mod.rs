@@ -2,7 +2,7 @@
 mod fixtures;
 mod listen;
 pub(crate) mod push;
-#[cfg(test)]
+#[cfg(all(test, unix))]
 mod tests;
 mod tls;
 

@@ -91,7 +91,7 @@ impl Embedded {
         Self::launch(directory, programs, Phones::default()).map(|(service, _)| service)
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, unix))]
     pub(crate) fn start_with_phone(
         directory: &Path,
         programs: Programs,

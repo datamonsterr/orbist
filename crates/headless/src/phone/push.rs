@@ -84,7 +84,7 @@ pub(crate) fn seal(key: &str, nonce: [u8; NONCE_LEN], payload: &PushPayload) -> 
     Some(URL_SAFE_NO_PAD.encode(sealed))
 }
 
-#[cfg(test)]
+#[cfg(all(test, unix))]
 pub(crate) fn open(key: &str, sealed: &str) -> Option<PushPayload> {
     let cipher = cipher(&key_bytes(key)?)?;
     let mut bytes = URL_SAFE_NO_PAD.decode(sealed).ok()?;

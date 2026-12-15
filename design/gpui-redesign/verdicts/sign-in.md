@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 94
 Majors: 0
-Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
+Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
 
 Previous mismatches 1-6 re-checked against Stg-SignIn and design.md First run row and Stage views text.
 

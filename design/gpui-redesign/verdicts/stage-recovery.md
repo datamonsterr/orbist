@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 84
 Majors: 0
-Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
+Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
 
 1. Info grid (Stg-Record board, 3-column icon-and-fact grid; design.md "Stage views and functions": latest checkpoint, capture lag, missed targets and any checkpoint used to resume): all four recovery facts are present as Last checkpoint, Capture lag, Missed targets and Restored from, each with an icon, small caps label and value. Labels are readable and the anatomy matches the board. Severity: none.
 2. Typography (design.md: Space Grotesk for words, JetBrains Mono only for data): values are mono (UTC timestamps, "12 s", "1", branch, "Codex"), labels, title, tabs, plan steps and the description are Space Grotesk, sentence case, no emoji. The board also sets values in mono. Severity: none.

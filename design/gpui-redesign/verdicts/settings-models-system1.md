@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 87
 Majors: 0
-Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
+Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
 
 1. System 1 & Decisions, Standalone CLI hooks row (board: "Standalone coding tools" with Claude, Codex, OpenCode and a Manage chevron): drawn as a toggle with "CLI coverage" copy and no Manage affordance. Row and coverage present, drill-in affordance missing. Minor.
 2. Decision & extraction chain control (board: compact "clef-flash -> jev" chip): long Mono chip "Clef -> Clairic -> Jev -> Cheapest slotted", wider and heavier but still a dropdown. Minor.

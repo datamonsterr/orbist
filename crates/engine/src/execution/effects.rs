@@ -136,10 +136,12 @@ pub fn invoke(
     committed: Committed,
 ) -> Result<String, EffectError> {
     let Committed { id, record } = committed;
-    let result = service
-        .invoke(&id, &record.operation)
-        .ok_or(EffectError::Held)?;
+    let Some(result) = service.invoke(&id, &record.operation) else {
+        orbist_trace::event!("effect.invoked", "effect": id, "succeeded": false);
+        return Err(EffectError::Held);
+    };
     confirm(journal, &id, record, result.clone())?;
+    orbist_trace::event!("effect.invoked", "effect": id, "succeeded": true);
     Ok(result)
 }
 
@@ -160,13 +162,17 @@ pub fn reconcile(
             }
             record.retrying = false;
             save(journal, id, &record)?;
+            orbist_trace::event!("effect.reconciled", "effect": id, "outcome": "absent");
             Ok(())
         }
         (EffectDecision::PreserveSuccess, Some(result)) => {
-            Ok(confirm(journal, id, record, result)?)
+            confirm(journal, id, record, result)?;
+            orbist_trace::event!("effect.reconciled", "effect": id, "outcome": "confirmed");
+            Ok(())
         }
         _ => {
             journal.record(&[journal::put(unknown_key(id), &UNKNOWN_OUTCOME)?])?;
+            orbist_trace::event!("effect.reconciled", "effect": id, "outcome": "held");
             Err(EffectError::Held)
         }
     }

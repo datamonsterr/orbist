@@ -27,6 +27,7 @@ mod machine;
 mod mobile;
 #[cfg(test)]
 mod production_tests;
+mod relay;
 mod vault;
 use orbist_engine::inventory::{GitInventory, MachineAdapter, MachineScanner, SanitizedValue};
 use orbist_mobile::outbox::{Authority, Challenge, Outbox};
@@ -59,6 +60,9 @@ pub struct Runtime {
     pub vault: Option<vault::Vault>,
     pub members: Vec<vault::Member>,
     pub kit_requests: std::collections::BTreeSet<Id>,
+    pub relay_registry: Option<cloud::RelayRegistry>,
+    pub relay_passthrough: cloud::RelayPassthrough,
+    pub relay_cursors: cloud::CursorTracker,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -5,6 +5,7 @@ use std::{
 };
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
+use orbist_net::RelayEndpoint;
 use orbist_protocol::{NodeKey, Role};
 
 use crate::remote::Ssh;
@@ -77,6 +78,20 @@ pub(crate) enum Command {
         link: String,
         #[command(flatten)]
         ssh: SshArgs,
+        #[arg(long = "relay", value_name = "ADDRESS=TOKEN")]
+        relays: Vec<RelayArg>,
+        #[arg(long)]
+        no_relay: bool,
+    },
+    RemoteRoutes {
+        #[arg(long)]
+        state: PathBuf,
+        #[command(flatten)]
+        ssh: SshArgs,
+        #[arg(long = "relay", value_name = "ADDRESS=TOKEN")]
+        relays: Vec<RelayArg>,
+        #[arg(long)]
+        relay_enabled: Option<bool>,
     },
     RemoteLeave {
         #[arg(long)]
@@ -87,6 +102,29 @@ pub(crate) enum Command {
         state: PathBuf,
         #[arg(long, hide = true)]
         name: Option<String>,
+    },
+    WorkerConfigure {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(long)]
+        folder: PathBuf,
+        #[arg(long)]
+        project: u64,
+        #[arg(long)]
+        driver: String,
+        #[arg(long)]
+        account: Option<String>,
+        #[arg(long)]
+        repository: Option<String>,
+        #[arg(long, default_value_t = 1)]
+        revision: u64,
+        #[arg(long = "grant")]
+        grants: Vec<String>,
+    },
+    Enroll(EnrollArgs),
+    Retire {
+        #[command(subcommand)]
+        action: RetireAction,
     },
     Standby(FollowerArgs),
     Witness(FollowerArgs),
@@ -147,6 +185,26 @@ fn role(text: &str) -> Result<Role, String> {
 }
 
 #[derive(Args)]
+pub(crate) struct EnrollArgs {
+    #[arg(long)]
+    pub state: Option<PathBuf>,
+    #[arg(long, value_name = "ADDRESS")]
+    pub home: Option<SocketAddr>,
+    #[arg(long, value_name = "FINGERPRINT")]
+    pub pin: Option<String>,
+    #[arg(long)]
+    pub name: Option<String>,
+    #[arg(long, value_parser = role, default_value = "worker")]
+    pub role: Role,
+    #[arg(long)]
+    pub status: bool,
+    #[arg(long)]
+    pub claim: bool,
+    #[arg(long)]
+    pub clear: bool,
+}
+
+#[derive(Args)]
 pub(crate) struct FollowerArgs {
     #[command(flatten)]
     pub node: NodeArgs,
@@ -180,6 +238,10 @@ pub(crate) struct NodeArgs {
     pub ssh: SshArgs,
     #[arg(long, value_name = "ADDRESS")]
     pub remote_listen: Option<SocketAddr>,
+    #[arg(long = "remote-relay", value_name = "ADDRESS=TOKEN")]
+    pub remote_relays: Vec<RelayArg>,
+    #[arg(long, value_name = "ADDRESS")]
+    pub enroll_listen: Option<SocketAddr>,
     #[arg(long, value_name = "ADDRESS")]
     pub phone_listen: Option<SocketAddr>,
     #[arg(long, value_name = "URL", value_parser = crate::phone::relay_url)]
@@ -265,4 +327,87 @@ impl FromStr for Peer {
             address,
         })
     }
+}
+
+#[derive(Clone)]
+pub(crate) struct RelayArg {
+    pub address: SocketAddr,
+    pub token: String,
+}
+
+impl RelayArg {
+    pub fn into_endpoint(self, primary: bool) -> RelayEndpoint {
+        RelayEndpoint {
+            address: self.address,
+            token: self.token,
+            primary,
+            enabled: true,
+        }
+    }
+}
+
+impl FromStr for RelayArg {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        let (address, token) = text.split_once('=').ok_or("expected ADDRESS=TOKEN")?;
+        let address = address
+            .parse()
+            .map_err(|_| format!("bad relay address {address}"))?;
+        if token.trim().is_empty() {
+            return Err("relay token is empty".to_owned());
+        }
+        Ok(Self {
+            address,
+            token: token.to_owned(),
+        })
+    }
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+pub(crate) enum RetireModeArg {
+    WaitForActiveRuns,
+    FailIfBusy,
+    InterruptAndStop,
+}
+
+#[derive(Subcommand)]
+pub(crate) enum RetireAction {
+    Preview {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        node: String,
+    },
+    Start {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        node: String,
+        #[arg(long, value_enum, default_value_t = RetireModeArg::WaitForActiveRuns)]
+        mode: RetireModeArg,
+        #[arg(long, default_value_t = orbist_engine::personal_cloud::DEFAULT_RETIRE_WAIT_SECS)]
+        wait_secs: u64,
+        #[arg(long)]
+        dry_run: bool,
+        #[arg(long)]
+        keep_trust: bool,
+        #[arg(long)]
+        keep_machine: bool,
+    },
+    Status {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        node: String,
+    },
+    Abort {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        node: String,
+    },
+    EmergencyRevoke {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        node: String,
+        #[arg(long)]
+        reason: String,
+    },
 }

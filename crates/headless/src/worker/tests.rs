@@ -109,7 +109,7 @@ if [ \"$1\" = \"--version\" ]; then\n\
 fi\n\
 read -r _line1\n\
 echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"sess-block\"}'\n\
-sleep 30\n"
+while read -r _block; do :; done\n"
 }
 
 struct TestFleet {
@@ -121,7 +121,7 @@ struct TestFleet {
 }
 
 impl TestFleet {
-    async fn new(root: &Path) -> Result<Self, Box<dyn Error>> {
+    fn new(root: &Path) -> Result<Self, Box<dyn Error>> {
         let network = MemoryNetwork::new();
         let home = network.bind(identity("home"), address(1));
         let transport = network.bind(identity("box"), address(2));
@@ -154,7 +154,7 @@ impl TestFleet {
         Ok(device)
     }
 
-    fn worker_node(&self) -> NodeKey {
+    fn worker_node() -> NodeKey {
         identity("box").node_key
     }
 }
@@ -180,16 +180,36 @@ fn wait_for_event(
     .into())
 }
 
+fn receive_batch(
+    worker: &mut Worker,
+    device: &mut Device,
+    order: Option<Order>,
+    stops: Vec<AttemptRef>,
+) -> io::Result<()> {
+    let generation = device.authenticated_generation().unwrap_or(0);
+    worker.receive(
+        device,
+        Batch {
+            generation,
+            receipt: None,
+            order,
+            stops,
+            transfer: None,
+        },
+    )
+}
+
 fn ack(
     worker: &mut Worker,
     device: &mut Device,
     attempt: &AttemptRef,
     sequence: u64,
 ) -> Result<(), Box<dyn Error>> {
+    let generation = device.authenticated_generation().unwrap_or(0);
     worker.receive(
         device,
         Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
+            generation,
             receipt: Some(Receipt {
                 attempt: attempt.clone(),
                 sequence,
@@ -223,9 +243,9 @@ async fn successful_native_codex_run_edits_worktree_and_persists_across_restart(
     };
     configure(&state, &repo, &local_profile)?;
 
-    let mut fleet = TestFleet::new(temp.path()).await?;
+    let mut fleet = TestFleet::new(temp.path())?;
     let mut device = fleet.open_device().await?;
-    let node = fleet.worker_node();
+    let node = TestFleet::worker_node();
     let mut worker = Worker::open(&state, &programs, &node)?;
 
     let initial = worker.poll(&mut device, 1000)?;
@@ -248,16 +268,7 @@ async fn successful_native_codex_run_edits_worktree_and_persists_across_restart(
         instructions: vec!["be concise".to_owned()],
         handoff: None,
     };
-    worker.receive(
-        &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(order.clone()),
-            stops: Vec::new(),
-            transfer: None,
-        },
-    )?;
+    receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
     assert_eq!(device.executions(), 1);
 
     let started = wait_for_event(&mut worker, &mut device, 1100)?;
@@ -298,15 +309,11 @@ async fn successful_native_codex_run_edits_worktree_and_persists_across_restart(
     let mut restarted_device = fleet.open_device().await?;
     let mut restarted_worker = Worker::open(&state, &programs, &node)?;
     assert_eq!(restarted_worker.workspace(&run_ref)?, worktree);
-    restarted_worker.receive(
+    receive_batch(
+        &mut restarted_worker,
         &mut restarted_device,
-        Batch {
-            generation: restarted_device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(order),
-            stops: Vec::new(),
-            transfer: None,
-        },
+        Some(order),
+        Vec::new(),
     )?;
     assert_eq!(restarted_device.executions(), 0);
     let after_retry = restarted_worker.poll(&mut restarted_device, 2000)?;
@@ -352,9 +359,9 @@ async fn refuses_unauthorized_profiles_wider_grants_and_conflicting_digests() ->
     };
     configure(&state, &repo, &local_profile)?;
 
-    let mut fleet = TestFleet::new(temp.path()).await?;
+    let mut fleet = TestFleet::new(temp.path())?;
     let mut device = fleet.open_device().await?;
-    let node = fleet.worker_node();
+    let node = TestFleet::worker_node();
     let mut worker = Worker::open(&state, &programs, &node)?;
 
     let wider = Profile {
@@ -363,11 +370,11 @@ async fn refuses_unauthorized_profiles_wider_grants_and_conflicting_digests() ->
     };
     assert!(worker.repository(&wider).is_err());
 
-    let stale = Profile {
+    let outdated = Profile {
         revision: 1,
         ..local_profile.clone()
     };
-    assert!(worker.repository(&stale).is_err());
+    assert!(worker.repository(&outdated).is_err());
 
     let refused_ref = attempt("ORB-52", "wide");
     let wider_order = Order {
@@ -379,15 +386,11 @@ async fn refuses_unauthorized_profiles_wider_grants_and_conflicting_digests() ->
         instructions: Vec::new(),
         handoff: None,
     };
-    worker.receive(
+    receive_batch(
+        &mut worker,
         &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(wider_order.clone()),
-            stops: Vec::new(),
-            transfer: None,
-        },
+        Some(wider_order.clone()),
+        Vec::new(),
     )?;
     assert_eq!(device.executions(), 0);
     let event = wait_for_event(&mut worker, &mut device, 1000)?;
@@ -401,16 +404,7 @@ async fn refuses_unauthorized_profiles_wider_grants_and_conflicting_digests() ->
         prompt: "mutated payload".to_owned(),
         ..wider_order
     };
-    worker.receive(
-        &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(conflicting),
-            stops: Vec::new(),
-            transfer: None,
-        },
-    )?;
+    receive_batch(&mut worker, &mut device, Some(conflicting), Vec::new())?;
     assert_eq!(device.executions(), 0);
 
     device.set_draining(true)?;
@@ -424,16 +418,7 @@ async fn refuses_unauthorized_profiles_wider_grants_and_conflicting_digests() ->
         instructions: Vec::new(),
         handoff: None,
     };
-    worker.receive(
-        &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(drained_order),
-            stops: Vec::new(),
-            transfer: None,
-        },
-    )?;
+    receive_batch(&mut worker, &mut device, Some(drained_order), Vec::new())?;
     let drained_event = wait_for_event(&mut worker, &mut device, 1100)?;
     assert_eq!(
         drained_event.report.status,
@@ -473,68 +458,54 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
     configure(&state, &repo, &claude_profile)?;
     configure(&state, &repo, &codex_profile)?;
 
-    let mut fleet = TestFleet::new(temp.path()).await?;
+    let mut fleet = TestFleet::new(temp.path())?;
     let mut device = fleet.open_device().await?;
-    let node = fleet.worker_node();
+    let node = TestFleet::worker_node();
     let mut worker = Worker::open(&state, &programs, &node)?;
 
     let first = attempt("ORB-52", "1");
-    worker.receive(
+    receive_batch(
+        &mut worker,
         &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(Order {
-                attempt: first.clone(),
-                origin: "first-mate".to_owned(),
-                worker: node.clone(),
-                profile: claude_profile,
-                prompt: "long turn".to_owned(),
-                instructions: Vec::new(),
-                handoff: None,
-            }),
-            stops: Vec::new(),
-            transfer: None,
-        },
+        Some(Order {
+            attempt: first.clone(),
+            origin: "first-mate".to_owned(),
+            worker: node.clone(),
+            profile: claude_profile,
+            prompt: "long turn".to_owned(),
+            instructions: Vec::new(),
+            handoff: None,
+        }),
+        Vec::new(),
     )?;
 
     let started = wait_for_event(&mut worker, &mut device, 1000)?;
     assert_eq!(started.report.status, Status::Started);
     ack(&mut worker, &mut device, &first, 1)?;
 
-    worker.receive(
-        &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: None,
-            stops: vec![first.clone()],
-            transfer: None,
-        },
-    )?;
+    receive_batch(&mut worker, &mut device, None, vec![first.clone()])?;
     let cancelled = wait_for_event(&mut worker, &mut device, 1100)?;
     assert_eq!(cancelled.report.status, Status::Cancelled);
-    assert!(matches!(device.attempt(&first), Some(AttemptState::Failed { .. })));
+    assert!(matches!(
+        device.attempt(&first),
+        Some(AttemptState::Failed { .. })
+    ));
     ack(&mut worker, &mut device, &first, 2)?;
 
     let second = attempt("ORB-52", "2");
-    worker.receive(
+    receive_batch(
+        &mut worker,
         &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(Order {
-                attempt: second.clone(),
-                origin: "first-mate".to_owned(),
-                worker: node,
-                profile: codex_profile,
-                prompt: "second turn".to_owned(),
-                instructions: Vec::new(),
-                handoff: None,
-            }),
-            stops: vec![first],
-            transfer: None,
-        },
+        Some(Order {
+            attempt: second.clone(),
+            origin: "first-mate".to_owned(),
+            worker: node,
+            profile: codex_profile,
+            prompt: "second turn".to_owned(),
+            instructions: Vec::new(),
+            handoff: None,
+        }),
+        vec![first],
     )?;
     let second_started = wait_for_event(&mut worker, &mut device, 1200)?;
     assert_eq!(second_started.report.status, Status::Started);
@@ -566,9 +537,9 @@ async fn crash_recovery_reconciles_running_attempt_without_duplicate_or_guessed_
     };
     configure(&state, &repo, &profile)?;
 
-    let mut fleet = TestFleet::new(temp.path()).await?;
+    let mut fleet = TestFleet::new(temp.path())?;
     let mut device = fleet.open_device().await?;
-    let node = fleet.worker_node();
+    let node = TestFleet::worker_node();
     let mut worker = Worker::open(&state, &programs, &node)?;
 
     let run_ref = attempt("ORB-52", "crash-1");
@@ -581,16 +552,7 @@ async fn crash_recovery_reconciles_running_attempt_without_duplicate_or_guessed_
         instructions: Vec::new(),
         handoff: None,
     };
-    worker.receive(
-        &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(order.clone()),
-            stops: Vec::new(),
-            transfer: None,
-        },
-    )?;
+    receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
     let unacked_start = wait_for_event(&mut worker, &mut device, 1000)?;
     assert_eq!(unacked_start.report.status, Status::Started);
     drop(worker);
@@ -608,15 +570,11 @@ async fn crash_recovery_reconciles_running_attempt_without_duplicate_or_guessed_
     assert_eq!(reconciled.report.status, Status::Failed);
     ack(&mut recovered_worker, &mut recovered_device, &run_ref, 2)?;
 
-    recovered_worker.receive(
+    receive_batch(
+        &mut recovered_worker,
         &mut recovered_device,
-        Batch {
-            generation: recovered_device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(order),
-            stops: Vec::new(),
-            transfer: None,
-        },
+        Some(order),
+        Vec::new(),
     )?;
     assert_eq!(recovered_device.executions(), 0);
     Ok(())
@@ -670,29 +628,25 @@ async fn handoff_order_runs_directly_in_verified_imported_workspace() -> TestRes
     };
     configure(&state, &repo, &profile)?;
 
-    let mut fleet = TestFleet::new(temp.path()).await?;
+    let mut fleet = TestFleet::new(temp.path())?;
     let mut device = fleet.open_device().await?;
-    let node = fleet.worker_node();
+    let node = TestFleet::worker_node();
     let mut worker = Worker::open(&state, &programs, &node)?.with_handoff(test_handoff_resolver);
 
     let run_ref = attempt("ORB-52", "handoff-run");
-    worker.receive(
+    receive_batch(
+        &mut worker,
         &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(Order {
-                attempt: run_ref.clone(),
-                origin: "first-mate".to_owned(),
-                worker: node.clone(),
-                profile: profile.clone(),
-                prompt: "continue move".to_owned(),
-                instructions: Vec::new(),
-                handoff: Some("handoff-1".to_owned()),
-            }),
-            stops: Vec::new(),
-            transfer: None,
-        },
+        Some(Order {
+            attempt: run_ref.clone(),
+            origin: "first-mate".to_owned(),
+            worker: node.clone(),
+            profile: profile.clone(),
+            prompt: "continue move".to_owned(),
+            instructions: Vec::new(),
+            handoff: Some("handoff-1".to_owned()),
+        }),
+        Vec::new(),
     )?;
 
     let started = wait_for_event(&mut worker, &mut device, 1000)?;
@@ -706,28 +660,172 @@ async fn handoff_order_runs_directly_in_verified_imported_workspace() -> TestRes
     assert!(canonical_imported.join("successor-edit.txt").is_file());
 
     let bad_ref = attempt("ORB-52", "handoff-escape");
-    worker.receive(
+    receive_batch(
+        &mut worker,
         &mut device,
-        Batch {
-            generation: device.authenticated_generation().unwrap_or(0),
-            receipt: None,
-            order: Some(Order {
-                attempt: bad_ref,
-                origin: "first-mate".to_owned(),
-                worker: node,
-                profile,
-                prompt: "escape".to_owned(),
-                instructions: Vec::new(),
-                handoff: Some("../escape".to_owned()),
-            }),
-            stops: Vec::new(),
-            transfer: None,
-        },
+        Some(Order {
+            attempt: bad_ref,
+            origin: "first-mate".to_owned(),
+            worker: node,
+            profile,
+            prompt: "escape".to_owned(),
+            instructions: Vec::new(),
+            handoff: Some("../escape".to_owned()),
+        }),
+        Vec::new(),
     )?;
     let refused = wait_for_event(&mut worker, &mut device, 1200)?;
     assert_eq!(
         refused.report.status,
         Status::PreparationFailed { can_retry: false }
     );
+    Ok(())
+}
+
+async fn sync_once(
+    fleet: &mut TestFleet,
+    device: &mut Device,
+    worker: &mut Worker,
+    now_ms: u64,
+) -> Result<(), Box<dyn Error>> {
+    use orbist_net::Transport as _;
+    let poll = worker.poll(device, now_ms)?;
+    let coordinator = &mut fleet.coordinator;
+    let home_net = &fleet.home;
+    let worker_net = &fleet.transport;
+    let serve_home = async {
+        let mut connection = home_net.accept().await?;
+        match orbist_fleet::serve(coordinator, &mut connection, Timestamp(now_ms)).await {
+            Ok(()) | Err(orbist_fleet::SessionError::Net(orbist_net::NetError::Closed)) => Ok(()),
+            Err(error) => Err(Box::<dyn Error>::from(error)),
+        }
+    };
+    let sync_worker = async {
+        let batch = device.sync_work(worker_net, Some(&poll)).await?;
+        Ok::<Option<Batch>, Box<dyn Error>>(batch)
+    };
+    let ((), batch) = tokio::try_join!(serve_home, sync_worker)?;
+    if let Some(batch) = batch {
+        worker.receive(device, batch)?;
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn counting_codex_script(launches_file: &Path) -> String {
+    format!(
+        "#!/bin/sh\n\
+if [ \"$1\" = \"--version\" ]; then\n\
+  echo \"codex 0.142.0\"\n\
+  exit 0\n\
+fi\n\
+echo launch >> \"{}\"\n\
+read -r _line1\n\
+echo '{{\"id\":1,\"result\":{{}}}}'\n\
+read -r _line2\n\
+read -r _line3\n\
+echo '{{\"id\":2,\"result\":{{\"thread\":{{\"id\":\"thread-e2e\"}}}}}}'\n\
+read -r _line4\n\
+echo '{{\"id\":3,\"result\":{{}}}}'\n\
+printf '%s\\n' \"$$\" > worker-proof.txt\n\
+echo '{{\"method\":\"thread/tokenUsage/updated\",\"params\":{{\"tokenUsage\":{{\"last\":{{\"totalTokens\":17}}}}}}}}'\n\
+echo '{{\"method\":\"item/agentMessage/delta\",\"params\":{{\"delta\":\"e2e completed\"}}}}'\n\
+echo '{{\"method\":\"turn/completed\",\"params\":{{\"turn\":{{\"status\":\"completed\"}}}}}}'\n",
+        launches_file.display()
+    )
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn coordinator_dispatch_launches_once_reports_started_to_completed_and_survives_lost_reply_retry()
+-> TestResult {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join("repo");
+    let repo_id = init_git_repo(&repo)?;
+    let launches_file = temp.path().join("launches.log");
+    let bin = temp.path().join("bin");
+    write_executable(&bin, "codex", &counting_codex_script(&launches_file))?;
+    let programs = Programs::confined(bin.as_os_str(), temp.path());
+    let state = temp.path().join("worker");
+
+    let profile = Profile {
+        project: 52,
+        repository: repo_id,
+        revision: 1,
+        driver: "codex".to_owned(),
+        account: "system-codex".to_owned(),
+        grants: vec!["read".to_owned()],
+    };
+    configure(&state, &repo, &profile)?;
+
+    let mut fleet = TestFleet::new(temp.path())?;
+    let mut device = fleet.open_device().await?;
+    let node = TestFleet::worker_node();
+    let mut worker = Worker::open(&state, &programs, &node)?;
+
+    sync_once(&mut fleet, &mut device, &mut worker, 1000).await?;
+
+    let run_ref = attempt("ORB-52-E2E", "1");
+    let order = Order {
+        attempt: run_ref.clone(),
+        origin: "first-mate".to_owned(),
+        worker: node,
+        profile,
+        prompt: "run end to end".to_owned(),
+        instructions: Vec::new(),
+        handoff: None,
+    };
+    fleet.coordinator.dispatch_order(order.clone(), &[])?;
+
+    sync_once(&mut fleet, &mut device, &mut worker, 1050).await?;
+    assert_eq!(device.executions(), 1);
+
+    fleet.coordinator.dispatch_order(order.clone(), &[])?;
+    receive_batch(&mut worker, &mut device, Some(order), Vec::new())?;
+    assert_eq!(device.executions(), 1);
+
+    let mut now_ms = 1100;
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut saw_started = false;
+    let mut saw_completed = false;
+    while Instant::now() < deadline {
+        sync_once(&mut fleet, &mut device, &mut worker, now_ms).await?;
+        if let Some((_, assignment)) = fleet
+            .coordinator
+            .assignments()
+            .find(|(key, _)| *key == &run_ref)
+        {
+            if let Some(exec) = assignment.execution.as_deref() {
+                saw_started |= exec
+                    .events
+                    .iter()
+                    .any(|e| e.report.status == Status::Started);
+                saw_completed |= exec
+                    .events
+                    .iter()
+                    .any(|e| e.report.status == Status::Completed);
+            }
+            if matches!(assignment.state, AttemptState::Completed { .. }) && saw_completed {
+                break;
+            }
+        }
+        now_ms += 50;
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+
+    assert!(saw_started, "coordinator never observed Started");
+    assert!(saw_completed, "coordinator never observed Completed");
+    let (_, assignment) = fleet
+        .coordinator
+        .assignments()
+        .find(|(key, _)| *key == &run_ref)
+        .ok_or("missing assignment")?;
+    assert_eq!(
+        assignment.state,
+        AttemptState::Completed {
+            output: "e2e completed".to_owned()
+        }
+    );
+    assert_eq!(fs::read_to_string(&launches_file)?.lines().count(), 1);
     Ok(())
 }

@@ -53,6 +53,121 @@ fn reopen_coordinator(
     )?)
 }
 
+struct StaleStore(Store);
+
+impl Durable for StaleStore {
+    fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+        Ok(self.0.records(scope)?)
+    }
+    fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+        Ok(self.0.apply(changes)?)
+    }
+    fn authority(&self) -> Option<u64> {
+        None
+    }
+}
+
+fn verify_claimed_pairing(
+    worker_dir: &std::path::Path,
+    pending: &mut state::PendingEnrollment,
+    worker_identity: &orbist_protocol::PeerIdentity,
+    restarted_home: &mut Coordinator,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let status_req = build_retrieval(
+        worker_dir,
+        pending,
+        EnrollmentRetrievalOp::Status,
+        "keyed",
+        Timestamp(3_500),
+    )?;
+    let status_reply = restarted_home.retrieve_enrollment(&status_req, Timestamp(3_500))?;
+    apply_status_update(worker_dir, pending, &status_reply)?;
+    assert_eq!(pending.phase, EnrollmentPhase::Approved);
+
+    let claim_req = build_retrieval(
+        worker_dir,
+        pending,
+        EnrollmentRetrievalOp::Claim,
+        "keyed",
+        Timestamp(4_000),
+    )?;
+    let claimed = restarted_home.retrieve_enrollment(&claim_req, Timestamp(4_000))?;
+    let EnrollmentResponse::Handoff(handoff) = claimed else {
+        return Err("expected handoff".into());
+    };
+
+    let saved_json = fs::read_to_string(worker_dir.join("enroll-request.json"))?;
+    let secret_encoded = URL_SAFE_NO_PAD.encode(handoff.offer.secret);
+    assert!(!saved_json.contains(&secret_encoded));
+
+    let second_claim = build_retrieval(
+        worker_dir,
+        pending,
+        EnrollmentRetrievalOp::Claim,
+        "keyed",
+        Timestamp(4_100),
+    )?;
+    assert_eq!(
+        restarted_home.retrieve_enrollment(&second_claim, Timestamp(4_100)),
+        Err(EnrollmentError::AlreadyConsumed)
+    );
+
+    let welcome = complete_pinned_pairing(
+        worker_dir,
+        pending,
+        &handoff,
+        "keyed",
+        &["heartbeat", "assignment"],
+        restarted_home,
+        Timestamp(4_500),
+    )?;
+    assert!(matches!(
+        welcome,
+        Message::Welcome {
+            role: Role::Worker,
+            ..
+        }
+    ));
+    assert_eq!(restarted_home.confirms(worker_identity), Ok(()));
+    assert!(
+        restarted_home
+            .capabilities(&worker_identity.node_key)
+            .contains("heartbeat")
+    );
+    let final_saved =
+        state::load(worker_dir)?.ok_or("expected persisted state after enrollment")?;
+    assert_eq!(final_saved.phase, EnrollmentPhase::Enrolled);
+    Ok(())
+}
+
+fn verify_stale_authority_rejection(
+    dir: &std::path::Path,
+    home_pin: String,
+    home_addr: SocketAddr,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let stale_store = StaleStore(Store::open(&dir.join("stale.redb"))?);
+    let mut stale_home =
+        Coordinator::restore(remote::keyed(&home_pin, "home"), home_addr, stale_store)?;
+    let stale_key = DeviceKey::generate()?;
+    let stale_req = EnrollmentRequest::sign(
+        &stale_key,
+        EnrollmentDraft {
+            request_id: "req-stale".to_owned(),
+            home_fingerprint: home_pin,
+            worker: remote::keyed("fp-stale", "stale-box"),
+            requested_role: Role::Worker,
+            requested_profile: WorkerProfile::standard_worker(),
+            created_at: Timestamp(100),
+            expires_at: Timestamp(100 + DEFAULT_ENROLLMENT_TTL_MS),
+        },
+    )?;
+    assert_eq!(
+        stale_home.submit_enrollment(&stale_req, Timestamp(100)),
+        Err(EnrollmentError::StaleAuthority)
+    );
+    Ok(())
+}
+
 #[tokio::test]
 async fn end_to_end_unattended_enrollment_survives_terminal_closure_and_restart()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -156,72 +271,12 @@ async fn end_to_end_unattended_enrollment_survives_terminal_closure_and_restart(
 
     drop(shared_home);
     let mut restarted_home = reopen_coordinator(temp.path(), &home_pin, home_addr)?;
-
-    let status_req = build_retrieval(
-        &worker_dir,
-        &pending,
-        EnrollmentRetrievalOp::Status,
-        "keyed",
-        Timestamp(3_500),
-    )?;
-    let status_reply = restarted_home.retrieve_enrollment(&status_req, Timestamp(3_500))?;
-    apply_status_update(&worker_dir, &mut pending, &status_reply)?;
-    assert_eq!(pending.phase, EnrollmentPhase::Approved);
-
-    let claim_req = build_retrieval(
-        &worker_dir,
-        &pending,
-        EnrollmentRetrievalOp::Claim,
-        "keyed",
-        Timestamp(4_000),
-    )?;
-    let claimed = restarted_home.retrieve_enrollment(&claim_req, Timestamp(4_000))?;
-    let EnrollmentResponse::Handoff(handoff) = claimed else {
-        return Err("expected handoff".into());
-    };
-
-    let saved_json = fs::read_to_string(worker_dir.join("enroll-request.json"))?;
-    let secret_encoded = URL_SAFE_NO_PAD.encode(handoff.offer.secret);
-    assert!(!saved_json.contains(&secret_encoded));
-
-    let second_claim = build_retrieval(
-        &worker_dir,
-        &pending,
-        EnrollmentRetrievalOp::Claim,
-        "keyed",
-        Timestamp(4_100),
-    )?;
-    assert_eq!(
-        restarted_home.retrieve_enrollment(&second_claim, Timestamp(4_100)),
-        Err(EnrollmentError::AlreadyConsumed)
-    );
-
-    let welcome = complete_pinned_pairing(
+    verify_claimed_pairing(
         &worker_dir,
         &mut pending,
-        &handoff,
-        "keyed",
-        &["heartbeat", "assignment"],
+        &worker_identity,
         &mut restarted_home,
-        Timestamp(4_500),
-    )?;
-    assert!(matches!(
-        welcome,
-        Message::Welcome {
-            role: Role::Worker,
-            ..
-        }
-    ));
-    assert_eq!(restarted_home.confirms(&worker_identity), Ok(()));
-    assert!(
-        restarted_home
-            .capabilities(&worker_identity.node_key)
-            .contains("heartbeat")
-    );
-    let final_saved =
-        state::load(&worker_dir)?.ok_or("expected persisted state after enrollment")?;
-    assert_eq!(final_saved.phase, EnrollmentPhase::Enrolled);
-    Ok(())
+    )
 }
 
 #[tokio::test]
@@ -413,40 +468,7 @@ fn rejects_replay_tampering_expiry_revocation_and_stale_authority()
         Err(EnrollmentError::Revoked)
     );
 
-    struct StaleStore(Store);
-    impl Durable for StaleStore {
-        fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
-            Ok(self.0.records(scope)?)
-        }
-        fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
-            Ok(self.0.apply(changes)?)
-        }
-        fn authority(&self) -> Option<u64> {
-            None
-        }
-    }
-
-    let stale_store = StaleStore(Store::open(&temp.path().join("stale.redb"))?);
-    let mut stale_home =
-        Coordinator::restore(remote::keyed(&home_pin, "home"), home_addr, stale_store)?;
-    let stale_key = DeviceKey::generate()?;
-    let stale_req = EnrollmentRequest::sign(
-        &stale_key,
-        EnrollmentDraft {
-            request_id: "req-stale".to_owned(),
-            home_fingerprint: home_pin,
-            worker: remote::keyed("fp-stale", "stale-box"),
-            requested_role: Role::Worker,
-            requested_profile: WorkerProfile::standard_worker(),
-            created_at: Timestamp(100),
-            expires_at: Timestamp(100 + DEFAULT_ENROLLMENT_TTL_MS),
-        },
-    )?;
-    assert_eq!(
-        stale_home.submit_enrollment(&stale_req, Timestamp(100)),
-        Err(EnrollmentError::StaleAuthority)
-    );
-    Ok(())
+    verify_stale_authority_rejection(temp.path(), home_pin, home_addr)
 }
 
 #[test]
@@ -565,7 +587,7 @@ fn public_network_route_guidance_enforces_pinning_and_safe_paths()
     assert!(assess_route(&secure_relay).allowed);
 
     assert_eq!(
-        plan_enrollment_routes("not-a-pin", &[secure_relay.clone()]),
+        plan_enrollment_routes("not-a-pin", std::slice::from_ref(&secure_relay)),
         Err(RouteGuidanceError::InvalidHomePin)
     );
     assert_eq!(
@@ -576,6 +598,76 @@ fn public_network_route_guidance_enforces_pinning_and_safe_paths()
     assert_eq!(planned.iter().filter(|item| item.allowed).count(), 2);
 
     let fake_err = EnrollFlowError::HomePinMismatch;
-    assert!(!fake_err.to_string().is_empty());
+    assert_ne!(fake_err.to_string(), "");
+    Ok(())
+}
+
+#[tokio::test]
+async fn keyed_transport_accept_unverified_serves_unattended_enrollment()
+-> Result<(), Box<dyn std::error::Error>> {
+    let temp = tempfile::tempdir()?;
+    let home_dir = temp.path().join("home");
+    let worker_dir = temp.path().join("worker");
+    fs::create_dir_all(&home_dir)?;
+    fs::create_dir_all(&worker_dir)?;
+
+    let home_key = remote::device_key(&home_dir)?;
+    let home_pin = home_key.fingerprint()?;
+    let home_identity = remote::keyed(&home_pin, "home");
+    let server_transport = KeyedTransport::bind(
+        Direct,
+        home_identity.clone(),
+        home_key,
+        Roster::default(),
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+    )
+    .await?;
+    let listen_addr = server_transport.local_address();
+
+    let store = Store::open(&home_dir.join("home.redb"))?;
+    let home = Coordinator::restore(home_identity.clone(), listen_addr, store)?;
+    let shared_home = Arc::new(Mutex::new(home));
+    let server_home = Arc::clone(&shared_home);
+    let server_task = tokio::spawn(async move {
+        if let Ok(connection) = server_transport.accept_unverified().await {
+            serve_enrollment_connection(connection, server_home, || Timestamp(1_500)).await;
+        }
+    });
+
+    let config =
+        PrepareConfig::worker_default("vps-beta".to_owned(), home_pin.clone(), vec![listen_addr]);
+    let PreparedEnrollment::Created { state, request } =
+        prepare_or_resume(&worker_dir, &config, Timestamp(1_000))?
+    else {
+        return Err("expected created enrollment".into());
+    };
+
+    let worker_key = remote::device_key(&worker_dir)?;
+    let worker_pin = worker_key.fingerprint()?;
+    let roster = Roster::default();
+    roster.trust(home_pin, home_identity.clone());
+    let client_transport = KeyedTransport::bind(
+        Direct,
+        remote::keyed(&worker_pin, "vps-beta"),
+        worker_key,
+        roster,
+        SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+    )
+    .await?;
+    let mut conn = client_transport
+        .connect(listen_addr, &home_identity)
+        .await?;
+    let reply = exchange_wire_request(&mut conn, &EnrollWireRequest::Submit(request)).await?;
+    match reply {
+        EnrollmentResponse::Submitted {
+            request_id, status, ..
+        } => {
+            assert_eq!(request_id, state.request_id);
+            assert_eq!(status, EnrollmentStatus::Pending);
+        }
+        other => return Err(format!("unexpected enrollment reply: {other:?}").into()),
+    }
+    drop(conn);
+    server_task.await?;
     Ok(())
 }

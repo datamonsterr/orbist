@@ -131,6 +131,7 @@ impl Runtime {
                     vault.save_custody(keys).map_err(|_| UNAUTHORIZED)?;
                 }
                 next.revoke(&device);
+                self.revoke_relay_device(view.workspace, id, epoch.max(1));
                 self.challenges.retain(|_, (peer, _)| *peer != id);
                 if let Some(vault) = &self.vault {
                     vault

@@ -508,26 +508,10 @@ mod tests {
             .sum()
     }
 
-    #[test]
-    fn progressive_mcp_discovery_reduces_optional_listing_bytes_and_enforces_authorization()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let folder = tempfile::tempdir()?;
-        let db = folder.path().join("orbist.redb");
-        let mut home = open_coordinator(&db)?;
-        let ask = Command::Ask {
-            request: RequestId("mcp-progressive".to_owned()),
-            target: NavigationTarget::Global,
-            capture: Capture::Typed("inspect optional mcp tools".to_owned()),
-        };
-        let task = work::submit(&mut home, PRINCIPAL, &ask)?
-            .ok_or("missing receipt")?
-            .task
-            .0;
-        desktop::queue_run(&mut home, &task)?;
-
-        let default_offered = offered(&mut home, &task)?;
-        assert_eq!(default_offered, ORBIST_ACTIONS);
-
+    fn setup_progressive_catalog(
+        home: &mut Coordinator,
+        task: &str,
+    ) -> Result<Vec<CatalogEntry>, Box<dyn std::error::Error>> {
         let mut entries = Vec::new();
         for index in 0..8 {
             entries.push(CatalogEntry {
@@ -565,26 +549,129 @@ mod tests {
                 "properties": { "target": { "$ref": "file:///etc/passwd" } }
             }),
         });
-        seed_catalog(&mut home, &entries)?;
+        seed_catalog(home, &entries)?;
 
         let mut configured: Vec<String> = ORBIST_ACTIONS.map(str::to_owned).to_vec();
         for index in 0..8 {
             let path = format!("github.issue_{index}");
             configured.push(path.clone());
-            work::grant(&mut home, &task, &path)?;
+            work::grant(home, task, &path)?;
         }
         configured.push("code.run".to_owned());
-        work::grant(&mut home, &task, "code.run")?;
+        work::grant(home, task, "code.run")?;
         configured.push("bad.external_ref".to_owned());
-        work::grant(&mut home, &task, "bad.external_ref")?;
+        work::grant(home, task, "bad.external_ref")?;
         execution::set_toolset(
-            &mut Journal(&mut home),
-            &task,
+            &mut Journal(home),
+            task,
             &Toolset {
                 tools: configured,
                 limit: 32,
             },
         )?;
+        Ok(entries)
+    }
+
+    fn verify_progressive_schema_and_revocation(
+        folder: &std::path::Path,
+        db: &std::path::Path,
+        mut home: Coordinator,
+        task: &str,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let fetched = act(
+            &mut home,
+            task,
+            TOOL_SCHEMA,
+            json!({ "path": "github.issue_0" }),
+        )?;
+        assert_eq!(fetched["path"], "github.issue_0");
+        assert!(fetched["input_schema"].get("_meta").is_none());
+        assert!(fetched["input_schema"].get("$comment").is_none());
+        assert!(fetched["input_schema"].get("$schema").is_none());
+        assert_eq!(
+            fetched["input_schema"]["required"],
+            json!(["repo", "query"])
+        );
+
+        assert_eq!(
+            act(
+                &mut home,
+                task,
+                TOOL_SCHEMA,
+                json!({ "path": "vault.secret_dump" })
+            ),
+            Err("tool vault.secret_dump is not available".to_owned())
+        );
+        assert_eq!(
+            act(&mut home, task, TOOL_SCHEMA, json!({ "path": "code.run" })),
+            Err("tool code.run is not available".to_owned())
+        );
+        assert_eq!(
+            act(&mut home, task, TOOL_SCHEMA, json!({ "path": "nope.tool" })),
+            Err("tool nope.tool is not available".to_owned())
+        );
+        assert!(
+            act(
+                &mut home,
+                task,
+                TOOL_SCHEMA,
+                json!({ "path": "bad.external_ref" })
+            )
+            .is_err()
+        );
+
+        drop(home);
+        let mut reopened = open_coordinator(db)?;
+        let after_restart = act(
+            &mut reopened,
+            task,
+            TOOL_SCHEMA,
+            json!({ "path": "github.issue_0" }),
+        )?;
+        assert_eq!(after_restart["path"], "github.issue_0");
+
+        let mut journal_view = Store::open(&folder.join("revoked.redb"))?;
+        execution::revoke_tools(&mut journal_view, &mut reopened, task)?;
+        let after_revoke_offered = offered(&mut reopened, task)?;
+        assert!(
+            !after_revoke_offered
+                .iter()
+                .any(|name| name == TOOL_DISCOVER)
+        );
+        assert!(!after_revoke_offered.iter().any(|name| name == TOOL_SCHEMA));
+        assert_eq!(
+            act(
+                &mut reopened,
+                task,
+                TOOL_SCHEMA,
+                json!({ "path": "github.issue_0" })
+            ),
+            Err("tool github.issue_0 is not available".to_owned())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn progressive_mcp_discovery_reduces_optional_listing_bytes_and_enforces_authorization()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let db = folder.path().join("orbist.redb");
+        let mut home = open_coordinator(&db)?;
+        let ask = Command::Ask {
+            request: RequestId("mcp-progressive".to_owned()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("inspect optional mcp tools".to_owned()),
+        };
+        let task = work::submit(&mut home, PRINCIPAL, &ask)?
+            .ok_or("missing receipt")?
+            .task
+            .0;
+        desktop::queue_run(&mut home, &task)?;
+
+        let default_offered = offered(&mut home, &task)?;
+        assert_eq!(default_offered, ORBIST_ACTIONS);
+
+        let entries = setup_progressive_catalog(&mut home, &task)?;
 
         let progressive_offered = offered(&mut home, &task)?;
         for mandatory in ORBIST_ACTIONS {
@@ -648,85 +735,7 @@ mod tests {
         )?;
         assert_eq!(code_search["tools"], json!([]));
 
-        let fetched = act(
-            &mut home,
-            &task,
-            TOOL_SCHEMA,
-            json!({ "path": "github.issue_0" }),
-        )?;
-        assert_eq!(fetched["path"], "github.issue_0");
-        assert!(fetched["input_schema"].get("_meta").is_none());
-        assert!(fetched["input_schema"].get("$comment").is_none());
-        assert!(fetched["input_schema"].get("$schema").is_none());
-        assert_eq!(
-            fetched["input_schema"]["required"],
-            json!(["repo", "query"])
-        );
-
-        let denied_ungranted = act(
-            &mut home,
-            &task,
-            TOOL_SCHEMA,
-            json!({ "path": "vault.secret_dump" }),
-        );
-        let denied_code = act(&mut home, &task, TOOL_SCHEMA, json!({ "path": "code.run" }));
-        let denied_missing = act(
-            &mut home,
-            &task,
-            TOOL_SCHEMA,
-            json!({ "path": "nope.tool" }),
-        );
-        assert_eq!(
-            denied_ungranted,
-            Err("tool vault.secret_dump is not available".to_owned())
-        );
-        assert_eq!(
-            denied_code,
-            Err("tool code.run is not available".to_owned())
-        );
-        assert_eq!(
-            denied_missing,
-            Err("tool nope.tool is not available".to_owned())
-        );
-
-        let rejected_ref = act(
-            &mut home,
-            &task,
-            TOOL_SCHEMA,
-            json!({ "path": "bad.external_ref" }),
-        );
-        assert!(rejected_ref.is_err());
-
-        drop(home);
-        let mut reopened = open_coordinator(&db)?;
-        let after_restart = act(
-            &mut reopened,
-            &task,
-            TOOL_SCHEMA,
-            json!({ "path": "github.issue_0" }),
-        )?;
-        assert_eq!(after_restart["path"], "github.issue_0");
-
-        let mut journal_view = Store::open(&folder.path().join("revoked.redb"))?;
-        execution::revoke_tools(&mut journal_view, &mut reopened, &task)?;
-        let after_revoke_offered = offered(&mut reopened, &task)?;
-        assert!(
-            !after_revoke_offered
-                .iter()
-                .any(|name| name == TOOL_DISCOVER)
-        );
-        assert!(!after_revoke_offered.iter().any(|name| name == TOOL_SCHEMA));
-        assert_eq!(
-            act(
-                &mut reopened,
-                &task,
-                TOOL_SCHEMA,
-                json!({ "path": "github.issue_0" })
-            ),
-            Err("tool github.issue_0 is not available".to_owned())
-        );
-
-        Ok(())
+        verify_progressive_schema_and_revocation(folder.path(), &db, home, &task)
     }
 
     #[test]
@@ -757,9 +766,12 @@ mod tests {
         tools.push("docs.search".to_owned());
         execution::set_toolset(&mut Journal(&mut home), &task, &Toolset { tools, limit: 8 })?;
 
-        let held = Err("9 tools exceed the limit of 8".to_owned());
-        assert_eq!(offered(&mut home, &task), held);
-        assert_eq!(act(&mut home, &task, TOOL_DISCOVER, json!({})), held);
+        let held = "9 tools exceed the limit of 8";
+        assert_eq!(offered(&mut home, &task), Err(held.to_owned()));
+        assert_eq!(
+            act(&mut home, &task, TOOL_DISCOVER, json!({})),
+            Err(held.to_owned())
+        );
         assert_eq!(
             act(
                 &mut home,
@@ -767,7 +779,7 @@ mod tests {
                 TOOL_SCHEMA,
                 json!({ "path": "docs.search" })
             ),
-            held
+            Err(held.to_owned())
         );
         Ok(())
     }

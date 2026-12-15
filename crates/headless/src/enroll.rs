@@ -5,15 +5,20 @@ pub mod state;
 #[cfg(test)]
 mod tests;
 
-pub use guidance::{
-    NetworkScope, RouteAssessment, RouteCandidate, RouteGuidanceError, RouteKind, assess_route,
-    classify_ip, plan_enrollment_routes, valid_home_pin,
-};
-pub use identity::{DEVICE_ID_FILE, device_id, is_ecmascript_whitespace};
+#[cfg(test)]
+pub use guidance::{NetworkScope, RouteGuidanceError, RouteKind, assess_route};
+pub use guidance::{RouteCandidate, plan_enrollment_routes};
+#[cfg(test)]
+pub use identity::{DEVICE_ID_FILE, device_id};
+#[cfg(test)]
 pub use service::{
-    EnrollErrorCode, EnrollFlowError, EnrollWireReply, EnrollWireRequest, PrepareConfig,
-    PreparedEnrollment, apply_status_update, build_pairing_accept, build_retrieval,
-    complete_pinned_pairing, exchange_wire_request, handle_wire_request, prepare_or_resume,
-    recv_enroll_frame, send_enroll_frame, serve_enrollment_connection,
+    EnrollErrorCode, EnrollFlowError, complete_pinned_pairing, serve_enrollment_connection,
 };
-pub use state::{EnrollmentPhase, PendingEnrollment, clear, load, save};
+pub use service::{
+    EnrollWireReply, EnrollWireRequest, PrepareConfig, PreparedEnrollment, apply_status_update,
+    build_retrieval, exchange_wire_request, handle_wire_request, prepare_or_resume,
+    recv_enroll_frame, send_enroll_frame,
+};
+#[cfg(test)]
+pub use state::EnrollmentPhase;
+pub use state::{clear, load};

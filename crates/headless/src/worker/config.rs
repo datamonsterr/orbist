@@ -114,9 +114,7 @@ pub(crate) fn configure(directory: &Path, folder: &Path, profile: &Profile) -> i
 
 pub(super) fn load_profiles(directory: &Path) -> io::Result<Vec<ConfiguredProfile>> {
     let path = directory.join(PROFILES_FILE);
-    Ok(read_json::<ProfileStore>(&path)?
-        .map(|store| store.profiles)
-        .unwrap_or_default())
+    Ok(read_json::<ProfileStore>(&path)?.map_or_default(|store| store.profiles))
 }
 
 pub(super) fn authorize_profile(

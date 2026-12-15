@@ -73,6 +73,7 @@ pub(crate) fn read_with(
         finished: work::finished_tasks(home)?,
     };
     let mut view = LocalView {
+        cloud: crate::service::cloud::read(home).ok().map(Box::new),
         selected: work::selected(home, PRINCIPAL)?.unwrap_or(NavigationTarget::Global),
         mates: Vec::new(),
         cards: Vec::new(),

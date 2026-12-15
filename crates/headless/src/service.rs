@@ -31,6 +31,8 @@ use crate::{
     view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
+pub(crate) mod cloud;
+
 pub(crate) enum Report {
     Session(String, String),
     Ask(String, Ask, Sender<bool>),
@@ -203,6 +205,10 @@ impl Service {
         if self.captured.elapsed() >= CAPTURE_EVERY {
             self.capture(home);
         }
+        self.refresh(home);
+    }
+
+    fn refresh(&mut self, home: &mut Coordinator) {
         match view::read_with(home, Some(&mut self.recovery)) {
             Ok(latest) => {
                 self.views.send_if_modified(|held| {
@@ -276,6 +282,18 @@ impl Service {
         request: LocalRequest,
         reply: oneshot::Sender<LocalReply>,
     ) {
+        if request.is_cloud()
+            || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
+        {
+            let answered = cloud::handle(home, &request);
+            if !matches!(answered, LocalReply::Refused { .. })
+                && matches!(&request, LocalRequest::Keyed { .. })
+            {
+                self.refresh(home);
+            }
+            reply.send(answered).ok();
+            return;
+        }
         let answered = match request {
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
@@ -349,7 +367,8 @@ impl Service {
     fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
         if matches!(
             request,
-            LocalRequest::DecideDesktop { .. }
+            LocalRequest::Keyed { .. }
+                | LocalRequest::DecideDesktop { .. }
                 | LocalRequest::System1Hook { .. }
                 | LocalRequest::RequerySystem1 { .. }
                 | LocalRequest::AllowDesktop { .. }

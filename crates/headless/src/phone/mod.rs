@@ -437,8 +437,7 @@ fn pictures(directory: &Path, photos: &[Photo]) -> Result<Vec<String>, String> {
     }
     let folder =
         std::path::absolute(directory.join("phone/photos")).map_err(|error| error.to_string())?;
-    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    photos
+    let validated = photos
         .iter()
         .map(|photo| {
             let bytes = STANDARD
@@ -454,6 +453,13 @@ fn pictures(directory: &Path, photos: &[Photo]) -> Result<Vec<String>, String> {
             }
             let name = URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes));
             let path = folder.join(format!("{name}.{kind}"));
+            Ok((path, bytes))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    validated
+        .into_iter()
+        .map(|(path, bytes)| {
             write_photo(&path, &bytes).map_err(|error| error.to_string())?;
             Ok(path.display().to_string())
         })
@@ -466,7 +472,11 @@ fn write_photo(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(next, path)
 }
 
-fn write_of(directory: &Path, request: PhoneRequest) -> Result<(String, LocalRequest), PhoneReply> {
+fn write_of(
+    directory: &Path,
+    pin: &str,
+    request: PhoneRequest,
+) -> Result<(String, LocalRequest), PhoneReply> {
     Ok(match request {
         PhoneRequest::Answer {
             key,
@@ -505,7 +515,7 @@ fn write_of(directory: &Path, request: PhoneRequest) -> Result<(String, LocalReq
                 text = format!("{text}\n\nPhotos from the phone:\n{}", paths.join("\n"));
             }
             let command = Command::Ask {
-                request: RequestId(format!("phone-{key}")),
+                request: RequestId(format!("phone-{pin}-{key}")),
                 target,
                 capture: Capture::Typed(text),
             };
@@ -553,7 +563,7 @@ pub(crate) fn serve(
             remove(home, pin).map_or_else(|error| request_refused(&error), |()| PhoneReply::Done)
         }
         request => {
-            let (key, request) = match write_of(service.directory(), request) {
+            let (key, request) = match write_of(service.directory(), pin, request) {
                 Ok(write) => write,
                 Err(refused) => return refused,
             };

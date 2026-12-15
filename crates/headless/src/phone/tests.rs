@@ -732,7 +732,6 @@ async fn offline_phone_cannot_replay_after_revocation() -> Result<(), Box<dyn st
 }
 
 #[tokio::test]
-#[ignore = "pending I07-E30"]
 async fn same_outbox_key_is_private_to_each_phone() {
     let home = Home::start(None);
     let mut first = Handset::new().joined(&home).await;
@@ -808,7 +807,6 @@ fn reject_modified_push_fixtures() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test]
-#[ignore = "pending I06-E22"]
 async fn rejected_photo_batch_leaves_no_private_files() -> Result<(), Box<dyn std::error::Error>> {
     let home = Home::start(None);
     let mut line = Handset::new().joined(&home).await;

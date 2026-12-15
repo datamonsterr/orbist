@@ -232,10 +232,19 @@ impl Vault for Broken {
 }
 
 #[test]
-fn a_failing_keyring_reads_as_empty_and_secrets_fall_back_to_the_file() {
+fn fresh_profile_without_service_has_no_credential() {
     let data = tempfile::tempdir().unwrap();
     let vault = DeviceVault::with_keyring(data.path(), Box::new(Broken));
     assert!(vault.load("token").unwrap().is_none());
+    assert!(!vault.contains("token").unwrap());
+    assert!(!vault.folder.join(".master").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn fresh_headless_profile_seals_and_removes_a_credential() {
+    let data = tempfile::tempdir().unwrap();
+    let vault = DeviceVault::with_keyring(data.path(), Box::new(Broken));
     vault.store("token", &SecretString::from("s3cret")).unwrap();
     assert_eq!(
         vault.load("token").unwrap().unwrap().expose_secret(),

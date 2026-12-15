@@ -3,7 +3,7 @@ title: Headless
 description: Plan a coordinator or worker that stays online when the laptop closes.
 ---
 
-A headless machine runs without the desktop window. Run `orbist --headless` with the coordinator or worker arguments.
+A headless machine runs without the desktop window. `orbist --headless` requires a subcommand (`coordinator`, `worker`, `standby`, `witness`, or `service-unit`) and its flags.
 
 ## Choose the machine that stays awake
 
@@ -11,11 +11,23 @@ Put the active coordinator on an always-on Linux server or spare Mac. Keep files
 
 ## Start at boot
 
-The planned [installer](../installation/#options) takes `--headless`. On Linux, run the service under a dedicated user with systemd. Once the unit is available, enable it with `systemctl --user enable --now UNIT`, replacing `UNIT` with the installed service name.
+The planned [installer](../installation/#options) takes `--headless --yes` and installs to `~/.local/bin/orbist`. Generate a service unit with `orbist --headless service-unit --platform <linux|macos|windows> <ARGUMENTS>...`, where `<ARGUMENTS>...` is the headless subcommand and its flags (for example `coordinator` or `worker --join PAIRING_TOKEN`). It prints the unit to stdout and the save and enable commands to stderr.
 
-To start that user's service manager at boot and keep it after logout, run `loginctl enable-linger "$USER"` as the service user with appropriate authorization. Confirm the service stays reachable after logout. These systemd steps apply only to Linux.
+On Linux, run the service under a dedicated user with systemd:
 
-If the service stops, inspect `journalctl --user -u UNIT`, correct the configuration and run `systemctl --user restart UNIT`. Confirm that the same machine reconnects before retrying any task.
+```sh
+mkdir -p ~/.config/systemd/user
+~/.local/bin/orbist --headless service-unit --platform linux coordinator > ~/.config/systemd/user/orbist.service
+systemctl --user daemon-reload
+systemctl --user enable --now orbist.service
+loginctl enable-linger "$USER"
+```
+
+`loginctl enable-linger "$USER"` starts that user's service manager at boot and keeps it after logout (run as the service user with appropriate authorization). Confirm the service stays reachable after logout. These systemd steps apply only to Linux.
+
+On macOS (`--platform macos`), save the output as `~/Library/LaunchAgents/dev.orbist.service.plist` and run `launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/dev.orbist.service.plist`. On Windows (`--platform windows`), save the output as `orbist-task.xml` and run `schtasks /create /tn Orbist /xml orbist-task.xml`.
+
+If the Linux service stops, inspect `systemctl --user status orbist.service` and `journalctl --user -u orbist.service`, correct the configuration and run `systemctl --user restart orbist.service`. Confirm that the same machine reconnects before retrying any task.
 
 ## Pair over Tailscale
 

@@ -166,6 +166,21 @@ impl Coordinator {
         Ok(offer)
     }
 
+    pub fn revoke_offer(&mut self, id: &[u8; 32]) -> Result<(), Refusal> {
+        let offer = self.offers.get(id).ok_or(Refusal::UnknownCredential)?;
+        if offer.used_by.is_some() {
+            return Err(Refusal::CredentialReused);
+        }
+        let key = serde_json::to_string(id).map_err(unavailable)?;
+        self.commit(&[Change::Delete {
+            scope: Scope::Credentials,
+            key,
+        }])
+        .map_err(unavailable)?;
+        self.offers.remove(id);
+        Ok(())
+    }
+
     pub fn open(&self, peer: PeerIdentity) -> Result<Session, CoordinatorError> {
         if peer.tailnet_id != self.identity.tailnet_id {
             return Err(CoordinatorError::Refused(Refusal::ForeignTailnet));

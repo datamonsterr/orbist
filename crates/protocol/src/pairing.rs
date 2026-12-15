@@ -33,9 +33,10 @@ impl FromStr for PairingOffer {
     type Err = ProtocolError;
 
     fn from_str(token: &str) -> Result<Self, Self::Err> {
+        let invalid = || ProtocolError::Malformed("invalid pairing token".into());
         let json = URL_SAFE_NO_PAD
             .decode(token.trim())
-            .map_err(|error| ProtocolError::Malformed(error.to_string()))?;
-        serde_json::from_slice(&json).map_err(|error| ProtocolError::Malformed(error.to_string()))
+            .map_err(|_| invalid())?;
+        serde_json::from_slice(&json).map_err(|_| invalid())
     }
 }

@@ -6199,6 +6199,7 @@ dependencies = [
  "http-body-util",
  "hyper",
  "hyper-util",
+ "orbist-fleet",
  "orbist-protocol",
  "rand 0.10.5",
  "rcgen",

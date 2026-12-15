@@ -1,7 +1,9 @@
 use gpui::{
-    AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, StatefulInteractiveElement,
-    Styled, canvas, div, prelude::FluentBuilder as _, px, svg,
+    AnyElement, ClipboardItem, Context, FontWeight, IntoElement, ParentElement, Role,
+    StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px, svg,
 };
+
+use gpui_component::input::Input;
 
 use super::common::{button, control, dot, heading, icon, keycap, size_of};
 use super::draw::tesseract;
@@ -128,6 +130,89 @@ fn check_again() -> gpui::Stateful<gpui::Div> {
         )
 }
 
+fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
+    let command = format!("orbist --headless allow-desktop {key}");
+    let status = shell
+        .joining
+        .error
+        .clone()
+        .or_else(|| shell.workspace.home_failure())
+        .or_else(|| shell.workspace.service().map(|service| service.text))
+        .filter(|text| !text.is_empty());
+    let card = div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .p(px(24.0))
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::surface())
+        .child(
+            control(
+                "connect-title",
+                Role::Heading,
+                tr!("Connect to your other computer"),
+            )
+            .text_size(size_of(20.0))
+            .child(tr!("Connect to your other computer")),
+        )
+        .child(
+            div()
+                .text_size(size_of(12.5))
+                .text_color(theme::muted())
+                .child(tr!(
+                    "On that computer, run this command, then paste the link it prints."
+                )),
+        )
+        .child(
+            div()
+                .text_size(size_of(11.5))
+                .text_color(theme::quiet())
+                .child(command.clone()),
+        )
+        .child(
+            button("copy-command", tr!("Copy command"))
+                .child(tr!("Copy command"))
+                .on_click(move |_, _, cx| {
+                    cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
+                }),
+        )
+        .child(
+            control("home-link", Role::Group, tr!("Link from that computer"))
+                .child(Input::new(&shell.joining.link)),
+        )
+        .child(
+            button("connect", tr!("Connect"))
+                .child(tr!("Connect"))
+                .on_click(cx.listener(|shell, _, window, cx| shell.connect_home(window, cx))),
+        )
+        .children(status.map(|text| {
+            control("connect-status", Role::Alert, text.clone())
+                .text_size(size_of(12.5))
+                .text_color(theme::ember())
+                .child(text)
+        }));
+    aside(tr!("Next step · connect"), card.into_any_element())
+}
+
+fn aside(title: &'static str, card: AnyElement) -> AnyElement {
+    div()
+        .w(px(500.0))
+        .flex_none()
+        .h_full()
+        .flex()
+        .flex_col()
+        .justify_center()
+        .gap(px(8.0))
+        .px(px(40.0))
+        .border_l_1()
+        .border_color(theme::hairline())
+        .child(heading(title))
+        .child(card)
+        .into_any_element()
+}
+
 fn sign_in() -> AnyElement {
     let chips = Provider::ALL.map(|provider| {
         control(
@@ -199,20 +284,7 @@ fn sign_in() -> AnyElement {
         )
         .child(check_again())
         .into_any_element();
-    div()
-        .w(px(500.0))
-        .flex_none()
-        .h_full()
-        .flex()
-        .flex_col()
-        .justify_center()
-        .gap(px(8.0))
-        .px(px(40.0))
-        .border_l_1()
-        .border_color(theme::hairline())
-        .child(heading(tr!("Next step · sign in")))
-        .child(card)
-        .into_any_element()
+    aside(tr!("Next step · sign in"), card)
 }
 
 fn mono_back() -> gpui::Div {
@@ -288,14 +360,12 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         .flex()
         .flex_col()
         .child(chrome::title_bar(shell, cx))
-        .child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .flex()
-                .child(question)
-                .child(sign_in()),
-        )
+        .child(div().flex_1().min_h_0().flex().child(question).child(
+            match shell.workspace.desktop_key() {
+                Some(key) if shell.connects_first_run() => connect(shell, &key, cx),
+                _ => sign_in(),
+            },
+        ))
         .child(chrome::status_bar(shell, cx))
         .into_any_element()
 }

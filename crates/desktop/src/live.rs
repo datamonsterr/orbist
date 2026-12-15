@@ -1,4 +1,4 @@
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::fs;
 use std::net::SocketAddr;
@@ -117,6 +117,8 @@ fn restore(records: Records) -> Result<Coordinator, ReplicaError> {
 
 pub struct Home {
     link: Link,
+    folder: PathBuf,
+    key: OnceCell<Option<String>>,
     coordinator: RefCell<Coordinator>,
     desktop: Store,
     prefs: RefCell<Prefs>,
@@ -140,6 +142,7 @@ impl Home {
                 Ok(service::Found {
                     directory: directory.clone(),
                     fallback: None,
+                    remote: false,
                 })
             }),
         )?;
@@ -162,6 +165,8 @@ impl Home {
         let coordinator = restore(link.records())?;
         Ok(Rc::new(Self {
             link,
+            folder: folder.to_owned(),
+            key: OnceCell::new(),
             coordinator: RefCell::new(coordinator),
             desktop,
             prefs: RefCell::new(prefs),
@@ -530,6 +535,39 @@ impl Workspace for LiveWorkspace {
         if self.home.prefs.borrow().recent != recent {
             self.home.change(|prefs| prefs.recent = recent.to_vec());
         }
+    }
+
+    fn desktop_key(&self) -> Option<String> {
+        let key = self
+            .home
+            .key
+            .get_or_init(|| orbist_headless::desktop_key(&self.home.folder).ok());
+        key.clone()
+    }
+
+    fn join_home(&self, link: &str) -> Result<(), String> {
+        orbist_headless::join_home(&self.home.folder, link).map_err(|error| error.to_string())?;
+        self.home.link.rejoin(self.home.folder.clone());
+        Ok(())
+    }
+
+    fn leave_home(&self) {
+        if !orbist_headless::joined_home(&self.home.folder) {
+            return;
+        }
+        match orbist_headless::leave_home(&self.home.folder) {
+            Ok(()) => self.home.link.rejoin(self.home.folder.clone()),
+            Err(error) => eprintln!("Cannot leave the other computer: {error}"),
+        }
+    }
+
+    fn home_failure(&self) -> Option<String> {
+        self.home.link.mirror().refused.clone()
+    }
+
+    fn home_reached(&self) -> bool {
+        let mirror = self.home.link.mirror();
+        mirror.remote && mirror.state == State::Connected
     }
 
     fn finish_first_run(&self) {

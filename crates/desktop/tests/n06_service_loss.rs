@@ -83,6 +83,7 @@ fn start_with(
             Ok(service::Found {
                 directory: folder.clone(),
                 fallback: launched.fallback,
+                remote: false,
             })
         }),
     )

@@ -3,6 +3,8 @@ use std::{net::SocketAddr, path::PathBuf, str::FromStr};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use orbist_protocol::Role;
 
+use crate::remote::Ssh;
+
 #[derive(Parser)]
 #[command(name = "orbist-headless", version)]
 pub(crate) struct Cli {
@@ -27,6 +29,39 @@ pub(crate) enum Command {
         state: Option<PathBuf>,
         #[arg(long, value_name = "TASK")]
         agent: String,
+    },
+    AllowDesktop {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        fingerprint: String,
+        #[arg(long, value_parser = role, default_value = "worker")]
+        role: Role,
+    },
+    ForgetDesktop {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        fingerprint: String,
+    },
+    RemoteKey {
+        #[arg(long)]
+        state: PathBuf,
+    },
+    RemoteJoin {
+        #[arg(long)]
+        state: PathBuf,
+        link: String,
+        #[command(flatten)]
+        ssh: SshArgs,
+    },
+    RemoteLeave {
+        #[arg(long)]
+        state: PathBuf,
+    },
+    Remote {
+        #[arg(long)]
+        state: PathBuf,
+        #[arg(long, hide = true)]
+        name: Option<String>,
     },
     Standby(FollowerArgs),
     Witness(FollowerArgs),
@@ -54,6 +89,39 @@ pub(crate) enum ServicePlatform {
 }
 
 #[derive(Args)]
+pub(crate) struct SshArgs {
+    #[arg(long = "ssh", value_name = "ADDRESS", requires_all = ["user", "key", "host_key"])]
+    pub server: Option<SocketAddr>,
+    #[arg(long = "ssh-user", value_name = "NAME", requires = "server")]
+    pub user: Option<String>,
+    #[arg(long = "ssh-key", value_name = "FILE", requires = "server")]
+    pub key: Option<PathBuf>,
+    #[arg(long = "ssh-host-key", value_name = "SHA256", requires = "server")]
+    pub host_key: Option<String>,
+}
+
+impl SshArgs {
+    pub fn chosen(self) -> Option<Ssh> {
+        Some(Ssh {
+            server: self.server?,
+            user: self.user?,
+            key: self.key?,
+            host_key: self.host_key?,
+        })
+    }
+}
+
+fn role(text: &str) -> Result<Role, String> {
+    match text {
+        "standby" => Ok(Role::Standby),
+        "witness" => Ok(Role::Witness),
+        "worker" => Ok(Role::Worker),
+        "phone" => Ok(Role::Phone),
+        other => Err(format!("unknown role {other}")),
+    }
+}
+
+#[derive(Args)]
 pub(crate) struct FollowerArgs {
     #[command(flatten)]
     pub node: NodeArgs,
@@ -71,6 +139,8 @@ pub(crate) struct NodeArgs {
     pub state: Option<PathBuf>,
     #[arg(long)]
     pub port: Option<u16>,
+    #[arg(long, value_name = "ADDRESS")]
+    pub remote_listen: Option<SocketAddr>,
     #[arg(long, value_name = "ADDRESS")]
     pub phone_listen: Option<SocketAddr>,
     #[arg(long, value_name = "URL", value_parser = crate::phone::relay_url)]
@@ -125,13 +195,7 @@ impl FromStr for Offer {
 
     fn from_str(text: &str) -> Result<Self, Self::Err> {
         let (name, role) = text.split_once('=').ok_or("expected NAME=ROLE")?;
-        let role = match role {
-            "standby" => Role::Standby,
-            "witness" => Role::Witness,
-            "worker" => Role::Worker,
-            "phone" => Role::Phone,
-            other => return Err(format!("unknown role {other}")),
-        };
+        let role = self::role(role)?;
         Ok(Self {
             name: name.to_owned(),
             role,

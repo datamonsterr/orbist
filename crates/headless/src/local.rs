@@ -58,9 +58,10 @@ pub(crate) async fn call(directory: &Path, request: &LocalRequest) -> io::Result
 pub(crate) fn listen(
     directory: &Path,
     views: watch::Receiver<LocalView>,
-) -> io::Result<mpsc::Receiver<Call>> {
+) -> io::Result<(mpsc::Sender<Call>, mpsc::Receiver<Call>)> {
     let listener = platform::Listener::bind(directory)?;
     let (calls, received) = mpsc::channel(QUEUE);
+    let sender = calls.clone();
     tokio::spawn(async move {
         loop {
             let accepted = tokio::select! {
@@ -78,7 +79,7 @@ pub(crate) fn listen(
             }
         }
     });
-    Ok(received)
+    Ok((sender, received))
 }
 
 async fn serve(

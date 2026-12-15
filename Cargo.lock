@@ -6151,6 +6151,7 @@ dependencies = [
  "orbist-store",
  "rcgen",
  "rmcp",
+ "russh",
  "rustls",
  "serde",
  "serde_json",

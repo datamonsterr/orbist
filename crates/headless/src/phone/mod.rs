@@ -78,7 +78,7 @@ pub(crate) struct Gate {
 
 const VIRTUAL: [&str; 4] = ["docker", "br-", "veth", "virbr"];
 
-fn interfaces() -> Vec<(String, IpAddr)> {
+pub(crate) fn interfaces() -> Vec<(String, IpAddr)> {
     let found = if_addrs::get_if_addrs().unwrap_or_else(|error| {
         eprintln!("phone: cannot list this computer's addresses: {error}");
         Vec::new()
@@ -92,7 +92,7 @@ fn interfaces() -> Vec<(String, IpAddr)> {
         .collect()
 }
 
-fn advertised(
+pub(crate) fn advertised(
     bound: SocketAddr,
     tailnet: IpAddr,
     interfaces: Vec<(String, IpAddr)>,
@@ -168,7 +168,7 @@ pub(crate) fn wanted(home: &Coordinator) -> bool {
     phones(home).is_ok_and(|phones| !phones.is_empty())
 }
 
-fn now() -> u64 {
+pub(crate) fn now() -> u64 {
     let since = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default();
@@ -195,7 +195,7 @@ fn drop_key(key: String) -> Change {
     }
 }
 
-fn commit(home: &mut Coordinator, changes: &[Change]) -> Result<(), String> {
+pub(crate) fn commit(home: &mut Coordinator, changes: &[Change]) -> Result<(), String> {
     home.commit_with(None, changes)
         .map_err(|refusal| format!("the change could not be saved: {refusal:?}"))
 }

@@ -3,6 +3,7 @@ mod local;
 mod loopback;
 mod mcp;
 mod phone;
+mod remote;
 mod run;
 mod service;
 mod settings;
@@ -15,9 +16,28 @@ mod update;
 mod view;
 
 use std::ffi::OsString;
+use std::io;
+use std::path::Path;
 use std::process::ExitCode;
 
 use clap::Parser;
+
+pub fn desktop_key(directory: &Path) -> io::Result<String> {
+    remote::fingerprint(directory)
+}
+
+pub fn join_home(directory: &Path, link: &str) -> io::Result<()> {
+    remote::join(directory, link, None)
+}
+
+pub fn leave_home(directory: &Path) -> io::Result<()> {
+    remote::leave(directory)
+}
+
+#[must_use]
+pub fn joined_home(directory: &Path) -> bool {
+    remote::joined(directory)
+}
 
 pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     let arguments: Vec<OsString> = arguments.into_iter().collect();

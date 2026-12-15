@@ -24,6 +24,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     phone::{self, Door},
+    remote::Desktops,
     settings,
     staged::Batch,
     tools,
@@ -82,6 +83,7 @@ pub(crate) struct Service {
     stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
+    desktops: Option<Desktops>,
     captured: Instant,
 }
 
@@ -125,6 +127,7 @@ impl Service {
             stops: HashMap::new(),
             views,
             door: None,
+            desktops: None,
             captured: Instant::now(),
         };
         Ok((service, received))
@@ -133,6 +136,14 @@ impl Service {
     #[cfg(any(test, feature = "testing"))]
     pub(crate) fn door(&self) -> Option<&Door> {
         self.door.as_ref()
+    }
+
+    pub(crate) fn open_desktops(&mut self, desktops: Desktops) {
+        self.desktops = Some(desktops);
+    }
+
+    pub(crate) fn reaches_desktops(&self) -> bool {
+        self.desktops.is_some()
     }
 
     pub(crate) fn open_door(&mut self, door: Door) {
@@ -369,6 +380,17 @@ impl Service {
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            LocalRequest::AllowDesktop { fingerprint, role } => match &self.desktops {
+                Some(desktops) => desktops.allow(home, &fingerprint, role).map_or_else(
+                    |error| refused(&error),
+                    |link| LocalReply::Output(json!({ "link": link })),
+                ),
+                None => refused(&"the listener for other computers is off"),
+            },
+            LocalRequest::ForgetDesktop { fingerprint } => match &self.desktops {
+                Some(desktops) => done(desktops.forget(home, &fingerprint)),
+                None => refused(&"no other computer is allowed"),
+            },
             LocalRequest::InvitePhone => match &self.door {
                 Some(door) => phone::invite(home, door).map_or_else(
                     |error| refused(&error),

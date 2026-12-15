@@ -67,7 +67,7 @@ async fn serve(
     let (mut service, mut reports) =
         Service::start(&mut home, directory.clone(), programs, actions, batch)
             .map_err(io::Error::other)?;
-    let mut calls = local::listen(&directory, service.views())?;
+    let (_callers, mut calls) = local::listen(&directory, service.views())?;
     let gate = phones.gate;
     let mut calling = None;
     if phones.eager || phone::wanted(&home) {

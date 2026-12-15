@@ -570,3 +570,56 @@ async fn measure_fleet_outage() -> Result {
     );
     Ok(())
 }
+
+async fn interrupted_rollout() -> Result<Sim> {
+    let mut sim = offered().await?;
+    sim.act("worker", Action::CrashAt("during data migration"))?;
+    sim.act("home", Action::Updater("update fleet"))?;
+    assert_eq!(
+        sim.history("home", Record::UpdateRollout)?,
+        ["worker", "update incomplete", "manual upgrade"]
+    );
+    assert_eq!(sim.history("worker", Record::OrbistVersion)?, ["v1.9.0"]);
+    for device in ["home", "standby"] {
+        assert_eq!(sim.history(device, Record::OrbistVersion)?, ["v1.10.0"]);
+    }
+    Ok(sim)
+}
+
+#[tokio::test(start_paused = true)]
+async fn recover_interrupted_member() -> Result {
+    let mut sim = interrupted_rollout().await?;
+    for _ in 0..2 {
+        sim.kill("worker");
+        sim.restart("worker");
+    }
+    assert_eq!(
+        sim.history("worker", Record::UpdateData)?,
+        ["v1.10.0", "compatible"]
+    );
+    assert_eq!(sim.history("worker", Record::OrbistVersion)?, ["v1.10.0"]);
+    assert_eq!(
+        sim.history("worker", Record::UpdateHistory("default"))?,
+        ["v1.10.0"]
+    );
+    let events = sim.history("worker", Record::UpdateEvents)?;
+    for phase in ["staged", "healthy", "admitting"] {
+        assert_eq!(events.iter().filter(|event| *event == phase).count(), 1);
+    }
+    sim.act("home", Action::Updater("recheck fleet"))?;
+    sim.act("home", Action::Start("next", "worker"))?;
+    assert_eq!(sim.history("worker", Record::Running)?, ["next"]);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending N08-E41"]
+async fn withhold_work_from_interrupted_member() -> Result {
+    let mut sim = interrupted_rollout().await?;
+    sim.act("home", Action::Start("early", "worker"))?;
+    assert_eq!(
+        sim.history("worker", Record::Running)?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}

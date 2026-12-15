@@ -1,8 +1,10 @@
 use orbist_fleet::{Coordinator, Durable, OrderError, ReplicaError, approvals, spending};
+use orbist_policy::Operation;
 use orbist_protocol::{PeerIdentity, Refusal};
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
+use super::{Selection, scope_of};
 use crate::journal;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -12,6 +14,18 @@ pub struct Binding {
     pub machine: String,
     pub account: String,
     pub model: String,
+}
+
+impl Selection {
+    pub fn bind_operation(
+        &self,
+        operation: &mut Operation,
+        task: &str,
+    ) -> Result<(), ReplicaError> {
+        operation.task = task.to_owned();
+        operation.selection = serde_json::to_string(self)?;
+        Ok(())
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -114,7 +128,17 @@ pub fn intend(
         .into_iter()
         .find(|(id, _)| *id == binding.task)
     {
-        changes.push(spending(journal, &id, &approval.scope, now)?);
+        let mut operation: Operation =
+            serde_json::from_str(&approval.scope).map_err(|_| OrderError::OutOfScope)?;
+        let selected = Selection {
+            machine: binding.machine.clone(),
+            account: binding.account.clone(),
+            model: binding.model.clone(),
+        };
+        selected.bind_operation(&mut operation, &binding.task)?;
+        operation.attempt.clone_from(&binding.attempt);
+        let scope = scope_of(&operation).map_err(ReplicaError::from)?;
+        changes.push(spending(journal, &id, &scope, now)?);
     }
     Ok(changes)
 }

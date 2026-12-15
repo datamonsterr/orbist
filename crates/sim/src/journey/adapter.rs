@@ -2,6 +2,7 @@ use orbist_engine::execution::{
     self, Adapter, BindError, Binding, Found, Offer, Receipt, Routed, binding_trail, compatible,
     intend, selection, setting,
 };
+use orbist_fleet::OrderError;
 use orbist_store::Change;
 
 use super::{Action, Unsupported};
@@ -119,6 +120,10 @@ impl Sim {
         let journal = self.world.journal(&self.world.home)?;
         match intend(&journal, &binding, self.now) {
             Ok(changes) => Ok(Ok(changes)),
+            Err(error @ BindError::Approval(OrderError::OutOfScope)) => {
+                self.world.prompts.push(task.to_owned());
+                refusal(error).map(Err)
+            }
             Err(error) => refusal(error).map(Err),
         }
     }

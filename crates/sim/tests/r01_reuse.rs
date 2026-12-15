@@ -284,7 +284,6 @@ async fn steer_native_antigravity() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending R01-E19"]
 async fn refuse_repin_under_old_approval() -> Result<(), Box<dyn std::error::Error>> {
     for driver in ["codex app-server", "claude", "agy acp"] {
         let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
@@ -305,6 +304,14 @@ async fn refuse_repin_under_old_approval() -> Result<(), Box<dyn std::error::Err
         );
         assert_eq!(sim.history("home", Record::Consumed)?, Vec::<String>::new());
         assert_eq!(sim.history("home", Record::Prompts)?, ["t"]);
+        sim.act("view", Action::Approve("t", "once"))?;
+        sim.act("home", Action::Launch("t"))?;
+        assert_eq!(sim.executions("worker"), 1);
+        assert_eq!(sim.history("home", Record::Consumed)?, ["t"]);
+        assert_eq!(
+            sim.history("worker", Record::Selection("t"))?,
+            ["worker", "replacement", "large"]
+        );
     }
     Ok(())
 }

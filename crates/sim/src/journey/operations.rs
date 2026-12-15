@@ -71,7 +71,12 @@ impl World {
             .map(|peer| peer.node_key.0.clone())
             .ok_or(FAILED)?;
         self.operations.pin(effect, &executor);
-        let current = self.operations.operation(effect, revision);
+        let mut current = self.operations.operation(effect, revision);
+        if let Some(selected) = execution::selection(&journal, effect).map_err(|_| FAILED)? {
+            selected
+                .bind_operation(&mut current, effect)
+                .map_err(|_| FAILED)?;
+        }
         let grant = Review::of(current.clone())
             .approve(&current, lifetime)
             .map_err(|_| FAILED)?;

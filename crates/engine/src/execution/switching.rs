@@ -47,6 +47,9 @@ pub fn keep_session(
 }
 
 fn usable(journal: &impl Durable, account: &str) -> Result<Option<Login>, ReplicaError> {
+    if super::pending_transfer(journal, account)?.is_some() {
+        return Ok(None);
+    }
     Ok(match withdrawn(journal, account)? {
         Some(_) => None,
         None => login(journal, account)?,

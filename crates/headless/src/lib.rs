@@ -1,4 +1,5 @@
 mod args;
+pub mod handoff;
 mod local;
 mod loopback;
 mod mcp;

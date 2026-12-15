@@ -474,7 +474,9 @@ fn available(
     if let Some(withdrawal) = withdrawn(journal, &selection.account)? {
         return Err(Blocked::Withdrawn(withdrawal));
     }
-    if lease(journal, &selection.account)?.is_some_and(|held| held.holder != selection.machine) {
+    if super::pending_transfer(journal, &selection.account)?.is_some()
+        || lease(journal, &selection.account)?.is_some_and(|held| held.holder != selection.machine)
+    {
         return Err(Blocked::LeaseElsewhere);
     }
     if account_models(journal, &selection.account)?

@@ -33,6 +33,8 @@ pub enum CustodyError {
     Scope,
     #[error("the handle expired")]
     Expired,
+    #[error("unlock the credential vault")]
+    Locked,
     #[error("no such secret is held here")]
     Unknown,
 }
@@ -97,10 +99,12 @@ impl Custodian {
         if now >= handle.expires_at {
             return Err(CustodyError::Expired);
         }
-        if !self.secrets.contains_key(&handle.secret)
-            && let Some(vault) = &self.vault
-            && let Ok(Some(stored)) = vault.load(&handle.secret)
-        {
+        if let Some(vault) = &self.vault {
+            self.secrets.remove(&handle.secret);
+            let stored = vault
+                .load(&handle.secret)
+                .map_err(|_| CustodyError::Locked)?
+                .ok_or(CustodyError::Unknown)?;
             self.secrets.insert(handle.secret.clone(), stored);
         }
         let secret = self

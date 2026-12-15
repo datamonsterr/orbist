@@ -1125,22 +1125,29 @@ const GLANCE: Duration = Duration::from_millis(200);
 
 const FRAME_LIMIT: u64 = 4 * 1024 * 1024;
 
-struct Driver(Child);
+pub(super) struct Driver(pub(super) Child);
 
 impl Driver {
-    fn exited(&mut self) -> io::Result<bool> {
+    pub(super) fn spawn(command: &mut Command) -> io::Result<Self> {
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(command, 0);
+        command.spawn().map(Self)
+    }
+
+    pub(super) fn success(&mut self) -> io::Result<Option<bool>> {
         #[cfg(any(target_os = "linux", target_os = "macos"))]
         {
             use rustix::process::{Pid, WaitId, WaitIdOptions as Options, waitid};
             let flags = Options::NOHANG | Options::EXITED | Options::NOWAIT;
-            Ok(waitid(WaitId::Pid(Pid::from_child(&self.0)), flags)?.is_some())
+            Ok(waitid(WaitId::Pid(Pid::from_child(&self.0)), flags)?
+                .map(|status| status.exit_status() == Some(0)))
         }
         #[cfg(windows)]
         {
-            Ok(self.0.try_wait()?.is_some())
+            Ok(self.0.try_wait()?.map(|status| status.success()))
         }
         #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
-        Ok(false)
+        Ok(None)
     }
 }
 
@@ -1194,16 +1201,13 @@ fn read_frame(reader: &mut impl BufRead) -> io::Result<Vec<u8>> {
 impl Process {
     pub fn spawn(launch: &NativeLaunch, programs: &Programs, directory: &Path) -> io::Result<Self> {
         let mut command = launch.command(programs)?;
-        #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
-        let mut driver = Driver(
+        let mut driver = Driver::spawn(
             command
                 .current_dir(directory)
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .spawn()?,
-        );
+                .stderr(Stdio::null()),
+        )?;
         let (Some(mut input), Some(output)) = (driver.0.stdin.take(), driver.0.stdout.take())
         else {
             return Err(io::ErrorKind::BrokenPipe.into());
@@ -1249,7 +1253,7 @@ impl Process {
             }
             match channel(self).recv_timeout(GLANCE) {
                 Ok(result) => return result,
-                Err(RecvTimeoutError::Timeout) if !self.driver.exited()? => {}
+                Err(RecvTimeoutError::Timeout) if self.driver.success()?.is_none() => {}
                 _ => {
                     return channel(self)
                         .try_recv()

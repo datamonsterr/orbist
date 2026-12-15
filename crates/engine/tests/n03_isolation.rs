@@ -294,9 +294,10 @@ fn confined_path_shims_and_probe_bounds() -> Result {
     write_script(
         &bin,
         "agy",
-        "#!/bin/sh\n/usr/bin/head -c 65536 /dev/zero | /usr/bin/tr '\\0' 'x'\n",
+        "#!/bin/sh\n/usr/bin/head -c 4097 /dev/zero | /usr/bin/tr '\\0' 'x'\n",
     )?;
 
+    write_script(&bin, "pi", "#!/bin/sh\nprintf 'pi 1.0\\377\\n'\n")?;
     let programs = Programs::confined(&bin, temp.path());
     assert_eq!(programs.resolve("../codex"), None);
     assert_eq!(programs.resolve("/bin/sh"), None);
@@ -310,9 +311,8 @@ fn confined_path_shims_and_probe_bounds() -> Result {
             .any(|d| d.harness == Harness::Codex && d.version == "codex 2.0")
     );
     assert!(!found.iter().any(|d| d.harness == Harness::Claude));
-    if let Some(agy) = found.iter().find(|d| d.harness == Harness::Antigravity) {
-        assert!(agy.version.len() <= 4096);
-    }
+    assert!(!found.iter().any(|d| d.harness == Harness::Antigravity));
+    assert!(!found.iter().any(|d| d.harness == Harness::Pi));
 
     let launch = native_launch(Harness::Codex, &root).ok_or("codex")?;
     let out = launch.command(&programs)?.output()?;
@@ -321,5 +321,22 @@ fn confined_path_shims_and_probe_bounds() -> Result {
         String::from_utf8_lossy(&out.stdout).trim(),
         format!("SHIM:{}:{}", root.display(), bin.display())
     );
+    Ok(())
+}
+
+#[test]
+fn probe_closes_inherited_stdout_on_leader_exit() -> Result {
+    let temp = tempfile::tempdir()?;
+    write_script(
+        temp.path(),
+        "codex",
+        "#!/bin/sh\n/bin/sleep 10 &\necho codex\n",
+    )?;
+    let programs = Programs::confined(temp.path(), temp.path());
+    let start = std::time::Instant::now();
+    assert_eq!(discover(&programs)[0].version, "codex");
+    assert!(start.elapsed().as_secs() < 3);
+    write_script(temp.path(), "codex", "#!/bin/sh\nprintf 'codex 1.'\n")?;
+    assert!(discover(&programs).is_empty());
     Ok(())
 }

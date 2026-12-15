@@ -258,6 +258,15 @@
    "page": "stage",
    "is_interactive": true
   },
+  "Stg-ConnectDesktop.dc.html": {
+   "x": 0,
+   "y": 6200,
+   "w": 1440,
+   "h": 900,
+   "title": "Connect to another computer",
+   "page": "stage",
+   "is_interactive": false
+  },
   "Stg-Greeting.dc.html": {
    "x": 1520,
    "y": 0,
@@ -393,6 +402,15 @@
    "page": "settings",
    "is_interactive": true
   },
+  "Set-AllowDesktop.dc.html": {
+   "x": 5480,
+   "y": 7920,
+   "w": 1280,
+   "h": 1700,
+   "title": "Settings — Allow a desktop",
+   "page": "settings",
+   "is_interactive": false
+  },
   "Set-Devices-Invite.dc.html": {
    "x": 4080,
    "y": 5920,
@@ -456,6 +474,7 @@
   "Crd-Actions.dc.html",
   "Crd-Guides.dc.html",
   "Stg-FirstRun.dc.html",
+  "Stg-ConnectDesktop.dc.html",
   "Stg-Greeting.dc.html",
   "Stg-Input.dc.html",
   "Stg-Search.dc.html",
@@ -471,6 +490,7 @@
   "Set-Integrations.dc.html",
   "Set-Secrets.dc.html",
   "Set-Devices.dc.html",
+  "Set-AllowDesktop.dc.html",
   "Set-Devices-Invite.dc.html",
   "Set-Usage.dc.html",
   "Set-Observe.dc.html",

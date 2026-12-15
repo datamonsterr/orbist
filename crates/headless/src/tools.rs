@@ -51,7 +51,7 @@ pub(crate) const DECLARED: [Declared; 8] = [
         name: "crew_steer",
         description: "Send a correction to the crewmate working on a task",
         required: &["task", "message"],
-        optional: &[],
+        optional: &["generation"],
     },
     Declared {
         name: APPROVAL,
@@ -99,6 +99,7 @@ struct Target {
 struct Steer {
     task: String,
     message: String,
+    generation: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -140,14 +141,6 @@ pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>
         .into_iter()
         .filter(|tool| ORBIST_ACTIONS.contains(&tool.as_str()))
         .collect())
-}
-
-fn millis() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        })
 }
 
 fn known(home: &mut Coordinator, task: &str) -> Result<(NavigationTarget, Value), String> {
@@ -251,8 +244,12 @@ pub(crate) fn act(
             let wanted: Steer = read(arguments)?;
             let captain = home.identity().clone();
             let task = TaskId(wanted.task);
-            work::steer(home, &captain, &task, millis(), &wanted.message).map_err(text)?;
-            Ok(json!({ "task": task.0 }))
+            let generation = match wanted.generation {
+                Some(named) => named.parse().map_err(text)?,
+                None => work::generation(home, &task).map_err(text)?,
+            };
+            work::steer(home, &captain, &task, generation, &wanted.message).map_err(text)?;
+            Ok(json!({ "task": task.0, "generation": generation.to_string() }))
         }
         "runbook_read" => {
             let wanted: Named = read(arguments)?;
@@ -264,5 +261,52 @@ pub(crate) fn act(
             Ok(json!({ "task": agent }))
         }
         other => Err(format!("no action {other}")),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::SocketAddr;
+
+    use orbist_protocol::{PeerIdentity, TailnetId};
+    use orbist_store::Store;
+
+    use super::*;
+
+    #[test]
+    fn the_first_mate_steers_a_live_task_and_a_stale_correction_is_refused() {
+        let folder = tempfile::tempdir().unwrap();
+        let identity = PeerIdentity {
+            node_key: NodeKey("local".to_owned()),
+            tailnet_id: TailnetId("local".to_owned()),
+            device_name: "desk".to_owned(),
+        };
+        let store = Store::open(&folder.path().join("orbist.redb")).unwrap();
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let mut home = Coordinator::restore(identity, address, store).unwrap();
+        let ask = Command::Ask {
+            request: RequestId("first".to_owned()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("write the notes".to_owned()),
+        };
+        let task = work::submit(&mut home, PRINCIPAL, &ask)
+            .unwrap()
+            .unwrap()
+            .task;
+        desktop::queue_run(&mut home, &task.0).unwrap();
+        let steer =
+            |home: &mut Coordinator, arguments: Value| act(home, "global", "crew_steer", arguments);
+
+        let sent = steer(&mut home, json!({ "task": task.0, "message": "shorter" })).unwrap();
+        assert_eq!(sent["generation"], "0");
+        assert_eq!(work::pending(&home, &task).unwrap().len(), 1);
+
+        work::switch_model(&mut home, &task).unwrap();
+        let late = json!({ "task": task.0, "message": "older", "generation": "0" });
+        assert_eq!(steer(&mut home, late), Err("stale".to_owned()));
+        assert_eq!(work::pending(&home, &task).unwrap().len(), 0);
+        let again = json!({ "task": task.0, "message": "newer", "generation": "1" });
+        steer(&mut home, again).unwrap();
+        assert_eq!(work::pending(&home, &task).unwrap().len(), 1);
     }
 }

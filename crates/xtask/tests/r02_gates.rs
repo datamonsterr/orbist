@@ -211,6 +211,13 @@ fn gate_fixture() -> TempDir {
     );
     write(root, "packaging/install/install.sh", "exit 0\n");
     write(root, "AGENTS.md", include_str!("../../../AGENTS.md"));
+    write(root, ".agents/skills/multidevice-test/SKILL.md", "");
+    fs::create_dir_all(root.join(".claude/skills")).unwrap();
+    std::os::unix::fs::symlink(
+        "../../.agents/skills/multidevice-test",
+        root.join(".claude/skills/multidevice-test"),
+    )
+    .unwrap();
     executable(
         root,
         "bin/cargo",

@@ -108,16 +108,57 @@ pub fn recover(latest: Option<&RecordedAttempt>) -> RecoverStep<'_> {
 struct Reservation {
     key: PlacementKey,
     placer: String,
-    digest: [u8; 32],
+    #[serde(flatten)]
+    decision: Decision,
     lease_until_ms: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Decision {
+    digest: [u8; 32],
     outcome: Option<Outcome>,
 }
 
-impl Reservation {
-    fn answer(&self) -> TargetAnswer {
+impl Decision {
+    #[must_use]
+    pub fn answer(&self, digest: &[u8; 32]) -> TargetAnswer {
+        if self.digest != *digest {
+            return TargetAnswer::Conflicting;
+        }
         self.outcome
             .clone()
             .map_or(TargetAnswer::Pending, TargetAnswer::Settled)
+    }
+
+    pub fn finish(&mut self, digest: &[u8; 32], outcome: Outcome) -> bool {
+        if self.outcome.is_some() || self.digest != *digest {
+            return false;
+        }
+        self.outcome = Some(outcome);
+        true
+    }
+
+    fn new(digest: [u8; 32], pending: usize, ctx: &AdmitContext) -> Self {
+        let full = match ctx.max_threads {
+            None => pending >= DEFAULT_PENDING_LIMIT,
+            Some(max) => pending.saturating_add(ctx.live) >= max as usize,
+        };
+        let refused = if ctx.cordoned {
+            Some(FencedRefusal::Cordoned)
+        } else if full {
+            Some(FencedRefusal::Full)
+        } else {
+            None
+        };
+        let outcome = refused.map(|reason| Outcome::NotStarted {
+            reason: match reason {
+                FencedRefusal::Full => "placement_full",
+                FencedRefusal::Cordoned => "placement_cordoned",
+            }
+            .into(),
+            refused: Some(reason),
+        });
+        Self { digest, outcome }
     }
 }
 
@@ -166,8 +207,37 @@ impl Worker {
 
     pub fn prune(&mut self, through_ms: u64) {
         self.watermark_ms = self.watermark_ms.max(through_ms);
-        self.rows
-            .retain(|row| row.outcome.is_none() || row.key.issued_at_ms > self.watermark_ms);
+        self.rows.retain(|row| {
+            row.decision.outcome.is_none() || row.key.issued_at_ms > self.watermark_ms
+        });
+    }
+
+    pub fn authorize(&self, placer: &str, term: u64, target: &str) -> Result<(), AdmitRefusal> {
+        if term != self.term || placer != self.coordinator {
+            return Err(AdmitRefusal::StaleCoordinator);
+        }
+        if target != self.target {
+            return Err(AdmitRefusal::WrongWorker);
+        }
+        Ok(())
+    }
+
+    pub fn reserve(
+        &self,
+        placer: &str,
+        term: u64,
+        target: &str,
+        digest: [u8; 32],
+        existing: Option<&Decision>,
+        load: impl FnOnce() -> (usize, AdmitContext),
+    ) -> Result<Decision, TargetAnswer> {
+        self.authorize(placer, term, target)
+            .map_err(TargetAnswer::Refused)?;
+        if let Some(row) = existing {
+            return Err(row.answer(&digest));
+        }
+        let (pending, ctx) = load();
+        Ok(Decision::new(digest, pending, &ctx))
     }
 
     pub fn admit(
@@ -178,20 +248,13 @@ impl Worker {
         ctx: &AdmitContext,
     ) -> AdmitDecision {
         use AdmitDecision::{Admitted, Answer};
-        if term != self.term || placer != self.coordinator {
-            return Answer(TargetAnswer::Refused(AdmitRefusal::StaleCoordinator));
-        }
-        if send.target != self.target {
-            return Answer(TargetAnswer::Refused(AdmitRefusal::WrongWorker));
+        if let Err(reason) = self.authorize(placer, term, &send.target) {
+            return Answer(TargetAnswer::Refused(reason));
         }
         let key = &send.key;
-        let hash = digest(&SHA256, send.payload_json.as_bytes());
+        let hash = dispatch_digest(send);
         if let Some(row) = self.rows.iter().find(|row| &row.key == key) {
-            return Answer(if row.digest == hash.as_ref() {
-                row.answer()
-            } else {
-                TargetAnswer::Conflicting
-            });
+            return Answer(row.decision.answer(&hash));
         }
         let refuse = |reason| Answer(TargetAnswer::Refused(reason));
         if key.issued_at_ms <= self.watermark_ms {
@@ -206,54 +269,37 @@ impl Worker {
         if self.rows.iter().filter(|row| row.placer == placer).count() >= PLACER_BOUND {
             return refuse(AdmitRefusal::PlacerBound);
         }
-        let pending = self.rows.iter().filter(|row| row.outcome.is_none()).count();
-        let full = match ctx.max_threads {
-            None => pending >= DEFAULT_PENDING_LIMIT,
-            Some(max) => pending.saturating_add(ctx.live) >= max as usize,
-        };
-        let refused = if ctx.cordoned {
-            Some(FencedRefusal::Cordoned)
-        } else if full {
-            Some(FencedRefusal::Full)
-        } else {
-            None
-        };
-        let outcome = refused.map(|reason| Outcome::NotStarted {
-            reason: match reason {
-                FencedRefusal::Full => "placement_full",
-                FencedRefusal::Cordoned => "placement_cordoned",
-            }
-            .into(),
-            refused: Some(reason),
-        });
-        let decision = outcome
+        let pending = self
+            .rows
+            .iter()
+            .filter(|row| row.decision.outcome.is_none())
+            .count();
+        let decision = Decision::new(hash, pending, ctx);
+        let result = decision
+            .outcome
             .clone()
             .map_or(Admitted, |o| Answer(TargetAnswer::Settled(o)));
-        let mut digest = [0; 32];
-        digest.copy_from_slice(hash.as_ref());
         self.rows.push(Reservation {
             key: key.clone(),
             placer: placer.to_owned(),
-            digest,
             lease_until_ms: ctx.now_ms.saturating_add(LEASE_MS),
-            outcome,
+            decision,
         });
-        decision
+        result
     }
 
     pub fn finish(&mut self, send: &Dispatch, outcome: Outcome) -> bool {
         let Some(row) = self.rows.iter_mut().find(|r| r.key == send.key) else {
             return false;
         };
-        if self.target != send.target
-            || row.outcome.is_some()
-            || row.digest != digest(&SHA256, send.payload_json.as_bytes()).as_ref()
-        {
-            return false;
-        }
-        row.outcome = Some(outcome);
-        true
+        self.target == send.target && row.decision.finish(&dispatch_digest(send), outcome)
     }
+}
+
+fn dispatch_digest(send: &Dispatch) -> [u8; 32] {
+    let mut hash = [0; 32];
+    hash.copy_from_slice(digest(&SHA256, send.payload_json.as_bytes()).as_ref());
+    hash
 }
 
 #[cfg(test)]

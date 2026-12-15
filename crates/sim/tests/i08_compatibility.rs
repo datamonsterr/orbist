@@ -117,3 +117,95 @@ async fn reject_cross_tailnet_upgrade() -> Result<(), Box<dyn std::error::Error>
     }
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn upgrade_running_assignment_and_setting() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution;
+    use orbist_fleet::Coordinator;
+    use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+    use orbist_store::{Scope, Store, StoreError};
+
+    fn upgrade(mut rows: Vec<orbist_store::Record>) -> Result<Vec<orbist_store::Record>, String> {
+        let setting = rows
+            .iter_mut()
+            .find(|row| row.scope == Scope::Engine && row.key == "setting/tool")
+            .ok_or("missing setting")?;
+        let version = setting.value["value"].as_str().ok_or("missing version")?;
+        setting.value["value"] = format!("pinned:{version}").into();
+        Ok(rows)
+    }
+
+    let disk = disk::Disk::new("i08-running-upgrade")?;
+    let path = disk.store();
+    let mut sim = Sim::new("home", "team");
+    sim.reopen_home(&path)?;
+    sim.add("worker", Role::Worker, "team")?;
+    sim.pair("worker").await?;
+    let work = attempt("build", "a");
+    sim.assign("worker", &work)?;
+    sim.sync("worker").await?;
+    assert_eq!(sim.state(&work), Some(AttemptState::Running));
+    drop(sim);
+
+    let mut store = Store::open(&path)?;
+    execution::edit_setting(&mut store, "tool", 0, "v2")?;
+    drop(store);
+    for _ in 0..2 {
+        let store = Store::open_with(&path, &[upgrade])?;
+        let setting = execution::setting(&store, "tool")?;
+        assert_eq!(setting.value.as_deref(), Some("pinned:v2"));
+        assert_eq!(setting.revision, 1);
+        let identity = PeerIdentity {
+            node_key: NodeKey("node-home".into()),
+            tailnet_id: TailnetId("team".into()),
+            device_name: "home".into(),
+        };
+        let mut home = Coordinator::restore(identity, "100.64.0.1:4100".parse()?, store)?;
+        home.assign(&NodeKey("node-worker".into()), work.clone())?;
+        assert_eq!(home.assignments().count(), 1);
+        assert_eq!(
+            home.assignment(&work).map(|assignment| &assignment.state),
+            Some(&AttemptState::Running)
+        );
+        drop(home);
+        assert!(matches!(
+            Store::open(&path),
+            Err(StoreError::Newer {
+                found: 2,
+                supported: 1
+            })
+        ));
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I08-E22"]
+async fn block_dispatch_from_unrecoverable_home() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    for device in ["home", "worker"] {
+        sim.act(device, Action::Installed("v1.9.0", "stable", "direct"))?;
+    }
+    sim.act("home", Action::OfferUpdate("v1.10.0", "stable"))?;
+    sim.act(
+        "home",
+        Action::UpdateFault("backup missing after incompatible migration"),
+    )?;
+    sim.act("home", Action::UpdateFault("health check failed"))?;
+    sim.act("home", Action::Updater("update now"))?;
+    sim.kill("home");
+    sim.restart("home");
+    assert_eq!(
+        sim.history("home", Record::UpdateData)?,
+        ["v1.10.0", "unopened"]
+    );
+    assert_eq!(
+        sim.history("home", Record::UpdateStatus)?,
+        ["manual recovery", "missing backup"]
+    );
+    for device in ["home", "worker"] {
+        sim.act("home", Action::Start(device, device))?;
+        assert_eq!(sim.history(device, Record::Running)?, Vec::<String>::new());
+    }
+    Ok(())
+}

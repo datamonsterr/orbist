@@ -1,4 +1,4 @@
-error[E0451]: fields `id` and `record` of struct `Committed` are private
+error[E0451]: fields `id` and `record` of struct `orbist_engine::execution::Committed` are private
  --> tests/ui/admission_cannot_be_forged.rs:5:9
   |
 4 |     Committed {

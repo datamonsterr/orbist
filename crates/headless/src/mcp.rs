@@ -36,7 +36,16 @@ fn schema(declared: &Declared) -> Map<String, Value> {
         .required
         .iter()
         .chain(declared.optional)
-        .map(|field| ((*field).to_owned(), json!({ "type": "string" })))
+        .map(|field| {
+            (
+                (*field).to_owned(),
+                if matches!(*field, "offset" | "limit") {
+                    json!({"type":"integer","minimum":0})
+                } else {
+                    json!({ "type": "string" })
+                },
+            )
+        })
         .collect();
     Map::from_iter([
         ("type".to_owned(), json!("object")),

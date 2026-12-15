@@ -1,3 +1,4 @@
+pub mod system1;
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbist_fleet::{Applied, Coordinator, Durable, ReplicaError};
@@ -93,6 +94,12 @@ pub fn acknowledge_setting(
     receipt: &Applied,
 ) -> Result<(), ReplicaError> {
     let mut current = setting(journal, &receipt.name)?;
+    if receipt.name.starts_with("system1/")
+        && (pending_setting(journal, &receipt.name)?.as_ref() != Some(receipt)
+            || !system1::supported(&receipt.value))
+    {
+        return Ok(());
+    }
     if receipt.revision <= current.applied_revision() || receipt.revision > current.revision {
         return Ok(());
     }
@@ -120,7 +127,10 @@ pub fn record_applied(
     peer: &PeerIdentity,
     receipt: &Applied,
 ) -> Result<(), ReplicaError> {
-    if home.confirms(peer).is_err()
+    if (receipt.name.starts_with("system1/")
+        && (!system1::belongs_to(&receipt.name, &peer.node_key.0)
+            || !system1::supported(&receipt.value)))
+        || home.confirms(peer).is_err()
         || pending_setting(journal, &receipt.name)?.as_ref() != Some(receipt)
     {
         return Ok(());

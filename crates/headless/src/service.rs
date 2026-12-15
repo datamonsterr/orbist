@@ -13,7 +13,7 @@ use std::{
 use orbist_domain::tasks::TaskId;
 use orbist_engine::{
     desktop::{self, Ruled, RunState, Setup},
-    execution::{Ask, Client, Programs, ToolServer, Turn},
+    execution::{self, Ask, Client, Programs, ToolServer, Turn},
     work,
 };
 use orbist_fleet::{Coordinator, ReplicaError};
@@ -34,7 +34,11 @@ use crate::{
 pub(crate) enum Report {
     Session(String, String),
     Ask(String, Ask, Sender<bool>),
-    Done(String, Result<Turn, String>),
+    Done(
+        String,
+        Result<Turn, String>,
+        Option<Box<(execution::Operation, execution::System1Receipt)>>,
+    ),
 }
 
 struct Reporter {
@@ -185,11 +189,11 @@ impl Service {
             };
             thread::spawn(move || {
                 let outcome = desktop::drive(&order, &reporter).map_err(|error| error.to_string());
-                drop(
-                    reporter
-                        .reports
-                        .send(Report::Done(reporter.task.clone(), outcome)),
-                );
+                drop(reporter.reports.send(Report::Done(
+                    reporter.task.clone(),
+                    outcome,
+                    order.delivery,
+                )));
             });
         }
         if self.captured.elapsed() >= CAPTURE_EVERY {
@@ -241,7 +245,15 @@ impl Service {
                     }
                 })
             }
-            Report::Done(task, outcome) => {
+            Report::Done(task, outcome, delivery) => {
+                if let (Ok(turn), Some(mut entry)) = (&outcome, delivery) {
+                    entry.0.session.clone_from(&turn.session);
+                    if execution::record_system1(&mut desktop::Journal(home), &entry.0, &entry.1)
+                        .is_err()
+                    {
+                        eprintln!("cannot record System 1 usage");
+                    }
+                }
                 let prefix = format!("{task}/");
                 self.waiting.retain(|id, _| !id.starts_with(&prefix));
                 self.stops.remove(&task);
@@ -261,6 +273,12 @@ impl Service {
         reply: oneshot::Sender<LocalReply>,
     ) {
         let answered = match request {
+            LocalRequest::System1Hook { event } => crate::system1::hook(home, &self.data, &event),
+            LocalRequest::RequerySystem1 {
+                handle,
+                offset,
+                limit,
+            } => crate::system1::requery(home, &self.data, &handle, offset, limit),
             LocalRequest::Tool {
                 agent,
                 name,
@@ -268,6 +286,9 @@ impl Service {
             } => match tools::offered(home, &agent) {
                 Ok(offered) if !offered.contains(&name) => {
                     refused(&format!("{name} is not offered to {agent}"))
+                }
+                Ok(_) if name == "system1_requery" => {
+                    crate::system1::tool(home, &self.data, &agent, arguments)
                 }
                 Ok(_) if name == tools::APPROVAL => {
                     return self.request(home, &agent, &arguments, reply);
@@ -321,10 +342,12 @@ impl Service {
         if matches!(
             request,
             LocalRequest::DecideDesktop { .. }
+                | LocalRequest::System1Hook { .. }
+                | LocalRequest::RequerySystem1 { .. }
                 | LocalRequest::AllowDesktop { .. }
                 | LocalRequest::ForgetDesktop { .. }
         ) {
-            return refused(&"desktop access changes must be sent directly");
+            return refused(&"this request must be sent directly");
         }
         let key = format!("keyed/{key}");
         let mut applied: Vec<Record> = match home.records(Scope::Engine) {

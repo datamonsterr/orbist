@@ -183,6 +183,8 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         LocalRequest::Keyed { request, .. } => allowed(role, request),
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::Shutdown
+        | LocalRequest::RequerySystem1 { .. }
+        | LocalRequest::System1Hook { .. }
         | LocalRequest::Tool { .. }
         | LocalRequest::Tools { .. }
         | LocalRequest::RequestDesktop { .. }

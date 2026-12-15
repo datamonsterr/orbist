@@ -22,7 +22,13 @@ pub(crate) struct Declared {
 
 pub(crate) const APPROVAL: &str = "approval_request";
 
-pub(crate) const DECLARED: [Declared; 8] = [
+pub(crate) const DECLARED: [Declared; 9] = [
+    Declared {
+        name: "system1_requery",
+        description: "Read a bounded page of approved tool output",
+        required: &["handle", "offset", "limit"],
+        optional: &[],
+    },
     Declared {
         name: "task_create",
         description: "Create a task and queue it for a crewmate. mate is global or project/<number>",
@@ -139,7 +145,7 @@ pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>
     Ok(toolset
         .tools
         .into_iter()
-        .filter(|tool| ORBIST_ACTIONS.contains(&tool.as_str()))
+        .filter(|tool| ORBIST_ACTIONS.contains(&tool.as_str()) || tool == "system1_requery")
         .collect())
 }
 

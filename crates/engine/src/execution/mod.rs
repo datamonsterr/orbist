@@ -31,6 +31,7 @@ mod scope;
 mod scrub;
 mod settings;
 mod shared_state;
+pub mod spill;
 mod steering;
 mod switching;
 mod system;
@@ -92,7 +93,7 @@ pub use lease::{
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
     Ask, Client, DriveError, NativeLaunch, Opening, Process, ToolServer, Turn, Wire, converse,
-    native_launch,
+    native_launch, system1_context,
 };
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
@@ -107,8 +108,8 @@ pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
-    charges, mark_stale, record_usage, refresh_quota, report_quota, reset_allowance, set_price,
-    spend, spend_at, standing, take_reading, unresolved_usage,
+    charges, mark_stale, record_system1, record_usage, refresh_quota, report_quota,
+    reset_allowance, set_price, spend, spend_at, standing, take_reading, unresolved_usage,
 };
 pub use recovery::{
     Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
@@ -130,7 +131,7 @@ pub use scope::{
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
     Compatibility, Setting, SettingError, acknowledge_setting, compatibility, edit_setting,
-    pending_setting, record_applied, record_unsupported, resolve_setting, setting,
+    pending_setting, record_applied, record_unsupported, resolve_setting, setting, system1,
 };
 pub use shared_state::{share_state, shared_state};
 pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
@@ -150,7 +151,9 @@ pub use updates::{
     release_version, roll_fleet, scheduled_check, select_channel, set_automatic, update_now,
     update_state, whats_new,
 };
-pub use usage::{Reporter, Usage};
+pub use usage::{
+    Operation, Reporter, Source, System1Receipt, System1Totals, Usage, system1_totals,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("execution is not wired yet")]

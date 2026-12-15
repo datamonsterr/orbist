@@ -6085,6 +6085,8 @@ name = "orbist-engine"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
+ "aws-lc-rs",
+ "base64 0.22.1",
  "flate2",
  "fs4",
  "jiff 0.2.46",

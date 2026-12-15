@@ -79,6 +79,8 @@ struct Meter {
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 struct Ledger {
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    system1: BTreeMap<String, serde_json::Value>,
     sample: Option<Sample>,
     fresh: bool,
     charges: Vec<String>,
@@ -354,4 +356,118 @@ pub fn unresolved_usage(
 
 pub(crate) fn costs(journal: &impl Durable, account: &str) -> Result<Vec<u64>, ReplicaError> {
     Ok(ledger(journal, account)?.costs)
+}
+
+use super::usage::{Entry, Operation, System1Receipt};
+
+pub(super) fn receipts(journal: &impl Durable) -> Result<Vec<Entry>, ReplicaError> {
+    let mut entries = vec![];
+    for ledger in journal::scan::<Ledger>(journal, "quota/")? {
+        for value in ledger.system1.into_values().filter(|v| v["version"] == 1) {
+            entries.push(serde_json::from_value(value)?);
+        }
+    }
+    Ok(entries)
+}
+
+pub fn record_system1(
+    journal: &mut impl Durable,
+    op: &Operation,
+    receipt: &System1Receipt,
+) -> Result<bool, ReplicaError> {
+    let valid =
+        |s: &str| !s.trim().is_empty() && s.len() <= 256 && !s.chars().any(char::is_control);
+    let identity = [
+        &op.machine,
+        &op.account,
+        &op.project,
+        &op.session,
+        &op.operation,
+    ];
+    if !identity.iter().all(|s| valid(s)) {
+        return Ok(false);
+    }
+    let attempt = match receipt {
+        System1Receipt::Delivery {
+            features,
+            estimator,
+            savings,
+        } => {
+            if estimator != "utf8-v1"
+                || features.is_empty()
+                || features.len() > 16
+                || !features.iter().all(|s| valid(s))
+                || savings.saved != savings.before.saturating_sub(savings.after)
+            {
+                return Ok(false);
+            }
+            None
+        }
+        System1Receipt::Attempt {
+            id,
+            turn,
+            provider,
+            model,
+            ..
+        } => {
+            if !valid(id)
+                || !valid(model)
+                || !valid(provider)
+                || turn.as_ref().is_some_and(|v| !valid(v))
+            {
+                return Ok(false);
+            }
+            Some(id)
+        }
+    };
+    let key = serde_json::to_string(&(identity, attempt))?;
+    let mut ledger = ledger(journal, &op.account)?;
+    if ledger.system1.contains_key(&key) {
+        return Ok(false);
+    }
+    if let System1Receipt::Attempt { turn, spend, .. } = receipt {
+        let mut charge = key.as_str();
+        if let Some(turn) = turn {
+            let mut shared = false;
+            for entry in ledger
+                .system1
+                .values()
+                .filter(|v| v["receipt"]["attempt"]["turn"] == *turn)
+            {
+                let origin = &entry["operation"];
+                if origin["machine"] == op.machine
+                    && origin["project"] == op.project
+                    && origin["session"] == op.session
+                {
+                    return Ok(false);
+                }
+                shared = true;
+            }
+            if !shared {
+                charge = turn;
+            }
+        }
+        if let Some(amount) = spend.input.and_then(|i| i.checked_add(spend.output?)) {
+            charge_once(&mut ledger, charge, amount, op.timestamp);
+            ledger.stamps.insert(
+                charge.to_owned(),
+                Stamp {
+                    at: op.timestamp,
+                    money: spend.usd_micros,
+                },
+            );
+        } else if !ledger.charges.iter().any(|s| s == charge) {
+            ledger.unresolved.insert(charge.to_owned());
+        }
+    }
+    ledger.system1.insert(
+        key,
+        serde_json::to_value(Entry {
+            version: 1,
+            operation: op.clone(),
+            receipt: receipt.clone(),
+        })?,
+    );
+    store(journal, &op.account, &ledger)?;
+    Ok(true)
 }

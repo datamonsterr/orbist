@@ -1,0 +1,164 @@
+use super::{Applied, Durable, ReplicaError, Setting, save, setting};
+use orbist_system1::{Config, Overrides, Scope, Snapshot, resolve};
+use serde::{Deserialize, Serialize};
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Document {
+    version: u16,
+    overrides: Overrides,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("invalid or unsupported System 1 settings")]
+    Invalid,
+    #[error(transparent)]
+    Journal(#[from] ReplicaError),
+}
+
+#[must_use]
+pub fn name(scope: &Scope) -> String {
+    match scope {
+        Scope::Computer { machine } => format!("system1/{}/{machine}", machine.len()),
+        Scope::Project { machine, project } => format!(
+            "system1/{}/{machine}/{}/{project}",
+            machine.len(),
+            project.len()
+        ),
+    }
+}
+fn computer(scope: &Scope) -> Scope {
+    let (Scope::Computer { machine } | Scope::Project { machine, .. }) = scope;
+    Scope::Computer {
+        machine: machine.clone(),
+    }
+}
+fn decode(raw: Option<&str>) -> Result<Overrides, Error> {
+    let Some(raw) = raw else {
+        return Ok(Overrides::default());
+    };
+    if raw.len() > 8192 {
+        return Err(Error::Invalid);
+    }
+    let doc: Document = serde_json::from_str(raw).map_err(|_| Error::Invalid)?;
+    if doc.version != 1 {
+        return Err(Error::Invalid);
+    }
+    resolve(&Config::default(), &doc.overrides).map_err(|_| Error::Invalid)?;
+    Ok(doc.overrides)
+}
+pub(super) fn supported(raw: &str) -> bool {
+    decode(Some(raw)).is_ok()
+}
+pub(super) fn belongs_to(key: &str, machine: &str) -> bool {
+    let prefix = name(&Scope::Computer {
+        machine: machine.to_owned(),
+    });
+    key.strip_prefix(&prefix)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+fn applied(s: &Setting) -> Overrides {
+    decode(s.applied.as_ref().map(|a| a.value.as_str())).unwrap_or_default()
+}
+
+pub fn read(journal: &impl Durable, scope: &Scope) -> Result<Snapshot, Error> {
+    let base = setting(journal, &name(&computer(scope)))?;
+    let current = setting(journal, &name(scope))?;
+    let config = resolve(&Config::default(), &applied(&base)).map_err(|_| Error::Invalid)?;
+    let effective = resolve(&config, &applied(&current)).map_err(|_| Error::Invalid)?;
+    Ok(Snapshot {
+        scope: scope.clone(),
+        revision: current.revision,
+        applied_revision: current.applied_revision(),
+        computer_revision: base.revision,
+        overrides: decode(current.value.as_deref()).unwrap_or_else(|_| applied(&current)),
+        effective,
+    })
+}
+
+pub fn edit(
+    journal: &mut impl Durable,
+    scope: &Scope,
+    revision: u64,
+    computer_revision: u64,
+    overrides: &Overrides,
+    local: bool,
+) -> Result<Result<Snapshot, Snapshot>, Error> {
+    let key = name(scope);
+    let mut current = setting(journal, &key)?;
+    let base = setting(journal, &name(&computer(scope)))?;
+    if current.revision != revision
+        || base.revision != computer_revision
+        || !current.conflicts.is_empty()
+        || !base.conflicts.is_empty()
+    {
+        return Ok(Err(read(journal, scope)?));
+    }
+    for s in [&base, &current] {
+        decode(s.value.as_deref())?;
+        decode(s.applied.as_ref().map(|a| a.value.as_str()))?;
+    }
+    resolve(&Config::default(), overrides).map_err(|_| Error::Invalid)?;
+    let value = serde_json::to_string(&Document {
+        version: 1,
+        overrides: overrides.clone(),
+    })
+    .map_err(|_| Error::Invalid)?;
+    current.revision = revision.checked_add(1).ok_or(Error::Invalid)?;
+    current.value = Some(value.clone());
+    if local {
+        current.applied = Some(Applied {
+            name: key.clone(),
+            revision: current.revision,
+            value,
+        });
+    }
+    save(journal, &key, &current)?;
+    Ok(Ok(read(journal, scope)?))
+}
+
+fn bank_name(scope: &Scope) -> String {
+    format!("{}.json", crate::work::spec_digest(&name(scope)))
+}
+
+pub fn index(
+    data: &std::path::Path,
+    scope: &Scope,
+    bank: &orbist_system1::Bank,
+) -> std::io::Result<()> {
+    use std::io::{ErrorKind, Write};
+    bank.validate().map_err(|_| ErrorKind::InvalidData)?;
+    let bytes = serde_json::to_vec(bank)?;
+    if bytes.len() > 1_048_576 {
+        return Err(ErrorKind::InvalidData.into());
+    }
+    let folder = data.join("skills");
+    std::fs::create_dir_all(&folder)?;
+    let mut file = tempfile::NamedTempFile::new_in(&folder)?;
+    file.write_all(&bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(folder.join(bank_name(scope)))?;
+    Ok(())
+}
+
+#[must_use]
+pub fn bank(data: &std::path::Path, scope: &Scope) -> Option<orbist_system1::Bank> {
+    use std::io::Read;
+    let path = data.join("skills").join(bank_name(scope));
+    if !path.symlink_metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut raw = vec![];
+    std::fs::File::open(path)
+        .ok()?
+        .take(1_048_577)
+        .read_to_end(&mut raw)
+        .ok()?;
+    if raw.len() > 1_048_576 {
+        return None;
+    }
+    let bank: orbist_system1::Bank = serde_json::from_slice(&raw).ok()?;
+    bank.validate().ok()?;
+    Some(bank)
+}

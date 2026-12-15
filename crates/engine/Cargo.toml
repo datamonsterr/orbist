@@ -8,6 +8,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+aws-lc-rs = "1"
+base64 = "0.22"
 orbist-system1 = { path = "../system1" }
 aho-corasick = "1"
 flate2 = "1"

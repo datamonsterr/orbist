@@ -115,6 +115,9 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
 
 pub(crate) fn answer(home: &mut Coordinator, request: LocalRequest) -> LocalReply {
     let done = match request {
+        LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
+            return crate::system1::settings(home, &request);
+        }
         LocalRequest::Records { scope } => {
             return records(home, scope).unwrap_or_else(|reason| LocalReply::Refused { reason });
         }

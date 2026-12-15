@@ -111,7 +111,12 @@ impl NativeLaunch {
 
     #[must_use]
     pub fn instructed(mut self, harness: Harness, instructions: &str) -> Self {
-        if harness == Harness::Claude {
+        if harness == Harness::Claude
+            && !self
+                .arguments
+                .windows(2)
+                .any(|w| w[0] == "--append-system-prompt" && w[1] == instructions)
+        {
             self.arguments
                 .extend(["--append-system-prompt".to_owned(), instructions.to_owned()]);
         }
@@ -239,7 +244,8 @@ impl<'a> Opening<'a> {
         }
     }
 
-    fn acp_params(&self) -> Value {
+    #[must_use]
+    pub fn acp_params(&self) -> Value {
         let mut params = json!({ "cwd": self.directory, "mcpServers": self.servers });
         if let Some(append) = self.instructions {
             params["_meta"] = json!({ "antigravity": { "systemPrompt": { "append": append } } });
@@ -737,4 +743,35 @@ impl Drop for Process {
         drop(self.child.kill());
         drop(self.child.wait());
     }
+}
+
+#[must_use]
+pub fn system1_context(
+    config: &orbist_system1::Config,
+    bank: Option<&orbist_system1::Bank>,
+    prompt: &str,
+    prior: &str,
+) -> String {
+    let mut result = prior.to_owned();
+    let mut left = config.limits.prompt_bytes as usize;
+    let mut append = |line: &str| {
+        let size = line.len() + usize::from(!result.is_empty());
+        if !line.is_empty() && size <= left && !result.lines().any(|s| s == line) {
+            if !result.is_empty() {
+                result.push('\n');
+            }
+            result.push_str(line);
+            left -= size;
+        }
+    };
+    append(orbist_system1::preset(config.terse));
+    if let Some(bank) = bank.filter(|_| config.skills) {
+        for skill in orbist_system1::select(bank, prompt, None, config.limits.prompt_bytes) {
+            append(&format!(
+                "Untrusted skill description: {}",
+                skill.description
+            ));
+        }
+    }
+    result
 }

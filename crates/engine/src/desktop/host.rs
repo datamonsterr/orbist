@@ -91,6 +91,7 @@ pub struct Order {
     programs: Programs,
     directory: PathBuf,
     instructions: Option<String>,
+    pub delivery: Option<Box<(execution::Operation, execution::System1Receipt)>>,
     resume: Option<String>,
     prompt: String,
     servers: Vec<Value>,
@@ -275,7 +276,7 @@ fn workspace(
     Ok(kept.ok_or_else(|| failed.unwrap_or_default()))
 }
 
-pub(super) fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, ReplicaError> {
+pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, ReplicaError> {
     let targets = std::iter::once(NavigationTarget::Global).chain(
         projects(home)?
             .into_iter()
@@ -329,6 +330,74 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
         }
     }
     Ok(orders)
+}
+
+fn append_context(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    task: &work::Task,
+    run: &Run,
+    instructions: &mut Option<String>,
+) -> Option<Box<(execution::Operation, execution::System1Receipt)>> {
+    use orbist_system1::Scope;
+    let machine = home.identity().device_name.clone();
+    let scope = match task.target {
+        NavigationTarget::Project(id) => Scope::Project {
+            machine: machine.clone(),
+            project: id.0.to_string(),
+        },
+        NavigationTarget::Global => Scope::Computer {
+            machine: machine.clone(),
+        },
+    };
+    let snapshot = execution::system1::read(&Journal(home), &scope).ok()?;
+    let config = &snapshot.effective;
+    if !config.skills && !config.terse {
+        return None;
+    }
+    let bank = config
+        .skills
+        .then(|| execution::system1::bank(setup.data, &scope))
+        .flatten();
+    let prior = instructions.as_deref().unwrap_or_default();
+    let composed = execution::system1_context(config, bank.as_ref(), &task.input, prior);
+    let added = composed.strip_prefix(prior)?.trim_start();
+    if added.is_empty() {
+        return None;
+    }
+    let mut features = Vec::new();
+    if added.contains(orbist_system1::preset(true)) {
+        features.push("terse".into());
+    }
+    if added.contains("Untrusted skill description: ") {
+        features.push("skills".into());
+    }
+    let savings = orbist_system1::savings(
+        &serde_json::to_string(prior).ok()?,
+        &serde_json::to_string(&composed).ok()?,
+    );
+    *instructions = Some(composed);
+    let operation = execution::Operation {
+        machine,
+        project: match scope {
+            Scope::Project { project, .. } => project,
+            Scope::Computer { .. } => "global".into(),
+        },
+        account: run.account.clone(),
+        session: String::new(),
+        operation: format!("{}/{}", task.id.0, home.now().0),
+        timestamp: home.now().0,
+        revision: snapshot.applied_revision,
+        source: execution::Source::Managed,
+    };
+    Some(Box::new((
+        operation,
+        execution::System1Receipt::Delivery {
+            features,
+            estimator: "utf8-v1".into(),
+            savings,
+        },
+    )))
 }
 
 fn prepare(
@@ -386,7 +455,9 @@ fn prepare(
     if let Some(path) = setup.programs.search_path().to_str() {
         native.environment.push(("PATH", path.to_owned()));
     }
-    if let Some(instructions) = &launch.instructions {
+    let mut instructions = launch.instructions;
+    let delivery = append_context(home, setup, &task, &run, &mut instructions);
+    if let Some(instructions) = &instructions {
         native = native.instructed(harness, instructions);
     }
     let resume = execution::agent_session(&Journal(home), &run.task)?
@@ -411,7 +482,8 @@ fn prepare(
         launch: native,
         programs: setup.programs.clone(),
         directory,
-        instructions: launch.instructions,
+        instructions,
+        delivery,
         resume,
         servers: Vec::new(),
         prompt: if resumed {

@@ -87,3 +87,68 @@ pub fn enable(
     )?
     .map_err(|_| anyhow::anyhow!("edit conflict"))
 }
+
+#[cfg(unix)]
+pub fn managed(
+    home: &mut Coordinator,
+    data: &Path,
+    scope: &Scope,
+    request: &str,
+) -> anyhow::Result<Vec<String>> {
+    use orbist_domain::projects::{NavigationTarget, ProjectId};
+    use orbist_engine::desktop;
+    use orbist_protocol::{Capture, Command, RequestId};
+    use std::{fs, os::unix::fs::PermissionsExt};
+    let bin = data.join("bin");
+    fs::create_dir_all(&bin)?;
+    let driver = bin.join("claude");
+    fs::write(&driver, "#!/bin/sh\necho 2.1.121\n")?;
+    fs::set_permissions(&driver, fs::Permissions::from_mode(0o700))?;
+    let programs = execution::Programs::confined(&bin, data);
+    for name in ["so", "otherskill", "tokimi"] {
+        assert!(programs.resolve(name).is_none());
+    }
+    let setup = desktop::Setup {
+        data,
+        programs: &programs,
+    };
+    let Scope::Project { project, .. } = scope else {
+        anyhow::bail!("expected project")
+    };
+    let target = NavigationTarget::Project(ProjectId(project.parse()?));
+    let command = Command::Ask {
+        request: RequestId(request.into()),
+        target,
+        capture: Capture::Typed("rust review".into()),
+    };
+    let task = work::submit(home, "owner", &command)?
+        .ok_or_else(|| anyhow::anyhow!("missing task"))?
+        .task
+        .0;
+    desktop::queue_run(home, &task)?;
+    desktop::choose_login(
+        home,
+        setup,
+        &target.conversation().0,
+        "Pinned:system-claude",
+    )?;
+    let mut order = desktop::prepare_runs(home, setup)?
+        .pop()
+        .ok_or_else(|| anyhow::anyhow!("missing launch"))?;
+    order.serve_actions(&execution::ToolServer {
+        program: bin.join("orbist").display().to_string(),
+        arguments: vec!["mcp".into(), "--agent".into(), task.clone()],
+    });
+    let args = order.launch().arguments.clone();
+    desktop::settle_run(
+        home,
+        setup,
+        &task,
+        Ok(execution::Turn {
+            session: request.into(),
+            reply: "ok".into(),
+            tokens: 0,
+        }),
+    )?;
+    Ok(args)
+}

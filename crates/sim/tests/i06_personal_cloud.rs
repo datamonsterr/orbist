@@ -1,30 +1,13 @@
 #[path = "support/home.rs"]
 mod home;
-use orbist_cloud::{
-    Claims, Id, Issuer, Ledger, OidcClient, Profile, Reason, Resource, SignIn, Subject,
-};
+#[path = "support/identity.rs"]
+mod identity;
+use orbist_cloud::{Issuer, Ledger, Profile, Reason, Resource, SignIn};
 use orbist_engine::{
     execution::{Allowance, admit_shared_run, allowance, charges, login, reset_allowance},
     work,
 };
 use orbist_store::Store;
-
-struct IssuerStub;
-impl OidcClient for IssuerStub {
-    fn authenticate(&self, issuer: Issuer, nonce: &[u8; 32]) -> Result<Claims, Reason> {
-        Ok(Claims {
-            issuer,
-            subject: "owner".into(),
-            email: "same@example.invalid".into(),
-            audience: "orbist".into(),
-            nonce: *nonce,
-            expires: 30,
-        })
-    }
-    fn discover(&self, _: &Subject) -> Result<Vec<Id>, Reason> {
-        Ok(vec![Id::default(), Id::new(2)?])
-    }
-}
 
 #[test]
 fn separate_signin() -> anyhow::Result<()> {
@@ -32,10 +15,15 @@ fn separate_signin() -> anyhow::Result<()> {
     let mut a = home::home(dir.path(), "a")?;
     let mut b = home::home(dir.path(), "b")?;
     let view = Profile::default()
-        .sign_in(SignIn::Provider(Issuer::Google), &IssuerStub, "orbist", 1)?
+        .sign_in(
+            SignIn::Provider(Issuer::Google),
+            &identity::Identity,
+            "orbist",
+            1,
+        )?
         .ok_or(Reason::Denied)?;
     assert_eq!(view.locked.len(), 2);
-    let email = "same@example.invalid";
+    let email = "owner@example.invalid";
     for workspace in [&mut a, &mut b] {
         assert!(login(&orbist_engine::desktop::Journal(workspace), email)?.is_none());
         for capability in ["harness", "integration"] {

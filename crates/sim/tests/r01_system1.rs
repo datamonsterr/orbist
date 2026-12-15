@@ -56,6 +56,12 @@ fn run_native_without_helpers() -> anyhow::Result<()> {
     assert!(prompt.contains("Run rust tests"));
     assert!(prompt.contains(orbist_system1::preset(true)));
     assert_eq!(hook(&mut worker, dir.path())?, prompt);
+    #[cfg(unix)]
+    {
+        let args = managed(&mut worker, dir.path(), &scope, "native")?;
+        assert!(args.join(" ").contains(&prompt));
+        assert!(args.join(" ").contains("mcp-proxy"));
+    }
     assert_eq!(proxy(&mut worker, &cwd)?, ["system1_requery"]);
     let output = Output {
         stdout: "work\n".repeat(500).into_bytes(),

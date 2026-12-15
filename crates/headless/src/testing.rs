@@ -205,26 +205,6 @@ impl Drop for Embedded {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_service_that_cannot_start_says_why() {
-        let folder = tempfile::tempdir().unwrap();
-        std::fs::write(folder.path().join("orbist.redb"), b"invalid database").unwrap();
-        let refused = Embedded::start(folder.path(), Programs::none())
-            .err()
-            .unwrap()
-            .to_string();
-        assert!(
-            refused.starts_with("the embedded service did not start: ")
-                && refused.contains("Not a redb database: magic number mismatch"),
-            "{refused}"
-        );
-    }
-}
-
 pub fn prompt_hook(
     home: &mut Coordinator,
     data: &Path,
@@ -259,5 +239,25 @@ pub fn discovery(
             )
         }
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_service_that_cannot_start_says_why() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("orbist.redb"), b"invalid database").unwrap();
+        let refused = Embedded::start(folder.path(), Programs::none())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            refused.starts_with("the embedded service did not start: ")
+                && refused.contains("Not a redb database: magic number mismatch"),
+            "{refused}"
+        );
     }
 }

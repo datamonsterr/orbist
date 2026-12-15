@@ -4,23 +4,25 @@ mod rank;
 #[path = "../../engine/tests/system1/mod.rs"]
 mod system1;
 use orbist_engine::execution::{
-    judge,
+    Launch, Machine, Station, judge,
     provider::Chain,
+    route,
     spill::{self, Owner, Spills},
     system1_totals,
 };
 use orbist_policy::Permission;
+use orbist_protocol::Role;
 use orbist_routing::{accounts::*, rank};
 use orbist_store::Store;
 use orbist_system1::{Output, SpillStore};
 use serde_json::json;
 use std::cell::Cell;
+use std::collections::{BTreeMap, BTreeSet};
 use system1::*;
 
-#[test]
-fn rank_without_tokens() -> anyhow::Result<()> {
-    let mut r = rig(Permission::Allow);
-    let account = |id, headroom| AccountState {
+mod support;
+fn account(id: &str, headroom: u32) -> AccountState<'_> {
+    AccountState {
         id,
         headroom,
         active: 0,
@@ -33,7 +35,66 @@ fn rank_without_tokens() -> anyhow::Result<()> {
         warm: true,
         priority: 0,
         last_used: 0,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn rank_without_tokens() -> anyhow::Result<()> {
+    let mut r = rig(Permission::Allow);
+    let dir = tempfile::tempdir()?;
+    let mut journal = Store::open(&dir.path().join("routing"))?;
+    let mut fleet = support::fleet(&[("a", Role::Worker), ("b", Role::Worker)]).await?;
+    let peers = [fleet.peer("a")?.clone(), fleet.peer("b")?.clone()];
+    let stations = peers.each_ref().map(|peer| Station {
+        machine: Machine {
+            id: &peer.device_name,
+            grants: BTreeSet::new(),
+            signed_in: BTreeSet::new(),
+            applied: BTreeMap::new(),
+            unsupported: BTreeSet::new(),
+        },
+        peer,
+        online: true,
+    });
+    let launch = Launch {
+        task: "rank",
+        needs: &[],
+        pinned: None,
+        portable: &BTreeSet::new(),
+        now: 1,
     };
+    let clock = Cell::new(0);
+    let mut wire = Wire {
+        clock: &clock,
+        home: &r.home,
+        calls: vec![],
+        responses: vec![],
+        revoke: false,
+    };
+    let mut chain = Chain {
+        journal: &mut r.journal,
+        home: &r.home,
+        context: &r.scope,
+        config: &r.config,
+        bindings: &r.bindings,
+        authorize: &|_, _| Ok(()),
+        vault: &r.keys,
+        scrubber: &r.scrubber,
+        transport: &mut wire,
+        remaining_ms: &|| 1500,
+        record: &mut |paid| r.paid.push(paid),
+    };
+    for _ in 0..2 {
+        let picked = route(
+            &mut journal,
+            fleet.coordinator(),
+            &launch,
+            &stations,
+            &mut chain,
+        )?;
+        assert_eq!(picked.machine, "a");
+    }
+    assert_eq!(wire.calls.len(), 0);
     let request = AccountRequest {
         interactive: true,
         demand: 1,
@@ -61,12 +122,27 @@ fn rank_without_tokens() -> anyhow::Result<()> {
             );
         }
     }
-    r.home.1.set(true);
-    let (answer, calls) = r.run(&choice(), vec![], false);
-    assert!(answer.is_none() && calls.is_empty());
-    assert!(r.paid.is_empty());
+
+    assert_eq!(r.paid.len(), 0);
     assert_eq!(system1_totals(&r.journal, 0..100, None)?.tokens, Some(0));
     Ok(())
+}
+
+#[test]
+fn outage_reaches_next_provider() {
+    let mut r = rig(Permission::Allow);
+    let (answer, calls) = r.run(
+        &choice(),
+        vec![
+            Err(orbist_system1::Failure::Unavailable),
+            Ok(json!({"answer":{"choice":"b"}})),
+        ],
+        false,
+    );
+    assert_eq!(answer, Some(orbist_system1::Answer::Choice("b".into())));
+    assert_eq!(calls.len(), 2);
+    assert_eq!(calls[0].1 - calls[1].1, 10);
+    assert_eq!(r.paid.len(), 2);
 }
 
 #[test]
@@ -78,11 +154,16 @@ fn reuse_only_current_judgment() -> anyhow::Result<()> {
         clock: &clock,
         home: &r.home,
         calls: vec![],
-        responses: vec![Ok(json!({"answer":{"choice":"b"}})); 4],
+        responses: [
+            vec![Err(orbist_system1::Failure::Unavailable); 3],
+            vec![Ok(json!({"answer":{"choice":"b"}})); 4],
+        ]
+        .concat(),
         revoke: false,
     };
     for (index, (task, policy, tie, expected)) in [
-        ("fix", 1, &["a", "b"][..], 1),
+        ("fix", 1, &["a", "b"][..], 0),
+        ("fix", 1, &["a", "b"], 1),
         ("fix", 1, &["a", "b"], 1),
         ("docs", 1, &["a", "b"], 2),
         ("fix", 2, &["a", "b"], 3),
@@ -107,9 +188,12 @@ fn reuse_only_current_judgment() -> anyhow::Result<()> {
             remaining_ms: &|| 1500 - clock.get(),
             record: &mut |paid| r.paid.push(paid),
         };
-        assert_eq!(judge(&mut cache, &mut chain, task, policy, tie)?, Some("b"));
-        assert_eq!(wire.calls.len(), expected);
-        assert_eq!(r.paid.len(), expected);
+        assert_eq!(
+            judge(&mut cache, &mut chain, task, policy, tie)?,
+            Some(if index == 0 { "a" } else { "b" })
+        );
+        assert_eq!(wire.calls.len(), 3 + expected);
+        assert_eq!(r.paid.len(), 3 + expected);
     }
     Ok(())
 }

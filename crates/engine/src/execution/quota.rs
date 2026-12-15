@@ -328,12 +328,15 @@ pub fn admit_shared_run(
     {
         return Ok(false);
     }
+    if !matches!(
+        standing(journal, account, at)?.allowance,
+        Allowance::Fresh(1..)
+    ) {
+        return Ok(false);
+    }
     let mut ledger = ledger(journal, account)?;
     let charge = serde_json::to_string(&("shared", workspace, run))?;
-    if !ledger.fresh
-        || !ledger.sample.is_some_and(|s| s.remaining > 0)
-        || !charge_once(&mut ledger, &charge, 1, at)
-    {
+    if !charge_once(&mut ledger, &charge, 1, at) {
         return Ok(false);
     }
     store(journal, account, &ledger)?;

@@ -157,7 +157,7 @@ fn dependency_scope() -> anyhow::Result<()> {
         b"formatter"
     );
     assert!(!dir.path().join(".orbist").exists());
-    assert!(packages.0.is_empty());
+    assert_eq!(packages.0, vec![]);
     grants.grant_consent("host", ConsentKind::SystemPrivilege);
     session.resume(&grants, &mut packages)?;
     assert_eq!(packages.0, [("lib".into(), "1".into())]);

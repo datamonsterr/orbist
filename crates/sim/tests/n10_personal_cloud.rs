@@ -1,6 +1,9 @@
+#[path = "support/identity.rs"]
+mod identity;
+
 #[path = "support/cloud.rs"]
 mod cloud;
-
+use cloud::PlatformLog;
 use orbist_cloud::*;
 use orbist_engine::{
     execution::{self, Scrubber},
@@ -18,7 +21,7 @@ fn discovery_only() -> Test {
     let view = Profile::default()
         .sign_in(
             SignIn::Provider(Issuer::GitHub),
-            &cloud::Identity,
+            &identity::Identity,
             "orbist",
             5,
         )?
@@ -104,7 +107,7 @@ fn lost_devices() -> Test {
             keys.isolate(&account, &isolated)?;
         }
         let source = dir.path().join(format!("provider-{n}"));
-        fs::write(&source, keys.seal(1, 0, &[n as u8])?)?;
+        fs::write(&source, keys.seal(1, 0, &[u8::try_from(n)?])?)?;
         copies.push((keys.pin(), source));
     }
     let kits = [account.offline_kit(), isolated.offline_kit()];
@@ -126,7 +129,7 @@ fn lost_devices() -> Test {
         let copy = Confirmed::verified(pin, proof, 1, 10, &bytes)?;
         let preview = host.preview_restore(&copy, proof, 12)?;
         assert_eq!(host.confirm_restore(preview.id, proof, 13)?, 1);
-        assert_eq!(fs::read(path)?, [i as u8 + 1]);
+        assert_eq!(fs::read(path)?, [u8::try_from(i)? + 1]);
     }
     Ok(())
 }
@@ -178,7 +181,7 @@ fn confirmed_copy() -> Test {
     let reader = PrivateKey::generate();
     let keys = Custody::new(workspace, reader.public());
     let mut remote = OrbistManaged::new(Id::new(2)?);
-    remote.provision(&Plan::free(), &mut cloud::PlatformLog::default())?;
+    remote.provision(&Plan::free(), &mut PlatformLog::default())?;
     let dest = remote.destination();
     let path = dir.path().join("remote");
     let journal = dir.path().join("worker");
@@ -363,7 +366,7 @@ fn revoke_before_replay() -> Test {
 fn network_modes() -> Test {
     let dir = tempfile::tempdir()?;
     let keys = Custody::new(Id::default(), PrivateKey::generate().public());
-    let mut log = cloud::PlatformLog::default();
+    let mut log = PlatformLog::default();
     let mut traffic = Vec::new();
     for kind in [ProviderKind::OrbistManaged, ProviderKind::Docker] {
         let dest = Destination {
@@ -411,7 +414,7 @@ fn network_modes() -> Test {
             }
         }
         if mode == NetworkMode::Offline {
-            assert!(traffic.is_empty());
+            assert_eq!(traffic, vec![]);
         } else {
             assert_eq!(traffic.len(), 3 * Capability::ALL.len());
         }
@@ -526,6 +529,6 @@ fn all_asleep() -> anyhow::Result<()> {
     );
     assert_eq!(phone.status("desk"), Some(Status::Applied));
     assert_eq!(home.return_alerts("desk"), ["owner"]);
-    assert!(home.return_alerts("desk").is_empty());
+    assert_eq!(home.return_alerts("desk"), Vec::<String>::new());
     Ok(())
 }

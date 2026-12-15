@@ -134,7 +134,7 @@ fn removed_rejoin() -> Result<()> {
         Some(Status::Refused(Refusal::Unauthorized))
     );
     assert!(fresh.status("stale").is_none());
-    assert!(next.return_alerts("host").is_empty());
+    assert_eq!(next.return_alerts("host"), Vec::<String>::new());
     let request = next.challenge("peer", "Worker", "peer", 9)?;
     for id in ["phone", "replacement"] {
         assert!(next.approve(id, &request, true, 4).is_err());

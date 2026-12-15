@@ -205,7 +205,7 @@ fn native_bootstrap() -> anyhow::Result<()> {
     let mut session = SetupSession::new("native", TargetOs::Linux, target.path(), steps);
     let mut host = Packages::default();
     session.apply_all(&SetupGrants::local_only(), &mut host)?;
-    assert!(host.0.is_empty());
+    assert_eq!(host.0, vec![]);
     assert!(!verify(&mut session, &paths, false));
     assert!(verify(&mut session, &paths, true));
     for path in paths {
@@ -258,7 +258,7 @@ fn resume_steps() -> anyhow::Result<()> {
     grants.grant_consent("signin", ConsentKind::NewTrust);
     assert_eq!(session.resume(&grants, &mut packages)?.held, 2);
     assert_eq!(session.records["tool"], record);
-    assert!(packages.0.is_empty());
+    assert_eq!(packages.0, vec![]);
     Ok(())
 }
 

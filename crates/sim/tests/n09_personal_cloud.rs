@@ -1,3 +1,7 @@
+#[path = "support/cloud.rs"]
+mod cloud;
+#[path = "support/identity.rs"]
+mod identity;
 use orbist_cloud::*;
 use std::sync::{Arc, Barrier};
 
@@ -319,8 +323,6 @@ fn retain_source() -> Test {
     Ok(())
 }
 
-#[path = "support/cloud.rs"]
-mod cloud;
 use orbist_engine::{
     execution::Scrubber,
     personal_cloud::{NetworkMode, Sync},
@@ -334,7 +336,7 @@ async fn independent(kind: ProviderKind) -> Test {
     let mut profile = Profile::default();
     assert!(
         profile
-            .sign_in(SignIn::Skip, &cloud::Identity, "orbist", 0)?
+            .sign_in(SignIn::Skip, &identity::Identity, "orbist", 0)?
             .is_none()
     );
     assert!(!profile.prompt(false));
@@ -346,6 +348,7 @@ async fn independent(kind: ProviderKind) -> Test {
         plan.allowed.remove(&Capability::Relay);
     }
     service.provision(&plan, &mut log)?;
+    assert_eq!(service.destination(), dest);
     assert!(log.0.iter().all(|(d, _)| *d == dest));
     let routes = Routes {
         primary: dest,
@@ -358,7 +361,7 @@ async fn independent(kind: ProviderKind) -> Test {
             .is_err()
     );
     if kind == ProviderKind::Local {
-        assert!(log.0.is_empty());
+        assert_eq!(log.0, vec![]);
         assert_eq!(
             routes.resolve(Capability::Witness, &[&service]).status,
             Err(Reason::Unsupported)

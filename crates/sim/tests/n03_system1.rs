@@ -2,6 +2,9 @@
 mod home;
 #[path = "support/optimization.rs"]
 mod optimization;
+#[allow(clippy::unwrap_used)]
+#[path = "../../engine/tests/system1/mod.rs"]
+mod provider_fixture;
 mod support;
 
 use optimization::*;
@@ -12,6 +15,21 @@ use orbist_engine::{
 use orbist_fleet::{Applied, Coordinator};
 use orbist_protocol::{LocalReply, LocalRequest, Role};
 use orbist_system1::*;
+use serde_json::json;
+
+struct Codex {
+    sent: Vec<serde_json::Value>,
+    replies: std::vec::IntoIter<serde_json::Value>,
+}
+impl execution::Wire for Codex {
+    fn send(&mut self, message: &serde_json::Value) -> std::io::Result<()> {
+        self.sent.push(message.clone());
+        Ok(())
+    }
+    fn receive(&mut self) -> std::io::Result<Option<serde_json::Value>> {
+        Ok(self.replies.next())
+    }
+}
 
 fn computer(machine: &str) -> Scope {
     Scope::Computer {
@@ -75,12 +93,26 @@ async fn share_one_revision() -> anyhow::Result<()> {
     let mut opening = Opening::in_directory(&cwd);
     opening.instructions = Some(&context);
     let acp = opening.acp_params();
+    let mut codex = Codex {
+        sent: vec![],
+        replies: vec![
+            json!({"id":1,"result":{}}),
+            json!({"id":2,"result":{"thread":{"id":"thread"}}}),
+            json!({"id":3,"result":{}}),
+            json!({"method":"turn/completed","params":{"turn":{"status":"completed"}}}),
+        ]
+        .into_iter(),
+    };
+    execution::converse(Harness::Codex, &mut codex, &opening, "rust review")?;
     let launch = execution::native_launch(Harness::Claude, &cwd)
         .ok_or_else(|| anyhow::anyhow!("missing Claude"))?
         .instructed(Harness::Claude, &context);
     for prompt in [
         launch.arguments.join(" "),
-        execution::system1_context(&snapshot.effective, Some(&bank()), "rust review", &context),
+        codex.sent[2]["params"]["developerInstructions"]
+            .as_str()
+            .unwrap_or_default()
+            .to_owned(),
         acp["_meta"]["antigravity"]["systemPrompt"]["append"]
             .as_str()
             .unwrap_or_default()
@@ -91,10 +123,23 @@ async fn share_one_revision() -> anyhow::Result<()> {
         assert_eq!(prompt.matches(preset(true)).count(), 1);
         assert!(!prompt.contains("python"));
     }
+    #[cfg(unix)]
+    {
+        let args = managed(&mut a, dir.path(), &scope, "managed-a")?.join(" ");
+        assert_eq!(args.matches("Run rust tests").count(), 1);
+        assert_eq!(args.matches(preset(true)).count(), 1);
+        let other_data = tempfile::tempdir()?;
+        let other_scope = project(&mut b, &cwd)?;
+        system1::index(other_data.path(), &other_scope, &bank())?;
+        let args = managed(&mut b, other_data.path(), &other_scope, "managed-b")?.join(" ");
+        assert!(!args.contains("Run rust tests"));
+        assert!(!args.contains(preset(true)));
+    }
     let other = system1::read(&Journal(&mut b), &computer("b"))?;
     assert_eq!(other.revision, 0);
-    assert!(
-        execution::system1_context(&other.effective, Some(&bank()), "rust review", "").is_empty()
+    assert_eq!(
+        execution::system1_context(&other.effective, Some(&bank()), "rust review", ""),
+        ""
     );
     Ok(())
 }
@@ -134,6 +179,12 @@ fn isolate_project_override() -> anyhow::Result<()> {
         ] {
             let config = system1::read(&Journal(&mut worker), scope)?.effective;
             assert_eq!(config.prune, expected);
+            #[cfg(unix)]
+            {
+                let request = format!("review-{}-{expected}-{prune:?}", folder.display());
+                let args = managed(&mut worker, dir.path(), scope, &request)?;
+                assert_eq!(args.join(" ").contains("mcp-proxy"), expected);
+            }
             let names = proxy(&mut worker, folder)?;
             assert!(names.iter().any(|s| s == "system1_requery"));
             assert_eq!(names.iter().any(|s| s == "extra"), !expected);
@@ -178,16 +229,37 @@ async fn reconcile_offline_settings() -> anyhow::Result<()> {
         execution::system1_context(&local.effective, None, "test", ""),
         preset(true)
     );
+    let mut provider = provider_fixture::rig(orbist_policy::Permission::Allow);
+    provider.scope.peer = fleet.peer("a")?.clone();
+    provider.config = local.effective;
+    let ask = |fleet: &orbist_sim::Sim, provider: &mut provider_fixture::Rig| {
+        use orbist_engine::execution::Authority;
+        provider
+            .home
+            .1
+            .set(fleet.confirms(&provider.scope.peer).is_err());
+        let (answer, calls) = provider.run(
+            &provider_fixture::choice(),
+            vec![Ok(json!({"answer":{"choice":"a"}}))],
+            false,
+        );
+        (answer, calls.len())
+    };
+    assert_eq!(ask(&fleet, &mut provider), (None, 0));
     fleet.heal("home", "a");
     fleet.sync("a").await?;
     assert!(install(&mut worker, &last)?);
     assert!(!install(&mut worker, &last)?);
     assert!(install(&mut worker, &first).is_err());
     execution::acknowledge_setting(&mut Journal(fleet.coordinator()), &last)?;
+    let current = system1::read(&Journal(&mut worker), &computer("a"))?.effective;
+    provider.config = current.clone();
     assert_eq!(
-        system1::read(&Journal(&mut worker), &computer("a"))?
-            .effective
-            .chain,
+        ask(&fleet, &mut provider),
+        (Some(Answer::Choice("a".into())), 1)
+    );
+    assert_eq!(
+        current.chain,
         [Target::OpenRouterJev, Target::CheapestSlotted]
     );
     Ok(())

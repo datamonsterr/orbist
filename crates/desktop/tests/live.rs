@@ -16,8 +16,8 @@ use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{
-    AutomationSource, DeviceSource, IntegrationSource, IntelligenceSource, ModelSource, ObserveSource,
-    ProjectSource, RunbookSource, SecretSource, UsageSource,
+    AutomationSource, DeviceSource, IntegrationSource, IntelligenceSource, ModelSource,
+    ObserveSource, ProjectSource, RunbookSource, SecretSource, UsageSource,
 };
 use orbist_desktop::ui::Shell;
 use orbist_domain::projects::{NavigationTarget, ProjectId};

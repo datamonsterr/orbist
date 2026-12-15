@@ -1,5 +1,4 @@
 use std::{
-    time::{SystemTime, UNIX_EPOCH},
     io::{self, Read, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -9,6 +8,7 @@ use std::{
     },
     thread,
     time::Duration,
+    time::{SystemTime, UNIX_EPOCH},
 };
 
 use orbist_domain::projects::NavigationTarget;

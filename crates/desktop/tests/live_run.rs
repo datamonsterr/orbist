@@ -44,7 +44,7 @@ case "$CLAUDE_CONFIG_DIR" in */logins/*) home="${CLAUDE_CONFIG_DIR##*/}" ;; *) h
 printf '{"type":"result","is_error":false,"session_id":"s1","result":"done from [%s]"}\n' "$home"
 "#;
 const DIES: &str = "read line\nexit 1\n";
-const HANGS: &str = "read line\nexec sleep 5\n";
+const HANGS: &str = "read line\nwhile read -r _; do :; done\n";
 
 fn agent(folder: &Path, body: &str) {
     let bin = folder.join("bin");
@@ -245,7 +245,7 @@ echo '{"type":"result","is_error":false,"session_id":"s1","result":"finished","u
 const STALLS: &str = r#"
 read line
 echo '{"type":"system","subtype":"init","session_id":"s1"}'
-exec sleep 5
+while read -r _; do :; done
 "#;
 
 const RECORDS: &str = r#"
@@ -324,7 +324,8 @@ fn a_restart_resumes_the_provider_session_without_repeating_the_prompt() {
 
     agent(folder.path(), RECORDS);
     let home = open(folder.path());
-    assert_eq!(crew(&settled(&home)).state, CrewState::Landed);
+    let landed = crew(&settled(&home));
+    assert_eq!(landed.state, CrewState::Landed, "{landed:?}");
     let arguments = fs::read_to_string(folder.path().join("bin/arguments")).expect("arguments");
     assert!(arguments.contains("--resume s1"), "{arguments}");
     let asked = fs::read_to_string(folder.path().join("bin/asked")).expect("a prompt");

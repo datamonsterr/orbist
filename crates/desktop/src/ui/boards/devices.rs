@@ -2,8 +2,7 @@ use std::f32::consts::{PI, TAU};
 
 use gpui::{
     AnyElement, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
-    Stateful,
-    Styled, Window, canvas, div, prelude::FluentBuilder, px,
+    Stateful, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
@@ -413,9 +412,13 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
                 .flex_col()
                 .gap(px(8.0))
                 .child(titled(tr!("Add a phone"), expiry))
-                .children(invite.link.split("&addr=").skip(1).map(|address| {
-                    mono(address.to_owned(), 12.0).text_color(theme::quiet())
-                }))
+                .children(
+                    invite
+                        .link
+                        .split("&addr=")
+                        .skip(1)
+                        .map(|address| mono(address.to_owned(), 12.0).text_color(theme::quiet())),
+                )
                 .child(actions),
         )
         .into_any_element()

@@ -7,8 +7,8 @@ use orbist_engine::work;
 use orbist_fleet::Liveness;
 use orbist_protocol::{AccountAction, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit};
 use orbist_store::{Record, Scope};
-use serde::Deserialize;
 use secrecy::SecretString;
+use serde::Deserialize;
 
 use super::{Home, link};
 use crate::card::{Fact, fact};
@@ -18,12 +18,11 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
     Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
-    PhoneInvite,
     IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend,
-    ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings, ProjectSource,
-    REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
-    SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource,
-    WorkShare, cycle_panel, default_panels, move_panel,
+    ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings,
+    ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
+    SecretBoard, SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, Turn, UsageBoard,
+    UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -387,10 +386,7 @@ struct Paired {
 
 impl Home {
     fn engine_records(&self) -> Vec<Record> {
-        report(
-            self.coordinator().records(Scope::Engine),
-            "list the phones",
-        )
+        report(self.coordinator().records(Scope::Engine), "list the phones")
     }
 
     fn paired_phones(&self) -> Vec<(String, Paired)> {

@@ -8,12 +8,11 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
     Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
-    PhoneInvite,
     IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
-    ModelSpend, ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings,
-    ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
-    SecretBoard, SecretSource, Server, Shortage, Standby, TaskRoute, TaskSpend, Tone, Trace, Turn,
-    UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange,
+    ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource,
+    Secret, SecretBoard, SecretSource, Server, Shortage, Standby, TaskRoute, TaskSpend, Tone,
+    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {

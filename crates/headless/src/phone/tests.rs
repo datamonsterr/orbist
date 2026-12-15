@@ -399,8 +399,18 @@ fn the_relay_client_posts_over_http_and_reports_the_status() {
         sealed: "sealed".to_owned(),
     };
     for (path, answer, status, line) in [
-        (RelayPath::Push, "202 Accepted", 202, "POST /v1/push HTTP/1.1"),
-        (RelayPath::Withdraw, "410 Gone", 410, "POST /v1/withdraw HTTP/1.1"),
+        (
+            RelayPath::Push,
+            "202 Accepted",
+            202,
+            "POST /v1/push HTTP/1.1",
+        ),
+        (
+            RelayPath::Withdraw,
+            "410 Gone",
+            410,
+            "POST /v1/withdraw HTTP/1.1",
+        ),
         (
             RelayPath::Push,
             "307 Temporary Redirect\r\nlocation: http://127.0.0.1:1/",

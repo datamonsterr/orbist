@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
+Desktop tree: `05d7af751b6094b46eddf5a38144716cb2529eec`
 
 1. Organization banner: chevron after "2 settings" missing. Severity: minor.
 2. Sections Everyday, Crew, Working files, Claude Code policy, Sharing, Version in order with matching rows, icons, mono values, switches and segmented controls (Set-General, design.md Settings). Severity: none.

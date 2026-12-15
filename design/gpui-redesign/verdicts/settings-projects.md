@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 84
 Majors: 0
-Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
+Desktop tree: `05d7af751b6094b46eddf5a38144716cb2529eec`
 
 1. Header (board: Close level with subtitle in a tighter block): Close sits lower, title block spaced wider. Minor.
 2. Rows (board: four projects): three fixture rows, same anatomy (tile, mono path, count, delivery icon, dots with counts); fieldnotes has no delivery icon. Fixture data. Minor.

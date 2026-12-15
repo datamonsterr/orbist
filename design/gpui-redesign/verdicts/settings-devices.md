@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 87
 Majors: 0
-Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
+Desktop tree: `05d7af751b6094b46eddf5a38144716cb2529eec`
 
 1. Top of page: an extra amber "Move to home-server: sending files, 60%, stalled" banner with Retry the move under the update banner; icon plus text, not colour alone. Not on the board, sample-state addition. Severity: minor.
 2. Your first mates: agent-mark glyphs with a mono subtitle, where the board uses a box glyph. Severity: minor.

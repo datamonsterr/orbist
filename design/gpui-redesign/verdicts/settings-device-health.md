@@ -1,16 +1,17 @@
 # settings-device-health
 
 Verdict: pass
-Score: 90
+Score: 88
 Majors: 0
-Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
-Judged against Set-DeviceHealth and design.md "Machines and agent settings". Previous mismatches 1-6 re-checked.
+Judged against Set-DeviceHealth and design.md "Machines and agent settings", on the capture with host-sampled readings. Anatomy matches the board: cyan breadcrumb with Esc, device title, subtitle, HEALTH, POWER · OFF BY DEFAULT and HISTORY cards, mono data on the right, hairline rows, void background, no emoji.
 
-1. History link back to work (previous 1, major): "Build finished" now shows an underlined "Moonrise / Star chart" link. Setup link is "Open session" with Enter keycap. Resolved.
-2. Header (previous 2): "Settings / Devices" cyan breadcrumb with Esc and subtitle "Worker · Studio · Connected over LAN". Resolved.
-3. Health card (previous 3): icon rows Available (Balanced, plugged in; 1 / 3 agents, 0 / 1 builds), Memory (8 / 16 GB), Configuration applied (rev 12, matches the workspace template). Resolved.
-4. Power card (previous 4): Smart wake and Smart sleep stacked with icons, both off, explanations name studio-mac, under "POWER · OFF BY DEFAULT". Resolved.
-5. History (previous 5): label lacks "· today"; the setup row reads "Machine setup / Environment agent · 3 of 5 steps" rather than "Machine setup complete · 5 of 5". The sample is an in-progress setup, which is consistent with the card-machine-setup state, so this is sample data. The row uses a terminal icon where the board uses a check. Minor.
-6. History rows use a clock icon on Build finished where the board uses a history icon; Smart sleep uses a power icon where the board uses a moon. Minor.
-7. Typography, hairlines, void background, no emoji: hold.
+1. Health card, Available (top of card): board reads "Balanced · plugged in". Capture reads "No adjustment recommended · external power", the projected host reading. The agents and builds counts stay in mono at the right. Sample and projected data, not a defect.
+2. Health card, Memory and Configuration applied: "8 GB free", "8 / 16 GB used", "Matches the workspace template." and "rev 12" all match the board, with monitor and check icons. No mismatch.
+3. Power card: Smart wake and Smart sleep are stacked with icons, both toggles off, copy names studio-mac. Smart sleep uses a power icon where the board uses a moon. Minor.
+4. History label: reads "HISTORY" where the board reads "HISTORY · TODAY". Minor.
+5. History rows: "Build finished" uses a clock icon where the board uses a history icon, and the underlined "Moonrise / Star chart" link is an intentional interaction affordance. The setup row reads "Machine setup / Environment agent · 3 of 5 steps" with a terminal icon, where the board has "Machine setup complete · 5 of 5" with a check. This is in-progress sample data. "Open session" keeps its Enter keycap. Minor.
+6. Frame top (additional chrome): the capture shows an app-level "Settings" bar with its own Esc keycap above the page, and the page then repeats a "Settings / Devices" breadcrumb with a second Esc. The board shows only the breadcrumb. The duplicate Esc keycap is redundant, but the back action is still readable. Minor.
+7. Layout: the capture is laid out at the 880 px state width with 24 px side margins where the board has a wider inset. Spacing only. Minor.
+8. Typography and tokens: Space Grotesk for words, JetBrains Mono only for data, sentence case, ice-cyan breadcrumb and hairlines hold. No mismatch.

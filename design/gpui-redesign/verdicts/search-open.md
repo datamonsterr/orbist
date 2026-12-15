@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
 1. Panel (Stg-Search, design.md Command search): input with Esc keycap, grouped Commands, Cards, Settings, Tasks, footer keys and "Click a row to select it" present; panel is slightly narrower than the board and sits higher; footer arrow keys are one joined keycap. Severity: minor.
 2. Commands differ (Open cards, Settings, Switch first mate vs Open task board, Open knowledge, Move my projects over); keycaps are split per key. Severity: minor.

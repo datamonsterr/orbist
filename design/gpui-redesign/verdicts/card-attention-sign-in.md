@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 85
 Majors: 0
-Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
 1. Whole card, Crd-Attention sign-in: lava Attention chip, Claude tile, dashed-ring Claude figure with "Its sign-in ran out. 3 tasks are paused." and clock line "Not signed in on this computer", reply row, Keep waiting and Sign in (Enter). Matches board. Severity: none.
 2. Keep waiting carries a Ctrl+Shift+M keycap; board shows none on this secondary button. Severity: minor.

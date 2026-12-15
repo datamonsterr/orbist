@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 87
 Majors: 0
-Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
 Previous verdict items rechecked: 1 (Work dropdown and Wrapped on own row) persists, minor. 2 (stray "Affected" card) is gone; the frame now ends mid-row in Recent tasks, see 2. 3 (daily bars short) is fixed: bars fill the card to the baseline with an accent latest bar. 4 (per-model spacing) persists, minor. 5 (state shapes) is fixed in part, see 5.
 

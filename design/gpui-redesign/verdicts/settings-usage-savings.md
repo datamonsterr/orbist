@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 82
 Majors: 0
-Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
 The capture is pixel-identical to settings-usage: the savings strip is shown in its default All scope. The state does not show a distinct condition (for example a narrowed Orbist or CLI hooks scope, or a zero or loading state), so only the default strip is judged.
 

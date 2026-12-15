@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 80
 Majors: 0
-Desktop tree: `6ec91f9087cbafcd711f41f6635f5dc755b9c65c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
 Judged against Set-PersonalCloud and design.md "### Personal cloud". Previous mismatches 1-7 re-checked.
 

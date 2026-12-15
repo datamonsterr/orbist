@@ -28,6 +28,8 @@ sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib.budgets import (  # noqa: E402
     FAILURE_BLOCKED_HUMAN,
+    FAILURE_ENVIRONMENT,
+    environment_fix,
     FAILURE_BLOCKED_TOOLING,
     FAILURE_INFRA,
     FAILURE_PRODUCT,
@@ -536,6 +538,10 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
     for check in checks:
         if not check["ok"] and not failure:
             failure, reason = classify_error(rc, err + "\n" + out), check["why"]
+    if failure == FAILURE_ENVIRONMENT:
+        fix = environment_fix(err + out + reason)
+        reason = ("blocked: needs_human (unlock) — unlock thinkbook"
+                  if fix == "unlock thinkbook" else f"{reason} — {fix}")
     if not failure and context.get("journey_id") == "J12" and action == "exec":
         image = next((Path(arg) for arg in argv if arg.endswith(".png")), None)
         if not image or not image.is_file() or not image.stat().st_size:
@@ -915,7 +921,9 @@ def main(argv: list[str] | None = None) -> int:
                 installed = client.install(h["name"], manifest_url, scp_dir=install_dir)
                 headless_commands[h["name"]] = headless_command(installed.get("installed", []))
         except (ToolingMissingError, HostCommandError) as exc:
-            _log(f"Tier {tier_name} setup failed ({FAILURE_INFRA}): {exc}")
+            fix = environment_fix(str(exc))
+            failure = FAILURE_ENVIRONMENT if fix else FAILURE_INFRA
+            _log(f"Tier {tier_name} setup failed ({failure}): {exc}")
             for p in planned:
                 if tier_name in p["tiers"]:
                     journey_results.append(
@@ -924,9 +932,9 @@ def main(argv: list[str] | None = None) -> int:
                             "title": p["title"],
                             "spec_cases": p["spec_cases"],
                             "tier": tier_name,
-                            "status": "infra_error",
-                            "failure_class": FAILURE_INFRA,
-                            "summary": f"setup failed: {exc}",
+                            "status": "blocked" if fix else "infra_error",
+                            "failure_class": failure,
+                            "summary": f"setup failed: {exc}" + (f" — {fix}" if fix else ""),
                             "steps": [],
                         }
                     )
@@ -1080,6 +1088,8 @@ def main(argv: list[str] | None = None) -> int:
                     "summary": step_results[-1].get("reason", "ok") if step_results else "ok",
                     "steps": step_results,
                 }
+                if step_results and step_results[-1].get("failure_class") == FAILURE_ENVIRONMENT:
+                    journey_entry["failure_class"] = FAILURE_ENVIRONMENT
                 if netfault_errors:
                     journey_entry["failure_class"] = FAILURE_INFRA
                 journey_results.append(journey_entry)

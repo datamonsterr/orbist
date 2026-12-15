@@ -147,6 +147,8 @@ def _append_transcript(
         "ok": payload.get("ok", False),
         "bytes": payload.get("bytes", 0),
     }
+    if payload.get("failure_class"):
+        entry.update({k: payload[k] for k in ("status", "failure_class", "error", "fix")})
     if goal:
         entry["goal"] = goal
     transcript_path.parent.mkdir(parents=True, exist_ok=True)
@@ -208,7 +210,7 @@ def capture_live(out_path: Path) -> dict[str, Any]:
     if not endpoint:
         lib.fail_json(f"No Hyprland session for {display}")
     binary = lib.thinkbook_home() / ".local/bin/orbist"
-    service = lib.thinkbook_home() / ".local/share/orbist/local.sock"
+    service = Path(env["ORBIST_DATA_DIR"]) / "local.sock"
     already_running = service.exists()
     with subprocess.Popen([str(binary)], env=env, stdout=subprocess.DEVNULL) as desktop:
         window = None
@@ -362,6 +364,10 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     if args.host == "phone":
         payload = capture_phone(args.out)
+    elif args.mode != "snapshot" and lib.desktop_locked():
+        payload = {"ok": False, "host": "thinkbook", "status": "blocked",
+                   "failure_class": "environment", "fix": "unlock thinkbook",
+                   "error": "blocked: needs_human (unlock)"}
     else:
         payload = capture_thinkbook(
             args.out,
@@ -380,6 +386,8 @@ def main(argv: list[str] | None = None) -> None:
         _append_transcript(transcript, payload, goal=goal)
 
     lib.emit_json(payload)
+    if not payload["ok"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

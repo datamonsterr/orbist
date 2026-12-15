@@ -621,6 +621,9 @@ def render_brief_markdown(
                         {
                             "kind": "ux | bug | docs",
                             "severity": "high | medium | low",
+                            "root_cause_key": "short-normalized-cause",
+                            "failure_class": "product | infra | environment",
+                            "harness_induced": False,
                             "title": "Short summary of the stumble or defect",
                             "what_happened": "Exact observed behavior and error text",
                             "expected": "Expected user experience (cite spec case ID if known, e.g. N08)",

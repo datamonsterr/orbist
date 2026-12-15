@@ -120,7 +120,7 @@ def _extract_failed_fingerprints(round_data: dict[str, Any]) -> list[dict[str, s
 
     for journey in round_data.get("journeys", []):
         status = str(journey.get("status", "")).strip().lower()
-        if status in NON_FAILED_JOURNEY_STATUSES:
+        if journey.get("failure_class") == "environment" or status in NON_FAILED_JOURNEY_STATUSES:
             continue
         fps = _journey_failing_fingerprints(journey)
         if not fps:
@@ -194,12 +194,14 @@ def _is_merge_needed(
         for f in merged_findings
         if f.get("fingerprint")
     }
+    merged_fps.update(fp.lower() for f in merged_findings for fp in f.get("fingerprints", []))
     merged_titles = {
         normalize_title(str(f.get("title") or ""))
         for f in merged_findings
         if f.get("title")
     }
 
+    merged_titles.update(normalize_title(t) for f in merged_findings for t in f.get("titles", []))
     duplicates = {f["duplicate_of"] for f in merged_findings if f.get("duplicate_of")}
     for rec in triage_records:
         if rec.get("duplicate_of") in duplicates:
@@ -606,7 +608,8 @@ def plan_next_actions(
             "tier": j.get("tier", ""),
         }
         for j in round_data.get("journeys", [])
-        if str(j.get("status", "")).lower() == "needs_human" or j.get("failure_class") == FAILURE_BLOCKED_HUMAN
+        if str(j.get("status", "")).lower() == "needs_human"
+        or j.get("failure_class") in (FAILURE_BLOCKED_HUMAN, "environment")
     ]
 
     def _result(
@@ -923,6 +926,7 @@ def plan_next_actions(
         if not isinstance(finding, dict):
             continue
 
+        skip_fix = finding.get("harness_induced") or finding.get("failure_class") in ("infra", "environment")
         matched_issue = _match_issue_for_finding(finding, filed_info["issues"])
         issue_num = None
         if matched_issue and str(matched_issue.get("state")).upper() != "CLOSED":
@@ -963,6 +967,8 @@ def plan_next_actions(
                         merged_fix_prs.append(ref)
                 continue
 
+            if skip_fix:
+                continue
             journey_repair_actions.append(
                 {
                     "kind": "spawn",
@@ -987,7 +993,8 @@ def plan_next_actions(
 
         # Product bug fix candidate
         if (
-            str(finding.get("kind", "")).lower() != "bug"
+            skip_fix
+            or str(finding.get("kind", "")).lower() != "bug"
             or str(finding.get("failure_class", "product")).lower() != "product"
             or bool(finding.get("needs_decision", False))
         ):

@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 from pathlib import Path
 import runpy
 import subprocess
@@ -14,6 +15,55 @@ SCRIPTS = Path(__file__).resolve().parents[1] / "scripts"
 
 
 class DesktopTests(unittest.TestCase):
+    def test_socket_path_budget_with_deep_multibyte_state_root(self):
+        runpy.run_path(str(SCRIPTS / "run-round"))
+        from lib.explore_doctor import _load_hosts_lib
+        hosts = _load_hosts_lib()
+        with tempfile.TemporaryDirectory() as tmp:
+            state = Path(tmp) / ("界" * 70)
+            with mock.patch.dict(os.environ, ORBIST_MDT_STATE_DIR=str(state)):
+                home = hosts.ensure_thinkbook_home()
+                env = hosts.thinkbook_env()
+                alias = Path(env["HOME"])
+                self.assertTrue(alias.is_symlink())
+                self.addCleanup(alias.unlink)
+                self.assertEqual(alias.resolve(), home)
+                paths = [alias / ".local/share/orbist/local.sock",
+                         Path(env["ORBIST_DATA_DIR"]) / "local.sock",
+                         Path(env["ORBIST_STATE_DIR"]) / "local.sock"]
+                self.assertLess(max(len(os.fsencode(path)) for path in paths), 100)
+                self.assertEqual(hosts.thinkbook_env()["HOME"], env["HOME"])
+
+    def test_locked_live_step_and_explorer_skip_capture(self):
+        runner = runpy.run_path(str(SCRIPTS / "run-round"))
+        from lib.explore_merge import load_explorer_file, merge_into_round
+        from lib.reporting import build_report_plan
+        with tempfile.TemporaryDirectory(dir="/tmp") as tmp:
+            root = Path(tmp)
+            loginctl = root / "loginctl"
+            loginctl.write_text('#!/bin/sh\nif [ "$1" = show-user ]; then echo 3; else echo yes; fi\n')
+            loginctl.chmod(0o700)
+            out = root / "live.png"
+            command = [str(SCRIPTS / "hosts/screenshot"), "thinkbook", str(out)]
+            step = dict(id="live-desktop", action="exec", host="thinkbook",
+                        command=command + ["--mode", "live"], expect={"exit_code": 0})
+            with mock.patch.dict(os.environ, PATH=tmp + ":" + os.environ["PATH"], ORBIST_MDT_STATE_DIR=tmp):
+                result = runner["_run_step"](runner["HostsClient"](SCRIPTS / "hosts"), step,
+                                             {"coordinator": "thinkbook"}, {"journey_id": "J12"}, {})
+                self.assertEqual(result["status"], "blocked")
+                self.assertEqual(result["failure_class"], "environment")
+                self.assertIn("needs_human (unlock)", result["reason"])
+                proc = subprocess.run(command + ["--transcript", str(root / "transcript.jsonl")],
+                                      capture_output=True, text=True)
+                self.assertEqual(json.loads(proc.stdout)["status"], "blocked")
+            self.assertFalse(out.exists())
+            path = root / "findings.json"
+            path.write_text(json.dumps(dict(goal="demo", steps_taken=1, time_to_goal_s=1,
+                                            status="blocked", friction=[])))
+            data, _ = merge_into_round({}, explorer_runs=[load_explorer_file(path)])
+            self.assertEqual(data["findings"][0]["failure_class"], "environment")
+            self.assertEqual(build_report_plan(data, repo="owner/repo")["findings"], [])
+
     def test_fix_pr_builds_and_records_only_thinkbook_evidence(self):
         main = runpy.run_path(str(SCRIPTS / "run-round"))["main"]
         client = mock.Mock()
@@ -111,7 +161,7 @@ class DesktopTests(unittest.TestCase):
             with (
                 mock.patch.dict(capture.__globals__, _hypr_request=request),
                 mock.patch.object(lib, "thinkbook_home", return_value=root),
-                mock.patch.object(lib, "thinkbook_env", return_value={"XDG_RUNTIME_DIR": tmp}),
+                mock.patch.object(lib, "thinkbook_env", return_value={"XDG_RUNTIME_DIR": tmp, "ORBIST_DATA_DIR": tmp}),
                 mock.patch.object(lib, "run_cmd", return_value={"exit_code": 1, "stderr": "grim"}) as grim,
                 mock.patch.object(lib, "fail_json", side_effect=SystemExit),
                 mock.patch("time.sleep"),

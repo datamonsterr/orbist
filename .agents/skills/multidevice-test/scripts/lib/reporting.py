@@ -282,13 +282,12 @@ def _journey_failing_fingerprints(journey: dict[str, Any]) -> list[str]:
 def _index_triage_findings(round_data: dict[str, Any]) -> dict[str, dict[str, Any]]:
     by_fp: dict[str, dict[str, Any]] = {}
     for finding in round_data.get("findings", []):
-        fp = finding.get("fingerprint")
-        if not fp:
-            continue
-        key = str(fp).strip().lower()
-        # Prefer infra or explicit triage findings if multiple share a fingerprint.
-        if key not in by_fp or finding.get("failure_class") == FAILURE_INFRA:
-            by_fp[key] = finding
+        for fp in finding.get("fingerprints") or [finding.get("fingerprint")]:
+            if not fp:
+                continue
+            key = str(fp).strip().lower()
+            if key not in by_fp or _is_infra(finding):
+                by_fp[key] = finding
     return by_fp
 
 
@@ -334,7 +333,7 @@ def _section(journey, refs, triage_finding=None):
     if status in ("pass", "passed"):
         return SECTIONS[2]
     if triage_finding is not None:
-        if triage_finding.get("failure_class") == FAILURE_INFRA:
+        if _is_infra(triage_finding):
             return SECTIONS[1]
         if triage_finding.get("failure_class") == FAILURE_PRODUCT:
             return SECTIONS[0]
@@ -461,6 +460,9 @@ def format_coordinator(round_data: dict[str, Any]) -> str:
 def build_round_body(round_data, canaries, actions=()):
     sections = {key: [] for key in SECTIONS}
     passed_steps = []
+    for finding in round_data.get("findings", []):
+        if finding.get("failure_class") == "environment":
+            sections[SECTIONS[1]].append(("environment", finding, [], []))
 
     explorer_counts = {key: 0 for key in SECTIONS[:3]}
     for goal in _normalize_explorer_goals(round_data):
@@ -477,10 +479,11 @@ def build_round_body(round_data, canaries, actions=()):
             )
         )
         status = str(goal.get("status", "blocked")).lower()
-        if status in ("pass", "passed"):
+        if status == "blocked" and any(f.get("failure_class") == "environment" for f in goal.get("friction", [])):
+            section = SECTIONS[1]
+        elif status in ("pass", "passed"):
             section = SECTIONS[2]
         else:
-            # Failed and blocked explorer goals go in Failed (first).
             section = SECTIONS[0]
         explorer_counts[section] += 1
         sections[section].append(("explorer", goal, [], refs))
@@ -533,6 +536,10 @@ def build_round_body(round_data, canaries, actions=()):
         if not render_items:
             lines.append("None")
         for kind, entry, _steps, refs in render_items:
+            if kind == "environment":
+                fix = entry.get("fix") or entry.get("proposed_fix") or "restore the test environment"
+                lines.append(f"- {entry['title']} — {fix}")
+                continue
             if kind == "explorer":
                 title = (
                     f"Explorer: {entry['goal']} · {entry.get('status', 'unknown')} · "
@@ -792,7 +799,7 @@ def build_pr_summary_comment(
 
 
 def _is_infra(result: dict[str, Any]) -> bool:
-    return result.get("failure_class") == FAILURE_INFRA or result.get("status") == "infra_error"
+    return result.get("failure_class") in (FAILURE_INFRA, "environment") or result.get("status") == "infra_error"
 
 
 def is_finding_issue(issue):
@@ -1172,7 +1179,7 @@ def _match_existing_sub_issues(
     actions: list[dict[str, Any]] = []
     seen_nums: set[int] = set()
     for finding in round_data.get("findings", []):
-        if finding.get("failure_class") == FAILURE_INFRA:
+        if _is_infra(finding):
             continue
         fp = compute_fingerprint(finding)
         title = redact_text(

@@ -20,8 +20,9 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
 
 1. **Doctor (one-time auth/setup check)**:
    ```bash
-   .agents/skills/multidevice-test/scripts/doctor
+   .agents/skills/multidevice-test/scripts/doctor [--tier containers|real|both]
    ```
+   For real runs, unlock thinkbook before capture. A locked session blocks live J12 and explorer screenshots only.
    If any required item fails, print the checklist fixes once and stop.
 
 2. **Run Scripted Round**:

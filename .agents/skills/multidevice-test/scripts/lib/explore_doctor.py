@@ -214,6 +214,7 @@ def check_screenshot_tool(
 
 def run_doctor(
     *,
+    desktop: bool = False,
     hosts_lib: Any = None,
     run_cmd: Callable[[list[str], int], dict[str, Any]] = _default_run,
     which: Callable[[str], str | None] = shutil.which,
@@ -230,6 +231,14 @@ def run_doctor(
         check_adb(hosts_lib=hlib, run_cmd=run_cmd),
         check_screenshot_tool(which=which),
     ]
+    if desktop:
+        locked = hlib.desktop_locked(run_cmd)
+        checks.append({
+            "id": "desktop_unlocked", "label": "Thinkbook graphical session",
+            "required": False, "ok": locked is False,
+            "detail": {True: "locked", False: "unlocked", None: "LockedHint unavailable"}[locked],
+            "fix": "" if locked is False else "unlock thinkbook",
+        })
     required_failed = [c for c in checks if c["required"] and not c["ok"]]
     optional_failed = [c for c in checks if not c["required"] and not c["ok"]]
     return {

@@ -396,7 +396,10 @@ class TestEndToEndLocalJsonShapes(unittest.TestCase):
         self.assertEqual(data["exit_code"], 0)
         self.assertFalse(data["timed_out"])
         self.assertIn("hello", data["stdout"])
-        self.assertIn(str(self.state / "thinkbook-home"), data["stdout"])
+        home = Path(data["stdout"].removeprefix("hello").strip())
+        self.assertEqual(home.resolve(), (self.state / "thinkbook-home").resolve())
+        if home.is_symlink():
+            self.addCleanup(home.unlink)
 
         rc2, data2 = self._run("exec", "thinkbook", "--", "sh", "-c", "echo oops >&2; exit 7")
         self.assertEqual(rc2, 7)

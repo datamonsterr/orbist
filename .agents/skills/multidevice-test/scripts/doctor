@@ -19,6 +19,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         prog="scripts/doctor",
         description="Verify auth/setup prerequisites for multidevice-test autopilot.",
     )
+    parser.add_argument("--tier", choices=("real", "both", "containers"), default="both")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--json", action="store_true", help="Output JSON only")
     mode.add_argument("--checklist", action="store_true", help="Output human checklist only")
@@ -27,7 +28,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
-    report = run_doctor()
+    report = run_doctor(desktop=args.tier != "containers")
     if args.json:
         print(json.dumps(report, indent=2, sort_keys=True))
     elif args.checklist:

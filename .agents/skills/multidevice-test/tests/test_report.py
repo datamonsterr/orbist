@@ -91,6 +91,20 @@ class ReportTests(unittest.TestCase):
         self.assertIsNotNone(plan["pr_comment"])
         self.assertEqual(plan["pr_comment"]["pr_number"], 42)
 
+    def test_environment_findings_only_appear_under_blocked(self):
+        from lib.explore_merge import merge_into_round
+        self.round_data["findings"] = [
+            {"title": title} for title in ("Locked session", "Host offline", "Missing user auth")
+        ]
+        merged, _ = merge_into_round(self.round_data)
+        self.assertEqual({f["failure_class"] for f in merged["findings"]}, {"environment"})
+        plan = build_report_plan(merged, repo="owner/repo")
+        self.assertEqual(plan["findings"], [])
+        body = plan["round_issue"]["create_payload"]["body"]
+        blocked = body.split("### Blocked")[1].split("### Passed")[0]
+        for fix in ("unlock thinkbook", "bring the offline host online", "sign in"):
+            self.assertIn(fix, blocked)
+
     def test_infra_findings_and_journeys_do_not_create_issues(self) -> None:
         bug = self.round_data["findings"][0]
         bug["failure_class"] = "infra"
@@ -360,7 +374,7 @@ class ReportTests(unittest.TestCase):
                         "steps_taken": 2,
                         "time_to_goal_s": 19,
                         "transcript": "explore/broken-flow/transcript.jsonl",
-                        "screenshots": [],
+                        "screenshots": [str(root / "explore/broken-flow/screenshots/err.png")],
                         "friction": [],
                     },
                 ],
@@ -385,7 +399,7 @@ class ReportTests(unittest.TestCase):
             self.assertIn("persona=First-Time User Persona · hosts=c1, c2, c3", failed_sec)
             self.assertIn("> Do broken-flow cleanly.", failed_sec)
             self.assertIn("orbist --help", failed_sec)
-            self.assertIn("err.png?raw=true", failed_sec)
+            self.assertEqual(failed_sec.count("err.png?raw=true"), 1)
             self.assertIn("transcript.jsonl)", failed_sec)
 
             # Passed explorer goal renders in Passed with linked sub-issue in friction list.

@@ -26,6 +26,24 @@ def _fake_hosts_lib(*, sudo_ok: dict[str, bool], ts_key: str | None, adb: str | 
 
 
 class DoctorTests(unittest.TestCase):
+    def test_graphical_lock_hint_when_desktop_planned(self):
+        from lib.explore_doctor import _load_hosts_lib
+        hlib = _fake_hosts_lib(sudo_ok={}, ts_key=None, adb=None)
+        hlib.desktop_locked = _load_hosts_lib().desktop_locked
+        for hint in ("yes", "no"):
+            def run(argv, timeout):
+                out = ""
+                if argv[:2] == ["loginctl", "show-user"]:
+                    out = "7"
+                elif argv[0] == "loginctl":
+                    self.assertEqual(argv[1:], ["show-session", "7", "-p", "LockedHint", "--value"])
+                    out = hint
+                return dict(exit_code=0, stdout=out, stderr="")
+
+            report = run_doctor(hosts_lib=hlib, run_cmd=run, desktop=True)
+            self.assertEqual(report["checks"][-1]["ok"], hint == "no")
+            self.assertEqual("unlock thinkbook" in format_checklist(report), hint == "yes")
+
     def test_doctor_all_required_pass_optional_adb_missing(self) -> None:
         hlib = _fake_hosts_lib(
             sudo_ok={"tophost": True, "dat-home": True},

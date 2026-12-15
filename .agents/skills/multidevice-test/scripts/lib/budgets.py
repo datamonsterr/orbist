@@ -13,6 +13,7 @@ HUMAN_WAIT_SECONDS: int = 30 * 60  # 30 minutes for batched needs-human steps
 MAX_INFRA_RETRIES: int = 1
 
 # Distinct failure classes: infra errors retry once; product failures never retry.
+FAILURE_ENVIRONMENT = "environment"
 FAILURE_INFRA = "infra"
 FAILURE_PRODUCT = "product"
 FAILURE_BLOCKED_TOOLING = "blocked: tooling"
@@ -79,8 +80,21 @@ class TierBudget:
         return (False, None)
 
 
+def environment_fix(text: str) -> str:
+    if re.search(r"needs_human \(unlock\)|unlock thinkbook|locked (?:screen|session)|"
+                 r"(?:screen|session) (?:is )?locked", text, re.I):
+        return "unlock thinkbook"
+    if re.search(r"\b(?:host|thinkbook|tophost|dat-home) (?:is )?offline\b|no route to host", text, re.I):
+        return "bring the offline host online"
+    if re.search(r"missing user auth|user auth(?:entication)? (?:missing|required)|not logged into github", text, re.I):
+        return "sign in with the required user account"
+    return ""
+
+
 def classify_error(exit_code: int, stderr: str) -> str:
     """Classify a command error as infra (retryable once) vs product failure."""
+    if environment_fix(stderr):
+        return FAILURE_ENVIRONMENT
     lower = stderr.lower()
     infra_markers = (
         "connection refused",
@@ -88,7 +102,6 @@ def classify_error(exit_code: int, stderr: str) -> str:
         "broken pipe",
         "ssh:",
         "temporary failure in name resolution",
-        "no route to host",
         "network is unreachable",
         "timed out waiting for ssh",
         "container is not running",

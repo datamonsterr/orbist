@@ -266,6 +266,23 @@ class AutopilotTests(unittest.TestCase):
         data["filed_issues"] = _build_filed_issues_from_report_out(report_out)
         rpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
+        # Pure harness findings, including proposed journey repairs, cannot trigger fixes.
+        for finding in data["findings"]:
+            if finding.get("journey_id") == "J01":
+                finding["harness_induced"] = True
+            if finding.get("journey_id") == "J02":
+                finding["failure_class"] = "environment"
+        rpath.write_text(json.dumps(data))
+        skipped = plan_next_actions(self.round_dir, gh_prs_fn=lambda _: [])
+        self.assertFalse([a for a in skipped["actions"] if a["kind"] == "spawn"])
+
+        # Keep cap coverage with eligible product changes requiring journey updates.
+        for finding in data["findings"]:
+            finding.pop("harness_induced", None)
+            if finding.get("journey_fix"):
+                finding["failure_class"] = "product"
+        rpath.write_text(json.dumps(data))
+
         # No open PRs -> 1 product bug (#22) + 1 journey-repair (J02) = max 2 implementers
         plan = plan_next_actions(
             self.round_dir,

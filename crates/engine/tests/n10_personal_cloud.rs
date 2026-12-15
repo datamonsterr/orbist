@@ -177,7 +177,7 @@ fn secret_consent() -> Test {
 fn stalled_copy_keeps_previous_receipt() -> Test {
     let dir = tempfile::tempdir()?;
     let kit = PrivateKey::generate();
-    let mut keys = Custody::new(Id::default(), kit.public());
+    let keys = Custody::new(Id::default(), kit.public());
     let mut sync = Sync::new(Destination::default(), Id::default());
     let store = Store::create(
         &dir.path().join("copies"),
@@ -187,8 +187,15 @@ fn stalled_copy_keeps_previous_receipt() -> Test {
     let mut service = Service::default();
     let source = [(Category::Preferences, json!({"name":"value"}))];
     let scrub = Scrubber::new([])?;
+    let mut offline = Sync::new(Destination::default(), Id::default());
+    offline.stage(&keys, Id::new(4)?, &source, &scrub)?;
     sync.stage(&keys, Id::new(1)?, &source, &scrub)?;
     sync.retry(&keys, &service, &store, 20)?;
+    assert_eq!(
+        offline.retry(&keys, &service, &store, 21),
+        Err(Reason::Stale)
+    );
+    assert!(store.read(Id::new(4)?).is_err());
     sync.stage(&keys, Id::new(2)?, &source, &scrub)?;
     service.limits = Service::new(Destination {
         kind: ProviderKind::OrbistManaged,

@@ -48,8 +48,10 @@ pub(super) fn check(root: &Path, require_all: bool, no_pending: bool) -> Result<
         let source = read_text(&document)?;
         for row in test_cells(&source) {
             let location = format!("{}:{}", relative_path(root, &document).display(), row.line);
-            let result = verify_test(root, &document, &row, &mut tests);
             if !row.required() {
+                let result = row.test.split(", ").try_for_each(|test| {
+                    verify_test(root, &document, &Row { test, ..row }, &mut tests).map(drop)
+                });
                 if let Err(error) = result {
                     optional_missing += 1;
                     if require_all {
@@ -63,7 +65,7 @@ pub(super) fn check(root: &Path, require_all: bool, no_pending: bool) -> Result<
             let counts = cases
                 .get_mut(case)
                 .ok_or_else(|| format!("{location}: unknown case {}", row.id))?;
-            match result {
+            match verify_test(root, &document, &row, &mut tests) {
                 Err(error) => {
                     eprintln!("{location}: {error}");
                     complete = false;
@@ -423,6 +425,14 @@ mod tests {
         let document = edges.join("i01.md");
         fs::write(&document, table)?;
         assert!(check(&root, false, true)?);
+        assert!(!check(&root, true, false)?);
+        let multiple = table.replace(
+            "missing.rs::view",
+            "`crates/sim/tests/i01_case.rs::run`, `crates/sim/tests/i01_case.rs::live`",
+        );
+        fs::write(&document, &multiple)?;
+        assert!(check(&root, true, false)?);
+        fs::write(&document, multiple.replace("::live`", "::gone`"))?;
         assert!(!check(&root, true, false)?);
         for broken in [
             table.replace("::live", "::gone"),

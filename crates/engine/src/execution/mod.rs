@@ -1,0 +1,166 @@
+mod actions;
+mod adapters;
+mod agents;
+mod binding;
+mod comparison;
+mod custody;
+mod debug;
+mod disclosure;
+mod drivers;
+mod effects;
+mod endpoints;
+mod explain;
+mod forge;
+mod gate;
+mod holds;
+mod hooks;
+mod judgment;
+mod lease;
+mod models;
+mod native;
+mod pi;
+mod placement;
+mod pools;
+mod profile;
+mod programs;
+mod provision;
+mod quota;
+mod recovery;
+mod routing;
+mod scope;
+mod scrub;
+mod settings;
+mod shared_state;
+pub mod spill;
+mod steering;
+mod switching;
+mod system;
+mod tools;
+mod units;
+mod updates;
+mod usage;
+mod vault;
+
+use orbist_protocol::Order;
+
+pub use actions::{ACTIONS, ActionError, act};
+pub use adapters::{
+    Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
+};
+pub use agents::{
+    AgentError, AgentLaunch, Login, ORBIST_ACTIONS, Toolset, Waiting, agent_launches, disown_login,
+    finish_agent, harness_for, held_agents, launch_agent, login, logins, provider_mode,
+    queued_agents, record_login, set_instructions, set_provider_mode, set_toolset, toolset,
+};
+pub use binding::{
+    Adapter, BindError, Binding, Found, Offer, Receipt, Step, binding_trail, compatible, intend,
+    start, unreconciled,
+};
+pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compare, recorded};
+pub use custody::{Custodian, CustodyError, Disclosure, Handle};
+pub use debug::{DEBUG_VIEW, authorize_debug, identify_debug_viewer};
+pub use disclosure::{
+    Answer, Channel, Outbound, Preview, PreviewStore, QueuedPreview, Report, Settings, Surface,
+    Surfaces, Withheld, deliver, prepare, preview, submit,
+};
+pub use drivers::{
+    DiscoveryError, Installed, discover, discovered, discoveries, driver_command, driver_name,
+    native_offer, record_discovery, record_reported, reports,
+};
+pub use effects::{
+    Admission, Committed, EffectError, EffectPhase, EffectRecord, ExternalService, awaits_outcome,
+    effect, invoke, reconcile,
+};
+pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
+pub use explain::{
+    Decision, RouteJob, RouteOption, add_route_option, decide_route, keep_route_job,
+    record_route_usage, route_job, route_options, usage_report,
+};
+pub use forge::{
+    ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
+};
+pub use gate::{
+    Authority, Consent, Refused, Request, approve, commit, held_reason, hold, perform, permit,
+    policy_revision, queue, queued, redeem, revise_policy, revoke_always, scope_of, withhold,
+};
+pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail};
+pub use hooks::{Hook, HookError, bracket, post_failures};
+pub use judgment::{Judge, judge, provider};
+pub use lease::{
+    Lease, LeaseError, authorize_epoch, bar_device, begin_refresh, finish_refresh, import_login,
+    lease, store_lease, transfer_lease,
+};
+pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
+pub use native::{
+    Ask, Client, DriveError, NativeLaunch, Opening, Process, SYSTEM1_SESSION_ENV, ToolServer, Turn,
+    Wire, claude_hooks_config, codex_hooks_config, converse, native_launch, opencode_bridge,
+    system1_context, write_opencode_bridge,
+};
+pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
+pub use pi::{pi_launch, prepare_pi_home};
+pub use placement::{Machine, Need, Placed, Unplaced, place};
+pub use pools::{
+    Assignment, PoolAccount, Window, assignment, cut_off, held_assignments, next_turn,
+    pool_account, record_pushed_limit, record_window, select_account, set_account_metric,
+};
+pub use profile::{Profile, payload};
+pub use programs::Programs;
+pub use provision::{Dependency, ProvisionError, provision, provisioned};
+pub(crate) use quota::Stamp;
+pub use quota::{
+    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, admit_shared_run,
+    allowance, charges, mark_stale, record_system1, record_usage, refresh_quota, report_quota,
+    reset_allowance, set_price, spend, spend_at, standing, take_reading, unresolved_usage,
+};
+pub use recovery::{
+    Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
+    record_start, resumed, save_point, service_starts, start_attempt,
+};
+pub(crate) use routing::check_destination;
+pub use routing::{
+    AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
+    Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency,
+    Withdrawal, backlog, capacity, claim, context, demand, rebalance, release, report_shortfall,
+    report_telemetry, reservations, route, routed, selection, set_backlog, set_capacity,
+    set_context, set_demand, set_selection, set_terms, shortfall, telemetry, terms,
+    withdraw_account,
+};
+pub use scope::{
+    RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,
+    set_task_project, set_use_on,
+};
+pub use scrub::{Scrubbed, Scrubber};
+pub use settings::{
+    Compatibility, Setting, SettingError, acknowledge_setting, compatibility, edit_setting,
+    pending_setting, record_applied, record_unsupported, resolve_setting, setting, system1,
+};
+pub use shared_state::{share_state, shared_state};
+pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
+pub use switching::{
+    AgentSession, SwitchError, agent_session, keep_session, resolve_mode, switch_login,
+};
+pub use system::SystemInstall;
+pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
+pub use units::{Platform, Unit, service_unit};
+pub use updates::{
+    Artifact, Attestation, Blocker, Census, Change, Drain, FleetPeers, HostError, InstallError,
+    InstallOwner, InstallStep, Installation, MemberStanding, Peers, Phase, Proposal,
+    ProposalRefusal, Rejection, ReleaseChannel, ReleaseHost, ReleaseManifest, UpdateConsent,
+    UpdateError, UpdateHost, UpdateState, Upgrade, accept_proposal, advance as advance_update,
+    answer_member, await_returning, cancel as cancel_update, check_updates, dismiss_whats_new,
+    is_proposal, offer_release, recheck_fleet, recover as recover_update, register_install,
+    release_version, roll_fleet, scheduled_check, select_channel, set_automatic, update_now,
+    update_state, whats_new,
+};
+pub use usage::{
+    Operation, Reporter, Source, System1Receipt, System1Totals, Usage, system1_totals,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[error("execution is not wired yet")]
+pub struct Closed;
+
+pub fn dispatch(_order: &Order) -> Result<(), Closed> {
+    Err(Closed)
+}
+pub use vault::{ChildGrant, ChildOutput, Keyring, LaunchError, Vault, VaultError};

@@ -31,7 +31,7 @@ the conversation and board. Keep invitations, history and terminal output privat
     let mut args = env::args().skip(1);
     let mut addr = "127.0.0.1:8443".parse()?;
     let mut dir = None;
-    let mut link = None;
+    let mut invitation = None;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "--help" | "-h" => {
@@ -40,7 +40,7 @@ the conversation and board. Keep invitations, history and terminal output privat
             }
             "--bind" => addr = args.next().context("missing address")?.parse()?,
             "--state" => dir = Some(PathBuf::from(args.next().context("missing directory")?)),
-            "--link-file" => link = Some(PathBuf::from(args.next().context("missing file")?)),
+            "--link-file" => invitation = Some(PathBuf::from(args.next().context("missing file")?)),
             _ => anyhow::bail!("unknown option, see --help"),
         }
     }
@@ -49,7 +49,7 @@ the conversation and board. Keep invitations, history and terminal output privat
         .context("use --state DIR")?;
     let (host, listener) = Host::bind(&dir, addr).await?;
     let mut events = host.events()?;
-    if let Some(file) = link {
+    if let Some(file) = invitation {
         write_private(&file, host.invite()?.as_bytes())?;
     }
     println!("listening {}", listener.local_addr()?);

@@ -1,0 +1,248 @@
+use orbist_protocol::ProtocolVersion;
+use orbist_protocol::contract::{
+    Denial, Effect, Frame, HomeFeatures, Reach, SavedSessions, authorize, classify, known_push,
+};
+use serde_json::{Value, json};
+
+const INVENTORY: &str = include_str!("../../../docs/infinitary-coverage.md");
+
+fn request(major: u16, channel: &str, args: &Value) -> Result<Effect, Denial> {
+    authorize(
+        ProtocolVersion { major, minor: 0 },
+        Reach::Views,
+        classify(channel).ok_or(Denial::Unknown)?.0,
+        channel,
+        args.as_array().map_or(&[][..], Vec::as_slice),
+    )
+}
+
+#[test]
+fn roundtrip_contract() -> serde_json::Result<()> {
+    for frame in [
+        json!({"t":"invoke","id":1,"channel":"inf:task:interrupt","args":["task"]}),
+        json!({"t":"push","seq":4,"channel":"inf:models:changed","payload":{"ok":true}}),
+        json!({"t":"invoke","id":"save","channel":"inf:session:save-for-update","args":[]}),
+        json!({"t":"result","id":1,"ok":false,"error":"unavailable"}),
+        json!({"t":"result","id":"save","ok":true,"value":{"stopped":["task"]}}),
+    ] {
+        let mut wire = frame.clone();
+        wire["future"] = json!(1);
+        let decoded: Frame = serde_json::from_value(wire.clone())?;
+        assert_eq!(serde_json::to_value(decoded)?, frame);
+        for key in frame
+            .as_object()
+            .into_iter()
+            .flat_map(serde_json::Map::keys)
+            .filter(|key| *key != "value")
+        {
+            let mut incomplete = wire.clone();
+            if let Some(object) = incomplete.as_object_mut() {
+                object.remove(key);
+            }
+            assert!(
+                serde_json::from_value::<Frame>(incomplete).is_err(),
+                "{key}"
+            );
+        }
+    }
+    let saved: SavedSessions = serde_json::from_value(json!({"stopped":["task"],"later":123}))?;
+    assert_eq!(saved.stopped, ["task"]);
+    assert!(serde_json::from_value::<SavedSessions>(json!({"later":123})).is_err());
+    Ok(())
+}
+
+#[test]
+fn restrict_effect_reach() {
+    let mut total = 0;
+    for row in INVENTORY
+        .lines()
+        .filter_map(|row| row.strip_prefix("| Request | `"))
+    {
+        let Some((channel, labels)) = row.split_once("` | ") else {
+            continue;
+        };
+        let effect = if labels.starts_with("read | ") {
+            Effect::Read
+        } else {
+            Effect::Change
+        };
+        let reach = if labels.contains("| views |") {
+            Reach::Views
+        } else if labels.contains("| work |") {
+            Reach::Work
+        } else {
+            Reach::Home
+        };
+        for origin in [Reach::Views, Reach::Work, Reach::Home] {
+            assert!(
+                authorize(
+                    ProtocolVersion::CURRENT,
+                    origin,
+                    if effect == Effect::Read {
+                        Effect::Change
+                    } else {
+                        Effect::Read
+                    },
+                    channel,
+                    &[]
+                )
+                .is_err()
+            );
+            let actual = authorize(ProtocolVersion::CURRENT, origin, effect, channel, &[]);
+            assert_eq!(
+                actual.ok(),
+                (origin == reach).then_some(effect),
+                "{channel} {origin:?}"
+            );
+        }
+        total += 1;
+    }
+    assert_eq!(total, 464);
+    assert!(request(16, "inf:unknown", &json!([])).is_err());
+}
+
+#[test]
+fn negotiate_named_changes() {
+    let home = |capabilities, changes| HomeFeatures::new(16, capabilities, changes);
+    for peer in [
+        home(&["connection"], &[]),
+        home(&[], &["home-update"]),
+        home(&["connection"], &["home-update-extra"]),
+    ] {
+        assert!(!peer.can_update());
+    }
+    assert!(home(&["connection"], &["home-update"]).can_update());
+    assert!(HomeFeatures::new(17, &["connection"], &[]).can_update());
+}
+
+#[test]
+fn bound_version_exceptions() {
+    for major in [14, 17] {
+        assert_eq!(
+            request(major, "inf:cards:list", &json!([])),
+            Ok(Effect::Read)
+        );
+        assert_eq!(
+            request(major, "inf:converse", &json!(["hello"])),
+            Ok(Effect::Change)
+        );
+        for channel in [
+            "inf:task:interrupt",
+            "inf:devices:update",
+            "inf:devices:update-later",
+            "inf:home-update:restart",
+            "inf:repos:offer-folder",
+        ] {
+            assert!(request(major, channel, &json!(["x"])).is_err());
+        }
+        assert!(
+            authorize(
+                ProtocolVersion { major, minor: 0 },
+                Reach::Work,
+                Effect::Change,
+                "inf:home-update:install",
+                &[]
+            )
+            .is_err()
+        );
+    }
+}
+
+#[test]
+fn allow_split_view_updates() {
+    for (major, older) in [(14, Denial::Peer), (17, Denial::Home)] {
+        assert_eq!(
+            request(major, "inf:home-update:status", &json!([])),
+            Ok(Effect::Read)
+        );
+        for channel in ["inf:home-update:install", "inf:home-update:later"] {
+            assert_eq!(request(major, channel, &json!([])), Ok(Effect::Change));
+            assert!(request(major, channel, &json!([{"extra":true}])).is_err());
+        }
+        assert_eq!(
+            request(major, "inf:home-update:install", &json!([{"now":true}])),
+            Ok(Effect::Change)
+        );
+        assert!(
+            request(
+                major,
+                "inf:home-update:install",
+                &json!([{"allowPasswordFree":true}])
+            )
+            .is_ok()
+        );
+        assert!(request(major, "inf:home-update:install", &json!([{"now":false}])).is_err());
+        assert!(request(major, "inf:home-update:later", &json!([{"now":true}])).is_err());
+        assert_eq!(
+            request(major, "inf:task:interrupt", &json!(["task"])),
+            Err(older)
+        );
+    }
+}
+
+#[test]
+fn constrain_split_messages() {
+    for major in [14, 17] {
+        assert_eq!(
+            request(major, "inf:converse", &json!(["hi"])),
+            Ok(Effect::Change)
+        );
+        for args in [
+            json!([]),
+            json!(["x".repeat(20_001)]),
+            json!(["  "]),
+            json!([{"text":"hi"}]),
+            json!(["hi", []]),
+            json!([{"text":"hi","images":[{}]}]),
+        ] {
+            assert!(request(major, "inf:converse", &args).is_err());
+        }
+    }
+    let old = HomeFeatures::new(14, &["connection"], &[]);
+    assert!(!old.hears_while_reading(16));
+    assert!(old.hears_while_reading(12));
+    assert!(
+        HomeFeatures::new(14, &["connection"], &["messages-while-reading"]).hears_while_reading(16)
+    );
+    assert!(HomeFeatures::new(16, &["connection"], &[]).hears_while_reading(17));
+}
+
+#[test]
+fn retain_split_reads() {
+    let mut pushes = 0;
+    let mut reads = 0;
+    for row in INVENTORY.lines() {
+        let Some(channel) = row.split('`').nth(1) else {
+            continue;
+        };
+        if row.starts_with("| Push |") {
+            assert!(known_push(channel), "{channel}");
+            pushes += 1;
+        }
+        if row.starts_with("| Request |") && row.contains("| read | views |") {
+            for major in [14, 17] {
+                assert_eq!(
+                    request(major, channel, &json!([])),
+                    Ok(Effect::Read),
+                    "{channel}"
+                );
+            }
+            reads += 1;
+        }
+    }
+    assert_eq!((reads, pushes), (140, 43));
+    for major in [15, 16] {
+        for minor in [0, u16::MAX] {
+            assert_eq!(
+                authorize(
+                    ProtocolVersion { major, minor },
+                    Reach::Views,
+                    Effect::Change,
+                    "inf:task:interrupt",
+                    &[json!("task")]
+                ),
+                Ok(Effect::Change)
+            );
+        }
+    }
+}

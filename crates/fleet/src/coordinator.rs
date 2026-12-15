@@ -1,0 +1,840 @@
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    net::SocketAddr,
+    time::Duration,
+};
+
+use orbist_domain::tasks::AttemptRef;
+use orbist_protocol::{
+    Advertisement, AttemptReport, AttemptState, DEVICE_CONTROL, DriverReport, Heartbeat, HomePin,
+    IdentityProof, Message, NodeKey, PairingAccept, PairingOffer, PeerIdentity, Progress,
+    ProtocolError, ProtocolVersion, Refusal, Role, Timestamp, Transcript, negotiate, nonce,
+};
+use orbist_store::{Change, Record, Scope, StoreError};
+use serde::{Deserialize, Serialize};
+use subtle::ConstantTimeEq;
+
+use crate::{
+    ATTEMPT_WITHDRAWAL, CAPABILITIES, Durable, PROGRESS_STEPS, ReplicaError,
+    persisted::{self, Member, OfferRecord},
+};
+
+const MOVED: &str = "moved";
+
+const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Assignment {
+    pub node: NodeKey,
+    pub state: AttemptState,
+    pub progress: Option<Progress>,
+    #[serde(default)]
+    pub offered: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Liveness {
+    Online,
+    Offline,
+    Revoked,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MemberStatus {
+    pub role: Role,
+    pub liveness: Liveness,
+    pub last_seen: Timestamp,
+    pub free_slots: u32,
+    pub running: Vec<AttemptRef>,
+}
+
+pub struct Session {
+    peer: PeerIdentity,
+    nonce: [u8; 32],
+    authenticated: bool,
+    capabilities: BTreeSet<String>,
+    offered: BTreeSet<AttemptRef>,
+    reconcile: BTreeSet<AttemptRef>,
+}
+
+impl Session {
+    #[must_use]
+    pub fn challenge(&self) -> Message {
+        Message::Challenge { nonce: self.nonce }
+    }
+}
+
+pub struct Coordinator {
+    identity: PeerIdentity,
+    address: SocketAddr,
+    offers: BTreeMap<[u8; 32], OfferRecord>,
+    members: BTreeMap<NodeKey, Member>,
+    assignments: BTreeMap<AttemptRef, Assignment>,
+    store: Option<Box<dyn Durable>>,
+    standbys: Vec<HomePin>,
+    clock: Timestamp,
+    drivers: BTreeMap<NodeKey, (PeerIdentity, Vec<DriverReport>)>,
+}
+
+impl Coordinator {
+    #[must_use]
+    pub fn new(identity: PeerIdentity, address: SocketAddr) -> Self {
+        Self {
+            identity,
+            address,
+            offers: BTreeMap::new(),
+            members: BTreeMap::new(),
+            assignments: BTreeMap::new(),
+            store: None,
+            standbys: Vec::new(),
+            clock: Timestamp(0),
+            drivers: BTreeMap::new(),
+        }
+    }
+
+    pub fn restore(
+        identity: PeerIdentity,
+        address: SocketAddr,
+        store: impl Durable + 'static,
+    ) -> Result<Self, ReplicaError> {
+        let mut coordinator = Self::new(identity, address);
+        coordinator.offers = persisted::offers(&store)?;
+        coordinator.members = persisted::members(&store)?;
+        coordinator.assignments = persisted::assignments(&store)?;
+        coordinator.store = Some(Box::new(store));
+        Ok(coordinator)
+    }
+
+    pub fn set_standbys(&mut self, standbys: Vec<HomePin>) {
+        self.standbys = standbys;
+    }
+
+    fn generation(&self) -> Result<u64, Refusal> {
+        self.store
+            .as_ref()
+            .map_or(Some(0), |store| store.authority())
+            .ok_or(Refusal::StaleGeneration)
+    }
+
+    fn welcome(&self, advertisement: Advertisement, role: Role) -> Result<Message, Refusal> {
+        Ok(Message::Welcome {
+            advertisement,
+            role,
+            generation: self.generation()?,
+            standbys: self.standbys.clone(),
+        })
+    }
+
+    pub fn issue_offer(
+        &mut self,
+        device_name: &str,
+        role: Role,
+        expires_at: Timestamp,
+    ) -> Result<PairingOffer, CoordinatorError> {
+        self.issue_offer_to(device_name, role, expires_at, None)
+    }
+
+    pub fn issue_offer_to(
+        &mut self,
+        device_name: &str,
+        role: Role,
+        expires_at: Timestamp,
+        pin: Option<NodeKey>,
+    ) -> Result<PairingOffer, CoordinatorError> {
+        let offer = PairingOffer {
+            offer_id: nonce().map_err(CoordinatorError::Failed)?,
+            secret: nonce().map_err(CoordinatorError::Failed)?,
+            device_name: device_name.to_owned(),
+            role,
+            expires_at,
+            home: HomePin {
+                identity: self.identity.clone(),
+                address: self.address,
+            },
+        };
+        let record = OfferRecord {
+            offer_id: offer.offer_id,
+            secret_digest: persisted::digest(&offer.secret),
+            device_name: offer.device_name.clone(),
+            role,
+            expires_at,
+            pin,
+            used_by: None,
+        };
+        self.commit(&[record.change(expires_at)?])?;
+        self.offers.insert(offer.offer_id, record);
+        Ok(offer)
+    }
+
+    pub fn revoke_offer(&mut self, id: &[u8; 32]) -> Result<(), Refusal> {
+        let offer = self.offers.get(id).ok_or(Refusal::UnknownCredential)?;
+        if offer.used_by.is_some() {
+            return Err(Refusal::CredentialReused);
+        }
+        let key = serde_json::to_string(id).map_err(unavailable)?;
+        self.commit(&[Change::Delete {
+            scope: Scope::Credentials,
+            key,
+        }])
+        .map_err(unavailable)?;
+        self.offers.remove(id);
+        Ok(())
+    }
+
+    pub fn open(&self, peer: PeerIdentity) -> Result<Session, CoordinatorError> {
+        if peer.tailnet_id != self.identity.tailnet_id {
+            return Err(CoordinatorError::Refused(Refusal::ForeignTailnet));
+        }
+        Ok(Session {
+            peer,
+            nonce: nonce().map_err(CoordinatorError::Failed)?,
+            authenticated: false,
+            capabilities: BTreeSet::new(),
+            offered: BTreeSet::new(),
+            reconcile: BTreeSet::new(),
+        })
+    }
+
+    pub fn receive(
+        &mut self,
+        session: &mut Session,
+        message: Message,
+        now: Timestamp,
+    ) -> Result<Message, Refusal> {
+        self.generation()?;
+        self.clock = self.clock.max(now);
+        match message {
+            Message::PairingAccept(accept) => self.enroll(session, &accept, now),
+            Message::Hello {
+                role,
+                advertisement,
+                proof,
+            } => self.authenticate(session, role, &advertisement, &proof, now),
+            Message::Heartbeat(heartbeat) => {
+                self.heartbeat(session, heartbeat, now)?;
+                Ok(self.next_for(session))
+            }
+            Message::AssignmentAck { attempt, accepted } => {
+                self.check_session(session)?;
+                self.acknowledge(&session.peer.node_key, &attempt, accepted)?;
+                Ok(self.next_for(session))
+            }
+            Message::ReconcileResponse { reports } => {
+                self.check_session(session)?;
+                self.reconcile(&session.peer.node_key, reports)?;
+                Ok(self.next_for(session))
+            }
+            Message::ProgressRequest { attempt, steps } => {
+                self.check_session(session)?;
+                self.progress(session, attempt, steps)
+            }
+            Message::ControlReport { id, failure } => {
+                self.check_session(session)?;
+                self.settle_control(&session.peer.node_key, id, failure)
+                    .map_err(unavailable)?;
+                Ok(self.next_for(session))
+            }
+            Message::DriversFound { drivers } => {
+                self.check_session(session)?;
+                let reported = (session.peer.clone(), drivers);
+                self.drivers.insert(session.peer.node_key.clone(), reported);
+                Ok(self.next_for(session))
+            }
+            Message::ProgressReport { .. }
+            | Message::Control(_)
+            | Message::Challenge { .. }
+            | Message::Welcome { .. }
+            | Message::NotLeader { .. }
+            | Message::Refused { .. }
+            | Message::AssignmentWithdrawn { .. }
+            | Message::AssignmentOffer { .. }
+            | Message::ReconcileRequest { .. }
+            | Message::Idle => Err(Refusal::Unauthenticated),
+        }
+    }
+
+    pub fn driver_reports(&self) -> impl Iterator<Item = (&PeerIdentity, &[DriverReport])> {
+        self.drivers
+            .values()
+            .map(|(peer, drivers)| (peer, drivers.as_slice()))
+    }
+
+    pub fn assign(&mut self, node: &NodeKey, attempt: AttemptRef) -> Result<(), Refusal> {
+        self.commit_with(Some((node, attempt)), &[])
+    }
+
+    pub fn commit_with(
+        &mut self,
+        assignment: Option<(&NodeKey, AttemptRef)>,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        let changed = match assignment {
+            Some((node, attempt)) => self.bind(node, attempt)?,
+            None => Vec::new(),
+        };
+        self.put_assignments(changed, records)
+    }
+
+    pub fn reassign_unoffered(
+        &mut self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        match self.assignments.get(attempt) {
+            Some(held) if held.offered || held.state != AttemptState::Pending => {
+                return Err(Refusal::AttemptAlreadyAssigned);
+            }
+            Some(_) => {}
+            None => return Err(Refusal::OutOfScope),
+        }
+        let previous = self.assignments.remove(attempt);
+        let result = self
+            .bind(node, attempt.clone())
+            .and_then(|changed| self.put_assignments(changed, records));
+        if result.is_err()
+            && let Some(previous) = previous
+        {
+            self.assignments.insert(attempt.clone(), previous);
+        }
+        result
+    }
+
+    pub fn release_unoffered(
+        &mut self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+    ) -> Result<(), Refusal> {
+        let held = self.assignments.get(attempt).ok_or(Refusal::OutOfScope)?;
+        if held.node != *node {
+            return Err(Refusal::OutOfScope);
+        }
+        if held.offered || held.state != AttemptState::Pending {
+            return Err(Refusal::AttemptAlreadyAssigned);
+        }
+        let change = persisted::unbinding(attempt).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.assignments.remove(attempt);
+        Ok(())
+    }
+
+    pub fn supersede(
+        &mut self,
+        prior: &AttemptRef,
+        node: &NodeKey,
+        attempt: AttemptRef,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        let mut withdrawn = self
+            .assignments
+            .get(prior)
+            .filter(|held| !held.state.is_final())
+            .ok_or(Refusal::OutOfScope)?
+            .clone();
+        withdrawn.state = AttemptState::Failed {
+            reason: MOVED.to_owned(),
+        };
+        let mut changed = self.bind(node, attempt)?;
+        changed.push((prior.clone(), withdrawn));
+        self.put_assignments(changed, records)
+    }
+
+    pub fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+        self.store
+            .as_ref()
+            .map_or_else(|| Ok(Vec::new()), |store| store.records(scope))
+    }
+
+    #[must_use]
+    pub fn now(&self) -> Timestamp {
+        self.clock
+    }
+
+    #[must_use]
+    pub fn identity(&self) -> &PeerIdentity {
+        &self.identity
+    }
+
+    pub fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal> {
+        if peer.tailnet_id != self.identity.tailnet_id {
+            return Err(Refusal::ForeignTailnet);
+        }
+        let member = self
+            .members
+            .get(&peer.node_key)
+            .ok_or(Refusal::NotEnrolled)?;
+        if member.revoked {
+            Err(Refusal::Revoked)
+        } else {
+            Ok(())
+        }
+    }
+
+    #[must_use]
+    pub fn capabilities(&self, node: &NodeKey) -> BTreeSet<String> {
+        match self.members.get(node) {
+            Some(member) if !member.revoked => member.capabilities.clone(),
+            _ => BTreeSet::new(),
+        }
+    }
+
+    pub fn withdraw_capability(&mut self, node: &NodeKey, capability: &str) -> Result<(), Refusal> {
+        let mut member = self.members.get(node).ok_or(Refusal::NotEnrolled)?.clone();
+        member.capabilities.remove(capability);
+        let change = member.change(node, self.clock).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.members.insert(node.clone(), member);
+        Ok(())
+    }
+
+    pub fn assignments(&self) -> impl Iterator<Item = (&AttemptRef, &Assignment)> {
+        self.assignments.iter()
+    }
+
+    fn bind(
+        &self,
+        node: &NodeKey,
+        attempt: AttemptRef,
+    ) -> Result<Vec<(AttemptRef, Assignment)>, Refusal> {
+        self.generation()?;
+        let member = self.members.get(node).ok_or(Refusal::NotEnrolled)?;
+        if member.revoked {
+            return Err(Refusal::Revoked);
+        }
+        if !member.role.runs_work() {
+            return Err(Refusal::OutOfScope);
+        }
+        match self.assignments.get(&attempt) {
+            Some(assignment) if assignment.node == *node => Ok(Vec::new()),
+            Some(_) => Err(Refusal::AttemptAlreadyAssigned),
+            None => Ok(vec![(
+                attempt,
+                Assignment {
+                    node: node.clone(),
+                    state: AttemptState::Pending,
+                    progress: None,
+                    offered: false,
+                },
+            )]),
+        }
+    }
+
+    pub fn revoke(&mut self, node: &NodeKey) -> Result<(), Refusal> {
+        let member = self.members.get_mut(node).ok_or(Refusal::NotEnrolled)?;
+        member.revoked = true;
+        let change = member.change(node, self.clock);
+        self.commit(&[change.map_err(unavailable)?])
+            .map_err(unavailable)
+    }
+
+    pub fn set_role(&mut self, node: &NodeKey, role: Role) -> Result<(), Refusal> {
+        let mut member = self.members.get(node).ok_or(Refusal::NotEnrolled)?.clone();
+        if member.revoked {
+            return Err(Refusal::Revoked);
+        }
+        member.role = role;
+        let change = member.change(node, self.clock).map_err(unavailable)?;
+        self.commit(&[change]).map_err(unavailable)?;
+        self.members.insert(node.clone(), member);
+        Ok(())
+    }
+
+    pub fn set_progress(
+        &mut self,
+        attempt: &AttemptRef,
+        progress: Progress,
+    ) -> Result<(), Refusal> {
+        let mut assignment = self
+            .assignments
+            .get(attempt)
+            .ok_or(Refusal::OutOfScope)?
+            .clone();
+        assignment.progress = Some(progress);
+        self.put_assignments(vec![(attempt.clone(), assignment)], &[])
+    }
+
+    #[must_use]
+    pub fn status(&self, node: &NodeKey, now: Timestamp) -> Option<MemberStatus> {
+        let member = self.members.get(node)?;
+        let silent = Duration::from_millis(now.0.saturating_sub(member.last_seen.0));
+        let liveness = if member.revoked {
+            Liveness::Revoked
+        } else if silent > HEARTBEAT_TIMEOUT {
+            Liveness::Offline
+        } else {
+            Liveness::Online
+        };
+        Some(MemberStatus {
+            role: member.role,
+            liveness,
+            last_seen: member.last_seen,
+            free_slots: member.free_slots,
+            running: member.running.clone(),
+        })
+    }
+
+    #[must_use]
+    pub fn member_name(&self, node: &NodeKey) -> Option<&str> {
+        self.members.get(node).map(|member| member.name.as_str())
+    }
+
+    pub(crate) fn workers(&self) -> Vec<(NodeKey, String)> {
+        self.members
+            .iter()
+            .filter(|(_, member)| member.role == Role::Worker && !member.revoked)
+            .map(|(node, member)| (node.clone(), member.name.clone()))
+            .collect()
+    }
+
+    #[must_use]
+    pub fn assignment(&self, attempt: &AttemptRef) -> Option<&Assignment> {
+        self.assignments.get(attempt)
+    }
+
+    fn enroll(
+        &mut self,
+        session: &mut Session,
+        accept: &PairingAccept,
+        now: Timestamp,
+    ) -> Result<Message, Refusal> {
+        let node = session.peer.node_key.clone();
+        let offer = self
+            .offers
+            .get(&accept.offer_id)
+            .filter(|offer| {
+                bool::from(
+                    offer
+                        .secret_digest
+                        .ct_eq(&persisted::digest(&accept.secret)),
+                )
+            })
+            .ok_or(Refusal::UnknownCredential)?;
+        let member = self.members.get(&node).filter(|member| !member.revoked);
+        let retry = offer.used_by.as_ref() == Some(&node)
+            && member.is_some_and(|member| member.device_key == accept.proof.device_key);
+        if offer.used_by.is_some() && !retry {
+            return Err(Refusal::CredentialReused);
+        }
+        if !retry && now >= offer.expires_at {
+            return Err(Refusal::CredentialExpired);
+        }
+        if offer.device_name != session.peer.device_name
+            || offer.role != accept.role
+            || offer.pin.as_ref().is_some_and(|pin| pin != &node)
+        {
+            return Err(Refusal::OutOfScope);
+        }
+        if !retry && member.is_some() {
+            return Err(Refusal::DuplicateEnrollment);
+        }
+        let advertisement =
+            Self::verify(session, accept.role, &accept.advertisement, &accept.proof)?;
+        if let Some(member) = member.filter(|_| retry) {
+            let role = member.role;
+            self.admit(session, &advertisement);
+            return self.welcome(advertisement, role);
+        }
+        let mut offer = offer.clone();
+        offer.used_by = Some(node.clone());
+        let member = Member {
+            device_key: accept.proof.device_key,
+            role: accept.role,
+            revoked: false,
+            last_seen: now,
+            free_slots: 0,
+            running: Vec::new(),
+            capabilities: advertisement.capabilities.clone(),
+            name: session.peer.device_name.clone(),
+        };
+        let changes = vec![
+            offer.change(now).map_err(unavailable)?,
+            member.change(&node, now).map_err(unavailable)?,
+        ];
+        self.commit(&changes).map_err(unavailable)?;
+        self.offers.insert(accept.offer_id, offer);
+        self.members.insert(node, member);
+        self.admit(session, &advertisement);
+        self.welcome(advertisement, accept.role)
+    }
+
+    fn authenticate(
+        &mut self,
+        session: &mut Session,
+        role: Role,
+        advertisement: &Advertisement,
+        proof: &IdentityProof,
+        now: Timestamp,
+    ) -> Result<Message, Refusal> {
+        let member = self
+            .members
+            .get_mut(&session.peer.node_key)
+            .ok_or(Refusal::NotEnrolled)?;
+        if member.revoked {
+            return Err(Refusal::Revoked);
+        }
+        if member.device_key != proof.device_key {
+            return Err(Refusal::InvalidProof);
+        }
+        let assigned = member.role;
+        let advertisement = Self::verify(session, role, advertisement, proof)?;
+        assigned
+            .access()
+            .window()
+            .contains(&advertisement.version.major)
+            .then_some(())
+            .ok_or(Refusal::MajorOutOfWindow)?;
+        member.last_seen = now;
+        let changed = member.capabilities != advertisement.capabilities;
+        member.capabilities.clone_from(&advertisement.capabilities);
+        let change = changed.then(|| member.change(&session.peer.node_key, now));
+        if let Some(change) = change {
+            self.commit(&[change.map_err(unavailable)?])
+                .map_err(unavailable)?;
+        }
+        self.admit(session, &advertisement);
+        self.welcome(advertisement, assigned)
+    }
+
+    fn verify(
+        session: &Session,
+        role: Role,
+        remote: &Advertisement,
+        proof: &IdentityProof,
+    ) -> Result<Advertisement, Refusal> {
+        let transcript = Transcript {
+            nonce: &session.nonce,
+            identity: &session.peer,
+            role,
+        };
+        if !proof.verifies(&transcript) {
+            return Err(Refusal::InvalidProof);
+        }
+        let local = Advertisement::new(ProtocolVersion::CURRENT, CAPABILITIES);
+        let negotiated = negotiate(&local, remote, role).map_err(|_| Refusal::MajorOutOfWindow)?;
+        Ok(Advertisement {
+            version: negotiated.version,
+            capabilities: negotiated.capabilities,
+        })
+    }
+
+    fn admit(&self, session: &mut Session, advertisement: &Advertisement) {
+        session.authenticated = true;
+        session.capabilities.clone_from(&advertisement.capabilities);
+        session.reconcile = self
+            .unfinished(&session.peer.node_key)
+            .map(|(attempt, _)| attempt.clone())
+            .collect();
+    }
+
+    fn unfinished<'a>(
+        &'a self,
+        node: &'a NodeKey,
+    ) -> impl Iterator<Item = (&'a AttemptRef, &'a Assignment)> {
+        self.assignments
+            .iter()
+            .filter(move |(_, assignment)| assignment.node == *node && !assignment.state.is_final())
+    }
+
+    fn check_session(&self, session: &Session) -> Result<(), Refusal> {
+        let member = self
+            .members
+            .get(&session.peer.node_key)
+            .filter(|_| session.authenticated)
+            .ok_or(Refusal::Unauthenticated)?;
+        if member.revoked {
+            Err(Refusal::Revoked)
+        } else {
+            Ok(())
+        }
+    }
+
+    fn heartbeat(
+        &mut self,
+        session: &mut Session,
+        heartbeat: Heartbeat,
+        now: Timestamp,
+    ) -> Result<(), Refusal> {
+        self.check_session(session)?;
+        let node = &session.peer.node_key;
+        let stopped: Vec<AttemptRef> = self
+            .unfinished(node)
+            .filter(|(attempt, assignment)| {
+                assignment.state == AttemptState::Running && !heartbeat.running.contains(attempt)
+            })
+            .map(|(attempt, _)| attempt.clone())
+            .collect();
+        session.reconcile.extend(stopped);
+        if let Some(member) = self.members.get_mut(node) {
+            member.last_seen = now;
+            member.free_slots = heartbeat.free_slots;
+            member.running = heartbeat.running;
+        }
+        Ok(())
+    }
+
+    fn acknowledge(
+        &mut self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+        accepted: bool,
+    ) -> Result<(), Refusal> {
+        let state = if accepted {
+            AttemptState::Running
+        } else {
+            AttemptState::Failed {
+                reason: "declined by device".to_owned(),
+            }
+        };
+        let changed = self
+            .updated(node, attempt, state)
+            .map(|assignment| (attempt.clone(), assignment));
+        self.put_assignments(changed.into_iter().collect(), &[])
+    }
+
+    fn reconcile(&mut self, node: &NodeKey, reports: Vec<AttemptReport>) -> Result<(), Refusal> {
+        let changed = reports
+            .into_iter()
+            .filter_map(|report| {
+                let state = report.state.unwrap_or(AttemptState::Pending);
+                self.updated(node, &report.attempt, state)
+                    .map(|assignment| (report.attempt, assignment))
+            })
+            .collect();
+        self.put_assignments(changed, &[])
+    }
+
+    fn updated(
+        &self,
+        node: &NodeKey,
+        attempt: &AttemptRef,
+        state: AttemptState,
+    ) -> Option<Assignment> {
+        let current = self.assignments.get(attempt).filter(|assignment| {
+            assignment.node == *node && !assignment.state.is_final() && assignment.state != state
+        })?;
+        Some(Assignment {
+            state,
+            ..current.clone()
+        })
+    }
+
+    fn put_assignments(
+        &mut self,
+        changed: Vec<(AttemptRef, Assignment)>,
+        records: &[Change],
+    ) -> Result<(), Refusal> {
+        let mut batch = changed
+            .iter()
+            .map(|(attempt, assignment)| persisted::binding(attempt, assignment, self.clock))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(unavailable)?;
+        batch.extend_from_slice(records);
+        self.commit(&batch).map_err(unavailable)?;
+        self.assignments.extend(changed);
+        Ok(())
+    }
+
+    fn commit(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+        match &mut self.store {
+            Some(store) if !changes.is_empty() => store.record(changes),
+            _ => Ok(()),
+        }
+    }
+
+    fn mark_offered(&mut self, attempt: &AttemptRef) -> Result<(), Refusal> {
+        match self.assignments.get(attempt) {
+            Some(held) if !held.offered => {
+                let marked = Assignment {
+                    offered: true,
+                    ..held.clone()
+                };
+                self.put_assignments(vec![(attempt.clone(), marked)], &[])
+            }
+            _ => Ok(()),
+        }
+    }
+
+    fn progress(
+        &self,
+        session: &Session,
+        attempt: AttemptRef,
+        steps: bool,
+    ) -> Result<Message, Refusal> {
+        if steps && !session.capabilities.contains(PROGRESS_STEPS) {
+            return Err(Refusal::OutOfScope);
+        }
+        let progress = self
+            .assignments
+            .get(&attempt)
+            .and_then(|assignment| assignment.progress.clone())
+            .map(|progress| Progress {
+                steps: progress.steps.filter(|_| steps),
+                ..progress
+            });
+        Ok(Message::ProgressReport { attempt, progress })
+    }
+
+    fn withdrawn_from(&self, session: &Session) -> Option<AttemptRef> {
+        if !session.capabilities.contains(ATTEMPT_WITHDRAWAL) {
+            return None;
+        }
+        let member = self.members.get(&session.peer.node_key)?;
+        member
+            .running
+            .iter()
+            .find(|attempt| {
+                !session.offered.contains(attempt)
+                    && self.assignments.get(attempt).is_some_and(|held| {
+                        held.node == session.peer.node_key
+                            && matches!(&held.state, AttemptState::Failed { reason } if reason == MOVED)
+                    })
+            })
+            .cloned()
+    }
+
+    fn next_for(&mut self, session: &mut Session) -> Message {
+        if !session.reconcile.is_empty() {
+            return Message::ReconcileRequest {
+                attempts: std::mem::take(&mut session.reconcile).into_iter().collect(),
+            };
+        }
+        if let Some(attempt) = self.withdrawn_from(session) {
+            session.offered.insert(attempt.clone());
+            return Message::AssignmentWithdrawn { attempt };
+        }
+        let matched = !self.awaits_update(&session.peer.node_key);
+        let pending = self
+            .unfinished(&session.peer.node_key)
+            .filter(|_| matched)
+            .find(|(attempt, assignment)| {
+                assignment.state == AttemptState::Pending && !session.offered.contains(attempt)
+            })
+            .map(|(attempt, _)| attempt.clone());
+        match pending {
+            Some(attempt) if self.mark_offered(&attempt).is_ok() => {
+                session.offered.insert(attempt.clone());
+                Message::AssignmentOffer { attempt }
+            }
+            _ if session.capabilities.contains(DEVICE_CONTROL) => self
+                .send_control(&session.peer.node_key)
+                .map_or(Message::Idle, Message::Control),
+            _ => Message::Idle,
+        }
+    }
+}
+
+fn unavailable<E>(_: E) -> Refusal {
+    Refusal::StorageUnavailable
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum CoordinatorError {
+    #[error("refused: {0}")]
+    Refused(Refusal),
+    #[error(transparent)]
+    Failed(ProtocolError),
+    #[error(transparent)]
+    Store(#[from] StoreError),
+    #[error(transparent)]
+    Durability(#[from] ReplicaError),
+}

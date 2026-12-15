@@ -70,6 +70,7 @@ headless_help() {
     "$headless" || return 0
     quoted=$(printf '%s' "$target" | sed "s/'/'\\\\''/g")
     printf "Run '%s' --headless\\n" "$quoted"
+    echo 'Pair separately after startup.'
     if [ "$os" = linux ]; then
         echo "With systemd, start a transient user service with"
         printf "systemd-run --user --unit=orbist '%s' --headless\n" "$quoted"
@@ -155,14 +156,18 @@ import shutil, sys, tarfile, zipfile
 path = sys.argv[1]
 if zipfile.is_zipfile(path):
     with zipfile.ZipFile(path) as archive:
-        entry, = [e for e in archive.infolist() if e.filename.split("/")[-1] == "orbist"]
-        if (entry.external_attr >> 16) & 0o170000 not in (0, 0o100000):
+        if len(archive.infolist()) != 1:
+            sys.exit("Expected a single archive entry")
+        entry = archive.infolist()[0]
+        if entry.filename != "orbist" or (entry.external_attr >> 16) & 0o170000 not in (0, 0o100000):
             sys.exit("Expected a regular orbist file")
         shutil.copyfileobj(archive.open(entry), sys.stdout.buffer)
 else:
     with tarfile.open(path, "r:gz") as archive:
-        entry, = [e for e in archive if e.name.split("/")[-1] == "orbist"]
-        if not entry.isfile():
+        entry = archive.next()
+        if entry is None or archive.next() is not None:
+            sys.exit("Expected a single archive entry")
+        if entry.name != "orbist" or not entry.isfile():
             sys.exit("Expected a regular orbist file")
         shutil.copyfileobj(archive.extractfile(entry), sys.stdout.buffer)
 PY
@@ -174,4 +179,5 @@ cat "$work/orbist" > "$stage"
 chmod 755 "$stage"
 mv -f "$stage" "$target"
 echo "Installed $target"
+printf 'Add %s to PATH to run orbist from your shell.\n' "$prefix/bin"
 headless_help

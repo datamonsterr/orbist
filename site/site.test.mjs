@@ -97,3 +97,24 @@ test('guides resolve and QR codes render inline', async () => {
     }
   }
 });
+
+test('keyboard search reaches the installation guide from nested docs', async () => {
+  await page.setViewportSize({ width: 1280, height: 800 });
+  await page.goto(home + 'docs/settings/');
+  const search = page.locator('site-search button[data-open-modal]:enabled');
+  const input = page.locator('site-search form[role=search] input');
+  // Pagefind mounts the input on idle while the dialog is still closed.
+  await input.waitFor({ state: 'attached' });
+  await search.press('Enter');
+  await page.locator('site-search dialog[open]').waitFor();
+  await input.waitFor({ state: 'visible' });
+  await input.fill('installation');
+  const result = page.locator('a.pagefind-ui__result-link[href*="/docs/installation/"]').first();
+  await result.focus();
+  await page.keyboard.press('Enter');
+  await page.waitForURL(home + 'docs/installation/**');
+  const { publicBase } = await import('./src/base.mjs');
+  for (const name of ['install.sh', 'install.ps1']) {
+    assert.ok((await page.locator('main').innerText()).includes(publicBase + '/' + name));
+  }
+});

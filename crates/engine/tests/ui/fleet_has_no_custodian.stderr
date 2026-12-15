@@ -1,0 +1,7 @@
+error[E0432]: unresolved import `orbist_fleet::Custodian`
+ --> tests/ui/fleet_has_no_custodian.rs:1:5
+  |
+1 | use orbist_fleet::Custodian;
+  |     ^^^^^^^^^^^^^^---------
+  |                   |
+  |                   no `Custodian` in the root

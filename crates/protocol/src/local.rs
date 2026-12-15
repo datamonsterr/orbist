@@ -1,0 +1,444 @@
+use crate::cloud::{
+    ApprovedPlan, ApprovedPrune, Change, CloudView, Decision, Destination, DeviceApproval,
+    HealthView, HistoryPage, HistoryQuery, Id, IdentityView, InventoryEdit, InventoryView,
+    MaintenanceRequest, MovePlan, MoveStatus, PolicyChange, PowerChange, Preview, RepoChoice,
+    Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest, SignInChoice,
+    SyncState, UpgradeChoice,
+};
+use orbist_domain::projects::NavigationTarget;
+pub use orbist_system1::{Handle, HookEvent, HookResult, Overrides, Page, Scope, Snapshot};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::{Command, Role};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopRequest {
+    pub id: String,
+    pub fingerprint: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+pub enum LocalRequest {
+    CloudStatus(Id),
+    PlanCloud(Change<RouteChange>),
+    ApplyCloud(Change<ApprovedPlan>),
+    ResumeMove(Change<Id>),
+    RollbackMove(Change<Id>),
+    CleanupSource(Change<ApprovedPrune>),
+    UpgradeService(Change<UpgradeChoice>),
+    SignIn(Change<SignInChoice>),
+    ApproveDevice(Change<DeviceApproval>),
+    RevokeDevice(Change<Id>),
+    SetSync(Change<PolicyChange>),
+    RetrySync(Change<Destination>),
+    ResolveSync(Change<Resolution>),
+    PreviewRestore(Change<RestoreRequest>),
+    ConfirmRestore(Change<Id>),
+    ScanMachine(Change<ScanRequest>),
+    EditInventory(Change<InventoryEdit>),
+    ConfigureInventory(Change<RepoChoice>),
+    StartSetup(Change<SetupRequest>),
+    ResumeSetup(Change<Id>),
+    RollbackSetup(Change<Id>),
+    DeviceHealth(Id),
+    DeviceHistory(HistoryQuery),
+    SetPower(Change<PowerChange>),
+    Maintain(Change<MaintenanceRequest>),
+    QueueMobile(Change<Id>),
+    ReadSystem1 {
+        scope: Scope,
+    },
+    EditSystem1 {
+        scope: Scope,
+        revision: u64,
+        computer_revision: u64,
+        overrides: Overrides,
+    },
+    System1Hook {
+        event: HookEvent,
+    },
+    RequerySystem1 {
+        handle: Handle,
+        offset: u64,
+        limit: u32,
+    },
+    Submit(Command),
+    Select {
+        target: NavigationTarget,
+    },
+    Answer {
+        task: String,
+        question: String,
+        answer: String,
+    },
+    Decide {
+        card: String,
+        update: String,
+        answer: String,
+    },
+    Approve {
+        approval: String,
+        allow: bool,
+    },
+    Retry {
+        task: String,
+    },
+    Stop {
+        task: String,
+    },
+    Steer {
+        task: String,
+        message: String,
+    },
+    RequestDesktop {
+        fingerprint: String,
+        role: Role,
+    },
+    DecideDesktop {
+        request: DesktopRequest,
+        allow: bool,
+    },
+    AllowDesktop {
+        fingerprint: String,
+        role: Role,
+    },
+    ForgetDesktop {
+        fingerprint: String,
+    },
+    InvitePhone,
+    RevokeInvites,
+    RemovePhone {
+        device: String,
+    },
+    ChooseLogin {
+        agent: String,
+        mode: String,
+    },
+    Tools {
+        agent: String,
+    },
+    Tool {
+        agent: String,
+        name: String,
+        arguments: Value,
+    },
+    View,
+    Watch,
+    Shutdown,
+    Keyed {
+        key: String,
+        request: Box<LocalRequest>,
+    },
+    Records {
+        scope: String,
+    },
+    AddProject {
+        folder: String,
+        goal: String,
+    },
+    RemoveProject {
+        project: u64,
+    },
+    EditProject {
+        project: u64,
+        edit: ProjectEdit,
+    },
+    SelectModel {
+        slot: String,
+        harness: Value,
+        model: Value,
+    },
+    EditRule {
+        rule: u64,
+        edit: RuleEdit,
+    },
+    RemoveRule {
+        rule: u64,
+    },
+    EnableRunbook {
+        project: u64,
+        name: String,
+        enabled: bool,
+    },
+    ApproveProposal {
+        name: String,
+        wording: Option<String>,
+    },
+    DismissProposal {
+        name: String,
+    },
+    RemoveJob {
+        scope: String,
+        pid: u32,
+    },
+    Follow {
+        target: NavigationTarget,
+        task: String,
+        notice: String,
+    },
+    Revoke {
+        node: String,
+    },
+    SaveSecret {
+        name: String,
+        use_note: String,
+    },
+    RemoveSecret {
+        name: String,
+    },
+    ChangeAccount {
+        identity: String,
+        change: AccountAction,
+    },
+    EnableIntegration {
+        name: String,
+        enabled: bool,
+    },
+    EnableAction {
+        name: String,
+        action: String,
+        enabled: bool,
+    },
+    RemoveIntegration {
+        name: String,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AccountAction {
+    Activate,
+    Pause,
+    Disconnect,
+    FirstMate,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+pub enum ProjectEdit {
+    Name(String),
+    Tag(String),
+    Rigor(usize),
+    CostLimit(usize),
+    Delivery(usize),
+    Autonomy(usize),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+pub enum RuleEdit {
+    Approve(String),
+    What(String),
+    Draft {
+        when: String,
+        what: String,
+        only_if: String,
+        minutes: u16,
+    },
+    Frequency(String),
+    Zone(String),
+    Project(Option<u64>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+pub enum LocalReply {
+    Cloud(Box<CloudView>),
+    CloudPlan(MovePlan),
+    Migration(MoveStatus),
+    Identity(IdentityView),
+    Sync(SyncState),
+    RecoveryPreview(Preview),
+    Restored(u64),
+    Inventory(InventoryView),
+    Setup(SessionView),
+    Health(HealthView),
+    History(HistoryPage),
+    Maintenance(Decision),
+    Pending(Id),
+    System1(Snapshot),
+    System1Conflict(Snapshot),
+    System1Hook(HookResult),
+    System1Page(Page),
+    Done,
+    Accepted { task: String },
+    View(Box<LocalView>),
+    Tools(Vec<String>),
+    Output(Value),
+    Refused { reason: String },
+    Records { records: Vec<Value> },
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LocalView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<Box<CloudView>>,
+    pub selected: NavigationTarget,
+    pub mates: Vec<MateView>,
+    pub cards: Vec<CardView>,
+    pub notices: Vec<NoticeView>,
+    pub runs: Vec<RunView>,
+    pub approvals: Vec<ApprovalView>,
+    pub turns: Vec<TurnView>,
+    pub decisions: Vec<DecisionView>,
+    pub logins: Vec<LoginView>,
+    pub machines: Vec<MachineView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MachineView {
+    pub name: String,
+    pub drivers: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MateView {
+    pub id: String,
+    pub target: NavigationTarget,
+    pub name: String,
+    pub login_mode: String,
+    pub draft: Option<String>,
+    pub history: Vec<String>,
+    pub crew: Vec<CrewView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CrewStatus {
+    Queued,
+    Asking,
+    Working,
+    Landed,
+    Failed,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CrewView {
+    pub task: String,
+    pub title: String,
+    pub status: CrewStatus,
+    pub note: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CardKind {
+    Question,
+    Approval,
+    Outcome,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CardView {
+    pub id: String,
+    pub task: String,
+    pub kind: CardKind,
+    pub lead: String,
+    pub update: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NoticeView {
+    pub id: String,
+    pub task: String,
+    pub mate: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunView {
+    pub task: String,
+    pub status: CrewStatus,
+    pub detail: String,
+    pub account: String,
+    pub provider: String,
+    pub started: u64,
+    pub ended: u64,
+    pub tools: usize,
+    pub tool_limit: usize,
+    pub tools_held: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RecoveryView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryView {
+    pub confirmed_at: Option<u64>,
+    pub behind_ms: u64,
+    pub lag_ms: Option<u64>,
+    pub misses: u64,
+    pub restored_from: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ApprovalView {
+    pub id: String,
+    pub task: String,
+    pub summary: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TurnView {
+    pub task: String,
+    pub message: String,
+    pub tokens: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DecisionView {
+    pub card: String,
+    pub update: String,
+    pub answer: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LoginView {
+    pub account: String,
+    pub harness: String,
+    pub system: bool,
+    pub used_percent: Option<u8>,
+}
+
+impl LocalRequest {
+    #[must_use]
+    pub fn keyed(self, key: String) -> Self {
+        Self::Keyed {
+            key,
+            request: Box::new(self),
+        }
+    }
+    #[must_use]
+    pub fn is_cloud(&self) -> bool {
+        matches!(
+            self,
+            Self::CloudStatus(_)
+                | Self::PlanCloud(_)
+                | Self::ApplyCloud(_)
+                | Self::ResumeMove(_)
+                | Self::RollbackMove(_)
+                | Self::CleanupSource(_)
+                | Self::UpgradeService(_)
+                | Self::SignIn(_)
+                | Self::ApproveDevice(_)
+                | Self::RevokeDevice(_)
+                | Self::SetSync(_)
+                | Self::RetrySync(_)
+                | Self::ResolveSync(_)
+                | Self::PreviewRestore(_)
+                | Self::ConfirmRestore(_)
+                | Self::ScanMachine(_)
+                | Self::EditInventory(_)
+                | Self::ConfigureInventory(_)
+                | Self::StartSetup(_)
+                | Self::ResumeSetup(_)
+                | Self::RollbackSetup(_)
+                | Self::DeviceHealth(_)
+                | Self::DeviceHistory(_)
+                | Self::SetPower(_)
+                | Self::Maintain(_)
+                | Self::QueueMobile(_)
+        )
+    }
+}

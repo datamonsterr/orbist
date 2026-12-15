@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Settings — Devices</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+body{margin:0;background:#05070d}*{box-sizing:border-box}svg{fill:none;stroke-linecap:round;stroke-linejoin:round}
+.ml{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0}
+.kc{font:500 10.5px 'JetBrains Mono',monospace;color:#98a4bd;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+.mono{font-family:'JetBrains Mono',monospace}.sc{display:flex;flex-direction:column;gap:10px}.c2{flex:1;display:flex;flex-direction:column;gap:2px}
+.ib{width:32px;height:32px;display:grid;place-items:center;border:0;background:none;color:#98a4bd;border-radius:6px;cursor:pointer}.ib:hover{background:#161c30;color:#e9eef8}
+.tab{height:32px;display:flex;align-items:center;gap:10px;padding:0 10px;border:0;border-radius:6px;background:none;color:#7a86a0;font:500 13.5px 'Space Grotesk';cursor:pointer;text-align:start;width:100%}.tab:hover{color:#98a4bd;background:#0a0e18}
+.box{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px;display:flex;flex-direction:column}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}.row+.row{border-top:1px solid rgba(150,180,255,.10)}
+.sw{width:34px;height:20px;border-radius:999px;border:1px solid;display:flex;align-items:center;padding:0 2px;cursor:pointer;flex:none}
+.seg{display:flex;padding:2px;border:1px solid rgba(150,180,255,.16);border-radius:8px;gap:2px}.seg button{height:26px;padding:0 10px;border:0;border-radius:6px;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer}
+.btn{height:30px;padding:0 12px;border-radius:8px;border:1px solid rgba(150,180,255,.2);background:none;color:#e9eef8;font:500 12.5px 'Space Grotesk';display:flex;align-items:center;gap:6px;cursor:pointer}.btn:hover{background:#161c30}
+.lnk{border:0;background:none;color:#98a4bd;font:500 12.5px 'Space Grotesk';cursor:pointer;display:flex;align-items:center;gap:4px;padding:0}.lnk:hover{color:#e9eef8}
+.chip{display:flex;align-items:center;gap:8px;height:40px;padding:0 12px;border:1px solid rgba(150,180,255,.14);border-radius:10px;background:#0a0e18;color:#e9eef8;font:500 13px 'Space Grotesk';cursor:pointer;text-align:start}.chip:hover{background:#161c30}
+.tab:focus-visible,.sw:focus-visible,.btn:focus-visible,.lnk:focus-visible,.chip:focus-visible,.ib:focus-visible,.seg button:focus-visible{outline:none;box-shadow:0 0 0 1px rgba(150,180,255,.24),0 0 12px rgba(127,220,255,.35)}
+
+</style>
+</helmet>
+<div style="width: 1280px; min-height: 1580px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+  <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
+    <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
+    <span class="kc">Esc</span>
+    <div style="flex: 1"></div>
+    <button class="ib" aria-label="Minimize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M5 12h14"></path></svg></button>
+    <button class="ib" aria-label="Maximize"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg></button>
+    <button class="ib" aria-label="Close"><svg width="12" height="12" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"></path></svg></button>
+  </div>
+
+  <div style="flex: 1; display: flex; gap: 40px; padding: 32px 48px 48px; justify-content: center">
+    <nav style="width: 208px; flex: none; display: flex; flex-direction: column; gap: 18px" aria-label="Settings tabs">
+      <button style="height: 34px; border-radius: 10px; border: 1px solid rgba(150,180,255,.16); background: #0a0e18; color: #7a86a0; font: 400 13px 'Space Grotesk'; display: flex; align-items: center; gap: 8px; padding: 0 10px; cursor: text; text-align: start"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M20 20l-3.5-3.5"></path></svg><span style="flex: 1">Find a setting</span><span class="kc">/</span></button>
+      <sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+        <div style="display: flex; flex-direction: column; gap: 2px">
+          <span class="ml" style="padding: 0 10px 6px; color: {{g.nc}}">{{g.name}}</span>
+          <sc-for list="{{g.tabs}}" as="t" hint-placeholder-count="3">
+            <button class="tab" style="color: {{t.fg}}; background: {{t.bg}}" aria-current="{{t.cur}}"><svg width="16" height="16" viewBox="0 0 24 24" stroke="{{t.ic}}" stroke-width="1.5" aria-hidden="true"><path d="{{t.d}}"></path></svg><span style="flex: 1">{{t.name}}</span><sc-if value="{{t.badge}}" hint-placeholder-val="{{ true }}"><span style="width: 6px; height: 6px; border-radius: 50%; background: #ffa257"></span></sc-if></button>
+          </sc-for>
+        </div>
+      </sc-for>
+    </nav>
+
+    <main style="width: 760px; display: flex; flex-direction: column; gap: 28px">
+      <div style="display: flex; flex-direction: column; gap: 6px">
+        <h1 style="margin: 0; font-size: 28px; font-weight: 400; letter-spacing: -0.01em">{{title}}</h1>
+        <span style="font-size: 13px; color: #7a86a0">{{lede}}</span>
+      </div>
+      <sc-if value="{{hasNotice}}" hint-placeholder-val="{{ true }}">
+        <button style="display: flex; align-items: center; gap: 12px; padding: 12px 16px; border-radius: 12px; border: 1px solid rgba(150,180,255,.14); background: none; color: #98a4bd; font: 400 13px 'Space Grotesk'; cursor: pointer; text-align: start"><svg width="16" height="16" viewBox="0 0 24 24" stroke="{{notice.ic}}" stroke-width="1.5" aria-hidden="true"><path d="{{notice.d}}"></path></svg><span style="flex: 1">{{notice.text}}</span><span style="font: 400 11.5px 'JetBrains Mono',monospace; color: #7a86a0">{{notice.meta}}</span><svg width="12" height="12" viewBox="0 0 24 24" stroke="#7a86a0" stroke-width="1.8" aria-hidden="true"><path d="M9 6l6 6-6 6"></path></svg></button>
+      </sc-if>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Your first mates</span>
+        <div class="box">
+          <sc-for list="{{mates}}" as="m" hint-placeholder-count="3">
+            <div class="row">
+              <svg width="30" height="30" viewBox="0 0 30 30" stroke="{{m.c}}" stroke-width="1.2" aria-hidden="true"><rect x="4" y="4" width="22" height="22" rx="2"></rect><rect x="10" y="10" width="10" height="10" rx="1"></rect><path d="M4 4l6 6M26 4l-6 6M4 26l6-6M26 26l-6-6"></path></svg>
+              <div class="c2"><span style="font-size: 14px">{{m.name}}</span><span class="mono" style="font-size: 11.5px; color: #7a86a0">{{m.where}}</span></div>
+              <button class="btn" style="color: {{m.fg}}; border-color: {{m.bd}}">{{m.act}}</button>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Your devices</span>
+        <div class="box">
+          <svg viewBox="0 0 760 250" style="display: block; width: 100%; height: 250px; border-bottom: 1px solid rgba(150,180,255,.10)" role="img" aria-label="Device layout: this computer in the centre joined to three computers and a phone; one updating at 42 percent">
+          <g stroke="rgba(150,180,255,.22)" fill="none"><path d="M380 125L140 62M380 125L140 190M380 125L620 190"></path><path d="M380 125L620 62" stroke-dasharray="3 5" stroke-opacity=".6"></path></g>
+          <circle cx="380" cy="125" r="34" fill="rgba(127,220,255,.10)" stroke="#7fdcff" stroke-opacity=".4"></circle>
+          <rect x="358" y="109" width="44" height="29" rx="4" fill="#0f1424" stroke="#7fdcff" stroke-width="1.5"></rect><path d="M370 146h20M380 138v8" stroke="#7fdcff"></path>
+          <text x="380" y="182" font-size="10" fill="#e9eef8" text-anchor="middle">this computer</text>
+          <rect x="120" y="43" width="40" height="26" rx="4" fill="#0f1424" stroke="#98a4bd"></rect><path d="M132 74h16M140 69v5" stroke="#98a4bd"></path><text x="140" y="98" font-size="10" fill="#98a4bd" text-anchor="middle">studio-mac</text><circle cx="176" cy="44" r="4" fill="#98a4bd"></circle><rect x="120" y="171" width="40" height="26" rx="4" fill="#0f1424" stroke="#98a4bd"></rect><path d="M132 202h16M140 197v5" stroke="#98a4bd"></path><text x="140" y="238" font-size="10" fill="#98a4bd" text-anchor="middle">home-server</text><circle cx="140" cy="190" r="34" fill="none" stroke="rgba(150,180,255,.2)" stroke-width="2.5"></circle><circle cx="140" cy="190" r="34" fill="none" stroke="#ffa257" stroke-width="2.5" stroke-linecap="round" stroke-dasharray="90 214" transform="rotate(-90 140 190)"></circle><text x="196" y="186" font-size="10" fill="#ffa257">Updating 42%</text>
+          <rect x="600" y="43" width="40" height="26" rx="4" fill="#0f1424" stroke="#98a4bd"></rect><path d="M612 74h16M620 69v5" stroke="#98a4bd"></path><text x="620" y="98" font-size="10" fill="#98a4bd" text-anchor="middle">laptop</text><circle cx="656" cy="44" r="4" fill="#5d6884"></circle><rect x="609" y="171" width="22" height="38" rx="5" fill="#0f1424" stroke="#98a4bd"></rect><path d="M617 203h6" stroke="#5d6884"></path><text x="620" y="226" font-size="10" fill="#98a4bd" text-anchor="middle">iPhone</text><circle cx="640" cy="172" r="4" fill="#98a4bd"></circle></svg>
+          <sc-for list="{{devs}}" as="d" hint-placeholder-count="3">
+            <div class="row" style="position: relative">
+              <svg width="18" height="18" viewBox="0 0 24 24" stroke="#98a4bd" stroke-width="1.5" aria-hidden="true" ><path d="M3 4h18v12H3zM8 20h8M12 16v4"></path></svg>
+              <div style="flex: 1; display: flex; align-items: baseline; gap: 10px"><span style="font-size: 14px">{{d.name}}</span><span style="font-size: 12px; color: #7a86a0">{{d.tag}}</span></div>
+              <span class="mono" style="font-size: 12px; color: #7a86a0">{{d.addr}}</span>
+              <span style="display: flex; align-items: center; gap: 8px; width: 120px; font: 400 12px 'JetBrains Mono',monospace; color: {{d.sc}}"><span style="width: 6px; height: 6px; border-radius: 50%; background: {{d.sc}}"></span>{{d.status}}</span>
+              <button class="ib" aria-label="More for {{d.name}}" onClick="{{d.menu}}"><svg width="16" height="16" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true" ><path d="M5 12h.01M12 12h.01M19 12h.01"></path></svg></button>
+              <sc-if value="{{d.open}}" hint-placeholder-val="{{ true }}">
+                <div style="position: absolute; right: 16px; top: 46px; z-index: 2; width: 190px; padding: 4px; border-radius: 10px; border: 1px solid rgba(150,180,255,.2); background: #0f1424; display: flex; flex-direction: column">
+                  <sc-for list="{{d.items}}" as="i" hint-placeholder-count="3"><button class="tab" style="color: {{i.fg}}; height: 30px">{{i.name}}</button></sc-for>
+                </div>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+      <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px">
+        <button class="chip" style="height: 104px; gap: 14px; padding: 0 20px"><svg width="28" height="28" viewBox="0 0 24 24" stroke="#98a4bd" stroke-width="1.5" aria-hidden="true" ><path d="M3 4h18v12H3zM8 20h8M12 16v4"></path></svg><span style="flex: 1; font-size: 15px">Add a computer</span></button>
+        <div class="chip" style="min-height: 104px; gap: 14px; padding: 14px 14px 14px 20px"><svg width="76" height="76" viewBox="-1 -1 15 15" aria-label="QR code placeholder" role="img" style="border-radius: 6px; background: #e9eef8; padding: 0"><path d="M5 0h1v1h-1zM6 0h1v1h-1zM5 1h1v1h-1zM7 1h1v1h-1zM5 2h1v1h-1zM7 2h1v1h-1zM5 3h1v1h-1zM6 3h1v1h-1zM7 3h1v1h-1zM5 4h1v1h-1zM7 4h1v1h-1zM0 5h1v1h-1zM4 5h1v1h-1zM6 5h1v1h-1zM8 5h1v1h-1zM9 5h1v1h-1zM10 5h1v1h-1zM11 5h1v1h-1zM0 6h1v1h-1zM3 6h1v1h-1zM5 6h1v1h-1zM6 6h1v1h-1zM7 6h1v1h-1zM9 6h1v1h-1zM10 6h1v1h-1zM12 6h1v1h-1zM0 7h1v1h-1zM3 7h1v1h-1zM8 7h1v1h-1zM10 7h1v1h-1zM11 7h1v1h-1zM5 8h1v1h-1zM6 8h1v1h-1zM7 8h1v1h-1zM12 8h1v1h-1zM8 9h1v1h-1zM11 9h1v1h-1zM5 10h1v1h-1zM10 10h1v1h-1zM11 10h1v1h-1zM5 11h1v1h-1zM6 11h1v1h-1zM7 11h1v1h-1zM8 11h1v1h-1zM9 11h1v1h-1zM11 11h1v1h-1zM12 11h1v1h-1zM5 12h1v1h-1zM7 12h1v1h-1zM8 12h1v1h-1z" fill="#05070d"></path><g fill="none" stroke="#05070d" stroke-width="1"><rect x=".5" y=".5" width="4" height="4"></rect><rect x="8.5" y=".5" width="4" height="4"></rect><rect x=".5" y="8.5" width="4" height="4"></rect></g><g fill="#05070d"><rect x="2" y="2" width="1" height="1"></rect><rect x="10" y="2" width="1" height="1"></rect><rect x="2" y="10" width="1" height="1"></rect></g></svg><span style="flex: 1; display: flex; flex-direction: column; gap: 8px; text-align: start"><span style="font-size: 14px">Add a phone</span><span style="font-size: 12px; color: #7a86a0">Expires in 10 min</span><span class="mono" style="font-size: 12px; color: #7a86a0">100.64.0.1:47624</span><span style="display: flex; flex-wrap: wrap; gap: 8px"><button class="chip" style="height: 30px; padding: 0 12px; font-size: 12.5px">Copy link<kbd style="margin-inline-start: 8px; font: 500 10.5px 'JetBrains Mono', monospace; border: 1px solid #95b3ff55; border-radius: 4px; padding: 1px 5px; color: #98a4bd">Alt+C</kbd></button><button class="chip" style="height: 30px; padding: 0 12px; font-size: 12.5px">New code<kbd style="margin-inline-start: 8px; font: 500 10.5px 'JetBrains Mono', monospace; border: 1px solid #95b3ff55; border-radius: 4px; padding: 1px 5px; color: #98a4bd">Alt+N</kbd></button><button class="chip" style="height: 30px; padding: 0 12px; font-size: 12.5px; color: #ff7967">Revoke<kbd style="margin-inline-start: 8px; font: 500 10.5px 'JetBrains Mono', monospace; border: 1px solid #95b3ff55; border-radius: 4px; padding: 1px 5px; color: #98a4bd">Alt+X</kbd></button></span></span></div>
+      </div>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Connections from other devices</span>
+        <div class="box">
+          <sc-for list="{{addrs}}" as="a" hint-placeholder-count="3">
+            <div class="row"><span class="mono" style="flex: 1; font-size: 13px">{{a.addr}}</span><span style="font-size: 12px; color: #7a86a0">{{a.note}}</span><button class="ib" aria-label="Remove {{a.addr}}"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.5" aria-hidden="true" ><path d="M6 6l12 12M18 6L6 18"></path></svg></button></div>
+          </sc-for>
+        </div>
+      </section>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">Tailscale on this computer</span>
+        <div class="box"><div class="row"><span style="flex: 1; font-size: 14px">Connected</span><span class="mono" style="font-size: 12px; color: #98a4bd">100.64.0.3</span><span style="width: 8px; height: 8px; border-radius: 50%; background: #98a4bd"></span></div></div>
+      </section>
+    </main>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1580}}'>
+class Component extends DCLogic {
+  constructor(p) { super(p); this.state = { menu: 'home-server' }; }
+  renderVals() {
+    const ACTIVE = 'Devices';
+    const I = {
+      general: 'M4 7h10M18 7h2M4 17h4M12 17h8M16 5v4M10 15v4', appearance: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z',
+      keyboard: 'M3 6h18v12H3zM7 10h.01M11 10h.01M15 10h.01M7 14h10', panels: 'M3 5h18v14H3zM9 5v14M15 5v14',
+      projects: 'M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z',
+      intelligence: 'M12 3l2 6 6 3-6 3-2 6-2-6-6-3 6-3z',
+      runbooks: 'M5 4h11a3 3 0 0 1 3 3v13H8a3 3 0 0 1-3-3zM5 17a3 3 0 0 1 3-3h11', automation: 'M21 12a9 9 0 1 1-3-6.7M21 4v5h-5',
+      integrations: 'M9 3v5M15 3v5M6 8h12v3a6 6 0 0 1-12 0zM12 17v4', secrets: 'M8 11a4 4 0 1 0 0 8a4 4 0 1 0 0-8zM11 13l9-9M17 7l3 3',
+      devices: 'M2 5h14v10H2zM6 19h6M9 15v4M18 8h4v12h-4z', usage: 'M4 20V11M10 20V5M16 20v-6M2 20h20',
+      observe: 'M9 3h6M10 3v6L4 19a1.5 1.5 0 0 0 1.3 2h13.4a1.5 1.5 0 0 0 1.3-2L14 9V3',
+    };
+    const GROUPS = [
+      ['You', [['General', 'general'], ['Appearance', 'appearance'], ['Keyboard', 'keyboard'], ['Panels', 'panels']]],
+      ['Work', [['Projects', 'projects'], ['Intelligence', 'intelligence'], ['Runbooks', 'runbooks'], ['Automation', 'automation']]],
+      ['Connections', [['Integrations', 'integrations'], ['Secrets', 'secrets'], ['Devices', 'devices']]],
+      ['Records', [['Usage', 'usage']]],
+      ['Developer', [['Observe', 'observe']]]
+    ];
+    const groups = GROUPS.map(([name, tabs]) => ({ name, nc: name === 'Developer' ? '#5d6884' : '#7a86a0', tabs: tabs.map(([n, k]) => {
+      const on = n === ACTIVE, dim = name === 'Developer';
+      return { name: n, d: I[k], cur: on ? 'page' : 'false', fg: on ? '#e9eef8' : dim ? '#5d6884' : '#7a86a0', bg: on ? '#0f1424' : 'transparent', ic: on ? '#7fdcff' : dim ? '#5d6884' : '#7a86a0', badge: n === 'Devices' };
+    }) }));
+    const st = this.state;
+
+    const mates = [['Studio first mate', 'this computer', 'Leave', 1], ['Home first mate', 'home-server', 'Take over', 0], ['Travel first mate', 'laptop', 'Switch', 0]].map(([name, where, act, on]) => ({ name, where, act, c: on ? '#7fdcff' : '#98a4bd', fg: on ? '#98a4bd' : '#e9eef8', bd: 'rgba(150,180,255,.2)' }));
+    const D = [['dat-desktop', 'this computer', 'localhost', 'Up to date', '#98a4bd'], ['studio-mac', '', 'studio.local', 'Up to date', '#98a4bd'], ['home-server', '', '100.64.0.7', 'Updating 42%', '#ffa257'], ['laptop', '', '100.64.0.12', 'Away', '#5d6884'], ['iPhone', 'phone', 'paired', 'Up to date', '#98a4bd']];
+    const devs = D.map(([name, tag, addr, status, sc]) => ({ name, tag, addr, status, sc, open: st.menu === name,
+      menu: () => this.setState({ menu: st.menu === name ? '' : name }),
+      items: [['Update app', '#e9eef8'], ['Restart Orbist', '#e9eef8'], ['Rename', '#e9eef8'], ['Change address', '#e9eef8'], ['Remove', '#ff6b52']].map(([n, fg]) => ({ name: n, fg })) }));
+    const out = { mates, devs, addrs: [{ addr: '100.64.0.21:7421', note: 'added 3d ago' }, { addr: 'office-nuc.tail.ts.net', note: 'added 2w ago' }],
+      hasNotice: true, notice: { d: 'M12 3v12M7 10l5 5 5-5M5 20h14', ic: '#ffa257', text: 'An update waits on home-server', meta: '0.8.20' } };
+    return { groups, title: 'Devices', lede: 'Where your first mates live and which devices reach them.', ...out };
+  }
+}
+</script>
+</body>
+</html>

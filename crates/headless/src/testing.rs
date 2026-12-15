@@ -1,0 +1,263 @@
+use std::{
+    io,
+    net::{Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
+    sync::{Arc, mpsc::channel},
+    thread::{self, JoinHandle},
+};
+
+use orbist_engine::execution::Programs;
+use orbist_fleet::Coordinator;
+use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+use orbist_store::Store;
+use tokio::sync::mpsc;
+
+#[cfg(all(test, unix))]
+use crate::phone::{Posting, Whois};
+use crate::staged::Staged;
+use crate::{local, phone, phone::Gate, run, service::Service};
+
+struct Phones {
+    eager: bool,
+    gate: Gate,
+}
+
+impl Default for Phones {
+    fn default() -> Self {
+        Self {
+            eager: false,
+            gate: Gate {
+                listen: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+                tailnet: Ipv4Addr::LOCALHOST.into(),
+                whois: Arc::new(|_| Box::pin(async { None })),
+                relay: None,
+                announce: false,
+            },
+        }
+    }
+}
+
+use phone::Job;
+
+type Ready = std::sync::mpsc::Sender<io::Result<Option<SocketAddr>>>;
+
+pub struct Embedded {
+    jobs: Option<mpsc::UnboundedSender<Job>>,
+    thread: Option<JoinHandle<()>>,
+}
+
+async fn serve(
+    directory: PathBuf,
+    programs: Programs,
+    mut jobs: mpsc::UnboundedReceiver<Job>,
+    phones: Phones,
+    ready: Ready,
+    cloud: crate::CloudRuntime,
+) -> io::Result<()> {
+    let identity = PeerIdentity {
+        node_key: NodeKey("loopback-embedded".to_owned()),
+        tailnet_id: TailnetId("local".to_owned()),
+        device_name: "embedded".to_owned(),
+    };
+    let store = Store::open(&directory.join("orbist.redb")).map_err(io::Error::other)?;
+    let store = Staged::new(store);
+    let batch = store.batch();
+    let address = SocketAddr::from(([127, 0, 0, 1], 0));
+    let mut home = Coordinator::restore(identity, address, store).map_err(io::Error::other)?;
+    let actions = run::actions(&[], &directory).map_err(io::Error::other)?;
+    let (mut service, mut reports) = Service::start(
+        &mut home,
+        directory.clone(),
+        programs,
+        actions,
+        batch,
+        cloud,
+    )
+    .map_err(io::Error::other)?;
+    let (_callers, mut calls) = local::listen(&directory, service.views())?;
+    let gate = phones.gate;
+    let mut calling = None;
+    if phones.eager || phone::wanted(&home) {
+        calling = Some(gate.open(&directory, &mut service).await?);
+    }
+    let door = service.door().map(|door| door.address);
+    ready.send(Ok(door)).ok();
+    loop {
+        tokio::select! {
+            job = jobs.recv() => match job {
+                Some(job) => job(&mut home, &mut service),
+                None => return Ok(()),
+            },
+            Some(job) = phone::next(&mut calling) => job(&mut home, &mut service),
+            Some((request, reply)) = calls.recv() => {
+                if calling.is_none() {
+                    calling = gate.open_on_request(&directory, &mut service, &request).await;
+                }
+                service.handle(&mut home, request, reply);
+                continue;
+            }
+            Some(report) = reports.recv() => service.take(&mut home, report),
+        }
+        service.advance(&mut home);
+    }
+}
+
+fn not_started(reason: &str) -> io::Error {
+    io::Error::other(format!("the embedded service did not start: {reason}"))
+}
+
+impl Embedded {
+    pub fn start(directory: &Path, programs: Programs) -> io::Result<Self> {
+        Self::start_with_cloud(directory, programs, crate::CloudRuntime::default())
+    }
+
+    pub fn start_with_cloud(
+        directory: &Path,
+        programs: Programs,
+        cloud: crate::CloudRuntime,
+    ) -> io::Result<Self> {
+        Self::launch(directory, programs, Phones::default(), cloud).map(|(service, _)| service)
+    }
+
+    #[cfg(all(test, unix))]
+    pub(crate) fn start_with_phone(
+        directory: &Path,
+        programs: Programs,
+        whois: Whois,
+        relay: Option<Posting>,
+    ) -> io::Result<(Self, SocketAddr)> {
+        let mut phones = Phones {
+            eager: true,
+            ..Phones::default()
+        };
+        phones.gate.whois = whois;
+        phones.gate.relay = relay;
+        phones.gate.announce = true;
+        let (service, door) =
+            Self::launch(directory, programs, phones, crate::CloudRuntime::default())?;
+        let door = door.ok_or_else(|| io::Error::other("no phone listener"))?;
+        Ok((service, door))
+    }
+
+    fn launch(
+        directory: &Path,
+        programs: Programs,
+        phones: Phones,
+        cloud: crate::CloudRuntime,
+    ) -> io::Result<(Self, Option<SocketAddr>)> {
+        std::fs::create_dir_all(directory)?;
+        let directory = directory.to_owned();
+        let (jobs, received) = mpsc::unbounded_channel();
+        let (ready, started) = channel();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()?;
+        let failed = ready.clone();
+        let thread = thread::spawn(move || {
+            if let Err(error) =
+                runtime.block_on(serve(directory, programs, received, phones, ready, cloud))
+                && let Err(unsent) = failed.send(Err(error))
+                && let Err(error) = unsent.0
+            {
+                eprintln!("embedded service: {error}");
+            }
+        });
+        let door = match started.recv() {
+            Ok(Ok(door)) => door,
+            Ok(Err(error)) => return Err(not_started(&error.to_string())),
+            Err(_) => return Err(not_started("its thread panicked")),
+        };
+        let service = Self {
+            jobs: Some(jobs),
+            thread: Some(thread),
+        };
+        Ok((service, door))
+    }
+
+    pub fn run<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Coordinator) -> T + Send + 'static,
+    ) -> Option<T> {
+        self.run_with_service(move |home, _| job(home))
+    }
+
+    pub(crate) fn run_with_service<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Coordinator, &mut Service) -> T + Send + 'static,
+    ) -> Option<T> {
+        let (answer, answered) = channel();
+        self.jobs
+            .as_ref()?
+            .send(Box::new(move |home, service| {
+                answer.send(job(home, service)).ok();
+            }))
+            .ok()?;
+        answered.recv().ok()
+    }
+}
+
+impl Drop for Embedded {
+    fn drop(&mut self) {
+        self.jobs.take();
+        if let Some(thread) = self.thread.take() {
+            thread.join().ok();
+        }
+    }
+}
+
+pub fn prompt_hook(
+    home: &mut Coordinator,
+    data: &Path,
+    harness: &str,
+    input: &[u8],
+) -> Option<serde_json::Value> {
+    let event = crate::standalone::decode(harness, "UserPromptSubmit", input)?;
+    let orbist_protocol::LocalReply::System1Hook(result) =
+        crate::system1::Deliveries::default().hook(home, data, &event)
+    else {
+        return None;
+    };
+    crate::standalone::encode(&event, result)
+}
+
+pub fn discovery(
+    home: &mut Coordinator,
+    actions: &orbist_engine::execution::ToolServer,
+    mut launch: orbist_system1::HookEvent,
+    line: &str,
+) -> Option<String> {
+    let mut sessions = crate::proxy_service::Proxies::default();
+    sessions.handle(home, actions, &launch)?;
+    launch.event = "policy".into();
+    match sessions.handle(home, actions, &launch)? {
+        orbist_protocol::LocalReply::Done => Some(line.into()),
+        orbist_protocol::LocalReply::Output(value) => {
+            let policy = serde_json::from_value(value).ok()?;
+            Some(
+                crate::proxy::reduce(line, &serde_json::from_str(line).ok()?, &policy)
+                    .unwrap_or_else(|| line.into()),
+            )
+        }
+        _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_service_that_cannot_start_says_why() {
+        let folder = tempfile::tempdir().unwrap();
+        std::fs::write(folder.path().join("orbist.redb"), b"invalid database").unwrap();
+        let refused = Embedded::start(folder.path(), Programs::none())
+            .err()
+            .unwrap()
+            .to_string();
+        assert!(
+            refused.starts_with("the embedded service did not start: ")
+                && refused.contains("Not a redb database: magic number mismatch"),
+            "{refused}"
+        );
+    }
+}

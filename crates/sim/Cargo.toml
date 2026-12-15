@@ -1,0 +1,34 @@
+[package]
+name = "orbist-sim"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+orbist-domain = { path = "../domain" }
+orbist-engine = { path = "../engine" }
+orbist-fleet = { path = "../fleet" }
+orbist-net = { path = "../net" }
+orbist-policy = { path = "../policy" }
+orbist-protocol = { path = "../protocol" }
+secrecy = "0.10"
+orbist-store = { path = "../store" }
+serde_json = "1"
+sha2 = "0.11"
+thiserror = "2"
+
+[dev-dependencies]
+orbist-routing = { path = "../routing" }
+orbist-system1 = { path = "../system1" }
+orbist-headless = { path = "../headless", features = ["testing"] }
+anyhow = "1"
+aws-lc-rs = "1"
+orbist-cloud = { path = "../cloud" }
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt", "test-util"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+orbist-mobile = { path = "../mobile" }

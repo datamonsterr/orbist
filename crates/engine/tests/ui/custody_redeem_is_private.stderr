@@ -1,0 +1,16 @@
+error[E0624]: method `redeem` is private
+ --> tests/ui/custody_redeem_is_private.rs:4:30
+  |
+4 |       let _redeem = Custodian::redeem;
+  |                                ^^^^^^ private method
+  |
+ ::: src/execution/custody.rs
+  |
+  | /     pub(super) fn redeem(
+  | |         &mut self,
+  | |         home: &Coordinator,
+  | |         peer: &PeerIdentity,
+... |
+  | |         now: Timestamp,
+  | |     ) -> Result<&SecretString, CustodyError> {
+  | |____________________________________________- private method defined here

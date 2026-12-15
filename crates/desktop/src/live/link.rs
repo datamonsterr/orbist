@@ -1,0 +1,581 @@
+use std::{
+    io::{self, Read, Write},
+    os::unix::net::UnixStream,
+    path::{Path, PathBuf},
+    sync::{
+        Arc, Mutex, MutexGuard, PoisonError,
+        mpsc::{Receiver, RecvTimeoutError, Sender, channel},
+    },
+    thread,
+    time::{Duration, Instant},
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use orbist_domain::projects::NavigationTarget;
+use orbist_fleet::{Durable, ReplicaError};
+use orbist_protocol::{LocalReply, LocalRequest, LocalView};
+use orbist_store::{Change, Record, Scope};
+use orbist_system1::{Scope as System1Scope, Snapshot as System1Snapshot};
+
+use super::outbox::Outbox;
+
+pub(super) const SOCKET: &str = "local.sock";
+const PATIENCE: Duration = Duration::from_secs(35);
+const TICK: Duration = Duration::from_secs(2);
+const FIRST_WAIT: Duration = Duration::from_millis(500);
+const LONGEST_WAIT: Duration = Duration::from_secs(30);
+const DRAIN: Duration = Duration::from_millis(500);
+const TRIES: u32 = 5;
+const LINGER: Duration = Duration::from_secs(5);
+
+pub struct Found {
+    pub directory: PathBuf,
+    pub fallback: Option<String>,
+    pub remote: bool,
+}
+
+pub type Start = Box<dyn FnMut() -> anyhow::Result<Found> + Send>;
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum State {
+    #[default]
+    Connecting,
+    Restarting,
+    Connected,
+    Lost,
+}
+
+#[derive(Clone)]
+pub(super) struct Failure {
+    pub error: String,
+    pub draft: Option<(String, String)>,
+    pub kept: Option<String>,
+}
+
+#[derive(Default)]
+pub(super) struct Mirror {
+    pub view: Option<LocalView>,
+    records: Vec<(Scope, Vec<Record>)>,
+    wanted: Vec<Scope>,
+    pub system1_scope: Option<System1Scope>,
+    pub system1: Option<System1Snapshot>,
+    pub state: State,
+    pub fallback: Option<String>,
+    pub remote: bool,
+    pub refused: Option<String>,
+    pub failures: Vec<Failure>,
+    pub version: u64,
+    pub invite: Option<(String, u64)>,
+    minutes: Option<u64>,
+}
+
+fn held(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
+    mirror.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn send(stream: &mut UnixStream, request: &LocalRequest) -> io::Result<()> {
+    let frame = serde_json::to_vec(request)?;
+    let length = u32::try_from(frame.len()).map_err(io::Error::other)?;
+    stream.write_all(&length.to_be_bytes())?;
+    stream.write_all(&frame)
+}
+
+fn receive(stream: &mut UnixStream) -> io::Result<LocalReply> {
+    let mut length = [0; 4];
+    stream.read_exact(&mut length)?;
+    let length = u64::from(u32::from_be_bytes(length));
+    let mut frame = Vec::new();
+    stream.take(length).read_to_end(&mut frame)?;
+    Ok(serde_json::from_slice(&frame)?)
+}
+
+fn call(socket: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
+    let mut stream = UnixStream::connect(socket)?;
+    stream.set_read_timeout(Some(PATIENCE))?;
+    stream.set_write_timeout(Some(PATIENCE))?;
+    send(&mut stream, request)?;
+    receive(&mut stream)
+}
+
+pub(super) fn stop(socket: &Path) {
+    let Ok(mut stream) = UnixStream::connect(socket) else {
+        return;
+    };
+    stream.set_read_timeout(Some(PATIENCE)).ok();
+    if send(&mut stream, &LocalRequest::Shutdown).is_ok() {
+        stream.read_to_end(&mut Vec::new()).ok();
+    }
+    let deadline = Instant::now() + LINGER;
+    while UnixStream::connect(socket).is_ok() && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+pub(super) fn answers(directory: &Path) -> bool {
+    UnixStream::connect(directory.join(SOCKET)).is_ok()
+}
+
+fn drawn(view: Option<&LocalView>) -> Option<LocalView> {
+    let mut view = view?.clone();
+    view.selected = NavigationTarget::Global;
+    view.mates.iter_mut().for_each(|mate| mate.draft = None);
+    Some(view)
+}
+
+fn kept(records: &[(Scope, Vec<Record>)]) -> Vec<&Record> {
+    records
+        .iter()
+        .flat_map(|(_, records)| records)
+        .filter(|record| !record.key.starts_with("view/") && !record.key.starts_with("draft/"))
+        .collect()
+}
+
+pub(super) fn minutes_left(expires: u64) -> Option<u64> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())?;
+    Some(expires.saturating_sub(now).div_ceil(60_000)).filter(|minutes| *minutes > 0)
+}
+
+fn invited(reply: &serde_json::Value) -> Option<(String, u64)> {
+    Some((
+        reply["link"].as_str()?.to_owned(),
+        reply["expires"].as_u64()?,
+    ))
+}
+
+fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
+    outbox.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+enum Job {
+    Changed,
+    Retry,
+    Rejoin(PathBuf),
+    Request(LocalRequest, Sender<Result<LocalReply, String>>),
+    Settle(Sender<()>),
+    Stop(Sender<()>),
+}
+
+struct Worker {
+    mirror: Arc<Mutex<Mirror>>,
+    jobs: Receiver<Job>,
+    sender: Sender<Job>,
+    start: Start,
+    outbox: Arc<Mutex<Outbox>>,
+    tries: u32,
+    socket: Option<PathBuf>,
+    wait: Duration,
+}
+
+impl Worker {
+    fn run(mut self) {
+        let mut pause = Duration::ZERO;
+        loop {
+            match self.jobs.recv_timeout(pause) {
+                Ok(Job::Retry) => self.restart(),
+                Ok(Job::Rejoin(own)) => {
+                    if self
+                        .socket
+                        .as_ref()
+                        .is_some_and(|socket| socket.parent() != Some(&own))
+                    {
+                        self.socket = None;
+                    }
+                    self.restart();
+                }
+                Ok(Job::Request(request, done)) => {
+                    let result = self.request(&request);
+                    done.send(result).ok();
+                    continue;
+                }
+                Ok(Job::Settle(done)) => {
+                    pause = self.step();
+                    done.send(()).ok();
+                    continue;
+                }
+                Ok(Job::Stop(done)) => {
+                    done.send(()).ok();
+                    return;
+                }
+                Ok(Job::Changed) => {
+                    pause = Duration::ZERO;
+                    continue;
+                }
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return,
+            }
+            pause = self.step();
+        }
+    }
+
+    fn request(&mut self, request: &LocalRequest) -> Result<LocalReply, String> {
+        let Some(socket) = self.socket.clone() else {
+            return Err(tr!("The Orbist service is not connected").to_owned());
+        };
+        match call(&socket, request) {
+            Ok(LocalReply::Refused { reason }) => Err(reason),
+            Ok(LocalReply::System1(snapshot) | LocalReply::System1Conflict(snapshot))
+                if matches!(request, LocalRequest::EditSystem1 { .. }) =>
+            {
+                let mut mirror = held(&self.mirror);
+                mirror.system1 = Some(snapshot);
+                mirror.version += 1;
+                Ok(LocalReply::Done)
+            }
+            Ok(_) if matches!(request, LocalRequest::EditSystem1 { .. }) => {
+                Err(tr!("The Orbist service sent an unexpected reply").to_owned())
+            }
+            Ok(reply) => {
+                if matches!(request, LocalRequest::Keyed { .. }) {
+                    self.sync().map_err(|error| error.to_string())?;
+                }
+                Ok(reply)
+            }
+            Err(error) => {
+                self.socket = None;
+                let mut mirror = held(&self.mirror);
+                if mirror.state != State::Lost {
+                    mirror.state = State::Lost;
+                    mirror.version += 1;
+                }
+                Err(error.to_string())
+            }
+        }
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        let Some(socket) = self.socket.clone() else {
+            return Ok(());
+        };
+        loop {
+            let Some(next) = queue(&self.outbox).first() else {
+                return Ok(());
+            };
+            let mut given_up = false;
+            let error = match call(&socket, &next.sent()) {
+                Ok(LocalReply::Refused { reason }) => Some(reason),
+                Ok(LocalReply::Output(output)) if next.request == LocalRequest::InvitePhone => {
+                    let mut mirror = held(&self.mirror);
+                    mirror.invite = invited(&output);
+                    mirror.version += 1;
+                    None
+                }
+                Ok(_) => None,
+                Err(error) => {
+                    self.tries += 1;
+                    if self.tries < TRIES {
+                        return Err(error);
+                    }
+                    given_up = !matches!(next.request, LocalRequest::Select { .. });
+                    Some(error.to_string())
+                }
+            };
+            self.tries = 0;
+            let refused_words = error.is_some() && next.draft.is_some();
+            if given_up || refused_words {
+                queue(&self.outbox).mark(&next.key, true);
+            } else {
+                queue(&self.outbox).remove(&next.key);
+            }
+            if let Some(error) = error {
+                eprintln!("The Orbist service refused a request: {error}");
+                let mut mirror = held(&self.mirror);
+                mirror.failures.push(Failure {
+                    error,
+                    draft: next.draft,
+                    kept: (refused_words && !given_up).then_some(next.key),
+                });
+                mirror.version += 1;
+            }
+        }
+    }
+
+    fn restart(&mut self) {
+        if let Some(socket) = self.socket.take() {
+            stop(&socket);
+        }
+        let mut mirror = held(&self.mirror);
+        mirror.state = State::Restarting;
+        mirror.fallback = None;
+        mirror.remote = false;
+        mirror.version += 1;
+    }
+
+    fn step(&mut self) -> Duration {
+        if self.socket.is_none() {
+            match (self.start)() {
+                Ok(found) => {
+                    let socket = found.directory.join(SOCKET);
+                    self.watch(socket.clone());
+                    self.socket = Some(socket);
+                    let mut mirror = held(&self.mirror);
+                    mirror.fallback = found.fallback;
+                    mirror.remote = found.remote;
+                    mirror.refused = None;
+                    mirror.version += 1;
+                }
+                Err(error) => {
+                    eprintln!("Cannot reach the Orbist service: {error:#}");
+                    let mut mirror = held(&self.mirror);
+                    mirror.refused = Some(format!("{error:#}"));
+                    mirror.version += 1;
+                    drop(mirror);
+                    return self.back_off();
+                }
+            }
+        }
+        match self.flush().and_then(|()| self.sync()) {
+            Ok(()) => {
+                self.wait = FIRST_WAIT;
+                TICK
+            }
+            Err(error) => {
+                eprintln!("Lost the Orbist service: {error}");
+                self.socket = None;
+                let mut mirror = held(&self.mirror);
+                if mirror.state != State::Lost {
+                    mirror.state = State::Lost;
+                    mirror.version += 1;
+                }
+                drop(mirror);
+                self.back_off()
+            }
+        }
+    }
+
+    fn back_off(&mut self) -> Duration {
+        let wait = self.wait;
+        self.wait = (wait * 2).min(LONGEST_WAIT);
+        wait
+    }
+
+    fn sync(&self) -> io::Result<()> {
+        let Some(socket) = &self.socket else {
+            return Err(io::ErrorKind::NotConnected.into());
+        };
+        let LocalReply::View(view) = call(socket, &LocalRequest::View)? else {
+            return Err(io::Error::other("the service sent no view"));
+        };
+        let (wanted, scope) = {
+            let mirror = held(&self.mirror);
+            (
+                mirror.wanted.clone(),
+                mirror
+                    .system1_scope
+                    .clone()
+                    .unwrap_or_else(|| match view.selected {
+                        NavigationTarget::Global => System1Scope::Computer {
+                            machine: "This computer".to_owned(),
+                        },
+                        NavigationTarget::Project(id) => System1Scope::Project {
+                            machine: "This computer".to_owned(),
+                            project: id.0.to_string(),
+                        },
+                    }),
+            )
+        };
+        let mut records = Vec::new();
+        for scope in wanted {
+            let name = serde_json::to_value(scope)?;
+            let scope_name = name.as_str().unwrap_or_default().to_owned();
+            let reply = call(socket, &LocalRequest::Records { scope: scope_name })?;
+            let LocalReply::Records { records: found } = reply else {
+                return Err(io::Error::other("the service sent no records"));
+            };
+            let found = found
+                .into_iter()
+                .map(serde_json::from_value)
+                .collect::<Result<Vec<Record>, _>>()?;
+            records.push((scope, found));
+        }
+        let system1 = match call(socket, &LocalRequest::ReadSystem1 { scope }) {
+            Ok(LocalReply::System1(snapshot)) => Some(snapshot),
+            _ => None,
+        };
+        let mut mirror = held(&self.mirror);
+        let changed = mirror.state != State::Connected
+            || drawn(mirror.view.as_ref()) != drawn(Some(&view))
+            || kept(&mirror.records) != kept(&records)
+            || mirror.system1 != system1;
+        let minutes = mirror
+            .invite
+            .as_ref()
+            .and_then(|(_, expires)| minutes_left(*expires));
+        if mirror.minutes != minutes {
+            mirror.minutes = minutes;
+            mirror.version += 1;
+        }
+        mirror.state = State::Connected;
+        mirror.view = Some(*view);
+        mirror.records = records;
+        mirror.system1 = system1;
+        if changed {
+            mirror.version += 1;
+        }
+        Ok(())
+    }
+
+    fn watch(&self, socket: PathBuf) {
+        let sender = self.sender.clone();
+        thread::spawn(move || {
+            let watched = UnixStream::connect(socket).and_then(|mut stream| {
+                send(&mut stream, &LocalRequest::Watch)?;
+                loop {
+                    receive(&mut stream)?;
+                    if sender.send(Job::Changed).is_err() {
+                        return Ok(());
+                    }
+                }
+            });
+            if watched.is_err() {
+                sender.send(Job::Changed).ok();
+            }
+        });
+    }
+}
+
+#[derive(Clone)]
+pub(super) struct Records(Arc<Mutex<Mirror>>);
+
+impl Durable for Records {
+    fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+        let mut mirror = held(&self.0);
+        if !mirror.wanted.contains(&scope) {
+            mirror.wanted.push(scope);
+        }
+        Ok(mirror
+            .records
+            .iter()
+            .find(|(known, _)| *known == scope)
+            .map_or_else(Vec::new, |(_, records)| records.clone()))
+    }
+
+    fn record(&mut self, _changes: &[Change]) -> Result<(), ReplicaError> {
+        Err(ReplicaError::Unreplicated)
+    }
+}
+
+pub(super) struct Link {
+    mirror: Arc<Mutex<Mirror>>,
+    outbox: Arc<Mutex<Outbox>>,
+    jobs: Sender<Job>,
+}
+
+impl Link {
+    pub(super) fn new(start: Start, unsent: PathBuf) -> Self {
+        let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
+        let mirror = Arc::new(Mutex::new(Mirror {
+            wanted: vec![Scope::Engine],
+            ..Mirror::default()
+        }));
+        let (jobs, received) = channel();
+        let worker = Worker {
+            mirror: Arc::clone(&mirror),
+            jobs: received,
+            sender: jobs.clone(),
+            start,
+            outbox: Arc::clone(&outbox),
+            tries: 0,
+            socket: None,
+            wait: FIRST_WAIT,
+        };
+        thread::spawn(move || worker.run());
+        Self {
+            mirror,
+            outbox,
+            jobs,
+        }
+    }
+
+    pub(super) fn mirror(&self) -> MutexGuard<'_, Mirror> {
+        held(&self.mirror)
+    }
+
+    pub(super) fn records(&self) -> Records {
+        Records(Arc::clone(&self.mirror))
+    }
+
+    pub(super) fn set_system1_scope(&self, scope: System1Scope) {
+        held(&self.mirror).system1_scope = Some(scope);
+        self.jobs.send(Job::Changed).ok();
+    }
+
+    pub(super) fn edit_system1(&self, request: LocalRequest) -> Result<(), String> {
+        self.request(request).map(drop)
+    }
+
+    pub(super) fn request(&self, request: LocalRequest) -> Result<LocalReply, String> {
+        if self.mirror().state != State::Connected {
+            return Err(tr!("The Orbist service is not connected").to_owned());
+        }
+        let (done, reply) = channel();
+        self.jobs
+            .send(Job::Request(request, done))
+            .map_err(|error| error.to_string())?;
+        reply.recv().map_err(|error| error.to_string())?
+    }
+
+    pub(super) fn send(
+        &self,
+        request: LocalRequest,
+        draft: Option<(String, String)>,
+    ) -> Result<(), String> {
+        if self.mirror().state != State::Connected {
+            return Err(tr!("The Orbist service is not connected").to_owned());
+        }
+        queue(&self.outbox).push(request, draft);
+        self.jobs
+            .send(Job::Changed)
+            .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn unsent(&self) -> Option<(String, String)> {
+        queue(&self.outbox)
+            .failed()
+            .map(|pending| (pending.words(), pending.key))
+    }
+
+    pub(super) fn resend(&self, key: &str) {
+        queue(&self.outbox).mark(key, false);
+        self.jobs.send(Job::Changed).ok();
+    }
+
+    pub(super) fn discard(&self, key: &str) {
+        queue(&self.outbox).remove(key);
+    }
+
+    pub(super) fn rejoin(&self, own: PathBuf) {
+        {
+            let mut mirror = held(&self.mirror);
+            mirror.state = State::Restarting;
+            mirror.remote = false;
+            mirror.version += 1;
+        }
+        self.jobs.send(Job::Rejoin(own)).ok();
+    }
+
+    pub(super) fn retry(&self) {
+        self.jobs.send(Job::Retry).ok();
+    }
+
+    pub(super) fn settle(&self) {
+        for _ in 0..2 {
+            let (done, settled) = channel();
+            if self.jobs.send(Job::Settle(done)).is_ok() {
+                settled.recv().ok();
+            }
+        }
+    }
+}
+
+impl Drop for Link {
+    fn drop(&mut self) {
+        let (done, stopped) = channel();
+        if self.jobs.send(Job::Stop(done)).is_ok() {
+            stopped.recv_timeout(DRAIN).ok();
+        }
+        queue(&self.outbox).close();
+    }
+}

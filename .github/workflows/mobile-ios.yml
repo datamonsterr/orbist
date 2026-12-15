@@ -27,19 +27,16 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  ios:
+  host:
     runs-on: xcode-27
     timeout-minutes: 60
-    env:
+    env: &xcode
       DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - &checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
-        with:
-          go-version: '1.27.4'
-          cache: false
       - name: Build phone host with the repository Rust toolchain
         run: |
           rustup toolchain install --no-self-update
@@ -50,6 +47,18 @@ jobs:
         run: |
           xcodebuild -version
           scripts/test-ios-phone --all
+
+  device:
+    if: github.event_name == 'pull_request'
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env: *xcode
+    steps: &device
+      - *checkout
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version: '1.27.4'
+          cache: false
       - name: Build unsigned iOS device app with embedded Tailscale
         run: |
           lib="$RUNNER_TEMP/libtailscale"
@@ -80,3 +89,21 @@ jobs:
           name: orbist-ios-unsigned
           if-no-files-found: error
           path: ${{ runner.temp }}/Orbist-unsigned.ipa
+
+  # Keep the app on the build runner until packaging and upload finish.
+  device-after-host:
+    if: github.event_name != 'pull_request'
+    needs: host
+    runs-on: xcode-27
+    timeout-minutes: 60
+    env: *xcode
+    steps: *device
+
+  ios:
+    if: always()
+    needs: [host, device, device-after-host]
+    runs-on: ubuntu-24.04
+    steps:
+      - run: |
+          test "${{ needs.host.result }}" = success
+          test "${{ github.event_name == 'pull_request' && needs.device.result || needs.device-after-host.result }}" = success

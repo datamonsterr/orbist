@@ -1,0 +1,199 @@
+use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
+use orbist_fleet::{Coordinator, ReplicaError};
+use orbist_protocol::{Capture, Command, Refusal, RequestId};
+use orbist_store::Change;
+use serde::{Deserialize, Serialize};
+
+use crate::journal;
+
+const SEQUENCE: &str = "sequence/task";
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unusable {
+    Empty,
+    Silence,
+    Transcription,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum SubmitError {
+    #[error("the ask is unusable: {0:?}")]
+    Unusable(Unusable),
+    #[error("the request id already names another command")]
+    Reused,
+    #[error(transparent)]
+    Refused(#[from] Refusal),
+    #[error(transparent)]
+    Journal(#[from] ReplicaError),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TurnKind {
+    Typed,
+    Recorded,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Task {
+    pub id: TaskId,
+    pub target: NavigationTarget,
+    pub input: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Turn {
+    pub kind: TurnKind,
+    pub text: String,
+    pub task: TaskId,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Receipt {
+    pub task: TaskId,
+    pub revision: u64,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Accepted {
+    command: Command,
+    receipt: Receipt,
+}
+
+struct Ask<'a> {
+    principal: &'a str,
+    request: &'a RequestId,
+    target: NavigationTarget,
+}
+
+pub fn submit(
+    home: &mut Coordinator,
+    principal: &str,
+    command: &Command,
+) -> Result<Option<Receipt>, SubmitError> {
+    match command {
+        Command::SaveDraft { target, text } => {
+            save_draft(home, *target, text)?;
+            Ok(None)
+        }
+        Command::Ask {
+            request,
+            target,
+            capture,
+        } => {
+            let ask = Ask {
+                principal,
+                request,
+                target: *target,
+            };
+            let (kind, text, problem) = match capture {
+                Capture::Typed(text) => (TurnKind::Typed, text, Unusable::Empty),
+                Capture::Spoken(text) => (TurnKind::Recorded, text, Unusable::Empty),
+                Capture::Silence => return Err(SubmitError::Unusable(Unusable::Silence)),
+                Capture::FailedTranscription { partial } => {
+                    if !partial.trim().is_empty() {
+                        save_draft(home, ask.target, partial)?;
+                    }
+                    return Err(SubmitError::Unusable(Unusable::Transcription));
+                }
+            };
+            if text.trim().is_empty() {
+                return Err(SubmitError::Unusable(problem));
+            }
+            accept(home, &ask, kind, text, command).map(Some)
+        }
+    }
+}
+
+fn accept(
+    home: &mut Coordinator,
+    ask: &Ask<'_>,
+    kind: TurnKind,
+    text: &str,
+    command: &Command,
+) -> Result<Receipt, SubmitError> {
+    let receipt_key = format!("receipt/{}/{}", ask.principal, ask.request.0);
+    if let Some(accepted) = journal::get::<Accepted>(home, &receipt_key)? {
+        return if accepted.command == *command {
+            Ok(accepted.receipt)
+        } else {
+            Err(SubmitError::Reused)
+        };
+    }
+    let number = journal::get::<u64>(home, SEQUENCE)?.unwrap_or_default() + 1;
+    let task = Task {
+        id: TaskId(format!("t{number}")),
+        target: ask.target,
+        input: text.to_owned(),
+    };
+    let turn = Turn {
+        kind,
+        text: text.to_owned(),
+        task: task.id.clone(),
+    };
+    let receipt = Receipt {
+        task: task.id.clone(),
+        revision: number,
+    };
+    let accepted = Accepted {
+        command: command.clone(),
+        receipt: receipt.clone(),
+    };
+    let conversation = ask.target.conversation().0;
+    home.commit_with(
+        None,
+        &[
+            journal::put(SEQUENCE.to_owned(), &number)?,
+            journal::put(format!("task/{number:020}"), &task)?,
+            journal::put(format!("turn/{conversation}/{number:020}"), &turn)?,
+            journal::put(receipt_key, &accepted)?,
+            journal::delete(draft_key(ask.target)),
+        ],
+    )?;
+    Ok(receipt)
+}
+
+pub(super) fn queued_task(
+    home: &Coordinator,
+    id: &TaskId,
+    target: NavigationTarget,
+    input: &str,
+) -> Result<Vec<Change>, ReplicaError> {
+    let number = journal::get::<u64>(home, SEQUENCE)?.unwrap_or_default() + 1;
+    let task = Task {
+        id: id.clone(),
+        target,
+        input: input.to_owned(),
+    };
+    Ok(vec![
+        journal::put(SEQUENCE.to_owned(), &number)?,
+        journal::put(format!("task/{number:020}"), &task)?,
+    ])
+}
+
+pub fn draft(home: &Coordinator, target: NavigationTarget) -> Result<Option<String>, ReplicaError> {
+    journal::get(home, &draft_key(target))
+}
+
+pub fn tasks(home: &Coordinator, target: NavigationTarget) -> Result<Vec<Task>, ReplicaError> {
+    let mut tasks = journal::list::<Task>(home, "task/")?;
+    tasks.retain(|task| task.target == target);
+    Ok(tasks)
+}
+
+pub fn history(home: &Coordinator, target: NavigationTarget) -> Result<Vec<Turn>, ReplicaError> {
+    journal::list(home, &format!("turn/{}/", target.conversation().0))
+}
+
+fn save_draft(
+    home: &mut Coordinator,
+    target: NavigationTarget,
+    text: &str,
+) -> Result<(), SubmitError> {
+    let changes: [Change; 1] = [journal::put(draft_key(target), &text)?];
+    Ok(home.commit_with(None, &changes)?)
+}
+
+fn draft_key(target: NavigationTarget) -> String {
+    format!("draft/{}", target.conversation().0)
+}

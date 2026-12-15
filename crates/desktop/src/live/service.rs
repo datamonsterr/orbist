@@ -1,0 +1,196 @@
+use std::{
+    env, fs,
+    io::{self, Read as _, Seek as _, SeekFrom},
+    os::unix::process::CommandExt,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use anyhow::Context as _;
+
+use super::link;
+pub use super::link::Found;
+
+const PATIENCE: Duration = Duration::from_secs(60);
+const POLL: Duration = Duration::from_millis(50);
+const TAILSCALE: &str = "/var/run/tailscale/tailscaled.sock";
+const LOOPBACK: &[&str] = &["--node", "loopback", "--tailnet", "local", "--port", "0"];
+const FALLBACK: &str = "fallback";
+
+pub struct Launched {
+    pub started: Option<u32>,
+    pub fallback: Option<String>,
+}
+
+fn installed_state() -> Option<PathBuf> {
+    env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".local/state")))
+        .map(|base| base.join("orbist/coordinator"))
+}
+
+pub fn adopt(folder: &Path) -> io::Result<()> {
+    let (old, new) = (folder.join("home.redb"), folder.join("orbist.redb"));
+    if !old.exists() {
+        return Ok(());
+    }
+    match fs::hard_link(&old, &new) {
+        Ok(()) => fs::remove_file(&old),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[must_use]
+pub fn nodes(embedded: bool, tailscale: bool) -> Vec<&'static [&'static str]> {
+    if embedded {
+        vec![&["--node", "embedded"], LOOPBACK]
+    } else if tailscale {
+        vec![&["--node", "system"], LOOPBACK]
+    } else {
+        vec![LOOPBACK]
+    }
+}
+
+fn reason(log: &mut fs::File, from: u64) -> Option<String> {
+    let mut written = String::new();
+    log.seek(SeekFrom::Start(from)).ok()?;
+    log.read_to_string(&mut written).ok()?;
+    let mut lines = written.lines().filter(|line| !line.trim().is_empty());
+    lines
+        .clone()
+        .find(|line| line.to_lowercase().starts_with("error"))
+        .or_else(|| lines.next_back())
+        .map(str::to_owned)
+}
+
+fn spawn(
+    program: &Path,
+    prefix: &[&str],
+    folder: &Path,
+    node: &[&str],
+    extra: &[&str],
+) -> anyhow::Result<u32> {
+    let mut log = fs::File::options()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(folder.join("service.log"))?;
+    let from = log.metadata()?.len();
+    let mut child = Command::new(program)
+        .args(prefix)
+        .args(node)
+        .args(["--name", "This computer", "--state"])
+        .arg(folder)
+        .args(extra)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone()?)
+        .stderr(log.try_clone()?)
+        .process_group(0)
+        .spawn()
+        .with_context(|| format!("cannot start {}", program.display()))?;
+    let deadline = Instant::now() + PATIENCE;
+    while !link::answers(folder) {
+        if let Some(status) = child.try_wait()? {
+            let reason = reason(&mut log, from).unwrap_or_else(|| status.to_string());
+            anyhow::bail!("{reason}");
+        }
+        if Instant::now() >= deadline {
+            child.kill().ok();
+            child.wait().ok();
+            anyhow::bail!("the service did not answer");
+        }
+        thread::sleep(POLL);
+    }
+    let id = child.id();
+    thread::spawn(move || child.wait());
+    Ok(id)
+}
+
+pub fn launch(
+    program: &Path,
+    prefix: &[&str],
+    folder: &Path,
+    nodes: &[&[&str]],
+    extra: &[&str],
+) -> anyhow::Result<Launched> {
+    fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
+    let marker = folder.join(FALLBACK);
+    if link::answers(folder) {
+        return Ok(Launched {
+            started: None,
+            fallback: fs::read_to_string(marker).ok(),
+        });
+    }
+    adopt(folder).context("cannot carry the saved data over")?;
+    let mut failure: Option<anyhow::Error> = None;
+    for node in nodes {
+        match spawn(program, prefix, folder, node, extra) {
+            Ok(id) => {
+                let fallback = failure.map(|error| format!("{error:#}"));
+                let kept = match &fallback {
+                    Some(reason) => fs::write(&marker, reason),
+                    None => fs::remove_file(&marker),
+                };
+                if let Err(error) = kept
+                    && error.kind() != io::ErrorKind::NotFound
+                {
+                    eprintln!("Cannot note how the service started: {error}");
+                }
+                return Ok(Launched {
+                    started: Some(id),
+                    fallback,
+                });
+            }
+            Err(error) => {
+                eprintln!("Cannot start the service: {error:#}");
+                failure.get_or_insert(error);
+            }
+        }
+    }
+    Err(failure.context("no way to start the service")?)
+}
+
+pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
+    let program = env::current_exe().context("cannot find the Orbist program")?;
+    find_or_start_with(&program, folder)
+}
+
+pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found> {
+    if orbist_headless::joined_home(folder) {
+        link::stop(&folder.join(link::SOCKET));
+        launch(program, &["--headless", "remote"], folder, &[&[]], &[])?;
+        return Ok(Found {
+            directory: folder.to_owned(),
+            fallback: None,
+            remote: true,
+        });
+    }
+    let carried = folder.join("home.redb").exists() || folder.join("orbist.redb").exists();
+    if !link::answers(folder)
+        && !carried
+        && let Some(installed) = installed_state()
+        && link::answers(&installed)
+    {
+        return Ok(Found {
+            directory: installed,
+            fallback: None,
+            remote: false,
+        });
+    }
+    let embedded = folder.join("tailscale.json").exists() || env::var_os("TS_AUTH_KEY").is_some();
+    let launched = launch(
+        program,
+        &["--headless", "coordinator"],
+        folder,
+        &nodes(embedded, Path::new(TAILSCALE).exists()),
+        &[],
+    )?;
+    Ok(Found {
+        directory: folder.to_owned(),
+        fallback: launched.fallback,
+        remote: false,
+    })
+}

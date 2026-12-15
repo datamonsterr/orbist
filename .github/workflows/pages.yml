@@ -4,6 +4,7 @@ on:
   pull_request:
     paths:
       - 'site/**'
+      - 'packaging/store-listings.json'
       - 'release-notes/**'
       - 'packaging/install/**'
       - 'scripts/release-notes.py'
@@ -52,8 +53,13 @@ jobs:
       - name: Build Astro and Starlight
         if: steps.site.outputs.ready == 'true'
         run: |
+          node --test site/stores.test.mjs
           pnpm --dir site install --frozen-lockfile
-          SITE_BASE=/orbist SITE_URL=https://datamonsterr.github.io pnpm --dir site build
+          export ORBIST_PAGES=1 CHROMIUM="$(command -v google-chrome)"
+          SITE_BASE=/ SITE_URL=https://preview.example.org pnpm --dir site build
+          SITE_BASE=/ SITE_URL=https://preview.example.org cargo test --locked -p xtask --test n08_pages
+          pnpm --dir site build
+          cargo test --locked -p xtask --test n08_pages
       - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5
         if: steps.site.outputs.ready == 'true'
         with:

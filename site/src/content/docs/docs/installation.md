@@ -14,7 +14,7 @@ cargo build --locked --workspace
 scripts/check
 ```
 
-This builds and tests the Rust libraries. Open `design/gpui-redesign/orbist.html` in a browser for the standalone preview. There is no runnable desktop yet.
+Run `target/debug/orbist` after building. Linux builds need the desktop libraries listed in the [CI workflow](https://github.com/datamonsterr/orbist/blob/main/.github/workflows/ci.yml).
 
 ## Planned installers
 
@@ -63,3 +63,12 @@ The planned installer checks the archive against the manifest before extraction 
 Scan for the [mobile guide](../mobile/). TestFlight and Google Play testing are planned ahead of public App Store and Google Play releases.
 
 <!-- mobile-qr -->
+
+
+## Troubleshooting
+
+If a download fails, check the release channel, version and architecture. A source-only release has no installer target. Keep the working copy and retry from a verified release. For service failures see [Headless](../headless/).
+
+## Removal
+
+Stop the service and quit Orbist. Remove the installed executable from the chosen prefix and undo any PATH entry you added for it. Keep your state directory until you have backed up the projects and revoked the machine.

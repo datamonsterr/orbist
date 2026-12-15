@@ -9,7 +9,11 @@ The planned native iOS and Android companions give you a view of your coordinato
 
 <!-- mobile-qr -->
 
-This code opens this guide on GitHub Pages. Store downloads are pending. The code contains no pairing credential.
+This code opens this guide on GitHub Pages. It contains no pairing credential.
+
+## Store downloads
+
+<!-- store-links -->
 
 ## Pair a phone
 

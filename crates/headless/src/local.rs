@@ -1,0 +1,117 @@
+#[cfg(unix)]
+mod unix;
+#[cfg(unix)]
+use unix as platform;
+#[cfg(windows)]
+mod windows;
+#[cfg(windows)]
+use windows as platform;
+
+use std::{io, path::Path};
+
+use orbist_protocol::{LocalReply, LocalRequest, LocalView};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
+    sync::{mpsc, oneshot, watch},
+};
+
+const LIMIT: usize = 16 << 20;
+const QUEUE: usize = 16;
+
+pub(crate) type Call = (LocalRequest, oneshot::Sender<LocalReply>);
+
+pub(crate) async fn write<T: serde::Serialize>(
+    stream: &mut (impl AsyncWrite + Unpin),
+    message: &T,
+) -> io::Result<()> {
+    let frame = serde_json::to_vec(message)?;
+    let length = u32::try_from(frame.len()).map_err(io::Error::other)?;
+    stream.write_u32(length).await?;
+    stream.write_all(&frame).await
+}
+
+async fn read<T: serde::de::DeserializeOwned>(
+    stream: &mut (impl AsyncRead + Unpin),
+) -> io::Result<T> {
+    read_within(stream, LIMIT).await
+}
+
+pub(crate) async fn read_within<T: serde::de::DeserializeOwned>(
+    stream: &mut (impl AsyncRead + Unpin),
+    limit: usize,
+) -> io::Result<T> {
+    let length = usize::try_from(stream.read_u32().await?).map_err(io::Error::other)?;
+    if length > limit {
+        return Err(io::Error::from(io::ErrorKind::InvalidData));
+    }
+    let mut frame = vec![0; length];
+    stream.read_exact(&mut frame).await?;
+    Ok(serde_json::from_slice(&frame)?)
+}
+
+pub(crate) async fn call(directory: &Path, request: &LocalRequest) -> io::Result<LocalReply> {
+    let mut stream = platform::connect(directory).await?;
+    write(&mut stream, request).await?;
+    read(&mut stream).await
+}
+
+pub(crate) fn listen(
+    directory: &Path,
+    views: impl Into<Option<watch::Receiver<LocalView>>>,
+) -> io::Result<(mpsc::Sender<Call>, mpsc::Receiver<Call>)> {
+    let views = views.into();
+    let listener = platform::Listener::bind(directory)?;
+    let (calls, received) = mpsc::channel(QUEUE);
+    let sender = calls.clone();
+    tokio::spawn(async move {
+        loop {
+            let accepted = tokio::select! {
+                accepted = listener.accept() => accepted,
+                () = calls.closed() => return,
+            };
+            match accepted {
+                Ok(stream) => {
+                    tokio::spawn(serve(stream, calls.clone(), views.clone()));
+                }
+                Err(error) => {
+                    eprintln!("local api: {error}");
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                }
+            }
+        }
+    });
+    Ok((sender, received))
+}
+
+async fn serve(
+    mut stream: impl AsyncRead + AsyncWrite + Unpin,
+    calls: mpsc::Sender<Call>,
+    mut views: Option<watch::Receiver<LocalView>>,
+) {
+    loop {
+        let Ok(request) = read::<LocalRequest>(&mut stream).await else {
+            return;
+        };
+        if request == LocalRequest::Watch
+            && let Some(views) = &mut views
+        {
+            loop {
+                let view = views.borrow_and_update().clone();
+                let sent = write(&mut stream, &LocalReply::View(Box::new(view))).await;
+                if sent.is_err() || views.changed().await.is_err() {
+                    return;
+                }
+            }
+        }
+        let (reply, replied) = oneshot::channel();
+        if calls.send((request, reply)).await.is_err() {
+            return;
+        }
+        let Ok(reply) = replied.await else {
+            return;
+        };
+        if write(&mut stream, &reply).await.is_err() {
+            return;
+        }
+    }
+}

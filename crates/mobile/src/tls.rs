@@ -21,8 +21,6 @@ pub fn pin(cert: &CertificateDer<'_>) -> Result<String, Error> {
     Ok(URL_SAFE_NO_PAD.encode(digest(&SHA256, spki.as_ref())))
 }
 
-// Native identities are self-signed. Authenticate possession during TLS,
-// then authorize the verified SPKI against current grants for every request.
 #[derive(Debug)]
 struct Phone;
 impl ClientCertVerifier for Phone {
@@ -84,8 +82,6 @@ pub fn server(key: &KeyPair) -> Result<(TlsAcceptor, String)> {
     Ok((Arc::new(config).into(), pin(cert.der())?))
 }
 
-// Select ring explicitly even if another workspace member enables a second
-// provider. Native clients use classical P-256 identities and TLS 1.3.
 #[allow(
     deprecated,
     reason = "ring provider does not support post-quantum key exchange"

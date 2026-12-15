@@ -1,0 +1,3 @@
+{"type":"system","subtype":"init","cwd":"/fixture/work","session_id":"session-recorded"}
+{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Hello there"}]},"session_id":"session-recorded"}
+{"type":"result","subtype":"success","is_error":false,"result":"Hello there","session_id":"session-recorded"}

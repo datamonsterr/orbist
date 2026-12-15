@@ -1,0 +1,11 @@
+# card-attention-error
+
+Verdict: pass
+Score: 86
+Majors: 0
+Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+
+1. Whole card, Crd-Attention error: dashed lava codex tile, "The turn failed", "FM3K-118 . codex . 6m", Attention chip, log well ("$ turn 14 . provider reply", lava "x 503 service unavailable", muted reason), shield line "Nothing was lost. The task keeps its place.", reply row, Discard and Retry on Enter. Matches board. Severity: none.
+2. Retry icon is a circular refresh; board uses a back-arrow. Severity: minor.
+3. Card hairline ice, board lava-tinted. Severity: minor.
+4. Stack chrome and quick-action chips wrap the card. Severity: minor.

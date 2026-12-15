@@ -1,0 +1,14 @@
+error[E0432]: unresolved imports `orbist_fleet::commit_intent`, `orbist_fleet::invoke`, `orbist_fleet::perform`
+ --> tests/ui/fleet_has_no_intent.rs:1:20
+  |
+1 | use orbist_fleet::{commit_intent, invoke, perform};
+  |                    ^^^^^^^^^^^^^  ^^^^^^  ^^^^^^^ no `perform` in the root
+  |                    |              |
+  |                    |              no `invoke` in the root
+  |                    no `commit_intent` in the root
+  |
+help: a similar name exists in the module
+  |
+1 - use orbist_fleet::{commit_intent, invoke, perform};
+1 + use orbist_fleet::{commit_intent, revoke, perform};
+  |

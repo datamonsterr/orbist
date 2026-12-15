@@ -1,0 +1,243 @@
+#![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::panic)]
+
+mod support;
+
+use std::{
+    fs,
+    io::{BufRead, BufReader, Write},
+    os::unix::fs::PermissionsExt,
+    path::Path,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
+};
+
+use orbist_domain::projects::NavigationTarget;
+use orbist_protocol::{Capture, Command as Intent, LocalReply, LocalRequest, RequestId};
+use serde_json::{Value, json};
+use support::{Client, agent, coordinator, scratch};
+
+const HOLDS: &str = "read line\nread reply\n";
+
+struct Actions {
+    child: Child,
+    input: ChildStdin,
+    output: BufReader<ChildStdout>,
+    sent: u64,
+}
+
+impl Actions {
+    fn start(state: &Path, task: &str) -> Self {
+        let arguments = ["mcp", "--agent", task, "--state", state.to_str().unwrap()];
+        Self::launch(
+            env!("CARGO_BIN_EXE_orbist-headless"),
+            &arguments.map(str::to_owned),
+        )
+    }
+
+    fn launch(program: &str, arguments: &[String]) -> Self {
+        let mut child = Command::new(program)
+            .args(arguments)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let input = child.stdin.take().unwrap();
+        let output = BufReader::new(child.stdout.take().unwrap());
+        let mut actions = Self {
+            child,
+            input,
+            output,
+            sent: 0,
+        };
+        let greeted = actions.request(
+            "initialize",
+            &json!({
+                "protocolVersion": "2025-06-18",
+                "capabilities": {},
+                "clientInfo": { "name": "test", "version": "1" },
+            }),
+        );
+        assert!(greeted["result"]["capabilities"]["tools"].is_object());
+        actions.write(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
+        actions
+    }
+
+    fn write(&mut self, message: &Value) {
+        writeln!(self.input, "{message}").unwrap();
+    }
+
+    fn post(&mut self, method: &str, params: &Value) {
+        self.sent += 1;
+        let id = self.sent;
+        self.write(&json!({ "jsonrpc": "2.0", "id": id, "method": method, "params": params }));
+    }
+
+    fn response(&mut self) -> Value {
+        let mut line = String::new();
+        self.output.read_line(&mut line).unwrap();
+        let message: Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(message["id"], self.sent);
+        message
+    }
+
+    fn request(&mut self, method: &str, params: &Value) -> Value {
+        self.post(method, params);
+        self.response()
+    }
+
+    fn call(&mut self, name: &str, arguments: &Value) -> Value {
+        let called = json!({ "name": name, "arguments": arguments });
+        self.request("tools/call", &called)["result"].clone()
+    }
+}
+
+impl Drop for Actions {
+    fn drop(&mut self) {
+        self.child.kill().ok();
+        self.child.wait().ok();
+    }
+}
+
+fn said(result: &Value) -> Value {
+    assert_ne!(result["isError"], true, "{result}");
+    serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap()
+}
+
+#[test]
+fn an_agent_uses_the_declared_actions_over_stdio() {
+    let dir = scratch("actions");
+    let bin = agent(&dir, HOLDS);
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    let accepted = client.call(&LocalRequest::Submit(Intent::Ask {
+        request: RequestId("request-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("publish it".into()),
+    }));
+    let LocalReply::Accepted { task } = accepted else {
+        panic!("{accepted:?}");
+    };
+    let mut actions = Actions::start(&state, &task);
+
+    let listed = actions.request("tools/list", &json!({}));
+    let names: Vec<&str> = listed["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|tool| tool["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        names,
+        [
+            "task_create",
+            "task_status",
+            "task_assign",
+            "crew_launch",
+            "crew_steer",
+            "approval_request",
+            "runbook_read",
+            "report_publish",
+        ]
+    );
+
+    let status = said(&actions.call("task_status", &json!({})));
+    assert_eq!(status["task"], task);
+    assert_eq!(status["status"], "working");
+
+    said(&actions.call("report_publish", &json!({ "body": "half way" })));
+    let reported = client.view_after(&LocalRequest::View);
+    assert_eq!(reported.turns[0].message, "half way");
+
+    let other = said(&actions.call("task_create", &json!({ "text": "tag it" })));
+    assert_ne!(other["task"], task);
+
+    let asked = json!({ "name": "approval_request", "arguments": { "summary": "push tags" } });
+    actions.post("tools/call", &asked);
+    let pending = client.until(|view| !view.approvals.is_empty());
+    assert_eq!(pending.approvals[0].summary, "approval_request: push tags");
+    let approve = LocalRequest::Approve {
+        approval: pending.approvals[0].id.clone(),
+        allow: false,
+    };
+    assert_eq!(client.call(&approve), LocalReply::Done);
+    let decided = actions.response();
+    assert_eq!(said(&decided["result"])["allowed"], false);
+
+    let missing = actions.call("task_status", &json!({ "task": "t99" }));
+    assert_eq!(missing["isError"], true);
+    let stranger = Actions::start(&state, "t99").request("tools/list", &json!({}));
+    assert!(stranger["error"].is_object(), "{stranger}");
+}
+
+fn written(path: &Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Ok(content) = fs::read_to_string(path)
+            && content.ends_with('\n')
+        {
+            return content;
+        }
+        assert!(Instant::now() < deadline, "{}", path.display());
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn asked(state: &Path) -> String {
+    let accepted = Client::connect(state).call(&LocalRequest::Submit(Intent::Ask {
+        request: RequestId("request-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("publish it".into()),
+    }));
+    let LocalReply::Accepted { task } = accepted else {
+        panic!("{accepted:?}");
+    };
+    task
+}
+
+#[test]
+fn a_launched_claude_agent_reaches_the_actions_from_its_config() {
+    let dir = scratch("launch-claude");
+    let config = dir.join("mcp.json");
+    let body = format!(
+        "previous=\nfor argument in \"$@\"; do\n[ \"$previous\" = --mcp-config ] && printf '%s\\n' \"$argument\" > '{}'\nprevious=$argument\ndone\n{HOLDS}",
+        config.display()
+    );
+    let bin = agent(&dir, &body);
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let task = asked(&state);
+
+    let config: Value = serde_json::from_str(&written(&config)).unwrap();
+    let server = &config["mcpServers"]["orbist"];
+    let arguments: Vec<String> = serde_json::from_value(server["args"].clone()).unwrap();
+    let mut actions = Actions::launch(server["command"].as_str().unwrap(), &arguments);
+
+    let status = said(&actions.call("task_status", &json!({})));
+    assert_eq!(status["task"], task);
+}
+
+#[test]
+fn a_launched_codex_agent_is_configured_with_the_actions() {
+    let dir = scratch("launch-codex");
+    let arguments = dir.join("arguments");
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("codex");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\nprintf '%s\\n' \"$@\" > '{}'\n",
+        arguments.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let task = asked(&state);
+
+    let launched = written(&arguments);
+    assert!(launched.starts_with("app-server\n-c\n"), "{launched}");
+    assert!(launched.contains("mcp_servers.orbist.command=\""));
+    assert!(launched.contains(&format!("\"--agent\",\"{task}\"]")));
+}

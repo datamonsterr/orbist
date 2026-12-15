@@ -20,7 +20,7 @@ Set repository Actions secrets on trusted release refs. Encode each binary or JS
 
 CI imports the distribution certificate into a temporary keychain and checks each profile against its team and bundle ID. It archives the `Infinitary` scheme in `ios/Infinitary/Infinitary.xcodeproj` with `CODE_SIGNING_ALLOWED=YES`, `DEVELOPMENT_TEAM` from `IOS_TEAM_ID` and manual per-target profiles. Xcode exports `Orbist.ipa` using the same profiles.
 
-Dry runs work on any branch. Live test runs require `main` or a `mobile-vX.Y.Z` tag. Tag pushes select both apps and internal testing. Production requires dispatch on that tag for pinned notes and version. Manual `internal`, `testflight` and `beta` use `pilot upload` for TestFlight. Configure automatic internal tester access in App Store Connect. Manual `production` runs `deliver --submit_for_review`. Complete review contact, privacy, age rating, encryption and release settings in App Store Connect first.
+Protect the `mobile-release` environment with required reviewers and restrict it to `main` and `mobile-v*` tags. Dry runs work on any branch. Live test runs require `main` or a `mobile-vX.Y.Z` tag. Tag pushes select both apps and internal testing. Production requires dispatch on that tag for pinned notes and version. Manual `internal`, `testflight` and `beta` use `pilot upload` for TestFlight. Configure automatic internal tester access in App Store Connect. Manual `production` runs `deliver --submit_for_review`. Complete review contact, privacy, age rating, encryption and release settings in App Store Connect first.
 
 ## Listing and notes
 

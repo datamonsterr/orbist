@@ -1,10 +1,11 @@
 ---
+import { publicBase } from '../base.mjs';
 interface Props { headless: boolean }
 const { headless } = Astro.props;
-const shell = 'curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh';
+const shell = `curl -fsSL ${publicBase}/install.sh | sh`;
 const commands = {
   'macOS / Linux': shell,
-  Windows: 'irm https://datamonsterr.github.io/orbist/install.ps1 | iex',
+  Windows: `irm ${publicBase}/install.ps1 | iex`,
   Headless: shell + ' -s -- --headless',
 };
 ---

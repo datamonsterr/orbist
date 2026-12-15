@@ -62,7 +62,7 @@ struct Cache {
 pub struct Outbox {
     workspace: String,
     device: String,
-    directory: File,
+    _lock: File,
     path: PathBuf,
     binding: Vec<u8>,
     key: LessSafeKey,
@@ -76,8 +76,12 @@ fn valid_id(id: &str) -> bool {
 impl Outbox {
     pub fn open(dir: &Path, workspace: &str, device: &str, key: &[u8; 32]) -> Result<Self> {
         ensure!(valid_id(workspace) && valid_id(device), "invalid identity");
-        let directory = File::open(dir)?;
-        directory.try_lock().context("outbox already open")?;
+        let lock = File::options()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(dir.join("outbox.lock"))?;
+        lock.try_lock().context("outbox already open")?;
         let path = dir.join("outbox.bin");
         let binding = serde_json::to_vec(&("orbist-outbox-v1", workspace, device))?;
         let key = LessSafeKey::new(
@@ -102,7 +106,7 @@ impl Outbox {
         Ok(Self {
             workspace: workspace.into(),
             device: device.into(),
-            directory,
+            _lock: lock,
             path,
             binding,
             key,
@@ -123,14 +127,15 @@ impl Outbox {
                 &mut bytes,
             )
             .map_err(|_| anyhow!("outbox encryption failed"))?;
-        let mut file =
-            tempfile::NamedTempFile::new_in(self.path.parent().context("missing directory")?)?;
+        let directory = self.path.parent().context("missing directory")?;
+        let mut file = tempfile::NamedTempFile::new_in(directory)?;
         file.write_all(&nonce)?;
         file.write_all(&bytes)?;
         file.as_file().sync_all()?;
         file.persist(&self.path)?;
         self.data = next;
-        self.directory.sync_all()?;
+        #[cfg(unix)]
+        File::open(directory)?.sync_all()?;
         Ok(())
     }
 

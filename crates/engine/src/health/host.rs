@@ -239,9 +239,13 @@ impl<S: HostSource + ?Sized> PowerEffects for OsPower<'_, S> {
     }
 
     fn checkpoint(&mut self) -> bool {
-        fs::File::open(&self.data)
-            .and_then(|d| d.sync_all())
-            .is_ok()
+        if cfg!(unix) {
+            fs::File::open(&self.data)
+                .and_then(|d| d.sync_all())
+                .is_ok()
+        } else {
+            self.data.is_dir()
+        }
     }
 
     fn suspend(&mut self) -> Result<(), String> {

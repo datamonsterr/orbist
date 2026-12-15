@@ -176,3 +176,44 @@ fn opposing_clients_spend_one_approval() {
     assert_eq!(finished.approvals, []);
     assert_eq!(finished.turns.len(), 1);
 }
+
+#[test]
+fn authorize_worker_during_active_work() {
+    let directory = tempfile::tempdir().unwrap();
+    let dir = directory.path();
+    let bin = agent(dir, ASKS);
+    let state = dir.join("home");
+    let (_home, printed) = coordinator(&state, &bin, &["--offer", "box=worker"]);
+    let mut client = Client::connect(&state);
+    let LocalReply::Accepted { task } = client.call(&repeated_ask("prepare a release")) else {
+        panic!("expected an active task");
+    };
+    let before = client.until(|v| !v.approvals.is_empty());
+    assert!(before.machines.is_empty());
+    let token = printed
+        .iter()
+        .find_map(|line| line.strip_prefix("offer box "))
+        .unwrap();
+    let installed = agent(&dir.join("target"), ASKS);
+    let _worker = worker(&dir.join("box"), &installed, "box", token);
+    let enrolled = client.until(|v| {
+        v.machines
+            .iter()
+            .any(|m| m.name == "box" && !m.drivers.is_empty())
+    });
+    assert_eq!(enrolled.machines[0].drivers, ["claude 9.9"]);
+    assert_eq!(enrolled.approvals, before.approvals);
+    assert_eq!(
+        client.call(&LocalRequest::Approve {
+            approval: before.approvals[0].id.clone(),
+            allow: true
+        }),
+        LocalReply::Done
+    );
+    let finished = client.until(|v| {
+        v.runs
+            .iter()
+            .any(|r| r.task == task && r.status == CrewStatus::Landed)
+    });
+    assert_eq!(finished.runs[0].detail, "allowed");
+}

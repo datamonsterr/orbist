@@ -690,6 +690,18 @@ async fn ask_local(state: Option<PathBuf>, request: LocalRequest) -> Result<(), 
     Ok(())
 }
 
+fn issue_offers(coordinator: &mut Coordinator, offers: Vec<Offer>) -> Result<(), RunError> {
+    for offer in offers {
+        let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
+        let expires_at = Timestamp(now().0.saturating_add(lifetime));
+        let token = coordinator
+            .issue_offer(&offer.name, offer.role, expires_at)?
+            .to_token()?;
+        println!("offer {} {token}", offer.name);
+    }
+    Ok(())
+}
+
 async fn coordinate<T: Transport>(
     transport: &T,
     home: Home<'_>,
@@ -706,14 +718,7 @@ async fn coordinate<T: Transport>(
     let mut pins = Vec::new();
     pin(transport, &mut standbys, &mut pins).await;
     coordinator.set_standbys(pins.clone());
-    for offer in offers {
-        let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
-        let expires_at = Timestamp(now().0.saturating_add(lifetime));
-        let token = coordinator
-            .issue_offer(&offer.name, offer.role, expires_at)?
-            .to_token()?;
-        println!("offer {} {token}", offer.name);
-    }
+    issue_offers(&mut coordinator, offers)?;
     let (mut service, mut reports) = Service::start(
         &mut coordinator,
         directory.to_owned(),

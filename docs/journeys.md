@@ -1,8 +1,8 @@
 # Failure and recovery journeys
 
-These 35 additions cover all 19 acceptance cases. 24 are active and 11 are pending. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
+These 35 additions cover all 19 acceptance cases. 28 are active and 7 are pending. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
 
-Run a pending case with `heavy cargo test -p orbist-sim --test i04_delivery -- --ignored scope_forge_delivery_ids_by_origin`. A failing simulation can expose a missing simulator path. Check the corresponding entry point before attributing a failure to shipped code.
+Run the forge restart case with `heavy cargo test -p orbist-sim --test i04_delivery scope_forge_delivery_ids_by_origin`. Add `-- --ignored` before the test name for pending cases. A failing simulation can expose a missing simulator path. Check the corresponding entry point before attributing a failure to shipped code.
 
 The [coordinator integration test](../crates/headless/tests/phone.rs) uses a Rust client on the same native transport as the Unix companion. Physical phones, a deployed relay and a live tailnet still need verification.
 
@@ -28,7 +28,7 @@ Prioritize unauthorized execution, data loss and disclosure, then incorrect deci
 | [I02-E17](edge-cases/i02.md) | integration | active | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `stale_reply_cannot_overwrite_the_winner` |
 | [I02-E18](edge-cases/i02.md) | integration | active | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `refresh_cannot_retarget_a_typed_reply` |
 | [I03-E22](edge-cases/i03.md) | scenario | active | [`crates/sim/tests/i03_accounts.rs`](../crates/sim/tests/i03_accounts.rs) · `duplicate_charge_after_restart_is_account_scoped` |
-| [I04-E17](edge-cases/i04.md) | scenario | pending | [`crates/sim/tests/i04_delivery.rs`](../crates/sim/tests/i04_delivery.rs) · `scope_forge_delivery_ids_by_origin` |
+| [I04-E17](edge-cases/i04.md) | scenario | active | [`crates/sim/tests/i04_delivery.rs`](../crates/sim/tests/i04_delivery.rs) · `scope_forge_delivery_ids_by_origin` |
 | [I05-E22](edge-cases/i05.md) | scenario | active | [`crates/sim/tests/i05_tools.rs`](../crates/sim/tests/i05_tools.rs) · `return_after_restart_discards_old_browser_input` |
 | [I06-E20](edge-cases/i06.md) | integration | active | [`crates/headless/tests/local_api.rs`](../crates/headless/tests/local_api.rs) · `opposing_clients_spend_one_approval` |
 | [I06-E21](edge-cases/i06.md) | integration | active | [`crates/headless/src/phone/fixtures.rs`](../crates/headless/src/phone/fixtures.rs) · `reject_modified_push_fixtures` |
@@ -43,16 +43,16 @@ Prioritize unauthorized execution, data loss and disclosure, then incorrect deci
 | [N01-E22](edge-cases/n01.md) | integration | active | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `a_project_draft_survives_service_loss_in_the_open_window` |
 | [N01-E23](edge-cases/n01.md) | integration | active | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `a_delayed_click_does_not_open_a_replacement_question` |
 | [N02-E22](edge-cases/n02.md) | scenario | active | [`crates/sim/tests/n02_enrollment.rs`](../crates/sim/tests/n02_enrollment.rs) · `isolate_late_attempt_output` |
-| [N02-E23](edge-cases/n02.md) | scenario | pending | [`crates/sim/tests/n02_enrollment.rs`](../crates/sim/tests/n02_enrollment.rs) · `recheck_checkpoint_destination` |
+| [N02-E23](edge-cases/n02.md) | scenario | active | [`crates/sim/tests/n02_enrollment.rs`](../crates/sim/tests/n02_enrollment.rs) · `recheck_checkpoint_destination` |
 | [N03-E47](edge-cases/n03.md) | scenario | active | [`crates/sim/tests/n03_configuration.rs`](../crates/sim/tests/n03_configuration.rs) · `isolate_conflicted_setting_on_reconnect` |
 | [N03-E48](edge-cases/n03.md) | scenario | pending | [`crates/sim/tests/n03_configuration.rs`](../crates/sim/tests/n03_configuration.rs) · `fence_revoked_apply` |
 | [N04-E21](edge-cases/n04.md) | scenario | active | [`crates/sim/tests/n04_context.rs`](../crates/sim/tests/n04_context.rs) · `separate_project_evidence_after_restart` |
-| [N04-E22](edge-cases/n04.md) | scenario | pending | [`crates/sim/tests/n04_context.rs`](../crates/sim/tests/n04_context.rs) · `remember_late_decision_in_original_project` |
+| [N04-E22](edge-cases/n04.md) | scenario | active | [`crates/sim/tests/n04_context.rs`](../crates/sim/tests/n04_context.rs) · `remember_late_decision_in_original_project` |
 | [N05-E25](edge-cases/n05.md) | scenario | active | [`crates/sim/tests/n05_failover.rs`](../crates/sim/tests/n05_failover.rs) · `stale_replica_cannot_restore_spent_grant` |
 | [N05-E26](edge-cases/n05.md) | scenario | pending | [`crates/sim/tests/n05_failover.rs`](../crates/sim/tests/n05_failover.rs) · `fence_worker_start_after_handoff` |
 | [N06-E30](edge-cases/n06.md) | scenario | active | [`crates/sim/tests/n06_recovery.rs`](../crates/sim/tests/n06_recovery.rs) · `reconcile_absence_after_partition` |
 | [N06-E31](edge-cases/n06.md) | scenario | active | [`crates/sim/tests/n06_recovery.rs`](../crates/sim/tests/n06_recovery.rs) · `revoke_between_absence_and_retry` |
-| [N06-E32](edge-cases/n06.md) | scenario | pending | [`crates/sim/tests/n06_recovery.rs`](../crates/sim/tests/n06_recovery.rs) · `clear_unknown_after_confirmed_absence` |
+| [N06-E32](edge-cases/n06.md) | scenario | active | [`crates/sim/tests/n06_recovery.rs`](../crates/sim/tests/n06_recovery.rs) · `clear_unknown_after_confirmed_absence` |
 | [N07-E37](edge-cases/n07.md) | scenario | active | [`crates/sim/tests/n07_accounts.rs`](../crates/sim/tests/n07_accounts.rs) · `recheck_sibling_after_restart` |
 | [N07-E38](edge-cases/n07.md) | scenario | pending | [`crates/sim/tests/n07_accounts.rs`](../crates/sim/tests/n07_accounts.rs) · `reject_delayed_pre_cutoff_sample` |
 | [N08-E40](edge-cases/n08.md) | scenario | active | [`crates/sim/tests/n08_updates.rs`](../crates/sim/tests/n08_updates.rs) · `recover_interrupted_member` |

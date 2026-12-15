@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::os::unix::fs::PermissionsExt;
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -12,7 +13,7 @@ use std::time::{Duration, Instant};
 
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use orbist_desktop::live::{Home, LiveWorkspace, service};
-use orbist_desktop::model::Workspace;
+use orbist_desktop::model::{CrewState, Workspace};
 use orbist_desktop::ui::Shell;
 
 const BROKEN: &[&str] = &["--node", "tailnet-that-is-down"];
@@ -51,6 +52,15 @@ fn kill(id: u32) {
 }
 
 fn start(data: &Path, services: &Services, first: &'static [&'static [&'static str]]) -> Rc<Home> {
+    start_with(data, services, first, Vec::new())
+}
+
+fn start_with(
+    data: &Path,
+    services: &Services,
+    first: &'static [&'static [&'static str]],
+    extra: Vec<String>,
+) -> Rc<Home> {
     let (folder, services) = (data.to_owned(), services.clone());
     let mut nodes = Some(first);
     Home::supervised(
@@ -64,7 +74,7 @@ fn start(data: &Path, services: &Services, first: &'static [&'static [&'static s
                 &["--headless", "coordinator"],
                 &folder,
                 &nodes,
-                &[],
+                &extra.iter().map(String::as_str).collect::<Vec<_>>(),
             )?;
             services.0.lock().expect("pids").extend(launched.started);
             Ok(service::Found {
@@ -227,4 +237,55 @@ fn a_write_still_queued_at_quit_is_applied_after_the_next_start() {
     assert_eq!(asked(&home), ["publish the notes"]);
     let left = std::fs::read_to_string(data.join("outbox.json")).expect("an outbox");
     assert_eq!(left, "[]");
+}
+
+#[gpui::test]
+fn retrying_with_work_running_asks_first_and_says_what_pauses(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let data = data(folder.path());
+    let bin = folder.path().join("bin");
+    std::fs::create_dir_all(&bin).expect("a bin folder");
+    let agent = bin.join("claude");
+    std::fs::write(
+        &agent,
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\nread line\nexec /bin/sleep 8\n",
+    )
+    .expect("a fake agent");
+    std::fs::set_permissions(&agent, std::fs::Permissions::from_mode(0o755)).expect("executable");
+    let services = Services::default();
+    let _cleanup = Cleanup(services.clone());
+    let home = start_with(
+        &data,
+        &services,
+        &[
+            BROKEN,
+            &["--node", "loopback", "--tailnet", "local", "--port", "0"],
+        ],
+        vec![
+            "--confine-programs".to_owned(),
+            bin.to_string_lossy().into_owned(),
+        ],
+    );
+    let (shell, cx) = window(cx, &home);
+    until(&shell, cx, |cx| common::seen(cx, "Retry"));
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish the notes"));
+    let working = |home: &Rc<Home>| {
+        LiveWorkspace::new(Rc::clone(home)).first_mates()[0]
+            .crew
+            .iter()
+            .any(|crew| crew.state == CrewState::Working)
+    };
+    until(&shell, cx, |_| working(&home));
+    let pauses =
+        "Retrying restarts the service and pauses this work until it is back: publish the notes";
+
+    common::click(cx, "Retry");
+    common::assert_seen(cx, &[pauses, "Pause and retry", "Keep running"]);
+    common::click(cx, "Keep running");
+    assert!(!common::seen(cx, pauses));
+    assert_eq!(services.started(), 1);
+
+    common::click(cx, "Retry");
+    common::click(cx, "Pause and retry");
+    until(&shell, cx, |_| services.started() == 2);
 }

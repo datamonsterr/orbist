@@ -144,6 +144,7 @@ pub struct PageState {
     pub shown_actions: Option<String>,
     pub observe: Observe,
     pub menu: Option<String>,
+    pub confirming_retry: bool,
     pub usage: UsageView,
     pub rule: RuleView,
 }
@@ -172,6 +173,7 @@ impl Default for PageState {
             shown_actions: None,
             observe: Observe::default(),
             menu: None,
+            confirming_retry: false,
             usage: UsageView::default(),
             rule: RuleView::default(),
         }

@@ -238,6 +238,7 @@ pub struct Notice {
 pub struct ServiceNotice {
     pub text: String,
     pub retry: bool,
+    pub pauses: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

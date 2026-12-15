@@ -267,8 +267,21 @@ impl LiveWorkspace {
                     reason.as_ref().map(|reason| ("", Some(reason.clone())))
                 }
             };
+            let pauses = mirror.view.as_ref().map_or_else(Vec::new, |view| {
+                view.mates
+                    .iter()
+                    .flat_map(|mate| &mate.crew)
+                    .filter(|crew| {
+                        view.runs
+                            .iter()
+                            .any(|run| run.task == crew.task && run.status == CrewStatus::Working)
+                    })
+                    .map(|crew| crew.title.clone())
+                    .collect()
+            });
             let service = service.map(|(text, reason)| ServiceNotice {
                 retry: reason.is_some(),
+                pauses,
                 text: reason.map_or_else(
                     || text.to_owned(),
                     |reason| {

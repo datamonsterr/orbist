@@ -28,7 +28,8 @@ impl Sim {
                     remaining: u32::try_from(remaining).map_err(|_| FAILED)?,
                     resets_at,
                 };
-                record_window(&mut journal, account, pool, window).map_err(|_| FAILED)?;
+                record_window(&mut journal, account, pool, window, self.now / 1000)
+                    .map_err(|_| FAILED)?;
             }
             Action::RateHeader(account, pool, remaining, resets_at) => {
                 let remaining = u32::try_from(remaining).map_err(|_| FAILED)?;

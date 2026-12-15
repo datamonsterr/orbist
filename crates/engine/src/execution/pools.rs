@@ -70,10 +70,18 @@ pub fn record_window(
     account: &str,
     pool: &str,
     window: Window,
+    now: u64,
 ) -> Result<(), ReplicaError> {
     let mut known = pool_account(journal, account)?;
     let windows = known.pools.entry(pool.to_owned()).or_default();
     match windows.iter_mut().find(|held| held.name == window.name) {
+        Some(held) if window.resets_at <= held.resets_at || now < held.resets_at => {
+            if window.remaining >= held.remaining {
+                return Ok(());
+            }
+            held.remaining = window.remaining;
+            held.resets_at = held.resets_at.max(window.resets_at);
+        }
         Some(held) => *held = window,
         None => windows.push(window),
     }

@@ -306,7 +306,6 @@ async fn recheck_sibling_after_restart() -> Result {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N07-E38"]
 async fn reject_delayed_pre_cutoff_sample() -> Result {
     let mut sim = active_turn("Auto").await?;
     sim.act("home", Action::CutOff("crew", "quota"))?;

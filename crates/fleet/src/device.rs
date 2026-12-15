@@ -4,19 +4,20 @@ use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
 use orbist_protocol::{
     Advertisement, AttemptReport, AttemptState, ControlOrder, DeviceKey, DriverReport, Envelope,
-    Heartbeat, HomePin, Message, PairingAccept, PairingOffer, Progress, ProtocolVersion, Refusal,
-    Role, Transcript,
+    Heartbeat, HomePin, Message, NodeKey, PairingAccept, PairingOffer, Progress, ProtocolVersion,
+    Refusal, Role, Transcript,
 };
 
+use orbist_remote::launch::{Decision, Worker};
 use orbist_store::{Scope, Store};
 use serde::{Deserialize, Serialize};
 
 use crate::{
     CAPABILITIES, DRIVER_DISCOVERY, PROGRESS_STEPS, ReplicaError, SessionError,
-    consensus::admits_generation,
-    delivery::{on_offer, on_withdrawal},
-    durable::put,
+    consensus::admits_generation, durable::put,
 };
+
+mod admission;
 
 const REPLY_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -25,14 +26,29 @@ enum LedgerEntry {
     Attempt {
         attempt: AttemptRef,
         state: AttemptState,
+        #[serde(default)]
+        launch: Option<Launch>,
     },
+    Drain(bool),
     Homes {
         generation: u64,
         standbys: Vec<HomePin>,
+        #[serde(default)]
+        worker: Option<Worker>,
     },
 }
 
+#[derive(Clone, Serialize, Deserialize)]
+struct Launch {
+    decision: Decision,
+    withdrawn: bool,
+}
+
 pub struct Device {
+    worker: Option<Worker>,
+    session: Option<NodeKey>,
+    launches: BTreeMap<AttemptRef, Launch>,
+    draining: bool,
     key: DeviceKey,
     role: Role,
     version: ProtocolVersion,
@@ -43,7 +59,7 @@ pub struct Device {
     credential: Option<([u8; 32], [u8; 32])>,
     attempts: BTreeMap<AttemptRef, AttemptState>,
     executions: u32,
-    free_slots: u32,
+    capacity: Option<u32>,
     sequence: u64,
     watched: Option<AttemptRef>,
     control: Option<ControlOrder>,
@@ -69,7 +85,11 @@ impl Device {
             drivers_known_by: None,
             attempts: BTreeMap::new(),
             executions: 0,
-            free_slots: 1,
+            capacity: None,
+            worker: None,
+            session: None,
+            launches: BTreeMap::new(),
+            draining: false,
             sequence: 0,
             watched: None,
             control: None,
@@ -82,18 +102,29 @@ impl Device {
         let mut device = Self::new(key, role);
         for record in ledger.records(Scope::Ledger)? {
             match serde_json::from_value(record.value)? {
-                LedgerEntry::Attempt { attempt, state } => {
+                LedgerEntry::Drain(draining) => device.draining = draining,
+                LedgerEntry::Attempt {
+                    attempt,
+                    state,
+                    launch,
+                } => {
+                    if let Some(launch) = launch {
+                        device.launches.insert(attempt.clone(), launch);
+                    }
                     device.attempts.insert(attempt, state);
                 }
                 LedgerEntry::Homes {
                     generation,
                     standbys,
+                    worker,
                 } => {
+                    device.worker = worker;
                     device.generation = generation;
                     device.standbys = standbys;
                 }
             }
         }
+        device.capacity = Some(1);
         device.ledger = Some(ledger);
         Ok(device)
     }
@@ -104,6 +135,7 @@ impl Device {
     }
 
     pub fn accept_offer(&mut self, offer: PairingOffer) {
+        self.session = None;
         self.credential = Some((offer.offer_id, offer.secret));
         self.home = Some(offer.home);
     }
@@ -117,7 +149,7 @@ impl Device {
     }
 
     pub fn set_free_slots(&mut self, free_slots: u32) {
-        self.free_slots = free_slots;
+        self.capacity = Some(free_slots);
     }
 
     pub fn watch(&mut self, attempt: AttemptRef) {
@@ -141,25 +173,33 @@ impl Device {
 
     #[must_use]
     pub fn complete(&mut self, attempt: &AttemptRef, output: &str) -> Option<()> {
+        if self.launches.contains_key(attempt) {
+            return None;
+        }
         if self.attempts.get(attempt)?.is_final() {
             return Some(());
         }
         let state = AttemptState::Completed {
             output: output.to_owned(),
         };
-        self.note_attempt(attempt, state).ok()
+        self.note_attempt(attempt, state, None).ok()
     }
 
     fn note_attempt(
         &mut self,
         attempt: &AttemptRef,
         state: AttemptState,
+        launch: Option<Launch>,
     ) -> Result<(), ReplicaError> {
         let entry = LedgerEntry::Attempt {
             attempt: attempt.clone(),
             state: state.clone(),
+            launch: launch.clone(),
         };
         self.note(&serde_json::to_string(attempt)?, &entry)?;
+        if let Some(launch) = launch {
+            self.launches.insert(attempt.clone(), launch);
+        }
         self.attempts.insert(attempt.clone(), state);
         Ok(())
     }
@@ -172,6 +212,7 @@ impl Device {
     }
 
     pub async fn sync<T: Transport>(&mut self, transport: &T) -> Result<(), SessionError> {
+        self.session = None;
         let home = self.home.clone().ok_or(SessionError::NotPaired)?;
         let mut failure = match self.sync_with(transport, &home).await {
             Ok(()) => return Ok(()),
@@ -198,6 +239,7 @@ impl Device {
         let entry = LedgerEntry::Homes {
             generation: self.generation,
             standbys: self.standbys.clone(),
+            worker: self.worker.clone(),
         };
         self.note("homes", &entry)
     }
@@ -243,6 +285,11 @@ impl Device {
                 if !admits_generation(self.generation, generation) {
                     return Err(SessionError::Refused(Refusal::StaleGeneration));
                 }
+                self.authenticate(
+                    &home.identity.node_key,
+                    &transport.local_identity().node_key,
+                    generation,
+                )?;
                 self.generation = generation;
                 if !standbys.is_empty() {
                     self.standbys = standbys;
@@ -257,17 +304,7 @@ impl Device {
             }
             other => return Err(SessionError::from_reply(other)),
         };
-        self.sequence += 1;
-        let heartbeat = Message::Heartbeat(Heartbeat {
-            sequence: self.sequence,
-            free_slots: self.free_slots,
-            running: self
-                .attempts
-                .iter()
-                .filter(|(_, state)| **state == AttemptState::Running)
-                .map(|(attempt, _)| attempt.clone())
-                .collect(),
-        });
+        let heartbeat = self.heartbeat();
         self.send(&mut connection, heartbeat).await?;
         let mut reported = self.control_report.take();
         let mut found = (discovery && self.drivers_known_by.as_ref() != Some(home))
@@ -285,7 +322,11 @@ impl Device {
                         None => break,
                     },
                 },
-                Message::AssignmentOffer { attempt } => self.start(attempt)?,
+                Message::AssignmentOffer { attempt } => self.start(
+                    attempt,
+                    &home.identity.node_key,
+                    &transport.local_identity().node_key,
+                )?,
                 Message::AssignmentWithdrawn { attempt } => self.withdraw(attempt)?,
                 Message::ReconcileRequest { attempts } => self.report(attempts),
                 Message::Control(order) => {
@@ -304,7 +345,22 @@ impl Device {
                 other => return Err(SessionError::from_reply(other)),
             }
         }
+        self.session = Some(home.identity.node_key.clone());
         Ok(())
+    }
+
+    fn heartbeat(&mut self) -> Message {
+        self.sequence += 1;
+        Message::Heartbeat(Heartbeat {
+            sequence: self.sequence,
+            free_slots: self.available_slots(),
+            running: self
+                .attempts
+                .iter()
+                .filter(|(_, state)| **state == AttemptState::Running)
+                .map(|(attempt, _)| attempt.clone())
+                .collect(),
+        })
     }
 
     pub fn set_drivers(&mut self, drivers: Vec<DriverReport>) {
@@ -326,27 +382,6 @@ impl Device {
             advertisement.capabilities.remove(PROGRESS_STEPS);
         }
         advertisement
-    }
-
-    fn start(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
-        if let Some(state) = on_offer(self.attempts.get(&attempt)) {
-            self.note_attempt(&attempt, state)?;
-            self.executions += 1;
-        }
-        Ok(Message::AssignmentAck {
-            attempt,
-            accepted: true,
-        })
-    }
-
-    fn withdraw(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
-        if let Some(state) = on_withdrawal(self.attempts.get(&attempt)) {
-            self.note_attempt(&attempt, state)?;
-        }
-        Ok(Message::AssignmentAck {
-            attempt,
-            accepted: false,
-        })
     }
 
     fn report(&self, attempts: Vec<AttemptRef>) -> Message {

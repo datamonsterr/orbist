@@ -195,3 +195,40 @@ fn pruning_keeps_pending_work_and_rejects_late_copies_after_restart() -> serde_j
     );
     Ok(())
 }
+
+#[test]
+fn stored_decisions_are_checked_after_authority_and_before_load()
+-> Result<(), Box<dyn std::error::Error>> {
+    let mut w = worker();
+    let first = w.reserve("node-a", 1, "mac-studio", [1; 32], None, || (0, ctx()));
+    let Ok(row) = first else {
+        return Err("first offer was refused".into());
+    };
+    let row = serde_json::from_slice(&serde_json::to_vec(&row)?)?;
+    assert!(w.handoff("node-b".into(), 2));
+    let mut reads = 0;
+    let mut replay = |home, term, target, digest| {
+        w.reserve(home, term, target, digest, Some(&row), || {
+            reads += 1;
+            (1, ctx())
+        })
+    };
+    assert_eq!(
+        replay("node-a", 1, "mac-studio", [1; 32]),
+        Err(Refused(AdmitRefusal::StaleCoordinator))
+    );
+    assert_eq!(
+        replay("node-b", 2, "other", [1; 32]),
+        Err(Refused(AdmitRefusal::WrongWorker))
+    );
+    assert_eq!(
+        replay("node-b", 2, "mac-studio", [2; 32]),
+        Err(TargetAnswer::Conflicting)
+    );
+    assert_eq!(
+        replay("node-b", 2, "mac-studio", [1; 32]),
+        Err(TargetAnswer::Pending)
+    );
+    assert_eq!(reads, 0);
+    Ok(())
+}

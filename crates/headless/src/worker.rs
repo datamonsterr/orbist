@@ -1,0 +1,724 @@
+mod config;
+mod runner;
+#[cfg(all(test, unix))]
+mod tests;
+mod workspace;
+
+use std::{
+    collections::BTreeMap,
+    io,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::Ordering,
+        mpsc::{Receiver, Sender, channel},
+    },
+    time::{SystemTime, UNIX_EPOCH},
+};
+
+use orbist_domain::tasks::AttemptRef;
+use orbist_engine::execution::{DriveError, Programs, Turn};
+use orbist_fleet::Device;
+use orbist_protocol::{
+    AttemptState, NodeKey,
+    workload::{Batch, Event, Order, Poll, Profile, Started},
+};
+use orbist_remote::{
+    control::{Delivery, RunControl, RunScope, Status},
+    launch::{AdmitDecision, Outcome, TargetAnswer},
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+pub(crate) use config::configure;
+use config::{ensure_private_dir, read_json, write_json};
+use runner::{ActiveRun, RunUpdate, scrub_text};
+use workspace::{
+    confirm_existing_workspace, prepare_worktree, validate_handoff_id, worktrees_root,
+};
+
+const STATE_FILE: &str = "worker-state.json";
+
+type HandoffResolver = fn(&Path, &str, &Profile, &AttemptRef) -> io::Result<PathBuf>;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+enum Lifecycle {
+    Pending,
+    Running,
+    Finished,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct RunEntry {
+    attempt: AttemptRef,
+    origin: String,
+    digest: [u8; 32],
+    control: RunControl,
+    started: Option<Started>,
+    tokens: u64,
+    workspace: Option<PathBuf>,
+    handoff: bool,
+    session: Option<String>,
+    lifecycle: Lifecycle,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct PersistedState {
+    #[serde(default)]
+    runs: Vec<RunEntry>,
+}
+
+#[derive(Serialize)]
+struct PersistedStateRef<'a> {
+    version: u32,
+    runs: Vec<&'a RunEntry>,
+}
+
+pub(crate) struct Worker {
+    directory: PathBuf,
+    programs: Programs,
+    node: NodeKey,
+    runs: BTreeMap<AttemptRef, RunEntry>,
+    active: BTreeMap<AttemptRef, ActiveRun>,
+    updates_tx: Sender<RunUpdate>,
+    updates_rx: Receiver<RunUpdate>,
+    last_now_ms: u64,
+    max_concurrent: u32,
+    handoff: HandoffResolver,
+}
+
+impl Worker {
+    pub(crate) fn open(directory: &Path, programs: &Programs, node: &NodeKey) -> io::Result<Self> {
+        ensure_private_dir(directory)?;
+        let state = read_json::<PersistedState>(&directory.join(STATE_FILE))?.unwrap_or_default();
+        let runs = state
+            .runs
+            .into_iter()
+            .map(|entry| (entry.attempt.clone(), entry))
+            .collect();
+        let (updates_tx, updates_rx) = channel();
+        Ok(Self {
+            directory: directory.to_path_buf(),
+            programs: programs.clone(),
+            node: node.clone(),
+            runs,
+            active: BTreeMap::new(),
+            updates_tx,
+            updates_rx,
+            last_now_ms: 0,
+            max_concurrent: 1,
+            handoff: crate::transfer::imported,
+        })
+    }
+
+    #[cfg(all(test, unix))]
+    fn with_handoff(mut self, resolver: HandoffResolver) -> Self {
+        self.handoff = resolver;
+        self
+    }
+
+    pub(crate) fn repository(&self, profile: &Profile) -> io::Result<PathBuf> {
+        config::authorize_profile(&self.directory, profile).map(|(repo, _)| repo)
+    }
+
+    pub(crate) fn workspace(&self, source: &AttemptRef) -> io::Result<PathBuf> {
+        let entry = self
+            .runs
+            .get(source)
+            .ok_or_else(|| io::Error::new(io::ErrorKind::NotFound, "unknown attempt"))?;
+        if entry.lifecycle != Lifecycle::Finished {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "attempt has not finished",
+            ));
+        }
+        let path = entry.workspace.as_deref().ok_or_else(|| {
+            io::Error::new(
+                io::ErrorKind::NotFound,
+                "attempt has no confirmed local workspace",
+            )
+        })?;
+        let canonical = confirm_existing_workspace(path)?;
+        if !entry.handoff {
+            let root = std::fs::canonicalize(worktrees_root(&self.directory))?;
+            if !canonical.starts_with(&root) {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "workspace is outside worker storage",
+                ));
+            }
+        }
+        Ok(canonical)
+    }
+
+    pub(crate) fn poll(&mut self, device: &mut Device, now_ms: u64) -> io::Result<Poll> {
+        self.last_now_ms = now_ms;
+        let mut dirty = self.reconcile_orphans(device)?;
+        dirty |= self.drain_updates(device)?;
+        dirty |= self.check_withdrawals(device);
+        if dirty {
+            self.save()?;
+        }
+        let profiles = config::active_profiles(&self.directory, &self.programs)?;
+        let busy = self
+            .runs
+            .values()
+            .filter(|entry| entry.lifecycle != Lifecycle::Finished)
+            .count();
+        let active_count = u32::try_from(busy).unwrap_or(u32::MAX);
+        let capacity = self.max_concurrent.saturating_sub(active_count);
+        let event = self.next_due_event(now_ms);
+        Ok(Poll {
+            generation: device.authenticated_generation().unwrap_or(0),
+            profiles,
+            observed_ms: now_ms,
+            capacity,
+            event,
+            transfer: None,
+        })
+    }
+
+    pub(crate) fn receive(&mut self, device: &mut Device, batch: Batch) -> io::Result<()> {
+        let mut dirty = self.drain_updates(device)?;
+        if let Some(receipt) = batch.receipt
+            && let Some(entry) = self.runs.get_mut(&receipt.attempt)
+            && let Some(sent) = entry
+                .control
+                .pending()
+                .first()
+                .filter(|report| report.sequence == receipt.sequence)
+                .cloned()
+        {
+            dirty |= entry
+                .control
+                .settle(&sent, Delivery::Received, self.last_now_ms);
+        }
+        for attempt in &batch.stops {
+            dirty |= self.request_stop_for(attempt);
+        }
+        if let Some(order) = batch.order {
+            let stopped = batch.stops.contains(&order.attempt);
+            self.handle_order(device, order, stopped)?;
+            dirty = true;
+        }
+        if dirty {
+            self.save()?;
+        }
+        Ok(())
+    }
+
+    fn handle_order(
+        &mut self,
+        device: &mut Device,
+        order: Order,
+        stopped_in_batch: bool,
+    ) -> io::Result<()> {
+        if order.worker != self.node {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "order targets a different worker",
+            ));
+        }
+        let digest = order_digest(&order)?;
+        let decision = device
+            .admit_order(&order.attempt, &order.worker, digest)
+            .map_err(|error| io::Error::new(io::ErrorKind::PermissionDenied, error))?;
+        match decision {
+            AdmitDecision::Admitted => {
+                self.launch_admitted(device, order, digest, stopped_in_batch)
+            }
+            AdmitDecision::Answer(TargetAnswer::Settled(Outcome::NotStarted {
+                reason,
+                refused,
+            })) => {
+                if !self.runs.contains_key(&order.attempt) {
+                    let mut control = RunControl::new(scope_for(&order, &self.node));
+                    drop(control.record(
+                        Status::PreparationFailed {
+                            can_retry: refused.is_some(),
+                        },
+                        reason,
+                    ));
+                    self.runs.insert(
+                        order.attempt.clone(),
+                        RunEntry {
+                            attempt: order.attempt,
+                            origin: order.origin,
+                            digest,
+                            control,
+                            started: None,
+                            tokens: 0,
+                            workspace: None,
+                            handoff: false,
+                            session: None,
+                            lifecycle: Lifecycle::Finished,
+                        },
+                    );
+                }
+                Ok(())
+            }
+            AdmitDecision::Answer(_) => Ok(()),
+        }
+    }
+
+    fn launch_admitted(
+        &mut self,
+        device: &mut Device,
+        order: Order,
+        digest: [u8; 32],
+        stopped_in_batch: bool,
+    ) -> io::Result<()> {
+        self.runs.insert(
+            order.attempt.clone(),
+            RunEntry {
+                attempt: order.attempt.clone(),
+                origin: order.origin.clone(),
+                digest,
+                control: RunControl::new(scope_for(&order, &self.node)),
+                started: None,
+                tokens: 0,
+                workspace: None,
+                handoff: order.handoff.is_some(),
+                session: None,
+                lifecycle: Lifecycle::Pending,
+            },
+        );
+        self.save()?;
+
+        if stopped_in_batch || device.withdrawal_requested(&order.attempt) {
+            return self.fail_before_start(
+                device,
+                &order.attempt,
+                digest,
+                "stopped before launch",
+                false,
+            );
+        }
+
+        let (repository, harness) = match config::authorize_profile(&self.directory, &order.profile)
+        {
+            Ok(authorized) => authorized,
+            Err(error) => {
+                return self.fail_before_start(
+                    device,
+                    &order.attempt,
+                    digest,
+                    &error.to_string(),
+                    false,
+                );
+            }
+        };
+        if !config::driver_available(&self.programs, harness) {
+            return self.fail_before_start(
+                device,
+                &order.attempt,
+                digest,
+                "driver is not installed on this worker",
+                false,
+            );
+        }
+
+        let workspace = match self.prepare_workspace(&repository, &order) {
+            Ok(path) => path,
+            Err(error) => {
+                return self.fail_before_start(
+                    device,
+                    &order.attempt,
+                    digest,
+                    &error.to_string(),
+                    false,
+                );
+            }
+        };
+        if let Some(entry) = self.runs.get_mut(&order.attempt) {
+            entry.workspace = Some(workspace.clone());
+        }
+        self.start_process(device, order, digest, harness, &workspace)
+    }
+
+    fn start_process(
+        &mut self,
+        device: &mut Device,
+        order: Order,
+        digest: [u8; 32],
+        harness: orbist_engine::execution::Harness,
+        workspace: &Path,
+    ) -> io::Result<()> {
+        let (pid, mut active_run) = match runner::spawn_native(
+            &self.directory,
+            &self.programs,
+            harness,
+            &order,
+            workspace,
+            self.updates_tx.clone(),
+        ) {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                return self.fail_before_start(
+                    device,
+                    &order.attempt,
+                    digest,
+                    &error.to_string(),
+                    false,
+                );
+            }
+        };
+
+        let thread_id = format!("pid-{pid}");
+        let run_id = if order.attempt.attempt_id.0.is_empty() {
+            format!("run-{pid}")
+        } else {
+            order.attempt.attempt_id.0.clone()
+        };
+        let marked = device
+            .mark_started(&order.attempt, digest, thread_id, run_id)
+            .map_err(io::Error::other)?;
+        if !marked {
+            active_run.stop.store(true, Ordering::SeqCst);
+            if let Some(handle) = active_run.handle.take() {
+                drop(handle.join());
+            }
+            return self.fail_before_start(
+                device,
+                &order.attempt,
+                digest,
+                "failed to record started state",
+                false,
+            );
+        }
+
+        let started = Started {
+            machine: self.node.0.clone(),
+            driver: order.profile.driver.clone(),
+            version: config::probe_version(&self.programs, harness),
+            model: None,
+            options: Vec::new(),
+            masked_account: config::mask_account(&order.profile.account),
+            permission: config::permission_summary(&order.profile.grants),
+            revision: order.profile.revision,
+            workspace: workspace.display().to_string(),
+            at_ms: self.current_ms(),
+            pid,
+        };
+        if let Some(entry) = self.runs.get_mut(&order.attempt) {
+            entry.started = Some(started);
+            entry.lifecycle = Lifecycle::Running;
+            drop(entry.control.record(
+                Status::Started,
+                format!("started {} (pid {pid})", order.profile.driver),
+            ));
+        }
+        self.active.insert(order.attempt, active_run);
+        Ok(())
+    }
+
+    fn prepare_workspace(&self, repository: &Path, order: &Order) -> io::Result<PathBuf> {
+        if let Some(handoff_id) = order.handoff.as_deref() {
+            validate_handoff_id(handoff_id)?;
+            let imported =
+                (self.handoff)(&self.directory, handoff_id, &order.profile, &order.attempt)?;
+            confirm_existing_workspace(&imported)
+        } else {
+            prepare_worktree(&self.directory, repository, &order.attempt)
+        }
+    }
+
+    fn fail_before_start(
+        &mut self,
+        device: &mut Device,
+        attempt: &AttemptRef,
+        digest: [u8; 32],
+        reason: &str,
+        can_retry: bool,
+    ) -> io::Result<()> {
+        let scrubbed = scrub_text(reason);
+        drop(
+            device
+                .finish_order(
+                    attempt,
+                    digest,
+                    AttemptState::Failed {
+                        reason: scrubbed.clone(),
+                    },
+                )
+                .map_err(io::Error::other)?,
+        );
+        if let Some(entry) = self.runs.get_mut(attempt) {
+            entry.lifecycle = Lifecycle::Finished;
+            drop(
+                entry
+                    .control
+                    .record(Status::PreparationFailed { can_retry }, scrubbed),
+            );
+        }
+        Ok(())
+    }
+
+    fn reconcile_orphans(&mut self, device: &mut Device) -> io::Result<bool> {
+        let orphans: Vec<(AttemptRef, Lifecycle, [u8; 32])> = self
+            .runs
+            .iter()
+            .filter(|(attempt, entry)| {
+                entry.lifecycle != Lifecycle::Finished && !self.active.contains_key(*attempt)
+            })
+            .map(|(attempt, entry)| (attempt.clone(), entry.lifecycle, entry.digest))
+            .collect();
+        if orphans.is_empty() {
+            return Ok(false);
+        }
+        for (attempt, lifecycle, digest) in orphans {
+            let stop_requested = device.withdrawal_requested(&attempt)
+                || self
+                    .runs
+                    .get(&attempt)
+                    .is_some_and(|entry| entry.control.queue_held());
+            match lifecycle {
+                Lifecycle::Pending => {
+                    self.fail_before_start(
+                        device,
+                        &attempt,
+                        digest,
+                        "worker restarted before launch",
+                        true,
+                    )?;
+                }
+                Lifecycle::Running => {
+                    let (attempt_state, status, summary) = if stop_requested {
+                        (
+                            AttemptState::Cancelled,
+                            Status::Cancelled,
+                            "stopped before worker restart".to_owned(),
+                        )
+                    } else {
+                        let reason = "worker restarted before run completed".to_owned();
+                        (
+                            AttemptState::Failed {
+                                reason: reason.clone(),
+                            },
+                            Status::Failed,
+                            reason,
+                        )
+                    };
+                    drop(
+                        device
+                            .finish_order(&attempt, digest, attempt_state)
+                            .map_err(io::Error::other)?,
+                    );
+                    if let Some(entry) = self.runs.get_mut(&attempt) {
+                        entry.lifecycle = Lifecycle::Finished;
+                        drop(entry.control.record(status, summary));
+                    }
+                }
+                Lifecycle::Finished => {}
+            }
+        }
+        Ok(true)
+    }
+
+    fn drain_updates(&mut self, device: &mut Device) -> io::Result<bool> {
+        let mut dirty = false;
+        while let Ok(update) = self.updates_rx.try_recv() {
+            dirty = true;
+            match update {
+                RunUpdate::Session { attempt, session } => {
+                    if let Some(entry) = self.runs.get_mut(&attempt) {
+                        entry.session = Some(session);
+                    }
+                }
+                RunUpdate::Finished {
+                    attempt,
+                    cancelled,
+                    outcome,
+                } => self.settle_finished(device, &attempt, cancelled, outcome)?,
+            }
+        }
+        Ok(dirty)
+    }
+
+    fn settle_finished(
+        &mut self,
+        device: &mut Device,
+        attempt: &AttemptRef,
+        cancelled: bool,
+        outcome: Result<Turn, DriveError>,
+    ) -> io::Result<()> {
+        if let Some(mut active) = self.active.remove(attempt)
+            && let Some(handle) = active.handle.take()
+        {
+            drop(handle.join());
+        }
+        let Some((digest, stop_held)) = self
+            .runs
+            .get(attempt)
+            .map(|entry| (entry.digest, entry.control.queue_held()))
+        else {
+            return Ok(());
+        };
+        let stopped = cancelled || stop_held || device.withdrawal_requested(attempt);
+        let (attempt_state, status, summary, tokens) = classify_outcome(stopped, outcome);
+        drop(
+            device
+                .finish_order(attempt, digest, attempt_state)
+                .map_err(io::Error::other)?,
+        );
+        if let Some(entry) = self.runs.get_mut(attempt) {
+            entry.tokens = tokens;
+            entry.lifecycle = Lifecycle::Finished;
+            drop(entry.control.record(status, summary));
+        }
+        Ok(())
+    }
+
+    fn check_withdrawals(&mut self, device: &Device) -> bool {
+        let withdrawn: Vec<AttemptRef> = self
+            .runs
+            .iter()
+            .filter(|(attempt, entry)| {
+                entry.lifecycle != Lifecycle::Finished && device.withdrawal_requested(attempt)
+            })
+            .map(|(attempt, _)| attempt.clone())
+            .collect();
+        let mut dirty = false;
+        for attempt in withdrawn {
+            dirty |= self.request_stop_for(&attempt);
+        }
+        dirty
+    }
+
+    fn request_stop_for(&mut self, attempt: &AttemptRef) -> bool {
+        let Some(entry) = self.runs.get_mut(attempt) else {
+            return false;
+        };
+        let scope = RunScope {
+            origin: entry.origin.clone(),
+            task: attempt.task_id.0.clone(),
+            run: attempt.attempt_id.0.clone(),
+            worker: self.node.0.clone(),
+        };
+        let requested = entry.control.request_stop(&scope);
+        if let Some(active) = self.active.get(attempt) {
+            active.stop.store(true, Ordering::SeqCst);
+        }
+        requested
+    }
+
+    fn next_due_event(&self, now_ms: u64) -> Option<Event> {
+        for entry in self.runs.values() {
+            if let Ok(Some(report)) = entry.control.due(now_ms) {
+                let started = (report.status == Status::Started)
+                    .then(|| entry.started.clone())
+                    .flatten();
+                let tokens = if report.status == Status::Completed {
+                    entry.tokens
+                } else {
+                    0
+                };
+                return Some(Event {
+                    report: report.clone(),
+                    started,
+                    tokens,
+                });
+            }
+        }
+        None
+    }
+
+    fn current_ms(&self) -> u64 {
+        if self.last_now_ms > 0 {
+            return self.last_now_ms;
+        }
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok())
+            .unwrap_or(0)
+    }
+
+    fn save(&self) -> io::Result<()> {
+        let persisted = PersistedStateRef {
+            version: 1,
+            runs: self.runs.values().collect(),
+        };
+        write_json(
+            &self.directory,
+            &self.directory.join(STATE_FILE),
+            &persisted,
+        )
+    }
+}
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        for active in self.active.values() {
+            active.stop.store(true, Ordering::SeqCst);
+        }
+        for (_, mut active) in std::mem::take(&mut self.active) {
+            if let Some(handle) = active.handle.take() {
+                drop(handle.join());
+            }
+        }
+    }
+}
+
+fn classify_outcome(
+    stopped: bool,
+    outcome: Result<Turn, DriveError>,
+) -> (AttemptState, Status, String, u64) {
+    if stopped {
+        return (
+            AttemptState::Cancelled,
+            Status::Cancelled,
+            "stopped by request".to_owned(),
+            0,
+        );
+    }
+    match outcome {
+        Ok(turn) => {
+            let reply = scrub_text(&turn.reply);
+            (
+                AttemptState::Completed {
+                    output: reply.clone(),
+                },
+                Status::Completed,
+                reply,
+                turn.tokens,
+            )
+        }
+        Err(DriveError::SignedOut) => {
+            let reason = "the account is signed out".to_owned();
+            (
+                AttemptState::Failed {
+                    reason: reason.clone(),
+                },
+                Status::Blocked,
+                reason,
+                0,
+            )
+        }
+        Err(error) => {
+            let reason = scrub_text(&error.to_string());
+            (
+                AttemptState::Failed {
+                    reason: reason.clone(),
+                },
+                Status::Failed,
+                reason,
+                0,
+            )
+        }
+    }
+}
+
+fn scope_for(order: &Order, node: &NodeKey) -> RunScope {
+    RunScope {
+        origin: order.origin.clone(),
+        task: order.attempt.task_id.0.clone(),
+        run: order.attempt.attempt_id.0.clone(),
+        worker: node.0.clone(),
+    }
+}
+
+fn order_digest(order: &Order) -> io::Result<[u8; 32]> {
+    let encoded = serde_json::to_vec(order)
+        .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+    Ok(Sha256::digest(&encoded).into())
+}

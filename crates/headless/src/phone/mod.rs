@@ -10,7 +10,7 @@ mod tls;
 
 use std::{
     fs, io,
-    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     path::Path,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -76,26 +76,43 @@ pub(crate) struct Gate {
     pub announce: bool,
 }
 
-fn outbound() -> Option<IpAddr> {
-    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
-    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
-    Some(socket.local_addr().ok()?.ip())
+const VIRTUAL: [&str; 4] = ["docker", "br-", "veth", "virbr"];
+
+fn interfaces() -> Vec<(String, IpAddr)> {
+    let found = if_addrs::get_if_addrs().unwrap_or_else(|error| {
+        eprintln!("phone: cannot list this computer's addresses: {error}");
+        Vec::new()
+    });
+    found
+        .into_iter()
+        .map(|interface| {
+            let ip = interface.ip();
+            (interface.name, ip)
+        })
+        .collect()
 }
 
-fn advertised(bound: SocketAddr, tailnet: IpAddr) -> Vec<SocketAddr> {
+fn advertised(
+    bound: SocketAddr,
+    tailnet: IpAddr,
+    interfaces: Vec<(String, IpAddr)>,
+) -> Vec<SocketAddr> {
     if !bound.ip().is_unspecified() {
         return vec![bound];
     }
-    let mut found: Vec<IpAddr> = Vec::new();
-    for ip in [Some(tailnet), outbound()].into_iter().flatten() {
-        if !ip.is_loopback() && !ip.is_unspecified() && !found.contains(&ip) {
-            found.push(ip);
+    let lan = interfaces
+        .into_iter()
+        .filter(|(name, _)| !VIRTUAL.iter().any(|prefix| name.starts_with(prefix)))
+        .map(|(_, ip)| ip)
+        .filter(|ip| matches!(ip, IpAddr::V4(v4) if !v4.is_link_local()));
+    let mut found: Vec<SocketAddr> = Vec::new();
+    for ip in std::iter::once(tailnet).chain(lan) {
+        let address = SocketAddr::new(ip, bound.port());
+        if !ip.is_loopback() && !ip.is_unspecified() && !found.contains(&address) {
+            found.push(address);
         }
     }
     found
-        .into_iter()
-        .map(|ip| SocketAddr::new(ip, bound.port()))
-        .collect()
 }
 
 impl Gate {
@@ -116,7 +133,7 @@ impl Gate {
         )
         .await?;
         let mut door = Door {
-            advertised: advertised(started.address, self.tailnet),
+            advertised: advertised(started.address, self.tailnet, interfaces()),
             address: started.address,
             pin: started.pin,
             announced: None,

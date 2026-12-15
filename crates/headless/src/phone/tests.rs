@@ -3,7 +3,7 @@
 use std::{
     fs,
     io::{BufRead as _, BufReader, Read as _, Write as _},
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
     sync::{
@@ -33,6 +33,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use super::{
+    advertised,
     nearby::{HINT, SERVICE},
     push::{Relay, RelayPath, open},
     relay::{Hosted, relay_url},
@@ -431,6 +432,39 @@ fn the_relay_client_posts_over_http_and_reports_the_status() {
     assert_eq!(Hosted::new(&base).post(RelayPath::Push, &post), 0);
     assert!(relay_url("http://relay.example").is_err());
     assert!(relay_url("http://127.0.0.1.example:80").is_err());
+}
+
+#[test]
+fn a_listener_on_every_interface_lists_each_address_a_phone_can_reach() {
+    let v4 = |a, b, c, d| IpAddr::from(Ipv4Addr::new(a, b, c, d));
+    let interfaces = [
+        ("lo", v4(127, 0, 0, 1)),
+        ("eth0", v4(192, 168, 1, 4)),
+        ("wlan0", v4(10, 0, 0, 7)),
+        ("tailscale0", v4(100, 64, 0, 3)),
+        ("docker0", v4(172, 17, 0, 1)),
+        ("br-1a2b", v4(172, 18, 0, 1)),
+        ("veth9f", v4(172, 19, 0, 1)),
+        ("virbr0", v4(192, 168, 122, 1)),
+        ("eth1", v4(169, 254, 3, 9)),
+    ]
+    .map(|(name, ip)| (name.to_owned(), ip));
+    let bound: SocketAddr = "0.0.0.0:47624".parse().unwrap();
+
+    let found: Vec<String> = advertised(bound, v4(100, 64, 0, 3), interfaces.to_vec())
+        .iter()
+        .map(ToString::to_string)
+        .collect();
+
+    assert_eq!(
+        found,
+        ["100.64.0.3:47624", "192.168.1.4:47624", "10.0.0.7:47624"]
+    );
+    let chosen: SocketAddr = "192.168.1.4:5".parse().unwrap();
+    assert_eq!(
+        advertised(chosen, v4(100, 64, 0, 3), interfaces.to_vec()),
+        [chosen]
+    );
 }
 
 #[tokio::test]

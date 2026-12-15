@@ -1,0 +1,18 @@
+{
+  "mergedAt": "Um {at} zusammengeführt",
+  "mergedChangeNewerOn": "{change} auf {place} zusammengeführt, mit einem Push nach der freigegebenen Version",
+  "mergedChangeOn": "{change} auf {place} zusammengeführt",
+  "mergedChangeOnHost": "{change} beim Host des Projekts zusammengeführt",
+  "mergedChangeSkippedReview": "{change} auf {place} zusammengeführt. {place} ließ deine Anmeldung das Review überspringen, um das {who} gebeten wurde",
+  "mergedChangeSkippedReviewUnnamed": "{change} auf {place} zusammengeführt. {place} ließ deine Anmeldung das verlangte Review überspringen",
+  "mergedChangeWhereItLives": "{change} dort zusammengeführt, wo das Projekt liegt",
+  "mergedFiledNoShownStep": "Die Karte zum Zusammenführen, die du angeklickt hast, nannte Schritte für nach dem Zusammenführen, und das Zusammenführen hat keinen davon angelegt: {steps}. Dein erster Offizier wurde informiert.",
+  "mergedInCommit": "Im Commit {commit} zusammengeführt",
+  "mergedInPull": "Im Pull Request {change} zusammengeführt",
+  "mergedOn": "Auf {place} zusammengeführt",
+  "mergedOnItsOwnAt": "Um {at} selbst zusammengeführt",
+  "mergedOutsideNewerOpen": "Die freigegebene Version von {change} auf {place} zusammengeführt; sie bleibt mit einem späteren Push offen, der eine neue Prüfung braucht",
+  "mergedWhereItLives": "Dort zusammengeführt, wo das Projekt liegt",
+  "mergedWithBatchOn": "Mit Bündel {change} auf {place} zusammengeführt",
+  "mergedWithBatchWhereItLives": "Mit Bündel {change} dort zusammengeführt, wo das Projekt liegt"
+}

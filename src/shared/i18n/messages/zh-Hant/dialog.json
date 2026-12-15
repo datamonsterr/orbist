@@ -1,0 +1,13 @@
+{
+  "dialogAdd": "加入",
+  "dialogAttach": "附加",
+  "dialogCancel": "取消",
+  "dialogChoose": "選擇",
+  "dialogExport": "匯出",
+  "dialogLeaveIt": "保持不變",
+  "dialogOnceClosedDetail": "請使用它的視窗。如果沒有視窗出現，它可能仍在完成工作；它關閉後，你可以在這裡開啟 Orbist。",
+  "dialogOpenInDock": "Orbist 已經開啟。",
+  "dialogOpenInDockDetail": "按一下 Dock 中的 Orbist 以顯示它的視窗。",
+  "dialogOpenOnceClosed": "關閉後在這裡開啟",
+  "dialogSandboxOffPackageDetail": "沙盒讓網頁和卡片與電腦的其餘部分隔開。這個系統不允許 Orbist 建立沙盒，例如在容器中，所以 Orbist 會在沒有沙盒的情況下執行。"
+}

@@ -1,0 +1,5 @@
+{
+  "bootOffRunAgain": "중지하려면 이 명령을 다시 실행하세요.",
+  "bootOffStopRefusedLinux": "Orbist가 더 이상 {user}(으)로 부팅 시 시작되지 않지만, systemd가 지금 실행 중인 작업을 중지하지 않았습니다: {reason}",
+  "bootOffStopRefusedMac": "launchd가 Orbist 실행을 중지하지 않아 여전히 {user}(으)로 부팅 시 시작됩니다: {reason}"
+}

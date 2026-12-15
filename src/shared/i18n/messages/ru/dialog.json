@@ -1,0 +1,13 @@
+{
+  "dialogAdd": "Добавить",
+  "dialogAttach": "Прикрепить",
+  "dialogCancel": "Отменить",
+  "dialogChoose": "Выбрать",
+  "dialogExport": "Экспортировать",
+  "dialogLeaveIt": "Оставить",
+  "dialogOnceClosedDetail": "Используйте его окно. Если окно не появилось, приложение, возможно, ещё завершает работу — тогда откройте Orbist здесь, когда оно закроется.",
+  "dialogOpenInDock": "Приложение Orbist уже открыто.",
+  "dialogOpenInDockDetail": "Нажмите значок Orbist в Dock, чтобы показать его окно.",
+  "dialogOpenOnceClosed": "Открыть здесь после закрытия",
+  "dialogSandboxOffPackageDetail": "Песочница отделяет веб-страницы и карточки от остального компьютера. Эта система не позволяет Orbist создать её, например в контейнере, поэтому Orbist работает без неё."
+}

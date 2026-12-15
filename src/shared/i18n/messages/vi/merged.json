@@ -1,0 +1,18 @@
+{
+  "mergedAt": "Đã gộp lúc {at}",
+  "mergedChangeNewerOn": "Đã gộp {change} trên {place}, kèm một lần đẩy lên sau phiên bản đã phê duyệt",
+  "mergedChangeOn": "Đã gộp {change} trên {place}",
+  "mergedChangeOnHost": "Đã gộp {change} trên máy chủ dự án",
+  "mergedChangeSkippedReview": "Đã gộp {change} trên {place}. {place} cho phép tài khoản đăng nhập của bạn bỏ qua lượt rà soát đã yêu cầu {who}",
+  "mergedChangeSkippedReviewUnnamed": "Đã gộp {change} trên {place}. {place} cho phép tài khoản đăng nhập của bạn bỏ qua lượt rà soát bắt buộc",
+  "mergedChangeWhereItLives": "Đã gộp {change} tại nơi lưu trữ dự án",
+  "mergedFiledNoShownStep": "Thẻ gộp bạn đã bấm có liệt kê các bước sau khi gộp, nhưng lần gộp không tạo bước nào: {steps}. Thuyền phó của bạn đã được báo.",
+  "mergedInCommit": "Đã gộp trong commit {commit}",
+  "mergedInPull": "Đã gộp trong pull request {change}",
+  "mergedOn": "Đã gộp trên {place}",
+  "mergedOnItsOwnAt": "Đã tự động gộp lúc {at}",
+  "mergedOutsideNewerOpen": "Đã gộp phiên bản đã phê duyệt của {change} trên {place}; pull request vẫn mở với một lần đẩy lên sau đó cần lượt rà soát mới",
+  "mergedWhereItLives": "Đã gộp tại nơi lưu trữ dự án",
+  "mergedWithBatchOn": "Đã gộp cùng lô {change} trên {place}",
+  "mergedWithBatchWhereItLives": "Đã gộp cùng lô {change} tại nơi lưu trữ dự án"
+}

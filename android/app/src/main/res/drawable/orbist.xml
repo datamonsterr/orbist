@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Orbit mark from design/gpui-redesign/canvas/Brand.dc.html -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="48dp" android:height="48dp"
+    android:viewportWidth="120" android:viewportHeight="120">
+    <path android:pathData="M29,2 H91 A27,27 0,0 1,118 29 V91 A27,27 0,0 1,91 118 H29 A27,27 0,0 1,2 91 V29 A27,27 0,0 1,29 2 Z"
+        android:strokeColor="#3896B4FF" android:strokeWidth="0.8">
+        <aapt:attr name="android:fillColor">
+            <gradient android:type="radial" android:centerX="60" android:centerY="50.72"
+                android:gradientRadius="81.2" android:startColor="#161C30" android:endColor="#05070D" />
+        </aapt:attr>
+    </path>
+    <group android:pivotX="60" android:pivotY="60" android:scaleX="0.8" android:scaleY="0.8">
+        <path android:pathData="M34,60 a26,26 0,1 0,52 0 a26,26 0,1 0,-52 0">
+            <aapt:attr name="android:fillColor">
+                <gradient android:type="radial" android:centerX="60" android:centerY="60"
+                    android:gradientRadius="26" android:startColor="#8C7FDCFF" android:endColor="#007FDCFF" />
+            </aapt:attr>
+        </path>
+        <group android:pivotX="60" android:pivotY="60" android:rotation="-20">
+            <path android:pathData="M10,60 A50,20 0,0 1,110 60" android:strokeColor="#527FDCFF" android:strokeWidth="2.2" />
+            <path android:pathData="M45,60 a15,15 0,1 0,30 0 a15,15 0,1 0,-30 0" android:strokeColor="#8C7FDCFF" android:strokeWidth="1.6" />
+            <path android:pathData="M51.5,60 a8.5,8.5 0,1 0,17 0 a8.5,8.5 0,1 0,-17 0" android:fillColor="#7FDCFF" />
+            <path android:pathData="M56.8,60 a3.2,3.2 0,1 0,6.4 0 a3.2,3.2 0,1 0,-6.4 0" android:fillColor="#E9EEF8" />
+            <path android:pathData="M10,60 A50,20 0,0 0,110 60" android:strokeColor="#7FDCFF" android:strokeWidth="2.6" android:strokeLineCap="round" />
+            <path android:pathData="M96.3,70 a7,7 0,1 0,14 0 a7,7 0,1 0,-14 0" android:fillColor="#05070D" android:strokeColor="#7FDCFF" android:strokeWidth="2.4" />
+            <path android:pathData="M100.9,70 a2.4,2.4 0,1 0,4.8 0 a2.4,2.4 0,1 0,-4.8 0" android:fillColor="#7FDCFF" />
+        </group>
+    </group>
+</vector>

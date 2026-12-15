@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">掃描一次 QR 碼，然後確認你的電腦。</string>
+    <string name="pairing_command">在電腦上執行中的 Orbist 小幫手輸入 pair 即可顯示 QR 碼。</string>
+    <string name="pairing_nearby">找不到附近的電腦。你仍可掃描 QR 碼。</string>
+    <string name="pairing_paste">無法掃描？請貼上電腦上的一次性加入連結。</string>
+    <string name="pairing_guide">如何與電腦配對</string>
+    <string name="live_alerts_description">僅在以完整存取權限連接此電腦時接收新卡片提醒。App 暫停執行時不會收到推播通知。</string>
+    <string name="live_alerts_enable">開啟即時提醒</string>
+    <string name="live_alerts_disable">關閉即時提醒</string>
+    <string name="live_alerts_system">App 內通知和系統通知</string>
+    <string name="live_alerts_in_app">僅限 App 內</string>
+</resources>

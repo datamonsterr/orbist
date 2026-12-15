@@ -1,0 +1,5 @@
+{
+  "bootOffRunAgain": "再執行一次即可停止它。",
+  "bootOffStopRefusedLinux": "Orbist 不再以 {user} 身分在開機時啟動，但 systemd 沒有停止正在進行的執行：{reason}",
+  "bootOffStopRefusedMac": "launchd 沒有停止 Orbist 的執行，因此它仍會以 {user} 身分在開機時啟動：{reason}"
+}

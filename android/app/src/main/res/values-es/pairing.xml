@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pairing_scan_once">Escanea el código QR una vez y confirma tu computadora.</string>
+    <string name="pairing_command">En el ordenador, escribe pair en el asistente de Orbist en ejecución para ver el código QR.</string>
+    <string name="pairing_nearby">No se encontraron ordenadores cercanos. Puedes escanear el código QR de todos modos.</string>
+    <string name="pairing_paste">¿No puedes escanear? Pega el enlace de acceso de un solo uso del ordenador.</string>
+    <string name="pairing_guide">Cómo vincular un ordenador</string>
+    <string name="live_alerts_description">Recibe avisos de tarjetas nuevas solo mientras estés conectado a este ordenador con acceso completo. No hay notificaciones push si la app está suspendida.</string>
+    <string name="live_alerts_enable">Activar avisos en tiempo real</string>
+    <string name="live_alerts_disable">Desactivar avisos en tiempo real</string>
+    <string name="live_alerts_system">Notificaciones en la app y del sistema</string>
+    <string name="live_alerts_in_app">Solo en la app</string>
+</resources>

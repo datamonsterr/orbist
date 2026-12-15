@@ -1,0 +1,21 @@
+{
+  "composerContinueWriting": "入力を続ける",
+  "composerFileOver1gb": "このファイルは1 GBを超えています。クルーメイトがコピーできる上限は1 GBです。",
+  "composerFilesBudget": "1 件のメッセージに付けられるファイルは合計 {max} MB までです。",
+  "composerFolderNotProject": "そのフォルダをプロジェクトとして追加できませんでした。",
+  "composerFolderProject": "そのフォルダはすでにプロジェクトに入っています。",
+  "composerHintFeedback": "{command}：Orbist の開発者に問題やアイデアを伝えます",
+  "composerHintReplaces": "置き換え ·",
+  "composerHintSendsAsNew": "新しく送信",
+  "composerLines": {
+    "plural": "count",
+    "other": "{count}行"
+  },
+  "composerPictureTooBig": "この画像は大きすぎるため、追加されませんでした。画像は 1 枚 {max} MB までです。",
+  "composerPicturesBudget": "1 件のメッセージに付けられる画像は合計 {max} MB までです。",
+  "composerReplacesLast": "最後のメッセージを置き換えます",
+  "composerTextTooBig": "このテキストは大きすぎるため、追加されませんでした。貼り付けるテキストは {max} MB までです。",
+  "composerTooLargeForHome": "このメッセージは長すぎて、別のコンピューターに一度に送れません。添える画像を減らすかファイルを短くするか、そちらの Orbist を更新してください。",
+  "composerTooLongShorten": "長すぎて送信できません。先に短くしてください。",
+  "composerWordsOnly": "Orbist が更新されるまで、送れるのは文字だけです。送るには画像とファイルを取り除いてください。"
+}

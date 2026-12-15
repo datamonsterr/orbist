@@ -7,6 +7,7 @@ use super::{
 };
 use crate::service::tests::{call, open_with};
 use orbist_cloud::PrivateKey;
+use orbist_engine::inventory::MachineAdapter;
 use orbist_protocol::LocalRequest;
 use orbist_protocol::cloud::{Change, DeviceApproval};
 
@@ -177,4 +178,20 @@ fn storage_is_reserved_before_publish_and_released_when_the_copy_fails() {
 
 fn initial_view() -> CloudView {
     super::initial()
+}
+
+#[test]
+fn opening_the_runtime_wires_the_host_inventory_adapter() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open(folder.path()).unwrap();
+    let (scanner, adapter) = runtime.inventory.as_ref().unwrap();
+    assert!(!scanner.is_watching());
+    let expected = if cfg!(windows) {
+        orbist_engine::inventory::Platform::Windows
+    } else if cfg!(target_os = "macos") {
+        orbist_engine::inventory::Platform::MacOs
+    } else {
+        orbist_engine::inventory::Platform::Linux
+    };
+    assert_eq!(adapter.platform(), expected);
 }

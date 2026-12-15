@@ -5,6 +5,9 @@ use orbist_cloud::{
 };
 use orbist_engine::{
     execution::Scrubber,
+    inventory::{
+        DeviceId, HostMachine, MachineAdapter, MachineScanner, VaultCatalog, home_directory,
+    },
     personal_cloud::{Confirmed, Sync, SyncPolicy},
 };
 use orbist_mobile::outbox::{Authority, Grants, Outbox};
@@ -223,6 +226,7 @@ impl Runtime {
             sync: Some((sync, keys, state)),
             ..Self::default()
         };
+        runtime.inventory = host_inventory();
         runtime.reopen_phones(&vault)?;
         runtime.vault = Some(vault);
         runtime.unlock_latest().map_err(custody_error)?;
@@ -364,4 +368,13 @@ impl Runtime {
             eprintln!("Sync paused. {reason}");
         }
     }
+}
+
+fn host_inventory() -> Option<(MachineScanner, Box<dyn MachineAdapter + Send>)> {
+    let home = home_directory()?;
+    let device = DeviceId::new("local").ok()?;
+    Some((
+        MachineScanner::new(device, VaultCatalog::default()),
+        Box::new(HostMachine::current(home)),
+    ))
 }

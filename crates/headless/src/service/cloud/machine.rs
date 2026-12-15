@@ -5,6 +5,7 @@ use super::{
 use orbist_engine::{
     desktop::Journal,
     health,
+    inventory::host::System,
     setup::{self, SetupSession, SetupStep, TargetOs},
 };
 use orbist_fleet::Coordinator;
@@ -124,16 +125,18 @@ fn project(device: Id, history: &health::History) -> HealthView {
     host
 }
 
-struct Isolated;
-impl setup::HostPackageManager for Isolated {
-    fn installed(&self, _: &str) -> Option<String> {
-        None
+fn host_os() -> TargetOs {
+    if cfg!(windows) {
+        TargetOs::Windows
+    } else if cfg!(target_os = "macos") {
+        TargetOs::MacOs
+    } else {
+        TargetOs::Linux
     }
-    fn install(&mut self, _: &str, _: &str) -> std::result::Result<(), setup::SetupError> {
-        Err(setup::SetupError::HostPackage(
-            "Requires host authorization".into(),
-        ))
-    }
+}
+
+fn host_packages() -> setup::SystemPackages<System> {
+    setup::SystemPackages::new(System, host_os())
 }
 
 fn verify(
@@ -146,15 +149,30 @@ fn verify(
     let profile_matches = std::fs::symlink_metadata(&file)
         .is_ok_and(|m| m.is_file() && m.len() == expected.len() as u64)
         && std::fs::read(file).is_ok_and(|bytes| bytes == expected);
+    let wanted: Vec<(String, String)> = session
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            SetupStep::HostPackage { name, version, .. } => Some((name.clone(), version.clone())),
+            _ => None,
+        })
+        .collect();
+    let versions = host_packages().versions(wanted.iter().map(|(name, _)| name.as_str()));
     let mut verifier = setup::FsReadinessVerifier {
-        versions: std::collections::BTreeMap::new(),
+        versions,
         project_check: profile_matches
             .then_some(())
             .ok_or_else(|| "Profile changed".to_owned()),
     };
     let spec = setup::ReadinessSpec {
         required_paths: vec![relative.clone()],
-        expected_versions: vec![],
+        expected_versions: wanted
+            .into_iter()
+            .map(|(name, expected_version)| setup::VersionExpectation {
+                name,
+                expected_version,
+            })
+            .collect(),
         permission_checks: vec![setup::PermissionExpectation {
             relative_path: relative,
             require_executable: false,
@@ -237,7 +255,9 @@ fn session(
     } else {
         let local = setup::SetupGrants::local_only();
         let grants = runtime.setup_grants.get(&id).unwrap_or(&local);
-        session.resume(grants, &mut Isolated).map_err(|_| FAILED)?;
+        session
+            .resume(grants, &mut host_packages())
+            .map_err(|_| FAILED)?;
         verify(&mut session, &setup)?;
     }
     session

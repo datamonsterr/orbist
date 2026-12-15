@@ -1,5 +1,7 @@
 mod native;
 pub use native::NativeMachine;
+pub mod host;
+pub use host::{HostMachine, home_directory};
 pub mod git;
 pub mod sanitize;
 pub mod scanner;

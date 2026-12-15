@@ -157,7 +157,11 @@ fn review(state: &State, view: &CloudView) -> Option<Action> {
         Some(Action::Confirm)
     } else if state.plan.is_some() {
         Some(Action::Enable)
-    } else if state.selected.is_none() && !state.account && view.sync.last.is_some() {
+    } else if state.selected.is_none()
+        && !state.account
+        && view.routes.primary.kind != ProviderKind::Local
+        && view.sync.last.is_some()
+    {
         Some(Action::Recover)
     } else {
         None
@@ -167,12 +171,20 @@ pub fn main_action(shell: &Shell) -> Option<Intent> {
     let state = &shell.pages.cloud;
     match shell.pages.tab {
         SettingsTab::PersonalCloud => review(state, &shell.sources().cloud()?).map(Intent::Cloud),
-        SettingsTab::DeviceHealth(index) if !state.history.as_ref()?.sessions.is_empty() => {
+        SettingsTab::DeviceHealth(index) => {
+            let device = device_id(shell.sources(), index)?;
+            let history = state
+                .history
+                .as_ref()
+                .filter(|page| page.device == device)?;
+            if history.sessions.is_empty() {
+                return (device == Id::default()).then_some(Intent::Cloud(Action::Start(device)));
+            }
             Some(Intent::Open(SettingsTab::MachineSetup(index)))
         }
-        SettingsTab::MachineSetup(_) => {
+        SettingsTab::MachineSetup(index) => {
             let session = state.history.as_ref()?.sessions.first()?;
-            if session.ready {
+            if session.ready || device_id(shell.sources(), index)? != session.request.device {
                 return None;
             }
             let details = shell.sources().cloud_details();
@@ -639,7 +651,11 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
                     tr!("Machine setup"),
                     tr!("Default template · Restricted access"),
                 ))
-                .child(action(tr!("Start setup"), Action::Start(id), cx))
+                .child(primary(
+                    tr!("Start setup"),
+                    Intent::Cloud(Action::Start(id)),
+                    cx,
+                ))
                 .into_any_element(),
         );
     }

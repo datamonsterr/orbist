@@ -99,6 +99,15 @@ pub trait Follower {
     fn call(&self, request: Request) -> Option<Reply>;
 }
 
+impl Follower for &dyn Follower {
+    fn id(&self) -> &str {
+        (**self).id()
+    }
+    fn call(&self, request: Request) -> Option<Reply> {
+        (**self).call(request)
+    }
+}
+
 const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
 const STAGE_DEADLINE: Duration = Duration::from_secs(120);

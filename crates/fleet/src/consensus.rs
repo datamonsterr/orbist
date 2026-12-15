@@ -289,9 +289,13 @@ impl<T: Clone> Node<T> {
     pub fn topology(&self) -> &Topology {
         self.log
             .iter()
-            .filter(|entry| entry.index<=self.commit() || matches!(&entry.payload,Payload::Topology(topology) if topology.witness==self.state.topology.witness && topology.witness.is_none()))
             .rev()
             .find_map(|entry| match &entry.payload {
+                Payload::Topology(topology)
+                    if topology.witness.is_some() && entry.index > self.commit() =>
+                {
+                    None
+                }
                 Payload::Topology(topology) => Some(topology),
                 Payload::Barrier | Payload::Data(_) => None,
             })
@@ -385,6 +389,9 @@ impl<T: Clone> Node<T> {
         if topology.holds_data(node) {
             return Ok(self.position().1);
         }
+        if topology.witness.is_some() || node.is_empty() || topology.data_voters.len() >= 3 {
+            return Err(Rejection::Blocked(PromotionBlock::InvalidTopology));
+        }
         topology.data_voters.push(node.to_owned());
         self.volatile.matched.remove(node);
         let index = self.push(Payload::Topology(topology));
@@ -392,10 +399,19 @@ impl<T: Clone> Node<T> {
         Ok(index)
     }
 
+    fn pending_witness(&self) -> bool {
+        self.log
+            .iter()
+            .rev()
+            .take_while(|e| e.index > self.commit())
+            .any(|entry| matches!(&entry.payload,Payload::Topology(t) if t.witness.is_some()))
+    }
+
     pub fn appoint_witness(&mut self, node: &str) -> Result<u64, Rejection> {
         self.check_writable()?;
         let mut topology = self.topology().clone();
         if node.is_empty()
+            || self.pending_witness()
             || topology.data_voters.len() != COPIES_WITH_STANDBY
             || topology.holds_data(node)
         {
@@ -567,6 +583,9 @@ impl<T: Clone> Node<T> {
         if !topology.holds_data(&self.id) {
             return Err(Rejection::Blocked(PromotionBlock::IneligibleCandidate));
         }
+        if self.pending_witness() {
+            return Err(Rejection::Unreplicated);
+        }
         match topology.voters() {
             0 | 1 => return Err(Rejection::Blocked(PromotionBlock::MajorityRequired)),
             2 => {
@@ -595,7 +614,10 @@ impl<T: Clone> Node<T> {
     }
 
     pub fn on_vote(&mut self, request: &VoteRequest) -> VoteReply {
-        let ballot = if !self.topology().holds_data(&request.candidate)
+        let ballot = if self.pending_witness()
+            || (self.topology().witness.is_some()
+                && request.topology.as_ref() != Some(self.topology()))
+            || !self.topology().holds_data(&request.candidate)
             || !self.topology().votes(&self.id)
             || request.generation < self.state.promised
         {
@@ -607,7 +629,9 @@ impl<T: Clone> Node<T> {
             Ballot::Granted
         } else if request.generation == self.state.promised {
             Ballot::Refused
-        } else if request.position < self.position().max(self.state.watermark) {
+        } else if request.position.1 < self.state.watermark.1
+            || request.position < self.position().max(self.state.watermark)
+        {
             Ballot::Behind
         } else {
             self.state.promised = request.generation;

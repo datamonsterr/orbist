@@ -248,8 +248,12 @@ impl Replica {
         node: &str,
         peers: &mut [impl Follower],
     ) -> Result<(), ReplicaError> {
-        self.step(|leader| leader.appoint_witness(node))??;
-        self.replicate(peers)
+        let index = self.step(|leader| leader.appoint_witness(node))??;
+        self.replicate(peers)?;
+        if self.node.commit() < index {
+            return Err(ReplicaError::Unreplicated);
+        }
+        Ok(())
     }
 
     pub fn observe_claim(&mut self, generation: u64, claimant: &str) -> Result<(), ReplicaError> {

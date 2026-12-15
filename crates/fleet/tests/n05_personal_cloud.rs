@@ -62,3 +62,21 @@ fn vote_only() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(store.records(Scope::Consensus)?.len(), 1);
     Ok(())
 }
+
+#[test]
+fn replacing_a_witness_requires_both_data_voters() -> Result<(), Box<dyn std::error::Error>> {
+    let topology = common::topology(&["a", "b"], Some("old"));
+    let mut a = Node::<u8>::new("a", topology.clone());
+    let mut b = Node::<u8>::new("b", topology);
+    assert!(a.readmit("old").is_err());
+    a.appoint_witness("new").map_err(|_| "appointment")?;
+    assert!(a.watermark_for("new").is_none());
+    let response = b.on_append(a.append_for("b").ok_or("no proposal")?);
+    assert!(b.campaign(1).is_err());
+    a.on_append_reply(&response).map_err(|_| "no commit")?;
+    assert!(a.watermark_for("old").is_none());
+    assert!(a.watermark_for("new").is_some());
+    b.on_append(a.append_for("b").ok_or("no commit")?);
+    assert_eq!(b.topology().witness.as_deref(), Some("new"));
+    Ok(())
+}

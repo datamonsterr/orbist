@@ -29,11 +29,17 @@ fn witness_partition() -> Test {
         topology(),
     )?);
     let w = CloudWitness::open(Store::open(&dir.path().join("w"))?, "home", &topology())?;
-    a.submit(&change(Scope::Requests), &mut [b.clone()])?;
-    a.replicate(&mut [w.channel("home", "a")])?;
+    let channel = w.channel("home", "a");
+    let mut peers: [&dyn Follower; 2] = [&b, &channel];
+    a.submit(&change(Scope::Requests), &mut peers)?;
+    let worker = Link::new(Replica::open(
+        "worker",
+        Store::open(&dir.path().join("worker"))?,
+        topology(),
+    )?);
     let mut standby = b.lock();
     assert!(matches!(
-        standby.campaign(&mut Vec::<Link>::new()),
+        standby.campaign(&mut [worker]),
         Err(ReplicaError::Blocked(PromotionBlock::MajorityRequired))
     ));
     let mut peers = [w.channel("home", "b")];

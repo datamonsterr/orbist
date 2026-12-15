@@ -63,6 +63,9 @@ fn confine_spill_reads() {
 #[cfg(unix)]
 #[allow(clippy::panic)]
 mod support;
+#[cfg(unix)]
+#[path = "../../engine/tests/system1/token.rs"]
+mod token;
 
 #[cfg(unix)]
 #[test]
@@ -74,6 +77,7 @@ fn reject_forged_hook_scope() {
     let root = dir.path().canonicalize().unwrap();
     let state = dir.path().join("home");
     let (_home, _) = support::coordinator(&state, dir.path(), &[]);
+    token::provision(&state).unwrap();
     let mut api = support::Client::connect(&state);
     assert_eq!(
         api.call(&LocalRequest::AddProject {
@@ -90,6 +94,7 @@ fn reject_forged_hook_scope() {
             revision: 0,
             computer_revision: 0,
             overrides: orbist_system1::Overrides {
+                enabled: Some(true),
                 standalone: Some(true),
                 terse: Some(true),
                 ..orbist_system1::Overrides::default()
@@ -159,6 +164,7 @@ fn fence_proxy_launch() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("home");
     let (_home, _) = support::coordinator(&state, dir.path(), &[]);
+    token::provision(&state).unwrap();
     let mut api = support::Client::connect(&state);
     assert_eq!(
         api.call(&LocalRequest::AddProject {

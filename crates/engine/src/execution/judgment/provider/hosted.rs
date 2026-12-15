@@ -118,6 +118,9 @@ pub fn with_chain<R>(
     session: &Session<'_>,
     work: impl FnOnce(&mut Chain<'_, Journal<'_>, Local>) -> R,
 ) -> Option<R> {
+    if !session.snapshot.effective.enabled {
+        return None;
+    }
     let bindings = bindings(session.data);
     if bindings.is_empty() {
         return None;

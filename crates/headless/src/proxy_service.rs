@@ -26,7 +26,12 @@ struct Session {
 #[derive(Default)]
 pub(crate) struct Proxies(HashMap<String, Session>);
 
-fn launch(home: &mut Coordinator, actions: &ToolServer, event: &HookEvent) -> Option<Session> {
+fn launch(
+    home: &mut Coordinator,
+    data: &Path,
+    actions: &ToolServer,
+    event: &HookEvent,
+) -> Option<Session> {
     let machine = home.identity().device_name.clone();
     let cwd = Path::new(&event.cwd);
     let managed = event.payload.get("argv").is_some();
@@ -55,6 +60,7 @@ fn launch(home: &mut Coordinator, actions: &ToolServer, event: &HookEvent) -> Op
                 machine: machine.clone(),
             },
         };
+        execution::system1::active(&Journal(home), &scope, data)?;
         (scope, run.account)
     } else {
         let project = desktop::projects(home)
@@ -68,7 +74,10 @@ fn launch(home: &mut Coordinator, actions: &ToolServer, event: &HookEvent) -> Op
             machine: machine.clone(),
             project: project.clone(),
         };
-        let snapshot = execution::system1::read(&Journal(home), &scope).ok()?;
+        let snapshot = execution::system1::active(&Journal(home), &scope, data)?;
+        if !snapshot.effective.standalone {
+            return None;
+        }
         let server = event.payload["server"].as_str()?;
         let digest = event.payload["digest"].as_str()?;
         if digest.len() != 64
@@ -143,8 +152,10 @@ impl Proxies {
             {
                 return None;
             }
-            self.0
-                .insert(event.session.clone(), launch(home, actions, event)?);
+            self.0.insert(
+                event.session.clone(),
+                launch(home, actions_data, actions, event)?,
+            );
             return Some(LocalReply::Done);
         }
         if event.event == "close" {
@@ -153,11 +164,14 @@ impl Proxies {
         }
         let session = self.0.get_mut(&event.session)?;
         session.last = now;
+        let snapshot = execution::system1::active(&Journal(home), &session.scope, actions_data)?;
+        if !session.managed && !snapshot.effective.standalone {
+            return None;
+        }
         match event.event.as_str() {
             "policy" => {
-                let snapshot = execution::system1::read(&Journal(home), &session.scope).ok()?;
                 let config = snapshot.effective;
-                if !config.prune || !(session.managed || config.standalone) {
+                if !config.prune {
                     return Some(LocalReply::Done);
                 }
                 session.operation.timestamp = now;
@@ -166,7 +180,11 @@ impl Proxies {
                     serde_json::to_value(prune_policy(config.limits.schema_bytes)).ok()?,
                 ))
             }
-            "delivered" if session.operation.timestamp != 0 => {
+            "delivered"
+                if session.operation.timestamp != 0
+                    && snapshot.effective.prune
+                    && session.operation.revision == snapshot.applied_revision =>
+            {
                 #[derive(Deserialize)]
                 #[serde(deny_unknown_fields)]
                 struct Claim {
@@ -181,7 +199,6 @@ impl Proxies {
                 {
                     return None;
                 }
-                let snapshot = execution::system1::read(&Journal(home), &session.scope).ok()?;
                 let mut policy = prune_policy(snapshot.effective.limits.schema_bytes);
                 policy.called = claim.called;
                 let msg = serde_json::from_str(&claim.line).ok()?;

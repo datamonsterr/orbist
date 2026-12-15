@@ -2,6 +2,8 @@
 #[allow(dead_code)]
 mod support;
 
+#[path = "system1/token.rs"]
+mod token;
 use std::path::Path;
 
 use orbist_domain::projects::NavigationTarget;
@@ -43,14 +45,33 @@ fn upgrade_decision_settings() {
             terse: Some(true),
             ..Overrides::default()
         },
-        true,
+        Some(tmp.path()),
     )
     .unwrap()
     .unwrap();
+    let legacy = system1::read(&db, &scope).unwrap();
+    assert!(legacy.effective.terse);
+    assert!(!legacy.effective.enabled);
+    token::provision(tmp.path()).unwrap();
+    assert!(system1::active(&db, &scope, tmp.path()).is_none());
+    assert_eq!(
+        execution::system1_context(&legacy.effective, None, "task", "original"),
+        "original"
+    );
     edit_setting(&mut db, &name, 1, r#"{"version":2,"unknown":"value"}"#).unwrap();
     let future = setting(&db, &name).unwrap();
     assert!(system1::read(&db, &scope).unwrap().effective.terse);
-    assert!(system1::edit(&mut db, &scope, 2, 2, &Overrides::default(), true).is_err());
+    assert!(
+        system1::edit(
+            &mut db,
+            &scope,
+            2,
+            2,
+            &Overrides::default(),
+            Some(tmp.path())
+        )
+        .is_err()
+    );
     assert_eq!(setting(&db, &name).unwrap(), future);
     assert_eq!(
         setting(&db, "decisions").unwrap().value.as_deref(),
@@ -60,6 +81,7 @@ fn upgrade_decision_settings() {
 #[test]
 fn append_preset_once() {
     let cfg = Config {
+        enabled: true,
         terse: true,
         ..Config::default()
     };
@@ -101,7 +123,7 @@ fn project_edits_compare_the_inherited_revision() {
         terse: Some(true),
         ..Overrides::default()
     };
-    system1::edit(&mut db, &computer, 0, 0, &defaults, true)
+    system1::edit(&mut db, &computer, 0, 0, &defaults, Some(tmp.path()))
         .unwrap()
         .unwrap();
     let disabled = Overrides {
@@ -109,11 +131,11 @@ fn project_edits_compare_the_inherited_revision() {
         ..Overrides::default()
     };
     assert!(
-        system1::edit(&mut db, &project, 0, 0, &disabled, true)
+        system1::edit(&mut db, &project, 0, 0, &disabled, Some(tmp.path()))
             .unwrap()
             .is_err()
     );
-    let pending = system1::edit(&mut db, &project, 0, 1, &disabled, false)
+    let pending = system1::edit(&mut db, &project, 0, 1, &disabled, None)
         .unwrap()
         .unwrap();
     assert!(pending.effective.terse);
@@ -123,9 +145,16 @@ fn project_edits_compare_the_inherited_revision() {
         .unwrap();
     execution::acknowledge_setting(&mut db, &receipt).unwrap();
     assert!(!system1::read(&db, &project).unwrap().effective.terse);
-    let cleared = system1::edit(&mut db, &project, 1, 1, &Overrides::default(), true)
-        .unwrap()
-        .unwrap();
+    let cleared = system1::edit(
+        &mut db,
+        &project,
+        1,
+        1,
+        &Overrides::default(),
+        Some(tmp.path()),
+    )
+    .unwrap()
+    .unwrap();
     assert!(cleared.effective.terse);
 }
 
@@ -145,7 +174,7 @@ fn ignore_unknown_acknowledgment() {
             terse: Some(true),
             ..Overrides::default()
         },
-        false,
+        None,
     )
     .unwrap()
     .unwrap();
@@ -258,6 +287,7 @@ fn proxy_wrapping_and_argv_validation() {
 #[test]
 fn managed_hooks_avoid_duplicate_prompts() {
     let prompt_only = Config {
+        enabled: true,
         skills: true,
         terse: true,
         ..Config::default()
@@ -266,6 +296,7 @@ fn managed_hooks_avoid_duplicate_prompts() {
     assert_eq!(codex_hooks_config("orbist", &prompt_only, true), None);
 
     let both = Config {
+        enabled: true,
         skills: true,
         terse: true,
         compress: true,
@@ -296,6 +327,7 @@ fn managed_hooks_avoid_duplicate_prompts() {
     assert!(standalone_codex["hooks"].get("PostToolUse").is_none());
 
     let compress_only = Config {
+        enabled: true,
         compress: true,
         ..Config::default()
     };
@@ -392,7 +424,8 @@ fn settle_ok(home: &mut orbist_fleet::Coordinator, setup: Setup<'_>, task: &str,
 }
 
 #[cfg(unix)]
-fn enable_system1(home: &mut orbist_fleet::Coordinator) {
+fn enable_system1(home: &mut orbist_fleet::Coordinator, data: &Path) {
+    token::provision(data).unwrap();
     let scope = Scope::Computer {
         machine: home.identity().device_name.clone(),
     };
@@ -402,12 +435,13 @@ fn enable_system1(home: &mut orbist_fleet::Coordinator) {
         0,
         0,
         &Overrides {
+            enabled: Some(true),
             terse: Some(true),
             compress: Some(true),
             prune: Some(true),
             ..Overrides::default()
         },
-        true,
+        Some(data),
     )
     .unwrap()
     .unwrap();
@@ -452,7 +486,7 @@ fn managed_order_wires_claude_proxy_hooks_and_session() {
     );
     settle_ok(&mut home, setup, &t0, "sess-0");
 
-    enable_system1(&mut home);
+    enable_system1(&mut home, &data);
     let t1 = ask_global(&mut home, "optimize claude");
     execution::keep_session(
         &mut Journal(&mut home),
@@ -532,7 +566,7 @@ fn managed_order_wires_codex_and_antigravity_proxy() {
         programs: &programs,
     };
     let mut home = support::home(&data);
-    enable_system1(&mut home);
+    enable_system1(&mut home, &data);
 
     desktop::choose_login(&mut home, setup, "global", "Pinned:system-codex").unwrap();
     let t2 = ask_global(&mut home, "optimize codex");

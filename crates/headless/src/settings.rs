@@ -118,10 +118,14 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
     work::follow(home, PRINCIPAL, &link).map_err(|refusal| format!("{refusal:?}"))
 }
 
-pub(crate) fn answer(home: &mut Coordinator, request: LocalRequest) -> LocalReply {
+pub(crate) fn answer(
+    home: &mut Coordinator,
+    data: &std::path::Path,
+    request: LocalRequest,
+) -> LocalReply {
     let done = match request {
         LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
-            return crate::system1::settings(home, &request);
+            return crate::system1::settings(home, data, &request);
         }
         LocalRequest::Records { scope } => {
             return records(home, scope).unwrap_or_else(|reason| LocalReply::Refused { reason });

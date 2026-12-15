@@ -525,7 +525,7 @@ impl Service {
                     |view| LocalReply::View(Box::new(view)),
                 )
             }
-            request => settings::answer(home, request),
+            request => settings::answer(home, &self.data, request),
         }
     }
 

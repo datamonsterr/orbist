@@ -31,6 +31,8 @@ pub struct Brief {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Hold {
+    #[error("a folder without Git runs only on its original computer")]
+    LocalFolder,
     #[error("revoked")]
     Revoked,
     #[error("destination changed")]
@@ -193,7 +195,9 @@ fn hold_reason(
             .copied()
             .unwrap_or_default()
     });
-    Ok(if project.blocked.is_some() {
+    Ok(if super::local_folder(home, dispatch.project)? {
+        Some(Hold::LocalFolder)
+    } else if project.blocked.is_some() {
         Some(Hold::Revoked)
     } else if briefed.is_some_and(|revision| revision != project.revision) {
         Some(Hold::Retargeted)
@@ -255,6 +259,11 @@ pub fn start_task(
 }
 
 pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Blocked> {
+    if let Some(project) = task_project(home, task)?
+        && super::local_folder(home, project)?
+    {
+        return Err(Refusal::OutOfScope.into());
+    }
     let (prior, latest) = home
         .assignments()
         .filter(|(attempt, _)| attempt.task_id == *task)

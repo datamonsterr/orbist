@@ -285,6 +285,11 @@ fn workspace(
     setup: Setup<'_>,
     task: &work::Task,
 ) -> Result<Result<PathBuf, String>, ReplicaError> {
+    if let NavigationTarget::Project(project) = task.target
+        && !work::owns_folder(home, project)?
+    {
+        return Ok(Err("Open this folder on its original computer.".to_owned()));
+    }
     let copies = setup.data.join("copies");
     let folder = match task.target {
         NavigationTarget::Global => None,
@@ -491,6 +496,10 @@ fn prepare(
     if busy.iter().any(|other| other.directory == directory) {
         return Ok(None);
     }
+    let prompt = match task.target {
+        NavigationTarget::Project(id) => work::preference_prompt(home, id, &task.input)?,
+        NavigationTarget::Global => task.input.clone(),
+    };
     let mate = task.target.conversation().0;
     let mode = login_mode(home, &mate)?;
     let chosen = mode.strip_prefix("Pinned:").unwrap_or(&mode);
@@ -563,11 +572,7 @@ fn prepare(
         delivery,
         resume,
         servers: Vec::new(),
-        prompt: if resumed {
-            CONTINUE.to_owned()
-        } else {
-            task.input
-        },
+        prompt: if resumed { CONTINUE.to_owned() } else { prompt },
         stop: Arc::default(),
     }))
 }

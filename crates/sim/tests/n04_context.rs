@@ -43,6 +43,7 @@ async fn restore_project_memory() -> Result<(), Box<dyn std::error::Error>> {
 async fn scope_personal_promotion() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.act("view", Action::Instruct("A", "private fact"))?;
+    orbist_engine::work::set_preference_learning(sim.coordinator(), true)?;
     sim.act("view", Action::Suggest("A", "concise"))?;
     sim.act("view", Action::PromotePreference("concise"))?;
     assert_eq!(sim.history("home", Record::Prompts)?, ["concise"]);

@@ -118,6 +118,8 @@ fn authorize_lasting_preference() {
         let path = scratch(&format!("preference-{fault}"));
         let project = preference_project();
         let (mut home, _) = boot(&path);
+        assert!(!orbist_engine::work::preference_learning(&home).unwrap());
+        orbist_engine::work::set_preference_learning(&mut home, true).unwrap();
         note_correction(&mut home, project, "shorter", "a").unwrap();
         note_correction(&mut home, project, "shorter", "b").unwrap();
         drop(home);

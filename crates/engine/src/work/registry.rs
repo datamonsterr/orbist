@@ -15,6 +15,8 @@ struct Registration {
     id: u64,
     folder: PathBuf,
     repositories: Vec<PathBuf>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    folder_owner: Option<orbist_protocol::NodeKey>,
     selection: GitSelection,
     ready: bool,
 }
@@ -99,6 +101,9 @@ pub fn register(
         id,
         folder: folder.to_path_buf(),
         repositories: repositories.to_vec(),
+        folder_owner: repositories
+            .is_empty()
+            .then(|| home.identity().node_key.clone()),
         selection: GitSelection::default(),
         ready: false,
     };
@@ -108,6 +113,35 @@ pub fn register(
     ];
     home.commit_with(None, &changes)?;
     Ok(ProjectId(id))
+}
+
+pub fn local_folder(home: &Coordinator, project: ProjectId) -> Result<bool, ReplicaError> {
+    let registration: Option<Registration> = journal::get(home, &key(project.0))?;
+    Ok(registration.is_some_and(|r| r.repositories.is_empty()))
+}
+
+pub(crate) fn owns_folder(
+    home: &mut Coordinator,
+    project: ProjectId,
+) -> Result<bool, ReplicaError> {
+    let Some(mut registration) = journal::get::<Registration>(home, &key(project.0))? else {
+        return Ok(false);
+    };
+    if !registration.repositories.is_empty() {
+        return Ok(true);
+    }
+    let owner = &home.identity().node_key;
+    if let Some(held) = registration.folder_owner.as_ref() {
+        return Ok(held == owner);
+    }
+    if !registration.folder.is_dir() {
+        return Ok(false);
+    }
+    registration.folder_owner = Some(owner.clone());
+    let update = journal::put(key(project.0), &registration)?;
+    home.commit_with(None, &[update])
+        .map_err(|_| ReplicaError::Unreplicated)?;
+    Ok(true)
 }
 
 pub fn registered(home: &Coordinator) -> Result<Vec<ProjectId>, ReplicaError> {

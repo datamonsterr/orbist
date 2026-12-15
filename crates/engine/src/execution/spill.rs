@@ -41,23 +41,31 @@ fn random<const N: usize>() -> Result<[u8; N], SpillError> {
     Ok(bytes)
 }
 
+pub(super) const KEY_NAME: &str = "system1-spill-key-v1";
+
 pub fn device_key(vault: &dyn Vault, create: bool) -> Result<[u8; 32], SpillError> {
-    let name = "system1-spill-key-v1";
-    if let Some(key) = vault.load(name).map_err(|_| SpillError::Unavailable)? {
-        return B64
-            .decode(key.expose_secret())
-            .ok()
-            .and_then(|b| b.try_into().ok())
-            .ok_or(SpillError::Unavailable);
-    }
-    if !create {
-        return Err(SpillError::Unavailable);
-    }
-    let key = random::<32>()?;
-    vault
-        .store(name, &B64.encode(key).into())
-        .map_err(|_| SpillError::Storage)?;
-    Ok(key)
+    let key = if create {
+        vault
+            .load_or_create(KEY_NAME, &|| {
+                let bytes = random::<32>()
+                    .map_err(|_| super::VaultError("randomness unavailable".into()))?;
+                Ok(B64.encode(bytes).into())
+            })
+            .map_err(|_| SpillError::Unavailable)?
+    } else {
+        vault
+            .load(KEY_NAME)
+            .map_err(|_| SpillError::Unavailable)?
+            .ok_or(SpillError::Unavailable)?
+    };
+    decode_key(key.expose_secret())
+}
+
+pub(super) fn decode_key(key: &str) -> Result<[u8; 32], SpillError> {
+    B64.decode(key)
+        .ok()
+        .and_then(|b| b.try_into().ok())
+        .ok_or(SpillError::Unavailable)
 }
 
 #[must_use]

@@ -6302,6 +6302,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "orbist-remote"
+version = "0.1.0"
+dependencies = [
+ "ring",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "orbist-routing"
 version = "0.1.0"
 dependencies = [

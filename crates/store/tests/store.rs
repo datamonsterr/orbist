@@ -148,7 +148,12 @@ fn export_round_trips_the_chosen_scopes() {
 #[test]
 fn retention_removes_only_older_records_in_its_scope() {
     let store = seeded(&scratch("retain"));
-    assert_eq!(store.retain(Scope::Attempts, 5).unwrap(), 1);
+    assert_eq!(
+        store
+            .retain(Scope::Attempts, 5, Confirmation::Retain(Scope::Attempts, 5))
+            .unwrap(),
+        1
+    );
     assert_eq!(keys(&store, Scope::Attempts), ["new"]);
     assert_eq!(keys(&store, Scope::Devices), ["box"]);
 }
@@ -162,7 +167,7 @@ fn reset_needs_confirmation_and_clears_only_the_named_scopes() {
     ));
     assert_eq!(keys(&store, Scope::Attempts).len(), 2);
     store
-        .reset(&[Scope::Attempts], Confirmation::Confirmed)
+        .reset(&[Scope::Attempts], Confirmation::Reset(&[Scope::Attempts]))
         .unwrap();
     assert_eq!(keys(&store, Scope::Attempts), [""; 0]);
     assert_eq!(keys(&store, Scope::Devices), ["box"]);

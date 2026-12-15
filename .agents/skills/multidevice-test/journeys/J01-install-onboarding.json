@@ -38,6 +38,18 @@
       "timeout_seconds": 30
     },
     {
+      "id": "N08-headless-linkage",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Record installed dependencies and reject GUI libraries on headless installs.",
+      "command": ["sh", "-c", "ldd ~/.local/bin/orbist"],
+      "expect": {
+        "exit_code": 0,
+        "stdout_not_contains": ["libX11", "libxcb", "libwayland", "libxkb", "libXkb"]
+      },
+      "timeout_seconds": 30
+    },
+    {
       "id": "verify-service-unit",
       "action": "exec",
       "host": "coordinator",

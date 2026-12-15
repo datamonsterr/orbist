@@ -4,6 +4,7 @@ import io
 import json
 from pathlib import Path
 import runpy
+import sys
 import tempfile
 import unittest
 from unittest import mock
@@ -101,3 +102,36 @@ class RoundTests(unittest.TestCase):
         self.assertEqual(run.call_count, 2)
         self.assertEqual(caught.exception.failure_class, "infra")
         self.assertEqual(caught.exception.stdout, payload["stdout"])
+
+    def test_headless_linkage(self):
+        root = Path(__file__).resolve().parents[1]
+        run_step = runpy.run_path(str(root / "scripts/run-round"))["_run_step"]
+        journey = json.loads((root / "journeys/J01-install-onboarding.json").read_text())
+        step = next(s for s in journey["steps"] if s["id"] == "N08-headless-linkage")
+        client = mock.Mock()
+        for lib in ("libX11", "libxcb-xkb", "libwayland-client", "libxkbcommon", "libc"):
+            output = f"\t{lib}.so.1 => /lib/{lib}.so.1\n"
+            client.exec.return_value = {"exit_code": 0, "stdout": output}
+            result = run_step(client, step, {"coordinator": "c1"}, {}, {})
+            self.assertEqual(result["stdout"], output)
+            self.assertEqual(result["failure_class"], None if lib == "libc" else "product")
+            self.assertEqual(client.exec.call_args.args[:2], ("c1", ["sh", "-c", "ldd ~/.local/bin/orbist"]))
+
+    def test_exec_filters_only_sudo_hostname_warning(self):
+        script = Path(__file__).resolve().parents[1] / "scripts/hosts/exec"
+        # hosts/exec imports its own lib.py alongside the runner's lib package.
+        with mock.patch.dict(sys.modules), mock.patch.object(sys, "path", sys.path.copy()):
+            sys.modules.pop("lib", None)
+            main = runpy.run_path(str(script))["main"]
+        warning = "sudo: unable to resolve host dat-1: Name or service not known"
+        error = "sudo: unable to resolve host dat-1: Temporary failure in name resolution"
+        res = {"exit_code": 0, "stdout": warning, "stderr": f"first\n{warning}\n{error}"}
+        with (
+            mock.patch.object(main.__globals__["lib"], "check_sudo", return_value=(True, "")),
+            mock.patch.object(main.__globals__["lib"], "run_cmd", return_value=res),
+            mock.patch("sys.stdout", new_callable=io.StringIO) as output,
+        ):
+            main(["c1", "--", "true"])
+            payload = json.loads(output.getvalue())
+            self.assertEqual(payload["stderr"], f"first\n{error}")
+            self.assertEqual(payload["stdout"], warning)

@@ -2,6 +2,7 @@ FROM debian:trixie-slim
 
 ARG DEBIAN_FRONTEND=noninteractive
 
+# Known product bug (N08): even --headless needs GUI libraries at startup.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         bash \
         ca-certificates \
@@ -9,6 +10,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         gnupg \
         iproute2 \
         iptables \
+        libxcb1 \
+        libxkbcommon0 \
+        libxkbcommon-x11-0 \
+        libxcb-xkb1 \
         nftables \
         procps \
         python3 \

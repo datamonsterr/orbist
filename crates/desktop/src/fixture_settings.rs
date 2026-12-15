@@ -20,7 +20,7 @@ pub struct FixtureSettings {
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
     task_key: RefCell<String>,
-    devices: RefCell<DeviceBoard>,
+    pub(crate) devices: RefCell<DeviceBoard>,
     models: RefCell<ModelBoard>,
     intelligence: RefCell<IntelligenceBoard>,
     secrets: RefCell<SecretBoard>,
@@ -153,6 +153,7 @@ fn devices() -> DeviceBoard {
             pair("office-nuc.tail.ts.net", "added 2w ago"),
         ],
         tailscale: Some("100.64.0.3".to_owned()),
+        requests: Vec::new(),
         invite: None,
     }
 }
@@ -658,6 +659,13 @@ impl ProjectSource for FixtureSettings {
 }
 
 impl DeviceSource for FixtureSettings {
+    fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, _: bool) {
+        self.devices
+            .borrow_mut()
+            .requests
+            .retain(|item| item != request);
+    }
+
     fn invite_phone(&self) {
         self.devices.borrow_mut().invite = Some(PhoneInvite {
             link: "orbist://join?v=1&pin=fixture-pin&code=fixture-code&addr=100.64.0.1:47624"

@@ -126,7 +126,7 @@ Use developer tooling to verify behavior with reproducible inputs.
 ### N01 · Native, quiet desktop
 
 Run the desktop in Rust and GPUI.
-From the first run, connect this computer to a home already running on another: allow this computer's key there with a role, paste the link it prints, and use the same views and commands the role permits. Forgetting the key ends its access.
+From first run, choose Another computer or One already running. Run the copied `orbist --headless request-desktop KEY` command on the home computer. In Settings → Devices there, compare the fingerprint and requested role, then allow or refuse that request. The printed link works only after approval. Paste it on the joining computer to use the views and commands the role permits. Forgetting the key ends its access.
 At rest show the active first mate, its crew and one composer, with collapsed rails, the pinned global first-mate tab and the chrome defined in the design.
 Open and dismiss the card stack, search, Settings and task detail by keyboard and restore focus on return.
 Switch among the global and two project first mates by keyboard in most-recently-used order. After switching, restarting and replacing an internal session, each visible conversation continues in place with its own history. Verify that the global and per-project first mates use separate internal sessions.

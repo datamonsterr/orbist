@@ -16,7 +16,8 @@ use common::{assert_seen, open_with, press, type_into};
 use gpui::TestAppContext;
 use orbist_desktop::live::service::{self, Found};
 use orbist_desktop::live::{Home, LiveWorkspace};
-use orbist_desktop::sources::ProjectSource;
+use orbist_desktop::pages::SettingsTab;
+use orbist_desktop::sources::{DeviceSource, ProjectSource};
 use orbist_protocol::LocalRequest;
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_orbist");
@@ -69,9 +70,9 @@ fn serving(state: &Path, programs: &Path) -> Server {
     server
 }
 
-fn allow(state: &Path, key: &str) -> String {
+fn request(state: &Path, key: &str) -> String {
     let output = Command::new(PROGRAM)
-        .args(["--headless", "allow-desktop", key, "--state"])
+        .args(["--headless", "request-desktop", key, "--state"])
         .arg(state)
         .output()
         .expect("an answer");
@@ -79,7 +80,8 @@ fn allow(state: &Path, key: &str) -> String {
     said["link"].as_str().expect("a link").to_owned()
 }
 
-fn window_home(desk: &Path) -> Rc<Home> {
+fn window_home(desk: &Path, programs: &Path) -> Rc<Home> {
+    let programs = programs.to_string_lossy().into_owned();
     let data: PathBuf = desk.to_owned();
     Home::supervised(
         desk,
@@ -93,7 +95,7 @@ fn window_home(desk: &Path) -> Rc<Home> {
                 &["--headless", "coordinator"],
                 &data,
                 &service::nodes(false, false),
-                &[],
+                &["--confine-programs", &programs],
             )?;
             Ok(Found {
                 directory: data.clone(),
@@ -115,8 +117,34 @@ fn first_run_connects_this_computer_to_a_home_on_another(cx: &mut TestAppContext
     fs::create_dir_all(&notes).expect("a project folder");
     let _server = serving(&there, &programs);
 
+    let key = orbist_headless::desktop_key(&desk).expect("this computer's key");
+    let link = {
+        let host = Home::connect(&folder.path().join("host"), &there).expect("a home window");
+        let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&host))));
+        press(cx, "enter");
+        common::show_settings(&shell, cx, SettingsTab::Devices);
+        let decide = |cx: &mut gpui::VisualTestContext, stroke: &str| {
+            let link = request(&there, &key);
+            host.settle();
+            cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+            assert_seen(
+                cx,
+                &[
+                    &format!("Desktop requesting Worker access · {key}"),
+                    &format!("Allow {key}"),
+                    &format!("Refuse {key}"),
+                ],
+            );
+            press(cx, stroke);
+            host.settle();
+            assert!(host.devices().requests.is_empty());
+            link
+        };
+        decide(cx, "alt-f");
+        decide(cx, "alt-a")
+    };
     let _stopped = Stopped(desk.clone());
-    let home = window_home(&desk);
+    let home = window_home(&desk, &programs);
     let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
     press(cx, "right enter");
     assert_seen(
@@ -127,8 +155,7 @@ fn first_run_connects_this_computer_to_a_home_on_another(cx: &mut TestAppContext
     press(cx, "enter");
     assert_seen(cx, &["this is not a home link"]);
     press(cx, "backspace");
-    let key = orbist_headless::desktop_key(&desk).expect("this computer's key");
-    type_into(cx, &allow(&there, &key));
+    type_into(cx, &link);
     press(cx, "enter");
 
     let deadline = Instant::now() + PATIENCE;

@@ -155,6 +155,7 @@ pub struct DeviceBoard {
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
     pub tailscale: Option<String>,
+    pub requests: Vec<orbist_protocol::DesktopRequest>,
     pub invite: Option<PhoneInvite>,
 }
 
@@ -171,6 +172,7 @@ pub trait DeviceSource {
     fn retry_move(&self);
     fn device_action(&self, name: &str, action: DeviceAction);
     fn end_connection(&self, address: &str);
+    fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool);
     fn invite_phone(&self);
     fn revoke_invites(&self);
 }

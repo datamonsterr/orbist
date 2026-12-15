@@ -81,6 +81,8 @@ pub enum Motion {
 const ROOT: &str = "Orbist";
 const IN_INPUT: &str = "Orbist > Input";
 pub(crate) const RETRY_KEY: &str = "alt-r";
+pub(crate) const ALLOW_DESKTOP_KEY: &str = "alt-a";
+pub(crate) const REFUSE_DESKTOP_KEY: &str = "alt-f";
 pub(crate) const COPY_INVITE_KEY: &str = "alt-c";
 pub(crate) const NEW_INVITE_KEY: &str = "alt-n";
 pub(crate) const REVOKE_INVITE_KEY: &str = "alt-x";
@@ -249,6 +251,7 @@ pub struct Shell {
     reply: Entity<InputState>,
     keymap: Keymap,
     pages: PageState,
+    desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
     wording: Entity<InputState>,
@@ -398,6 +401,7 @@ impl Shell {
             reply,
             keymap: Keymap::default(),
             pages: PageState::default(),
+            desktop_request: std::cell::Cell::default(),
             new_folder: hinted("~/work/project", window, cx),
             new_goal,
             wording,
@@ -854,7 +858,7 @@ impl Shell {
         self.sync_focus(window, cx);
     }
 
-    fn move_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn move_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             self.session.move_first_run_choice(delta);
         } else if let Stage::Viewer(index) = *self.session.stage() {
@@ -1412,7 +1416,22 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
-            match self.invite_intent(&spelled(keystroke)) {
+            let stroke = spelled(keystroke);
+            if self.pages.tab == SettingsTab::Devices
+                && matches!(stroke.as_str(), ALLOW_DESKTOP_KEY | REFUSE_DESKTOP_KEY)
+            {
+                if !event.is_held
+                    && let Some(request) = self.desktop_request.take()
+                {
+                    self.run_setting(
+                        &Intent::DecideDesktop(request, stroke == ALLOW_DESKTOP_KEY),
+                        window,
+                        cx,
+                    );
+                }
+                return;
+            }
+            match self.invite_intent(&stroke) {
                 Some(intent) => self.run_setting(&intent, window, cx),
                 None => self.settings_key(&keystroke.key, window, cx),
             }

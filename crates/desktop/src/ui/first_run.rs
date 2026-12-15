@@ -131,7 +131,7 @@ fn check_again() -> gpui::Stateful<gpui::Div> {
 }
 
 fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
-    let command = format!("orbist --headless allow-desktop {key}");
+    let command = format!("orbist --headless request-desktop {key}");
     let status = shell
         .joining
         .error
@@ -162,7 +162,7 @@ fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                 .text_size(size_of(12.5))
                 .text_color(theme::muted())
                 .child(tr!(
-                    "On that computer, run this command, then paste the link it prints."
+                    "Run this command on the other computer. Allow this key in Settings → Devices there, then paste the link here."
                 )),
         )
         .child(
@@ -184,7 +184,9 @@ fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
         )
         .child(
             button("connect", tr!("Connect"))
+                .gap(px(8.0))
                 .child(tr!("Connect"))
+                .child(keycap(Command::Open.keycap()))
                 .on_click(cx.listener(|shell, _, window, cx| shell.connect_home(window, cx))),
         )
         .children(status.map(|text| {

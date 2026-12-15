@@ -386,7 +386,10 @@ struct Paired {
 
 impl Home {
     fn engine_records(&self) -> Vec<Record> {
-        report(self.coordinator().records(Scope::Engine), "list the phones")
+        report(
+            self.coordinator().records(Scope::Engine),
+            "list the devices",
+        )
     }
 
     fn paired_phones(&self) -> Vec<(String, Paired)> {
@@ -422,6 +425,16 @@ impl Home {
 }
 
 impl DeviceSource for Home {
+    fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool) {
+        report(
+            self.send(&LocalRequest::DecideDesktop {
+                request: request.clone(),
+                allow,
+            }),
+            "answer a desktop request",
+        );
+    }
+
     fn invite_phone(&self) {
         report(self.send(&LocalRequest::InvitePhone), "invite a phone");
     }
@@ -458,7 +471,17 @@ impl DeviceSource for Home {
                 ..device(label, tr!("Phone").to_owned(), system)
             }
         }));
+        let requests = if self.link.mirror().remote {
+            Vec::new()
+        } else {
+            self.engine_records()
+                .into_iter()
+                .filter(|record| record.key.starts_with("remote/request/"))
+                .filter_map(|record| serde_json::from_value(record.value).ok())
+                .collect()
+        };
         DeviceBoard {
+            requests,
             devices,
             standby: Standby {
                 active: self.computer.clone(),

@@ -36,6 +36,12 @@ pub fn details(reference: bool) -> Details {
                         agents: 1,
                         builds: 0,
                         sign_in: n == 2,
+                        phrase: match n {
+                            1 => "amber otter",
+                            2 => "misty comet",
+                            3 => "quiet harbor",
+                            _ => "brisk fern",
+                        },
                     },
                 )
             })
@@ -222,7 +228,7 @@ pub fn request(view: &mut CloudView, request: LocalRequest) -> Result<LocalReply
                 .collect();
             return Ok(LocalReply::History(HistoryPage {
                 device: query.device,
-                entries: vec![tr!("14:29 · Build finished").into()],
+                entries: vec![tr!("14:29 · Build finished · Moonrise / Star chart").into()],
                 sessions,
                 next: None,
             }));

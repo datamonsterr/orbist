@@ -15,25 +15,35 @@ fn inspect_health(cx: &mut TestAppContext) {
         ("laptop", 10),
     ] {
         click(cx, &format!("{name}: Health and history"));
-        assert_seen(
-            cx,
-            &[
-                &format!("Configuration · rev {revision}"),
-                "Last contact · 14:31",
-                "Memory · 8 / 16 GB",
-                "Agents · 1 / 3",
-                "Builds · 0 / 1",
-                "Open session",
-            ],
-        );
         if name == "laptop" {
             assert_seen(
                 cx,
                 &[
+                    "Configuration · rev 10",
+                    "Last contact · 14:31",
+                    "Memory · 8 / 16 GB",
+                    "Agents · 1 / 3",
+                    "Builds · 0 / 1",
                     "Readings stale",
                     "Power · Battery",
                     "Connection · Offline",
                     "Recommendation · Reconnect before dispatch",
+                    "Open session",
+                ],
+            );
+        } else {
+            let template = if revision == 12 {
+                "Matches the workspace template."
+            } else {
+                "Behind the workspace template."
+            };
+            assert_seen(
+                cx,
+                &[
+                    &format!("Configuration applied · {template} · rev {revision}"),
+                    "Memory · 8 GB free · 8 / 16 GB used",
+                    "Available · Balanced · plugged in · 1 / 3 agents · 0 / 1 builds",
+                    "Open session",
                 ],
             );
         }

@@ -721,10 +721,19 @@ fn general(shell: &Shell) -> Vec<AnyElement> {
 }
 
 fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
+    let crumb = head.crumb;
     let back = head.back.map(|(name, intent)| {
-        boards::act(tr!("Back: {name}", name = name), intent, cx)
-            .justify_start()
-            .gap(px(6.0))
+        let line = boards::act(tr!("Back: {name}", name = name), intent, cx).justify_start();
+        if crumb {
+            return line
+                .gap(px(10.0))
+                .text_size(size_of(13.0))
+                .text_color(theme::accent())
+                .child(icon("chevron-left", 12.0, theme::accent()))
+                .child(name)
+                .child(keycap(Command::Dismiss.keycap()));
+        }
+        line.gap(px(6.0))
             .text_size(size_of(12.5))
             .text_color(theme::muted())
             .child(icon("back", 12.0, theme::quiet()))

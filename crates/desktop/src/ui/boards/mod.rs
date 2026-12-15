@@ -29,6 +29,7 @@ pub struct Head {
     pub beside: Vec<AnyElement>,
     pub lede: String,
     pub back: Option<(&'static str, Intent)>,
+    pub crumb: bool,
     pub actions: Vec<AnyElement>,
 }
 
@@ -39,6 +40,7 @@ impl Head {
             beside: Vec::new(),
             lede: lede.to_owned(),
             back: None,
+            crumb: false,
             actions: Vec::new(),
         }
     }

@@ -172,3 +172,29 @@ pub fn tesseract(origin: Point<Pixels>, size: f32, elapsed: f32, window: &mut Wi
     stroke(1.0, 0.5).circle(middle, 11.0 * scale, window);
     core.disc(middle, 4.5 * scale, window);
 }
+
+pub fn orbit(origin: Point<Pixels>, size: f32, window: &mut Window) {
+    let scale = size / 120.0;
+    let accent = crate::theme::accent();
+    let stroke = |width: f32, alpha: f32| {
+        Brush::solid(origin, width * scale.max(0.9), accent.opacity(alpha))
+    };
+    let heart = (60.0, 60.0);
+    let placed = |x: f32, y: f32| {
+        let turned = rotate(heart, (x, y), -20.0);
+        (turned.0 * scale, turned.1 * scale)
+    };
+    let center = (heart.0 * scale, heart.1 * scale);
+    stroke(1.6, 0.55).circle(center, 15.0 * scale, window);
+    stroke(1.0, 1.0).disc(center, 8.5 * scale, window);
+    let ring: Vec<(f32, f32)> = (0..=96_u8)
+        .map(|step| {
+            let angle = TAU * f32::from(step) / 96.0;
+            placed(60.0 + 50.0 * angle.cos(), 60.0 + 20.0 * angle.sin())
+        })
+        .collect();
+    stroke(2.0, 0.5).polyline(&ring, true, window);
+    let moon = placed(110.0, 60.0);
+    Brush::solid(origin, 1.0, crate::theme::void()).disc(moon, 5.0 * scale, window);
+    stroke(2.0, 1.0).circle(moon, 5.0 * scale, window);
+}

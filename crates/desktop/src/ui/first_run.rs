@@ -3,10 +3,11 @@ use gpui::{
     StatefulInteractiveElement, Styled, canvas, div, prelude::FluentBuilder as _, px, svg,
 };
 
+use gpui_component::TitleBar;
 use gpui_component::input::Input;
 
 use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
-use super::draw::tesseract;
+use super::draw::{orbit, tesseract};
 use super::stage::glow;
 use super::{Shell, chrome};
 use crate::keys::{Command, keycap_for, labelled, primary_keystroke};
@@ -366,28 +367,71 @@ pub fn view(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
                     "You can move me to another computer later, in Settings → Devices."
                 )),
         );
+    if shell.session.first_run_choice() == 0 && !shell.sources().cloud_details().reference {
+        return account(shell, cx);
+    }
     div()
         .size_full()
         .flex()
         .flex_col()
         .child(chrome::title_bar(shell, cx))
-        .child(
-            if shell.session.first_run_choice() > 0 || shell.sources().cloud_details().reference {
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .child(question)
-                    .child(match shell.workspace.desktop_key() {
-                        Some(key) if shell.connects_first_run() => connect(shell, &key, cx),
-                        _ => sign_in(),
-                    })
-                    .into_any_element()
-            } else {
-                account(shell, cx)
+        .child(div().flex_1().min_h_0().flex().child(question).child(
+            match shell.workspace.desktop_key() {
+                Some(key) if shell.connects_first_run() => connect(shell, &key, cx),
+                _ => sign_in(),
             },
-        )
+        ))
         .child(chrome::status_bar(shell, cx))
+        .into_any_element()
+}
+
+fn orbit_mark() -> AnyElement {
+    control("orbist-mark", Role::Image, tr!("Orbist"))
+        .size(px(132.0))
+        .child(
+            canvas(
+                |_, _, _| (),
+                |bounds, (), window, _| orbit(bounds.origin, 132.0, window),
+            )
+            .size_full(),
+        )
+        .into_any_element()
+}
+
+fn bare_bar() -> TitleBar {
+    TitleBar::new()
+        .h(px(40.0))
+        .border_color(theme::clear())
+        .bg(theme::clear())
+}
+
+fn choice_button(
+    name: &'static str,
+    choice: SignInChoice,
+    key: &str,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let quiet = choice == SignInChoice::Skip;
+    button(name, name)
+        .w(px(320.0))
+        .h(px(42.0))
+        .m(px(5.0))
+        .justify_between()
+        .px(px(14.0))
+        .rounded(px(10.0))
+        .text_size(size_of(14.0))
+        .when(quiet, |skip| skip.text_color(theme::muted()))
+        .when(!quiet, |provider| {
+            provider
+                .bg(theme::surface())
+                .border_1()
+                .border_color(theme::hairline_strong())
+        })
+        .child(name)
+        .child(keycap(keycap_for(key)))
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.account_choice(choice.clone(), window, cx);
+        }))
         .into_any_element()
 }
 
@@ -412,46 +456,47 @@ fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
     let text = tr!(
         "Find locked workspaces, set up encrypted sync and recover on another computer. Sign-in alone grants no device access. Agent logins stay separate."
     );
-    let card = div()
+    let body = div()
+        .flex_1()
+        .min_h_0()
         .flex()
         .flex_col()
         .items_center()
-        .gap(px(12.0))
-        .p(px(24.0))
-        .rounded(px(16.0))
-        .border_1()
-        .border_color(theme::hairline())
-        .bg(theme::surface())
+        .justify_center()
+        .child(orbit_mark())
         .child(
-            div()
-                .text_size(size_of(20.0))
-                .child(tr!("Keep your work within reach")),
+            control("orbist-wordmark", Role::Label, "orbist")
+                .mt(px(-10.0))
+                .mb(px(38.0))
+                .text_size(size_of(28.0))
+                .font_weight(FontWeight::LIGHT)
+                .child("orbist"),
+        )
+        .child(
+            control(
+                "account-title",
+                Role::Heading,
+                tr!("Keep your work within reach"),
+            )
+            .text_size(size_of(28.0))
+            .child(tr!("Keep your work within reach")),
         )
         .child(
             control("account-help", Role::Label, text)
-                .text_size(size_of(13.0))
+                .max_w(px(370.0))
+                .mt(px(4.0))
+                .mb(px(28.0))
+                .text_size(size_of(14.0))
+                .line_height(size_of(21.0))
                 .text_center()
                 .text_color(theme::muted())
                 .child(text),
         )
-        .children(options.map(|(name, choice, key)| {
-            button(name, name)
-                .w_full()
-                .justify_between()
-                .px(px(14.0))
-                .h(px(42.0))
-                .border_1()
-                .border_color(theme::hairline_strong())
-                .text_size(size_of(14.0))
-                .child(name)
-                .child(keycap(keycap_for(&key)))
-                .on_click(cx.listener(move |shell, _, window, cx| {
-                    shell.account_choice(choice.clone(), window, cx);
-                }))
-        }))
+        .children(options.map(|(name, choice, key)| choice_button(name, choice, &key, cx)))
         .children(shell.workspace.desktop_key().map(|_| {
             let name = tr!("Connect to another computer");
             button(name, name)
+                .mt(px(8.0))
                 .text_size(size_of(13.0))
                 .text_color(theme::accent())
                 .child(name)
@@ -462,21 +507,23 @@ fn account(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
         }))
         .children(shell.pages.cloud.message.map(|message| {
             control("signin-error", Role::Label, message)
+                .mt(px(8.0))
                 .text_size(size_of(12.5))
                 .text_color(theme::ember())
                 .child(message)
         }))
         .child(
             div()
+                .mt(px(14.0))
                 .text_size(size_of(12.0))
                 .text_color(theme::quiet())
                 .child(tr!("Sign in later in Settings → Devices.")),
         );
     div()
-        .flex_1()
+        .size_full()
         .flex()
-        .items_center()
-        .justify_center()
-        .child(card.w(px(410.0)))
+        .flex_col()
+        .child(bare_bar())
+        .child(body)
         .into_any_element()
 }

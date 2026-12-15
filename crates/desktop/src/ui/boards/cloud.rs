@@ -1,14 +1,19 @@
-use super::super::common::{keycap, mono, size_of};
+use super::super::common::{control, icon, keycap, mono, size_of};
 use super::{
-    Head, Shell, card, divided, field, label, link, outline, row, section, segmented, titled,
+    Head, Shell, act, card, divided, field, label, link, outline, row, section, segmented, titled,
 };
 use crate::cloud::{Action, Sample, State, device_id};
+use crate::model::Provider;
 use crate::pages::{Intent, SettingsTab};
+use crate::sources::Device;
 use crate::theme;
-use gpui::{AnyElement, Context, IntoElement, ParentElement, Styled, div, px};
+use gpui::{
+    AnyElement, Context, FontWeight, IntoElement, ParentElement, Role, SharedString, Styled, div,
+    px, svg,
+};
 use orbist_protocol::cloud::{
-    Capability, Category, CloudView, HealthView, Id, Issuer, PowerChange, ProviderKind, Reason,
-    Resource, SessionView, SignInChoice, Usage,
+    Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer, PowerChange, Profile,
+    ProviderKind, Reason, Resource, SessionView, SignInChoice, Usage,
 };
 
 fn provider(kind: ProviderKind) -> &'static str {
@@ -108,7 +113,11 @@ fn fact(name: &str, value: impl Into<String>) -> AnyElement {
 }
 fn headline(name: &str, lede: &str) -> Head {
     let mut head = Head::new(name, lede);
-    head.back = Some((tr!("Devices"), Intent::Open(SettingsTab::Devices)));
+    head.back = Some((
+        tr!("Settings / Devices"),
+        Intent::Open(SettingsTab::Devices),
+    ));
+    head.crumb = true;
     head
 }
 pub fn summary(shell: &Shell, cx: &mut Context<Shell>) -> AnyElement {
@@ -146,6 +155,21 @@ fn primary(name: &'static str, intent: Intent, cx: &mut Context<Shell>) -> AnyEl
         } else {
             theme::accent()
         })
+        .child(keycap("⏎"))
+        .into_any_element()
+}
+fn inset(name: &'static str, intent: Intent, cx: &mut Context<Shell>) -> AnyElement {
+    outline(name, name, intent, cx)
+        .h(px(34.0))
+        .gap(px(8.0))
+        .border_color(theme::accent())
+        .bg(theme::accent_fill())
+        .child(keycap("⏎"))
+        .into_any_element()
+}
+fn neutral(name: &'static str, intent: Intent, cx: &mut Context<Shell>) -> AnyElement {
+    outline(name, name, intent, cx)
+        .gap(px(8.0))
         .child(keycap("⏎"))
         .into_any_element()
 }
@@ -565,6 +589,219 @@ pub fn page(shell: &Shell, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     (head, body)
 }
 
+fn role(profile: Profile) -> &'static str {
+    match profile {
+        Profile::Personal => tr!("Personal"),
+        Profile::Worker => tr!("Worker"),
+        Profile::Restricted => tr!("Restricted"),
+    }
+}
+
+fn connection(name: &str) -> String {
+    if name == tr!("Offline") {
+        tr!("Offline").to_owned()
+    } else if name == tr!("Local") {
+        tr!("This computer").to_owned()
+    } else {
+        tr!("Connected over {connection}", connection = name)
+    }
+}
+
+fn lede(
+    device: &Device,
+    workspace: Option<&str>,
+    session: Option<&SessionView>,
+    sample: Option<&Sample>,
+) -> String {
+    let parts: Vec<String> = [
+        session.map(|s| role(s.request.profile).to_owned()),
+        workspace.map(str::to_owned),
+        sample.map(|s| connection(s.connection)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    if parts.is_empty() {
+        device.status.clone()
+    } else {
+        parts.join(" · ")
+    }
+}
+
+fn lowered(text: &str) -> String {
+    let mut letters = text.chars();
+    letters.next().map_or_else(String::new, |first| {
+        first.to_lowercase().chain(letters).collect()
+    })
+}
+
+fn tight(line: gpui::Stateful<gpui::Div>) -> gpui::Stateful<gpui::Div> {
+    line.min_h(px(46.0)).py(px(6.0))
+}
+
+fn glyph_row(glyph: &str, title: &str, sub: String, value: String) -> AnyElement {
+    let spoken = [title, sub.as_str(), value.as_str()]
+        .into_iter()
+        .filter(|part| !part.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
+    tight(row(spoken))
+        .child(icon(glyph, 18.0, theme::muted()))
+        .child(titled(title.to_owned(), sub).gap(px(0.0)))
+        .children((!value.is_empty()).then(|| mono(value, 12.0).text_color(theme::muted())))
+        .into_any_element()
+}
+
+fn status_rows(reading: &HealthView, sample: Option<&Sample>, newest: u64) -> Vec<AnyElement> {
+    let mut note = vec![];
+    if !reading.recommendation.is_empty() {
+        note.push(crate::cloud::event(&reading.recommendation));
+    }
+    if !reading.power.is_empty() {
+        note.push(lowered(&crate::cloud::event(&reading.power)));
+    }
+    let capacity = sample.map_or_else(
+        || {
+            tr!(
+                "{agents} agent slots · {builds} build slots",
+                agents = reading.agent_slots,
+                builds = reading.build_slots
+            )
+        },
+        |s| {
+            tr!(
+                "{agents} / {slots} agents · {builds} / {capacity} builds",
+                agents = s.agents,
+                slots = reading.agent_slots,
+                builds = s.builds,
+                capacity = reading.build_slots
+            )
+        },
+    );
+    let mut rows = vec![glyph_row(
+        "pulse",
+        tr!("Available"),
+        note.join(" · "),
+        capacity,
+    )];
+    if let Some(free) = reading.free_memory {
+        let gb = free >> 10;
+        let (sub, value) = sample.map_or_else(
+            || (tr!("{free} MiB free", free = free), String::new()),
+            |s| {
+                (
+                    tr!("{n} GB free", n = gb),
+                    tr!(
+                        "{used} / {total} GB used",
+                        used = s.memory_gb.saturating_sub(gb),
+                        total = s.memory_gb
+                    ),
+                )
+            },
+        );
+        rows.push(glyph_row("monitor", tr!("Memory"), sub, value));
+    }
+    if let Some(s) = sample {
+        let sub = if s.revision >= newest {
+            tr!("Matches the workspace template.")
+        } else {
+            tr!("Behind the workspace template.")
+        };
+        rows.push(glyph_row(
+            "check",
+            tr!("Configuration applied"),
+            sub.to_owned(),
+            tr!("rev {n}", n = s.revision),
+        ));
+    }
+    rows
+}
+
+fn work_link(work: &str, cx: &mut Context<Shell>) -> AnyElement {
+    act(
+        tr!("Open work: {work}", work = work),
+        Intent::Open(SettingsTab::Projects),
+        cx,
+    )
+    .justify_start()
+    .h(px(18.0))
+    .text_size(size_of(12.5))
+    .text_color(theme::muted())
+    .underline()
+    .child(work.to_owned())
+    .into_any_element()
+}
+
+fn event_row(entry: &str, cx: &mut Context<Shell>) -> AnyElement {
+    let parts: Vec<&str> = entry.split(" · ").collect();
+    let Some(work) = parts
+        .last()
+        .copied()
+        .filter(|part| parts.len() >= 3 && part.contains(" / "))
+    else {
+        return text(crate::cloud::event(entry));
+    };
+    let time = crate::cloud::event(parts[0]);
+    let title = crate::cloud::event(&parts[1..parts.len() - 1].join(" · "));
+    tight(row(format!("{time} · {title} · {work}")))
+        .child(icon("clock", 18.0, theme::muted()))
+        .child(
+            div()
+                .flex_1()
+                .min_w(px(150.0))
+                .flex()
+                .flex_col()
+                .child(
+                    div()
+                        .text_size(size_of(14.0))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(title),
+                )
+                .child(work_link(work, cx)),
+        )
+        .child(mono(time, 11.5).text_color(theme::muted()))
+        .into_any_element()
+}
+
+fn session_row(
+    session: &SessionView,
+    index: usize,
+    sample: Option<&Sample>,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let (title, glyph) = if session.ready {
+        (tr!("Machine setup complete"), "check")
+    } else {
+        (tr!("Machine setup"), "terminal")
+    };
+    let sub = sample.map_or_else(
+        || tr!("Environment agent").to_owned(),
+        |_| {
+            let done = if session.ready {
+                STEPS
+            } else {
+                session.steps.len()
+            };
+            tr!(
+                "Environment agent · {done} of {total} steps",
+                done = done,
+                total = STEPS
+            )
+        },
+    );
+    tight(row(title))
+        .child(icon(glyph, 18.0, theme::muted()))
+        .child(titled(title, sub).gap(px(0.0)))
+        .child(neutral(
+            tr!("Open session"),
+            Intent::Open(SettingsTab::MachineSetup(index)),
+            cx,
+        ))
+        .into_any_element()
+}
+
+const STEPS: usize = 5;
+
 pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let sources = shell.sources();
     let board = sources.devices();
@@ -575,15 +812,23 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
         );
     };
     let name = &device.name;
-    let head = headline(name, &device.status);
     let Some(id) = device_id(sources, index) else {
-        return (head, vec![text(tr!("No health readings available"))]);
+        return (
+            headline(name, &device.status),
+            vec![text(tr!("No health readings available"))],
+        );
     };
     let details = sources.cloud_details();
     let sample = details
         .samples
         .iter()
         .find_map(|(key, s)| (*key == id).then_some(s));
+    let newest = details
+        .samples
+        .iter()
+        .map(|(_, s)| s.revision)
+        .max()
+        .unwrap_or_default();
     let history = shell
         .pages
         .cloud
@@ -598,6 +843,10 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     {
         return setup(shell, index, name, session, sample, cx);
     }
+    let head = headline(
+        name,
+        &lede(device, details.workspace.as_deref(), session, sample),
+    );
     let mut body = vec![];
     let mut power = None;
     let mut rows = vec![];
@@ -609,40 +858,25 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
         if reading.policy.device == id {
             power = Some(reading.policy.clone());
         }
-        rows.extend(metrics(&reading, sample));
+        if reading.stale || reading.last_contact.is_none() {
+            rows.extend(metrics(&reading, sample));
+        } else {
+            rows.extend(status_rows(&reading, sample, newest));
+        }
     }
     if rows.is_empty() {
         rows.push(text(tr!("No health readings available")));
     }
-    body.push(section(tr!("Health"), card().child(columns(rows, 340.0))));
+    body.push(section(tr!("Health"), divided(rows)));
     if let Some(policy) = power {
-        body.push(power_controls(&policy, cx));
+        body.push(power_controls(&policy, name, cx));
     }
     let mut rows = vec![];
     if let Some(history) = history {
-        rows.extend(
-            history
-                .entries
-                .iter()
-                .map(|entry| text(crate::cloud::event(entry))),
-        );
+        rows.extend(history_entries(history, cx));
     }
     if let Some(session) = session {
-        let title = if session.ready {
-            tr!("Setup complete")
-        } else {
-            tr!("Machine setup")
-        };
-        rows.push(
-            row(title)
-                .child(titled(title, tr!("Environment agent")))
-                .child(primary(
-                    tr!("Open session"),
-                    Intent::Open(SettingsTab::MachineSetup(index)),
-                    cx,
-                ))
-                .into_any_element(),
-        );
+        rows.push(session_row(session, index, sample, cx));
     }
     if session.is_none() && history.is_some() && id == Id::default() {
         rows.push(
@@ -663,6 +897,14 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
         body.push(section(tr!("History"), divided(rows)));
     }
     (head, body)
+}
+
+fn history_entries(history: &HistoryPage, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    history
+        .entries
+        .iter()
+        .map(|entry| event_row(entry, cx))
+        .collect()
 }
 
 fn metrics(reading: &HealthView, sample: Option<&Sample>) -> Vec<AnyElement> {
@@ -716,23 +958,25 @@ fn metrics(reading: &HealthView, sample: Option<&Sample>) -> Vec<AnyElement> {
 
     rows
 }
-fn power_controls(policy: &PowerChange, cx: &mut Context<Shell>) -> AnyElement {
+fn power_controls(policy: &PowerChange, computer: &str, cx: &mut Context<Shell>) -> AnyElement {
     let controls = [
         (
+            "bolt",
             tr!("Smart wake"),
-            tr!("Wake for eligible work."),
+            tr!("Wake {name} when eligible work needs it.", name = computer),
             policy.wake,
         ),
         (
+            "power",
             tr!("Smart sleep"),
-            tr!("Sleep only when idle and safe to disconnect."),
+            tr!("Sleep only when idle and safe to disconnect.").to_owned(),
             policy.sleep,
         ),
     ];
     let toggles = controls
         .into_iter()
         .enumerate()
-        .map(|(index, (name, note, on))| {
+        .map(|(index, (glyph, name, note, on))| {
             let mut next = policy.clone();
             if index == 0 {
                 next.wake = !on;
@@ -744,6 +988,7 @@ fn power_controls(policy: &PowerChange, cx: &mut Context<Shell>) -> AnyElement {
                 next.end_hour = 24;
             }
             row(name)
+                .child(icon(glyph, 18.0, theme::muted()))
                 .child(titled(name, note))
                 .child(super::switch(
                     name,
@@ -754,11 +999,314 @@ fn power_controls(policy: &PowerChange, cx: &mut Context<Shell>) -> AnyElement {
                 .into_any_element()
         });
 
-    section(
-        tr!("Power · off by default"),
-        card().child(columns(toggles, 340.0)),
-    )
+    section(tr!("Power · off by default"), divided(toggles))
 }
+
+fn choice_row(glyph: &str, title: &str, note: String, value: String) -> AnyElement {
+    tight(row(format!("{title} · {value}")))
+        .child(icon(glyph, 18.0, theme::muted()))
+        .child(titled(title.to_owned(), note).gap(px(0.0)))
+        .child(
+            div()
+                .flex_none()
+                .h(px(30.0))
+                .px(px(12.0))
+                .flex()
+                .items_center()
+                .rounded(px(8.0))
+                .border_1()
+                .border_color(theme::hairline_strong())
+                .text_size(size_of(12.5))
+                .font_weight(FontWeight::MEDIUM)
+                .child(value),
+        )
+        .into_any_element()
+}
+
+fn pairing_frame(
+    shell: &Shell,
+    name: &str,
+    session: &SessionView,
+    sample: &Sample,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let workspace = shell
+        .sources()
+        .cloud_details()
+        .workspace
+        .unwrap_or_else(|| tr!("This workspace").to_owned());
+    let target = tight(row(format!("{name} · {}", sample.phrase)))
+        .child(icon("monitor", 18.0, theme::muted()))
+        .child(
+            titled(
+                name.to_owned(),
+                tr!("Found over {connection}", connection = sample.connection),
+            )
+            .gap(px(0.0)),
+        )
+        .child(mono(sample.phrase, 12.0).text_color(theme::muted()))
+        .into_any_element();
+    let template = choice_row(
+        "folder",
+        tr!("Template"),
+        tr!(
+            "Use {workspace}’s approved tools and settings.",
+            workspace = workspace
+        ),
+        tr!("{workspace} defaults", workspace = workspace),
+    );
+    let access = choice_row(
+        "shield",
+        tr!("Role"),
+        tr!("Run assigned work within its grants.").to_owned(),
+        role(session.request.profile).to_owned(),
+    );
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(12.0))
+        .child(section(&workspace, divided([target, template, access])))
+        .child(div().flex().justify_end().child(inset(
+            tr!("Pair and set up"),
+            Intent::Cloud(Action::Resume(session.id)),
+            cx,
+        )))
+        .into_any_element()
+}
+
+fn segment(order: std::cmp::Ordering) -> gpui::Div {
+    let line = div().w_full().h(px(3.0)).overflow_hidden().flex();
+    match order {
+        std::cmp::Ordering::Less => line.bg(theme::quiet()),
+        std::cmp::Ordering::Equal => line
+            .gap(px(4.0))
+            .children((0..40).map(|_| div().flex_none().w(px(8.0)).h(px(3.0)).bg(theme::accent()))),
+        std::cmp::Ordering::Greater => line.gap(px(3.0)).children((0..100).map(|_| {
+            div()
+                .flex_none()
+                .size(px(3.0))
+                .rounded_full()
+                .bg(theme::idle())
+        })),
+    }
+}
+
+fn track(done: usize) -> AnyElement {
+    let steps = [
+        tr!("Pair"),
+        tr!("Apply template"),
+        tr!("Install tools"),
+        tr!("Sign in"),
+        tr!("Verify"),
+    ];
+    div()
+        .flex()
+        .gap(px(6.0))
+        .px(px(22.0))
+        .pb(px(18.0))
+        .children(steps.into_iter().enumerate().map(|(i, step)| {
+            let status = if i < done {
+                format!("✓ {step}")
+            } else {
+                step.to_owned()
+            };
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(7.0))
+                .child(segment(i.cmp(&done)))
+                .child(
+                    label(status.clone())
+                        .text_size(size_of(12.0))
+                        .text_color(if i == done {
+                            theme::accent()
+                        } else {
+                            theme::muted()
+                        })
+                        .child(status),
+                )
+        }))
+        .into_any_element()
+}
+
+fn paragraph(value: String) -> AnyElement {
+    control(
+        SharedString::from(value.clone()),
+        Role::Label,
+        value.clone(),
+    )
+    .px(px(22.0))
+    .pb(px(16.0))
+    .text_size(size_of(13.0))
+    .line_height(size_of(19.5))
+    .child(value)
+    .into_any_element()
+}
+
+fn session_header(title: &str, session: &SessionView, login: bool) -> gpui::Stateful<gpui::Div> {
+    let title = title.to_owned();
+    let mark = div()
+        .flex_none()
+        .size(px(32.0))
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded_full()
+        .border_1()
+        .border_color(theme::accent())
+        .shadow(super::super::stage::glow(
+            theme::accent().opacity(0.35),
+            14.0,
+        ))
+        .child(
+            svg()
+                .path(Provider::Codex.mark_path())
+                .size(px(16.0))
+                .text_color(theme::accent()),
+        );
+    control(
+        SharedString::from(title.clone()),
+        Role::Group,
+        title.clone(),
+    )
+    .flex()
+    .items_center()
+    .gap(px(14.0))
+    .px(px(22.0))
+    .py(px(18.0))
+    .child(mark)
+    .child(
+        div()
+            .flex_1()
+            .min_w_0()
+            .flex()
+            .flex_col()
+            .gap(px(4.0))
+            .child(
+                div()
+                    .text_size(size_of(17.0))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(title),
+            )
+            .child(
+                mono(
+                    tr!(
+                        "ENV-{id} · First Mate → Environment agent",
+                        id = number(session.id)
+                    ),
+                    11.5,
+                )
+                .text_color(theme::muted()),
+            ),
+    )
+    .children((login && !session.ready).then(|| {
+        control("attention", Role::Label, tr!("Attention"))
+            .flex_none()
+            .px(px(11.0))
+            .py(px(5.0))
+            .rounded_full()
+            .bg(theme::accent().opacity(0.12))
+            .text_color(theme::accent())
+            .text_size(size_of(12.0))
+            .child(tr!("Attention"))
+    }))
+}
+
+fn session_card(
+    shell: &Shell,
+    name: &str,
+    session: &SessionView,
+    sample: Option<&Sample>,
+    index: usize,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let title = tr!("Machine setup · {name}", name = name);
+    let login = crate::cloud::needs_login(session, sample);
+    let header = session_header(&title, session, login);
+    let mut parts = vec![header.into_any_element()];
+    let mut next = None;
+    if sample.is_none() {
+        parts.extend(
+            session
+                .steps
+                .iter()
+                .map(|value| text(crate::cloud::event(value))),
+        );
+    }
+    if session.ready {
+        parts.push(paragraph(tr!("Setup complete").to_owned()));
+    } else if login && !shell.pages.cloud.steps {
+        parts.push(paragraph(if sample.is_some() {
+            tr!(
+                "Sign in to Codex on {name} to run assigned tasks there. Your login stays on {name}. I’ll verify the setup automatically.",
+                name = name
+            )
+        } else {
+            tr!(
+                "Sign in on {name} to run assigned tasks. Verification follows automatically.",
+                name = name
+            )
+        }));
+        next = Some((tr!("Show sign-in steps"), Intent::Cloud(Action::Steps)));
+    } else {
+        if login && sample.is_none() {
+            parts.push(paragraph(tr!(
+                "Sign in to the local account on {name}. Credentials stay there.",
+                name = name
+            )));
+        } else if login {
+            parts.push(paragraph(tr!(
+                "Sign in to Codex on {name}. Credentials stay there.",
+                name = name
+            )));
+        }
+        next = Some((
+            tr!("Resume setup"),
+            Intent::Cloud(Action::Resume(session.id)),
+        ));
+    }
+    if sample.is_some() {
+        let done = if session.ready {
+            STEPS
+        } else {
+            session.steps.len()
+        };
+        parts.push(track(done));
+    }
+    parts.extend(shell.pages.cloud.message.map(text));
+    parts.push(
+        div()
+            .flex()
+            .items_center()
+            .justify_end()
+            .gap(px(10.0))
+            .px(px(22.0))
+            .py(px(12.0))
+            .border_t_1()
+            .border_color(theme::hairline())
+            .child(outline(
+                tr!("View record"),
+                tr!("View record"),
+                Intent::Open(SettingsTab::DeviceHealth(index)),
+                cx,
+            ))
+            .children(next.map(|(name, intent)| inset(name, intent, cx)))
+            .into_any_element(),
+    );
+    div()
+        .flex()
+        .flex_col()
+        .rounded(px(16.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .bg(theme::raised())
+        .shadow(super::super::stage::glow(theme::void().opacity(0.45), 24.0))
+        .children(parts)
+        .into_any_element()
+}
+
 fn setup(
     shell: &Shell,
     index: usize,
@@ -767,96 +1315,30 @@ fn setup(
     sample: Option<&Sample>,
     cx: &mut Context<Shell>,
 ) -> (Head, Vec<AnyElement>) {
-    let title = tr!("Machine setup · {name}", name = name);
-    let mut head = headline(&title, tr!("First Mate → Environment agent"));
-    head.back = Some((
-        tr!("Health and history"),
-        Intent::Open(SettingsTab::DeviceHealth(index)),
-    ));
-    let mut rows = vec![
-        row(title.clone())
-            .child(titled(title, format!("ENV-{}", number(session.id))))
-            .into_any_element(),
-    ];
-    if sample.is_some() {
-        let steps = [
-            tr!("Pair"),
-            tr!("Apply template"),
-            tr!("Install tools"),
-            tr!("Sign in"),
-            tr!("Verify"),
-        ];
-        let done = if session.ready {
-            steps.len()
-        } else {
-            session.steps.len()
-        };
-        let track =
-            div()
-                .flex()
-                .flex_wrap()
-                .gap(px(6.0))
-                .children(steps.into_iter().enumerate().map(|(i, step)| {
-                    let color = if i == done {
-                        theme::accent()
-                    } else {
-                        theme::muted()
-                    };
-                    let status = if i < done {
-                        format!("✓ {step}")
-                    } else {
-                        step.into()
-                    };
-                    label(status.clone())
-                        .flex_1()
-                        .min_w(px(72.0))
-                        .border_t_2()
-                        .border_color(color)
-                        .pt(px(6.0))
-                        .text_size(size_of(12.0))
-                        .text_color(color)
-                        .child(status)
-                }));
-        rows.push(div().p(px(16.0)).child(track).into_any_element());
+    let adding = if session.ready { None } else { sample };
+    let head = if adding.is_some() {
+        headline(
+            tr!("Add a computer"),
+            tr!("Confirm the same pairing phrase on both computers. This invitation works once."),
+        )
     } else {
-        rows.extend(
-            session
-                .steps
-                .iter()
-                .map(|value| text(crate::cloud::event(value))),
-        );
-    }
-    let login = crate::cloud::needs_login(session, sample);
-    if session.ready {
-        rows.push(text(tr!("Setup complete")));
-    } else if login && !shell.pages.cloud.steps {
-        rows.push(text(tr!(
-            "Sign in on {name} to run assigned tasks. Verification follows automatically.",
-            name = name
-        )));
-        rows.push(primary(
-            tr!("Show sign-in steps"),
-            Intent::Cloud(Action::Steps),
-            cx,
-        ));
-    } else {
-        if login && sample.is_none() {
-            rows.push(text(tr!(
-                "Sign in to the local account on {name}. Credentials stay there.",
-                name = name
-            )));
-        } else if login {
-            rows.push(text(tr!(
-                "Sign in to Codex on {name}. Credentials stay there.",
-                name = name
-            )));
-        }
-        rows.push(primary(
-            tr!("Resume setup"),
-            Intent::Cloud(Action::Resume(session.id)),
-            cx,
-        ));
-    }
-    rows.extend(shell.pages.cloud.message.map(text));
-    (head, vec![divided(rows).into_any_element()])
+        headline(
+            &tr!("Machine setup · {name}", name = name),
+            tr!("First Mate → Environment agent"),
+        )
+    };
+    let card = session_card(shell, name, session, sample, index, cx);
+    let Some(sample) = adding else {
+        return (head, vec![card]);
+    };
+    let after = div()
+        .w_full()
+        .max_w(px(640.0))
+        .mx_auto()
+        .child(section(tr!("After pairing · session card"), card))
+        .into_any_element();
+    (
+        head,
+        vec![pairing_frame(shell, name, session, sample, cx), after],
+    )
 }

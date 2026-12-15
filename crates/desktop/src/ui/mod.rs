@@ -499,7 +499,6 @@ impl Shell {
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
             let back = match self.pages.tab {
-                SettingsTab::MachineSetup(index) => Some(SettingsTab::DeviceHealth(index)),
                 SettingsTab::PersonalCloud
                     if self.pages.cloud.selected.is_some()
                         || self.pages.cloud.preview.is_some()
@@ -508,9 +507,9 @@ impl Shell {
                 {
                     Some(SettingsTab::PersonalCloud)
                 }
-                SettingsTab::PersonalCloud | SettingsTab::DeviceHealth(_) => {
-                    Some(SettingsTab::Devices)
-                }
+                SettingsTab::PersonalCloud
+                | SettingsTab::DeviceHealth(_)
+                | SettingsTab::MachineSetup(_) => Some(SettingsTab::Devices),
                 _ => None,
             };
             if let Some(tab) = back {

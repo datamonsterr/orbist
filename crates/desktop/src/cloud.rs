@@ -263,6 +263,7 @@ pub struct Sample {
     pub agents: u32,
     pub builds: u32,
     pub sign_in: bool,
+    pub phrase: &'static str,
 }
 
 pub(crate) fn event(entry: &str) -> String {

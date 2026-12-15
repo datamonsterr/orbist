@@ -817,6 +817,11 @@ impl Shell {
             self.joining.link.focus_handle(cx).focus(window, cx);
         } else {
             self.joining.error = self.workspace.join_home(&link).err();
+            if self.joining.error.is_none() {
+                self.joining
+                    .link
+                    .update(cx, |input, cx| input.set_value("", window, cx));
+            }
         }
         cx.notify();
     }

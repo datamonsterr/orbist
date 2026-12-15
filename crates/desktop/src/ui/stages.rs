@@ -726,6 +726,48 @@ fn budget_of(shell: &Shell, key: &str) -> Option<String> {
     })
 }
 
+fn checkpoint_time(ms: u64) -> String {
+    i64::try_from(ms)
+        .ok()
+        .and_then(|ms| jiff::Timestamp::from_millisecond(ms).ok())
+        .map_or_else(|| "—".to_owned(), |at| at.strftime("%F %TZ").to_string())
+}
+
+fn delay(ms: u64) -> String {
+    if ms >= 1000 && ms.is_multiple_of(1000) {
+        format!("{} s", ms / 1000)
+    } else {
+        format!("{ms} ms")
+    }
+}
+
+fn recovery_cells(
+    record: &orbist_protocol::RecoveryView,
+) -> Vec<(&'static str, &'static str, String)> {
+    let mut cells = vec![
+        (
+            "clock",
+            tr!("Last checkpoint"),
+            record
+                .confirmed_at
+                .map_or_else(|| tr!("None yet").to_owned(), checkpoint_time),
+        ),
+        (
+            "pulse",
+            tr!("Capture lag"),
+            record.lag_ms.map_or_else(|| "—".to_owned(), delay),
+        ),
+        ("activity", tr!("Missed targets"), record.misses.to_string()),
+    ];
+    if record.behind_ms > 0 {
+        cells.push(("clock", tr!("Unsent edits"), delay(record.behind_ms)));
+    }
+    if let Some(at) = record.restored_from {
+        cells.push(("refresh", tr!("Restored from"), checkpoint_time(at)));
+    }
+    cells
+}
+
 fn model_switch(cx: &mut Context<Shell>) -> impl IntoElement {
     button("change-model", tr!("Change the model"))
         .ml_auto()
@@ -774,6 +816,13 @@ fn facts(shell: &Shell, crew: &Crewmate, cx: &mut Context<Shell>) -> AnyElement 
     ]
     .into_iter()
     .chain(budget_of(shell, &crew.key).map(|value| ("intelligence", tr!("Tools"), value)))
+    .chain(
+        shell
+            .workspace
+            .recovery(&crew.key)
+            .into_iter()
+            .flat_map(recovery_cells),
+    )
     .map(|(glyph, name, value)| {
         control(name, Role::Label, format!("{name}: {value}"))
             .flex()

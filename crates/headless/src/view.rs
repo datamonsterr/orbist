@@ -1,4 +1,7 @@
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::{
+    collections::HashMap,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use orbist_domain::projects::NavigationTarget;
 use orbist_engine::{
@@ -9,7 +12,7 @@ use orbist_engine::{
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView, LocalView, LoginView,
-    MachineView, MateView, NoticeView, RunView, TurnView,
+    MachineView, MateView, NoticeView, RecoveryView, RunView, TurnView,
 };
 
 pub(crate) const PRINCIPAL: &str = "local";
@@ -31,7 +34,39 @@ struct Snapshot {
     finished: Vec<String>,
 }
 
+#[derive(Default)]
+pub(crate) struct Recovery(HashMap<String, (RunState, Instant, Option<RecoveryView>)>);
+
+impl Recovery {
+    pub(crate) fn invalidate_active(&mut self) {
+        self.0
+            .retain(|_, (state, _, _)| *state != RunState::Working);
+    }
+
+    fn sample(&mut self, home: &mut Coordinator, run: &Run) -> Option<RecoveryView> {
+        if let Some((state, sampled, recovery)) = self.0.get(&run.task)
+            && *state == run.state
+            && (*state != RunState::Working || sampled.elapsed() < Duration::from_secs(1))
+        {
+            return recovery.clone();
+        }
+        let recovery = desktop::recovery_summary(home, run, millis()).ok();
+        self.0.insert(
+            run.task.clone(),
+            (run.state, Instant::now(), recovery.clone()),
+        );
+        recovery
+    }
+}
+
 pub(crate) fn read(home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
+    read_with(home, None)
+}
+
+pub(crate) fn read_with(
+    home: &mut Coordinator,
+    mut recovery: Option<&mut Recovery>,
+) -> Result<LocalView, ReplicaError> {
     let snapshot = Snapshot {
         runs: desktop::runs(home)?,
         approvals: desktop::pending_approvals(home)?,
@@ -86,7 +121,10 @@ pub(crate) fn read(home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
         mate(home, &snapshot, target, &project.settings.name, &mut view)?;
     }
     for run in &snapshot.runs {
-        view.runs.push(run_view(home, run));
+        let metrics = recovery
+            .as_deref_mut()
+            .and_then(|cache| cache.sample(home, run));
+        view.runs.push(run_view(home, run, metrics));
         for turn in desktop::turns(home, &run.task)? {
             view.turns.push(TurnView {
                 task: run.task.clone(),
@@ -98,7 +136,7 @@ pub(crate) fn read(home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
     Ok(view)
 }
 
-fn run_view(home: &mut Coordinator, run: &Run) -> RunView {
+fn run_view(home: &mut Coordinator, run: &Run, recovery: Option<RecoveryView>) -> RunView {
     let journal = Journal(home);
     let toolset = execution::toolset(&journal, &run.task).ok();
     let held = execution::held_agents(&journal)
@@ -115,6 +153,7 @@ fn run_view(home: &mut Coordinator, run: &Run) -> RunView {
         tools: toolset.as_ref().map_or(0, |set| set.tools.len()),
         tool_limit: toolset.as_ref().map_or(0, |set| set.limit),
         tools_held: held,
+        recovery,
     }
 }
 
@@ -210,11 +249,7 @@ fn logins(home: &mut Coordinator) -> Result<Vec<LoginView>, ReplicaError> {
     for (harness, system) in desktop::system_logins(home) {
         known.push((system, format!("{harness:?}").to_lowercase(), true));
     }
-    let now = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |since| {
-            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-        });
+    let now = millis();
     let journal = Journal(home);
     Ok(known
         .into_iter()
@@ -231,4 +266,12 @@ fn logins(home: &mut Coordinator) -> Result<Vec<LoginView>, ReplicaError> {
             }
         })
         .collect())
+}
+
+pub(crate) fn millis() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }

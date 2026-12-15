@@ -252,6 +252,17 @@ width = 1440
 height = 900
 
 [[state]]
+name = "stage-recovery"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Record.dc.html"
+width = 1440
+height = 900
+
+[[state]]
 name = "stage-browser"
 width = 1440
 height = 900

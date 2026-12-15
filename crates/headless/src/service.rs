@@ -7,7 +7,7 @@ use std::{
         mpsc::{Sender, channel},
     },
     thread,
-    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+    time::{Duration, Instant},
 };
 
 use orbist_domain::tasks::TaskId;
@@ -85,6 +85,7 @@ pub(crate) struct Service {
     door: Option<Door>,
     desktops: Option<Desktops>,
     captured: Instant,
+    recovery: view::Recovery,
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -116,7 +117,8 @@ impl Service {
         if let Err(error) = adopt_selection(home) {
             eprintln!("cannot carry the selected conversation over: {error}");
         }
-        let (views, _) = watch::channel(view::read(home)?);
+        let mut recovery = view::Recovery::default();
+        let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery))?);
         let service = Self {
             data,
             programs,
@@ -129,6 +131,7 @@ impl Service {
             door: None,
             desktops: None,
             captured: Instant::now(),
+            recovery,
         };
         Ok((service, received))
     }
@@ -189,7 +192,10 @@ impl Service {
                 );
             });
         }
-        match view::read(home) {
+        if self.captured.elapsed() >= CAPTURE_EVERY {
+            self.capture(home);
+        }
+        match view::read_with(home, Some(&mut self.recovery)) {
             Ok(latest) => {
                 self.views.send_if_modified(|held| {
                     let changed = *held != latest;
@@ -199,18 +205,12 @@ impl Service {
             }
             Err(error) => eprintln!("cannot read the view: {error}"),
         }
-        if self.captured.elapsed() >= CAPTURE_EVERY {
-            self.capture(home);
-        }
     }
 
     fn capture(&mut self, home: &mut Coordinator) {
         self.captured = Instant::now();
-        let millis = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |since| {
-                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
-            });
+        self.recovery.invalidate_active();
+        let millis = view::millis();
         match desktop::capture_runs(home, millis) {
             Ok(failures) => {
                 for failure in failures {
@@ -223,7 +223,10 @@ impl Service {
 
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
         let recorded = match report {
-            Report::Session(task, session) => desktop::note_session(home, &task, &session),
+            Report::Session(task, session) => {
+                self.recovery.invalidate_active();
+                desktop::note_session(home, &task, &session)
+            }
             Report::Ask(task, ask, answer) => {
                 desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
                     Ruled::Waiting(approval) => {
@@ -423,10 +426,12 @@ impl Service {
             LocalRequest::ChooseLogin { agent, mode } => {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
-            LocalRequest::View | LocalRequest::Watch => view::read(home).map_or_else(
-                |error| refused(&error),
-                |view| LocalReply::View(Box::new(view)),
-            ),
+            LocalRequest::View | LocalRequest::Watch => {
+                view::read_with(home, Some(&mut self.recovery)).map_or_else(
+                    |error| refused(&error),
+                    |view| LocalReply::View(Box::new(view)),
+                )
+            }
             request => settings::answer(home, request),
         }
     }

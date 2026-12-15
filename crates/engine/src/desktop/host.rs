@@ -9,7 +9,9 @@ use orbist_fleet::{Coordinator, ReplicaError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::{Journal, Turn as Observed, accounts, projects, record_turn, records::commit};
+use super::{
+    Journal, Turn as Observed, accounts, checkpoints, projects, record_turn, records::commit,
+};
 use crate::{
     execution::{
         self, AgentError, Client, DriveError, Harness, NativeLaunch, Opening, Process, Programs,
@@ -129,7 +131,26 @@ pub(super) fn run_of(home: &Coordinator, task: &str) -> Result<Option<Run>, Repl
 }
 
 pub fn queue_run(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
-    save(home, &Run::waiting(task))
+    requeue(home, task, None)
+}
+
+fn requeue(
+    home: &mut Coordinator,
+    task: &str,
+    source: Option<checkpoints::Restart>,
+) -> Result<(), ReplicaError> {
+    let key = checkpoints::restart_key(task);
+    let restart = match source {
+        Some(source) => journal::put(key, &source)?,
+        None => journal::delete(key),
+    };
+    commit(
+        home,
+        &[
+            journal::put(format!("{RUNS}{task}"), &Run::waiting(task))?,
+            restart,
+        ],
+    )
 }
 
 pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), ReplicaError> {
@@ -142,7 +163,8 @@ pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), Repl
     for run in cut {
         execution::dispatch_recovery(&mut Journal(home), &run.task)?;
         release(home, setup, &run.task)?;
-        save(home, &Run::waiting(&run.task))?;
+        let source = checkpoints::restart_source(home, &run)?;
+        requeue(home, &run.task, source)?;
     }
     Ok(())
 }
@@ -421,6 +443,10 @@ pub fn note_session(home: &mut Coordinator, task: &str, session: &str) -> Result
     let Some(mut held) = execution::agent_session(&Journal(home), task)? else {
         return Ok(());
     };
+    let resumed = held.account == run.account
+        && held.session == session
+        && held.confirmed.as_deref() == Some(session);
+    checkpoints::confirm_restart(home, &run, resumed.then_some(session))?;
     held.account = run.account;
     session.clone_into(&mut held.session);
     held.confirmed = Some(session.to_owned());

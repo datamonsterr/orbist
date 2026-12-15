@@ -360,6 +360,10 @@ pub trait Workspace {
         Ok(())
     }
 
+    fn recovery(&self, _key: &str) -> Option<&orbist_protocol::RecoveryView> {
+        None
+    }
+
     fn tool_budget(&self, _key: &str) -> Option<(usize, usize, bool)> {
         None
     }

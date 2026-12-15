@@ -185,6 +185,44 @@ def list_traces(trace_dir: Path, as_jsonl: bool) -> int:
     return 0
 
 
+def clean_traces(trace_dir: Path, as_jsonl: bool) -> int:
+    try:
+        check_dir(trace_dir)
+    except FileNotFoundError:
+        if as_jsonl:
+            emit_jsonl({"kind": "clean", "removed": 0})
+        else:
+            print("Removed 0 traces")
+        return 0
+    except (OSError, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    removed = 0
+    errors = 0
+    with os.scandir(trace_dir) as it:
+        for e in it:
+            if not e.name.endswith(".jsonl") or not TRACE_ID_RE.fullmatch(e.name[:-6]):
+                continue
+            try:
+                if e.is_symlink() or not e.is_file(follow_symlinks=False):
+                    continue
+                os.unlink(e.path)
+                removed += 1
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                print(f"error: could not remove {safe_str(e.name)}: {safe_str(str(exc))}", file=sys.stderr)
+                errors += 1
+
+    if as_jsonl:
+        emit_jsonl({"kind": "clean", "removed": removed})
+    else:
+        noun = "trace" if removed == 1 else "traces"
+        print(f"Removed {removed} {noun}")
+    return 1 if errors else 0
+
+
 def inspect_trace(
     trace_dir: Path, trace_id: str, as_jsonl: bool, gap_ms: int, summary_only: bool
 ) -> int:
@@ -335,6 +373,7 @@ def main(argv: list[str] | None = None) -> int:
     modes = p.add_mutually_exclusive_group()
     modes.add_argument("--list", action="store_true", dest="list_traces", help="List local trace IDs")
     modes.add_argument("--summary", action="store_true", help="Show findings without event fields")
+    modes.add_argument("--clean", action="store_true", help="Delete all local trace files")
     p.add_argument("--jsonl", action="store_true", help="Print machine-readable JSON Lines")
     p.add_argument("--gap-ms", type=int, default=1000, help="Highlight gaps of at least this many ms")
     args = p.parse_args(argv)
@@ -343,8 +382,12 @@ def main(argv: list[str] | None = None) -> int:
         if args.trace_id is not None:
             p.error("--list cannot be combined with trace_id")
         return list_traces(trace_dir, args.jsonl)
+    if args.clean:
+        if args.trace_id is not None:
+            p.error("--clean cannot be combined with trace_id")
+        return clean_traces(trace_dir, args.jsonl)
     if args.trace_id is None:
-        p.error("trace_id is required unless --list is given")
+        p.error("trace_id is required unless --list or --clean is given")
     if args.gap_ms < 0:
         p.error("--gap-ms must be >= 0")
     return inspect_trace(trace_dir, args.trace_id, args.jsonl, args.gap_ms, args.summary)

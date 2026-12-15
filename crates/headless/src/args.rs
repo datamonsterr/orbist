@@ -73,6 +73,8 @@ pub(crate) struct NodeArgs {
     pub port: Option<u16>,
     #[arg(long, value_name = "ADDRESS")]
     pub phone_listen: Option<SocketAddr>,
+    #[arg(long, value_name = "URL", value_parser = crate::phone::relay_url)]
+    pub phone_relay: Option<String>,
     #[arg(long)]
     pub name: Option<String>,
     #[arg(long, required_if_eq("kind", "loopback"))]

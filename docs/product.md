@@ -94,6 +94,7 @@ The companion shares one conversation and board. With a production coordinator, 
 Bind each request to the paired identities and current grants. Reject changed identities, expired approvals and revoked clients, including queued writes on reconnect. Show unsupported actions as unavailable with a reason and never send an unsupported request. After failover verify the new authority, reconcile pending replies and resume the same task without repeating an approval or effect. See [mobile verification and gaps](mobile.md#verification).
 Test LAN, authorized SSH and built-in or system Tailscale paths, pairing, role changes, sign-in on the executing device, removal/rejoin, updates, task move, home move and standby takeover.
 A device answers with its pinned identity before its address counts.
+Add a phone shows a one-use link and QR with the time it has left, and Revoke ends it. A phone that found the computer nearby or was given its address still joins only with the link.
 Reopen a view mid-move and recover all six steps, including the receiving machine’s progress. With an older peer, fall back to stage and text without requesting unsupported progress fields.
 During interruption, restore durable progress, with one writer for each store.
 Test stale standby, concurrent takeover, old home return, rejected move, unresponsive peer, partial copy and failed update.

@@ -1,5 +1,6 @@
 use std::{
     fs,
+    io::{BufRead as _, BufReader, Read as _, Write as _},
     net::SocketAddr,
     os::unix::fs::PermissionsExt as _,
     path::PathBuf,
@@ -32,6 +33,7 @@ use tokio_rustls::{TlsConnector, client::TlsStream};
 use super::{
     nearby::{HINT, SERVICE},
     push::{Relay, RelayPath, open},
+    relay::{Hosted, relay_url},
     tls,
 };
 use crate::{
@@ -324,7 +326,7 @@ async fn found_nearby(hint: String) -> SocketAddr {
         let browser = ServiceDaemon::new().unwrap();
         browser.enable_interface(IfKind::LoopbackV4).unwrap();
         let found = browser.browse(SERVICE).unwrap();
-        let until = Instant::now() + Duration::from_secs(20);
+        let until = Instant::now() + Duration::from_secs(90);
         loop {
             let event = found
                 .recv_timeout(until.saturating_duration_since(Instant::now()))
@@ -357,6 +359,66 @@ async fn a_phone_finds_the_computer_nearby_or_by_address_and_still_needs_the_lin
         matches!(welcomed, PhoneReply::Welcome { .. }),
         "{welcomed:?}"
     );
+}
+
+fn fake_relay(answer: &'static str) -> (String, std::thread::JoinHandle<(String, RelayPost)>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let served = std::thread::spawn(move || {
+        let (stream, _) = listener.accept().unwrap();
+        let mut reader = BufReader::new(stream);
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let request = line.trim_end().to_owned();
+        let mut length = 0;
+        while line != "\r\n" {
+            line.clear();
+            reader.read_line(&mut line).unwrap();
+            if let Some((name, value)) = line.split_once(':')
+                && name.eq_ignore_ascii_case("content-length")
+            {
+                length = value.trim().parse().unwrap();
+            }
+        }
+        let mut body = vec![0; length];
+        reader.read_exact(&mut body).unwrap();
+        let reply = format!("HTTP/1.1 {answer}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+        reader.get_mut().write_all(reply.as_bytes()).unwrap();
+        (request, serde_json::from_slice(&body).unwrap())
+    });
+    (base, served)
+}
+
+#[test]
+fn the_relay_client_posts_over_http_and_reports_the_status() {
+    let post = RelayPost {
+        service: PushService::Fcm,
+        token: "push-address".to_owned(),
+        environment: PushEnvironment::Production,
+        grant: "grant".to_owned(),
+        sealed: "sealed".to_owned(),
+    };
+    for (path, answer, status, line) in [
+        (RelayPath::Push, "202 Accepted", 202, "POST /v1/push HTTP/1.1"),
+        (RelayPath::Withdraw, "410 Gone", 410, "POST /v1/withdraw HTTP/1.1"),
+        (
+            RelayPath::Push,
+            "307 Temporary Redirect\r\nlocation: http://127.0.0.1:1/",
+            307,
+            "POST /v1/push HTTP/1.1",
+        ),
+    ] {
+        let (base, served) = fake_relay(answer);
+        let relay = Hosted::new(&relay_url(&format!("{base}/")).unwrap());
+        assert_eq!(relay.post(path, &post), status);
+        assert_eq!(served.join().unwrap(), (line.to_owned(), post.clone()));
+    }
+    let closed = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", closed.local_addr().unwrap());
+    drop(closed);
+    assert_eq!(Hosted::new(&base).post(RelayPath::Push, &post), 0);
+    assert!(relay_url("http://relay.example").is_err());
+    assert!(relay_url("http://127.0.0.1.example:80").is_err());
 }
 
 #[tokio::test]

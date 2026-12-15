@@ -26,7 +26,7 @@ use crate::{
     local,
     loopback::LoopbackNode,
     mcp,
-    phone::{self, Gate, Whois},
+    phone::{self, Gate, Hosted, Posting, Whois},
     service::Service,
     staged::{Batch, Staged},
     state::{self, StateError},
@@ -153,6 +153,10 @@ pub(crate) async fn run(
         actions: actions(service_prefix, &directory)?,
         phone: node.phone_listen,
         whois: None,
+        relay: node
+            .phone_relay
+            .as_deref()
+            .map(|base| Arc::new(Hosted::new(base)) as Posting),
     };
     let port = node.port.unwrap_or(default_port);
     match node.kind {
@@ -573,6 +577,7 @@ struct Agents {
     actions: ToolServer,
     phone: Option<SocketAddr>,
     whois: Option<Whois>,
+    relay: Option<Posting>,
 }
 
 struct Home<'a> {
@@ -619,7 +624,7 @@ async fn coordinate<T: Transport>(
         listen: agents.phone,
         tailnet: transport.local_address().ip(),
         whois,
-        relay: None,
+        relay: agents.relay.clone(),
         announce: true,
     });
     let mut phones = match &gate {

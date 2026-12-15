@@ -3,6 +3,7 @@ mod fixtures;
 mod listen;
 mod nearby;
 pub(crate) mod push;
+mod relay;
 #[cfg(test)]
 mod tests;
 mod tls;
@@ -32,6 +33,7 @@ use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 
 pub(crate) use listen::Whois;
+pub(crate) use relay::{Hosted, relay_url};
 
 use crate::{service::Service, view};
 

@@ -4,7 +4,7 @@ use std::collections::BTreeSet;
 
 use orbist_fleet::consensus::{
     Append, AppendReply, Fence, FenceReceipt, Node, Payload, Takeover, Topology, VoteReply,
-    VoteRequest, admits_generation,
+    VoteRequest, Watermark, admits_generation,
 };
 use stateright::{Checker, HasDiscoveries, Model, Property, UniformChooser};
 
@@ -28,6 +28,7 @@ const SUCCESSOR: &str = "a successor acknowledges";
 #[derive(Clone, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Packet {
     Vote(usize, VoteRequest),
+    Watermark(usize, Watermark),
     Voted(usize, VoteReply),
     Append(usize, Append<u8>),
     Appended(usize, AppendReply),
@@ -92,6 +93,10 @@ impl Cluster {
                 self.act(world, node, |node| node.propose(value).ok().map(drop))
             }
             Step::Send(from, to) => {
+                if let Some(mark) = world.nodes[from].watermark_for(self.names[to]) {
+                    world.network.insert(Packet::Watermark(to, mark));
+                    return Some(());
+                }
                 let append = world.nodes[from].append_for(self.names[to])?;
                 world.network.insert(Packet::Append(to, append));
                 Some(())
@@ -162,6 +167,7 @@ impl Cluster {
             | Packet::Voted(to, _)
             | Packet::Append(to, _)
             | Packet::Appended(to, _)
+            | Packet::Watermark(to, _)
             | Packet::Handoff(to, _) => *to,
         }
     }
@@ -208,6 +214,9 @@ impl Cluster {
 
     fn deliver(&self, world: &mut World, packet: Packet) -> Option<()> {
         match packet {
+            Packet::Watermark(to, mark) => self.act(world, to, |node| {
+                node.observe_watermark(&mark).then_some(())
+            }),
             Packet::Vote(voter, request) => {
                 let from = self.index(&request.candidate);
                 let reply = self.act(world, voter, |node| Some(node.on_vote(&request)))?;
@@ -386,6 +395,12 @@ impl Model for Cluster {
             }),
             Property::always(LOST, |_, world: &World| !world.broken.contains(LOST)),
             Property::always(COPIES, |_, world: &World| !world.broken.contains(COPIES)),
+            Property::always(
+                "a witness never receives task replicas",
+                |model, world: &World| {
+                    world.nodes.iter().all(|n|model.topology.witness.as_deref()!=Some(n.id())||n.log().is_empty())&&world.network.iter().all(|p| !matches!(p,Packet::Append(i,_) if model.topology.witness.as_deref()==Some(model.names[*i])))
+                },
+            ),
             Property::always(WITNESS, |_, world: &World| !world.broken.contains(WITNESS)),
             Property::always(CONTESTED, |_, world: &World| {
                 !world.broken.contains(CONTESTED)

@@ -478,6 +478,9 @@ fn changed(root: &Path) -> Result<(Vec<String>, Vec<String>), CheckpointError> {
         };
         let name = str::from_utf8(name)
             .map_err(|_| unreadable_name(Path::new(&*String::from_utf8_lossy(name))))?;
+        if entry.starts_with(b"?? ") && name.split('/').any(|part| CACHES.contains(&part)) {
+            continue;
+        }
         match fs::symlink_metadata(root.join(name)) {
             Ok(metadata) if metadata.is_file() => paths.push(name.to_owned()),
             Ok(_) => {}

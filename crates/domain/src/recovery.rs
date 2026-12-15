@@ -82,6 +82,12 @@ pub fn admit_promotion(
             }) {
                 return Err(InvalidVotes);
             }
+            if witness.is_some()
+                && !verified_voter_ids.contains(&candidate)
+                && verified_voter_ids.len() >= 2
+            {
+                return Err(InvalidVotes);
+            }
             if verified_voter_ids.len() < 2 {
                 return Err(MajorityRequired);
             }
@@ -198,6 +204,12 @@ mod tests {
             ..TWO
         };
         let mut evidence = HANDOFF;
+        evidence.authorization = VerifiedVotes(&["a", "w"]);
+        assert_eq!(admit(&topology, &evidence), Err(InvalidVotes));
+        evidence.authorization = VerifiedVotes(&["b"]);
+        assert_eq!(admit(&topology, &evidence), Err(MajorityRequired));
+        evidence.authorization = VerifiedVotes(&["a", "b"]);
+        assert_eq!(admit(&topology, &evidence), Ok(()));
         evidence.authorization = VerifiedVotes(&["b", "w"]);
         assert_eq!(admit(&topology, &evidence), Ok(()));
         evidence.data_current = false;

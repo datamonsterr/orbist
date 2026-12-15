@@ -721,7 +721,7 @@ async fn offline_phone_cannot_replay_after_revocation() -> Result<(), Box<dyn st
     let (_, refused) = handset.greet(&home, &pin, HELLO).await;
     refused_as(&refused, PhoneRefusal::Unpaired);
     let mut other = Handset::new().joined(&home).await;
-    assert!(other.view().await.tasks.is_empty());
+    assert_eq!(other.view().await.tasks, []);
     assert!(matches!(
         other.ask(queued.clone()).await,
         PhoneReply::Accepted { .. }
@@ -791,7 +791,7 @@ fn reject_modified_push_fixtures() -> Result<(), Box<dyn std::error::Error>> {
     let examples: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/phone/v1/push.json"))?;
     let entries = examples["sealed"].as_array().ok_or("missing examples")?;
-    assert!(!entries.is_empty());
+    assert_eq!(entries.len(), 3);
     for entry in entries {
         let key = entry["key"].as_str().ok_or("key")?;
         let sealed = entry["sealed"].as_str().ok_or("sealed")?;
@@ -817,7 +817,7 @@ async fn rejected_photo_batch_leaves_no_private_files() -> Result<(), Box<dyn st
     });
     let refused = line.ask(message("batch", "review", photos.into())).await;
     refused_as(&refused, PhoneRefusal::Request);
-    assert!(line.view().await.tasks.is_empty());
+    assert_eq!(line.view().await.tasks, []);
     let saved = home.state().join("phone/photos");
     if saved.try_exists()? {
         assert!(fs::read_dir(saved)?.next().is_none());

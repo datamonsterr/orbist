@@ -299,8 +299,11 @@ async fn refuse_repin_under_old_approval() -> Result<(), Box<dyn std::error::Err
         sim.act("home", Action::Pin("t", "worker", "replacement", "large"))?;
         sim.act("home", Action::Launch("t"))?;
         assert_eq!(sim.executions("worker"), 0);
-        assert!(sim.history("worker", Record::ExternalProcesses)?.is_empty());
-        assert!(sim.history("home", Record::Consumed)?.is_empty());
+        assert_eq!(
+            sim.history("worker", Record::ExternalProcesses)?,
+            Vec::<String>::new()
+        );
+        assert_eq!(sim.history("home", Record::Consumed)?, Vec::<String>::new());
         assert_eq!(sim.history("home", Record::Prompts)?, ["t"]);
     }
     Ok(())

@@ -737,11 +737,14 @@ fn a_project_draft_survives_service_loss_in_the_open_window(cx: &mut TestAppCont
     assert_eq!(active(&shell, cx), notes);
     assert_eq!(shell.read_with(cx, Shell::composer_text), "index notes");
     let target = NavigationTarget::Project(ProjectId(1));
-    assert!(asks(&client, target).is_empty());
+    assert_eq!(asks(&client, target), Vec::<String>::new());
     press(cx, "enter");
     client.settle();
     assert_eq!(asks(&client, target), ["index notes"]);
-    assert!(asks(&client, NavigationTarget::Global).is_empty());
+    assert_eq!(
+        asks(&client, NavigationTarget::Global),
+        Vec::<String>::new()
+    );
     activate(&shell, cx, "global");
     assert_eq!(shell.read_with(cx, Shell::composer_text), "global draft");
 }

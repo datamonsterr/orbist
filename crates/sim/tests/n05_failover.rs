@@ -406,7 +406,10 @@ async fn fence_worker_start_after_handoff() -> Result<(), Box<dyn std::error::Er
     sim.act("home", Action::Start("stale", "worker"))?;
     sim.heal("home", "worker");
     sim.sync("worker").await?;
-    assert!(sim.history("worker", Record::Running)?.is_empty());
+    assert_eq!(
+        sim.history("worker", Record::Running)?,
+        Vec::<String>::new()
+    );
     assert_eq!(sim.history("home", Record::Refusals)?, ["fenced"]);
     sim.act("standby", Action::Start("fresh", "worker"))?;
     sim.sync("worker").await?;

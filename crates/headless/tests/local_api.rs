@@ -173,6 +173,6 @@ fn opposing_clients_spend_one_approval() {
             "denied"
         }
     );
-    assert!(finished.approvals.is_empty());
+    assert_eq!(finished.approvals, []);
     assert_eq!(finished.turns.len(), 1);
 }

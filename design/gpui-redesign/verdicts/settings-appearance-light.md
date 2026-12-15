@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 87
 Majors: 0
-Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
+Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
 
 1. Light theme applied across the page: pale surface, ink text, deep-teal accent on switches, bars and selected tab; Light tile holds the selection ring and check (Set-Appearance with theme switched; design.md Appearance). Severity: none.
 2. Selection reads without colour: check on the Light tile and filled sidebar pill. Severity: none.

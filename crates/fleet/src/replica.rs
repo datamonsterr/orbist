@@ -126,6 +126,11 @@ impl Replica {
     }
 
     #[must_use]
+    pub fn redirect(&self) -> &str {
+        self.node.redirect()
+    }
+
+    #[must_use]
     pub fn contested(&self) -> bool {
         self.node.contested()
     }

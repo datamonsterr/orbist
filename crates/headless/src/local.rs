@@ -57,8 +57,9 @@ pub(crate) async fn call(directory: &Path, request: &LocalRequest) -> io::Result
 
 pub(crate) fn listen(
     directory: &Path,
-    views: watch::Receiver<LocalView>,
+    views: impl Into<Option<watch::Receiver<LocalView>>>,
 ) -> io::Result<(mpsc::Sender<Call>, mpsc::Receiver<Call>)> {
+    let views = views.into();
     let listener = platform::Listener::bind(directory)?;
     let (calls, received) = mpsc::channel(QUEUE);
     let sender = calls.clone();
@@ -85,13 +86,15 @@ pub(crate) fn listen(
 async fn serve(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     calls: mpsc::Sender<Call>,
-    mut views: watch::Receiver<LocalView>,
+    mut views: Option<watch::Receiver<LocalView>>,
 ) {
     loop {
         let Ok(request) = read::<LocalRequest>(&mut stream).await else {
             return;
         };
-        if request == LocalRequest::Watch {
+        if request == LocalRequest::Watch
+            && let Some(views) = &mut views
+        {
             loop {
                 let view = views.borrow_and_update().clone();
                 let sent = write(&mut stream, &LocalReply::View(Box::new(view))).await;

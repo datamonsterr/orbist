@@ -575,9 +575,6 @@ where
         declared,
     } = cluster;
     confirm_authority(&replica, remotes(&relay, &transport, &others)).await?;
-    if replica.lock().authority().is_none() {
-        println!("listening {}", transport.local_address());
-    }
     if let Some(updater) = agents.updater.clone() {
         rollouts(updater, &transport, &relay, &replica, &others);
     }
@@ -588,12 +585,14 @@ where
             term
         } else {
             let generation = replica.lock().generation();
+            let (_, mut calls) = local::listen(directory, None)?;
+            println!("listening {}", transport.local_address());
             println!("following generation {generation}");
             let replication =
                 serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
             tokio::select! {
                 () = replication => return Ok(()),
-                term = elected(&replica) => term,
+                term = elected(&replica, &mut calls) => term,
             }
         };
         let voters = replica.lock().topology().data_voters.clone();
@@ -628,12 +627,18 @@ where
     }
 }
 
-async fn elected(replica: &Link) -> u64 {
+async fn elected(replica: &Link, calls: &mut tokio::sync::mpsc::Receiver<local::Call>) -> u64 {
     loop {
         if let Some(term) = replica.lock().authority() {
             return term;
         }
-        tokio::time::sleep(ELECTION_POLL).await;
+        tokio::select! {
+            () = tokio::time::sleep(ELECTION_POLL) => {}
+            Some((_, reply)) = calls.recv() => {
+                let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
+                reply.send(LocalReply::Refused { reason }).ok();
+            }
+        }
     }
 }
 

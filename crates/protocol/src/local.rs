@@ -289,6 +289,17 @@ pub struct RunView {
     pub tools: usize,
     pub tool_limit: usize,
     pub tools_held: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recovery: Option<RecoveryView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecoveryView {
+    pub confirmed_at: Option<u64>,
+    pub behind_ms: u64,
+    pub lag_ms: Option<u64>,
+    pub misses: u64,
+    pub restored_from: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

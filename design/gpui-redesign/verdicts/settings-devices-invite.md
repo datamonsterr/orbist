@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 91
 Majors: 0
-Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
+Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
 
 Judged against design.md Settings > Devices (invite tile: QR, minutes left, addresses, Copy link Alt+C, New code Alt+N, Revoke Alt+X in lava). The board is worker-drawn.
 

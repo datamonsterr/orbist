@@ -134,6 +134,13 @@ fn a_missed_target_is_counted_and_an_unsent_edit_is_late() {
     assert_eq!(view.misses, 1);
     assert_eq!(view.lag_ms, Some(1_000));
     assert_eq!(view.worst_ms, target + 1);
+    world.edit("a.txt", "four", START + 22_000);
+    let summary = desktop::recovery_summary(&mut world.home, &world.run, START + 24_000).unwrap();
+    assert_eq!(summary.confirmed_at, Some(START + 21_000));
+    assert_eq!(summary.behind_ms, 2_000);
+    assert_eq!(summary.lag_ms, view.lag_ms);
+    assert_eq!(summary.misses, u64::from(view.misses));
+    assert_eq!(summary.restored_from, None);
 }
 
 #[test]

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
+Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
 
 Judged mainly against design.md Settings > Devices and the allow-desktop paragraph (fingerprint, Allow Alt+A, Refuse Alt+F in lava), and against sibling settings-devices. The board is worker-drawn.
 

@@ -85,10 +85,16 @@ pub struct Append<T> {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Copied {
-    Stale { promised: u64 },
+    Stale {
+        promised: u64,
+        #[serde(default)]
+        leader: String,
+    },
     Rival,
     Witnessed,
-    Mismatch { commit: u64 },
+    Mismatch {
+        commit: u64,
+    },
     Through(u64),
 }
 
@@ -141,6 +147,7 @@ pub enum Takeover {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 struct Volatile {
+    redirect: Option<String>,
     campaign: Option<u64>,
     votes: BTreeSet<String>,
     matched: BTreeMap<String, u64>,
@@ -239,6 +246,14 @@ impl<T: Clone> Node<T> {
     #[must_use]
     pub fn leader(&self) -> &str {
         &self.state.leader
+    }
+
+    #[must_use]
+    pub fn redirect(&self) -> &str {
+        self.volatile
+            .redirect
+            .as_deref()
+            .unwrap_or_else(|| self.leader())
     }
 
     #[must_use]
@@ -425,10 +440,12 @@ impl<T: Clone> Node<T> {
         }
         if append.generation < self.state.promised {
             return Copied::Stale {
+                leader: self.state.leader.clone(),
                 promised: self.state.promised,
             };
         }
         self.state.promised = append.generation;
+        self.volatile.redirect = None;
         self.state.leader = append.leader;
         self.state.leading = false;
         self.state.contested = false;
@@ -466,7 +483,13 @@ impl<T: Clone> Node<T> {
                 self.state.contested = true;
                 return Err(Rejection::Contested);
             }
-            Copied::Stale { promised } => {
+            Copied::Stale {
+                promised,
+                ref leader,
+            } => {
+                if !leader.is_empty() {
+                    self.volatile.redirect = Some(leader.clone());
+                }
                 self.state.promised = promised.max(self.state.promised);
                 self.state.leading = false;
                 return Err(Rejection::NotLeader);

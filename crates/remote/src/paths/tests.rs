@@ -1,4 +1,4 @@
-use super::*;
+use super::{retry::*, *};
 
 const MS: fn(u64) -> Duration = Duration::from_millis;
 
@@ -366,18 +366,6 @@ fn session_health_separates_freshness_from_connection_and_auth() {
 }
 
 #[test]
-fn restart_backoff_doubles_caps_and_resets_only_after_stable_run() {
-    let s = Duration::from_secs;
-    assert_eq!(next_restart(Duration::ZERO, s(2)), s(1));
-    assert_eq!(next_restart(s(1), s(2)), s(2));
-    assert_eq!(next_restart(s(16), s(2)), s(30));
-    assert_eq!(next_restart(s(30), s(2)), s(30));
-    assert_eq!(next_restart(s(30), s(59)), s(30));
-    assert_eq!(next_restart(s(30), s(60)), s(1));
-    assert_eq!(next_restart(s(30), s(61)), s(1));
-}
-
-#[test]
 fn flapping_route_hits_reopen_burst_cap() {
     let mut reopens = Reopens::default();
     let t0 = 10_000_u64;
@@ -414,7 +402,7 @@ fn flapping_route_hits_reopen_burst_cap() {
     let capped = owner.on_disconnected(now, 0.0);
     assert!(capped.burst_capped);
     assert!(!capped.was_stable);
-    assert!(capped.delay >= RESTART_RETRY_MAX / 2);
+    assert!(capped.delay >= BURST_PAUSE_MAX / 2);
 }
 
 #[test]
@@ -441,7 +429,288 @@ fn backoff_resets_only_after_stable_period() {
     assert!(!stable_drop.burst_capped);
     assert_eq!(owner.failures(), 0);
     assert_eq!(stable_drop.delay, established_reconnect_delay(0.5));
-    assert_eq!(owner.restart_wait(), RESTART_FIRST);
+}
+
+#[test]
+fn wake_with_healthy_probe_keeps_path_and_dead_probe_replaces_it() {
+    assert!(resets_retry_backoff(WakeReason::ApplicationActive));
+    assert!(resets_retry_backoff(WakeReason::SleepResume));
+    assert!(resets_retry_backoff(WakeReason::LongResume));
+    assert!(resets_retry_backoff(WakeReason::ClockJump));
+    assert!(resets_retry_backoff(WakeReason::NetworkChanged));
+    assert!(!resets_retry_backoff(WakeReason::ApplicationFocused));
+    assert!(!resets_retry_backoff(WakeReason::CredentialsChanged));
+    assert!(!reaches_retry_owner(WakeReason::ApplicationFocused));
+
+    let mut owner = PeerRetryOwner::new();
+    owner.on_connected(50_000);
+    assert_eq!(
+        owner.on_wake(WakeReason::ApplicationFocused, true, 60_000),
+        WakeAction::Ignore
+    );
+
+    // Sleep/resume wake on active fast route probes first.
+    assert_eq!(
+        owner.on_wake(WakeReason::SleepResume, true, 65_000),
+        WakeAction::ProbePath {
+            timeout: QUICK_CONNECTION_PROBE_TIMEOUT
+        }
+    );
+    assert!(owner.is_probing());
+    assert_eq!(
+        owner.on_probe_result(70_000, ProbeOutcome::Alive, 0.5),
+        ProbeAction::KeepPath
+    );
+    assert!(owner.is_connected());
+    assert!(!owner.is_probing());
+
+    // An inconclusive probe keeps the path as well.
+    assert!(matches!(
+        owner.on_wake(WakeReason::NetworkChanged, true, 70_500),
+        WakeAction::ProbePath { .. }
+    ));
+    assert_eq!(
+        owner.on_probe_result(71_000, ProbeOutcome::Inconclusive, 0.5),
+        ProbeAction::KeepPath
+    );
+    assert!(owner.is_connected());
+
+    // Clock jump wake on remote route probes with remote timeout; a dead probe replaces the path.
+    assert_eq!(
+        owner.on_wake(WakeReason::ClockJump, false, 74_000),
+        WakeAction::ProbePath {
+            timeout: CONNECTION_PROBE_TIMEOUT
+        }
+    );
+    let ProbeAction::ReplacePath(replace) = owner.on_probe_result(75_000, ProbeOutcome::Dead, 0.5)
+    else {
+        panic!("a dead probe must replace the path");
+    };
+    assert!(!replace.burst_capped);
+    assert!(!replace.was_stable);
+    assert!(replace.delay >= REOPEN_FIRST);
+    assert!(!owner.is_connected());
+    assert_eq!(owner.failures(), 1);
+
+    // While disconnected in backoff with reopen budget, a network change resets backoff immediately.
+    let _ = owner.on_dial_failure(0.5);
+    let _ = owner.on_dial_failure(0.5);
+    assert_eq!(owner.failures(), 3);
+    assert_eq!(
+        owner.on_wake(WakeReason::NetworkChanged, false, 80_000),
+        WakeAction::RetryNow
+    );
+    assert_eq!(owner.failures(), 0);
+    assert_eq!(
+        owner.on_wake(WakeReason::CredentialsChanged, false, 81_000),
+        WakeAction::Ignore
+    );
+}
+
+#[test]
+fn burst_cap_holds_through_both_disconnect_and_probe_paths() {
+    // Probe path alone: the ninth probe-driven replacement inside the window is capped.
+    let mut owner = PeerRetryOwner::new();
+    let mut now = 200_000_u64;
+    for i in 0..REOPEN_BURST {
+        owner.on_connected(now);
+        assert!(matches!(
+            owner.on_wake(WakeReason::SleepResume, false, now),
+            WakeAction::ProbePath { .. }
+        ));
+        now += 1_000;
+        let ProbeAction::ReplacePath(decision) =
+            owner.on_probe_result(now, ProbeOutcome::Dead, 0.0)
+        else {
+            panic!("probe {i} should replace");
+        };
+        assert!(!decision.burst_capped, "probe {i}");
+        assert!(!decision.delay.is_zero(), "probe {i} must not be immediate");
+    }
+    owner.on_connected(now);
+    let _ = owner.on_wake(WakeReason::SleepResume, false, now);
+    now += 1_000;
+    let ProbeAction::ReplacePath(capped) = owner.on_probe_result(now, ProbeOutcome::Dead, 0.0)
+    else {
+        panic!("a dead probe replaces the path");
+    };
+    assert!(capped.burst_capped);
+    assert!(capped.delay >= BURST_PAUSE_MAX / 2);
+    assert!(capped.delay <= RETRY_MAX);
+
+    // Mixed: disconnects and probes share one budget.
+    let mut owner = PeerRetryOwner::new();
+    let mut now = 500_000_u64;
+    for i in 0..REOPEN_BURST {
+        owner.on_connected(now);
+        now += 500;
+        if i % 2 == 0 {
+            assert!(!owner.on_disconnected(now, 0.0).burst_capped);
+        } else {
+            let _ = owner.on_wake(WakeReason::NetworkChanged, true, now);
+            let ProbeAction::ReplacePath(decision) =
+                owner.on_probe_result(now, ProbeOutcome::Dead, 0.0)
+            else {
+                panic!("replace expected");
+            };
+            assert!(!decision.burst_capped);
+        }
+    }
+    owner.on_connected(now);
+    assert!(owner.on_disconnected(now + 500, 0.0).burst_capped);
+
+    // After the window slides past, the budget refills.
+    owner.on_connected(now + 100_000);
+    assert!(!owner.on_disconnected(now + 101_000, 0.0).burst_capped);
+}
+
+#[test]
+fn dead_probe_climbs_backoff_ladder_and_resets_only_after_stable_run() {
+    let mut owner = PeerRetryOwner::new();
+
+    // Short-lived connections that fail wake probes climb the shared failure ladder.
+    owner.on_connected(10_000);
+    assert!(matches!(
+        owner.on_wake(WakeReason::SleepResume, false, 15_000),
+        WakeAction::ProbePath { .. }
+    ));
+    let ProbeAction::ReplacePath(first) = owner.on_probe_result(15_000, ProbeOutcome::Dead, 1.0)
+    else {
+        panic!("first dead probe must replace");
+    };
+    assert!(!first.was_stable);
+    assert!(!first.burst_capped);
+    assert_eq!(owner.failures(), 1);
+    assert_eq!(first.delay, retry_delay(0.0, 1.0, false));
+
+    owner.on_connected(20_000);
+    assert!(matches!(
+        owner.on_wake(WakeReason::NetworkChanged, true, 50_000),
+        WakeAction::ProbePath { .. }
+    ));
+    let ProbeAction::ReplacePath(second) = owner.on_probe_result(50_000, ProbeOutcome::Dead, 1.0)
+    else {
+        panic!("second dead probe must replace");
+    };
+    assert!(!second.was_stable);
+    assert_eq!(owner.failures(), 2);
+    assert_eq!(second.delay, retry_delay(1.0, 1.0, false));
+
+    owner.on_connected(60_000);
+    assert!(matches!(
+        owner.on_wake(WakeReason::LongResume, false, 119_999),
+        WakeAction::ProbePath { .. }
+    ));
+    let ProbeAction::ReplacePath(third) = owner.on_probe_result(119_999, ProbeOutcome::Dead, 1.0)
+    else {
+        panic!("third dead probe must replace");
+    };
+    assert!(!third.was_stable);
+    assert_eq!(owner.failures(), 3);
+    assert_eq!(third.delay, retry_delay(2.0, 1.0, false));
+
+    // A connection that stayed up for STABLE_RUN resets backoff on a dead probe.
+    owner.on_connected(200_000);
+    assert!(matches!(
+        owner.on_wake(WakeReason::SleepResume, true, 260_000),
+        WakeAction::ProbePath { .. }
+    ));
+    let ProbeAction::ReplacePath(stable) = owner.on_probe_result(260_000, ProbeOutcome::Dead, 0.5)
+    else {
+        panic!("stable dead probe must replace");
+    };
+    assert!(stable.was_stable);
+    assert!(!stable.burst_capped);
+    assert_eq!(owner.failures(), 0);
+    assert_eq!(stable.delay, established_reconnect_delay(0.5));
+
+    // A subsequent short-lived dead probe starts climbing again from step 0.
+    owner.on_connected(270_000);
+    assert!(matches!(
+        owner.on_wake(WakeReason::ClockJump, false, 271_000),
+        WakeAction::ProbePath { .. }
+    ));
+    let ProbeAction::ReplacePath(after_reset) =
+        owner.on_probe_result(271_000, ProbeOutcome::Dead, 1.0)
+    else {
+        panic!("dead probe after stable reset must replace");
+    };
+    assert!(!after_reset.was_stable);
+    assert_eq!(owner.failures(), 1);
+    assert_eq!(after_reset.delay, retry_delay(0.0, 1.0, false));
+}
+
+#[test]
+fn wake_during_capped_burst_is_ignored_and_recovers_after_window_without_spending_reopen() {
+    let mut owner = PeerRetryOwner::new();
+    let window_ms = u64::try_from(REOPEN_WINDOW.as_millis()).unwrap_or(u64::MAX);
+    let t0 = 100_000_u64;
+    let first_disconnect_ms = t0 + 1_000;
+    let mut now = t0;
+    for _ in 0..REOPEN_BURST {
+        owner.on_connected(now);
+        now += 1_000;
+        let decision = owner.on_disconnected(now, 0.0);
+        assert!(!decision.burst_capped);
+    }
+    let expected_failures = u32::try_from(REOPEN_BURST).expect("burst fits in u32");
+    assert_eq!(owner.failures(), expected_failures);
+
+    // While the sliding window is full, backoff-resetting wakes are ignored and preserve failures.
+    for reason in [
+        WakeReason::ApplicationActive,
+        WakeReason::SleepResume,
+        WakeReason::LongResume,
+        WakeReason::ClockJump,
+        WakeReason::NetworkChanged,
+    ] {
+        assert_eq!(
+            owner.on_wake(reason, false, now + 500),
+            WakeAction::Ignore,
+            "{reason:?} must be ignored while burst-capped"
+        );
+        assert_eq!(owner.failures(), expected_failures);
+    }
+
+    // At the exact window edge (not strictly past), the oldest reopen is still in the window.
+    let boundary = first_disconnect_ms + window_ms;
+    assert_eq!(
+        owner.on_wake(WakeReason::NetworkChanged, false, boundary),
+        WakeAction::Ignore
+    );
+    assert_eq!(owner.failures(), expected_failures);
+
+    // Once the oldest reopen expires, wake prunes it, resets failures, and retries immediately
+    // without spending a reopen slot.
+    let after_window = boundary + 1;
+    assert_eq!(
+        owner.on_wake(WakeReason::NetworkChanged, false, after_window),
+        WakeAction::RetryNow
+    );
+    assert_eq!(owner.failures(), 0);
+    // Repeated wakes while disconnected still do not consume the freed reopen slot.
+    assert_eq!(
+        owner.on_wake(WakeReason::SleepResume, false, after_window),
+        WakeAction::RetryNow
+    );
+
+    // The single freed slot is still available for the next disconnect before the 2nd entry expires.
+    owner.on_connected(after_window);
+    assert!(!owner.on_disconnected(after_window + 100, 0.0).burst_capped);
+    // Spending that slot fills the window again until the 2nd entry expires.
+    owner.on_connected(after_window + 100);
+    assert!(owner.on_disconnected(after_window + 200, 0.0).burst_capped);
+}
+
+#[test]
+fn stays_up_is_measured_on_the_injected_monotonic_clock() {
+    // A wall-clock step cannot reach the owner: only monotonic timestamps are accepted, so a
+    // connection that is up 59 s on the monotonic clock is never stable, however the wall moved.
+    let mut owner = PeerRetryOwner::new();
+    owner.on_connected(1_000);
+    assert!(!owner.on_disconnected(1_000 + 59_999, 0.5).was_stable);
+    owner.on_connected(2_000);
+    assert!(owner.on_disconnected(2_000 + 60_000, 0.5).was_stable);
 }
 
 #[test]
@@ -463,87 +732,86 @@ fn retry_owner_jitter_stays_within_bounds() {
             assert!(decision.delay <= RETRY_MAX);
         }
     }
+    for _ in 0..64 {
+        let sample = jitter_sample();
+        assert!((0.0..=1.0).contains(&sample));
+    }
 }
 
 #[test]
-fn wake_with_healthy_probe_keeps_path_and_failed_probe_replaces_it() {
-    assert!(resets_retry_backoff(WakeReason::ApplicationActive));
-    assert!(resets_retry_backoff(WakeReason::SleepResume));
-    assert!(resets_retry_backoff(WakeReason::LongResume));
-    assert!(resets_retry_backoff(WakeReason::ClockJump));
-    assert!(resets_retry_backoff(WakeReason::NetworkChanged));
-    assert!(!resets_retry_backoff(WakeReason::ApplicationFocused));
-    assert!(!resets_retry_backoff(WakeReason::CredentialsChanged));
-    assert!(!reaches_retry_owner(WakeReason::ApplicationFocused));
-
-    let mut owner = PeerRetryOwner::new();
-    owner.on_connected(50_000);
+fn clock_jumps_forward_and_backward_use_the_same_threshold() {
+    let mono = Duration::from_secs(5);
+    let threshold = CLOCK_JUMP_THRESHOLD;
+    // Normal tick and small slews in either direction are ignored.
+    assert_eq!(detect_clock_jump(50_000, 55_000, mono, threshold), None);
+    assert_eq!(detect_clock_jump(50_000, 55_800, mono, threshold), None);
+    assert_eq!(detect_clock_jump(50_000, 54_999, mono, threshold), None);
+    assert_eq!(detect_clock_jump(50_000, 54_200, mono, threshold), None);
     assert_eq!(
-        owner.on_wake(WakeReason::ApplicationFocused, true),
-        WakeAction::Ignore
+        detect_clock_jump(50_000, 50_001, mono, Duration::from_secs(10)),
+        None
     );
-
-    // Sleep/resume wake on active fast route probes first.
+    // Backwards: a tiny step is ignored, only one of at least the threshold counts.
     assert_eq!(
-        owner.on_wake(WakeReason::SleepResume, true),
-        WakeAction::ProbePath {
-            timeout: QUICK_CONNECTION_PROBE_TIMEOUT
-        }
-    );
-    assert!(owner.is_probing());
-    assert_eq!(owner.on_probe_result(70_000, true), ProbeAction::KeepPath);
-    assert!(owner.is_connected());
-    assert!(!owner.is_probing());
-
-    // Clock jump wake on remote route probes with remote timeout; failed probe replaces path.
-    assert_eq!(
-        owner.on_wake(WakeReason::ClockJump, false),
-        WakeAction::ProbePath {
-            timeout: CONNECTION_PROBE_TIMEOUT
-        }
+        detect_clock_jump(50_000, 49_999, Duration::from_millis(1), threshold),
+        None
     );
     assert_eq!(
-        owner.on_probe_result(75_000, false),
-        ProbeAction::ReplacePath
+        detect_clock_jump(50_000, 49_000, Duration::from_millis(500), threshold),
+        None
     );
-    assert!(!owner.is_connected());
-    assert_eq!(owner.failures(), 0);
-
-    // While disconnected in backoff, a network change or sleep resume resets backoff immediately.
-    let _ = owner.on_dial_failure(0.5);
-    let _ = owner.on_dial_failure(0.5);
-    assert_eq!(owner.failures(), 2);
     assert_eq!(
-        owner.on_wake(WakeReason::NetworkChanged, false),
-        WakeAction::RetryNow
+        detect_clock_jump(50_000, 49_999, mono, threshold),
+        Some(WakeReason::ClockJump),
+        "wall stalled a full threshold behind monotonic"
     );
-    assert_eq!(owner.failures(), 0);
-}
-
-#[test]
-fn backwards_clock_jump_does_not_panic_or_produce_zero_delay() {
     assert_eq!(
-        detect_clock_jump(50_000, 40_000, Duration::from_secs(1), CLOCK_JUMP_THRESHOLD),
+        detect_clock_jump(50_000, 50_000, Duration::from_secs(1), threshold),
+        None
+    );
+    assert_eq!(
+        detect_clock_jump(50_000, 45_000, mono, threshold),
         Some(WakeReason::ClockJump)
     );
     assert_eq!(
-        detect_clock_jump(50_000, 65_000, Duration::from_secs(1), CLOCK_JUMP_THRESHOLD),
+        detect_clock_jump(50_000, 40_000, Duration::from_secs(1), threshold),
+        Some(WakeReason::ClockJump)
+    );
+    // Forwards: the same threshold, then sleep versus long resume.
+    assert_eq!(detect_clock_jump(50_000, 59_999, mono, threshold), None);
+    assert_eq!(
+        detect_clock_jump(50_000, 60_000, mono, threshold),
         Some(WakeReason::SleepResume)
     );
     assert_eq!(
-        detect_clock_jump(
-            50_000,
-            120_000,
-            Duration::from_secs(1),
-            CLOCK_JUMP_THRESHOLD
-        ),
+        detect_clock_jump(50_000, 65_000, Duration::from_secs(1), threshold),
+        Some(WakeReason::SleepResume)
+    );
+    assert_eq!(
+        detect_clock_jump(50_000, 120_000, Duration::from_secs(1), threshold),
         Some(WakeReason::LongResume)
     );
     assert_eq!(
-        detect_clock_jump(50_000, 51_000, Duration::from_secs(1), CLOCK_JUMP_THRESHOLD),
+        detect_clock_jump(50_000, 51_000, Duration::from_secs(1), threshold),
         None
     );
+}
 
+#[test]
+fn long_resume_gives_non_direct_routes_a_longer_probe() {
+    assert_eq!(
+        probe_timeout(WakeReason::LongResume, true),
+        Some(LONG_RESUME_PROBE_TIMEOUT)
+    );
+    let remote = probe_timeout(WakeReason::LongResume, false).expect("long resume probes");
+    assert_eq!(remote, LONG_RESUME_REMOTE_PROBE_TIMEOUT);
+    assert!(remote > LONG_RESUME_PROBE_TIMEOUT);
+    assert_eq!(probe_timeout(WakeReason::ApplicationFocused, true), None);
+    assert_eq!(probe_timeout(WakeReason::CredentialsChanged, false), None);
+}
+
+#[test]
+fn backwards_timestamps_never_panic_or_produce_zero_delay() {
     let mut reopens = Reopens::default();
     assert_eq!(reopens.next(100_000), Some(REOPEN_FIRST));
     let backwards = reopens.next(50_000);
@@ -551,10 +819,9 @@ fn backwards_clock_jump_does_not_panic_or_produce_zero_delay() {
 
     let mut owner = PeerRetryOwner::new();
     owner.on_connected(100_000);
-    // Clock jumps backwards by 60 seconds before disconnect: must not panic,
-    // must not count as stable, and must return a non-zero delay.
+    // A timestamp earlier than the connect must not panic, count as stable, or be zero.
     let decision = owner.on_disconnected(40_000, 0.0);
     assert!(!decision.was_stable);
     assert!(!decision.delay.is_zero());
-    assert!(decision.delay >= RESTART_FIRST);
+    assert!(decision.delay >= REOPEN_FIRST);
 }

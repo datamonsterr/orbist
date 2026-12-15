@@ -12,11 +12,8 @@ mod retry;
 mod tests;
 
 pub use retry::{
-    CLOCK_JUMP_THRESHOLD, CONNECTION_PROBE_TIMEOUT, LONG_RESUME_PROBE_TIMEOUT, PeerRetryOwner,
-    ProbeAction, QUICK_CONNECTION_PROBE_TIMEOUT, REOPEN_BURST, REOPEN_FIRST, REOPEN_MAX,
-    REOPEN_QUIET, REOPEN_WINDOW, RESTART_FIRST, RESTART_RETRY_MAX, Reopens, RetryDecision,
-    STABLE_RUN, WakeAction, WakeReason, detect_clock_jump, next_restart, probe_timeout,
-    probes_active_path, reaches_retry_owner, resets_retry_backoff,
+    CLOCK_JUMP_THRESHOLD, PeerRetryOwner, ProbeAction, ProbeOutcome, REOPEN_BURST, RetryDecision,
+    WakeAction, WakeReason, detect_clock_jump, jitter_sample,
 };
 
 const RETRY_BASE: Duration = Duration::from_millis(1_000);

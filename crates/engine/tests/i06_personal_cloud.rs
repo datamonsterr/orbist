@@ -2,7 +2,9 @@
 
 use std::{env, fs, path::Path, process::Command};
 
+use orbist_cloud::{Category, Custody, Destination, Id, PrivateKey};
 use orbist_engine::execution::{ChildGrant, LaunchError, Scrubber, Vault, VaultError};
+use orbist_engine::personal_cloud::Sync;
 use secrecy::SecretString;
 
 const CANARY: &str = "synthetic-canary-649ac2";
@@ -108,6 +110,24 @@ fn canary_boundary() {
     let model =
         serde_json::json!({"inventory": inventory.value(), "output": result.stdout.value()});
     assert!(!model.to_string().contains(CANARY));
+    let kit = PrivateKey::generate();
+    let keys = Custody::new(Id::default(), kit.public());
+    let mut sync = Sync::new(Destination::default(), Id::default());
+    let checkpoint = serde_json::json!({"results": fs::read_to_string(home.path().join(".env")).unwrap(), "output": result.stdout.value()});
+    sync.stage(
+        &keys,
+        Id::default(),
+        &[(Category::Checkpoints, checkpoint)],
+        &scrubber,
+    )
+    .unwrap();
+    let plain = keys
+        .pin()
+        .open(&kit, 1, sync.pending_bytes().unwrap())
+        .unwrap();
+    let copy = std::str::from_utf8(&plain).unwrap();
+    assert!(copy.contains("FORGE=[masked]"));
+    assert!(!copy.contains(CANARY));
     let repo = tempfile::tempdir().unwrap();
     git(repo.path(), &["init"]);
     fs::write(

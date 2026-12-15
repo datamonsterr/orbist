@@ -1,3 +1,4 @@
+mod hosted;
 mod transport;
 
 use super::{Judge, judge};
@@ -8,6 +9,7 @@ use crate::{
     },
     work::spec_digest,
 };
+pub use hosted::{BINDINGS, CA, Local, Session, bindings, transport as https, with_chain};
 use orbist_fleet::{Durable, OrderError, ReplicaError};
 use orbist_policy::Operation;
 use orbist_protocol::PeerIdentity;
@@ -24,7 +26,7 @@ pub use transport::{Https, Transport, decode};
 
 pub const ACTION: &str = "system1.provider";
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct Binding {
     pub target: Target,
     pub destination: String,

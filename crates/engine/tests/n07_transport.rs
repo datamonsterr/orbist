@@ -12,7 +12,8 @@ use serde_json::{Value, json};
 use tls::Server;
 
 fn body(model: &str) -> orbist_engine::execution::Scrubbed {
-    let fields = json!({"model":model,"prompt":"{\"choose\":{\"subject\":\"s\",\"ids\":[\"a\",\"b\"]}}"});
+    let fields =
+        json!({"model":model,"prompt":"{\"choose\":{\"subject\":\"s\",\"ids\":[\"a\",\"b\"]}}"});
     Scrubber::new([]).unwrap().value(&fields)
 }
 
@@ -29,7 +30,13 @@ fn post_to_a_trusted_https_endpoint_with_bearer_and_chat_shape() {
     let server = Server::start(vec![ok(r#"{"id":"gen-1","choices":[]}"#)]);
     let mut https = Https::trusting(&server.ca).unwrap();
     let reply = https
-        .post(&server.url("/api/v1/chat/completions"), &key(), &body("m1"), 5000, 4096)
+        .post(
+            &server.url("/api/v1/chat/completions"),
+            &key(),
+            &body("m1"),
+            5000,
+            4096,
+        )
         .unwrap();
     assert_eq!(reply["id"], "gen-1");
     let seen = server.finish();
@@ -148,7 +155,11 @@ fn decode_openrouter_chat_completion() {
     assert_eq!(answer, Ok(Answer::Choice("b".into())));
     assert_eq!(
         spend,
-        Spend { input: Some(120), output: Some(7), usd_micros: Some(42) }
+        Spend {
+            input: Some(120),
+            output: Some(7),
+            usd_micros: Some(42)
+        }
     );
 }
 
@@ -160,7 +171,10 @@ fn decode_cloudflare_workers_ai_string_and_object_responses() {
     });
     let (answer, spend) = decoded(&text);
     assert_eq!(answer, Ok(Answer::Skills(vec!["rust".into()])));
-    assert_eq!((spend.input, spend.output, spend.usd_micros), (Some(30), Some(5), None));
+    assert_eq!(
+        (spend.input, spend.output, spend.usd_micros),
+        (Some(30), Some(5), None)
+    );
     let object = json!({"result":{"response":{"spans":[{"start":0,"end":2}]}},"success":true});
     assert_eq!(decoded(&object).0, Ok(Answer::Spans(vec![0..2])));
 }

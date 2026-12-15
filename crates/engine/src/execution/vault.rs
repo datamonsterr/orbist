@@ -58,6 +58,88 @@ impl Vault for Keyring {
     }
 }
 
+#[derive(Debug)]
+pub struct DeviceVault {
+    keyring: Keyring,
+    folder: std::path::PathBuf,
+}
+
+impl DeviceVault {
+    #[must_use]
+    pub fn new(data: &Path) -> Self {
+        Self {
+            keyring: Keyring,
+            folder: data.join("vault"),
+        }
+    }
+
+    fn file(&self, name: &str) -> Result<std::path::PathBuf, VaultError> {
+        let simple = !name.is_empty()
+            && name.len() <= 128
+            && !name.starts_with('.')
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'));
+        if simple {
+            Ok(self.folder.join(name))
+        } else {
+            Err(VaultError("the secret name is not allowed".into()))
+        }
+    }
+}
+
+fn unavailable(error: &std::io::Error) -> VaultError {
+    VaultError(error.to_string())
+}
+
+impl Vault for DeviceVault {
+    fn store(&self, name: &str, secret: &SecretString) -> Result<(), VaultError> {
+        let path = self.file(name)?;
+        if self.keyring.store(name, secret).is_ok() {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&self.folder).map_err(|e| unavailable(&e))?;
+        let mut file =
+            tempfile::NamedTempFile::new_in(&self.folder).map_err(|e| unavailable(&e))?;
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            file.as_file()
+                .set_permissions(std::fs::Permissions::from_mode(0o600))
+                .map_err(|e| unavailable(&e))?;
+        }
+        std::io::Write::write_all(&mut file, secret.expose_secret().as_bytes())
+            .map_err(|e| unavailable(&e))?;
+        file.as_file().sync_all().map_err(|e| unavailable(&e))?;
+        file.persist(path).map_err(|e| unavailable(&e.error))?;
+        Ok(())
+    }
+
+    fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
+        let path = self.file(name)?;
+        let from_keyring = self.keyring.load(name);
+        if matches!(from_keyring, Ok(Some(_))) {
+            return from_keyring;
+        }
+        match path.symlink_metadata() {
+            Ok(meta) if meta.is_file() && meta.len() <= 4096 => std::fs::read_to_string(path)
+                .map(|text| Some(SecretString::from(text)))
+                .map_err(|e| unavailable(&e)),
+            _ => from_keyring,
+        }
+    }
+
+    fn remove(&self, name: &str) -> Result<(), VaultError> {
+        let path = self.file(name)?;
+        let from_keyring = self.keyring.remove(name);
+        match std::fs::remove_file(path) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => from_keyring,
+            Err(error) => Err(unavailable(&error)),
+        }
+    }
+}
+
 pub struct ChildGrant<'a> {
     pub program: &'a Path,
     pub args: &'a [&'a str],

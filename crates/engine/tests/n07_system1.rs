@@ -353,3 +353,72 @@ fn attempt_receipts_snapshot_the_binding_price() {
         }
     ));
 }
+
+struct Picks(&'static str, bool);
+impl Judge for Picks {
+    fn tiers_enabled(&self) -> bool {
+        self.1
+    }
+    fn choose(&mut self, _: &str, choices: &[&str]) -> Option<String> {
+        assert_eq!(choices, ["cheap-a", "cheap-b"]);
+        Some(self.0.into())
+    }
+}
+
+#[test]
+fn route_decisions_use_the_tier_plan() {
+    use orbist_engine::execution::{
+        RouteJob, RouteOption, add_route_option, decide_route, decide_route_with,
+        keep_route_candidates, keep_route_job,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = orbist_store::Store::open(&dir.path().join("db")).unwrap();
+    add_route_option(
+        &mut db,
+        RouteOption {
+            local: false,
+            account: "work".into(),
+            model: "premium".into(),
+        },
+    )
+    .unwrap();
+    let candidate = |id: &str, tier| Candidate {
+        id: id.into(),
+        tier,
+        family: None,
+    };
+    keep_route_candidates(
+        &mut db,
+        "work",
+        &[
+            candidate("premium", Tier::High),
+            candidate("cheap-a", Tier::Low),
+            candidate("cheap-b", Tier::Low),
+        ],
+    )
+    .unwrap();
+    let job = |mode: &str| RouteJob {
+        mode: mode.into(),
+        level: "low".into(),
+        stage: "build".into(),
+        budget: None,
+        estimate: 0,
+    };
+    keep_route_job(&mut db, "task", &job("Active")).unwrap();
+    let active = decide_route_with(&mut db, "task", &mut Picks("cheap-b", true))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        (active.account.as_str(), active.model.as_str()),
+        ("work", "cheap-b")
+    );
+    keep_route_job(&mut db, "task", &job("Preview")).unwrap();
+    let preview = decide_route_with(&mut db, "task", &mut Picks("cheap-a", true))
+        .unwrap()
+        .unwrap();
+    assert_eq!(preview.model, "premium");
+    assert_eq!(preview.comparison, Some(("work".into(), "cheap-b".into())));
+    let baseline = decide_route(&db, "task").unwrap();
+    let off = decide_route_with(&mut db, "task", &mut Picks("cheap-a", false)).unwrap();
+    assert_eq!(off, baseline);
+}

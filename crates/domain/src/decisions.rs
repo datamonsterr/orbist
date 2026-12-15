@@ -8,6 +8,7 @@ pub struct DecisionCard<'a> {
     pub actionable: bool,
 }
 
+#[must_use]
 pub fn decision_order<'a>(
     cards: &[DecisionCard<'a>],
     authorized_and_visible: impl Fn(&str) -> bool,
@@ -27,6 +28,7 @@ pub enum Navigation {
     AfterResolve,
 }
 
+#[must_use]
 pub fn select<'a>(
     order: &[&'a str],
     current: Option<&str>,

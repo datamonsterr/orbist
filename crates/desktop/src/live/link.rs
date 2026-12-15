@@ -17,6 +17,7 @@ use orbist_protocol::{LocalReply, LocalRequest, LocalView};
 use orbist_store::{Change, Record, Scope};
 use orbist_system1::{Scope as System1Scope, Snapshot as System1Snapshot};
 
+use super::cards::CardProjection;
 use super::outbox::Outbox;
 
 pub(super) const SOCKET: &str = "local.sock";
@@ -52,9 +53,9 @@ pub(super) struct Failure {
     pub kept: Option<String>,
 }
 
-#[derive(Default)]
 pub(super) struct Mirror {
     pub view: Option<LocalView>,
+    pub cards: CardProjection,
     records: Vec<(Scope, Vec<Record>)>,
     wanted: Vec<Scope>,
     pub system1_scope: Option<System1Scope>,
@@ -236,6 +237,7 @@ impl Worker {
             Err(error) => {
                 self.socket = None;
                 let mut mirror = held(&self.mirror);
+                mirror.cards.disconnected();
                 if mirror.state != State::Lost {
                     mirror.state = State::Lost;
                     mirror.version += 1;
@@ -297,6 +299,7 @@ impl Worker {
             stop(&socket);
         }
         let mut mirror = held(&self.mirror);
+        mirror.cards.disconnected();
         mirror.state = State::Restarting;
         mirror.fallback = None;
         mirror.remote = false;
@@ -311,6 +314,7 @@ impl Worker {
                     self.watch(socket.clone());
                     self.socket = Some(socket);
                     let mut mirror = held(&self.mirror);
+                    mirror.cards.reconnect();
                     mirror.fallback = found.fallback;
                     mirror.remote = found.remote;
                     mirror.refused = None;
@@ -335,6 +339,7 @@ impl Worker {
                 eprintln!("Lost the Orbist service: {error}");
                 self.socket = None;
                 let mut mirror = held(&self.mirror);
+                mirror.cards.disconnected();
                 if mirror.state != State::Lost {
                     mirror.state = State::Lost;
                     mirror.version += 1;
@@ -395,7 +400,12 @@ impl Worker {
             _ => None,
         };
         let mut mirror = held(&self.mirror);
+        let cards_changed = mirror
+            .cards
+            .sync_view(&view.cards)
+            .is_ok_and(|changes| !changes.is_empty());
         let changed = mirror.state != State::Connected
+            || cards_changed
             || drawn(mirror.view.as_ref()) != drawn(Some(&view))
             || kept(&mirror.records) != kept(&records)
             || mirror.system1 != system1;
@@ -464,11 +474,24 @@ pub(super) struct Link {
 }
 
 impl Link {
-    pub(super) fn new(start: Start, unsent: PathBuf) -> Self {
+    pub(super) fn new(start: Start, unsent: PathBuf) -> anyhow::Result<Self> {
         let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
+        let cards = CardProjection::new()?;
         let mirror = Arc::new(Mutex::new(Mirror {
+            view: None,
+            cards,
+            records: Vec::new(),
             wanted: vec![Scope::Engine],
-            ..Mirror::default()
+            system1_scope: None,
+            system1: None,
+            state: State::default(),
+            fallback: None,
+            remote: false,
+            refused: None,
+            failures: Vec::new(),
+            version: 0,
+            invite: None,
+            minutes: None,
         }));
         let (jobs, received) = channel();
         let worker = Worker {
@@ -482,11 +505,11 @@ impl Link {
             wait: FIRST_WAIT,
         };
         thread::spawn(move || worker.run());
-        Self {
+        Ok(Self {
             mirror,
             outbox,
             jobs,
-        }
+        })
     }
 
     pub(super) fn mirror(&self) -> MutexGuard<'_, Mirror> {
@@ -549,6 +572,7 @@ impl Link {
     pub(super) fn rejoin(&self, own: PathBuf) {
         {
             let mut mirror = held(&self.mirror);
+            mirror.cards.disconnected();
             mirror.state = State::Restarting;
             mirror.remote = false;
             mirror.version += 1;

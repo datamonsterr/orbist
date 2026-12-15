@@ -20,6 +20,14 @@ pub enum CardChange<T> {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Unservable;
 
+impl std::fmt::Display for Unservable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("card cursor is unservable")
+    }
+}
+
+impl std::error::Error for Unservable {}
+
 struct Staging<T> {
     announced: Option<String>,
     cards: BTreeMap<String, T>,
@@ -92,22 +100,62 @@ impl<T: Clone + PartialEq> MachineCards<T> {
         })
     }
 
+    #[must_use]
     pub fn generation(&self) -> &[u8; 16] {
         &self.generation
     }
+    #[must_use]
     pub fn seq(&self) -> u64 {
         self.last_seq
     }
+    #[must_use]
     pub fn cards(&self) -> &BTreeMap<String, T> {
         &self.held
     }
 
+    #[must_use]
+    pub fn ordered_cards(&self) -> Vec<(u64, &T)> {
+        self.by_seq
+            .iter()
+            .filter_map(|(&seq, id)| self.held.get(id).map(|card| (seq, card)))
+            .collect()
+    }
+
+    #[must_use]
     pub fn resume_from(&self) -> Option<(String, u64)> {
         self.remote.clone()
     }
 
+    #[must_use]
     pub fn needs_replay(&self) -> bool {
         self.remote.is_none() && self.staging.is_none()
+    }
+
+    pub fn snapshot(
+        &mut self,
+        epoch: String,
+        seq: u64,
+        cards: impl IntoIterator<Item = (String, T)>,
+    ) -> Result<Vec<CardChange<T>>, Unservable> {
+        if epoch.is_empty()
+            || self
+                .remote
+                .as_ref()
+                .is_some_and(|(previous, last)| previous == &epoch && seq < *last)
+        {
+            return Err(Unservable);
+        }
+        let mut snapshot = BTreeMap::new();
+        for (id, payload) in cards {
+            if id.is_empty() || snapshot.insert(id, payload).is_some() {
+                return Err(Unservable);
+            }
+        }
+        self.reset(epoch.clone());
+        for (id, payload) in snapshot {
+            self.changed(id, seq.max(1), payload);
+        }
+        Ok(self.caught_up(epoch, seq))
     }
 
     pub fn reset(&mut self, epoch: String) {
@@ -145,8 +193,8 @@ impl<T: Clone + PartialEq> MachineCards<T> {
             }
             return Vec::new();
         }
-        if !self.fences.admit(&id, seq)
-            && !(self.fences.last.get(&id) == Some(&seq)
+        if !(self.fences.admit(&id, seq)
+            || self.fences.last.get(&id) == Some(&seq)
                 && self.held.get(&id).is_some_and(|old| old != &payload))
         {
             return Vec::new();

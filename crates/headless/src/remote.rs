@@ -482,7 +482,11 @@ async fn serve(
             return;
         }
         let (reply, answered) = oneshot::channel();
-        if calls.send((request, reply, Caller::remote(&fingerprint, role))).await.is_err() {
+        if calls
+            .send((request, reply, Caller::remote(&fingerprint, role)))
+            .await
+            .is_err()
+        {
             return;
         }
         let Ok(mut reply) = answered.await else {

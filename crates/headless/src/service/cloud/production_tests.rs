@@ -596,12 +596,12 @@ fn two_callers_do_not_share_operation_keys() {
     let a = Caller::remote("desktop-a", orbist_protocol::Role::Worker);
     let b = Caller::remote("desktop-b", orbist_protocol::Role::Coordinator);
     assert_ne!(a, b);
-    let retry = LocalRequest::RetrySync(Change::new(&view, Destination::default()))
-        .keyed("same".into());
+    let retry =
+        LocalRequest::RetrySync(Change::new(&view, Destination::default())).keyed("same".into());
     let first = service.cloud.handle(&mut home, &retry, folder.path(), &a);
     let view = service.cloud.read(&mut home).unwrap();
-    let retry_b = LocalRequest::RetrySync(Change::new(&view, Destination::default()))
-        .keyed("same".into());
+    let retry_b =
+        LocalRequest::RetrySync(Change::new(&view, Destination::default())).keyed("same".into());
     let second = service.cloud.handle(&mut home, &retry_b, folder.path(), &b);
     assert!(
         matches!(first, Reply::Sync(_)) && matches!(second, Reply::Sync(_)),
@@ -616,5 +616,110 @@ fn two_callers_do_not_share_operation_keys() {
         .collect();
     assert_eq!(keys.len(), 2, "{keys:?}");
     assert_ne!(keys[0], keys[1]);
-    assert!(keys.iter().all(|k| k.starts_with("personal-cloud/desktop-")));
+    assert!(
+        keys.iter()
+            .all(|k| k.starts_with("personal-cloud/desktop-"))
+    );
+}
+
+#[test]
+fn restart_in_the_middle_of_an_approval_keeps_the_challenge() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let phone = Id::new(7).unwrap();
+    let (challenge, recipient, _) = offer(&mut runtime, phone, "phone-1", "reader");
+    assert!(fs::metadata(folder.path().join("personal-cloud/challenges.json")).is_ok());
+    drop(runtime);
+    let reopened = Runtime::open(folder.path()).unwrap();
+    assert_eq!(
+        reopened.challenges.get(&challenge).map(|c| c.0),
+        Some(phone)
+    );
+    let (mut home, mut service) = open_with(folder.path(), reopened);
+    let approve = LocalRequest::ApproveDevice(Change::new(
+        &current(&service),
+        DeviceApproval {
+            device: phone,
+            challenge,
+        },
+    ))
+    .keyed("approve-after-restart".into());
+    assert_eq!(call(&mut home, &mut service, approve), Reply::Done);
+    assert!(
+        service
+            .cloud
+            .sync
+            .as_ref()
+            .unwrap()
+            .1
+            .lease(recipient, 1)
+            .is_ok()
+    );
+    drop((home, service));
+    let again = Runtime::open(folder.path()).unwrap();
+    assert!(again.phones.contains_key(&phone));
+    assert_eq!(
+        again.mobile_devices.get(&phone).map(String::as_str),
+        Some("phone-1")
+    );
+    let revoke_folder = again;
+    let (mut home, mut service) = open_with(folder.path(), revoke_folder);
+    let revoke = LocalRequest::RevokeDevice(Change::new(&current(&service), phone))
+        .keyed("revoke-after-restart".into());
+    assert_eq!(call(&mut home, &mut service, revoke), Reply::Done);
+    drop((home, service));
+    let last = Runtime::open(folder.path()).unwrap();
+    assert!(last.challenges.is_empty());
+    assert!(last.phones.is_empty());
+}
+
+#[test]
+fn legacy_state_without_challenges_opens_empty() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Runtime::open(folder.path()).unwrap());
+    let _ = fs::remove_file(folder.path().join("personal-cloud/challenges.json"));
+    let runtime = Runtime::open(folder.path()).unwrap();
+    assert!(runtime.challenges.is_empty());
+}
+
+#[test]
+fn revoking_a_writer_rotates_the_signer_and_keeps_the_pin() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let writer = Id::new(8).unwrap();
+    let (challenge, recipient, _) = offer(&mut runtime, writer, "laptop", WRITER);
+    let pin = runtime.sync.as_ref().unwrap().1.pin();
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let approve = LocalRequest::ApproveDevice(Change::new(
+        &current(&service),
+        DeviceApproval {
+            device: writer,
+            challenge,
+        },
+    ))
+    .keyed("approve".into());
+    assert_eq!(call(&mut home, &mut service, approve), Reply::Done);
+    let before = service
+        .cloud
+        .sync
+        .as_ref()
+        .unwrap()
+        .1
+        .seal(1, 0, b"one")
+        .unwrap();
+    let revoke =
+        LocalRequest::RevokeDevice(Change::new(&current(&service), writer)).keyed("revoke".into());
+    assert_eq!(call(&mut home, &mut service, revoke), Reply::Done);
+    let keys = &service.cloud.sync.as_ref().unwrap().1;
+    assert_eq!(keys.pin(), pin);
+    assert!(keys.signer_grant(recipient).is_err());
+    let after = keys.seal(2, 1, b"two").unwrap();
+    assert_eq!(pin.revision(&before).unwrap(), 1);
+    assert_eq!(pin.revision(&after).unwrap(), 2);
+    drop((home, service));
+    let reopened = Runtime::open(folder.path()).unwrap();
+    let keys = &reopened.sync.as_ref().unwrap().1;
+    assert_eq!(keys.pin(), pin);
+    assert!(keys.can_sign());
+    assert_eq!(pin.revision(&keys.seal(2, 1, b"two").unwrap()).unwrap(), 2);
 }

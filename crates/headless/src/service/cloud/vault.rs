@@ -7,11 +7,12 @@ use orbist_engine::{
     execution::Scrubber,
     personal_cloud::{Confirmed, Sync, SyncPolicy},
 };
-use orbist_mobile::outbox::{Authority, Grants, Outbox};
+use orbist_mobile::outbox::{Authority, Challenge, Grants, Outbox};
 use orbist_protocol::cloud::Category;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -109,6 +110,20 @@ impl Vault {
         )
     }
 
+    pub(super) fn save_challenges(
+        &self,
+        challenges: &BTreeMap<Id, (Id, Challenge)>,
+    ) -> io::Result<()> {
+        let saved = challenges
+            .iter()
+            .map(|(id, (device, challenge))| (*id, *device, challenge))
+            .collect::<Vec<_>>();
+        write_private(
+            &self.path("challenges.json"),
+            &serde_json::to_vec(&saved).map_err(io::Error::other)?,
+        )
+    }
+
     pub(super) fn save_members(&self, members: &[Member]) -> io::Result<()> {
         write_private(
             &self.path("members.json"),
@@ -181,6 +196,16 @@ fn authority(vault: &Vault) -> io::Result<Authority> {
     Ok(authority)
 }
 
+fn challenges(vault: &Vault) -> io::Result<BTreeMap<Id, (Id, Challenge)>> {
+    let saved: Vec<(Id, Id, Challenge)> = read_optional(&vault.path("challenges.json"))?
+        .map_or_else(|| Ok(Vec::new()), |b| serde_json::from_slice(&b))
+        .map_err(io::Error::other)?;
+    Ok(saved
+        .into_iter()
+        .map(|(id, device, challenge)| (id, (device, challenge)))
+        .collect())
+}
+
 fn members(vault: &Vault) -> io::Result<Vec<Member>> {
     read_optional(&vault.path("members.json"))?
         .map_or_else(|| Ok(Vec::new()), |b| serde_json::from_slice(&b))
@@ -216,7 +241,9 @@ impl Runtime {
         let source = store(&vault.path("local.store"), local, workspace)?;
         let authority = authority(&vault)?;
         let epoch = authority.epoch();
+        let challenges = challenges(&vault)?;
         let mut runtime = Self {
+            challenges,
             providers: vec![(Service::default(), source)],
             mobile: Some((authority, epoch)),
             sync: Some((sync, keys, state)),

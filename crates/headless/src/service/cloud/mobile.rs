@@ -25,11 +25,16 @@ impl Runtime {
             .challenge(public_key, role, target, expires)
             .map_err(|_| UNAUTHORIZED)?;
         let id = random_id().map_err(|_| UNAUTHORIZED)?;
+        let mut challenges = self.challenges.clone();
+        challenges.insert(id, (device, challenge));
         if let Some(vault) = &self.vault {
             vault.save_authority(&next).map_err(|_| UNAUTHORIZED)?;
+            vault
+                .save_challenges(&challenges)
+                .map_err(|_| UNAUTHORIZED)?;
         }
         *authority = next;
-        self.challenges.insert(id, (device, challenge));
+        self.challenges = challenges;
         Ok(id)
     }
 
@@ -116,6 +121,11 @@ impl Runtime {
                 }
                 next.revoke(&device);
                 self.challenges.retain(|_, (peer, _)| *peer != id);
+                if let Some(vault) = &self.vault {
+                    vault
+                        .save_challenges(&self.challenges)
+                        .map_err(|_| UNAUTHORIZED)?;
+                }
                 self.phones.remove(&id);
                 self.mobile_devices.remove(&id);
                 self.members.retain(|m| m.id != id);

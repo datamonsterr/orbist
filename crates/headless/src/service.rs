@@ -311,9 +311,7 @@ impl Service {
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
             self.batch.begin();
-            let mut answered =
-                self.cloud
-                    .handle(home, &request, &self.data, caller);
+            let mut answered = self.cloud.handle(home, &request, &self.data, caller);
             let writes = self.batch.take();
             if !matches!(answered, LocalReply::Refused { .. })
                 && !writes.is_empty()

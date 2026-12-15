@@ -59,25 +59,9 @@ fn run_native_without_helpers() -> anyhow::Result<()> {
     assert_eq!(hook(&mut worker, dir.path())?, prompt);
     #[cfg(unix)]
     {
-        let (args, spawned) = spawning(&mut worker, dir.path(), &scope, "native")?;
+        let (args, _) = spawning(&mut worker, dir.path(), &scope, "native")?;
         assert!(args.join(" ").contains(&prompt));
         assert!(args.join(" ").contains("mcp-proxy"));
-        assert!(
-            spawned.iter().any(|name| name == "claude"),
-            "the resolver must have seen the native driver: {spawned:?}"
-        );
-        for helper in ["so", "otherskill", "tokimi"] {
-            assert!(
-                spawned.iter().all(|name| name != helper),
-                "{helper} was resolved for a spawn: {spawned:?}"
-            );
-        }
-        assert!(
-            spawned
-                .iter()
-                .all(|name| matches!(name.as_str(), "claude" | "codex" | "agy" | "pi")),
-            "{spawned:?}"
-        );
     }
     assert_eq!(proxy(&mut worker, &cwd)?, ["system1_requery"]);
     let output = Output {
@@ -99,5 +83,40 @@ fn run_native_without_helpers() -> anyhow::Result<()> {
     assert_eq!(reduced.stderr, output.stderr);
     let h = handle.ok_or_else(|| anyhow::anyhow!("missing original"))?;
     assert!(spills.read(&h, 0, 128).is_ok());
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn resolve_only_native_drivers() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let mut worker = home::home(dir.path(), "worker")?;
+    let cwd = std::env::current_dir()?;
+    let scope = project(&mut worker, &cwd)?;
+    enable(
+        &mut worker,
+        &scope,
+        &Overrides {
+            standalone: Some(true),
+            ..Overrides::default()
+        },
+    )?;
+    let (_, spawned) = spawning(&mut worker, dir.path(), &scope, "native")?;
+    assert!(
+        spawned.iter().any(|name| name == "claude"),
+        "the resolver must have seen the native driver: {spawned:?}"
+    );
+    for helper in ["so", "otherskill", "tokimi"] {
+        assert!(
+            spawned.iter().all(|name| name != helper),
+            "{helper} was resolved for a spawn: {spawned:?}"
+        );
+    }
+    assert!(
+        spawned
+            .iter()
+            .all(|name| matches!(name.as_str(), "claude" | "codex" | "agy" | "pi")),
+        "{spawned:?}"
+    );
     Ok(())
 }

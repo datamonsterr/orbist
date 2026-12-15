@@ -333,3 +333,117 @@ async fn health_is_scoped_to_live_membership() {
     ));
     denied(&call(&mut home, &mut service, request));
 }
+
+#[test]
+fn scoped_inventory_forget_and_stop() {
+    use orbist_engine::inventory::{
+        self as inv, ConsentId, DeviceId, MachineScanner, Platform, RawResources, ScanConsent,
+        SimulatedAdapter, VaultCatalog,
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open(folder.path());
+    let id = Id::default();
+    let local = DeviceId::new("local").unwrap();
+    let mut scanner = MachineScanner::new(local.clone(), VaultCatalog::default());
+    scanner.set_consent(ScanConsent::new(
+        ConsentId::new("resources").unwrap(),
+        local,
+        inv::ScanMode::Continuous,
+        [inv::Scope::Resources].into(),
+    ));
+    let adapter = SimulatedAdapter::new(
+        Platform::Linux,
+        Default::default(),
+        Default::default(),
+        vec![],
+        RawResources {
+            os: "linux".into(),
+            arch: "x86_64".into(),
+            cpu_cores: 8,
+            memory_mb: 16384,
+            disk_free_mb: 120_000,
+        },
+    );
+    let current = |service: &super::Service| service.views().borrow().cloud.clone().unwrap();
+    let scan = |mode| ScanRequest { device: id, mode };
+    let start =
+        LocalRequest::ScanMachine(Change::new(&current(&service), scan(ScanMode::Continuous)))
+            .keyed("scan".into());
+    denied(&call(&mut home, &mut service, start.clone()));
+    service.cloud.inventory = Some((scanner, Box::new(adapter)));
+    let LocalReply::Inventory(inventory) = call(&mut home, &mut service, start) else {
+        panic!()
+    };
+    let item = *inventory.items.keys().next().unwrap();
+    let edit = LocalRequest::EditInventory(Change::new(
+        &current(&service),
+        InventoryEdit {
+            device: id,
+            item,
+            correction: None,
+        },
+    ))
+    .keyed("forget".into());
+    let LocalReply::Inventory(inventory) = call(&mut home, &mut service, edit) else {
+        panic!()
+    };
+    assert!(!inventory.items.contains_key(&item));
+    let stop = LocalRequest::ScanMachine(Change::new(&current(&service), scan(ScanMode::Off)))
+        .keyed("withdraw".into());
+    assert!(matches!(
+        call(&mut home, &mut service, stop),
+        LocalReply::Inventory(_)
+    ));
+    assert!(!service.cloud.inventory.as_ref().unwrap().0.is_watching());
+    let denied_scan =
+        LocalRequest::ScanMachine(Change::new(&current(&service), scan(ScanMode::Once)))
+            .keyed("again".into());
+    denied(&call(&mut home, &mut service, denied_scan));
+}
+
+#[test]
+fn mobile_approval_and_replay_recheck_grants() {
+    use orbist_mobile::outbox::{Action as MobileAction, Authority, Grants, Outbox};
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open(folder.path());
+    let mut authority = Authority::new("workspace", 1).unwrap();
+    authority
+        .enroll(
+            "local",
+            Grants {
+                approve_role: Some("worker".into()),
+                ..Grants::default()
+            },
+        )
+        .unwrap();
+    authority.enroll("phone", Grants::default()).unwrap();
+    let challenge = authority
+        .challenge("peer-key", "worker", "peer", u64::MAX)
+        .unwrap();
+    let mut phone = Outbox::open(folder.path(), "workspace", "phone", &[7; 32]).unwrap();
+    phone
+        .queue("ask", MobileAction::Ask("check".into()))
+        .unwrap();
+    let id = Id::default();
+    service.cloud.mobile = Some((authority, 1));
+    service.cloud.challenges.insert(id, (id, challenge));
+    service.cloud.phones.insert(id, phone);
+    let current = |service: &super::Service| service.views().borrow().cloud.clone().unwrap();
+    let approval = DeviceApproval {
+        device: id,
+        challenge: id,
+    };
+    let approve = LocalRequest::ApproveDevice(Change::new(&current(&service), approval.clone()))
+        .keyed("grant".into());
+    assert_eq!(call(&mut home, &mut service, approve), LocalReply::Done);
+    let replay = LocalRequest::ApproveDevice(Change::new(&current(&service), approval))
+        .keyed("replay".into());
+    denied(&call(&mut home, &mut service, replay));
+    let deliver =
+        LocalRequest::QueueMobile(Change::new(&current(&service), id)).keyed("reconnect".into());
+    assert_eq!(call(&mut home, &mut service, deliver), LocalReply::Done);
+    assert_eq!(
+        service.cloud.mobile.as_ref().unwrap().0.applied().count(),
+        1
+    );
+}

@@ -217,6 +217,13 @@ const fn provider(harness: Harness) -> Provider {
     }
 }
 
+fn quiet(view: &LocalView) -> LocalView {
+    let mut view = view.clone();
+    view.selected = NavigationTarget::Global;
+    view.mates.iter_mut().for_each(|mate| mate.draft = None);
+    view
+}
+
 fn target(mate: &str) -> Option<NavigationTarget> {
     if mate == GLOBAL {
         return Some(NavigationTarget::Global);
@@ -556,10 +563,11 @@ impl Workspace for LiveWorkspace {
     }
 
     fn pump(&self) -> bool {
-        self.home
-            .api
-            .watched()
-            .is_some_and(|watched| Some(&watched) != self.shown.as_ref())
+        self.home.api.watched().is_some_and(|watched| {
+            self.shown
+                .as_ref()
+                .is_none_or(|shown| quiet(shown) != quiet(&watched))
+        })
     }
 
     fn login_mode(&self, mate: &str) -> String {

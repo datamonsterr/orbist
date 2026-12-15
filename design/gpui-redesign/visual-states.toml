@@ -483,3 +483,16 @@ design = "Settings"
 file = "Set-Appearance.dc.html"
 width = 1280
 height = 1720
+
+[[state]]
+name = "service-notice"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-Service.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}

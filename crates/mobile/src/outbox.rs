@@ -1,4 +1,5 @@
 use anyhow::{Context, Result, anyhow, ensure};
+use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use ring::{
     aead::{AES_256_GCM, Aad, LessSafeKey, Nonce, UnboundKey},
     rand::{SecureRandom, SystemRandom},
@@ -10,6 +11,14 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
 };
+
+pub(crate) fn token() -> Result<String> {
+    let mut bytes = [0; 32];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| anyhow!("random source unavailable"))?;
+    Ok(URL_SAFE_NO_PAD.encode(bytes))
+}
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
@@ -446,7 +455,7 @@ impl Authority {
             "invalid device challenge"
         );
         let request = Challenge {
-            nonce: crate::companion::token()?,
+            nonce: token()?,
             public_key: public_key.into(),
             workspace: self.workspace.clone(),
             target: target.into(),

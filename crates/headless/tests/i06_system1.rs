@@ -71,12 +71,13 @@ fn reject_forged_hook_scope() {
     use orbist_system1::HookEvent;
     use serde_json::json;
     let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
     let state = dir.path().join("home");
     let (_home, _) = support::coordinator(&state, dir.path(), &[]);
     let mut api = support::Client::connect(&state);
     assert_eq!(
         api.call(&LocalRequest::AddProject {
-            folder: dir.path().display().to_string(),
+            folder: root.display().to_string(),
             goal: "hook".into()
         }),
         LocalReply::Done
@@ -110,7 +111,7 @@ fn reject_forged_hook_scope() {
             event: "UserPromptSubmit".into(),
             session: "session".into(),
             operation: "op".into(),
-            cwd: dir.path().display().to_string(),
+            cwd: root.display().to_string(),
             payload,
         };
         assert!(matches!(
@@ -118,7 +119,7 @@ fn reject_forged_hook_scope() {
             LocalReply::Refused { .. }
         ));
     }
-    let other = dir.path().join("other");
+    let other = root.join("other");
     std::fs::create_dir(&other).unwrap();
     assert_eq!(
         api.call(&LocalRequest::AddProject {
@@ -132,7 +133,7 @@ fn reject_forged_hook_scope() {
         event: "UserPromptSubmit".into(),
         session: "session".into(),
         operation: "op".into(),
-        cwd: dir.path().display().to_string(),
+        cwd: root.display().to_string(),
         payload: json!({"prompt":"test"}),
     };
     assert!(matches!(

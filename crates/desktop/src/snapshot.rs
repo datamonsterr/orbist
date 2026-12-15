@@ -178,19 +178,16 @@ fn record_state(name: &str) -> State {
     state
 }
 
-fn state(name: &str) -> anyhow::Result<State> {
-    if let Some(state) = card_state(name).or_else(|| desktop_state(name)) {
-        return Ok(state);
-    }
+fn settings_state(name: &str) -> Option<State> {
     if name == "settings-appearance-light" {
-        return Ok(State {
+        return Some(State {
             tab: Some(SettingsTab::Appearance),
             prepare: Some(light),
             ..open(Overlay::Settings)
         });
     }
     if name == "settings-devices-invite" {
-        return Ok(State {
+        return Some(State {
             tab: Some(SettingsTab::Devices),
             prepare: Some(|shell, window, cx| {
                 shell.run_setting(&Intent::InvitePhone, window, cx);
@@ -208,6 +205,16 @@ fn state(name: &str) -> anyhow::Result<State> {
             }
             _ => {}
         }
+        return Some(state);
+    }
+    None
+}
+
+fn state(name: &str) -> anyhow::Result<State> {
+    if let Some(state) = card_state(name)
+        .or_else(|| desktop_state(name))
+        .or_else(|| settings_state(name))
+    {
         return Ok(state);
     }
     Ok(match name {

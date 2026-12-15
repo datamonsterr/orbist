@@ -1,16 +1,14 @@
 use crate::{
     Backend,
-    outbox::{Action, Authority, Grants, Outbox},
+    outbox::{Action, Authority, Grants, Outbox, token},
     serve_connection, tls,
 };
 use axum::{Json, http::StatusCode};
 use tokio::sync::Semaphore;
 
 use anyhow::{Context, Result, ensure};
-use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use rcgen::KeyPair;
 use ring::digest::{Digest, SHA256, digest};
-use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
@@ -60,14 +58,6 @@ pub struct Host {
     tls: TlsAcceptor,
     pin: String,
     addr: SocketAddr,
-}
-
-pub(crate) fn token() -> Result<String> {
-    let mut bytes = [0; 32];
-    SystemRandom::new()
-        .fill(&mut bytes)
-        .map_err(|_| anyhow::anyhow!("random source unavailable"))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
 }
 
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {

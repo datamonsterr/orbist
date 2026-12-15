@@ -6,12 +6,13 @@ use std::{
 use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
 use orbist_fleet::{Coordinator, ReplicaError};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::{Journal, Turn as Observed, accounts, projects, record_turn, records::commit};
 use crate::{
     execution::{
         self, AgentError, Client, DriveError, Harness, NativeLaunch, Opening, Process, Programs,
-        Scrubber, SwitchError, Turn, converse, native_launch,
+        Scrubber, SwitchError, ToolServer, Turn, converse, native_launch,
     },
     journal, work,
 };
@@ -89,6 +90,16 @@ pub struct Order {
     instructions: Option<String>,
     resume: Option<String>,
     prompt: String,
+    servers: Vec<Value>,
+}
+
+impl Order {
+    pub fn serve_actions(&mut self, server: &ToolServer) {
+        self.launch.serve(self.harness, server);
+        if self.harness == Harness::Antigravity {
+            self.servers = vec![server.acp()];
+        }
+    }
 }
 
 fn now() -> u64 {
@@ -373,6 +384,7 @@ fn prepare(
         directory,
         instructions: launch.instructions,
         resume,
+        servers: Vec::new(),
         prompt: if resumed {
             CONTINUE.to_owned()
         } else {
@@ -387,6 +399,7 @@ pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
         resume: order.resume.as_deref(),
         instructions: order.instructions.as_deref(),
         client: Some(client),
+        servers: &order.servers,
         ..Opening::in_directory(&order.directory)
     };
     converse(order.harness, &mut process, &opening, &order.prompt)

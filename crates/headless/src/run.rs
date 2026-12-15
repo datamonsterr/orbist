@@ -5,7 +5,7 @@ use std::{
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
-use orbist_engine::execution::{self, Platform, Programs, service_unit};
+use orbist_engine::execution::{self, Platform, Programs, ToolServer, service_unit};
 use orbist_fleet::{
     Coordinator, CoordinatorError, Device, Durable, Link, Relay, Remote, Replica, ReplicaError,
     Replicated, SessionError, Tick, Topology, Watchdog, route, serve, serve_replica,
@@ -144,11 +144,15 @@ pub(crate) async fn run(
         .map_or_else(Programs::installed, |root| {
             Programs::confined(root.as_os_str(), root)
         });
+    let agents = Agents {
+        programs,
+        actions: actions(service_prefix, &directory)?,
+    };
     let port = node.port.unwrap_or(default_port);
     match node.kind {
         NodeKind::System => {
             let system = SystemNode::bind(LocalApi::system(), port).await?;
-            perform(TailscaleTransport::new(system), &directory, programs, task).await
+            perform(TailscaleTransport::new(system), &directory, agents, task).await
         }
         NodeKind::Embedded => {
             let embedded = EmbeddedNode::start(EmbeddedConfig {
@@ -158,25 +162,26 @@ pub(crate) async fn run(
                 port: if port == 0 { DEFAULT_PORT } else { port },
             })
             .await?;
-            perform(
-                TailscaleTransport::new(embedded),
-                &directory,
-                programs,
-                task,
-            )
-            .await
+            perform(TailscaleTransport::new(embedded), &directory, agents, task).await
         }
         NodeKind::Loopback => {
             let loopback = LoopbackNode::bind(loopback_identity(&node), port).await?;
-            perform(
-                TailscaleTransport::new(loopback),
-                &directory,
-                programs,
-                task,
-            )
-            .await
+            perform(TailscaleTransport::new(loopback), &directory, agents, task).await
         }
     }
+}
+
+fn actions(service_prefix: &[&str], directory: &Path) -> Result<ToolServer, RunError> {
+    let mut arguments: Vec<String> = service_prefix.iter().map(ToString::to_string).collect();
+    arguments.extend([
+        "mcp".to_owned(),
+        "--state".to_owned(),
+        std::path::absolute(directory)?.display().to_string(),
+    ]);
+    Ok(ToolServer {
+        program: std::env::current_exe()?.display().to_string(),
+        arguments,
+    })
 }
 
 fn loopback_identity(node: &NodeArgs) -> PeerIdentity {
@@ -191,7 +196,7 @@ fn loopback_identity(node: &NodeArgs) -> PeerIdentity {
 async fn perform<N>(
     transport: TailscaleTransport<N>,
     directory: &Path,
-    programs: Programs,
+    agents: Agents,
     task: Task,
 ) -> Result<(), RunError>
 where
@@ -211,17 +216,24 @@ where
                 let home = Home {
                     coordinator,
                     directory,
-                    programs,
+                    agents,
                     standbys: Vec::new(),
                 };
                 coordinate(transport.as_ref(), home, offers, None).await
             } else {
-                replicate(transport, directory, programs, offers, standbys, witness).await
+                replicate(transport, directory, agents, offers, standbys, witness).await
             }
         }
-        Task::Follow { home, peers } => follow(transport, directory, programs, home, peers).await,
+        Task::Follow { home, peers } => follow(transport, directory, agents, home, peers).await,
         Task::Work { offer, once } => {
-            work(transport.as_ref(), directory, &programs, *offer, once).await
+            work(
+                transport.as_ref(),
+                directory,
+                &agents.programs,
+                *offer,
+                once,
+            )
+            .await
         }
     }
 }
@@ -277,6 +289,9 @@ fn appoint<T: Transport + 'static>(
     standbys: &[Peer],
     witness: Option<&Peer>,
 ) {
+    if home.lock().authority().is_none() {
+        return;
+    }
     for standby in standbys {
         let mut replica = home.lock();
         if !replica.topology().data_voters.contains(&standby.name)
@@ -327,7 +342,7 @@ async fn beat<T: Transport + 'static>(
 async fn replicate<T>(
     transport: Arc<T>,
     directory: &Path,
-    programs: Programs,
+    agents: Agents,
     offers: Vec<Offer>,
     standbys: Vec<Peer>,
     witness: Option<Peer>,
@@ -343,40 +358,30 @@ where
     let link = replica.clone();
     let mut peers = remotes(&relay, &transport, &followers);
     let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
-    let peers = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
-        peers
     })
     .await
     .map_err(io::Error::other)?;
-    let durable = Replicated::new(replica.clone(), peers);
-    let coordinator = restore(transport.as_ref(), durable)?;
-    let pinned = standbys.clone();
     tokio::spawn(beat(
         replica.clone(),
         remotes(&relay, &transport, &followers),
-        standbys,
+        standbys.clone(),
         witness,
     ));
-    let admits = admitted(&followers);
-    let home = Home {
-        coordinator,
-        directory,
-        programs,
-        standbys: pinned,
+    let cluster = Cluster {
+        relay,
+        replica,
+        others: followers,
+        declared: standbys,
     };
-    let role = Replicating {
-        link: &replica,
-        admits: &admits,
-        term: None,
-    };
-    coordinate(transport.as_ref(), home, offers, Some(role)).await
+    lead_or_follow(transport, directory, agents, cluster, offers).await
 }
 
 async fn follow<T>(
     transport: Arc<T>,
     directory: &Path,
-    programs: Programs,
+    agents: Agents,
     home: Peer,
     mut others: Vec<Peer>,
 ) -> Result<(), RunError>
@@ -388,34 +393,104 @@ where
     let replica = open_replica(transport.as_ref(), directory, &home.name)?;
     others.push(home);
     let peers = remotes(&relay, &transport, &others);
-    println!("listening {}", transport.local_address());
     tokio::spawn(beat(replica.clone(), peers, Vec::new(), None));
+    let cluster = Cluster {
+        relay,
+        replica,
+        others,
+        declared: Vec::new(),
+    };
+    lead_or_follow(transport, directory, agents, cluster, Vec::new()).await
+}
+
+struct Cluster {
+    relay: Relay,
+    replica: Link,
+    others: Vec<Peer>,
+    declared: Vec<Peer>,
+}
+
+async fn confirm_authority<T: Transport + 'static>(
+    replica: &Link,
+    mut peers: Vec<Remote<T>>,
+) -> Result<(), RunError> {
+    let link = replica.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut replica = link.lock();
+        if replica.authority().is_some()
+            && let Err(error) = replica.replicate(&mut peers)
+        {
+            eprintln!("{error}");
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    Ok(())
+}
+
+async fn lead_or_follow<T>(
+    transport: Arc<T>,
+    directory: &Path,
+    agents: Agents,
+    cluster: Cluster,
+    mut offers: Vec<Offer>,
+) -> Result<(), RunError>
+where
+    T: Transport + 'static,
+    T::Connection: 'static,
+{
+    let Cluster {
+        relay,
+        replica,
+        others,
+        declared,
+    } = cluster;
+    confirm_authority(&replica, remotes(&relay, &transport, &others)).await?;
+    if replica.lock().authority().is_none() {
+        println!("listening {}", transport.local_address());
+    }
     let admits = admitted(&others);
     loop {
-        let replication = serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
-        let term = tokio::select! {
-            () = replication => return Ok(()),
-            term = elected(&replica) => term,
+        let held = replica.lock().authority();
+        let term = if let Some(term) = held {
+            term
+        } else {
+            let generation = replica.lock().generation();
+            println!("following generation {generation}");
+            let replication =
+                serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
+            tokio::select! {
+                () = replication => return Ok(()),
+                term = elected(&replica) => term,
+            }
         };
         let voters = replica.lock().topology().data_voters.clone();
         let standbys = others
             .iter()
-            .filter(|peer| voters.contains(&peer.name))
+            .filter(|peer| {
+                voters.contains(&peer.name) || declared.iter().any(|one| one.name == peer.name)
+            })
             .cloned()
             .collect();
         let durable = Replicated::new(replica.clone(), remotes(&relay, &transport, &others));
-        let promoted = Home {
+        let home = Home {
             coordinator: restore(transport.as_ref(), durable)?,
             directory,
-            programs: programs.clone(),
+            agents: agents.clone(),
             standbys,
         };
         let role = Replicating {
             link: &replica,
             admits: &admits,
-            term: Some(term),
+            term,
         };
-        coordinate(transport.as_ref(), promoted, Vec::new(), Some(role)).await?;
+        coordinate(
+            transport.as_ref(),
+            home,
+            std::mem::take(&mut offers),
+            Some(role),
+        )
+        .await?;
     }
 }
 
@@ -432,13 +507,12 @@ async fn elected(replica: &Link) -> u64 {
 struct Replicating<'a> {
     link: &'a Link,
     admits: &'a dyn Fn(&str) -> bool,
-    term: Option<u64>,
+    term: u64,
 }
 
 impl Replicating<'_> {
     fn deposed(&self) -> bool {
-        self.term
-            .is_some_and(|term| self.link.lock().authority() != Some(term))
+        self.link.lock().authority() != Some(self.term)
     }
 }
 
@@ -467,10 +541,16 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
     *unpinned = missing;
 }
 
+#[derive(Clone)]
+struct Agents {
+    programs: Programs,
+    actions: ToolServer,
+}
+
 struct Home<'a> {
     coordinator: Coordinator,
     directory: &'a Path,
-    programs: Programs,
+    agents: Agents,
     standbys: Vec<Peer>,
 }
 
@@ -483,7 +563,7 @@ async fn coordinate<T: Transport>(
     let Home {
         mut coordinator,
         directory,
-        programs,
+        agents,
         mut standbys,
     } = home;
     let mut pins = Vec::new();
@@ -497,8 +577,12 @@ async fn coordinate<T: Transport>(
             .to_token()?;
         println!("offer {} {token}", offer.name);
     }
-    let (mut service, mut reports) =
-        Service::start(&mut coordinator, directory.to_owned(), programs)?;
+    let (mut service, mut reports) = Service::start(
+        &mut coordinator,
+        directory.to_owned(),
+        agents.programs,
+        agents.actions,
+    )?;
     let mut calls = local::listen(directory, service.views())?;
     println!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());

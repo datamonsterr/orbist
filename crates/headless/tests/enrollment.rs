@@ -223,3 +223,52 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
     drop((worker, third));
     fs::remove_dir_all(&dir).ok();
 }
+
+#[test]
+fn a_restarted_old_coordinator_rejoins_as_a_follower() {
+    let dir = std::env::temp_dir().join(format!("orbist-rejoin-{}", std::process::id()));
+    fs::remove_dir_all(&dir).ok();
+    let [desk, spare, judge] = [free_address(), free_address(), free_address()];
+    let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
+    let flags = |home: String, peer: String| ["--home".to_owned(), home, "--peer".to_owned(), peer];
+    let standby = member(
+        "standby",
+        &dir.join("spare"),
+        "spare",
+        &port(&spare),
+        &flags(format!("desk={desk}"), format!("judge={judge}")),
+    );
+    let witness = member(
+        "witness",
+        &dir.join("judge"),
+        "judge",
+        &port(&judge),
+        &flags(format!("desk={desk}"), format!("spare={spare}")),
+    );
+    standby.line_starting("listening ");
+    witness.line_starting("listening ");
+    let coordinator_flags = [
+        "--standby".to_owned(),
+        format!("spare={spare}"),
+        "--witness".to_owned(),
+        format!("judge={judge}"),
+    ];
+    let start_desk = || {
+        member(
+            "coordinator",
+            &dir.join("desk"),
+            "desk",
+            &port(&desk),
+            &coordinator_flags,
+        )
+    };
+    let home = start_desk();
+    home.line_starting("listening ");
+    drop(home);
+    assert_eq!(standby.line_starting("leading generation "), "2");
+    let returned = start_desk();
+    assert_eq!(returned.line_starting("following generation "), "2");
+    drop(standby);
+    assert_eq!(returned.line_starting("leading generation "), "3");
+    fs::remove_dir_all(&dir).ok();
+}

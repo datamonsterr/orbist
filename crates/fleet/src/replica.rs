@@ -1,5 +1,5 @@
 use std::sync::{
-    Arc, Mutex, MutexGuard, PoisonError, TryLockError,
+    Arc, Mutex, MutexGuard, OnceLock, PoisonError, TryLockError,
     atomic::{AtomicBool, Ordering},
 };
 use std::{fs, path::PathBuf};
@@ -16,7 +16,7 @@ use crate::{
     durable::put,
     movement::shipment,
     restore,
-    wire::{Follower, Reply, Request},
+    wire::{Caller, Follower, Reply, Request},
 };
 
 const STATE_KEY: &str = "state";
@@ -54,6 +54,8 @@ impl From<Rejection> for ReplicaError {
         }
     }
 }
+
+type MemberHandler = Box<dyn Fn(&Caller, &str) -> Option<String> + Send + Sync>;
 
 pub struct Replica {
     node: Node<Vec<Change>>,
@@ -111,6 +113,11 @@ impl Replica {
     #[must_use]
     pub fn id(&self) -> &str {
         self.node.id()
+    }
+
+    #[must_use]
+    pub fn leader(&self) -> &str {
+        self.node.leader()
     }
 
     #[must_use]
@@ -312,6 +319,7 @@ impl Replica {
             Request::AcceptHandoff(receipt) => {
                 Reply::Accepted(self.step(|node| node.accept_handoff(&receipt))?.is_ok())
             }
+            Request::Member(_) => Reply::Member(None),
             Request::Stage { moving, projects } => {
                 Reply::Staged(self.stage(&moving, &projects).err())
             }
@@ -380,6 +388,7 @@ pub struct Link {
     id: String,
     replica: Arc<Mutex<Replica>>,
     severed: Arc<AtomicBool>,
+    members: Arc<OnceLock<MemberHandler>>,
 }
 
 impl Link {
@@ -389,7 +398,28 @@ impl Link {
             id: replica.node.id().to_owned(),
             replica: Arc::new(Mutex::new(replica)),
             severed: Arc::new(AtomicBool::new(false)),
+            members: Arc::new(OnceLock::new()),
         }
+    }
+
+    pub fn answer_members(
+        &self,
+        handler: impl Fn(&Caller, &str) -> Option<String> + Send + Sync + 'static,
+    ) {
+        let _already = self.members.set(Box::new(handler)).is_err();
+    }
+
+    pub(crate) fn member(&self, from: String, body: &str) -> Option<String> {
+        let handler = self.members.get()?;
+        let caller = {
+            let replica = self.lock();
+            Caller {
+                from,
+                leader: replica.leader().to_owned(),
+                generation: replica.generation(),
+            }
+        };
+        handler(&caller, body)
     }
 
     pub fn lock(&self) -> MutexGuard<'_, Replica> {

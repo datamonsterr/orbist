@@ -4,9 +4,13 @@
 mod support;
 
 use std::{
+    fs,
     io::{BufRead, BufReader, Write},
+    os::unix::fs::PermissionsExt,
     path::Path,
     process::{Child, ChildStdin, ChildStdout, Command, Stdio},
+    thread,
+    time::{Duration, Instant},
 };
 
 use orbist_domain::projects::NavigationTarget;
@@ -25,9 +29,16 @@ struct Actions {
 
 impl Actions {
     fn start(state: &Path, task: &str) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
-            .args(["mcp", "--agent", task, "--state"])
-            .arg(state)
+        let arguments = ["mcp", "--agent", task, "--state", state.to_str().unwrap()];
+        Self::launch(
+            env!("CARGO_BIN_EXE_orbist-headless"),
+            &arguments.map(str::to_owned),
+        )
+    }
+
+    fn launch(program: &str, arguments: &[String]) -> Self {
+        let mut child = Command::new(program)
+            .args(arguments)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .spawn()
@@ -159,4 +170,74 @@ fn an_agent_uses_the_declared_actions_over_stdio() {
     assert_eq!(missing["isError"], true);
     let stranger = Actions::start(&state, "t99").request("tools/list", &json!({}));
     assert!(stranger["error"].is_object(), "{stranger}");
+}
+
+fn written(path: &Path) -> String {
+    let deadline = Instant::now() + Duration::from_secs(60);
+    loop {
+        if let Ok(content) = fs::read_to_string(path)
+            && content.ends_with('\n')
+        {
+            return content;
+        }
+        assert!(Instant::now() < deadline, "{}", path.display());
+        thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn asked(state: &Path) -> String {
+    let accepted = Client::connect(state).call(&LocalRequest::Submit(Intent::Ask {
+        request: RequestId("request-1".into()),
+        target: NavigationTarget::Global,
+        capture: Capture::Typed("publish it".into()),
+    }));
+    let LocalReply::Accepted { task } = accepted else {
+        panic!("{accepted:?}");
+    };
+    task
+}
+
+#[test]
+fn a_launched_claude_agent_reaches_the_actions_from_its_config() {
+    let dir = scratch("launch-claude");
+    let config = dir.join("mcp.json");
+    let body = format!(
+        "previous=\nfor argument in \"$@\"; do\n[ \"$previous\" = --mcp-config ] && printf '%s\\n' \"$argument\" > '{}'\nprevious=$argument\ndone\n{HOLDS}",
+        config.display()
+    );
+    let bin = agent(&dir, &body);
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let task = asked(&state);
+
+    let config: Value = serde_json::from_str(&written(&config)).unwrap();
+    let server = &config["mcpServers"]["orbist"];
+    let arguments: Vec<String> = serde_json::from_value(server["args"].clone()).unwrap();
+    let mut actions = Actions::launch(server["command"].as_str().unwrap(), &arguments);
+
+    let status = said(&actions.call("task_status", &json!({})));
+    assert_eq!(status["task"], task);
+}
+
+#[test]
+fn a_launched_codex_agent_is_configured_with_the_actions() {
+    let dir = scratch("launch-codex");
+    let arguments = dir.join("arguments");
+    let bin = dir.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let program = bin.join("codex");
+    let script = format!(
+        "#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\nprintf '%s\\n' \"$@\" > '{}'\n",
+        arguments.display()
+    );
+    fs::write(&program, script).unwrap();
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+    let state = dir.join("home");
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let task = asked(&state);
+
+    let launched = written(&arguments);
+    assert!(launched.starts_with("app-server\n-c\n"), "{launched}");
+    assert!(launched.contains("mcp_servers.orbist.command=\""));
+    assert!(launched.contains(&format!("\"--agent\",\"{task}\"]")));
 }

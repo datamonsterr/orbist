@@ -89,7 +89,8 @@ pub use lease::{
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
-    Ask, Client, DriveError, NativeLaunch, Opening, Process, Turn, Wire, converse, native_launch,
+    Ask, Client, DriveError, NativeLaunch, Opening, Process, ToolServer, Turn, Wire, converse,
+    native_launch,
 };
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
@@ -137,13 +138,13 @@ pub use system::SystemInstall;
 pub use tools::{TOOL_ADAPTERS, ToolCall, ToolError, revoke_tools, use_tool};
 pub use units::{Platform, Unit, service_unit};
 pub use updates::{
-    Artifact, Attestation, Blocker, Census, Change, Drain, HostError, InstallError, InstallOwner,
-    InstallStep, Installation, Peers, Phase, Proposal, ProposalRefusal, Rejection, ReleaseChannel,
-    ReleaseHost, ReleaseManifest, UpdateConsent, UpdateError, UpdateHost, UpdateState, Upgrade,
-    accept_proposal, advance as advance_update, await_returning, cancel as cancel_update,
-    check_updates, dismiss_whats_new, offer_release, recheck_fleet, recover as recover_update,
-    register_install, release_version, roll_fleet, scheduled_check, select_channel, set_automatic,
-    update_now, update_state, whats_new,
+    Artifact, Attestation, Blocker, Census, Change, Drain, FleetPeers, HostError, InstallError,
+    InstallOwner, InstallStep, Installation, Peers, Phase, Proposal, ProposalRefusal, Rejection,
+    ReleaseChannel, ReleaseHost, ReleaseManifest, UpdateConsent, UpdateError, UpdateHost,
+    UpdateState, Upgrade, accept_proposal, advance as advance_update, answer_member,
+    await_returning, cancel as cancel_update, check_updates, dismiss_whats_new, offer_release,
+    recheck_fleet, recover as recover_update, register_install, release_version, roll_fleet,
+    scheduled_check, select_channel, set_automatic, update_now, update_state, whats_new,
 };
 pub use usage::{Reporter, Usage};
 

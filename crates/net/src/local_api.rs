@@ -1,7 +1,7 @@
 use std::{
     io,
     net::{IpAddr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 use bytes::Bytes;
@@ -10,11 +10,13 @@ use hyper::{Request, client::conn::http1, header};
 use hyper_util::rt::TokioIo;
 use orbist_protocol::PeerIdentity;
 use serde::{Deserialize, de::DeserializeOwned};
-use tokio::net::UnixStream;
 
 use crate::embedded_identity;
 
+#[cfg(unix)]
 const SYSTEM_SOCKET: &str = "/var/run/tailscale/tailscaled.sock";
+#[cfg(windows)]
+const SYSTEM_SOCKET: &str = r"\\.\pipe\ProtectedPrefix\Administrators\Tailscale\tailscaled";
 const LOCAL_HOST: &str = "local-tailscaled.sock";
 
 #[derive(Debug, thiserror::Error)]
@@ -116,7 +118,7 @@ impl LocalApi {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, LocalApiError> {
-        let stream = UnixStream::connect(&self.socket).await?;
+        let stream = connect(&self.socket).await?;
         let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
         let driver = tokio::spawn(connection);
         let request = Request::get(path)
@@ -131,4 +133,14 @@ impl LocalApi {
         }
         Ok(serde_json::from_slice(&body)?)
     }
+}
+
+#[cfg(unix)]
+async fn connect(socket: &Path) -> io::Result<tokio::net::UnixStream> {
+    tokio::net::UnixStream::connect(socket).await
+}
+
+#[cfg(windows)]
+async fn connect(pipe: &Path) -> io::Result<tokio::net::windows::named_pipe::NamedPipeClient> {
+    std::future::ready(tokio::net::windows::named_pipe::ClientOptions::new().open(pipe)).await
 }

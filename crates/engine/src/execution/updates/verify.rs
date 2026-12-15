@@ -1,6 +1,7 @@
 use std::collections::BTreeSet;
 
 use orbist_fleet::hex;
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use thiserror::Error;
 
@@ -11,7 +12,7 @@ use super::{
 
 const SCHEMA: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error, Serialize, Deserialize)]
 pub enum Rejection {
     #[error("unknown schema")]
     Schema,

@@ -7,7 +7,7 @@ use std::{
 
 use orbist_engine::{
     desktop::{self, Ruled, RunState, Setup},
-    execution::{Ask, Client, Programs, Turn},
+    execution::{Ask, Client, Programs, ToolServer, Turn},
     work,
 };
 use orbist_fleet::{Coordinator, ReplicaError};
@@ -51,6 +51,7 @@ type Waiter = Box<dyn FnOnce(bool)>;
 pub(crate) struct Service {
     data: PathBuf,
     programs: Programs,
+    actions: ToolServer,
     reports: mpsc::UnboundedSender<Report>,
     waiting: HashMap<String, Vec<Waiter>>,
     views: watch::Sender<LocalView>,
@@ -71,6 +72,7 @@ impl Service {
         home: &mut Coordinator,
         data: PathBuf,
         programs: Programs,
+        actions: ToolServer,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
         let (reports, received) = mpsc::unbounded_channel();
         let setup = Setup {
@@ -84,6 +86,7 @@ impl Service {
         let service = Self {
             data,
             programs,
+            actions,
             reports,
             waiting: HashMap::new(),
             views,
@@ -107,7 +110,12 @@ impl Service {
             eprintln!("cannot start the runs: {error}");
             Vec::new()
         });
-        for order in orders {
+        for mut order in orders {
+            let mut actions = self.actions.clone();
+            actions
+                .arguments
+                .extend(["--agent".to_owned(), order.task.clone()]);
+            order.serve_actions(&actions);
             let reporter = Reporter {
                 task: order.task.clone(),
                 reports: self.reports.clone(),

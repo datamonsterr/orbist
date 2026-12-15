@@ -1,7 +1,6 @@
 use std::{
     env, fs,
     io::{self, Write},
-    os::unix::fs::{DirBuilderExt, OpenOptionsExt},
     path::{Path, PathBuf},
 };
 
@@ -15,7 +14,7 @@ pub(crate) enum StateError {
     Protocol(#[from] ProtocolError),
     #[error("the device key file is damaged")]
     DamagedKey,
-    #[error("set --state, XDG_STATE_HOME or HOME")]
+    #[error("set --state, XDG_STATE_HOME, HOME or LOCALAPPDATA")]
     NoDirectory,
 }
 
@@ -25,13 +24,14 @@ pub(crate) fn directory(chosen: Option<PathBuf>, role: &str) -> Result<PathBuf, 
             env::var_os("XDG_STATE_HOME")
                 .map(PathBuf::from)
                 .or_else(|| env::var_os("HOME").map(|home| Path::new(&home).join(".local/state")))
+                .or_else(|| env::var_os("LOCALAPPDATA").map(PathBuf::from))
                 .map(|base| base.join("orbist").join(role))
         })
         .ok_or(StateError::NoDirectory)?;
-    fs::DirBuilder::new()
-        .recursive(true)
-        .mode(0o700)
-        .create(&directory)?;
+    let mut builder = fs::DirBuilder::new();
+    #[cfg(unix)]
+    std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
+    builder.recursive(true).create(&directory)?;
     Ok(directory)
 }
 
@@ -44,11 +44,10 @@ pub(crate) fn device_key(directory: &Path) -> Result<DeviceKey, StateError> {
         }
         Err(error) if error.kind() == io::ErrorKind::NotFound => {
             let key = DeviceKey::generate()?;
-            let mut file = fs::File::options()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)?;
+            let mut options = fs::File::options();
+            #[cfg(unix)]
+            std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+            let mut file = options.write(true).create_new(true).open(path)?;
             file.write_all(&key.secret())?;
             file.sync_all()?;
             Ok(key)

@@ -268,9 +268,25 @@ pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Res
     home.supersede(&prior.ok_or(Refusal::OutOfScope)?, worker, next, &[])
 }
 
-pub fn task_summary(home: &Coordinator, task: &TaskId) -> Result<Option<String>, ReplicaError> {
+fn task_project(home: &Coordinator, task: &TaskId) -> Result<Option<ProjectId>, ReplicaError> {
     let order: Option<TaskOrder> = journal::get(home, &format!("order/{}", task.0))?;
-    let Some(NavigationTarget::Project(project)) = order.map(|order| order.target) else {
+    Ok(match order.map(|order| order.target) {
+        Some(NavigationTarget::Project(project)) => Some(project),
+        _ => None,
+    })
+}
+
+pub fn remember_decision(
+    home: &mut Coordinator,
+    task: &TaskId,
+    decision: &str,
+) -> Result<(), super::MemoryError> {
+    let project = task_project(home, task)?.ok_or(Refusal::OutOfScope)?;
+    super::remember(home, project, decision, "decision")
+}
+
+pub fn task_summary(home: &Coordinator, task: &TaskId) -> Result<Option<String>, ReplicaError> {
+    let Some(project) = task_project(home, task)? else {
         return Ok(None);
     };
     Ok(load(home, project)?.summary)

@@ -93,8 +93,8 @@ pub use outside::{OutsideError, OutsideEvent, admit_rule, receive_event, set_int
 pub use preferences::{Reach, approve_preference, preferences, undo_preference};
 pub use projects::{
     Brief, Dispatch, Dispatched, Hold, allows, assign_placed, brief, create_project, dispatch_task,
-    grant, grants, last_brief, move_task, restrict_project, retarget_project, revoke_grants,
-    start_task, task_summary,
+    grant, grants, last_brief, move_task, remember_decision, restrict_project, retarget_project,
+    revoke_grants, start_task, task_summary,
 };
 pub use questions::{ReplyError, block, blocked, reply, resumed};
 pub use registry::{

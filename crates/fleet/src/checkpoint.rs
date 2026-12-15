@@ -360,8 +360,6 @@ pub fn restore(
     restore_except(source, checkpoint, destination, None)
 }
 
-/// Restore files unless another run uses the checkout. `except_run` is the run
-/// that owns the conversation being rewound: its own lease does not block.
 pub fn restore_except(
     source: &impl Durable,
     checkpoint: &Checkpoint,

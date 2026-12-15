@@ -1,18 +1,4 @@
-//! Cross-process turn and restore admission. Keep leases outside the checkout:
-//! recovery can replace the entire directory, including its Git metadata.
-//!
-//! Each lease is an empty `<id>.lease` file that the owner keeps shared-locked
-//! plus a `<id>.meta` sidecar describing it. Scanners never read the locked
-//! file, because on Windows a locked range is unreadable. Process exit releases
-//! the lock, and the next admission reclaims the unlocked pair.
-//!
-//! The registry lives in `$ORBIST_CHECKOUT_LEASES` when set, else in
-//! `~/.orbist/checkout-leases`. When neither is usable the guard degrades to an
-//! in-process registry: it still stops this process from racing itself, it
-//! cannot see other processes, and [`Reservation::degraded`] says so.
 use std::{
-    collections::BTreeSet,
-    ffi::OsStr,
     fs::{self, File, TryLockError},
     io,
     path::{Path, PathBuf},
@@ -28,9 +14,7 @@ use serde::{Deserialize, Serialize};
 
 use super::CheckpointError;
 
-/// Names the directory that holds the lease registry.
 pub const LEASES_ENV: &str = "ORBIST_CHECKOUT_LEASES";
-/// How long a turn waits for a restore before it gives up.
 pub const TURN_WAIT: Duration = Duration::from_secs(60);
 const GATE_WAIT: Duration = Duration::from_secs(5);
 const POLL: Duration = Duration::from_millis(25);
@@ -52,7 +36,6 @@ pub enum Alternative {
     RewindConversationOnly,
 }
 
-/// How a waiting turn gives up.
 #[derive(Debug, Clone, Copy)]
 pub struct Wait<'a> {
     pub timeout: Duration,
@@ -68,28 +51,22 @@ impl Default for Wait<'_> {
     }
 }
 
-/// Every field defaults so an older or newer record still parses.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 struct Lease {
     version: u32,
-    /// The directory the holder works in or restores.
     path: PathBuf,
-    /// The checkout the holder can change: `path`, or the repository around it.
-    root: PathBuf,
     run: Option<String>,
 }
 
 impl Lease {
     fn usable(&self) -> bool {
-        !self.path.as_os_str().is_empty() && !self.root.as_os_str().is_empty()
+        self.path.is_absolute()
     }
 }
 
 static CONFIGURED: OnceLock<PathBuf> = OnceLock::new();
 
-/// Point the registry at a directory for this process. The first call wins and
-/// it takes precedence over [`LEASES_ENV`]. Returns whether it took effect.
 pub fn configure(directory: PathBuf) -> bool {
     CONFIGURED.set(directory).is_ok()
 }
@@ -115,47 +92,43 @@ fn canonical(path: &Path) -> io::Result<PathBuf> {
     Err(io::Error::from(io::ErrorKind::NotFound))
 }
 
-/// The repository whose working tree contains `path`. The walk never leaves
-/// `home`: a dotfiles repository there must not swallow unrelated folders.
-fn checkout(path: &Path, home: Option<&Path>) -> io::Result<PathBuf> {
-    // A linked worktree has a .git file and its own checkout, even when nested.
-    for parent in path.ancestors() {
-        if parent != path && home.is_some_and(|home| same(parent, home, CASE_INSENSITIVE)) {
-            break;
-        }
-        if parent.join(".git").try_exists()? {
-            return Ok(parent.to_owned());
-        }
-    }
-    Ok(path.to_owned())
+fn overlaps(left: &Path, right: &Path) -> bool {
+    left.starts_with(right) || right.starts_with(left)
 }
 
-fn fold(path: &Path, insensitive: bool) -> PathBuf {
-    if insensitive {
-        PathBuf::from(path.to_string_lossy().to_lowercase())
-    } else {
-        path.to_owned()
-    }
-}
-
-fn same(left: &Path, right: &Path, insensitive: bool) -> bool {
-    fold(left, insensitive) == fold(right, insensitive)
-}
-
-fn within(outer: &Path, inner: &Path, insensitive: bool) -> bool {
-    fold(inner, insensitive).starts_with(fold(outer, insensitive))
-}
-
-/// Two holders overlap when either can change the other's directory. A turn
-/// never conflicts with another turn.
 fn conflicts(target: &Lease, active: &Lease, insensitive: bool) -> bool {
-    (target.run.is_none() || active.run.is_none())
-        && (within(&target.root, &active.path, insensitive)
-            || within(&active.root, &target.path, insensitive))
+    if target.run.is_some() && active.run.is_some() {
+        return false;
+    }
+    if insensitive {
+        let fold = |path: &Path| PathBuf::from(path.to_string_lossy().to_lowercase());
+        overlaps(&fold(&target.path), &fold(&active.path))
+    } else {
+        overlaps(&target.path, &active.path)
+    }
 }
 
-fn home() -> Option<PathBuf> {
-    std::env::home_dir().and_then(|home| home.canonicalize().ok())
+impl Wait<'_> {
+    fn check_stop(self) -> io::Result<()> {
+        if self.stop.is_some_and(|stop| stop.load(Ordering::SeqCst)) {
+            return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
+        }
+        Ok(())
+    }
+
+    fn pause(self, until: Instant) -> io::Result<()> {
+        self.check_stop()?;
+        let remaining = until.saturating_duration_since(Instant::now());
+        if remaining.is_zero() {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        thread::sleep(POLL.min(remaining));
+        self.check_stop()?;
+        if Instant::now() >= until {
+            return Err(io::ErrorKind::WouldBlock.into());
+        }
+        Ok(())
+    }
 }
 
 enum Registry {
@@ -174,49 +147,28 @@ fn memory() -> MutexGuard<'static, Leases> {
 
 impl Registry {
     fn ambient() -> Self {
-        match directory().and_then(|directory| {
-            prepare(&directory)?;
-            Ok(directory)
-        }) {
-            Ok(directory) => Self::Files(directory),
-            Err(error) => Self::Memory {
-                reason: format!(
-                    "Checkout leases are unavailable ({error}). Only this process is guarded."
-                ),
+        directory().map_or_else(
+            |error| Self::Memory {
+                reason: error.to_string(),
             },
-        }
+            Self::Files,
+        )
     }
 
-    fn gate(&self, until: Instant) -> io::Result<Gate> {
-        match self {
-            Self::Files(root) => {
-                let file = open(&root.join("admission"))?;
-                loop {
-                    match file.try_lock() {
-                        Ok(()) => {
-                            return Ok(Gate::Files {
-                                _lock: file,
-                                root: root.clone(),
-                            });
-                        }
-                        Err(TryLockError::WouldBlock) if Instant::now() < until => {
-                            thread::sleep(POLL);
-                        }
-                        Err(TryLockError::WouldBlock) => {
-                            return Err(io::Error::from(io::ErrorKind::WouldBlock));
-                        }
-                        Err(TryLockError::Error(error)) => return Err(error),
-                    }
-                }
+    fn gate(&self, until: Instant, wait: Wait<'_>) -> io::Result<(File, &Path, Vec<Lease>)> {
+        let root = match self {
+            Self::Memory { reason } => return Err(io::Error::other(reason.clone())),
+            Self::Files(root) => root,
+        };
+        prepare(root)?;
+        let gate = open(&root.join("admission"))?;
+        loop {
+            wait.check_stop()?;
+            match gate.try_lock() {
+                Ok(()) => return Ok((gate, root, scan(root)?)),
+                Err(TryLockError::WouldBlock) => wait.pause(until)?,
+                Err(TryLockError::Error(error)) => return Err(error),
             }
-            Self::Memory { .. } => Ok(Gate::Memory(memory())),
-        }
-    }
-
-    fn degraded(&self) -> Option<String> {
-        match self {
-            Self::Files(_) => None,
-            Self::Memory { reason } => Some(reason.clone()),
         }
     }
 }
@@ -225,11 +177,21 @@ fn directory() -> io::Result<PathBuf> {
     resolve(
         CONFIGURED.get().map(PathBuf::as_path),
         std::env::var_os(LEASES_ENV),
-        std::env::home_dir(),
+        home_directory(),
     )
 }
 
-/// Configuration beats the environment, which beats the home default.
+fn home_directory() -> Option<PathBuf> {
+    #[cfg(unix)]
+    {
+        std::env::var_os("HOME")
+            .filter(|home| !home.is_empty())
+            .map(PathBuf::from)
+    }
+    #[cfg(not(unix))]
+    std::env::home_dir()
+}
+
 fn resolve(
     configured: Option<&Path>,
     environment: Option<std::ffi::OsString>,
@@ -252,8 +214,7 @@ fn prepare(root: &Path) -> io::Result<()> {
         use std::os::unix::fs::DirBuilderExt;
         builder.mode(0o700);
     }
-    builder.recursive(true).create(root)?;
-    open(&root.join("admission")).map(drop)
+    builder.recursive(true).create(root)
 }
 
 fn open(path: &Path) -> io::Result<File> {
@@ -265,294 +226,213 @@ fn open(path: &Path) -> io::Result<File> {
         .open(path)
 }
 
-enum Gate {
-    Files { _lock: File, root: PathBuf },
-    Memory(MutexGuard<'static, Leases>),
-}
-
-impl Gate {
-    /// Live leases. Unlocked leases are reclaimed. A live lease that cannot be
-    /// read is skipped: one foreign or future record must not stop every launch.
-    fn active(&mut self) -> io::Result<Vec<Lease>> {
-        match self {
-            Self::Memory(held) => Ok(held.iter().map(|(_, lease)| lease.clone()).collect()),
-            Self::Files { root, .. } => scan(root),
-        }
-    }
-
-    fn admit(mut self, lease: &Lease) -> io::Result<Held> {
-        match &mut self {
-            Self::Memory(held) => {
-                let id = NEXT.fetch_add(1, Ordering::Relaxed);
-                held.push((id, lease.clone()));
-                Ok(Held::Memory(id))
-            }
-            Self::Files { root, .. } => {
-                let id = orbist_remote::handoff::generate_handoff_id().map_err(io::Error::other)?;
-                let owner = File::create_new(root.join(format!("{id}.lease")))?;
-                // Probing needs the gate, which this call holds, so no one sees an unlocked lease.
-                owner.lock_shared()?;
-                let staged = root.join(format!("{id}.tmp"));
-                fs::write(&staged, serde_json::to_vec(lease)?)?;
-                fs::rename(staged, root.join(format!("{id}.meta")))?;
-                Ok(Held::File { _owner: owner })
-            }
-        }
-    }
+fn publish(root: &Path, lease: &Lease) -> io::Result<File> {
+    let id = orbist_remote::handoff::generate_handoff_id().map_err(io::Error::other)?;
+    let path = root.join(format!("{id}.lease"));
+    let owner = File::create_new(&path)?;
+    owner.try_lock_shared()?;
+    fs::write(path.with_extension("meta"), serde_json::to_vec(lease)?)?;
+    Ok(owner)
 }
 
 fn scan(root: &Path) -> io::Result<Vec<Lease>> {
-    let mut witnessed = BTreeSet::new();
-    let mut sidecars = Vec::new();
     let mut live = Vec::new();
     for item in fs::read_dir(root)? {
-        let Ok(item) = item else { continue };
-        let path = item.path();
-        let Some(stem) = path.file_stem().and_then(OsStr::to_str).map(str::to_owned) else {
+        let path = item?.path();
+        if path.extension().is_none_or(|ext| ext != "lease") {
             continue;
-        };
-        match path.extension().and_then(OsStr::to_str) {
-            Some("lease") => {
-                let Ok(owner) = File::options().read(true).write(true).open(&path) else {
-                    continue;
-                };
-                // Any probe failure means the file is locked, or at least not ours to reclaim.
-                if owner.try_lock().is_ok() {
-                    drop(owner);
-                    drop(fs::remove_file(&path));
-                    continue;
-                }
-                let lease = fs::read(root.join(format!("{stem}.meta")))
-                    .ok()
-                    .and_then(|bytes| serde_json::from_slice::<Lease>(&bytes).ok())
-                    .filter(Lease::usable);
-                witnessed.insert(stem);
-                live.extend(lease);
-            }
-            Some("meta" | "tmp") => sidecars.push(path),
-            _ => {}
         }
-    }
-    // The gate is held, so a sidecar without a live lease is garbage.
-    for path in sidecars {
-        let stem = path.file_stem().and_then(OsStr::to_str).unwrap_or_default();
-        if !witnessed.contains(stem) {
+        if let Ok(owner) = File::options().read(true).write(true).open(&path)
+            && owner.try_lock().is_ok()
+        {
+            drop(owner);
+            drop(fs::remove_file(path.with_extension("meta")));
             drop(fs::remove_file(path));
+            continue;
+        }
+        if let Ok(bytes) = fs::read(path.with_extension("meta"))
+            && let Ok(lease) = serde_json::from_slice::<Lease>(&bytes)
+            && lease.usable()
+        {
+            live.push(lease);
         }
     }
     Ok(live)
 }
 
-enum Held {
-    File { _owner: File },
-    Memory(u64),
-}
-
-/// A live shared lock witnesses ownership. Process exit releases it even if the
-/// lease was only partly written. The next admission reclaims unlocked records.
 #[must_use]
 pub struct Reservation {
-    held: Held,
+    id: u64,
+    _owner: Option<File>,
     degraded: Option<String>,
 }
 
 impl Drop for Reservation {
     fn drop(&mut self) {
-        if let Held::Memory(id) = self.held {
-            memory().retain(|(held, _)| *held != id);
-        }
+        memory().retain(|(id, _)| *id != self.id);
     }
 }
 
 impl Reservation {
-    /// Admit a run's turn, waiting up to [`TURN_WAIT`] for a restore to finish.
     pub fn turn(directory: &Path, run: &str) -> io::Result<Self> {
         Self::turn_waiting(directory, run, &Wait::default())
     }
 
-    /// Admit a run's turn. A waiting turn polls until the deadline, returns
-    /// `Interrupted` once `stop` is set and `WouldBlock` when time runs out.
     pub fn turn_waiting(directory: &Path, run: &str, wait: &Wait<'_>) -> io::Result<Self> {
-        let request = Request {
-            run: Some(run),
-            walk: false,
-            except: None,
-        };
-        match acquire(
-            &Registry::ambient(),
-            home().as_deref(),
-            directory,
-            &request,
-            wait,
-        )? {
-            Ok(lease) => Ok(lease),
-            Err(busy) => Err(io::Error::new(io::ErrorKind::WouldBlock, busy)),
+        if run.trim().is_empty() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "missing run ID",
+            ));
         }
+        acquire(&Registry::ambient(), directory, Some(run), None, *wait)?
+            .map_err(|busy| io::Error::new(io::ErrorKind::WouldBlock, busy))
     }
 
-    /// Admit a file restore or branch switch in the checkout around `directory`.
-    /// Leases held by `except_run` do not count: a run may rewind its own
-    /// conversation while it waits for the user.
     pub fn restore(directory: &Path, except_run: Option<&str>) -> Result<Self, CheckpointError> {
-        Self::reserve(directory, true, except_run)
-    }
-
-    /// Admit a restore into a directory that does not belong to any checkout yet.
-    pub fn tree(directory: &Path, except_run: Option<&str>) -> Result<Self, CheckpointError> {
-        Self::reserve(directory, false, except_run)
-    }
-
-    fn reserve(
-        directory: &Path,
-        walk: bool,
-        except: Option<&str>,
-    ) -> Result<Self, CheckpointError> {
-        let request = Request {
-            run: None,
-            walk,
-            except,
+        let wait = Wait {
+            timeout: GATE_WAIT,
+            stop: None,
         };
-        acquire(
-            &Registry::ambient(),
-            home().as_deref(),
-            directory,
-            &request,
-            &Wait::default(),
-        )?
-        .map_err(Into::into)
+        acquire(&Registry::ambient(), directory, None, except_run, wait)?.map_err(Into::into)
     }
 
-    /// Why this reservation guards only the current process, if it does.
+    pub fn tree(directory: &Path, except_run: Option<&str>) -> Result<Self, CheckpointError> {
+        Self::restore(directory, except_run)
+    }
+
     #[must_use]
     pub fn degraded(&self) -> Option<&str> {
         self.degraded.as_deref()
     }
 }
 
-struct Request<'a> {
-    run: Option<&'a str>,
-    /// Resolve the surrounding repository instead of using the directory alone.
-    walk: bool,
-    except: Option<&'a str>,
-}
-
 fn acquire(
     registry: &Registry,
-    home: Option<&Path>,
     directory: &Path,
-    request: &Request<'_>,
-    wait: &Wait<'_>,
+    run: Option<&str>,
+    except: Option<&str>,
+    wait: Wait<'_>,
 ) -> io::Result<Result<Reservation, CheckoutBusy>> {
-    let deadline = Instant::now() + wait.timeout;
+    let until = Instant::now()
+        .checked_add(wait.timeout)
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
     loop {
-        // Re-resolve after waiting: the restore can create a new worktree.
-        let mut gate = registry.gate(deadline.max(Instant::now() + GATE_WAIT))?;
-        let path = canonical(directory)?;
-        let root = if request.walk {
-            checkout(&path, home)?
-        } else {
-            path.clone()
+        wait.check_stop()?;
+        let mut degraded = None;
+        let (gate, active) = match registry.gate(until, wait) {
+            Ok((gate, root, leases)) => (Some((gate, root)), leases),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::Interrupted | io::ErrorKind::WouldBlock
+                ) =>
+            {
+                return Err(error);
+            }
+            Err(error) => {
+                degraded = Some(error.to_string());
+                (None, Vec::new())
+            }
         };
         let lease = Lease {
             version: VERSION,
-            path,
-            root,
-            run: request.run.map(str::to_owned),
+            path: canonical(directory)?,
+            run: run.map(str::to_owned),
         };
-        let mut busy: Vec<String> = gate
-            .active()?
+        wait.check_stop()?;
+        let mut local = memory();
+        let mut busy: Vec<String> = active
             .iter()
-            .filter(|active| {
-                request
-                    .except
-                    .is_none_or(|run| active.run.as_deref() != Some(run))
-                    && conflicts(&lease, active, CASE_INSENSITIVE)
+            .chain(local.iter().map(|(_, held)| held))
+            .filter(|held| {
+                except.is_none_or(|id| held.run.as_deref() != Some(id))
+                    && conflicts(&lease, held, CASE_INSENSITIVE)
             })
-            .map(|active| active.run.clone().unwrap_or_else(|| ORPHAN.into()))
+            .map(|held| held.run.clone().unwrap_or_else(|| ORPHAN.into()))
             .collect();
         if busy.is_empty() {
-            return Ok(Ok(Reservation {
-                held: gate.admit(&lease)?,
-                degraded: registry.degraded(),
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            local.push((id, lease.clone()));
+            drop(local);
+            let owner = gate
+                .as_ref()
+                .and_then(|(_, root)| match publish(root, &lease) {
+                    Ok(file) => Some(file),
+                    Err(error) => {
+                        degraded = Some(error.to_string());
+                        None
+                    }
+                });
+            let reservation = Reservation {
+                id,
+                _owner: owner,
+                degraded: degraded.map(|reason| {
+                    format!(
+                        "Checkout leases are unavailable ({reason}). Only this process is guarded."
+                    )
+                }),
+            };
+            wait.check_stop()?;
+            if let Some(reason) = reservation.degraded() {
+                use std::io::Write;
+                drop(writeln!(io::stderr(), "{reason}"));
+            }
+            return Ok(Ok(reservation));
+        }
+        drop(local);
+        drop(gate);
+        if run.is_none() || Instant::now() >= until {
+            busy.sort();
+            busy.dedup();
+            return Ok(Err(CheckoutBusy {
+                runs: busy,
+                alternative: Alternative::RewindConversationOnly,
             }));
         }
-        drop(gate);
-        busy.sort();
-        busy.dedup();
-        let busy = CheckoutBusy {
-            runs: busy,
-            alternative: Alternative::RewindConversationOnly,
-        };
-        // Only turns wait: a restore reports the busy runs at once.
-        if request.run.is_none() {
-            return Ok(Err(busy));
-        }
-        if wait.stop.is_some_and(|stop| stop.load(Ordering::SeqCst)) {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "stopped"));
-        }
-        if Instant::now() >= deadline {
-            return Ok(Err(busy));
-        }
-        thread::sleep(POLL);
+        wait.pause(until)?;
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used)]
 mod tests {
     use super::*;
 
-    fn lease(path: &str, root: &str, run: Option<&str>) -> Lease {
-        Lease {
-            version: VERSION,
-            path: path.into(),
-            root: root.into(),
-            run: run.map(str::to_owned),
-        }
-    }
-
     #[test]
     fn overlap_is_bidirectional_and_only_involves_restores() {
-        let turn = lease("/w/repo/sub", "/w/repo/sub", Some("task"));
-        let parent = lease("/w/repo", "/w/repo", None);
+        let lease = |path: &str, run| Lease {
+            version: VERSION,
+            path: path.into(),
+            run,
+        };
+        let turn = lease("/w/repo/sub", Some("task".into()));
+        let parent = lease("/w/repo", None);
         assert!(conflicts(&parent, &turn, false));
         assert!(conflicts(&turn, &parent, false));
-        // A restore inside a repository changes the whole checkout around it.
-        let inner = lease("/w/repo/other", "/w/repo", None);
-        assert!(conflicts(&inner, &turn, false));
-        assert!(conflicts(&turn, &inner, false));
         assert!(!conflicts(&turn, &turn, false));
-        let sibling = lease("/w/elsewhere", "/w/elsewhere", None);
-        assert!(!conflicts(&sibling, &turn, false));
-        let neighbour = lease("/w/repo2", "/w/repo2", None);
-        assert!(!conflicts(&neighbour, &lease("/w/repo", "/w/repo", Some("t")), false));
+        assert!(!conflicts(&lease("/w/repo2", None), &turn, false));
         assert!(conflicts(&parent, &parent, false));
     }
 
     #[test]
-    fn case_folds_where_the_filesystem_does() {
-        let turn = lease("/W/Repo/Sub", "/W/Repo/Sub", Some("task"));
-        let restore = lease("/w/repo", "/w/repo", None);
+    fn case_folds_missing_suffixes_where_the_filesystem_does() {
+        let root = tempdir("case");
+        let turn = Lease {
+            path: canonical(&root.join("Repo/Sub")).unwrap(),
+            run: Some("task".into()),
+            ..Lease::default()
+        };
+        let restore = Lease {
+            path: canonical(&root.join("repo")).unwrap(),
+            ..Lease::default()
+        };
         assert!(conflicts(&restore, &turn, true));
         assert!(!conflicts(&restore, &turn, false));
-    }
-
-    #[test]
-    fn the_checkout_walk_stops_at_home() {
-        let scratch = tempdir("walk");
-        let home = scratch.join("home");
-        let workspace = home.join("plain/project");
-        fs::create_dir_all(&workspace).unwrap();
-        fs::create_dir(home.join(".git")).unwrap();
-        assert_eq!(checkout(&workspace, Some(&home)).unwrap(), workspace);
-        // A real repository inside home still resolves to its own root.
-        let repo = home.join("code/repo");
-        fs::create_dir_all(repo.join(".git")).unwrap();
-        fs::create_dir_all(repo.join("src")).unwrap();
-        assert_eq!(checkout(&repo.join("src"), Some(&home)).unwrap(), repo);
-        // Working directly in a dotfiles home is the home checkout.
-        assert_eq!(checkout(&home, Some(&home)).unwrap(), home);
-        // Without a home there is no boundary and the old walk applies.
-        assert_eq!(checkout(&workspace, None).unwrap(), home);
+        assert_eq!(
+            conflicts(&turn, &restore, CASE_INSENSITIVE),
+            CASE_INSENSITIVE
+        );
     }
 
     fn tempdir(name: &str) -> PathBuf {
@@ -574,12 +454,7 @@ mod tests {
             timeout: Duration::ZERO,
             stop: None,
         };
-        let request = Request {
-            run,
-            walk: run.is_none(),
-            except: None,
-        };
-        acquire(registry, None, directory, &request, &wait).unwrap()
+        acquire(registry, directory, run, None, wait).unwrap()
     }
 
     fn files(root: &Path) -> (Registry, PathBuf) {
@@ -595,8 +470,6 @@ mod tests {
         let work = root.join("work");
         fs::create_dir(&work).unwrap();
         let held = admit(&registry, &work, Some("one")).unwrap();
-        // A live lease with garbage metadata, a foreign lease, a future schema
-        // and an orphaned sidecar all get skipped.
         let live = fs::read_dir(&leases)
             .unwrap()
             .flatten()
@@ -604,20 +477,18 @@ mod tests {
             .unwrap()
             .path();
         fs::write(&live, b"{ not json").unwrap();
-        let foreign = File::create(leases.join("foreign.lease")).unwrap();
-        foreign.lock_shared().unwrap();
-        let future = File::create(leases.join("future.lease")).unwrap();
-        future.lock_shared().unwrap();
+        let foreign = File::create_new(leases.join("foreign.lease")).unwrap();
+        foreign.lock().unwrap();
+        let future = File::create_new(leases.join("future.lease")).unwrap();
+        future.lock().unwrap();
+        let elsewhere = root.join("elsewhere");
         fs::write(
             leases.join("future.meta"),
-            br#"{"version":9,"path":"/elsewhere","root":"/elsewhere","run":"later","extra":[1]}"#,
+            serde_json::json!({"version":9,"path":elsewhere,"run":"later","extra":[1]}).to_string(),
         )
         .unwrap();
-        fs::write(leases.join("orphan.meta"), b"{}").unwrap();
         let second = admit(&registry, &work, Some("two")).unwrap();
-        assert!(!leases.join("orphan.meta").exists());
-        // The future record still parses and guards its own path.
-        let busy = admit(&registry, Path::new("/"), None).err().unwrap();
+        let busy = admit(&registry, &elsewhere, None).err().unwrap();
         assert!(busy.runs.contains(&"later".to_owned()), "{busy:?}");
         drop((held, second, foreign, future));
     }
@@ -657,7 +528,6 @@ mod tests {
             resolve(None, Some("".into()), home).unwrap(),
             Path::new("/home/me/.orbist/checkout-leases")
         );
-        // A missing home is an error the registry turns into a degraded guard.
         assert!(resolve(None, None, None).is_err());
     }
 
@@ -666,18 +536,16 @@ mod tests {
         let root = tempdir("unwritable");
         let blocker = root.join("file");
         fs::write(&blocker, b"x").unwrap();
-        // A file where the directory should be cannot become the registry.
-        assert!(prepare(&blocker.join("leases")).is_err());
-        let registry = match prepare(&blocker.join("leases")) {
-            Ok(()) => unreachable!(),
-            Err(error) => Registry::Memory {
-                reason: error.to_string(),
-            },
-        };
+        let registry = Registry::Files(blocker.join("leases"));
         let work = root.join("work");
         fs::create_dir(&work).unwrap();
         let turn = admit(&registry, &work, Some("one")).unwrap();
         assert!(turn.degraded().is_some());
+        let (healthy, _) = files(&root);
+        assert!(admit(&healthy, &work, None).is_err());
+        drop(turn);
+        let _restore = admit(&healthy, &work, None).unwrap();
+        assert!(admit(&registry, &work, Some("other")).is_err());
     }
 
     #[test]
@@ -689,11 +557,44 @@ mod tests {
         let work = root.join("work");
         fs::create_dir(&work).unwrap();
         let turn = admit(&registry, &work, Some("one")).unwrap();
-        assert_eq!(turn.degraded(), Some("no home"));
+        assert!(turn.degraded().unwrap().contains("no home"));
         let busy = admit(&registry, &root, None).err().unwrap();
         assert_eq!(busy.runs, ["one"]);
         drop(turn);
         assert!(admit(&registry, &root, None).is_ok());
+    }
+
+    #[test]
+    fn gate_contention_honors_a_stop_and_the_turn_deadline() {
+        let root = tempdir("gate");
+        let (registry, leases) = files(&root);
+        let gate = open(&leases.join("admission")).unwrap();
+        gate.lock().unwrap();
+        let stop = AtomicBool::new(false);
+        let wait = Wait {
+            timeout: Duration::from_millis(200),
+            stop: Some(&stop),
+        };
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(POLL);
+                stop.store(true, Ordering::SeqCst);
+            });
+            let error = acquire(&registry, &root, Some("turn"), None, wait)
+                .err()
+                .unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        });
+        let started = Instant::now();
+        let wait = Wait {
+            timeout: Duration::ZERO,
+            stop: None,
+        };
+        let error = acquire(&registry, &root, Some("turn"), None, wait)
+            .err()
+            .unwrap();
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+        assert!(started.elapsed() < Duration::from_secs(1));
     }
 
     #[test]
@@ -705,30 +606,30 @@ mod tests {
         let work = root.join("work");
         fs::create_dir(&work).unwrap();
         let _restore = admit(&registry, &work, None).unwrap();
-        let stop = AtomicBool::new(true);
-        let request = Request {
-            run: Some("t"),
-            walk: false,
-            except: None,
-        };
+        let stop = AtomicBool::new(false);
         let wait = Wait {
             timeout: Duration::from_secs(30),
             stop: Some(&stop),
         };
         let started = Instant::now();
-        let error = acquire(&registry, None, &work, &request, &wait)
-            .err()
-            .unwrap();
-        assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        thread::scope(|scope| {
+            scope.spawn(|| {
+                thread::sleep(POLL);
+                stop.store(true, Ordering::SeqCst);
+            });
+            let error = acquire(&registry, &work, Some("t"), None, wait)
+                .err()
+                .unwrap();
+            assert_eq!(error.kind(), io::ErrorKind::Interrupted);
+        });
         assert!(started.elapsed() < Duration::from_secs(5));
         let wait = Wait {
             timeout: Duration::from_millis(60),
             stop: None,
         };
-        let busy = acquire(&registry, None, &work, &request, &wait)
-            .unwrap()
+        let error = acquire(&registry, &work, Some("t"), None, wait)
             .err()
             .unwrap();
-        assert_eq!(busy.runs, [ORPHAN]);
+        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
     }
 }

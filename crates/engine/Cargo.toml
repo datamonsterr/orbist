@@ -25,6 +25,7 @@ orbist-policy = { path = "../policy" }
 orbist-protocol = { path = "../protocol" }
 orbist-routing = { path = "../routing" }
 orbist-store = { path = "../store" }
+process-wrap = { version = "10", default-features = false, features = ["std", "process-group", "job-object"] }
 secrecy = "0.10"
 semver = "1"
 serde = { version = "1", features = ["derive"] }

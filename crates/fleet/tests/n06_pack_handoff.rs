@@ -17,7 +17,6 @@ type TestResult<T = ()> = Result<T, Box<dyn Error>>;
 static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
 
 fn scratch(name: &str) -> TestResult<PathBuf> {
-    // Keep checkout leases out of the real home.
     let leases = PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
         .join(format!("checkout-leases-{}", std::process::id()));
     orbist_fleet::checkpoint::checkout::configure(leases);
@@ -666,6 +665,15 @@ fn checkpoint_switch_checks_canonical_checkout_and_allows_linked_worktree() -> T
     };
     #[cfg(not(unix))]
     let alias = fx.dst.clone();
+    let missing = fx.root.join("creating");
+    let nested = Reservation::turn(&missing.join("submodule"), "nested")?;
+    let blocked = restore_pack(&pack, &fx.fresh_target("creating"), &policy)
+        .err()
+        .ok_or("expected busy fresh worktree")?;
+    assert_eq!(blocked.refusal, HandoffRefusal::WorkspaceBusy);
+    assert!(blocked.detail.contains("nested"));
+    assert!(!missing.exists());
+    drop(nested);
     let turn = Reservation::turn(&alias.join("nested/../nested"), "task-42")?;
     let refusal = restore_pack(&pack, &target, &policy)
         .err()
@@ -678,13 +686,23 @@ fn checkpoint_switch_checks_canonical_checkout_and_allows_linked_worktree() -> T
             .contains("rewind the conversation without restoring files")
     );
     assert_eq!(run_git(&fx.dst, &["branch", "--show-current"])?, "main");
-    drop(turn);
+    use orbist_fleet::checkpoint::{
+        checkout::Alternative,
+        handoff::{RestoreError, restore_pack_except},
+    };
+    let Err(RestoreError::Busy(busy)) = restore_pack_except(&pack, &target, &policy, Some("other"))
+    else {
+        return Err("missing structured refusal".into());
+    };
+    assert_eq!(busy.runs, ["task-42"]);
+    assert_eq!(busy.alternative, Alternative::RewindConversationOnly);
     run_git(
         &fx.dst,
         &["worktree", "add", "--detach", "../other", "HEAD"],
     )?;
     let _other = Reservation::turn(&fx.dst.join("../other"), "task-43")?;
-    restore_pack(&pack, &target, &policy)?;
+    restore_pack_except(&pack, &target, &policy, Some("task-42"))?;
+    drop(turn);
     assert_eq!(
         run_git(&fx.dst, &["branch", "--show-current"])?,
         "handoff/busy"

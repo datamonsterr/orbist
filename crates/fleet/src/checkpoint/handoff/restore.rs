@@ -135,19 +135,12 @@ fn sweep_quarantines(objects: &Path) {
     }
 }
 
-/// Why a restore did not run. A busy checkout keeps the busy runs and the
-/// alternative structured so a caller can offer it. Flattening it into a
-/// [`HandoffError`] keeps only text.
-#[derive(Debug)]
+#[derive(Debug, thiserror::Error)]
 pub enum RestoreError {
-    Busy(CheckoutBusy),
-    Refused(HandoffError),
-}
-
-impl From<HandoffError> for RestoreError {
-    fn from(error: HandoffError) -> Self {
-        Self::Refused(error)
-    }
+    #[error(transparent)]
+    Busy(#[from] CheckoutBusy),
+    #[error(transparent)]
+    Refused(#[from] HandoffError),
 }
 
 impl From<RestoreError> for HandoffError {
@@ -167,8 +160,6 @@ pub fn restore_pack(
     Ok(restore_pack_except(pack, target, policy, None)?)
 }
 
-/// Restore a pack unless another run uses the checkout. `except_run` is the run
-/// that owns the conversation being rewound: its own lease does not block.
 pub fn restore_pack_except(
     pack: &VerifiedPack,
     target: &RestoreTarget,
@@ -176,8 +167,8 @@ pub fn restore_pack_except(
     except_run: Option<&str>,
 ) -> Result<RestoreReceipt, RestoreError> {
     let manifest = pack.manifest();
-    manifest.validate().map_err(RestoreError::Refused)?;
-    pack.verify().map_err(RestoreError::Refused)?;
+    manifest.validate()?;
+    pack.verify()?;
     let checkout = match target {
         RestoreTarget::FreshWorktree { path, .. } => path.as_path(),
         RestoreTarget::InPlace { worktree, .. } => worktree.as_path(),
@@ -188,10 +179,9 @@ pub fn restore_pack_except(
     }
     .map_err(|error| match error {
         CheckpointError::Busy(busy) => RestoreError::Busy(busy),
-        other => RestoreError::Refused(HandoffError::new(
-            HandoffRefusal::Failed,
-            other.to_string(),
-        )),
+        other => {
+            RestoreError::Refused(HandoffError::new(HandoffRefusal::Failed, other.to_string()))
+        }
     })?;
     restore_reserved(pack, target, policy).map_err(RestoreError::Refused)
 }

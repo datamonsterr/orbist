@@ -2,7 +2,7 @@ use std::{
     collections::HashMap,
     io::{self, BufRead, BufReader, Write},
     path::{Path, PathBuf},
-    process::{Child, ChildStdin, Command, Stdio},
+    process::{ChildStdin, Command, Stdio},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -13,6 +13,7 @@ use std::{
 };
 
 use orbist_fleet::checkpoint::checkout::{Reservation, Wait};
+use process_wrap::std::{ChildWrapper, CommandWrap};
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
@@ -510,15 +511,12 @@ pub struct CutOff {
     pub resets_at: Option<u64>,
 }
 
-// Only recognize recorded provider failures. A mention of auth or limits in
-// arbitrary provider text is insufficient to exhaust an account.
 fn failure(harness: Harness, error: &Value, message: &str) -> DriveError {
     let pool = match harness {
         Harness::Claude if message == "Not logged in · Please run /login" => "claude",
         Harness::Antigravity if error["code"] == -32000 && message == "Authentication required" => {
             "antigravity"
         }
-        // Codex and Pi recordings contain no documented cut-off signal; explicit unknown mapping.
         Harness::Codex | Harness::Pi => return DriveError::Refused(message.to_owned()),
         _ => return DriveError::Refused(message.to_owned()),
     };
@@ -804,19 +802,14 @@ const SILENCE: Duration = Duration::from_secs(600);
 const GLANCE: Duration = Duration::from_millis(200);
 
 pub struct Process {
-    child: Child,
+    child: Box<dyn ChildWrapper>,
     input: ChildStdin,
     output: Receiver<Value>,
     stop: Arc<AtomicBool>,
-    // Declared last so the lease outlives the child: Drop kills the whole
-    // process group before the fields release it.
     checkout: Reservation,
 }
 
 impl Process {
-    /// Start the agent in `directory` once no restore holds the checkout.
-    /// `run` names the lease, so a restore can report who is busy. The wait
-    /// for a restore polls `stop` and ends with `WouldBlock` when it runs out.
     pub fn spawn(
         launch: &NativeLaunch,
         programs: &Programs,
@@ -838,13 +831,14 @@ impl Process {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null());
-        // Its own group lets Drop reach the helpers the agent starts.
+        let mut command = CommandWrap::from(command);
         #[cfg(unix)]
-        std::os::unix::process::CommandExt::process_group(&mut command, 0);
+        command.wrap(process_wrap::std::ProcessGroup::leader());
+        #[cfg(windows)]
+        command.wrap(process_wrap::std::JobObject);
         let mut child = command.spawn()?;
-        let (Some(input), Some(output)) = (child.stdin.take(), child.stdout.take()) else {
+        let (Some(input), Some(output)) = (child.stdin().take(), child.stdout().take()) else {
             drop(child.kill());
-            drop(child.wait());
             return Err(io::Error::from(io::ErrorKind::BrokenPipe));
         };
         let (messages, received) = channel();
@@ -864,7 +858,6 @@ impl Process {
         })
     }
 
-    /// Why the checkout guard covers only this process, if it does.
     #[must_use]
     pub fn guard_degraded(&self) -> Option<&str> {
         self.checkout.degraded()
@@ -900,32 +893,10 @@ impl Wire for Process {
 
 impl Drop for Process {
     fn drop(&mut self) {
-        kill_group(&mut self.child);
-        drop(self.child.wait());
+        if self.child.kill().is_err() {
+            drop(self.child.wait());
+        }
     }
-}
-
-/// Kill the agent and everything it started before the lease is released.
-fn kill_group(child: &mut Child) {
-    #[cfg(unix)]
-    if let Some(group) = i32::try_from(child.id())
-        .ok()
-        .and_then(rustix::process::Pid::from_raw)
-    {
-        drop(rustix::process::kill_process_group(
-            group,
-            rustix::process::Signal::KILL,
-        ));
-    }
-    #[cfg(windows)]
-    drop(
-        Command::new("taskkill")
-            .args(["/F", "/T", "/PID", &child.id().to_string()])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status(),
-    );
-    drop(child.kill());
 }
 
 #[must_use]
@@ -1105,7 +1076,6 @@ mod cutoff_tests {
             ));
         }
 
-        // Codex handshake errors must use Harness::Codex, not Antigravity's mapping.
         let mut codex_wire = Script(VecDeque::from([json!({
             "jsonrpc": "2.0",
             "id": 1,
@@ -1119,7 +1089,6 @@ mod cutoff_tests {
         );
         assert!(matches!(codex_err, Err(DriveError::Refused(_))));
 
-        // Pi error responses must not cut off even when mirroring Claude's recorded text.
         let mut pi_wire = Script(VecDeque::from([json!({
             "type": "response",
             "id": "state",

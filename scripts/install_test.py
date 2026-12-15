@@ -113,12 +113,18 @@ class CleanHost(Installer):
             declined = subprocess.run(**command, input="n\n", capture_output=True, text=True, timeout=60)
         else:
             import pty
+            import termios
+
             master, slave = pty.openpty()
-            # Cleanups run in reverse. Disconnect before Darwin drains unread echo.
             self.addCleanup(os.close, slave)
             self.addCleanup(os.close, master)
+            # Darwin can block draining unread echo while the child exits.
+            attrs = termios.tcgetattr(slave)
+            attrs[3] &= ~(termios.ECHO | termios.ECHONL)
+            termios.tcsetattr(slave, termios.TCSANOW, attrs)
             os.write(master, b"n\n")
             declined = subprocess.run(**command, stdin=slave, capture_output=True, text=True, timeout=60)
+            self.assertIn("Install or replace Orbist?", declined.stdout)
         self.assertNotEqual(declined.returncode, 0, declined)
         self.assertIn("Cancelled", declined.stderr)
         self.assertFalse(self.prefix.exists())

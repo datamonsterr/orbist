@@ -99,6 +99,10 @@ pub(super) fn spawn_native(
     if let Some(text) = &instructions {
         launch = launch.instructed(harness, text);
     }
+    launch.run_id = Some(format!(
+        "{}/{}",
+        order.attempt.task_id.0, order.attempt.attempt_id.0
+    ));
     let mut process = Process::spawn(&launch, programs, workspace)?;
     let pid = process.id();
     let stop = Arc::new(AtomicBool::new(false));

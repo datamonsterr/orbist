@@ -162,3 +162,71 @@ fn a_restored_repository_keeps_the_staged_content() {
         "edited again"
     );
 }
+
+#[test]
+fn checkpoint_folder_turns_refuse_restore_before_writing() {
+    use orbist_fleet::checkpoint::{
+        CheckpointError,
+        checkout::{Alternative, Reservation},
+    };
+    let folder = scratch("busy-folder");
+    write(&folder, "note", "before");
+    let mut copy = store("busy-copy");
+    capture(&folder, evidence(), &mut copy, 1).unwrap();
+    let mut saved = Checkpoint::latest(&copy, &AttemptId("1".into()))
+        .unwrap()
+        .unwrap();
+    write(&folder, "note", "after");
+    let first = Reservation::turn(&folder, "alpha").unwrap();
+    let second = Reservation::turn(&folder.join("."), "beta").unwrap();
+    let CheckpointError::Busy(busy) = restore(&copy, &saved, &folder).unwrap_err() else {
+        panic!("expected busy checkout");
+    };
+    assert_eq!(busy.runs, ["alpha", "beta"]);
+    assert_eq!(busy.alternative, Alternative::RewindConversationOnly);
+    assert_eq!(fs::read_to_string(folder.join("note")).unwrap(), "after");
+    drop((first, second));
+
+    saved.files.insert("note".into(), "missing".into());
+    assert!(matches!(
+        restore(&copy, &saved, &folder),
+        Err(CheckpointError::Invalid(_))
+    ));
+    let _retry = Reservation::restore(&folder).unwrap();
+}
+
+#[test]
+fn checkpoint_turn_waits_for_restore_and_reclaims_crashed_owner() {
+    use orbist_fleet::checkpoint::checkout::Reservation;
+    use std::{process::Command, sync::mpsc, thread, time::Duration};
+    const CHILD: &str = "ORBIST_TEST_RESTORE_PATH";
+    if let Some(path) = std::env::var_os(CHILD) {
+        let _owner = Reservation::restore(Path::new(&path)).unwrap();
+        std::process::exit(17);
+    }
+    let folder = scratch("crashed-restore");
+    let status = Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "checkpoint_turn_waits_for_restore_and_reclaims_crashed_owner",
+        ])
+        .env(CHILD, &folder)
+        .status()
+        .unwrap();
+    assert_eq!(status.code(), Some(17));
+    let owner = Reservation::restore(&folder).unwrap();
+    let (tx, rx) = mpsc::channel();
+    let worker = thread::spawn(move || {
+        tx.send(false).unwrap();
+        let _turn = Reservation::turn(&folder, "next").unwrap();
+        tx.send(true).unwrap();
+    });
+    assert!(!rx.recv().unwrap());
+    assert_eq!(
+        rx.recv_timeout(Duration::from_millis(100)),
+        Err(mpsc::RecvTimeoutError::Timeout)
+    );
+    drop(owner);
+    assert!(rx.recv_timeout(Duration::from_secs(5)).unwrap());
+    worker.join().unwrap();
+}

@@ -1,3 +1,4 @@
+pub mod checkout;
 pub mod handoff;
 
 use std::{
@@ -32,6 +33,8 @@ const CACHES: &[&str] = &[
 
 #[derive(Debug, thiserror::Error)]
 pub enum CheckpointError {
+    #[error(transparent)]
+    Busy(#[from] checkout::CheckoutBusy),
     #[error(transparent)]
     Io(#[from] io::Error),
     #[error(transparent)]
@@ -350,6 +353,15 @@ pub fn capture(
 }
 
 pub fn restore(
+    source: &impl Durable,
+    checkpoint: &Checkpoint,
+    destination: &Path,
+) -> Result<(), CheckpointError> {
+    let _reservation = checkout::Reservation::restore(destination)?;
+    restore_reserved(source, checkpoint, destination)
+}
+
+pub(crate) fn restore_reserved(
     source: &impl Durable,
     checkpoint: &Checkpoint,
     destination: &Path,

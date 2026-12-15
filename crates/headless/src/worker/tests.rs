@@ -11,6 +11,7 @@ use std::{
 
 use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
 use orbist_engine::{execution::Programs, work::repository_identity};
+use orbist_fleet::checkpoint::{CheckpointError, checkout::Reservation};
 use orbist_fleet::{Coordinator, Device, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport};
 use orbist_protocol::{
@@ -483,9 +484,18 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
     assert_eq!(started.report.status, Status::Started);
     ack(&mut worker, &mut device, &first, 1)?;
 
+    let workspace = worker.runs[&first]
+        .workspace
+        .clone()
+        .ok_or("missing workspace")?;
+    assert!(matches!(
+        Reservation::restore(&workspace),
+        Err(CheckpointError::Busy(busy)) if busy.runs == ["ORB-52/1"]
+    ));
     receive_batch(&mut worker, &mut device, None, vec![first.clone()])?;
     let cancelled = wait_for_event(&mut worker, &mut device, 1100)?;
     assert_eq!(cancelled.report.status, Status::Cancelled);
+    drop(Reservation::restore(&workspace)?);
     assert!(matches!(
         device.attempt(&first),
         Some(AttemptState::Failed { .. })

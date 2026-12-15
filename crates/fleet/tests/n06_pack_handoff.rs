@@ -190,15 +190,15 @@ fn quarantine_count(repo: &Path) -> TestResult<usize> {
 #[test]
 fn preserves_unpushed_staged_split_unstaged_untracked_and_blocks_hooks() -> TestResult {
     let fx = RepoFixture::new("pack-full")?;
+    write_file(&fx.src.join("ahead.txt"), b"unpushed commit\n")?;
+    run_git(&fx.src, &["add", "ahead.txt"])?;
+    run_git(&fx.src, &["commit", "-qm", "unpushed one"])?;
+
     #[cfg(unix)]
     {
         arm_hooks(&fx.src, &fx.markers, "src")?;
         arm_hooks(&fx.dst, &fx.markers, "dst")?;
     }
-
-    write_file(&fx.src.join("ahead.txt"), b"unpushed commit\n")?;
-    run_git(&fx.src, &["add", "ahead.txt"])?;
-    run_git(&fx.src, &["commit", "-qm", "unpushed one"])?;
 
     write_file(&fx.src.join("tracked.txt"), b"staged version\n")?;
     run_git(&fx.src, &["add", "tracked.txt"])?;
@@ -634,5 +634,56 @@ fn export_survives_restart_and_rejects_stale_or_modified_chunks() -> TestResult 
         .is_err()
     );
     assert!(!fx.staging.join(id).exists());
+    Ok(())
+}
+
+#[test]
+fn checkpoint_switch_checks_canonical_checkout_and_allows_linked_worktree() -> TestResult {
+    use orbist_fleet::checkpoint::checkout::Reservation;
+    let fx = RepoFixture::new("busy-switch")?;
+    let policy = SensitivePathPolicy::default();
+    let offer = capture_pack(&CaptureRequest {
+        source: &fx.src,
+        destination_haves: &fx.haves()?,
+        transcript: &[],
+        policy: &policy,
+    })?;
+    let pack = fx.transfer(&offer)?;
+    let target = RestoreTarget::InPlace {
+        worktree: fx.dst.clone(),
+        branch: "handoff/busy".into(),
+    };
+    fs::create_dir(fx.dst.join("nested"))?;
+    #[cfg(unix)]
+    let alias = {
+        let path = fx.root.join("alias");
+        std::os::unix::fs::symlink(&fx.dst, &path)?;
+        path
+    };
+    #[cfg(not(unix))]
+    let alias = fx.dst.clone();
+    let turn = Reservation::turn(&alias.join("nested/../nested"), "task-42")?;
+    let refusal = restore_pack(&pack, &target, &policy)
+        .err()
+        .ok_or("expected busy")?;
+    assert_eq!(refusal.refusal, HandoffRefusal::WorkspaceBusy);
+    assert!(refusal.detail.contains("task-42"));
+    assert!(
+        refusal
+            .detail
+            .contains("rewind the conversation without restoring files")
+    );
+    assert_eq!(run_git(&fx.dst, &["branch", "--show-current"])?, "main");
+    drop(turn);
+    run_git(
+        &fx.dst,
+        &["worktree", "add", "--detach", "../other", "HEAD"],
+    )?;
+    let _other = Reservation::turn(&fx.dst.join("../other"), "task-43")?;
+    restore_pack(&pack, &target, &policy)?;
+    assert_eq!(
+        run_git(&fx.dst, &["branch", "--show-current"])?,
+        "handoff/busy"
+    );
     Ok(())
 }

@@ -9,6 +9,8 @@ use orbist_remote::handoff::{
 };
 use serde::{Deserialize, Serialize};
 
+use crate::checkpoint::{CheckpointError, checkout::Reservation};
+
 use super::hardening::{GitOptions, GitRunner, Hardened, harden, refuse_includes_inside};
 use super::validate::{DiffEntry, check_range, check_symlinks, parse_diff};
 use super::{commit_exists, git_answer, invalid, single_line};
@@ -148,6 +150,17 @@ pub fn restore_pack(
             (worktree.as_path(), branch.as_str(), worktree.as_path())
         }
     };
+    let _reservation = match target {
+        RestoreTarget::FreshWorktree { .. } => Reservation::tree(checkout),
+        RestoreTarget::InPlace { .. } => Reservation::restore(checkout),
+    }
+    .map_err(|error| {
+        let refusal = match error {
+            CheckpointError::Busy(_) => HandoffRefusal::WorkspaceBusy,
+            _ => HandoffRefusal::Failed,
+        };
+        HandoffError::new(refusal, error.to_string())
+    })?;
     let hardened = harden(cwd, &[])?;
     let run = &hardened.run;
     ensure_git_destination(run, cwd, target)?;

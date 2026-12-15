@@ -12,6 +12,7 @@ use std::{
     time::{Duration, Instant},
 };
 
+use orbist_fleet::checkpoint::checkout::Reservation;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Value, json};
 
@@ -34,6 +35,7 @@ const INHERITED_CREDENTIALS: [&str; 12] = [
 
 #[derive(Debug, Clone)]
 pub struct NativeLaunch {
+    pub run_id: Option<String>,
     pub program: &'static str,
     pub arguments: Vec<String>,
     pub environment: Vec<(&'static str, String)>,
@@ -105,6 +107,11 @@ impl ToolServer {
 
 impl NativeLaunch {
     pub fn serve(&mut self, harness: Harness, server: &ToolServer) {
+        self.run_id = server
+            .arguments
+            .windows(2)
+            .rfind(|args| args[0] == "--agent")
+            .map(|args| args[1].clone());
         match harness {
             Harness::Claude => {
                 let mut servers = serde_json::Map::new();
@@ -245,6 +252,7 @@ pub fn native_launch(harness: Harness, root: &Path) -> Option<NativeLaunch> {
         _ => Vec::new(),
     };
     Some(NativeLaunch {
+        run_id: None,
         program,
         arguments: arguments
             .iter()
@@ -759,6 +767,7 @@ const SILENCE: Duration = Duration::from_secs(600);
 const GLANCE: Duration = Duration::from_millis(200);
 
 pub struct Process {
+    _checkout: Reservation,
     child: Child,
     input: ChildStdin,
     output: Receiver<Value>,
@@ -767,6 +776,10 @@ pub struct Process {
 
 impl Process {
     pub fn spawn(launch: &NativeLaunch, programs: &Programs, directory: &Path) -> io::Result<Self> {
+        let checkout = Reservation::turn(
+            directory,
+            launch.run_id.as_deref().unwrap_or(launch.program),
+        )?;
         let mut child = launch
             .command(programs)?
             .current_dir(directory)
@@ -786,6 +799,7 @@ impl Process {
                 .try_for_each(|message| messages.send(message))
         });
         Ok(Self {
+            _checkout: checkout,
             child,
             input,
             output: received,

@@ -412,6 +412,7 @@ fn served(harness: Harness) -> Vec<String> {
     let mut launch = native_launch(harness, Path::new("/roots/d"));
     if let Some(launch) = &mut launch {
         launch.serve(harness, &actions());
+        assert_eq!(launch.run_id.as_deref(), Some("t1"));
     }
     launch.map_or_else(Vec::new, |launch| launch.arguments)
 }

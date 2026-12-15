@@ -962,10 +962,14 @@ fn decide(
     } = choices(journal, launch, &demand, &wanted, ranked, &eligible)?;
     let tied = leaders(&offers);
     let ids: Vec<&str> = tied.iter().map(|pick| pick.id).collect();
-    let subject =
-        serde_json::to_string(&(launch.task, &wanted, &demand)).map_err(ReplicaError::from)?;
-    let revision = policy_revision(journal, POLICY)?;
-    let chosen = judge(journal, small, &subject, revision, &ids)?;
+    let chosen = if small.legacy_worker_judgment() {
+        let subject =
+            serde_json::to_string(&(launch.task, &wanted, &demand)).map_err(ReplicaError::from)?;
+        let revision = policy_revision(journal, POLICY)?;
+        judge(journal, small, &subject, revision, &ids)?
+    } else {
+        ids.first().copied()
+    };
     let Some(pick) = tied.into_iter().find(|pick| Some(pick.id) == chosen) else {
         return Err(refusal.unwrap_or(Blocked::Held(HoldReason::NoWorkers)));
     };

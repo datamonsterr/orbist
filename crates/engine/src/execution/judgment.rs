@@ -6,6 +6,10 @@ use crate::{journal, work::spec_digest};
 pub mod provider;
 
 pub trait Judge {
+    fn legacy_worker_judgment(&self) -> bool {
+        true
+    }
+
     fn cache_scope(&self) -> Option<String> {
         None
     }

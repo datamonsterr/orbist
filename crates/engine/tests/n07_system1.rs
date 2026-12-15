@@ -219,3 +219,64 @@ fn reclaim_expired_spill_before_enforcing_quota() -> Result<(), Box<dyn std::err
     assert!(!dir.path().join(handle.ok_or("missing")?.0).exists());
     Ok(())
 }
+
+#[test]
+fn never_send_worker_ties_to_the_chain() {
+    use orbist_engine::execution::{Launch, Machine, Station, route};
+    use std::{
+        cell::Cell,
+        collections::{BTreeMap, BTreeSet},
+    };
+    let mut r = rig(Permission::Allow);
+    let home = orbist_fleet::Coordinator::new(r.home.0.clone(), ([127, 0, 0, 1], 1).into());
+    let station = |id| Station {
+        machine: Machine {
+            id,
+            grants: BTreeSet::new(),
+            signed_in: BTreeSet::new(),
+            applied: BTreeMap::new(),
+            unsupported: BTreeSet::new(),
+        },
+        peer: home.identity(),
+        online: true,
+    };
+    let launch = Launch {
+        task: "t",
+        needs: &[],
+        portable: &BTreeSet::new(),
+        pinned: None,
+        now: 0,
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut db = orbist_store::Store::open(&dir.path().join("db")).unwrap();
+    let mut wire = Wire {
+        clock: &Cell::new(0),
+        home: &r.home,
+        calls: vec![],
+        responses: vec![Ok(json!({"answer":{"choice":"right"}})); 3],
+        revoke: false,
+    };
+    let mut chain = Chain {
+        journal: &mut r.journal,
+        home: &r.home,
+        context: &r.scope,
+        config: &r.config,
+        bindings: &r.bindings,
+        authorize: &|_, _| Ok(()),
+        vault: &r.keys,
+        scrubber: &r.scrubber,
+        transport: &mut wire,
+        remaining_ms: &|| 1500,
+        record: &mut |_| {},
+    };
+    let picked = route(
+        &mut db,
+        &home,
+        &launch,
+        &[station("right"), station("left")],
+        &mut chain,
+    )
+    .unwrap();
+    assert_eq!(wire.calls, vec![]);
+    assert_eq!(picked.machine, "left");
+}

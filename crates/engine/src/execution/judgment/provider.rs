@@ -253,6 +253,10 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
 }
 
 impl<J: Durable, A: Authority> Judge for Chain<'_, J, A> {
+    fn legacy_worker_judgment(&self) -> bool {
+        false
+    }
+
     fn cache_scope(&self) -> Option<String> {
         let c = self.context;
         Some(spec_digest(

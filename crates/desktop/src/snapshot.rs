@@ -157,6 +157,15 @@ fn state(name: &str) -> anyhow::Result<State> {
             }),
             ..main_state()
         },
+        "service-retry-confirm" => State {
+            workspace: FixtureWorkspace::every_state().with_service(ServiceNotice {
+                text: String::new(),
+                retry: true,
+                pauses: vec!["payments-api".to_owned(), "release-notes".to_owned()],
+            }),
+            prepare: Some(|shell, _, cx| shell.retry_service(cx)),
+            ..main_state()
+        },
         "main-reduced-motion" => State {
             motion: Motion::Live,
             reduce_motion: true,

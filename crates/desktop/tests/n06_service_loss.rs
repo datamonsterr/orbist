@@ -285,7 +285,8 @@ fn retrying_with_work_running_asks_first_and_says_what_pauses(cx: &mut TestAppCo
     assert!(!common::seen(cx, pauses));
     assert_eq!(services.started(), 1);
 
-    common::click(cx, "Retry");
-    common::click(cx, "Pause and retry");
+    common::press(cx, "alt-r");
+    common::assert_seen(cx, &[pauses]);
+    common::press(cx, "alt-r");
     until(&shell, cx, |_| services.started() == 2);
 }

@@ -4,14 +4,14 @@ use gpui::{
 };
 use gpui_component::input::Input;
 
-use super::Shell;
 use super::common::mark;
 use super::common::{button, control, dot, heading, heading_in, icon, keycap, mono, size_of};
 use super::draw::tesseract;
 use super::stage::{crew_pod, glow, state_color};
 use super::stages;
+use super::{RETRY_KEY, Shell};
 use crate::cues::Cue;
-use crate::keys::{Command, labelled};
+use crate::keys::{Command, keycap_for, labelled};
 use crate::model::{CrewState, Crewmate, Event};
 use crate::session::{Overlay, Panel, Stage};
 use crate::theme;
@@ -468,16 +468,19 @@ fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
             .text_color(theme::ember())
             .child(label)
     };
+    let cap = || keycap(keycap_for(RETRY_KEY));
     let retry = cx.listener(|shell, _, _, cx| shell.retry_service(cx));
     if !asking {
         return vec![
             action("retry-service", tr!("Retry"))
+                .child(cap())
                 .on_click(retry)
                 .into_any_element(),
         ];
     }
     vec![
         action("confirm-retry", tr!("Pause and retry"))
+            .child(cap())
             .on_click(retry)
             .into_any_element(),
         action("keep-running", tr!("Keep running"))
@@ -548,7 +551,8 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .absolute()
             .right(px(72.0))
             .bottom(px(44.0))
-            .p(px(12.0))
+            .px(px(10.0))
+            .py(px(8.0))
             .rounded(px(12.0))
             .border_1()
             .border_color(theme::hairline_strong())

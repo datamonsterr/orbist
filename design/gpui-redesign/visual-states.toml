@@ -496,3 +496,16 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
+name = "service-retry-confirm"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-ServiceConfirm.dc.html"
+width = 1440
+height = 900
+props = {showKey=false}
+state = {sel=""}

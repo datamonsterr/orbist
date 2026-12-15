@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
+Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
 
 1. Whole card, Notes board and design.md Notes: result title, mono subtitle, Ready to merge tick chip, verdict line, four stat cells with bars, file rows with add/remove bars, three icon-led claims, No answer needed and a single Got it on Enter. Matches board. Severity: none.
 2. File rows show one chevron only and no inline diff; detail sits behind a More disclosure; board lists directory prefixes and expands project.pbxproj to a diff. Severity: minor.

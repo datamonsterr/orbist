@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 84
 Majors: 0
-Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
+Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
 
 1. Frame (Stg-Stack conversation: view pill and Everything/Cards pill in the card): both present, Everything/Cards top-right with Esc; view switch has Alt keycaps. None.
 2. Thread (board: right user bubble, first-mate line with mark, card rows with state in mono, Reply field): all present; rows distinguished by hexagon, warning triangle and file icon. None.

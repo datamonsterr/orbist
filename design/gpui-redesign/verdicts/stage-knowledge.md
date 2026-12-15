@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
+Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
 
 1. Graph (board: many unlabelled wire dots and ring nodes): six labelled nodes, no unlabelled dots, sparser; lit cyan node with cyan edges matches. Minor.
 2. Header (board: boxed project control "All projects", count "4 directions . 16 concepts"): capture shows "Orbist" with folder and chevron; sample data. Minor.

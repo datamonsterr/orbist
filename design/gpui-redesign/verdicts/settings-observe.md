@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
+Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
 
 1. Page width (board: wider column nearer the tab column): capture column starts further right. Minor.
 2. Detail header (board: quiet grey token counts): 41k in and 9.8k out in bright white. Minor.

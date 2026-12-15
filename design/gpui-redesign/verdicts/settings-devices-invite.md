@@ -1,20 +1,17 @@
 # settings-devices-invite
 
-Verdict: pass
-Score: 91
-Majors: 0
-Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
+Verdict: fail
+Score: 62
+Majors: 1
+Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
 
-Judged mainly against design.md Settings and Devices (invite tile: QR, minutes left, every reachable address, Copy link Alt+C, New code Alt+N, Revoke Alt+X in lava) and against settings-devices. The board is worker-drawn.
+Judged mainly against design.md Settings > Devices (invite tile: QR, minutes left, addresses, Copy link Alt+C, New code Alt+N, Revoke Alt+X in lava) and settings-devices. The board is worker-drawn.
 
-Previous verdict items:
-- Item 2 (single address): the tile lists the addresses the service reports; sample data has one (100.64.0.1:47624) in JetBrains Mono, so plural listing cannot be seen here. Not verifiable, not a defect. Severity: none.
-- Item 3 (Revoke neutral): fixed. Revoke is lava text with an Alt+X keycap. Severity: none.
-- Item 4 (no keycaps): fixed. Copy link Alt+C, New code Alt+N and Revoke Alt+X all carry keycaps in mono, matching design.md Devices. Severity: none.
-- Item 5 (tile height): still present. The Add a computer tile stretches to the invite tile height with its label centred; consistent with other Settings tiles. Severity: minor.
-- Item 6 (device menu): still sits just above the "Add a phone" title without overlapping it (the board overlaps); menu rows have leading icons the board lacks. Severity: minor.
-
-1. Add a phone tile (right half, below device rows): QR, title in Space Grotesk, "Expires in 10 min" muted, address in mono, three buttons stacked in a column with Revoke on the third row. Board has the same stack. Present and correct. Severity: none.
-2. Add a phone tile: the QR is vertically centred while the text column is top-aligned and the button stack runs to the tile bottom; slight imbalance versus the board, which keeps the QR top-left. Severity: minor.
-3. Frame bottom: the taller invite pushes the Tailscale card below the 1580px frame, so the capture ends at its section label; the board shows the card. A frame-height effect of the tile growth, not a layout defect. Severity: minor.
-4. Page anatomy otherwise matches settings-devices: tab column with single accent Devices tab, update and stalled-move banners, first mates, topology figure, device rows, connections list. Hairlines, void and ember/lava tokens correct, sentence case, no emoji. Severity: none.
+1. "Add a phone" tile, bottom right of the device section: the button stack (Copy link, New code, Revoke) is taller than the tile, so Revoke Alt+X sits outside the tile's bottom border, level with the "Connections from other devices" label. The tile has not grown to fit its content, and in the sibling capture the tile height is the same as the plain tile. The board draws the tile tall enough to contain all three buttons. Severity: major.
+2. Same tile: the device row menu overlaps the tile and covers the title ("Add a ph...") and "Expires in..." text; the board overlaps the tile less and keeps the title legible. Menu positioning probably follows the open row, but the title and expiry are unreadable in the capture. Severity: minor.
+3. Same tile: the address 100.64.0.1:47624 is in JetBrains Mono and Alt keycaps are in mono; Revoke is lava with Alt+X. Previous items 3 and 4 (Revoke neutral, no keycaps) remain fixed. Severity: none.
+4. Previous item 2 (single address): sample data has one address, so listing every address cannot be seen; not verifiable. Severity: none.
+5. Previous item 5 (tile height): worse than before; the sibling "Add a computer" tile is the shorter size and the invite tile is not stretched to its content (see item 1). Severity: covered by item 1.
+6. Previous item 6 (menu icons): fixed; menu rows have no leading icons, matching the board. The menu still lands on the invite tile rather than clear of it. Severity: minor.
+7. QR sits at the tile's left, vertically aligned to the stack's top, which matches the board. Severity: none.
+8. Rest of the page matches settings-devices; the update and stalled banners are absent from the board but sample-data differences. Tokens, hairlines, sentence case and no emoji are correct. Severity: none.

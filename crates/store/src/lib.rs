@@ -30,7 +30,7 @@ pub enum StoreError {
     Unconfirmed,
     #[error("the store is damaged: {0}. Check a known-good backup")]
     Damaged(String),
-    #[error(transparent)]
+    #[error("store I/O error: {0}. Check disk space, quotas and permissions before retrying")]
     Io(#[from] io::Error),
     #[error(
         "store database error: {0}. Check disk space and permissions or recover from a known-good backup"

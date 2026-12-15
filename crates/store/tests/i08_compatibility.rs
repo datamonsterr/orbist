@@ -56,6 +56,13 @@ fn skip_legacy_stores() -> Result {
             .collect::<std::io::Result<Vec<_>>>()
     };
     let before = snapshot()?;
+    #[cfg(target_os = "linux")]
+    let legacy = ["Firstmate", "Infinitary"].map(|name| dir.path().join(name).join("orbist.redb"));
+    #[cfg(target_os = "linux")]
+    for path in &legacy {
+        fs::File::open(path)?
+            .set_times(fs::FileTimes::new().set_accessed(std::time::UNIX_EPOCH))?;
+    }
     let fresh = Store::open(&dir.path().join("orbist.redb"))?;
     assert!(
         fresh
@@ -63,6 +70,10 @@ fn skip_legacy_stores() -> Result {
             .records
             .is_empty()
     );
+    #[cfg(target_os = "linux")]
+    for path in &legacy {
+        assert_eq!(fs::metadata(path)?.accessed()?, std::time::UNIX_EPOCH);
+    }
     assert_eq!(snapshot()?, before);
     Ok(())
 }
@@ -132,10 +143,34 @@ fn interrupt_migration() -> Result {
 
 #[test]
 fn protect_newer_store() -> Result {
+    #[cfg(target_os = "linux")]
+    if let Some(path) = std::env::var_os("ORBIST_LIMITED_STAGE") {
+        let error = Store::open_with(Path::new(&path), &[upgrade])
+            .err()
+            .ok_or("migration exceeded quota")?;
+        assert!(matches!(&error,StoreError::Io(io) if io.kind()==std::io::ErrorKind::FileTooLarge));
+        assert!(error.to_string().contains("disk space"));
+        return Ok(());
+    }
     let dir = tempdir()?;
     let path = dir.path().join("db");
     seed(&path)?;
     let before = fs::read(&path)?;
+    #[cfg(target_os = "linux")]
+    {
+        let status = Command::new("bash")
+            .args([
+                "-c",
+                r#"trap '' XFSZ && ulimit -f 1 && exec "$1" --exact protect_newer_store"#,
+                "limit",
+            ])
+            .arg(std::env::current_exe()?)
+            .env("ORBIST_LIMITED_STAGE", &path)
+            .output()?;
+        assert!(status.status.success(), "{status:?}");
+        assert_eq!(fs::read(&path)?, before);
+        fs::remove_file(dir.path().join("db.migrating"))?;
+    }
     fs::create_dir(dir.path().join("db.migrating"))?;
     assert!(matches!(
         Store::open_with(&path, &[upgrade]),

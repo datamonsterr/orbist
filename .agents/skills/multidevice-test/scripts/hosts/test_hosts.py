@@ -276,6 +276,65 @@ class TestNftRuleGeneration(unittest.TestCase):
         self.assertEqual(rules.strip(), f"delete table inet {lib.NFT_TABLE}")
         self.assertNotIn("flush ruleset", rules)
 
+    def test_container_netfault_script_ttl_interpolation_and_clear_verify(self) -> None:
+        mod = load_script_module("netfault")
+        scripts: list[str] = []
+
+        def fake_root_script(host: str, script: str, timeout: int = 60):
+            scripts.append(script)
+            return {
+                "exit_code": 0,
+                "stdout": "systemd-run:orbist-test-netfault-c3:120s\n" if "clear" not in script.splitlines()[0] else "cleared\n",
+                "stderr": "",
+            }
+
+        with (
+            mock.patch.object(lib, "check_sudo", return_value=(True, "")),
+            mock.patch.object(lib, "ssh_run_root_script", side_effect=fake_root_script),
+        ):
+            apply_res = mod._apply_container_fault("c3", "block-direct", None, 120)
+            clear_res = mod._apply_container_fault("c3", "clear", None, 600)
+
+        self.assertTrue(apply_res["ok"])
+        self.assertEqual(apply_res["ttl"], 120)
+        self.assertIsNone(apply_res["verified_clean"])
+        self.assertIn('ROLLBACK="systemd-run:${UNIT}:120s"', scripts[0])
+        self.assertNotIn("${ttl}", scripts[0])
+        self.assertIn('--on-active="120s"', scripts[0])
+        # Verify bash syntax of generated container fault script
+        syntax = subprocess.run(["bash", "-n"], input=scripts[0], text=True, capture_output=True, check=False)
+        self.assertEqual(syntax.returncode, 0, msg=syntax.stderr)
+
+        self.assertTrue(clear_res["ok"])
+        self.assertTrue(clear_res["verified_clean"])
+        self.assertIn(f"nft list table inet {lib.NFT_TABLE}", scripts[1])
+        self.assertIn("tc qdisc show dev eth0", scripts[1])
+        syntax_clear = subprocess.run(["bash", "-n"], input=scripts[1], text=True, capture_output=True, check=False)
+        self.assertEqual(syntax_clear.returncode, 0, msg=syntax_clear.stderr)
+
+    def test_real_netfault_clear_verifies_residue(self) -> None:
+        mod = load_script_module("netfault")
+        scripts: list[str] = []
+
+        def fake_root_script(host: str, script: str, timeout: int = 60):
+            scripts.append(script)
+            if script.startswith("id -u "):
+                return {"exit_code": 0, "stdout": "1005\n", "stderr": ""}
+            return {"exit_code": 0, "stdout": "cleared\n", "stderr": ""}
+
+        with (
+            mock.patch.object(lib, "check_sudo", return_value=(True, "")),
+            mock.patch.object(lib, "ssh_run_root_script", side_effect=fake_root_script),
+        ):
+            clear_res = mod._apply_real_fault("tophost", "clear", None, 600)
+
+        self.assertTrue(clear_res["ok"])
+        self.assertTrue(clear_res["verified_clean"])
+        self.assertIn(f"nft list table inet {lib.NFT_TABLE}", scripts[1])
+        self.assertIn('tc qdisc show dev "$IFACE"', scripts[1])
+        syntax = subprocess.run(["bash", "-n"], input=scripts[1], text=True, capture_output=True, check=False)
+        self.assertEqual(syntax.returncode, 0, msg=syntax.stderr)
+
 
 class TestRedaction(unittest.TestCase):
     def test_redacts_canaries_and_tokens(self) -> None:

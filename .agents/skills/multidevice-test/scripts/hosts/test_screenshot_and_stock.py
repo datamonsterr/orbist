@@ -117,7 +117,7 @@ class TestStockContainers(unittest.TestCase):
             self.assertIn(f"FROM {spec['base_image']}", content)
             self.assertIn("curl", content)
             self.assertIn("ca-certificates", content)
-            for forbidden in ("libxcb", "libxkb", "libX11", "libwayland", "tailscale"):
+            for forbidden in ("libxcb", "libxkb", "libX11", "libwayland", "tailscale", "python3"):
                 self.assertNotIn(forbidden, content)
 
 

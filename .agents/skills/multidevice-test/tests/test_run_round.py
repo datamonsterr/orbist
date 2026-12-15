@@ -277,3 +277,145 @@ class RoundTests(unittest.TestCase):
         res_legacy = run_step(client, legacy_step, rot, context, {})
         self.assertEqual(res_legacy["status"], "pass")
         client.netfault.assert_called_once_with("c1", ["drop-peer", "172.18.0.3"], ttl=300)
+
+    def test_netfault_teardown_clears_after_failed_journey_and_aborts_on_leftover(self):
+        root = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(root / "scripts"))
+        from lib.hosts_client import HostCommandError
+        commands = {
+            "orbist": {"options": ["--snapshot"]},
+            "{headless}": {"options": ["--version"]},
+            "{headless} coordinator": {
+                "options": ["--node", "--name", "--state", "--bind", "--port", "--offer", "--pin"]
+            },
+            "{headless} worker": {
+                "options": ["--node", "--name", "--state", "--bind", "--port", "--pin", "--join", "--once"]
+            },
+            "{headless} remote-key": {"options": ["--state"]},
+        }
+
+        # Case 1: J03 fails right on block-direct-path; teardown STILL clears faulted host and J04 runs.
+        client = mock.Mock()
+        client.init.return_value = {
+            "hosts": [
+                {"name": "c1", "lan_ip": "172.18.0.2"},
+                {"name": "c2", "lan_ip": "172.18.0.3"},
+                {"name": "c3", "lan_ip": "172.18.0.4"},
+            ]
+        }
+        client.install.return_value = {"installed": ["orbist"]}
+        client.serve_release.return_value = {"manifest_url": "https://example/manifest.json"}
+        client.collect_logs.return_value = {"exit_code": 0, "ok": True}
+
+        def exec_ok(host, argv, timeout=None):
+            joined = " ".join(argv)
+            if "remote-key" in joined:
+                return {"exit_code": 0, "stdout": "A" * 40 + "\n", "stderr": ""}
+            if "python3 -c" in joined:
+                return {
+                    "exit_code": 0,
+                    "stdout": "__MDT_BG_PID__=101\noffer c3 tok_1\noffer c1 tok_2\noffer c2 tok_3\nlistening 172.18.0.2:14000\n",
+                    "stderr": "",
+                }
+            if "kill -TERM" in joined:
+                return {"exit_code": 0, "stdout": "", "stderr": ""}
+            return {"exit_code": 0, "stdout": "enrolled\n", "stderr": ""}
+
+        client.exec.side_effect = exec_ok
+
+        def netfault_fail_apply_then_clear(host, args, ttl=600):
+            if args == ["clear"]:
+                return {"ok": True, "verified_clean": True}
+            raise HostCommandError("apply failed", exit_code=1, stderr="boom", failure_class="infra")
+
+        client.netfault.side_effect = netfault_fail_apply_then_clear
+        result, _ = self.run_round(client, commands, "--only", "J03,J04")
+        clear_calls = [c for c in client.netfault.call_args_list if c.args[1] == ["clear"]]
+        self.assertGreaterEqual(len(clear_calls), 3)
+        self.assertTrue(any(j["id"] == "J04" for j in result["journeys"]))
+
+        # Case 2: Leftover fault on clear -> infra_error for the round and aborts before J04 / next rotation.
+        client2 = mock.Mock()
+        client2.init.return_value = client.init.return_value
+        client2.install.return_value = {"installed": ["orbist"]}
+        client2.serve_release.return_value = {"manifest_url": "https://example/manifest.json"}
+        client2.collect_logs.return_value = {"exit_code": 0, "ok": True}
+        client2.exec.side_effect = exec_ok
+
+        def netfault_leftover(host, args, ttl=600):
+            if args == ["clear"]:
+                raise HostCommandError(
+                    "leftover netfault residue on c3: nft:inet/orbist_test",
+                    exit_code=1,
+                    stderr="leftover netfault residue on c3: nft:inet/orbist_test",
+                    failure_class="infra",
+                )
+            return {"ok": True}
+
+        client2.netfault.side_effect = netfault_leftover
+        result2, _ = self.run_round(client2, commands, "--only", "J03,J04")
+        self.assertEqual(result2["overall_result"], "infra_error")
+        self.assertEqual([j["id"] for j in result2["journeys"]], ["J03"])
+        self.assertEqual(result2["journeys"][0]["status"], "infra_error")
+        self.assertEqual(result2["journeys"][0]["steps"][-1]["step_id"], "teardown-netfault")
+
+    def test_j08_and_j09_start_standby_and_witness_before_coordinator(self):
+        root = Path(__file__).resolve().parents[1]
+        j08 = json.loads((root / "journeys/J08-coordinator-failover.json").read_text(encoding="utf-8"))
+        j08_ids = [s["id"] for s in j08["steps"]]
+        self.assertLess(j08_ids.index("start-standby"), j08_ids.index("start-coordinator"))
+        self.assertLess(j08_ids.index("start-witness"), j08_ids.index("start-coordinator"))
+        for sid in ("start-standby", "start-witness"):
+            step = next(s for s in j08["steps"] if s["id"] == sid)
+            self.assertEqual(step["ready_regex"], "listening ")
+            self.assertEqual(step["expect"]["stdout_contains"], ["listening "])
+
+        j09 = json.loads((root / "journeys/J09-checkpoints-recovery.json").read_text(encoding="utf-8"))
+        j09_ids = [s["id"] for s in j09["steps"]]
+        self.assertLess(j09_ids.index("start-standby"), j09_ids.index("start-coordinator"))
+        j09_standby = next(s for s in j09["steps"] if s["id"] == "start-standby")
+        self.assertEqual(j09_standby["ready_regex"], "listening ")
+        self.assertEqual(j09_standby["expect"]["stdout_contains"], ["listening "])
+
+    def test_j01b_records_python3_product_candidate_without_blocking_other_journeys(self):
+        root = Path(__file__).resolve().parents[1]
+        sys.path.insert(0, str(root / "scripts"))
+        from lib.hosts_client import HostCommandError
+        commands = {
+            "orbist": {"options": ["--snapshot", "--version"]},
+            "{headless}": {"options": ["--version"]},
+            "{headless} service-unit": {"options": ["--help"]},
+        }
+        client = mock.Mock()
+        client.init.return_value = {"hosts": [{"name": "c1"}, {"name": "c2"}, {"name": "c3"}]}
+        client.serve_release.return_value = {"manifest_url": "https://example/manifest.json"}
+        client.collect_logs.return_value = {"exit_code": 0, "ok": True}
+
+        def install_side_effect(host, manifest_url, scp_dir=None):
+            if host in ("s1", "s2"):
+                raise HostCommandError(
+                    "Install Python 3 to read the manifest and archive.",
+                    exit_code=1,
+                    stderr="Install Python 3 to read the manifest and archive.",
+                    failure_class="product",
+                )
+            return {"installed": ["orbist"]}
+
+        client.install.side_effect = install_side_effect
+        client.exec.return_value = {"exit_code": 0, "stdout": "orbist 0.1.0\n\tlibc.so.6 => /lib/libc.so.6\n", "stderr": ""}
+
+        result, _ = self.run_round(client, commands, "--only", "J01b,J01")
+        # J01 still ran and passed across all 3 rotations
+        j01_runs = [j for j in result["journeys"] if j["id"] == "J01"]
+        self.assertEqual(len(j01_runs), 3)
+        self.assertTrue(all(j["status"] == "pass" for j in j01_runs))
+        # Deduplicated product finding candidate recorded for J01b
+        cand, = result["finding_candidates"]
+        self.assertEqual(cand["failure_class"], "product")
+        self.assertEqual(cand["case"], "N08")
+        self.assertTrue(cand["needs_decision"])
+        self.assertEqual(
+            cand["title"],
+            "install.sh requires Python 3 to parse the manifest; minimal servers lack it",
+        )
+        self.assertEqual(cand["journey_id"], "J01b")

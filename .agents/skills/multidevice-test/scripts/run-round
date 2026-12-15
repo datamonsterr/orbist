@@ -32,6 +32,7 @@ from lib.budgets import (  # noqa: E402
     FAILURE_PRODUCT,
     HUMAN_WAIT_SECONDS,
     GLIBC_ERROR,
+    INSTALL_PYTHON3_ERROR,
     classify_error,
     TierBudget,
 )
@@ -311,7 +312,94 @@ def _teardown_background(client: Any, bg_procs: list[dict[str, Any]]) -> None:
             _log(f"Background teardown warning on {host} (pid {pid}): {exc}")
 
 
-def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=None):
+def _teardown_netfaults(client: Any, faulted_hosts: list[str]) -> list[str]:
+    """Clear and verify no orbist_test nft table / tc qdisc remains on faulted hosts."""
+    errors: list[str] = []
+    for host in faulted_hosts:
+        try:
+            res = client.netfault(host, ["clear"])
+        except Exception as exc:  # noqa: BLE001
+            errors.append(f"netfault clear failed on {host}: {exc}")
+            continue
+        if not isinstance(res, dict) or not res.get("ok", True) or res.get("verified_clean") is False:
+            errors.append(f"leftover netfault residue on {host}: {res}")
+    return errors
+
+
+_INSTALL_PYTHON3_TITLE = "install.sh requires Python 3 to parse the manifest; minimal servers lack it"
+
+
+def _maybe_record_finding_candidate(
+    candidates: list[dict[str, Any]],
+    journey_id: str,
+    step: dict[str, Any],
+    sres: dict[str, Any],
+) -> bool:
+    """Record known install finding candidates; return True if non-blocking for other journeys."""
+    streams_text = "\n".join(
+        str(sres.get(field, "")) for field in ("stderr", "stdout", "reason") if sres.get(field)
+    )
+    if (
+        journey_id == "J01b"
+        and step.get("action") == "install"
+        and INSTALL_PYTHON3_ERROR.search(streams_text)
+    ):
+        sres["failure_class"] = FAILURE_PRODUCT
+        sres["status"] = "fail"
+        evidence = [
+            line
+            for field in ("stderr", "stdout")
+            for line in str(sres.get(field, "")).splitlines()
+            if INSTALL_PYTHON3_ERROR.search(line)
+        ]
+        if not evidence and sres.get("reason"):
+            evidence = [str(sres["reason"])]
+        if not any(
+            c.get("journey_id") == journey_id and c.get("title") == _INSTALL_PYTHON3_TITLE
+            for c in candidates
+        ):
+            candidates.append(
+                {
+                    "kind": "bug",
+                    "tags": ["install"],
+                    "failure_class": FAILURE_PRODUCT,
+                    "case": "N08",
+                    "needs_decision": True,
+                    "title": _INSTALL_PYTHON3_TITLE,
+                    "journey_id": journey_id,
+                    "host": sres["host"],
+                    "step_id": step["id"],
+                    "evidence": evidence,
+                }
+            )
+        return True
+
+    if sres.get("failure_class") == FAILURE_INFRA:
+        glibc_title = "Installed Orbist requires an unavailable GLIBC version"
+        if not any(c.get("title") == glibc_title for c in candidates):
+            evidence = [
+                line
+                for stream in ("stderr", "stdout")
+                for line in str(sres.get(stream, "")).splitlines()
+                if GLIBC_ERROR.search(line)
+            ]
+            if evidence:
+                candidates.append(
+                    {
+                        "kind": "bug",
+                        "tags": ["install"],
+                        "case": "N08",
+                        "title": glibc_title,
+                        "journey_id": journey_id,
+                        "host": sres["host"],
+                        "step_id": step["id"],
+                        "evidence": evidence,
+                    }
+                )
+    return False
+
+
+def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=None, faulted_hosts=None):
     action = step["action"]
     role = step.get("host", "coordinator")
     host = "phone" if action == "phone" else host_map.get(role, role)
@@ -397,6 +485,8 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
                 argv = ["hosts/netfault", host, *args]
                 if args and args[0] != "clear":
                     argv.extend(["--ttl", str(ttl)])
+                    if faulted_hosts is not None and host not in faulted_hosts:
+                        faulted_hosts.append(host)
                 result = client.netfault(host, args, ttl=ttl)
             elif action == "phone":
                 argv = ["hosts/phone", *argv]
@@ -760,6 +850,7 @@ def main(argv: list[str] | None = None) -> int:
     tiers_to_run = ["containers", "real"] if args.tier == "both" else [args.tier]
     journey_results: list[dict[str, Any]] = []
     budget_stop_reason: str | None = None
+    leftover_fault_error: str | None = None
     containers_passed = True
     candidates = []
 
@@ -877,6 +968,9 @@ def main(argv: list[str] | None = None) -> int:
                     **ports,
                 }
                 bg_procs: list[dict[str, Any]] = []
+                faulted_hosts: list[str] = []
+                netfault_errors: list[str] = []
+                non_blocking_candidate = False
                 try:
                     for step in p["_resolved_steps"]:
                         role = step.get("host", "coordinator")
@@ -886,47 +980,71 @@ def main(argv: list[str] | None = None) -> int:
                             "android" if host == "phone" else "unknown",
                         )
                         sres = _run_step(
-                            client, step, rot, context, headless_commands, bg_procs=bg_procs
+                            client,
+                            step,
+                            rot,
+                            context,
+                            headless_commands,
+                            bg_procs=bg_procs,
+                            faulted_hosts=faulted_hosts,
                         )
                         step_results.append(sres)
                         if sres["status"] != "pass":
+                            non_blocking_candidate = _maybe_record_finding_candidate(
+                                candidates, p["id"], step, sres
+                            )
                             journey_status = sres["status"]
                             if sres.get("failure_class") == FAILURE_PRODUCT:
                                 budget.record_failure(p["id"], step["id"], sres["reason"])
-                            elif not candidates and sres.get("failure_class") == FAILURE_INFRA:
-                                evidence = [
-                                    line for stream in ("stderr", "stdout")
-                                    for line in sres.get(stream, "").splitlines()
-                                    if GLIBC_ERROR.search(line)
-                                ]
-                                if evidence:
-                                    candidates.append({
-                                        "kind": "bug", "tags": ["install"], "case": "N08",
-                                        "title": "Installed Orbist requires an unavailable GLIBC version",
-                                        "journey_id": p["id"], "host": sres["host"],
-                                        "step_id": step["id"], "evidence": evidence,
-                                    })
                             break
                 finally:
                     if bg_procs:
                         _teardown_background(client, bg_procs)
+                    if faulted_hosts:
+                        netfault_errors = _teardown_netfaults(client, faulted_hosts)
 
-                if journey_status in ("fail", "infra_error") and tier_name == "containers":
+                if netfault_errors:
+                    leftover_fault_error = "; ".join(netfault_errors)
+                    journey_status = "infra_error"
+                    non_blocking_candidate = False
+                    step_results.append(
+                        {
+                            "step_id": "teardown-netfault",
+                            "action": "netfault",
+                            "host": ",".join(faulted_hosts),
+                            "status": "infra_error",
+                            "failure_class": FAILURE_INFRA,
+                            "reason": leftover_fault_error,
+                        }
+                    )
+                    _log(
+                        f"Leftover netfault after {p['id']} ({rot['coordinator']}): "
+                        f"{leftover_fault_error}; aborting remaining journeys."
+                    )
+
+                if (
+                    journey_status in ("fail", "infra_error")
+                    and tier_name == "containers"
+                    and not non_blocking_candidate
+                ):
                     containers_passed = False
 
-                journey_results.append(
-                    {
-                        "id": p["id"],
-                        "title": p["title"],
-                        "spec_cases": p["spec_cases"],
-                        "tier": tier_name,
-                        "coordinator": rot["coordinator"],
-                        "status": journey_status,
-                        "summary": step_results[-1].get("reason", "ok") if step_results else "ok",
-                        "steps": step_results,
-                    }
-                )
-            if budget_stop_reason:
+                journey_entry: dict[str, Any] = {
+                    "id": p["id"],
+                    "title": p["title"],
+                    "spec_cases": p["spec_cases"],
+                    "tier": tier_name,
+                    "coordinator": rot["coordinator"],
+                    "status": journey_status,
+                    "summary": step_results[-1].get("reason", "ok") if step_results else "ok",
+                    "steps": step_results,
+                }
+                if netfault_errors:
+                    journey_entry["failure_class"] = FAILURE_INFRA
+                journey_results.append(journey_entry)
+                if leftover_fault_error:
+                    break
+            if budget_stop_reason or leftover_fault_error:
                 break
             attempted = [j for j in journey_results[rotation_start:] if j["steps"]]
             if rot == rotations[0] and _common_first_failure(attempted):
@@ -945,7 +1063,9 @@ def main(argv: list[str] | None = None) -> int:
             )
 
     statuses = {jr["status"] for jr in journey_results}
-    if "fail" in statuses:
+    if leftover_fault_error:
+        overall = "infra_error"
+    elif "fail" in statuses:
         overall = "fail"
     elif "infra_error" in statuses:
         overall = "infra_error"

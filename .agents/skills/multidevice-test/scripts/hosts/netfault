@@ -95,6 +95,17 @@ fi
 
 ACTION="{action}"
 if [ "$ACTION" = "clear" ]; then
+    LEFTOVER=""
+    if docker exec "$CNAME" nft list table inet {lib.NFT_TABLE} >/dev/null 2>&1; then
+        LEFTOVER="${{LEFTOVER}}nft:inet/{lib.NFT_TABLE} "
+    fi
+    if docker exec "$CNAME" tc qdisc show dev eth0 2>/dev/null | grep -q netem; then
+        LEFTOVER="${{LEFTOVER}}tc:netem(eth0) "
+    fi
+    if [ -n "$LEFTOVER" ]; then
+        echo "leftover netfault residue on {host}: $LEFTOVER" >&2
+        exit 1
+    fi
     echo "cleared"
     exit 0
 fi
@@ -108,7 +119,7 @@ fi
 # Schedule auto-rollback on tophost
 if command -v systemd-run >/dev/null 2>&1; then
     systemd-run --unit="$UNIT" --on-active="{ttl}s" -- /bin/sh -c "{clear_cmd}" >/dev/null
-    ROLLBACK="systemd-run:${{UNIT}}:${{ttl}}s"
+    ROLLBACK="systemd-run:${{UNIT}}:{ttl}s"
 else
     nohup /bin/sh -c "sleep {ttl}; {clear_cmd}" >/dev/null 2>&1 &
     ROLLBACK="nohup-sleep:{ttl}s"
@@ -130,6 +141,7 @@ echo "$ROLLBACK"
         "value": value,
         "ttl": None if action == "clear" else ttl,
         "rollback": None if action == "clear" else rollback,
+        "verified_clean": True if action == "clear" else None,
         "nft_rules": nft_rules or None,
     }
 
@@ -184,6 +196,17 @@ fi
 
 ACTION="{action}"
 if [ "$ACTION" = "clear" ]; then
+    LEFTOVER=""
+    if nft list table inet {lib.NFT_TABLE} >/dev/null 2>&1; then
+        LEFTOVER="${{LEFTOVER}}nft:inet/{lib.NFT_TABLE} "
+    fi
+    if [ -n "$IFACE" ] && tc qdisc show dev "$IFACE" 2>/dev/null | grep -q netem; then
+        LEFTOVER="${{LEFTOVER}}tc:netem($IFACE) "
+    fi
+    if [ -n "$LEFTOVER" ]; then
+        echo "leftover netfault residue on {host}: $LEFTOVER" >&2
+        exit 1
+    fi
     echo "cleared"
     exit 0
 fi
@@ -225,6 +248,7 @@ echo "$ROLLBACK"
         "value": value,
         "ttl": None if action == "clear" else ttl,
         "rollback": None if action == "clear" else rollback,
+        "verified_clean": True if action == "clear" else None,
         "nft_rules": nft_rules or None,
     }
 

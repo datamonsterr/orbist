@@ -20,6 +20,9 @@ FAILURE_BLOCKED_HUMAN = "blocked: human"
 
 
 GLIBC_ERROR = re.compile(r"GLIBC_[\w.]+[^\n]*not found", re.I)
+INSTALL_PYTHON3_ERROR = re.compile(
+    r"install\s+python\s*3|python3\s*:\s*(?:command\s+)?not\s+found", re.I
+)
 
 
 def normalize_reason(reason: str) -> str:

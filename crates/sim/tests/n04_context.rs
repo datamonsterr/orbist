@@ -126,3 +126,44 @@ async fn resume_after_interrupted_fix() -> Result<(), Box<dyn std::error::Error>
     }
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn separate_project_evidence_after_restart() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
+    for (project, task, choice) in [("A", "one", "scan"), ("B", "two", "cache")] {
+        sim.act("home", Action::Dispatch(project, task))?;
+        sim.act("worker", Action::Check("index", "failed"))?;
+        sim.act("view", Action::Resolve(task, choice))?;
+    }
+    sim.kill("home");
+    sim.restart("home");
+    for (project, decision) in [("B", "cache:decision"), ("A", "scan:decision")] {
+        sim.act("view", Action::Select(project))?;
+        assert_eq!(
+            sim.history("view", Record::Recall(project))?,
+            ["index:failed", decision]
+        );
+        assert_eq!(
+            sim.history("view", Record::Instructions(project))?,
+            Vec::<String>::new()
+        );
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending N04-E22"]
+async fn remember_late_decision_in_original_project() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
+    sim.act("home", Action::Dispatch("A", "one"))?;
+    sim.act("home", Action::Dispatch("B", "two"))?;
+    sim.act("view", Action::Resolve("one", "scan"))?;
+    sim.kill("home");
+    sim.restart("home");
+    assert_eq!(
+        sim.history("view", Record::Recall("B"))?,
+        Vec::<String>::new()
+    );
+    assert_eq!(sim.history("view", Record::Recall("A"))?, ["scan:decision"]);
+    Ok(())
+}

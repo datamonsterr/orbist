@@ -20,6 +20,8 @@ pub struct Limits {
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct Config {
+    #[serde(default)]
+    pub enabled: bool,
     pub chain: Vec<Target>,
     pub limits: Limits,
     pub tiers: bool,
@@ -33,6 +35,8 @@ pub struct Config {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Overrides {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub enabled: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chain: Option<Vec<Target>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -228,6 +232,7 @@ use std::collections::BTreeSet;
 impl Default for Config {
     fn default() -> Self {
         Self {
+            enabled: false,
             chain: vec![Target::CheapestSlotted],
             limits: Limits {
                 prompt_bytes: 4096,
@@ -287,6 +292,7 @@ pub fn resolve_within(
         return Err(ConfigError::Limits);
     }
     Ok(Config {
+        enabled: project.enabled.unwrap_or(computer.enabled),
         chain: chain.clone(),
         limits,
         tiers: project.tiers.unwrap_or(computer.tiers),
@@ -346,7 +352,8 @@ pub fn decide(
     record: &mut dyn FnMut(Attempt),
 ) -> Option<Answer> {
     resolve(config, &Overrides::default()).ok()?;
-    if !question.useful()
+    if !config.enabled
+        || !question.useful()
         || serde_json::to_vec(question).ok()?.len() > config.limits.prompt_bytes as usize
     {
         return None;

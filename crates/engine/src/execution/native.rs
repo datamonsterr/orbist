@@ -845,6 +845,9 @@ pub(super) fn append_descriptions(
     prior: &str,
     selected: &[&orbist_system1::Skill],
 ) -> String {
+    if !config.enabled {
+        return prior.to_owned();
+    }
     let mut result = prior.to_owned();
     let mut left = config.limits.prompt_bytes as usize;
     let mut append = |line: &str| {
@@ -892,7 +895,7 @@ pub fn claude_hooks_config(
     config: &orbist_system1::Config,
     managed_prompt: bool,
 ) -> Option<Value> {
-    if !valid_binary(orbist) {
+    if !config.enabled || !valid_binary(orbist) {
         return None;
     }
     let mut hooks = serde_json::Map::new();
@@ -928,7 +931,11 @@ pub fn codex_hooks_config(
     config: &orbist_system1::Config,
     managed_prompt: bool,
 ) -> Option<Value> {
-    if !valid_binary(orbist) || managed_prompt || (!config.skills && !config.terse) {
+    if !config.enabled
+        || !valid_binary(orbist)
+        || managed_prompt
+        || (!config.skills && !config.terse)
+    {
         return None;
     }
     Some(json!({

@@ -222,14 +222,15 @@ pub fn prompt_hook(
 
 pub fn discovery(
     home: &mut Coordinator,
+    data: &std::path::Path,
     actions: &orbist_engine::execution::ToolServer,
     mut launch: orbist_system1::HookEvent,
     line: &str,
 ) -> Option<String> {
     let mut sessions = crate::proxy_service::Proxies::default();
-    sessions.handle(home, actions, std::path::Path::new("."), &launch)?;
+    sessions.handle(home, actions, data, &launch)?;
     launch.event = "policy".into();
-    match sessions.handle(home, actions, std::path::Path::new("."), &launch)? {
+    match sessions.handle(home, actions, data, &launch)? {
         orbist_protocol::LocalReply::Done => Some(line.into()),
         orbist_protocol::LocalReply::Output(value) => {
             let policy = serde_json::from_value(value).ok()?;

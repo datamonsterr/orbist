@@ -29,24 +29,24 @@ fn reject_stale_settings() {
             ..Overrides::default()
         },
     };
-    let first = settings(&mut home, &edit(0, None));
+    let first = settings(&mut home, tmp.path(), &edit(0, None));
     assert!(
         matches!(&first,LocalReply::System1(s) if s.revision==1 && s.applied_revision==1 && s.effective.terse)
     );
     assert!(
-        matches!(settings(&mut home, &edit(0,None)),LocalReply::System1Conflict(s) if s.revision==1)
+        matches!(settings(&mut home, tmp.path(), &edit(0,None)),LocalReply::System1Conflict(s) if s.revision==1)
     );
     for chain in [
         vec![Target::CheapestSlotted, Target::CheapestSlotted],
         vec![Target::CheapestSlotted, Target::CloudflareClef],
     ] {
         assert!(matches!(
-            settings(&mut home, &edit(1, Some(chain))),
+            settings(&mut home, tmp.path(), &edit(1, Some(chain))),
             LocalReply::Refused { .. }
         ));
     }
     assert_eq!(
-        settings(&mut home, &LocalRequest::ReadSystem1 { scope }),
+        settings(&mut home, tmp.path(), &LocalRequest::ReadSystem1 { scope }),
         first
     );
 }
@@ -54,6 +54,9 @@ fn reject_stale_settings() {
 #[cfg(unix)]
 #[allow(clippy::panic)]
 mod support;
+#[cfg(unix)]
+#[path = "../../engine/tests/system1/token.rs"]
+mod token;
 
 #[cfg(unix)]
 #[test]
@@ -258,6 +261,7 @@ fn isolate_concurrent_hooks() {
     let dir = tempfile::tempdir().unwrap();
     let state = dir.path().join("home");
     let (_home, _) = coordinator(&state, dir.path(), &[]);
+    token::provision(&state).unwrap();
     let mut client = Client::connect(&state);
     let dirs = [dir.path().join("left"), dir.path().join("right")];
     for (i, path) in dirs.iter().enumerate() {
@@ -278,6 +282,7 @@ fn isolate_concurrent_hooks() {
                 revision: 0,
                 computer_revision: 0,
                 overrides: Overrides {
+                    enabled: Some(true),
                     standalone: Some(true),
                     terse: Some(i == 0),
                     ..Overrides::default()
@@ -311,6 +316,8 @@ fn isolate_concurrent_hooks() {
             .unwrap()
             .contains("additionalContext")
     );
+    std::fs::remove_file(state.join("vault/test-provider")).unwrap();
+    assert_eq!(run(0), b"");
     let rows = client.call(&LocalRequest::Records {
         scope: "engine".into(),
     });
@@ -331,6 +338,7 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("home");
     let (_home, _) = coordinator(&state, root.path(), &[]);
+    token::provision(&state).unwrap();
     let mut api = Client::connect(&state);
     assert_eq!(
         api.call(&LocalRequest::AddProject {
@@ -350,6 +358,7 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
             revision: 0,
             computer_revision: 0,
             overrides: Overrides {
+                enabled: Some(true),
                 standalone: Some(true),
                 prune: Some(true),
                 limits: Some(limits),
@@ -383,6 +392,9 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
         }),
         LocalReply::Done
     );
+    std::fs::remove_file(state.join("vault/test-provider")).unwrap();
+    assert!(!command.status().unwrap().success());
+    token::provision(&state).unwrap();
     let mut child = command.spawn().unwrap();
     writeln!(
         child.stdin.take().unwrap(),
@@ -410,5 +422,74 @@ fn proxy_uses_project_settings_and_records_flushed_page() {
             .matches("utf8-v1")
             .count(),
         1
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn opt_in_requires_a_device_token_and_survives_restart() {
+    use support::{Client, coordinator};
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("home");
+    let (service, _) = coordinator(&state, dir.path(), &[]);
+    let mut client = Client::connect(&state);
+    let scope = Scope::Computer {
+        machine: "desk".into(),
+    };
+    let edit = |revision, enabled| LocalRequest::EditSystem1 {
+        scope: scope.clone(),
+        revision,
+        computer_revision: revision,
+        overrides: Overrides {
+            enabled: Some(enabled),
+            standalone: Some(true),
+            terse: Some(true),
+            ..Overrides::default()
+        },
+    };
+    let read = LocalRequest::ReadSystem1 {
+        scope: scope.clone(),
+    };
+    let initial = client.call(&read);
+    assert!(matches!(&initial, LocalReply::System1(s) if !s.effective.enabled));
+    assert!(
+        matches!(client.call(&edit(0,true)), LocalReply::Refused { reason } if reason.contains("API token"))
+    );
+    token::provision(&state).unwrap();
+    let key = state.join("vault/test-provider");
+    for invalid in [
+        "",
+        "  ",
+        "abc\r\nextra",
+        "ya29.fixture",
+        "eyJfixture.fake.token",
+    ] {
+        std::fs::write(&key, invalid).unwrap();
+        assert!(matches!(
+            client.call(&edit(0, true)),
+            LocalReply::Refused { .. }
+        ));
+        assert_eq!(client.call(&read), initial);
+    }
+    token::provision(&state).unwrap();
+    let saved = client.call(&edit(0, true));
+    assert!(matches!(&saved, LocalReply::System1(s) if s.effective.enabled));
+    assert!(
+        !serde_json::to_string(&saved)
+            .unwrap()
+            .contains("fixture-token")
+    );
+    drop(client);
+    drop(service);
+    let (_service, _) = coordinator(&state, dir.path(), &[]);
+    let mut client = Client::connect(&state);
+    assert_eq!(client.call(&read), saved);
+    std::fs::remove_file(key).unwrap();
+    assert!(matches!(
+        client.call(&edit(1, true)),
+        LocalReply::Refused { .. }
+    ));
+    assert!(
+        matches!(client.call(&edit(1,false)), LocalReply::System1(s) if !s.effective.enabled && s.effective.terse)
     );
 }

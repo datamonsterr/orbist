@@ -525,7 +525,7 @@ fn prepare(
     }
     let mut instructions = launch.instructions;
     let scope = system1_scope(home, &task);
-    let snapshot = execution::system1::read(&Journal(home), &scope).ok();
+    let snapshot = execution::system1::active(&Journal(home), &scope, setup.data);
     let system1 = managed_config(snapshot.as_ref(), driver);
     let delivery = snapshot
         .as_ref()

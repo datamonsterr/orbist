@@ -13,7 +13,7 @@ fn refused() -> LocalReply {
 }
 
 #[must_use]
-pub fn settings(home: &mut Coordinator, request: &LocalRequest) -> LocalReply {
+pub fn settings(home: &mut Coordinator, data: &Path, request: &LocalRequest) -> LocalReply {
     let (LocalRequest::ReadSystem1 { scope } | LocalRequest::EditSystem1 { scope, .. }) = request
     else {
         return refused();
@@ -62,10 +62,13 @@ pub fn settings(home: &mut Coordinator, request: &LocalRequest) -> LocalReply {
             *revision,
             *computer_revision,
             overrides,
-            local,
+            local.then_some(data),
         ) {
             Ok(Ok(snapshot)) => LocalReply::System1(snapshot),
             Ok(Err(snapshot)) => LocalReply::System1Conflict(snapshot),
+            Err(error @ system1::Error::MissingToken) => LocalReply::Refused {
+                reason: error.to_string(),
+            },
             Err(_) => refused(),
         }
     } else {
@@ -181,6 +184,7 @@ impl Bound {
 
 fn standalone(
     home: &mut Coordinator,
+    data: &Path,
     session: &str,
     operation: &str,
     harness: &str,
@@ -206,7 +210,7 @@ fn standalone(
         machine: machine.clone(),
         project: project.clone(),
     };
-    let snapshot = system1::read(&Journal(home), &scope).ok()?;
+    let snapshot = system1::active(&Journal(home), &scope, data)?;
     if !snapshot.effective.standalone {
         return None;
     }
@@ -240,7 +244,7 @@ fn standalone(
     })
 }
 
-fn binding(home: &mut Coordinator, event: &HookEvent) -> Option<Bound> {
+fn binding(home: &mut Coordinator, data: &Path, event: &HookEvent) -> Option<Bound> {
     let cwd = Path::new(&event.cwd);
     let payload = event.payload.as_object()?;
     if payload.keys().any(|k| {
@@ -252,7 +256,10 @@ fn binding(home: &mut Coordinator, event: &HookEvent) -> Option<Bound> {
         return None;
     }
     if let Some(b) = bound(home, &event.session, &event.operation) {
-        if b.directory.canonicalize().ok()? != cwd || b.harness != event.harness {
+        if b.directory.canonicalize().ok()? != cwd
+            || b.harness != event.harness
+            || !execution::provider::available(data, &b.snapshot.effective)
+        {
             return None;
         }
         match payload.get("managed_task") {
@@ -270,7 +277,14 @@ fn binding(home: &mut Coordinator, event: &HookEvent) -> Option<Bound> {
     if payload.contains_key("managed_task") {
         return None;
     }
-    let b = standalone(home, &event.session, &event.operation, &event.harness, cwd)?;
+    let b = standalone(
+        home,
+        data,
+        &event.session,
+        &event.operation,
+        &event.harness,
+        cwd,
+    )?;
     let field = match (event.harness.as_str(), event.event.as_str()) {
         ("claude" | "codex", "UserPromptSubmit") => "prompt",
         ("opencode", "execute.after") => "result",
@@ -413,7 +427,7 @@ pub(crate) fn compact_text(
     text: &str,
     base: &execution::Operation,
 ) -> Option<String> {
-    let b = standalone(home, session, operation, "mcp", directory)?;
+    let b = standalone(home, data, session, operation, "mcp", directory)?;
     let config = &b.snapshot.effective;
     if !config.compress || text.len() <= config.limits.output_bytes as usize {
         return None;
@@ -502,7 +516,7 @@ impl Deliveries {
             execution::record_system1(&mut Journal(home), &op, &receipt).ok()?;
             return Some(LocalReply::Done);
         }
-        let b = binding(home, event)?;
+        let b = binding(home, data, event)?;
         let result = optimize(home, &b, data, event)?;
         if event.operation != "unidentified"
             && self.0.len() < 256
@@ -586,11 +600,21 @@ fn read_page(
         ["claude", "opencode", "mcp"]
             .into_iter()
             .find_map(|harness| {
-                standalone(home, &owner.session, &owner.operation, harness, &directory)
-                    .filter(|b| b.owner == owner)
+                standalone(
+                    home,
+                    data,
+                    &owner.session,
+                    &owner.operation,
+                    harness,
+                    &directory,
+                )
+                .filter(|b| b.owner == owner)
             })
     })?;
-    if b.owner != owner || !b.snapshot.effective.compress {
+    if b.owner != owner
+        || !b.snapshot.effective.compress
+        || !execution::provider::available(data, &b.snapshot.effective)
+    {
         return None;
     }
     let store = Spills::new(&root, key, owner, now, now, QUOTA);

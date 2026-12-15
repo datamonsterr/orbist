@@ -21,6 +21,10 @@ use crate::{
 
 use orbist_protocol::workload::{Event, Order};
 
+mod dispatch;
+
+use dispatch::WorkerProfile;
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Execution {
     pub order: Order,
@@ -86,6 +90,7 @@ pub struct Coordinator {
     standbys: Vec<HomePin>,
     clock: Timestamp,
     drivers: BTreeMap<NodeKey, (PeerIdentity, Vec<DriverReport>)>,
+    profiles: BTreeMap<NodeKey, WorkerProfile>,
 }
 
 impl Coordinator {
@@ -101,6 +106,7 @@ impl Coordinator {
             standbys: Vec::new(),
             clock: Timestamp(0),
             drivers: BTreeMap::new(),
+            profiles: BTreeMap::new(),
         }
     }
 
@@ -252,7 +258,8 @@ impl Coordinator {
                 self.drivers.insert(session.peer.node_key.clone(), reported);
                 Ok(self.next_for(session))
             }
-            Message::WorkPoll(_) | Message::WorkBatch(_) => Err(Refusal::OutOfScope),
+            Message::WorkPoll(poll) => self.work_poll(session, *poll, now),
+            Message::WorkBatch(_) => Err(Refusal::OutOfScope),
             Message::ProgressReport { .. }
             | Message::Control(_)
             | Message::Challenge { .. }
@@ -636,6 +643,7 @@ impl Coordinator {
         session.capabilities.clone_from(&advertisement.capabilities);
         session.reconcile = self
             .unfinished(&session.peer.node_key)
+            .filter(|(_, assignment)| assignment.execution.is_none())
             .map(|(attempt, _)| attempt.clone())
             .collect();
     }
@@ -694,6 +702,13 @@ impl Coordinator {
         attempt: &AttemptRef,
         accepted: bool,
     ) -> Result<(), Refusal> {
+        if self
+            .assignments
+            .get(attempt)
+            .is_some_and(|assignment| assignment.execution.is_some())
+        {
+            return Err(Refusal::OutOfScope);
+        }
         let state = if accepted {
             AttemptState::Running
         } else {
@@ -708,6 +723,13 @@ impl Coordinator {
     }
 
     fn reconcile(&mut self, node: &NodeKey, reports: Vec<AttemptReport>) -> Result<(), Refusal> {
+        if reports.iter().any(|report| {
+            self.assignments
+                .get(&report.attempt)
+                .is_some_and(|assignment| assignment.execution.is_some())
+        }) {
+            return Err(Refusal::OutOfScope);
+        }
         let changed = reports
             .into_iter()
             .filter_map(|report| {
@@ -726,7 +748,10 @@ impl Coordinator {
         state: AttemptState,
     ) -> Option<Assignment> {
         let current = self.assignments.get(attempt).filter(|assignment| {
-            assignment.node == *node && !assignment.state.is_final() && assignment.state != state
+            assignment.execution.is_none()
+                && assignment.node == *node
+                && !assignment.state.is_final()
+                && assignment.state != state
         })?;
         Some(Assignment {
             state,

@@ -660,7 +660,7 @@ impl ProjectSource for FixtureSettings {
 impl DeviceSource for FixtureSettings {
     fn invite_phone(&self) {
         self.devices.borrow_mut().invite = Some(PhoneInvite {
-            link: "orbist://join?v=1&pin=fixture-pin&code=fixture-code&addr=100.64.0.1:47624"
+            link: "orbist://join?as=view&at=100.64.0.1:47624&key=fixture-pin&code=fixture-code"
                 .to_owned(),
             minutes_left: Some(10),
         });

@@ -1,10 +1,10 @@
 # Failure and recovery journeys
 
-These 35 additions cover all 19 acceptance cases. 20 are active and 15 are pending. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
+These 35 additions cover all 19 acceptance cases. 22 are active and 13 are pending. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
 
 Run a pending case with `heavy cargo test -p orbist-sim --test i04_delivery -- --ignored scope_forge_delivery_ids_by_origin`. A failing simulation can expose a missing simulator path. Check the corresponding entry point before attributing a failure to shipped code.
 
-The Unix companion uses native pairing frames. The headless service tests use a separate TLS client and the v1 fixtures. Neither verifies a physical phone, deployed relay or live tailnet.
+The [coordinator integration test](../crates/headless/tests/phone.rs) uses a Rust client on the same native transport as the Unix companion. Physical phones, a deployed relay and a live tailnet still need verification.
 
 ## Priority order
 
@@ -16,12 +16,10 @@ Prioritize unauthorized execution, data loss and disclosure, then incorrect deci
 | 2 | N05-E26 | The simulator returns `Unsupported` before it can establish safe dispatch. | Fence starts from the former coordinator before reconnect. | [`crates/sim/src/journey/notices.rs`](../crates/sim/src/journey/notices.rs) |
 | 3 | I08-E22 | Remote work starts while data remains unopened. | Block local and remote starts while upgraded data needs manual recovery. | [`crates/sim/src/journey/updates.rs`](../crates/sim/src/journey/updates.rs) |
 | 4 | I09-E14 | The sink records an upload after revocation. | Recheck the uploader’s identity before releasing queued diagnostics. | [`crates/sim/src/journey/viewers.rs`](../crates/sim/src/journey/viewers.rs) |
-| 5 | I06-E22 | An earlier attachment remains on disk after rejection. | Validate the whole photo batch before persisting attachments. | [`crates/headless/src/phone/mod.rs`](../crates/headless/src/phone/mod.rs) |
-| 6 | I02-E18 | Enter sends the draft to the follow-up question. | Keep typed answers bound to the card revision seen. | [`crates/desktop/src/ui/cards.rs`](../crates/desktop/src/ui/cards.rs) |
-| 7 | N08-E41 | A worker mid-migration receives the early task. | Exclude incompatible workers until rollout recovery completes. | [`crates/sim/src/journey/updates.rs`](../crates/sim/src/journey/updates.rs) |
-| 8 | N03-E48 | The reported applied value advances to v2. | Fence delayed setting receipts after worker removal. | [`crates/sim/src/journey/settings.rs`](../crates/sim/src/journey/settings.rs) |
-| 9 | I07-E30 | The second ask collides with the first phone’s receipt. | Namespace engine ask receipts by paired phone. | [`crates/headless/src/phone/mod.rs`](../crates/headless/src/phone/mod.rs) |
-| 10 | N07-E38 | Headroom jumps from 0 to 80 before reset. | Keep stale readings from restoring headroom before reset. | [`crates/engine/src/execution/pools.rs`](../crates/engine/src/execution/pools.rs) |
+| 5 | I02-E18 | Enter sends the draft to the follow-up question. | Keep typed answers bound to the card revision seen. | [`crates/desktop/src/ui/cards.rs`](../crates/desktop/src/ui/cards.rs) |
+| 6 | N08-E41 | A worker mid-migration receives the early task. | Exclude incompatible workers until rollout recovery completes. | [`crates/sim/src/journey/updates.rs`](../crates/sim/src/journey/updates.rs) |
+| 7 | N03-E48 | The reported applied value advances to v2. | Fence delayed setting receipts after worker removal. | [`crates/sim/src/journey/settings.rs`](../crates/sim/src/journey/settings.rs) |
+| 8 | N07-E38 | Headroom jumps from 0 to 80 before reset. | Keep stale readings from restoring headroom before reset. | [`crates/engine/src/execution/pools.rs`](../crates/engine/src/execution/pools.rs) |
 
 ## Test index
 
@@ -35,9 +33,9 @@ Prioritize unauthorized execution, data loss and disclosure, then incorrect deci
 | [I05-E22](edge-cases/i05.md) | scenario | active | [`crates/sim/tests/i05_tools.rs`](../crates/sim/tests/i05_tools.rs) · `return_after_restart_discards_old_browser_input` |
 | [I06-E20](edge-cases/i06.md) | integration | active | [`crates/headless/tests/local_api.rs`](../crates/headless/tests/local_api.rs) · `opposing_clients_spend_one_approval` |
 | [I06-E21](edge-cases/i06.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `reject_modified_push_fixtures` |
-| [I06-E22](edge-cases/i06.md) | integration | pending | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `rejected_photo_batch_leaves_no_private_files` |
+| [I06-E22](edge-cases/i06.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `rejected_photo_batch_leaves_no_private_files` |
 | [I07-E29](edge-cases/i07.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `offline_phone_cannot_replay_after_revocation` |
-| [I07-E30](edge-cases/i07.md) | integration | pending | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `same_outbox_key_is_private_to_each_phone` |
+| [I07-E30](edge-cases/i07.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `same_outbox_key_is_private_to_each_phone` |
 | [I07-E31](edge-cases/i07.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `late_push_cannot_restore_revoked_access` |
 | [I07-E32](edge-cases/i07.md) | integration | active | [`crates/mobile/src/tests.rs`](../crates/mobile/src/tests.rs) · `one_invitation_race_then_offline_removal` |
 | [I08-E21](edge-cases/i08.md) | scenario | active | [`crates/sim/tests/i08_compatibility.rs`](../crates/sim/tests/i08_compatibility.rs) · `upgrade_running_assignment_and_setting` |

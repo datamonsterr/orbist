@@ -624,7 +624,7 @@ fn a_phone_invite_shows_a_link_until_it_is_revoked() {
     first.invite_phone();
     first.settle();
     let invite = first.devices().invite.expect("an invite");
-    assert!(invite.link.starts_with("orbist://join?v=1&pin="));
+    assert!(invite.link.starts_with("orbist://join?as=view&at="));
     assert_eq!(invite.minutes_left, Some(10));
 
     first.revoke_invites();

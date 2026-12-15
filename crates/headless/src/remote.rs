@@ -1283,11 +1283,7 @@ mod tests {
     use super::*;
     use orbist_domain::projects::NavigationTarget;
     use orbist_net::{RelayServer, RelayTap, RouteRacer};
-    use orbist_protocol::{
-        MachineView,
-        cloud::{Change as CloudChange, CloudView, Id},
-        fleet::View as FleetView,
-    };
+    use orbist_protocol::{MachineView, fleet::View as FleetView};
     use orbist_remote::paths::RouteClass;
 
     fn test_view(marker: &str) -> LocalView {
@@ -1312,28 +1308,6 @@ mod tests {
 
     fn view_marker(view: &LocalView) -> Option<&str> {
         view.machines.first().map(|machine| machine.name.as_str())
-    }
-
-    #[test]
-    fn remote_roles_cannot_inherit_local_cloud_authority() {
-        let view = CloudView::default();
-        let restore = LocalRequest::ConfirmRestore(CloudChange::new(&view, Id::default()));
-        let migrate = LocalRequest::ResumeMove(CloudChange::new(&view, Id::default()));
-        for role in [
-            Role::Worker,
-            Role::Standby,
-            Role::Phone,
-            Role::Witness,
-            Role::Coordinator,
-        ] {
-            for request in [&restore, &migrate] {
-                assert!(!allowed(role, request));
-                assert!(!allowed(role, &request.clone().keyed("nested".into())));
-            }
-            let status = LocalRequest::CloudStatus(Id::default());
-            assert_eq!(allowed(role, &status), role.access() == Access::Work);
-            assert!(allowed(role, &LocalRequest::DeviceHealth(Id::default())));
-        }
     }
 
     #[test]
@@ -1627,5 +1601,36 @@ mod tests {
         drop(RouteRacer::default());
         drop(harness);
         Ok(())
+    }
+}
+
+#[test]
+fn remote_roles_cannot_inherit_local_cloud_authority() {
+    let view = orbist_protocol::cloud::CloudView::default();
+    let restore = LocalRequest::ConfirmRestore(orbist_protocol::cloud::Change::new(
+        &view,
+        orbist_protocol::cloud::Id::default(),
+    ));
+    let migrate = LocalRequest::ResumeMove(orbist_protocol::cloud::Change::new(
+        &view,
+        orbist_protocol::cloud::Id::default(),
+    ));
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in [&restore, &migrate] {
+            assert!(!allowed(role, request));
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+        let status = LocalRequest::CloudStatus(orbist_protocol::cloud::Id::default());
+        assert_eq!(allowed(role, &status), role.access() == Access::Work);
+        assert!(allowed(
+            role,
+            &LocalRequest::DeviceHealth(orbist_protocol::cloud::Id::default())
+        ));
     }
 }

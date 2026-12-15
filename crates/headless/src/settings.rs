@@ -204,6 +204,7 @@ pub(crate) fn answer(
         LocalRequest::RemoveIntegration { name } => {
             desktop::remove_integration(home, &name).map_err(text)
         }
+        LocalRequest::Fleet(action) => desktop::fleet::apply(home, &action, crate::view::millis()),
         other => Err(format!("{other:?} is not a settings request")),
     };
     done.map_or_else(

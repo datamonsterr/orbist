@@ -208,6 +208,7 @@ def _manifest_install(
         "ok": True,
         "host": host,
         "mode": "manifest",
+        "install_kind": "headless" if headless else "desktop",
         "manifest_url": manifest_url,
         "installed": [bin_path],
         "stdout": res["stdout"],
@@ -224,7 +225,20 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("manifest_url", nargs="?", default="", help="HTTPS (or file://) manifest URL")
     parser.add_argument("--scp", type=Path, help="Fast path: copy binaries directly from DIR")
     parser.add_argument("--install-script", type=Path, help="Optional local path to install.sh")
-    parser.add_argument("--headless", action="store_true", help="Pass --headless to install.sh")
+    kind_group = parser.add_mutually_exclusive_group()
+    kind_group.add_argument(
+        "--headless",
+        dest="headless",
+        action="store_true",
+        default=None,
+        help="Pass --headless to install.sh (default for headless hosts)",
+    )
+    kind_group.add_argument(
+        "--desktop",
+        dest="headless",
+        action="store_false",
+        help="Install desktop artifact without --headless (default for thinkbook)",
+    )
     args = parser.parse_args(argv)
     if not args.scp and not args.manifest_url:
         parser.error("Provide manifest_url or --scp DIR")
@@ -241,11 +255,12 @@ def main(argv: list[str] | None = None) -> None:
     if args.scp:
         payload = _scp_install(host, args.scp.resolve())
     else:
+        headless = lib.is_headless_host(host) if args.headless is None else args.headless
         payload = _manifest_install(
             host,
             args.manifest_url,
             install_script=args.install_script,
-            headless=args.headless,
+            headless=headless,
         )
     lib.emit_json(payload)
 

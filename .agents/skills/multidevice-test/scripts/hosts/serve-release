@@ -34,9 +34,17 @@ def _host_os_arch() -> tuple[str, str]:
     return os_name, arch
 
 
-def archive_name(version: str, os_name: str, arch: str) -> str:
+def archive_name(version: str, os_name: str, arch: str, kind: str = "desktop") -> str:
     ext = "zip" if os_name == "windows" else "tar.gz"
-    return f"orbist-{version}-{os_name}-{arch}.{ext}"
+    suffix = "-headless" if kind == "headless" else ""
+    return f"orbist-{version}-{os_name}-{arch}{suffix}.{ext}"
+
+
+def _package_py_supports_kind(package_py: Path) -> bool:
+    try:
+        return "--kind" in package_py.read_text(encoding="utf-8", errors="ignore")
+    except OSError:
+        return False
 
 
 def package_binary(
@@ -47,16 +55,18 @@ def package_binary(
     version: str,
     os_name: str,
     arch: str,
+    kind: str = "desktop",
 ) -> Path:
     """Package `binary` into a compliant single-entry archive, reusing scripts/package.py if present."""
     out_dir.mkdir(parents=True, exist_ok=True)
     package_py = target_checkout / "scripts" / "package.py"
-    expected = out_dir / archive_name(version, os_name, arch)
+    expected = out_dir / archive_name(version, os_name, arch, kind)
 
     if package_py.is_file():
-        lib.log(f"Packaging via {package_py}")
-        res = lib.run_cmd(
-            [
+        supports_kind = _package_py_supports_kind(package_py)
+        if supports_kind or kind == "desktop":
+            lib.log(f"Packaging {kind} via {package_py}")
+            cmd = [
                 sys.executable,
                 str(package_py),
                 "archive",
@@ -70,19 +80,24 @@ def package_binary(
                 str(binary),
                 "--out",
                 str(out_dir),
-            ],
-            timeout=120,
+            ]
+            if supports_kind:
+                cmd.extend(["--kind", kind])
+            res = lib.run_cmd(cmd, timeout=120)
+            if res["exit_code"] != 0:
+                lib.fail_json(
+                    f"package.py archive failed ({kind}): {(res['stderr'] or res['stdout']).strip()}",
+                    extra={"exit_code": res["exit_code"]},
+                )
+            if not expected.is_file():
+                lib.fail_json(f"Expected archive was not produced: {expected}")
+            return expected
+        lib.log(
+            f"{package_py} predates --kind; using built-in deterministic tar.gz packager for {kind}"
         )
-        if res["exit_code"] != 0:
-            lib.fail_json(
-                f"package.py archive failed: {(res['stderr'] or res['stdout']).strip()}",
-                extra={"exit_code": res["exit_code"]},
-            )
-        if not expected.is_file():
-            lib.fail_json(f"Expected archive was not produced: {expected}")
-        return expected
+    else:
+        lib.log(f"scripts/package.py not found; using built-in deterministic tar.gz packager for {kind}")
 
-    lib.log("scripts/package.py not found; using built-in deterministic tar.gz packager")
     body = binary.read_bytes()
     with expected.open("wb") as raw, gzip.GzipFile(
         fileobj=raw, mode="wb", filename="", mtime=0
@@ -100,13 +115,19 @@ def build_manifest(
     version: str,
     channel: str,
     base_url: str,
-    archives: list[tuple[str, str, Path]],
+    archives: list[tuple[str, str, str, Path] | tuple[str, str, Path]],
 ) -> dict[str, Any]:
     artifacts = []
-    for os_name, arch, path in archives:
+    for item in archives:
+        if len(item) == 4:
+            os_name, arch, kind, path = item
+        else:
+            os_name, arch, path = item
+            kind = "desktop"
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         artifacts.append(
             {
+                "kind": kind,
                 "os": os_name,
                 "arch": arch,
                 "url": f"{base_url.rstrip('/')}/{path.name}",
@@ -202,7 +223,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument(
         "--binary",
         type=Path,
-        help="Explicit path to orbist binary (default: <target>/target/release/orbist)",
+        help="Explicit path to desktop orbist binary (default: <target>/target/release/orbist)",
+    )
+    parser.add_argument(
+        "--headless-binary",
+        type=Path,
+        help="Explicit path to headless binary (default: <target>/target/release/orbist-headless)",
     )
     parser.add_argument(
         "--base-url",
@@ -223,18 +249,37 @@ def main(argv: list[str] | None = None) -> None:
         lib.fail_json(f"Target checkout directory does not exist: {target}")
 
     release_dir = target / "target" / "release"
-    if args.binary:
-        binary = args.binary.resolve()
-    else:
-        binary = release_dir / "orbist"
-        if not binary.is_file():
-            fallback = release_dir / "orbist-headless"
-            if fallback.is_file():
-                binary = fallback
+    binaries_to_package: list[tuple[str, Path]] = []
 
-    if not binary.is_file():
+    if args.binary:
+        desktop_bin = args.binary.resolve()
+        if not desktop_bin.is_file():
+            lib.fail_json(
+                f"No built release binary found at {desktop_bin}. Build the target checkout first."
+            )
+        binaries_to_package.append(("desktop", desktop_bin))
+    else:
+        desktop_name = "orbist.exe" if args.os_name == "windows" else "orbist"
+        desktop_bin = release_dir / desktop_name
+        if desktop_bin.is_file():
+            binaries_to_package.append(("desktop", desktop_bin))
+
+    if args.os_name != "windows":
+        if args.headless_binary:
+            headless_bin = args.headless_binary.resolve()
+            if not headless_bin.is_file():
+                lib.fail_json(
+                    f"No built headless binary found at {headless_bin}. Build the target checkout first."
+                )
+            binaries_to_package.append(("headless", headless_bin))
+        else:
+            headless_bin = release_dir / "orbist-headless"
+            if headless_bin.is_file():
+                binaries_to_package.append(("headless", headless_bin))
+
+    if not binaries_to_package:
         lib.fail_json(
-            f"No built release binary found at {binary}. Build the target checkout first."
+            f"No built release binary found in {release_dir}. Build the target checkout first."
         )
 
     serve_dir = lib.state_dir() / "release-serve"
@@ -242,22 +287,18 @@ def main(argv: list[str] | None = None) -> None:
         shutil.rmtree(serve_dir)
     serve_dir.mkdir(parents=True, exist_ok=True)
 
-    archive_path = package_binary(
-        target,
-        binary,
-        serve_dir,
-        version=args.version,
-        os_name=args.os_name,
-        arch=args.arch,
-    )
-
-    # Also copy orbist-headless binary & sha256 if built, for headless-capable installs
-    extras: dict[str, Any] = {}
-    headless_bin = release_dir / "orbist-headless"
-    if headless_bin.is_file():
-        dst = serve_dir / "orbist-headless"
-        shutil.copy2(headless_bin, dst)
-        extras["orbist_headless_sha256"] = hashlib.sha256(dst.read_bytes()).hexdigest()
+    packaged: list[tuple[str, str, str, Path]] = []
+    for kind, binary in binaries_to_package:
+        archive_path = package_binary(
+            target,
+            binary,
+            serve_dir,
+            version=args.version,
+            os_name=args.os_name,
+            arch=args.arch,
+            kind=kind,
+        )
+        packaged.append((args.os_name, args.arch, kind, archive_path))
 
     # Copy install.sh if present in target checkout
     install_sh = target / "packaging" / "install" / "install.sh"
@@ -273,7 +314,7 @@ def main(argv: list[str] | None = None) -> None:
         version=args.version,
         channel=args.channel,
         base_url=base_url,
-        archives=[(args.os_name, args.arch, archive_path)],
+        archives=packaged,
     )
     manifest_path = serve_dir / "update-manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
@@ -291,8 +332,6 @@ def main(argv: list[str] | None = None) -> None:
         "channel": args.channel,
         "artifacts": manifest["artifacts"],
     }
-    if extras:
-        payload["extras"] = extras
     lib.emit_json(payload)
 
 

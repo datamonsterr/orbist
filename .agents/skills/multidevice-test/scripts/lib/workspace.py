@@ -37,3 +37,21 @@ def snapshot_package(root: Path) -> str | None:
         if "gpui" in manifest.get("dependencies", {}):
             fallback = name
     return fallback
+
+
+def headless_package(root: Path) -> str | None:
+    """Discover the standalone headless binary package in the target workspace."""
+    for pkg_dir, manifest in workspace_packages(root):
+        pkg = manifest.get("package", {})
+        name = pkg.get("name")
+        if not name:
+            continue
+        if has_bin(manifest, "orbist-headless"):
+            return name
+        if (
+            name == "orbist-headless"
+            and pkg.get("autobins", True)
+            and (pkg_dir / "src" / "main.rs").is_file()
+        ):
+            return name
+    return None

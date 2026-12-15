@@ -52,7 +52,7 @@ from lib.journeys import (  # noqa: E402
     load_journeys,
     resolve_journey,
 )
-from lib.workspace import snapshot_package  # noqa: E402
+from lib.workspace import headless_package, snapshot_package  # noqa: E402
 from lib.preflight_core import evaluate_readiness, headless_command  # noqa: E402
 from lib.redaction import redact_structure, redact_text  # noqa: E402
 from lib.reporting import format_coordinator  # noqa: E402
@@ -183,6 +183,13 @@ def _build_release(checkout_dir: Path, *, snapshot: bool = False) -> bool:
         cmd = ["cargo", "build", "--release"]
     _log(f"Building target release in {checkout_dir}: {' '.join(cmd)}")
     subprocess.run(cmd, cwd=str(checkout_dir), check=True)
+    if sys.platform != "win32":
+        headless_pkg = headless_package(checkout_dir)
+        if headless_pkg:
+            _log(f"Building headless binary (-p {headless_pkg}) in {checkout_dir}")
+            subprocess.run([*cmd, "-p", headless_pkg], cwd=str(checkout_dir), check=True)
+        else:
+            _log("No orbist-headless binary package found in target checkout. Skipping headless build.")
     if snapshot:
         package = snapshot_package(checkout_dir)
         if not package:
@@ -406,6 +413,20 @@ def _maybe_record_finding_candidate(
                     }
                 )
     return False
+
+
+def _journey_coordinator(steps: list[dict[str, Any]], rot: dict[str, str]) -> str:
+    """Return the actual host for single-host pinned journeys (e.g. J12 on thinkbook)."""
+    roles = {step.get("host", "coordinator") for step in steps}
+    if not roles or roles & {"coordinator", "standby", "worker", "witness"}:
+        return rot["coordinator"]
+    hosts = {
+        "phone" if step.get("action") == "phone" else rot.get(step.get("host", "coordinator"), step.get("host", "coordinator"))
+        for step in steps
+    }
+    if len(hosts) == 1:
+        return next(iter(hosts))
+    return rot["coordinator"]
 
 
 def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=None, faulted_hosts=None):
@@ -964,6 +985,9 @@ def main(argv: list[str] | None = None) -> int:
                     _log(f"Budget stop: {reason}")
                     break
 
+                journey_coord = _journey_coordinator(p["_resolved_steps"], rot)
+                journey_rot = dict(rot, coordinator=journey_coord)
+
                 if p["resolution"] != "ready":
                     journey_results.append(
                         {
@@ -971,7 +995,7 @@ def main(argv: list[str] | None = None) -> int:
                             "title": p["title"],
                             "spec_cases": p["spec_cases"],
                             "tier": tier_name,
-                            "coordinator": rot["coordinator"],
+                            "coordinator": journey_coord,
                             "status": p["resolution"],
                             "summary": (
                                 f"missing commands: {', '.join(p['missing_commands'])}"
@@ -989,7 +1013,7 @@ def main(argv: list[str] | None = None) -> int:
                     journey_index_by_id.get(p["id"], 0), rot_idx
                 )
                 role_ips = {
-                    role_name: _host_ip(rot[role_name], hosts_info)
+                    role_name: _host_ip(journey_rot[role_name], hosts_info)
                     for role_name in ("coordinator", "standby", "worker", "witness")
                 }
                 context = {
@@ -1001,10 +1025,10 @@ def main(argv: list[str] | None = None) -> int:
                     "evidence_dir": str(evidence_dir),
                     "snapshot_bin": str(snapshot_bin),
                     "hosts_dir": str(HOSTS_DIR),
-                    "coordinator": rot["coordinator"],
-                    "standby": rot["standby"],
-                    "worker": rot["worker"],
-                    "witness": rot["witness"],
+                    "coordinator": journey_rot["coordinator"],
+                    "standby": journey_rot["standby"],
+                    "worker": journey_rot["worker"],
+                    "witness": journey_rot["witness"],
                     "coordinator_ip": role_ips["coordinator"],
                     "standby_ip": role_ips["standby"],
                     "worker_ip": role_ips["worker"],
@@ -1023,7 +1047,7 @@ def main(argv: list[str] | None = None) -> int:
                 try:
                     for step in p["_resolved_steps"]:
                         role = step.get("host", "coordinator")
-                        host = rot.get(role, role)
+                        host = journey_rot.get(role, role)
                         if not snapshots and "{snapshot_bin}" in step.get("command", []):
                             journey_status = "not-implemented"
                             step_results.append({
@@ -1038,7 +1062,7 @@ def main(argv: list[str] | None = None) -> int:
                         sres = _run_step(
                             client,
                             step,
-                            rot,
+                            journey_rot,
                             context,
                             headless_commands,
                             bg_procs=bg_procs,
@@ -1074,7 +1098,7 @@ def main(argv: list[str] | None = None) -> int:
                         }
                     )
                     _log(
-                        f"Leftover netfault after {p['id']} ({rot['coordinator']}): "
+                        f"Leftover netfault after {p['id']} ({journey_coord}): "
                         f"{leftover_fault_error}; aborting remaining journeys."
                     )
 
@@ -1090,7 +1114,7 @@ def main(argv: list[str] | None = None) -> int:
                     "title": p["title"],
                     "spec_cases": p["spec_cases"],
                     "tier": tier_name,
-                    "coordinator": rot["coordinator"],
+                    "coordinator": journey_coord,
                     "status": journey_status,
                     "summary": ("Desktop snapshots unavailable" if journey_status == "not-implemented"
                                 else step_results[-1].get("reason", "ok") if step_results else "ok"),

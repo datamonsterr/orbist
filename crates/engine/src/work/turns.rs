@@ -71,15 +71,26 @@ pub fn checkpoint_turn(
         expired: false,
         completed: false,
     };
-    journal.record(&[journal::put(key(task), &current)?])
+    journal.record(&[journal::put(key(task), &current)?])?;
+    orbist_trace::event!(
+        "turn.checkpointed",
+        "task": task.0,
+        "session": binding.session,
+        "generation": binding.generation,
+    );
+    Ok(())
 }
 
 pub fn expire_session(journal: &mut impl Durable, task: &TaskId) -> Result<(), ReplicaError> {
-    update(journal, task, |current| current.expired = true)
+    update(journal, task, |current| current.expired = true)?;
+    orbist_trace::event!("turn.session_expired", "task": task.0);
+    Ok(())
 }
 
 pub fn finish_turn(journal: &mut impl Durable, task: &TaskId) -> Result<(), ReplicaError> {
-    update(journal, task, |current| current.completed = true)
+    update(journal, task, |current| current.completed = true)?;
+    orbist_trace::event!("turn.finished", "task": task.0);
+    Ok(())
 }
 
 pub fn turn_completed(journal: &impl Durable, task: &TaskId) -> Result<bool, ReplicaError> {

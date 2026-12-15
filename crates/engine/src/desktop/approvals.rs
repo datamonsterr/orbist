@@ -128,6 +128,13 @@ pub fn request_approval(
             None => Ok(Ruled::Waiting(Box::new(approval))),
             Some(allowed) => {
                 forget(home, &approval.id)?;
+                orbist_trace::event!(
+                    "approval.resolved",
+                    "task": task,
+                    "tool": ask.tool,
+                    "approval_id": approval.id,
+                    "allowed": allowed,
+                );
                 Ok(if allowed {
                     Ruled::Allowed
                 } else {
@@ -161,7 +168,16 @@ pub fn request_approval(
     };
     let id = format!("{task}/approval/{number}");
     match perform(home, &id, &operation) {
-        Ok(()) => Ok(Ruled::Allowed),
+        Ok(()) => {
+            orbist_trace::event!(
+                "approval.requested",
+                "task": task,
+                "tool": ask.tool,
+                "approval_id": id,
+                "outcome": "allowed",
+            );
+            Ok(Ruled::Allowed)
+        }
         Err(Refused::Order(_)) => {
             let approval = Approval {
                 id,
@@ -170,9 +186,25 @@ pub fn request_approval(
                 operation,
             };
             keep(home, &approval, None)?;
+            orbist_trace::event!(
+                "approval.requested",
+                "task": task,
+                "tool": ask.tool,
+                "approval_id": approval.id,
+                "outcome": "waiting",
+            );
             Ok(Ruled::Waiting(Box::new(approval)))
         }
-        Err(_) => Ok(Ruled::Denied),
+        Err(_) => {
+            orbist_trace::event!(
+                "approval.requested",
+                "task": task,
+                "tool": ask.tool,
+                "approval_id": id,
+                "outcome": "denied",
+            );
+            Ok(Ruled::Denied)
+        }
     }
 }
 
@@ -194,14 +226,36 @@ pub fn decide_approval(
     forget(home, &approval.id)?;
     if !allow {
         execution::withhold(&mut Journal(home), &approval.id, Consent::Denied)?;
+        orbist_trace::event!(
+            "approval.decided",
+            "task": approval.task,
+            "approval_id": approval.id,
+            "requested_allow": false,
+            "allowed": false,
+        );
         return Ok(false);
     }
     let review = Review::of(approval.operation.clone());
     let Ok(grant) = review.approve(&approval.operation, Lifetime::Once) else {
+        orbist_trace::event!(
+            "approval.decided",
+            "task": approval.task,
+            "approval_id": approval.id,
+            "requested_allow": true,
+            "allowed": false,
+        );
         return Ok(false);
     };
     execution::approve(&mut Journal(home), &approval.id, &grant)?;
-    Ok(perform(home, &approval.id, &approval.operation).is_ok())
+    let allowed = perform(home, &approval.id, &approval.operation).is_ok();
+    orbist_trace::event!(
+        "approval.decided",
+        "task": approval.task,
+        "approval_id": approval.id,
+        "requested_allow": true,
+        "allowed": allowed,
+    );
+    Ok(allowed)
 }
 
 pub fn approve_proxy(
@@ -245,7 +299,15 @@ pub fn approve_proxy(
     super::records::commit(home, &[journal::put(ASKED.into(), &(number + 1))?])?;
     let id = format!("mcp-proxy/approval/{number}");
     match perform(home, &id, &operation) {
-        Ok(()) => Ok(true),
+        Ok(()) => {
+            orbist_trace::event!(
+                "approval.proxy",
+                "project": project,
+                "server": host::scrubbed(server),
+                "outcome": "allowed",
+            );
+            Ok(true)
+        }
         Err(Refused::Order(_)) => {
             let approval = Approval {
                 id,
@@ -258,8 +320,22 @@ pub fn approve_proxy(
                 operation,
             };
             keep(home, &approval, None)?;
+            orbist_trace::event!(
+                "approval.proxy",
+                "project": project,
+                "server": host::scrubbed(server),
+                "outcome": "waiting",
+            );
             Ok(false)
         }
-        Err(_) => Ok(false),
+        Err(_) => {
+            orbist_trace::event!(
+                "approval.proxy",
+                "project": project,
+                "server": host::scrubbed(server),
+                "outcome": "denied",
+            );
+            Ok(false)
+        }
     }
 }

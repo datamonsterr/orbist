@@ -461,11 +461,37 @@ pub fn act(
         }
         reconcile(journal, &mut action, request.effect)?;
         if let Some(result) = effect(journal, request.effect)?.and_then(|found| found.result) {
+            orbist_trace::event!(
+                "action.execute",
+                "task": request.operation.task,
+                "action": request.operation.action,
+                "effect": request.effect,
+                "outcome": "reconciled",
+            );
             return Ok(result);
         }
     }
     match gate::commit(journal, home, request)? {
-        Admission::Recorded(result) => Ok(result),
-        Admission::Invoke(committed) => Ok(invoke(journal, &mut action, committed)?),
+        Admission::Recorded(result) => {
+            orbist_trace::event!(
+                "action.execute",
+                "task": request.operation.task,
+                "action": request.operation.action,
+                "effect": request.effect,
+                "outcome": "recorded",
+            );
+            Ok(result)
+        }
+        Admission::Invoke(committed) => {
+            let outcome = invoke(journal, &mut action, committed);
+            orbist_trace::event!(
+                "action.execute",
+                "task": request.operation.task,
+                "action": request.operation.action,
+                "effect": request.effect,
+                "outcome": if outcome.is_ok() { "invoked" } else { "error" },
+            );
+            Ok(outcome?)
+        }
     }
 }

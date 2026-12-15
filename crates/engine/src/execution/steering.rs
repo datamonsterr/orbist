@@ -71,5 +71,12 @@ pub fn steer_turn(
     held.calls
         .extend(steer_calls(concurrent, text).iter().map(AcpCall::described));
     held.conversation.push(text.to_owned());
-    journal.record(&[journal::put(key(agent), &held)?])
+    journal.record(&[journal::put(key(agent), &held)?])?;
+    orbist_trace::event!(
+        "steering.applied",
+        "agent": agent,
+        "steering": steering,
+        "concurrent": concurrent,
+    );
+    Ok(())
 }

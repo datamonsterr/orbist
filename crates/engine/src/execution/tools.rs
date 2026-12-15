@@ -48,7 +48,9 @@ pub fn revoke_tools(
     task: &str,
 ) -> Result<(), ReplicaError> {
     journal.record(&[journal::put(revoked_key(task), &true)?])?;
-    work::revoke_grants(home, task)
+    work::revoke_grants(home, task)?;
+    orbist_trace::event!("tool.revoked", "task": task);
+    Ok(())
 }
 
 pub fn use_tool(
@@ -58,9 +60,11 @@ pub fn use_tool(
     call: &ToolCall<'_>,
 ) -> Result<String, ToolError> {
     if journal::read::<bool>(journal, &revoked_key(call.task))?.unwrap_or_default() {
+        orbist_trace::event!("tool.call", "task": call.task, "tool": call.tool, "outcome": "revoked");
         return Err(ToolError::Revoked);
     }
     if !work::allows(home, call.task, call.tool)? {
+        orbist_trace::event!("tool.call", "task": call.task, "tool": call.tool, "outcome": "ungranted");
         return Err(ToolError::Ungranted);
     }
     gate::permit(journal, call.tool, Permission::Allow).map_err(|_| ReplicaError::Unreplicated)?;
@@ -89,9 +93,19 @@ pub fn use_tool(
         now: call.now,
     };
     match gate::commit(journal, home, &request)? {
-        Admission::Recorded(result) => Ok(result),
+        Admission::Recorded(result) => {
+            orbist_trace::event!("tool.call", "task": call.task, "tool": call.tool, "outcome": "recorded");
+            Ok(result)
+        }
         Admission::Invoke(committed) => {
-            Ok(invoke(journal, service, committed).map_err(Refused::from)?)
+            let outcome = invoke(journal, service, committed).map_err(Refused::from);
+            orbist_trace::event!(
+                "tool.call",
+                "task": call.task,
+                "tool": call.tool,
+                "outcome": if outcome.is_ok() { "invoked" } else { "error" },
+            );
+            Ok(outcome?)
         }
     }
 }

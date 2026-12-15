@@ -1,3 +1,4 @@
+#[allow(clippy::unwrap_used)]
 mod common;
 use orbist_fleet::{
     CloudWitness, Follower, Reply, Request,
@@ -56,8 +57,8 @@ fn vote_only() -> Result<(), Box<dyn std::error::Error>> {
         );
     }
     let store = Store::open(&path)?;
-    assert!(store.records(Scope::Log)?.is_empty());
-    assert!(store.records(Scope::Checkpoints)?.is_empty());
+    assert_eq!(store.records(Scope::Log)?, vec![]);
+    assert_eq!(store.records(Scope::Checkpoints)?, vec![]);
     assert_eq!(store.records(Scope::Consensus)?.len(), 1);
     Ok(())
 }

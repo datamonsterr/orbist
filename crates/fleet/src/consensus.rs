@@ -1,3 +1,4 @@
+pub mod witness;
 use std::collections::{BTreeMap, BTreeSet};
 
 use orbist_domain::recovery::{
@@ -49,6 +50,8 @@ pub struct State {
     commit: u64,
     contested: bool,
     current: bool,
+    #[serde(default)]
+    voted_for: Option<String>,
     watermark: (u64, u64),
     topology: Topology,
 }
@@ -106,7 +109,17 @@ pub struct AppendReply {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
+pub struct Watermark {
+    pub leader: String,
+    topology: Topology,
+    generation: u64,
+    committed: (u64, u64),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct VoteRequest {
+    #[serde(default)]
+    topology: Option<Topology>,
     pub candidate: String,
     generation: u64,
     position: (u64, u64),
@@ -203,6 +216,7 @@ impl<T: Clone> Node<T> {
             commit: 0,
             contested: false,
             current: true,
+            voted_for: None,
             watermark: (0, 0),
             topology,
         };
@@ -275,6 +289,7 @@ impl<T: Clone> Node<T> {
     pub fn topology(&self) -> &Topology {
         self.log
             .iter()
+            .filter(|entry| entry.index<=self.commit() || matches!(&entry.payload,Payload::Topology(topology) if topology.witness==self.state.topology.witness && topology.witness.is_none()))
             .rev()
             .find_map(|entry| match &entry.payload {
                 Payload::Topology(topology) => Some(topology),
@@ -380,7 +395,10 @@ impl<T: Clone> Node<T> {
     pub fn appoint_witness(&mut self, node: &str) -> Result<u64, Rejection> {
         self.check_writable()?;
         let mut topology = self.topology().clone();
-        if topology.data_voters.len() != COPIES_WITH_STANDBY || topology.holds_data(node) {
+        if node.is_empty()
+            || topology.data_voters.len() != COPIES_WITH_STANDBY
+            || topology.holds_data(node)
+        {
             return Err(Rejection::Blocked(PromotionBlock::InvalidTopology));
         }
         topology.witness = Some(node.to_owned());
@@ -391,7 +409,7 @@ impl<T: Clone> Node<T> {
 
     #[must_use]
     pub fn append_for(&self, peer: &str) -> Option<Append<T>> {
-        if !self.state.leading || peer == self.id || !self.topology().votes(peer) {
+        if !self.state.leading || peer == self.id || !self.topology().holds_data(peer) {
             return None;
         }
         let after = self
@@ -430,7 +448,40 @@ impl<T: Clone> Node<T> {
         }
     }
 
+    #[must_use]
+    pub fn watermark_for(&self, peer: &str) -> Option<Watermark> {
+        if !self.state.leading || self.topology().witness.as_deref() != Some(peer) {
+            return None;
+        }
+        Some(Watermark {
+            leader: self.id.clone(),
+            topology: self.topology().clone(),
+            generation: self.generation(),
+            committed: (self.term_at(self.commit())?.0, self.commit()),
+        })
+    }
+
+    pub fn observe_watermark(&mut self, mark: &Watermark) -> bool {
+        if mark.topology.witness.as_deref() != Some(&self.id)
+            || !mark.topology.holds_data(&mark.leader)
+            || mark.generation < self.generation()
+            || self.topology().holds_data(&self.id)
+        {
+            return false;
+        }
+        if mark.generation > self.generation() {
+            self.state.voted_for = None;
+        }
+        self.state.promised = mark.generation;
+        self.state.watermark = self.state.watermark.max(mark.committed);
+        self.state.topology.clone_from(&mark.topology);
+        true
+    }
+
     fn receive(&mut self, append: Append<T>) -> Copied {
+        if self.topology().witness.as_deref() == Some(&self.id) {
+            return Copied::Witnessed;
+        }
         if append.generation == self.state.promised
             && self.state.leading
             && append.leader != self.id
@@ -525,12 +576,18 @@ impl<T: Clone> Node<T> {
             }
             _ => {}
         }
-        let generation = self.state.promised.max(floor) + 1;
+        let generation = self
+            .state
+            .promised
+            .max(floor)
+            .checked_add(1)
+            .ok_or(Rejection::Blocked(PromotionBlock::StaleEpoch))?;
         self.state.promised = generation;
         self.state.contested = false;
         self.volatile.campaign = Some(generation);
         self.volatile.votes = BTreeSet::from([self.id.clone()]);
         Ok(VoteRequest {
+            topology: Some(self.topology().clone()),
             candidate: self.id.clone(),
             generation,
             position: self.position(),
@@ -538,22 +595,38 @@ impl<T: Clone> Node<T> {
     }
 
     pub fn on_vote(&mut self, request: &VoteRequest) -> VoteReply {
-        let ballot =
-            if request.generation <= self.state.promised || !self.topology().votes(&self.id) {
-                Ballot::Refused
-            } else if request.position < self.position().max(self.state.watermark) {
-                Ballot::Behind
-            } else {
-                self.state.promised = request.generation;
-                self.state.leading = false;
-                self.state.contested = false;
-                Ballot::Granted
-            };
+        let ballot = if !self.topology().holds_data(&request.candidate)
+            || !self.topology().votes(&self.id)
+            || request.generation < self.state.promised
+        {
+            Ballot::Refused
+        } else if request.generation == self.state.promised
+            && self.topology().witness.as_deref() == Some(&self.id)
+            && self.state.voted_for.as_ref() == Some(&request.candidate)
+        {
+            Ballot::Granted
+        } else if request.generation == self.state.promised {
+            Ballot::Refused
+        } else if request.position < self.position().max(self.state.watermark) {
+            Ballot::Behind
+        } else {
+            self.state.promised = request.generation;
+            if self.topology().witness.as_deref() == Some(&self.id) {
+                self.state.voted_for = Some(request.candidate.clone());
+            }
+            self.state.leading = false;
+            self.state.contested = false;
+            Ballot::Granted
+        };
         VoteReply {
             node: self.id.clone(),
             generation: request.generation,
             ballot,
         }
+    }
+
+    pub(crate) fn verified_reply(&self, peer: &str, reply: &VoteReply) -> bool {
+        peer == reply.node && self.topology().votes(peer) && reply.generation == self.generation()
     }
 
     pub fn on_vote_reply(&mut self, reply: &VoteReply) -> Result<bool, Rejection> {

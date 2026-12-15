@@ -20,6 +20,7 @@ pub use checkpoint::{
     CHECKPOINT_FORMAT, Captured, Checkpoint, CheckpointError, Package, RECOVERY_TARGET,
     TurnEvidence, Unsent, capture, hex, receive, received, restore, unsent,
 };
+pub use consensus::witness::CloudWitness;
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use control::{ControlState, Controlled, WorkerVersion};
 pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};

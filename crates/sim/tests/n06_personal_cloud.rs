@@ -125,7 +125,7 @@ fn evidence_gap() -> Test {
     let copy = Backup::default().prepare("home", &p)?;
     let rebuilt = copy.rebuild(true, &[], EffectOutcome::Uncertain)?;
     assert_eq!(rebuilt.evidence.provider_session, None);
-    assert!(rebuilt.evidence.artifacts.is_empty());
+    assert_eq!(rebuilt.evidence.artifacts, Vec::<String>::new());
     assert_eq!(rebuilt.gaps, ["session", "log"]);
     assert_eq!(rebuilt.effect, EffectDecision::HoldForReconciliation);
     assert!(

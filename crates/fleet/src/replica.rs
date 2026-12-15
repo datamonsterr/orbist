@@ -187,6 +187,9 @@ impl Replica {
             let Some(Reply::Vote(reply)) = peer.call(Request::Vote(request.clone())) else {
                 continue;
             };
+            if !self.node.verified_reply(peer.id(), &reply) {
+                continue;
+            }
             behind |= reply.ballot == Ballot::Behind;
             if reply.ballot == Ballot::Granted {
                 votes.push(peer.id().to_owned());
@@ -259,6 +262,10 @@ impl Replica {
 
     fn send(&mut self, peers: &mut [impl Follower]) -> Result<(), ReplicaError> {
         for peer in peers {
+            if let Some(mark) = self.node.watermark_for(peer.id()) {
+                let _reply = peer.call(Request::Watermark(mark));
+                continue;
+            }
             let mut mismatches = 0;
             while let Some(append) = self.node.append_for(peer.id()) {
                 let carried = append.len();
@@ -317,6 +324,12 @@ impl Replica {
             Request::Append(append) => {
                 self.heard += 1;
                 Reply::Append(self.step(|node| node.on_append(append))?)
+            }
+            Request::Watermark(mark) => {
+                if !self.step(|node| node.observe_watermark(&mark))? {
+                    return Err(ReplicaError::Unconfirmed);
+                }
+                Reply::Witnessed
             }
             Request::Vote(vote) => {
                 let reply = self.step(|node| node.on_vote(&vote))?;

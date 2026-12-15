@@ -62,6 +62,7 @@ pub enum Request {
     Status,
     Append(Append<Vec<Change>>),
     Vote(VoteRequest),
+    Watermark(crate::consensus::Watermark),
     Fence {
         generation: u64,
     },
@@ -78,6 +79,7 @@ pub enum Reply {
     Status { generation: u64 },
     Append(AppendReply),
     Vote(VoteReply),
+    Witnessed,
     Fenced(Option<FenceReceipt>),
     Accepted(bool),
     Staged(Option<String>),
@@ -193,6 +195,8 @@ async fn converse(mut connection: impl Connection, replica: Link, admits: Admits
 async fn answer(connection: &mut impl Connection, replica: Link, request: Request) {
     let from = connection.peer().device_name.clone();
     let answered = tokio::task::spawn_blocking(move || match request {
+        Request::Vote(vote) if vote.candidate != from => None,
+        Request::Watermark(mark) if mark.leader != from => None,
         Request::Member(body) => Some(Reply::Member(replica.member(from, &body))),
         request => replica.lock().answer(request).ok(),
     })

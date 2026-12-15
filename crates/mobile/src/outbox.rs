@@ -472,3 +472,14 @@ impl Authority {
         Ok(())
     }
 }
+
+impl Authority {
+    pub fn set_grants(&mut self, device: &str, grants: Grants) -> Result<()> {
+        *self.members.get_mut(device).context("unknown device")? = grants;
+        Ok(())
+    }
+
+    pub(crate) fn enrolled(&self, device: &str) -> bool {
+        self.members.contains_key(device)
+    }
+}

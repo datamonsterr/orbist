@@ -1,4 +1,8 @@
-use crate::{Backend, serve_connection, tls};
+use crate::{
+    Backend,
+    outbox::{Action, Authority, Grants, Outbox},
+    serve_connection, tls,
+};
 use axum::{Json, http::StatusCode};
 use tokio::sync::Semaphore;
 
@@ -28,6 +32,8 @@ struct Data {
     key: String,
     phones: BTreeMap<String, Phone>,
     board: board::Board,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    offline: Option<Authority>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -89,10 +95,70 @@ impl Inner {
         let mut next = self.data.clone();
         next.phones.retain(|_, phone| phone.id != id);
         ensure!(next.phones.len() < self.data.phones.len(), "unknown device");
+        if let Some(home) = &mut next.offline {
+            home.revoke(id);
+        }
         self.commit(next)?;
         self.changes.send(Arc::new(Value::Null)).ok();
         Ok(())
     }
+    fn offline(&self, workspace: &str) -> Result<Authority> {
+        if let Some(home) = &self.data.offline {
+            return Ok(home.clone());
+        }
+        let mut home = Authority::new(workspace, 1)?;
+        for phone in self.data.phones.values() {
+            home.enroll(&phone.id, Grants::default())?;
+        }
+        Ok(home)
+    }
+
+    fn update_offline<T>(
+        &mut self,
+        workspace: &str,
+        update: impl FnOnce(&mut Authority) -> Result<T>,
+    ) -> Result<T> {
+        let mut home = self.offline(workspace)?;
+        let result = update(&mut home)?;
+        self.save_offline(home)?;
+        Ok(result)
+    }
+
+    fn save_offline(&mut self, home: Authority) -> Result<()> {
+        let mut next = self.data.clone();
+        next.phones.retain(|_, phone| home.enrolled(&phone.id));
+        let removed = next.phones.len() != self.data.phones.len();
+        let previous = next.offline.as_ref().map_or(0, |old| old.applied().count());
+        let mut events = Vec::new();
+        for (device, action) in home.applied().skip(previous) {
+            if let Action::Ask(text) = action {
+                let event = next.board.offline_ask(device, text);
+                events.push(event);
+            }
+        }
+        next.offline = Some(home);
+        self.commit(next)?;
+        if removed {
+            self.changes.send(Arc::new(Value::Null)).ok();
+        }
+        for event in events {
+            self.events.send(event).ok();
+            self.push("inf:event", &json!({"type":"user_turn"}));
+        }
+        Ok(())
+    }
+
+    fn replay(
+        &mut self,
+        workspace: &str,
+        phones: &mut [&mut Outbox],
+        epoch: u64,
+        now: u64,
+    ) -> Result<()> {
+        self.offline(workspace)?
+            .replay(phones, epoch, now, |home| self.save_offline(home.clone()))
+    }
+
     fn push(&mut self, channel: &str, payload: &Value) {
         self.seq += 1;
         self.changes
@@ -170,6 +236,14 @@ impl Host {
             .lock()
             .map_err(|_| anyhow::anyhow!("state unavailable"))
     }
+    pub fn update_offline<T>(&self, update: impl FnOnce(&mut Authority) -> Result<T>) -> Result<T> {
+        self.lock()?.update_offline(&self.pin, update)
+    }
+
+    pub fn replay(&self, phones: &mut [&mut Outbox], epoch: u64, now: u64) -> Result<()> {
+        self.lock()?.replay(&self.pin, phones, epoch, now)
+    }
+
     pub fn invite(&self) -> Result<String> {
         let code = token()?;
         self.lock()?.invite = Some((
@@ -254,6 +328,14 @@ impl Host {
         }
         let Ok(id) = token() else { return failed };
         let mut next = inner.data.clone();
+        if let Some(home) = &mut next.offline {
+            if let Some(old) = next.phones.get(&pin) {
+                home.revoke(&old.id);
+            }
+            if home.enroll(&id, Grants::default()).is_err() {
+                return failed;
+            }
+        }
         next.phones.insert(
             pin,
             Phone {

@@ -20,6 +20,22 @@ fn now() -> u64 {
 }
 
 impl Board {
+    fn ask(&mut self, text: &str, at: u64) {
+        let mut previous = self.turn.take();
+        if let Some(obj) = previous.as_object_mut() {
+            obj.remove("previous");
+        }
+        self.turn = json!({"you":text,"sentAt":at,"previous":previous,"reply":null});
+    }
+
+    pub(super) fn offline_ask(&mut self, device: &str, text: &str) -> Value {
+        let at = now();
+        self.ask(text.trim(), at);
+        let event = json!({"from":device,"channel":"inf:converse","args":[{"text":text}],"at":at});
+        self.history.push(event.clone());
+        event
+    }
+
     fn thread(&self, id: &str) -> Value {
         json!({"cardId":id,"messages":self.threads.get(id).map_or(&[][..],Vec::as_slice)})
     }
@@ -155,11 +171,7 @@ impl Inner {
                     && first["images"].as_array().is_none_or(Vec::is_empty),
                 "invalid message"
             );
-            let mut previous = b.turn.take();
-            if let Some(obj) = previous.as_object_mut() {
-                obj.remove("previous");
-            }
-            b.turn = json!({"you":text,"sentAt":at,"previous":previous,"reply":null});
+            b.ask(text, at);
             answer = json!({"ok":true});
             ("inf:event", json!({"type":"user_turn"}))
         } else {

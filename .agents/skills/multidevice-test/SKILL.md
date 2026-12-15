@@ -20,8 +20,9 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
 
 1. **Doctor (one-time auth/setup check)**:
    ```bash
-   .agents/skills/multidevice-test/scripts/doctor
+   .agents/skills/multidevice-test/scripts/doctor [--tier containers|real|both]
    ```
+   For real runs, unlock thinkbook before capture. A locked session blocks live J12 and explorer screenshots only.
    If any required item fails, print the checklist fixes once and stop.
 
 2. **Run Scripted Round**:
@@ -30,8 +31,13 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
    # or --branch <B> [--tier containers|real|both] [--partial] [--only J01,J01b] [--dry-run]
    ```
 
+   For the desktop walk alone, run `scripts/run-round --branch <B> --tier real --only J12`
+   on thinkbook. This uses only the isolated thinkbook home, builds the snapshot binary
+   in `target/snapshot`, and captures three fixtures plus the installed Hyprland window
+   with grim. With `--source`, supply both prebuilt binaries in their release directories.
+
 3. **Autopilot Loop**:
-   Repeat until `phase == "done"`:
+   Repeat until `done` or `waiting`. On `waiting`, surface `reasons` and resume after the pending review or decision changes.
    ```bash
    .agents/skills/multidevice-test/scripts/autopilot \
      --round-dir state/rounds/<ts> \
@@ -46,6 +52,10 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
        all pending goals into **1 sequential `explorer`** spawn to save tokens;
        pass `--split` for per-item spawns.
      - `fix` / `journey-repair`: implementer roles, **max 2 concurrent** (harness on auto).
+   - In `verify-fix`, run the scoped rerun on each matching open PR, then execute its
+     dependent `report --verify-fix` even if journeys failed and the runner exited 1.
+     The report publishes evidence and comments on the PR and matching issues.
+     Recheck the original round for new commits or merged fixes.
    - For `J12` + explorer screenshots, apply `scripts/ux-review.md`.
 
 4. **Log Learnings**:

@@ -45,6 +45,27 @@ class DedupeTests(unittest.TestCase):
         with self.assertRaises(FindingsValidationError):
             validate_explorer_output(runs[0])
 
+    def test_shared_error_and_root_cause_bridge_different_titles(self):
+        run = validate_explorer_output(dict(
+            goal="install", status="fail", steps_taken=1, time_to_goal_s=2,
+            friction=[dict(kind="bug", severity="high", title="Service unavailable",
+                           what_happened="No window", expected="Desktop starts",
+                           root_cause_key="Desktop Socket SUN_LEN", harness_induced=True)],
+        ))
+        triage = [
+            dict(title="Launch blocked", fingerprint="one", evidence=["thinkbook stderr: ERROR: Bind   failed\nother"]),
+            dict(title="Long home", fingerprint="two", evidence=["error: bind failed\nmore"],
+                 root_cause_key="desktop-socket-sun-len"),
+            dict(title="Different error", evidence=["error: missing binary"]),
+        ]
+        merged, _ = merge_into_round({}, triage_findings=triage, explorer_runs=[run])
+        first, other = merged["findings"]
+        self.assertEqual(first["fingerprints"], ["one", "two"])
+        self.assertEqual(first["goals"], ["install"])
+        self.assertTrue(first["harness_induced"])
+        self.assertEqual(other["title"], "Different error")
+        self.assertEqual(merge_into_round(merged, triage_findings=triage, explorer_runs=[run])[0], merged)
+
     def test_title_only_merges_evidence_refs(self):
         items = [item for item in self.findings if item.pop("duplicate_of") == 27]
         for item in items:

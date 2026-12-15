@@ -8,11 +8,13 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from pathlib import Path
 import re
 import subprocess
 from typing import Any, Callable
 
+from .budgets import FAILURE_BLOCKED_HUMAN
 from .explore_merge import normalize_title
 from .explore_workspace import (
     PREDEFINED_GOALS,
@@ -21,6 +23,7 @@ from .explore_workspace import (
 )
 from .reporting import (
     FIXES_ISSUE_RE,
+    fix_issue_numbers,
     is_finding_issue,
     list_open_issues,
     build_round_title,
@@ -117,7 +120,7 @@ def _extract_failed_fingerprints(round_data: dict[str, Any]) -> list[dict[str, s
 
     for journey in round_data.get("journeys", []):
         status = str(journey.get("status", "")).strip().lower()
-        if status in NON_FAILED_JOURNEY_STATUSES:
+        if journey.get("failure_class") == "environment" or status in NON_FAILED_JOURNEY_STATUSES:
             continue
         fps = _journey_failing_fingerprints(journey)
         if not fps:
@@ -191,12 +194,14 @@ def _is_merge_needed(
         for f in merged_findings
         if f.get("fingerprint")
     }
+    merged_fps.update(fp.lower() for f in merged_findings for fp in f.get("fingerprints", []))
     merged_titles = {
         normalize_title(str(f.get("title") or ""))
         for f in merged_findings
         if f.get("title")
     }
 
+    merged_titles.update(normalize_title(t) for f in merged_findings for t in f.get("titles", []))
     duplicates = {f["duplicate_of"] for f in merged_findings if f.get("duplicate_of")}
     for rec in triage_records:
         if rec.get("duplicate_of") in duplicates:
@@ -280,7 +285,7 @@ def default_gh_prs(repo: str) -> list[dict[str, Any]]:
         "--state",
         "all",
         "--json",
-        "number,title,body,state,baseRefName,headRefName,mergedAt",
+        "number,title,body,state,baseRefName,headRefName,headRefOid,mergedAt",
         "--limit",
         "100",
     ]
@@ -499,6 +504,61 @@ def _build_batch_explorer_prompt(
     return header + "\n\n=====\n\n" + "\n\n=====\n\n".join(per_goal_prompts)
 
 
+def _verification_actions(
+    open_prs: list[dict[str, Any]],
+    branch: str,
+    round_dir: Path,
+    round_data: dict[str, Any],
+    issue_journeys: dict[int, set[str]],
+    waiting_on_prs: list[str],
+) -> list[dict[str, Any]]:
+    actions = []
+    for pr in open_prs:
+        if pr.get("baseRefName") != branch:
+            continue
+        issues = sorted(fix_issue_numbers(pr.get("body") or "").intersection(issue_journeys))
+        if not issues:
+            continue
+        number = str(int(pr["number"]))
+        if f"#{number}" not in waiting_on_prs:
+            waiting_on_prs.append(f"#{number}")
+        sha = pr.get("headRefOid")
+        previous = round_data.get("verified_fixes", {}).get(number, {})
+        # Both outcomes require review until the PR changes.
+        if sha and previous.get("sha") == sha and sorted(previous.get("issues", [])) == issues:
+            continue
+        journeys = sorted(set().union(*(issue_journeys[n] for n in issues)))
+        if not journeys:
+            continue
+        key = json.dumps([str(round_dir), sha, issues, journeys])
+        slug = f"verify-{number}-{hashlib.sha256(key.encode()).hexdigest()[:16]}"
+        state = Path(os.environ.get("ORBIST_MDT_STATE_DIR") or SKILL_DIR / "state").resolve()
+        output = state / "rounds" / slug / "round.json"
+        name = f"verify-fix-{number}"
+        # Verification runs share hosts, the evidence branch and the source issue map.
+        previous_report = [actions[-1]["name"]] if actions else []
+        completed = output.is_file()
+        if not completed:
+            actions.append({
+                "kind": "run",
+                "name": name,
+                "cmd": [
+                    str(SCRIPTS_DIR / "run-round"), "--pr", number,
+                    "--rerun-failed", str(round_dir), "--only", ",".join(journeys),
+                    "--round-id", slug, "--tier", str(round_data.get("tier") or "both"),
+                    *(["--partial"] if round_data.get("partial") else []),
+                ],
+                "depends_on": previous_report,
+            })
+        actions.append({
+            "kind": "run",
+            "name": f"report-{name}",
+            "cmd": [str(SCRIPTS_DIR / "report"), "--verify-fix", number, "--round-json", str(output)],
+            "depends_on": previous_report if completed else [name],
+        })
+    return actions
+
+
 def plan_next_actions(
     round_dir: Path,
     *,
@@ -549,6 +609,7 @@ def plan_next_actions(
         }
         for j in round_data.get("journeys", [])
         if str(j.get("status", "")).lower() == "needs_human"
+        or j.get("failure_class") in (FAILURE_BLOCKED_HUMAN, "environment")
     ]
 
     def _result(
@@ -837,7 +898,11 @@ def plan_next_actions(
 
     # ── Phase 3: Fix (product bugs + harness journey-repair) ─────────────────
     prs = gh_prs_fn(effective_repo)
-    open_prs = [p for p in prs if str(p.get("state") or "").upper() == "OPEN"]
+    if not tested_branch and not round_data.get("branch") and round_data.get("pr_number"):
+        branch = next((p["headRefName"] for p in prs
+                       if p.get("number") == round_data["pr_number"] and p.get("headRefName")), branch)
+    open_prs = [p for p in prs if str(p.get("state") or "").upper() == "OPEN"
+                and (not p.get("baseRefName") or p["baseRefName"] == branch)]
     merged_prs = [
         p
         for p in prs
@@ -849,6 +914,8 @@ def plan_next_actions(
     merged_fix_prs: list[str] = []
     fix_actions: list[dict[str, Any]] = []
     journey_repair_actions: list[dict[str, Any]] = []
+    issue_journeys: dict[int, set[str]] = {}
+    reasons = []
     seen_fix_issues: set[int] = set()
     seen_journey_repairs: set[tuple[str, str]] = set()
     repaired_journeys = {
@@ -858,6 +925,21 @@ def plan_next_actions(
     for finding in round_data.get("findings", []):
         if not isinstance(finding, dict):
             continue
+
+        skip_fix = finding.get("harness_induced") or finding.get("failure_class") in ("infra", "environment")
+        matched_issue = _match_issue_for_finding(finding, filed_info["issues"])
+        issue_num = None
+        if matched_issue and str(matched_issue.get("state")).upper() != "CLOSED":
+            issue_num = int(matched_issue.get("number") or 0)
+            if issue_num:
+                journeys = issue_journeys.setdefault(issue_num, set())
+                jid = str(finding.get("journey_id") or "").strip()
+                if jid:
+                    journeys.add(jid)
+
+        if finding.get("needs_decision") and (issue_num or not matched_issue):
+            label = f"#{issue_num}" if issue_num else finding.get("title", "")
+            reasons.append(f"needs-decision {label}".strip())
 
         # Harness journey_fix -> journey-repair implementer action
         jfix = finding.get("journey_fix")
@@ -885,6 +967,8 @@ def plan_next_actions(
                         merged_fix_prs.append(ref)
                 continue
 
+            if skip_fix:
+                continue
             journey_repair_actions.append(
                 {
                     "kind": "spawn",
@@ -909,20 +993,14 @@ def plan_next_actions(
 
         # Product bug fix candidate
         if (
-            str(finding.get("kind", "")).lower() != "bug"
+            skip_fix
+            or str(finding.get("kind", "")).lower() != "bug"
             or str(finding.get("failure_class", "product")).lower() != "product"
             or bool(finding.get("needs_decision", False))
         ):
             continue
 
-        matched_issue = _match_issue_for_finding(finding, filed_info["issues"])
-        if matched_issue is None or not matched_issue.get("number"):
-            continue
-        if str(matched_issue.get("state") or "OPEN").upper() == "CLOSED":
-            continue
-
-        issue_num = int(matched_issue["number"])
-        if issue_num in seen_fix_issues:
+        if not issue_num or issue_num in seen_fix_issues:
             continue
         seen_fix_issues.add(issue_num)
 
@@ -983,15 +1061,15 @@ def plan_next_actions(
             waiting_on_prs=waiting_on_prs,
             merged_fix_prs=merged_fix_prs,
         )
-    if waiting_on_prs:
+    verify_actions = _verification_actions(
+        open_prs, branch, round_dir, round_data, issue_journeys, waiting_on_prs
+    )
+    if verify_actions:
         return _result(
-            "fix",
-            [],
-            waiting_on_prs=waiting_on_prs,
-            merged_fix_prs=merged_fix_prs,
+            "verify-fix", verify_actions, waiting_on_prs=waiting_on_prs, merged_fix_prs=merged_fix_prs
         )
 
-    # ── Phase 4: Rerun Failed ────────────────────────────────────────────────
+    # Rerun failed journeys after fixes land.
     has_failed_journeys = bool(failed_fps)
     if has_failed_journeys and merged_fix_prs and not round_data.get("rerun_completed"):
         pr_num = round_data.get("pr_number")
@@ -1018,5 +1096,13 @@ def plan_next_actions(
             merged_fix_prs=merged_fix_prs,
         )
 
-    # ── Phase 5: Done ────────────────────────────────────────────────────────
+    reasons.extend(f"needs-human {j['id']}" for j in needs_human)
+    reasons.extend(f"PR {ref} awaiting review" for ref in waiting_on_prs)
+    if fix_actions or journey_repair_actions:
+        reasons.append("max-fixes")
+    if reasons:
+        return {
+            **_result("waiting", [], waiting_on_prs=waiting_on_prs, merged_fix_prs=merged_fix_prs),
+            "reasons": reasons,
+        }
     return _result("done", [], merged_fix_prs=merged_fix_prs)

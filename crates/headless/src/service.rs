@@ -12,6 +12,7 @@ use orbist_engine::{
 };
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{Command, LocalReply, LocalRequest, LocalView};
+use orbist_store::{Change, Record, Scope};
 use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -235,6 +236,30 @@ impl Service {
         }
     }
 
+    fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
+        let key = format!("keyed/{key}");
+        match home.records(Scope::Engine) {
+            Ok(records) if records.iter().any(|record| record.key == key) => {
+                return LocalReply::Done;
+            }
+            Ok(_) => {}
+            Err(error) => return refused(&error),
+        }
+        let reply = self.answer(home, request);
+        if !matches!(reply, LocalReply::Refused { .. }) {
+            let applied = Record {
+                scope: Scope::Engine,
+                key,
+                updated_at: 0,
+                value: Value::Null,
+            };
+            if let Err(refusal) = home.commit_with(None, &[Change::Put(applied)]) {
+                eprintln!("cannot note the applied request: {refusal:?}");
+            }
+        }
+        reply
+    }
+
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
         match request {
             LocalRequest::Tools { agent } => {
@@ -242,6 +267,7 @@ impl Service {
             }
             LocalRequest::Tool { name, .. } => refused(&format!("{name} was not routed")),
             LocalRequest::Submit(command) => submit(home, &command),
+            LocalRequest::Keyed { key, request } => self.once(home, &key, *request),
             LocalRequest::Select { target } => done(work::select(home, PRINCIPAL, target)),
             LocalRequest::Answer {
                 task,

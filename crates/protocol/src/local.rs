@@ -43,6 +43,10 @@ pub enum LocalRequest {
     View,
     Watch,
     Shutdown,
+    Keyed {
+        key: String,
+        request: Box<LocalRequest>,
+    },
     Records {
         scope: String,
     },

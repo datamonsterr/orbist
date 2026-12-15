@@ -269,6 +269,15 @@ impl<T: Clone> Node<T> {
     }
 
     #[must_use]
+    pub fn holds(&self, peer: &str) -> bool {
+        let tip = self.position().1;
+        self.volatile
+            .matched
+            .get(peer)
+            .is_some_and(|held| *held >= tip)
+    }
+
+    #[must_use]
     pub fn position(&self) -> (u64, u64) {
         self.log
             .last()

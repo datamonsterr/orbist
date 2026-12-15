@@ -319,11 +319,30 @@ fn appoint<T: Transport + 'static>(
     }
 }
 
+fn replicated(home: &Link, standbys: &[Peer], witness: Option<&Peer>) -> bool {
+    let replica = home.lock();
+    let topology = replica.topology();
+    !standbys.is_empty()
+        && standbys.iter().all(|standby| {
+            topology.data_voters.contains(&standby.name) && replica.holds(&standby.name)
+        })
+        && witness.is_none_or(|witness| topology.witness.as_ref() == Some(&witness.name))
+}
+
+fn announce(home: &Link, standbys: &[Peer], witness: Option<&Peer>) -> bool {
+    let ready = replicated(home, standbys, witness);
+    if ready {
+        println!("replicated");
+    }
+    ready
+}
+
 async fn beat<T: Transport + 'static>(
     replica: Link,
     mut peers: Vec<Remote<T>>,
     standbys: Vec<Peer>,
     witness: Option<Peer>,
+    mut announced: bool,
 ) {
     let mut watch = Watchdog::default();
     loop {
@@ -333,13 +352,14 @@ async fn beat<T: Transport + 'static>(
         let ticked = tokio::task::spawn_blocking(move || {
             appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
             let tick = watch.tick(&link, &mut peers, HEARTBEAT_INTERVAL);
-            (watch, peers, tick)
+            announced = announced || announce(&link, &standbys_now, witness_now.as_ref());
+            (watch, peers, tick, announced)
         })
         .await;
-        let Ok((kept, returned, tick)) = ticked else {
+        let Ok((kept, returned, tick, told)) = ticked else {
             return;
         };
-        (watch, peers) = (kept, returned);
+        (watch, peers, announced) = (kept, returned, told);
         match tick {
             Ok(Tick::Elected(generation)) => println!("leading generation {generation}"),
             Ok(_) => {}
@@ -367,8 +387,9 @@ where
     let link = replica.clone();
     let mut peers = remotes(&relay, &transport, &followers);
     let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
-    tokio::task::spawn_blocking(move || {
+    let announced = tokio::task::spawn_blocking(move || {
         appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
+        announce(&link, &standbys_now, witness_now.as_ref())
     })
     .await
     .map_err(io::Error::other)?;
@@ -377,6 +398,7 @@ where
         remotes(&relay, &transport, &followers),
         standbys.clone(),
         witness,
+        announced,
     ));
     let cluster = Cluster {
         relay,
@@ -402,7 +424,7 @@ where
     let replica = open_replica(transport.as_ref(), directory, &home.name)?;
     others.push(home);
     let peers = remotes(&relay, &transport, &others);
-    tokio::spawn(beat(replica.clone(), peers, Vec::new(), None));
+    tokio::spawn(beat(replica.clone(), peers, Vec::new(), None, false));
     let cluster = Cluster {
         relay,
         replica,

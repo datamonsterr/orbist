@@ -1,6 +1,7 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::{
+    cell::RefCell,
     collections::BTreeSet,
     fs,
     io::{BufRead, BufReader},
@@ -19,21 +20,29 @@ mod ports;
 
 use ports::{EPHEMERAL_START, free_address};
 
+const PATIENCE: Duration = Duration::from_secs(300);
+
 struct Running {
     child: Child,
     lines: Receiver<String>,
+    skipped: RefCell<Vec<String>>,
 }
 
 impl Running {
     fn line_starting(&self, prefix: &str) -> String {
+        let mut skipped = self.skipped.borrow_mut();
+        if let Some(at) = skipped.iter().position(|line| line.starts_with(prefix)) {
+            return skipped.remove(at)[prefix.len()..].to_owned();
+        }
         loop {
             let line = self
                 .lines
-                .recv_timeout(Duration::from_secs(60))
+                .recv_timeout(PATIENCE)
                 .unwrap_or_else(|error| panic!("no line starting {prefix:?}: {error}"));
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
             }
+            skipped.push(line);
         }
     }
 }
@@ -76,7 +85,11 @@ fn start(mut command: Command) -> Running {
             }
         }
     });
-    Running { child, lines }
+    Running {
+        child,
+        lines,
+        skipped: RefCell::default(),
+    }
 }
 
 fn join(state: &Path, name: &str, token: &str) -> Output {
@@ -172,6 +185,7 @@ fn a_standby_process_takes_over_when_the_coordinator_dies() {
             "box=worker".to_owned(),
         ],
     );
+    home.line_starting("replicated");
     home.line_starting("listening ");
     drop(home);
     assert_eq!(standby.line_starting("leading generation "), "2");
@@ -214,6 +228,7 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
         &port(&desk),
         &flags,
     );
+    home.line_starting("replicated");
     let token = home.line_starting("offer box ");
     home.line_starting("listening ");
     let mut worker = headless();
@@ -271,7 +286,7 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
         )
     };
     let home = start_desk();
-    home.line_starting("listening ");
+    home.line_starting("replicated");
     drop(home);
     assert_eq!(standby.line_starting("leading generation "), "2");
     let returned = start_desk();

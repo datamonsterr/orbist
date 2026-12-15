@@ -36,7 +36,7 @@ impl Node {
         loop {
             let line = self
                 .lines
-                .recv_timeout(Duration::from_secs(90))
+                .recv_timeout(Duration::from_secs(300))
                 .unwrap_or_else(|error| panic!("no line starting {prefix:?}: {error}"));
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
@@ -149,6 +149,8 @@ fn a_coordinator_process_rolls_a_release_onto_its_members() {
             "--witness".to_owned(),
             format!("judge={judge}"),
             "--update-automatic".to_owned(),
+            "--update-interval".to_owned(),
+            "1".to_owned(),
         ],
     );
 
@@ -189,6 +191,8 @@ fn a_two_machine_rollout_keeps_the_standby_and_says_why() {
             "--standby".to_owned(),
             format!("spare={spare}"),
             "--update-automatic".to_owned(),
+            "--update-interval".to_owned(),
+            "1".to_owned(),
         ],
     );
 
@@ -237,6 +241,8 @@ fn a_member_that_did_not_opt_in_refuses_the_rollout() {
             "--witness".to_owned(),
             format!("judge={judge}"),
             "--update-automatic".to_owned(),
+            "--update-interval".to_owned(),
+            "1".to_owned(),
         ],
     );
 

@@ -159,9 +159,10 @@ impl Updater {
         let Some(generation) = authority.filter(|_| self.automatic) else {
             return Ok(false);
         };
+        let appointed = fleet.members.iter().all(|member| voters.contains(member));
         let mut peers = FleetPeers::new(name, voters, (fleet.peers)());
         recheck_fleet(&mut journal, name, &mut peers)?;
-        if state.phase != Phase::Available {
+        if state.phase != Phase::Available || !appointed {
             return Ok(false);
         }
         let members = &fleet.members;

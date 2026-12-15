@@ -1,0 +1,114 @@
+#!/usr/bin/env python3
+"""Interactive manual / exploratory device control CLI (Orca / T3 Code style)."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from lib import config, driver  # noqa: E402
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    p = argparse.ArgumentParser(prog="mobile-test/device", description="Drive connected Android or iOS device.")
+    p.add_argument("--platform", choices=("auto", "android", "ios"), default="auto")
+    p.add_argument("--serial", help="Explicit adb serial or iOS UDID")
+    p.add_argument("--no-agent-device", action="store_true")
+    sub = p.add_subparsers(dest="cmd", required=True)
+
+    sub.add_parser("info")
+    sub.add_parser("launch")
+    sub.add_parser("clear")
+    sub.add_parser("snapshot")
+
+    p_open = sub.add_parser("open")
+    p_open.add_argument("url")
+
+    p_tap = sub.add_parser("tap")
+    p_tap.add_argument("target", help="@ref, resource-id tag, or X,Y")
+
+    p_fill = sub.add_parser("fill")
+    p_fill.add_argument("tag")
+    p_fill.add_argument("text")
+
+    p_key = sub.add_parser("key")
+    p_key.add_argument("name")
+
+    p_shot = sub.add_parser("screenshot")
+    p_shot.add_argument("out", type=Path)
+
+    p_rot = sub.add_parser("rotate")
+    p_rot.add_argument("orientation", choices=("portrait", "landscape"))
+
+    p_theme = sub.add_parser("theme")
+    p_theme.add_argument("mode", choices=("light", "dark"))
+
+    p_log = sub.add_parser("logcat")
+    p_log.add_argument("out", type=Path)
+    p_log.add_argument("--lines", type=int, default=400)
+    return p.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    drv = driver.connect_driver(
+        platform=args.platform,
+        serial=args.serial,
+        use_agent_device=not args.no_agent_device,
+    )
+    try:
+        if args.cmd == "info":
+            config.emit_json(drv.info())
+        elif args.cmd == "launch":
+            drv.launch()
+            config.emit_json({"ok": True, "cmd": "launch"})
+        elif args.cmd == "clear":
+            drv.clear_data()
+            config.emit_json({"ok": True, "cmd": "clear"})
+        elif args.cmd == "open":
+            drv.open_url(args.url)
+            config.emit_json({"ok": True, "cmd": "open"})
+        elif args.cmd == "snapshot":
+            config.emit_json(drv.snapshot().to_dict())
+        elif args.cmd == "tap":
+            t = args.target
+            if "," in t and all(part.strip().isdigit() for part in t.split(",", 1)):
+                x, y = (int(v.strip()) for v in t.split(",", 1))
+                drv.tap_xy(x, y)
+            elif t.startswith("@"):
+                snap = drv.snapshot()
+                node = snap.by_ref(t)
+                if not node:
+                    raise SystemExit(f"Ref not found in current snapshot: {t}")
+                drv.tap_xy(*node.bounds.center)
+            else:
+                drv.tap_tag(t)
+            config.emit_json({"ok": True, "cmd": "tap", "target": t})
+        elif args.cmd == "fill":
+            drv.fill_tag(args.tag, args.text)
+            config.emit_json({"ok": True, "cmd": "fill", "tag": args.tag})
+        elif args.cmd == "key":
+            drv.press_key(args.name)
+            config.emit_json({"ok": True, "cmd": "key", "name": args.name})
+        elif args.cmd == "screenshot":
+            n = drv.screenshot(args.out)
+            config.emit_json({"ok": True, "cmd": "screenshot", "out": str(args.out.resolve()), "bytes": n})
+        elif args.cmd == "rotate":
+            drv.set_orientation(args.orientation)
+            config.emit_json({"ok": True, "cmd": "rotate", "orientation": args.orientation})
+        elif args.cmd == "theme":
+            drv.set_dark_mode(args.mode == "dark")
+            config.emit_json({"ok": True, "cmd": "theme", "mode": args.mode})
+        elif args.cmd == "logcat":
+            lines = drv.collect_logs(args.out, lines=args.lines)
+            config.emit_json({"ok": True, "cmd": "logcat", "out": str(args.out.resolve()), "lines": lines})
+    finally:
+        drv.close()
+
+
+if __name__ == "__main__":
+    main()

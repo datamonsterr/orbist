@@ -576,9 +576,13 @@ def find_adb() -> str | None:
     found = shutil.which("adb")
     if found:
         return found
+    local_bin = Path.home() / ".local" / "bin" / "adb"
+    if local_bin.is_file() and os.access(local_bin, os.X_OK):
+        return str(local_bin)
     for candidate in (
         os.environ.get("ANDROID_HOME", ""),
         os.environ.get("ANDROID_SDK_ROOT", ""),
+        str(Path.home() / ".local" / "share" / "android-sdk"),
         str(Path.home() / "Android" / "Sdk"),
         "/usr/lib/android-sdk",
     ):

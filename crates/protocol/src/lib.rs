@@ -1,4 +1,5 @@
 mod command;
+pub mod contract;
 mod control;
 mod error;
 mod identity;

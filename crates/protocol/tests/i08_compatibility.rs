@@ -22,6 +22,7 @@ fn roundtrip_contract() -> serde_json::Result<()> {
         json!({"t":"invoke","id":1,"channel":"inf:task:interrupt","args":["task"]}),
         json!({"t":"push","seq":4,"channel":"inf:models:changed","payload":{"ok":true}}),
         json!({"t":"invoke","id":"save","channel":"inf:session:save-for-update","args":[]}),
+        json!({"t":"result","id":1,"ok":false,"error":"unavailable"}),
         json!({"t":"result","id":"save","ok":true,"value":{"stopped":["task"]}}),
     ] {
         let mut wire = frame.clone();
@@ -127,6 +128,8 @@ fn bound_version_exceptions() {
         );
         for channel in [
             "inf:task:interrupt",
+            "inf:devices:update",
+            "inf:devices:update-later",
             "inf:home-update:restart",
             "inf:repos:offer-folder",
         ] {
@@ -160,7 +163,16 @@ fn allow_split_view_updates() {
             request(major, "inf:home-update:install", &json!([{"now":true}])),
             Ok(Effect::Change)
         );
+        assert!(
+            request(
+                major,
+                "inf:home-update:install",
+                &json!([{"allowPasswordFree":true}])
+            )
+            .is_ok()
+        );
         assert!(request(major, "inf:home-update:install", &json!([{"now":false}])).is_err());
+        assert!(request(major, "inf:home-update:later", &json!([{"now":true}])).is_err());
         assert_eq!(
             request(major, "inf:task:interrupt", &json!(["task"])),
             Err(older)
@@ -177,6 +189,7 @@ fn constrain_split_messages() {
         );
         for args in [
             json!([]),
+            json!(["x".repeat(20_001)]),
             json!(["  "]),
             json!([{"text":"hi"}]),
             json!(["hi", []]),

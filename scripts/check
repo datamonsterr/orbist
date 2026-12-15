@@ -85,12 +85,15 @@ run_check 'Rust Clippy' cargo clippy --locked --workspace --all-targets --all-fe
 run_check 'Rust tests' cargo test --locked --workspace --no-fail-fast
 
 summary+=("$failed of ${#summary[@]} checks failed.")
-printf '\nCheck summary\n'
-printf '%s\n' "${summary[@]}"
 if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
     {
         printf '### Repository checks\n\n'
         printf '    %s\n' "${summary[@]}"
-    } >> "$GITHUB_STEP_SUMMARY"
+    } >> "$GITHUB_STEP_SUMMARY" || {
+        printf 'Failed to record repository check summary.\n' >&2
+        exit 1
+    }
 fi
+printf '\nCheck summary\n'
+printf '%s\n' "${summary[@]}"
 (( failed == 0 ))

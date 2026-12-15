@@ -80,17 +80,23 @@
     .phone-frame { width: 100%; flex: 1; min-height: 0; height: auto; max-height: none; border-radius: 0; border: 0; }
   }
   @media (max-height: 450px) and (orientation: landscape) {
-    body { padding: 0; gap: 0; height: 100dvh; overflow: hidden; background: var(--bg); }
+    body { padding: 0; gap: 0; height: 100dvh; overflow: hidden; background: var(--bg); justify-content: center; }
     .sim-bar {
-      width: 100%; border-radius: 0; border-inline: 0; border-top: 0;
-      flex-wrap: nowrap; overflow-x: auto; padding: 3px 8px; gap: 6px; flex: 0 0 auto;
+      position: fixed; top: 6px; right: 76px; z-index: 40;
+      width: auto; max-width: calc(100vw - 16px); border-radius: 10px;
+      padding: 3px 6px; gap: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
     }
+    .sim-bar:not(.expanded) .sim-collapsible { display: none; }
+    .sim-bar.expanded { left: 8px; right: 8px; flex-wrap: wrap; }
     .sim-bar a { min-height: 28px; font-size: 11px; }
     .sim-btn { min-height: 28px; padding: 0 7px; font-size: 11px; }
     .phone-frame.landscape {
-      width: 100%; max-width: 640px; flex: 1; min-height: 0; height: auto; max-height: none;
+      width: 640px; max-width: 100%; height: 360px; max-height: 100dvh;
       border-radius: 0; border-block: 0;
     }
+  }
+  @media (min-height: 451px), (orientation: portrait) {
+    #sim-collapse-btn { display: none; }
   }
 
   .i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
@@ -235,52 +241,67 @@
 
   .join-screen { flex: 1; padding: 20px; display: flex; flex-direction: column; justify-content: center; gap: 14px; overflow-y: auto; }
   .soft-kb {
-    flex: 0 0 auto; height: 126px; background: var(--panel); border-top: 1px solid var(--line-s);
-    padding: 6px 10px; display: flex; flex-direction: column; gap: 5px; justify-content: center;
-    font: 500 12px var(--mono); color: var(--sec); z-index: 20;
+    flex: 0 0 auto; height: 102px; background: var(--panel); border-top: 1px solid var(--line-s);
+    padding: 4px 8px; display: flex; flex-direction: column; gap: 4px; justify-content: center;
+    font: 500 11.5px var(--mono); color: var(--sec); z-index: 20;
   }
   .kb-row { display: flex; gap: 4px; justify-content: center; }
   .kb-key {
-    flex: 1; max-width: 44px; height: 30px; border-radius: 6px; background: var(--raised);
+    flex: 1; max-width: 44px; height: 26px; border-radius: 6px; background: var(--raised);
     border: 1px solid var(--line); display: inline-flex; align-items: center; justify-content: center; color: var(--ink);
   }
   .kb-key.wide { max-width: 140px; flex: 2; }
   .kb-key.action { background: var(--accent-dim); color: var(--accent); border-color: var(--accent); }
 
-  /* Landscape layout adjustments */
+  /* Landscape & large-text sheet/layout adjustments */
   .phone-frame.landscape .topbar { padding: 4px 12px 2px; }
   .phone-frame.landscape .scope-line { padding: 0 14px 4px; }
   .phone-frame.landscape .main-scroll { flex-direction: row; flex-wrap: wrap; align-items: flex-start; padding: 4px 12px 6px; gap: 8px; }
   .phone-frame.landscape .banner { flex: 1 1 100%; padding: 6px 10px; }
   .phone-frame.landscape .card { flex: 1 1 280px; padding: 10px 12px; gap: 8px; }
   .phone-frame.landscape .composer-wrap { padding: 4px 12px 6px; }
-  .phone-frame.landscape .sheet-head { padding: 2px 14px 4px; }
+  .phone-frame.landscape .grab { display: none; }
+  .phone-frame.landscape .sheet-head { padding: 2px 14px; }
+  .phone-frame.landscape .conv-controls {
+    display: flex; align-items: flex-start; gap: 8px; padding: 0 14px 6px;
+    border-bottom: 1px solid var(--line); flex: 0 0 auto;
+  }
+  .phone-frame.landscape .conv-controls .seg { margin: 0; flex: 0 0 176px; }
+  .phone-frame.landscape .conv-controls .search-wrap { flex: 1; min-width: 0; padding: 0; border-bottom: 0; gap: 2px; }
   .phone-frame.landscape .sheet-scroll { padding: 8px 14px 12px; }
+  .phone-frame.landscape #record-scrim .sheet,
+  .phone-frame.large #record-scrim .sheet { overflow-y: auto; }
+  .phone-frame.landscape #record-scrim .sheet-scroll,
+  .phone-frame.large #record-scrim .sheet-scroll { flex: 0 0 auto; overflow: visible; }
+  .phone-frame.landscape.kb-up .sheet,
+  .phone-frame.large.kb-up .sheet { overflow-y: auto; }
+  .phone-frame.landscape.kb-up .sheet-scroll { min-height: 140px; }
   .phone-frame.landscape .scrim { bottom: 0; }
-  .phone-frame.kb-up .scrim { bottom: 126px; }
+  .phone-frame.kb-up .scrim { bottom: 102px; }
 </style>
 </head>
 <body>
 
-<div class="sim-bar" role="region" aria-label="Prototype controls">
-  <a href="orbist.html">← Desktop reference</a>
-  <div class="sim-group" role="group" aria-label="Theme">
+<div class="sim-bar" id="sim-bar" role="region" aria-label="Prototype controls">
+  <div class="sim-group" role="group" aria-label="Software keyboard">
+    <button class="sim-btn" id="kb-toggle" aria-pressed="false" type="button">Keyboard</button>
+    <button class="sim-btn" id="sim-collapse-btn" aria-expanded="false" type="button">Controls</button>
+  </div>
+  <a class="sim-collapsible" href="orbist.html">← Desktop reference</a>
+  <div class="sim-group sim-collapsible" role="group" aria-label="Theme">
     <button class="sim-btn" id="theme-dark" aria-pressed="true" type="button">Dark</button>
     <button class="sim-btn" id="theme-light" aria-pressed="false" type="button">Light</button>
   </div>
-  <div class="sim-group" role="group" aria-label="Viewport">
+  <div class="sim-group sim-collapsible" role="group" aria-label="Viewport">
     <button class="sim-btn" id="vp-portrait" aria-pressed="true" type="button">360dp</button>
     <button class="sim-btn" id="vp-landscape" aria-pressed="false" type="button">640×360</button>
     <button class="sim-btn" id="vp-large" aria-pressed="false" type="button">Large text</button>
   </div>
-  <div class="sim-group" role="group" aria-label="Connection state">
+  <div class="sim-group sim-collapsible" role="group" aria-label="Connection state">
     <button class="sim-btn" id="conn-online" aria-pressed="true" type="button">Connected</button>
     <button class="sim-btn" id="conn-offline" aria-pressed="false" type="button">Offline (trusted)</button>
     <button class="sim-btn" id="conn-untrusted" aria-pressed="false" type="button">Untrusted</button>
     <button class="sim-btn" id="conn-revoked" aria-pressed="false" type="button">Revoked</button>
-  </div>
-  <div class="sim-group" role="group" aria-label="Software keyboard">
-    <button class="sim-btn" id="kb-toggle" aria-pressed="false" type="button">Keyboard</button>
   </div>
 </div>
 
@@ -371,19 +392,21 @@
         <h2 id="conv-title">Conversation</h2>
         <button class="done-btn" id="close-conv" type="button">Done</button>
       </div>
-      <div class="seg" role="tablist" aria-label="Conversation view">
-        <button class="seg-btn" id="seg-everything" role="tab" aria-selected="true" type="button">Everything</button>
-        <button class="seg-btn" id="seg-cards" role="tab" aria-selected="false" type="button">Cards</button>
-      </div>
-      <div class="search-wrap" id="conv-search-wrap">
-        <div class="search-box">
-          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-          <input id="conv-search" type="text" autocomplete="off" placeholder="Search loaded history" aria-label="Search loaded history">
-          <button class="clear-btn" id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
+      <div class="conv-controls">
+        <div class="seg" role="tablist" aria-label="Conversation view">
+          <button class="seg-btn" id="seg-everything" role="tab" aria-selected="true" type="button">Everything</button>
+          <button class="seg-btn" id="seg-cards" role="tab" aria-selected="false" type="button">Cards</button>
         </div>
-        <div class="mono muted" style="display:flex;justify-content:space-between;gap:8px">
-          <span id="search-count"></span>
-          <span id="search-scope"></span>
+        <div class="search-wrap" id="conv-search-wrap">
+          <div class="search-box">
+            <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <input id="conv-search" type="text" autocomplete="off" placeholder="Search loaded history" aria-label="Search loaded history">
+            <button class="clear-btn" id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
+          </div>
+          <div class="mono muted" style="display:flex;justify-content:space-between;gap:8px">
+            <span id="search-count"></span>
+            <span id="search-scope"></span>
+          </div>
         </div>
       </div>
       <div class="sheet-scroll" id="conv-body"></div>
@@ -489,8 +512,8 @@
         { id: "r0", home: "northstar", project: "moonrise", page: 2, time: "Yesterday", you: "Keep hairlines at 1px across dark and light", mate: "Locked 1px hairlines in PhoneTheme." }
       ],
       pending: [
-        { id: "q1", reqKey: "req-8f2a", home: "northstar", project: "moonrise", status: "queued", time: "14:35", text: "Run contrast check on light tokens", note: "Queued for Moonrise. Drains automatically when Northstar reconnects." },
-        { id: "q2", reqKey: "req-3c91", home: "northstar", project: "moonrise", status: "uncertain", time: "14:21", text: "Check header contrast in light mode", note: "Connection dropped mid-send. Online Retry reuses key REQ-3C91." },
+        { id: "q1", reqKey: "req-8f2a", home: "northstar", project: "moonrise", status: "queued", time: "14:35", text: "Run contrast check on light tokens", note: "Waiting for Northstar to reconnect. Sends automatically when back online." },
+        { id: "q2", reqKey: "req-3c91", home: "northstar", project: "moonrise", status: "uncertain", time: "14:21", text: "Check header contrast in light mode", note: "Connection dropped mid-send. Retry sends this ask once when online." },
         { id: "q3", reqKey: "req-4b1c", home: "northstar", project: "starchart", status: "refused", reasonKind: "expired_grant", time: "14:19", text: "Export dark sky SVG bundle", note: REFUSAL_REASONS.expired_grant }
       ],
       tasks: [
@@ -532,6 +555,7 @@
     theme: "dark",
     vp: isLandscapeViewport() ? "landscape" : "portrait",
     conn: "online", // online | offline | untrusted | revoked
+    paired: true,
     kbOpen: false,
     sampleMode: false,
     tab: "home",
@@ -571,6 +595,7 @@
   const scopedActivity = () => state.activity.filter(a => a.home === state.homeId && (!state.projectId || a.project === state.projectId));
 
   function drainQueuedForHome(homeId) {
+    const homeName = state.homes.find(h => h.id === homeId)?.name || "your computer";
     const remaining = [];
     for (const item of state.pending) {
       if (item.home === homeId && item.status === "queued") {
@@ -581,13 +606,13 @@
           page: 1,
           time: "Now",
           you: item.text,
-          mate: `Drained to ${projectName(item.project)} with ${item.reqKey}.`
+          mate: `Sent to ${projectName(item.project)} when ${homeName} reconnected.`
         });
         state.activity.unshift({
           id: `a-${item.reqKey}`,
           home: item.home,
           project: item.project,
-          title: `Queued ask delivered (${item.reqKey.toUpperCase()})`,
+          title: "Queued ask delivered",
           meta: `${projectName(item.project)}`,
           time: "Now",
           accent: false
@@ -600,12 +625,30 @@
   }
 
   function purgeOnRevoke() {
+    state.paired = false;
+    state.sampleMode = false;
     state.rounds = [];
     state.cards = [];
     state.tasks = [];
     state.pending = [];
     state.activity = [];
     state.drafts = {};
+    state.convSearch = "";
+    state.openTaskId = null;
+    state.confirmDiscardId = null;
+    state.loadedPages = 1;
+    state.cardIndex = 0;
+    $("conv-search").value = "";
+    $("composer-input").value = "";
+    $("photo-chips").innerHTML = "";
+    $("photo-chips").hidden = true;
+    $("conv-body").innerHTML = "";
+    $("filter-body").innerHTML = "";
+    $("record-body").innerHTML = "";
+    $("record-foot").innerHTML = "";
+    $("view-home").innerHTML = "";
+    $("view-tasks").innerHTML = "";
+    $("view-activity").innerHTML = "";
     closeAllSheets(false);
   }
 
@@ -663,7 +706,7 @@
     phone.classList.toggle("kb-up", state.kbOpen);
     $("soft-kb").hidden = !state.kbOpen;
 
-    const revoked = state.conn === "revoked";
+    const revoked = state.conn === "revoked" || (!state.paired && !state.sampleMode);
     $("workspace-shell").hidden = revoked;
     $("join-screen").hidden = !revoked;
     if (revoked) return;
@@ -673,11 +716,13 @@
     $("open-filter").classList.toggle("active", !!state.projectId);
     const scopeText = `${home.name}${state.sampleMode ? " (sample)" : ""} · ${proj ? proj.name : "All projects"}`;
     $("scope-label").innerHTML = `<span class="scope-dot"></span>${esc(scopeText)}`;
-    $("contact-label").textContent = state.conn === "online"
-      ? `Connected ${home.lastContact}`
-      : state.conn === "untrusted"
-        ? "Identity mismatch"
-        : `Last contact ${home.offlineAt}`;
+    $("contact-label").textContent = state.sampleMode
+      ? "Local sample"
+      : state.conn === "online"
+        ? `Connected ${home.lastContact}`
+        : state.conn === "untrusted"
+          ? "Identity mismatch"
+          : `Last contact ${home.offlineAt}`;
     $("scope-line").className = `scope-line ${state.conn === "online" ? "" : state.conn === "untrusted" ? "untrusted" : "offline"}`;
 
     ["home", "tasks", "activity"].forEach(t => {
@@ -689,6 +734,9 @@
     renderTasks();
     renderActivity();
     renderComposer();
+    if (!$("filter-scrim").hidden) renderFilter();
+    if (!$("conv-scrim").hidden) renderConv();
+    if (!$("record-scrim").hidden) renderRecord();
   }
 
   function renderHome() {
@@ -769,20 +817,26 @@
     if (ltb) ltb.onclick = () => openConv("everything", ltb);
   }
 
+  const canQueueOffline = () => {
+    const home = currentHome();
+    return state.paired && !state.sampleMode && state.conn === "offline" && hasChange(home, "orbist-keyed-asks-v1");
+  };
+
   function renderComposer() {
     const draft = getDraft();
     const input = $("composer-input");
     if (input.value !== draft.text) input.value = draft.text;
     const offline = state.conn === "offline";
     const untrusted = state.conn === "untrusted";
-    const home = currentHome();
-    const keyedAsks = hasChange(home, "orbist-keyed-asks-v1");
+    const queueAllowed = canQueueOffline();
 
     input.disabled = untrusted;
     input.placeholder = untrusted
       ? "Messaging disabled · identity unverified"
       : offline
-        ? (state.projectId ? `Queue text for ${projectName(state.projectId)} (draft stays unsent)` : "Queue text for Global (draft stays unsent)")
+        ? (queueAllowed
+          ? (state.projectId ? `Queue text for ${projectName(state.projectId)} (draft stays unsent)` : "Queue text for Global (draft stays unsent)")
+          : "Offline · queueing unavailable here")
         : (state.projectId ? `Ask first mate in ${projectName(state.projectId)}` : "Ask Global first mate");
     $("attach-photo").disabled = offline || untrusted;
 
@@ -799,12 +853,17 @@
     $("send-circle").className = `send-circle ${sendReady ? "ready" : ""}`;
 
     const qBtn = $("composer-queue");
-    // Queue is ONLY available for a trusted offline coordinator with orbist-keyed-asks-v1; absent when untrusted
-    qBtn.hidden = !offline || untrusted || !keyedAsks;
-    qBtn.disabled = !hasText;
+    // Queue is ONLY available for a trusted, paired, non-sample offline coordinator with keyed asks support
+    qBtn.hidden = !queueAllowed;
+    qBtn.disabled = !queueAllowed || !hasText;
 
     const hint = $("composer-hint");
-    if (offline && hasPhotos) {
+    if (offline && !queueAllowed) {
+      hint.hidden = false;
+      hint.textContent = state.sampleMode
+        ? "Offline queueing is unavailable in the local sample."
+        : "Offline queueing is unavailable for this connection.";
+    } else if (offline && hasPhotos) {
       hint.hidden = false;
       hint.textContent = hasText
         ? "Queue sends text only; attached photos stay in your draft."
@@ -848,7 +907,7 @@
       </div>`).join("") || `<div class="row-btn"><span class="muted">No activity in this scope.</span></div>`}</div>`;
   }
 
-  function openFilter(opener) {
+  function renderFilter() {
     const body = $("filter-body");
     const homeProjects = state.projects.filter(p => p.home === state.homeId);
     const totalWait = homeProjects.reduce((s, p) => s + p.waiting, 0);
@@ -869,7 +928,7 @@
       }).join("")}</div>
       <div class="sec-lbl">Paired home</div>
       <div class="row-list">${state.homes.map(h => `<button class="row-btn" type="button" data-pick-home="${esc(h.id)}">
-        <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · welcome: ${esc(h.welcomeChanges.join(", "))}</small></div>
+        <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · Tasks &amp; offline asks</small></div>
         ${state.homeId === h.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
       </button>`).join("")}</div>`;
     body.querySelectorAll("[data-pick-proj]").forEach(b => b.onclick = () => {
@@ -883,6 +942,10 @@
       closeAllSheets(true);
       render();
     });
+  }
+
+  function openFilter(opener) {
+    renderFilter();
     openSheet("filter-scrim", opener);
   }
 
@@ -897,7 +960,7 @@
     $("seg-cards").setAttribute("aria-selected", String(state.convMode === "cards"));
     $("conv-search-wrap").hidden = state.convMode !== "everything";
     const body = $("conv-body");
-    const scopeName = state.projectId ? projectName(state.projectId) : "All projects (aggregate)";
+    const scopeName = state.projectId ? projectName(state.projectId) : "All projects";
 
     if (state.convMode === "cards") {
       const waiting = waitingCards();
@@ -937,7 +1000,7 @@
     let html = "";
     if (hasMore) {
       html += `<div class="mono muted" style="display:flex;justify-content:space-between;align-items:center;gap:8px">
-        <span>Showing latest loaded rounds (more: true)</span>
+        <span>Earlier history available</span>
         <button class="btn" id="load-earlier" type="button">Load earlier</button>
       </div>`;
     }
@@ -959,9 +1022,10 @@
         const retryDisabledReason = isUncertain && state.conn !== "online"
           ? (state.conn === "untrusted" ? "Retry blocked · coordinator identity unverified." : "Retry unavailable offline.")
           : "";
+        const statusLabel = isRefused ? "NOT SENT" : isUncertain ? "NEEDS RETRY" : "WAITING";
         return `<div class="q-item ${isRefused ? "danger" : ""}">
           <div class="mono" style="display:flex;justify-content:space-between;gap:8px;color:${isRefused ? "var(--danger)" : "var(--warn)"}">
-            <span>${esc(p.status.toUpperCase())} · ${esc(p.reqKey.toUpperCase())} · ${esc(projectName(p.project))}</span><span>${esc(p.time)}</span>
+            <span>${statusLabel} · ${esc(projectName(p.project))}</span><span>${esc(p.time)}</span>
           </div>
           <div>${esc(p.text)}</div>
           <div class="sec" style="font-size:12px">${esc(p.note)}</div>
@@ -995,7 +1059,9 @@
       if (!item) return;
       const key = `${item.home}:${item.project || "all"}`;
       const prev = state.drafts[key] || { text: "", photos: [] };
-      state.drafts[key] = { ...prev, text: item.text };
+      const existing = (prev.text || "").trim();
+      const nextText = existing && !existing.includes(item.text) ? `${existing} — ${item.text}` : item.text;
+      state.drafts[key] = { text: nextText, photos: [...(prev.photos || [])] };
       state.homeId = item.home;
       state.projectId = item.project;
       closeAllSheets(true);
@@ -1012,7 +1078,7 @@
         page: 1,
         time: "Now",
         you: item.text,
-        mate: `Delivered to ${projectName(item.project)} with original key ${item.reqKey}.`
+        mate: `Sent to ${projectName(item.project)}.`
       });
       state.pending = state.pending.filter(x => x.id !== item.id);
       renderConv();
@@ -1037,7 +1103,7 @@
 
     let tabContent = "";
     if (state.recordTab === "info") {
-      tabContent = `<div class="card"><span class="mono muted">NOTE</span><div>${esc(t.note)}</div><div class="mono muted">Checkpoint ${esc(t.checkpoint)} · Welcome: ${esc(home.welcomeChanges.join(", "))}</div></div>`;
+      tabContent = `<div class="card"><span class="mono muted">NOTE</span><div>${esc(t.note)}</div><div class="mono muted">Checkpoint ${esc(t.checkpoint)}</div></div>`;
     } else if (state.recordTab === "timeline") {
       const items = (t.timeline || []).map(ev => `<div class="row-btn"><span>${esc(ev)}</span></div>`).join("");
       tabContent = `<div class="row-list">${items || `<div class="row-btn"><span class="muted">No timeline entries.</span></div>`}</div>`;
@@ -1125,7 +1191,7 @@
         <button class="btn" id="rec-drop-disabled" type="button" disabled aria-describedby="drop-reason">Drop task</button>
         ${t.continueSupported ? `<button class="btn primary" id="rec-cont" type="button" ${unavailable ? "disabled" : ""}>Continue</button>` : ""}
       </div>
-      <div class="mono muted" id="drop-reason">Drop task unavailable · coordinator allowlist supports Steer, Stop, and Continue (orbist-workspace-v1).</div>
+      <div class="mono muted" id="drop-reason">Drop task unavailable · this computer supports Steer, Stop, and Continue.</div>
       ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : ""}`;
       const contBtn = $("rec-cont");
       if (contBtn) contBtn.onclick = () => {
@@ -1151,31 +1217,43 @@
   });
   [["online", "conn-online"], ["offline", "conn-offline"], ["untrusted", "conn-untrusted"], ["revoked", "conn-revoked"]].forEach(([c, id]) => {
     $(id).onclick = () => {
-      const prev = state.conn;
-      state.conn = c;
       if (c === "revoked") {
+        state.conn = "revoked";
         purgeOnRevoke();
-      } else if (c === "online") {
-        if (prev === "revoked") {
-          Object.assign(state, initialData(), { sampleMode: false, projectId: null });
+      } else if (!state.paired && !state.sampleMode) {
+        // After revoke, stay on Join until a simulated new pairing or local sample
+        state.conn = "revoked";
+      } else {
+        state.conn = c;
+        if (c === "online" && state.paired && !state.sampleMode) {
+          drainQueuedForHome(state.homeId);
         }
-        drainQueuedForHome(state.homeId);
       }
       render();
     };
   });
 
+  $("sim-collapse-btn").onclick = () => {
+    const bar = $("sim-bar");
+    const expanded = bar.classList.toggle("expanded");
+    $("sim-collapse-btn").setAttribute("aria-expanded", String(expanded));
+  };
   $("kb-toggle").onclick = () => { state.kbOpen = !state.kbOpen; render(); };
   $("kb-hide-btn").onclick = () => { state.kbOpen = false; render(); };
 
   $("scan-qr-btn").onclick = () => {
-    $("join-note").textContent = "Camera QR scanner opens for orbist://join?as=view&… one-use links.";
+    Object.assign(state, initialData(), { conn: "online", paired: true, sampleMode: false, tab: "home", projectId: null });
+    $("join-note").textContent = "";
+    render();
   };
   $("paste-link-btn").onclick = () => {
-    $("join-note").textContent = "Paste a one-use orbist://join link from Settings → Devices on your computer.";
+    Object.assign(state, initialData(), { conn: "online", paired: true, sampleMode: false, tab: "home", projectId: null });
+    $("join-note").textContent = "";
+    render();
   };
   $("local-sample-btn").onclick = () => {
-    Object.assign(state, initialData(), { conn: "online", sampleMode: true, tab: "home", projectId: null });
+    Object.assign(state, initialData(), { conn: "online", paired: false, sampleMode: true, tab: "home", projectId: null });
+    $("join-note").textContent = "";
     render();
   };
 
@@ -1199,12 +1277,12 @@
   };
   $("composer-form").onsubmit = e => {
     e.preventDefault();
-    if (state.conn === "untrusted" || state.conn === "revoked") return;
+    if ((!state.paired && !state.sampleMode) || state.conn === "untrusted" || state.conn === "revoked") return;
     const d = getDraft();
     const text = d.text.trim();
     const targetProject = state.projectId || null; // All projects sends to Global (null)
     if (state.conn === "offline") {
-      if (!text) return;
+      if (!canQueueOffline() || !text) return;
       const reqKey = `req-${Math.random().toString(16).slice(2, 6)}`;
       state.pending.unshift({
         id: `q-${Date.now()}`,
@@ -1214,7 +1292,7 @@
         status: "queued",
         time: "Now",
         text,
-        note: `Queued for ${projectName(targetProject)}. Drains automatically when ${currentHome().name} reconnects.`
+        note: `Waiting for ${currentHome().name} to reconnect. Sends to ${projectName(targetProject)} when back online.`
       });
       // Queue text only; keep photos intact in draft!
       setDraft({ text: "", photos: d.photos });

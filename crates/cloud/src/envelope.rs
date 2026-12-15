@@ -73,7 +73,7 @@ pub struct Custody {
     writers: BTreeSet<Recipient>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct Pin {
     pub workspace: Id,
     signer: VerifyingKey,
@@ -290,6 +290,23 @@ impl Pin {
             return Err(Reason::Stale);
         }
         Ok((h, 5 + size))
+    }
+    #[must_use]
+    pub fn encode(self) -> [u8; 40] {
+        let mut out = [0; 40];
+        out[..8].copy_from_slice(&self.workspace.0.to_be_bytes());
+        out[8..].copy_from_slice(&self.signer.to_bytes());
+        out
+    }
+    pub fn decode(bytes: &[u8]) -> Result<Self, Reason> {
+        let bytes: &[u8; 40] = bytes.try_into().map_err(|_| Reason::Corrupt)?;
+        let workspace = u64::from_be_bytes(bytes[..8].try_into().map_err(|_| Reason::Corrupt)?);
+        let signer = VerifyingKey::from_bytes(bytes[8..].try_into().map_err(|_| Reason::Corrupt)?)
+            .map_err(|_| Reason::Corrupt)?;
+        Ok(Self {
+            workspace: Id::new(workspace)?,
+            signer,
+        })
     }
     pub fn revision(self, bytes: &[u8]) -> Result<u64, Reason> {
         Ok(self.verify(bytes)?.0.revision)
@@ -594,6 +611,20 @@ impl Custody {
             .expand(&info, okm.as_mut_slice())
             .map_err(|_| Reason::Corrupt)?;
         Ok(XChaCha20Poly1305::new((&*okm).into()))
+    }
+
+    #[must_use]
+    pub fn derive(&self, purpose: &str) -> Zeroizing<[u8; 32]> {
+        let mut okm = Zeroizing::new([0_u8; 32]);
+        let mut info = b"orbist-derived-key-v2:".to_vec();
+        info.extend(purpose.as_bytes());
+        if Hkdf::<Sha256>::new(Some(VAULT.as_slice()), self.local.as_ref())
+            .expand(&info, okm.as_mut_slice())
+            .is_err()
+        {
+            okm.fill(0);
+        }
+        okm
     }
 
     pub fn protect_local(&self, bytes: &[u8]) -> Result<Vec<u8>, Reason> {

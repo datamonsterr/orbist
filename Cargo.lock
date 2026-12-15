@@ -6222,6 +6222,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "widestring",
+ "zeroize",
 ]
 
 [[package]]

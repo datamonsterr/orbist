@@ -572,6 +572,18 @@ impl Store {
             Ok(())
         })
     }
+    pub fn latest_copy(&self) -> Result<Option<(Id, Vec<u8>)>, Reason> {
+        let state = self.load()?;
+        let Some(id) = state.verified.last().copied() else {
+            return Ok(None);
+        };
+        state
+            .log
+            .into_iter()
+            .find(|c| c.operation == id && !c.sealed.is_empty())
+            .map(|c| Some((id, c.sealed)))
+            .ok_or(Reason::Unavailable)
+    }
     pub fn pin_copy(&self, id: Id) -> Result<ReadPin<'_>, Reason> {
         self.edit(|s| {
             if !s.verified.contains(&id) || !s.can_move() {

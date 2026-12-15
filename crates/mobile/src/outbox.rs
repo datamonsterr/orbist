@@ -178,6 +178,8 @@ pub struct Grants {
     pub read_only: bool,
     pub manage_devices: bool,
     pub approve_role: Option<String>,
+    #[serde(default)]
+    pub approve_any: bool,
 }
 
 impl Action {
@@ -221,6 +223,11 @@ impl Authority {
             schedules: BTreeMap::new(),
             receipts: Vec::new(),
         })
+    }
+
+    #[must_use]
+    pub fn epoch(&self) -> u64 {
+        self.epoch
     }
 
     pub fn promote(&mut self, epoch: u64) -> Result<()> {
@@ -460,7 +467,9 @@ impl Authority {
     ) -> Result<()> {
         let grants = self.members.get(device).context("unknown device")?;
         ensure!(
-            confirmed && !grants.read_only && grants.approve_role.as_ref() == Some(&request.role),
+            confirmed
+                && !grants.read_only
+                && (grants.approve_any || grants.approve_role.as_ref() == Some(&request.role)),
             "device approval unavailable"
         );
         ensure!(
@@ -492,6 +501,10 @@ impl Authority {
     pub fn set_grants(&mut self, device: &str, grants: Grants) -> Result<()> {
         *self.members.get_mut(device).context("unknown device")? = grants;
         Ok(())
+    }
+
+    pub fn pending(&self) -> impl Iterator<Item = &Challenge> {
+        self.challenges.values()
     }
 
     pub(crate) fn enrolled(&self, device: &str) -> bool {

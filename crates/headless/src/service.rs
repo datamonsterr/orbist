@@ -212,6 +212,7 @@ impl Service {
             eprintln!("Inventory paused. {reason}");
         }
         self.cloud.advance(home);
+        self.cloud.auto_sync(home);
         self.refresh(home);
     }
 
@@ -293,7 +294,9 @@ impl Service {
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
             self.batch.begin();
-            let mut answered = self.cloud.handle(home, &request, &self.data);
+            let mut answered =
+                self.cloud
+                    .handle(home, &request, &self.data, &cloud::Caller::owner());
             let writes = self.batch.take();
             if !matches!(answered, LocalReply::Refused { .. })
                 && !writes.is_empty()
@@ -614,6 +617,10 @@ mod tests {
     use crate::staged::Staged;
 
     pub(super) fn open(folder: &Path) -> (Coordinator, Service) {
+        open_with(folder, cloud::Runtime::default())
+    }
+
+    pub(super) fn open_with(folder: &Path, runtime: cloud::Runtime) -> (Coordinator, Service) {
         let identity = PeerIdentity {
             node_key: NodeKey("local".to_owned()),
             tailnet_id: TailnetId("local".to_owned()),
@@ -634,7 +641,7 @@ mod tests {
             programs,
             actions,
             batch,
-            cloud::Runtime::default(),
+            runtime,
         )
         .unwrap();
         (home, service)

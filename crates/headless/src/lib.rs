@@ -47,7 +47,7 @@ pub fn joined_home(directory: &Path) -> bool {
 }
 
 pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
-    start_with_cloud(service_prefix, arguments, |_| Ok(CloudRuntime::default()))
+    start_with_cloud(service_prefix, arguments, CloudRuntime::open)
 }
 
 pub type OpenCloud = fn(&Path) -> io::Result<CloudRuntime>;

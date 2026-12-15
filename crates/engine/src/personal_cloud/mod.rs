@@ -207,7 +207,9 @@ impl Sync {
     }
     #[must_use]
     pub fn due(&self, now: u64) -> bool {
-        self.pending.is_some() && self.retry_at.is_none_or(|at| now >= at)
+        self.pending.is_some()
+            && self.stalled.is_none_or(transient)
+            && self.retry_at.is_none_or(|at| now >= at)
     }
     #[must_use]
     pub fn conflicts(&self) -> Vec<Conflict> {

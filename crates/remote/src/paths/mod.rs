@@ -1,4 +1,11 @@
-use std::{collections::HashSet, net::SocketAddr, sync::Arc, time::Duration};
+use std::{
+    collections::HashSet,
+    net::{IpAddr, SocketAddr},
+    sync::Arc,
+    time::Duration,
+};
+
+use serde::{Deserialize, Serialize};
 
 #[cfg(test)]
 mod tests;
@@ -432,5 +439,148 @@ impl Link {
     pub fn begin_replay(&mut self) {
         self.cancel();
         self.confirmed = None;
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AddressClass {
+    Lan,
+    Tailnet,
+    Loopback,
+    Public,
+}
+
+#[must_use]
+pub fn classify_direct_address(addr: SocketAddr) -> AddressClass {
+    match addr.ip() {
+        IpAddr::V4(ip) if matches!(ip.octets(), [100, 64..=127, _, _]) => AddressClass::Tailnet,
+        IpAddr::V4(ip) if ip.is_private() => AddressClass::Lan,
+        IpAddr::V4(ip) if ip.is_loopback() => AddressClass::Loopback,
+        IpAddr::V6(ip) if ip.is_unique_local() => AddressClass::Lan,
+        IpAddr::V6(ip) if ip.is_loopback() => AddressClass::Loopback,
+        IpAddr::V4(_) | IpAddr::V6(_) => AddressClass::Public,
+    }
+}
+
+#[must_use]
+pub fn order_direct_addresses(addresses: &[SocketAddr]) -> Vec<SocketAddr> {
+    let mut seen = HashSet::new();
+    let mut indexed: Vec<(AddressClass, usize, SocketAddr)> = Vec::new();
+    for (index, &addr) in addresses.iter().enumerate() {
+        if addr.port() != 0 && seen.insert(addr) {
+            indexed.push((classify_direct_address(addr), index, addr));
+        }
+    }
+    indexed.sort_by_key(|(class, index, _)| (*class, *index));
+    indexed.into_iter().map(|(_, _, addr)| addr).collect()
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RouteClass {
+    DirectLan,
+    Tailscale,
+    Ssh,
+    PrimaryRelay,
+    SecondaryRelay,
+    FallbackRelay,
+}
+
+impl RouteClass {
+    #[must_use]
+    pub const fn is_relayed(self) -> bool {
+        matches!(
+            self,
+            Self::PrimaryRelay | Self::SecondaryRelay | Self::FallbackRelay
+        )
+    }
+
+    #[must_use]
+    pub const fn is_direct(self) -> bool {
+        matches!(self, Self::DirectLan | Self::Tailscale)
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RouteDescriptor {
+    pub class: RouteClass,
+    pub endpoint: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionState {
+    Disconnected,
+    Connecting,
+    Connected,
+    Reconnecting,
+    Held,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AuthState {
+    Unverified,
+    Authenticated,
+    Refused,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SessionHealth {
+    pub connection: ConnectionState,
+    pub authentication: AuthState,
+    pub config_ready: bool,
+    pub active_route: Option<RouteDescriptor>,
+    pub last_contact_ms: Option<u64>,
+    pub stale: bool,
+    pub failure_reason: Option<String>,
+    pub confirmed_cursor: Option<(u64, u64)>,
+}
+
+impl SessionHealth {
+    #[must_use]
+    pub fn disconnected(config_ready: bool, failure_reason: Option<String>) -> Self {
+        Self {
+            connection: ConnectionState::Disconnected,
+            authentication: AuthState::Unverified,
+            config_ready,
+            active_route: None,
+            last_contact_ms: None,
+            stale: true,
+            failure_reason,
+            confirmed_cursor: None,
+        }
+    }
+
+    #[must_use]
+    pub fn is_stale_at(&self, now_ms: u64, freshness_window_ms: u64) -> bool {
+        match self.last_contact_ms {
+            Some(last) => now_ms.saturating_sub(last) > freshness_window_ms,
+            None => true,
+        }
+    }
+
+    pub fn refresh_staleness(&mut self, now_ms: u64, freshness_window_ms: u64) {
+        self.stale = self.is_stale_at(now_ms, freshness_window_ms);
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum DialRank {
+    Direct,
+    Relayed,
+}
+
+pub const DIAL_SLOTS: usize = 4;
+pub const MAX_DIAL_SLOTS: usize = 32;
+pub const DIAL_HOLD: Duration = Duration::from_secs(5);
+
+#[must_use]
+pub fn slots_for_mesh_size(peers: usize) -> usize {
+    if peers <= 32 {
+        DIAL_SLOTS
+    } else {
+        peers.div_ceil(16).clamp(DIAL_SLOTS, MAX_DIAL_SLOTS)
     }
 }

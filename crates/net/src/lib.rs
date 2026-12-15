@@ -3,6 +3,8 @@ mod embedded;
 mod keyed;
 mod local_api;
 mod memory;
+mod race;
+mod relay;
 mod tailscale;
 mod tunnel;
 
@@ -14,6 +16,8 @@ pub use keyed::{DeviceKey, Direct, KeyedTransport, Roster, Route, Stream};
 pub use local_api::{LocalApi, LocalApiError, LocalStatus};
 pub use memory::{MemoryConnection, MemoryNetwork, MemoryTransport};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+pub use race::{ActiveRoute, DialGate, DialSlot, LiveConnection, RaceConfig, RouteRacer, RouteTarget};
+pub use relay::{RelayEndpoint, RelayListener, RelayRoute, RelayServer, RelayTap};
 pub use tailscale::{FramedConnection, SystemNode, TailnetNode, TailscaleTransport};
 pub use tunnel::SshTunnel;
 
@@ -55,6 +59,10 @@ pub enum NetError {
     Embedded(String),
     #[error("the {0:?} path is not allowed")]
     PathNotAllowed(PathKind),
+    #[error("relay failed: {0}")]
+    Relay(String),
+    #[error("relay is disabled and no direct path is reachable")]
+    RelayDisabled,
     #[error(transparent)]
     Entropy(#[from] orbist_protocol::ProtocolError),
 }

@@ -326,3 +326,35 @@ fn only_a_live_attempt_in_its_window_can_win() {
     assert!(link.active().is_none());
     assert_eq!(link.race(&direct(), &relays(), &[])[1].window().0, MS(100));
 }
+
+#[test]
+fn direct_addresses_prefer_lan_then_tailnet_then_loopback_then_public() {
+    let public: SocketAddr = ([203, 0, 113, 10], 47625).into();
+    let loopback: SocketAddr = ([127, 0, 0, 1], 47625).into();
+    let tailnet: SocketAddr = ([100, 90, 10, 5], 47625).into();
+    let lan: SocketAddr = ([192, 168, 1, 20], 47625).into();
+    let zero_port: SocketAddr = ([10, 0, 0, 5], 0).into();
+    let ordered = order_direct_addresses(&[public, loopback, tailnet, lan, lan, zero_port]);
+    assert_eq!(ordered, vec![lan, tailnet, loopback, public]);
+    assert_eq!(classify_direct_address(lan), AddressClass::Lan);
+    assert_eq!(classify_direct_address(tailnet), AddressClass::Tailnet);
+    assert_eq!(classify_direct_address(loopback), AddressClass::Loopback);
+    assert_eq!(classify_direct_address(public), AddressClass::Public);
+}
+
+#[test]
+fn session_health_separates_freshness_from_connection_and_auth() {
+    let mut health = SessionHealth::disconnected(true, Some("relay disabled".to_owned()));
+    assert_eq!(health.connection, ConnectionState::Disconnected);
+    assert_eq!(health.authentication, AuthState::Unverified);
+    assert!(health.config_ready);
+    assert!(health.stale);
+    health.last_contact_ms = Some(10_000);
+    health.refresh_staleness(12_000, 5_000);
+    assert!(!health.stale);
+    health.refresh_staleness(20_000, 5_000);
+    assert!(health.stale);
+    assert_eq!(slots_for_mesh_size(8), DIAL_SLOTS);
+    assert_eq!(slots_for_mesh_size(128), 8);
+    assert_eq!(slots_for_mesh_size(1_000), MAX_DIAL_SLOTS);
+}

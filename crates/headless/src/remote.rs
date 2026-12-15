@@ -1,26 +1,37 @@
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, VecDeque},
     fs, io,
     io::Write as _,
     net::{IpAddr, Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
-    sync::{Arc, PoisonError, RwLock},
-    time::Duration,
+    sync::{
+        Arc, Mutex, PoisonError, RwLock,
+        atomic::{AtomicU64, Ordering},
+    },
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use orbist_fleet::Coordinator;
 use orbist_net::{
-    Connection, DeviceKey, Direct, KeyedTransport, MAX_FRAME_BYTES, NetError, Roster, Route,
-    SshTunnel, Stream, Transport,
+    ActiveRoute, Connection, DeviceKey, DialGate, Direct, KeyedTransport, LiveConnection,
+    MAX_FRAME_BYTES, NetError, RaceConfig, RelayEndpoint, RelayListener, Roster, Route, RouteRacer,
+    RouteTarget, SshTunnel, Stream, Transport,
 };
 use orbist_protocol::{
     Access, DesktopRequest, LocalReply, LocalRequest, LocalView, NodeKey, PeerIdentity, Role,
     TailnetId,
 };
+use orbist_remote::paths::{
+    AuthState, ConnectionState, Cursor, DIRECT_UPGRADE_INTERVAL, SessionHealth,
+    order_direct_addresses,
+};
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::{
+    sync::{Mutex as AsyncMutex, mpsc, oneshot, watch},
+    task::JoinHandle,
+};
 
 use crate::{
     local::{self, Call},
@@ -33,8 +44,49 @@ const LIMIT: usize = 16 << 20;
 const DESKTOPS: &str = "remote/desktop/";
 const SCHEME: &str = "orbist://home?v=1&";
 const RETRY: Duration = Duration::from_secs(1);
+const MAX_DEDUP_ENTRIES: usize = 256;
 
 type Allowed = Arc<RwLock<BTreeMap<String, Role>>>;
+type DedupCache = Arc<Mutex<DedupStore>>;
+
+struct DedupStore {
+    entries: BTreeMap<(String, String), LocalReply>,
+    order: VecDeque<(String, String)>,
+}
+
+impl Default for DedupStore {
+    fn default() -> Self {
+        Self {
+            entries: BTreeMap::new(),
+            order: VecDeque::new(),
+        }
+    }
+}
+
+impl DedupStore {
+    fn get(&self, peer: &str, key: &str) -> Option<LocalReply> {
+        self.entries
+            .get(&(peer.to_owned(), key.to_owned()))
+            .cloned()
+    }
+
+    fn insert(&mut self, peer: String, key: String, reply: LocalReply) {
+        let id = (peer, key);
+        if !self.entries.contains_key(&id) {
+            if self.order.len() >= MAX_DEDUP_ENTRIES {
+                if let Some(oldest) = self.order.pop_front() {
+                    self.entries.remove(&oldest);
+                }
+            }
+            self.order.push_back(id.clone());
+        }
+        self.entries.insert(id, reply);
+    }
+}
+
+const fn default_relay_enabled() -> bool {
+    true
+}
 
 #[derive(Serialize, Deserialize)]
 struct Key {
@@ -47,7 +99,7 @@ struct Desktop {
     role: Role,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Ssh {
     pub server: SocketAddr,
     pub user: String,
@@ -55,11 +107,15 @@ pub(crate) struct Ssh {
     pub host_key: String,
 }
 
-#[derive(Serialize, Deserialize)]
-struct Joined {
-    pin: String,
-    addresses: Vec<SocketAddr>,
-    ssh: Option<Ssh>,
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct RouteConfig {
+    pub pin: String,
+    pub addresses: Vec<SocketAddr>,
+    pub ssh: Option<Ssh>,
+    #[serde(default)]
+    pub relays: Vec<RelayEndpoint>,
+    #[serde(default = "default_relay_enabled")]
+    pub relay_enabled: bool,
 }
 
 fn key_path(directory: &Path) -> PathBuf {
@@ -76,6 +132,12 @@ fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     #[cfg(unix)]
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     options.open(path)?.write_all(bytes)
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
 }
 
 pub(crate) fn device_key(directory: &Path) -> io::Result<DeviceKey> {
@@ -102,7 +164,7 @@ pub(crate) fn fingerprint(directory: &Path) -> io::Result<String> {
         .map_err(io::Error::other)
 }
 
-pub(crate) fn join(directory: &Path, link: &str, ssh: Option<Ssh>) -> io::Result<()> {
+fn parse_link(link: &str) -> io::Result<(String, Vec<SocketAddr>)> {
     let parts = link
         .trim()
         .strip_prefix(SCHEME)
@@ -116,16 +178,59 @@ pub(crate) fn join(directory: &Path, link: &str, ssh: Option<Ssh>) -> io::Result
             _ => return Err(io::Error::other("the home link is damaged")),
         }
     }
-    let joined = Joined {
-        pin: pin.ok_or_else(|| io::Error::other("the home link has no key"))?,
-        addresses,
-        ssh,
-    };
-    if joined.addresses.is_empty() {
+    let pin = pin.ok_or_else(|| io::Error::other("the home link has no key"))?;
+    if addresses.is_empty() {
         return Err(io::Error::other("the home link has no address"));
     }
+    Ok((pin, order_direct_addresses(&addresses)))
+}
+
+pub(crate) fn join(directory: &Path, link: &str, ssh: Option<Ssh>) -> io::Result<()> {
+    join_with_routes(directory, link, ssh, Vec::new(), true)
+}
+
+pub(crate) fn join_with_routes(
+    directory: &Path,
+    link: &str,
+    ssh: Option<Ssh>,
+    relays: Vec<RelayEndpoint>,
+    relay_enabled: bool,
+) -> io::Result<()> {
+    let (pin, addresses) = parse_link(link)?;
+    let joined = RouteConfig {
+        pin,
+        addresses,
+        ssh,
+        relays,
+        relay_enabled,
+    };
     fs::create_dir_all(directory)?;
     fs::write(joined_path(directory), serde_json::to_vec(&joined)?)
+}
+
+pub(crate) fn saved_routes(directory: &Path) -> io::Result<RouteConfig> {
+    let mut config: RouteConfig = serde_json::from_slice(&fs::read(joined_path(directory))?)?;
+    config.addresses = order_direct_addresses(&config.addresses);
+    Ok(config)
+}
+
+pub(crate) fn configure_routes(
+    directory: &Path,
+    ssh: Option<Ssh>,
+    relays: Vec<RelayEndpoint>,
+    relay_enabled: bool,
+) -> io::Result<()> {
+    let mut config = saved_routes(directory)?;
+    config.ssh = ssh;
+    config.relays = relays;
+    config.relay_enabled = relay_enabled;
+    fs::write(joined_path(directory), serde_json::to_vec(&config)?)
+}
+
+pub(crate) fn set_relay_enabled(directory: &Path, enabled: bool) -> io::Result<()> {
+    let mut config = saved_routes(directory)?;
+    config.relay_enabled = enabled;
+    fs::write(joined_path(directory), serde_json::to_vec(&config)?)
 }
 
 pub(crate) fn joined(directory: &Path) -> bool {
@@ -202,6 +307,10 @@ pub(crate) struct Desktops {
     roles: Allowed,
     pin: String,
     addresses: Vec<SocketAddr>,
+    transport: Arc<KeyedTransport<Direct>>,
+    calls: mpsc::Sender<Call>,
+    views: watch::Receiver<LocalView>,
+    dedup: DedupCache,
 }
 
 fn pending(fingerprint: &str) -> String {
@@ -231,6 +340,49 @@ impl Desktops {
             .insert(fingerprint.to_owned(), role);
         self.roster
             .trust(fingerprint.to_owned(), keyed(fingerprint, "desktop"));
+    }
+
+    pub(crate) fn local_address(&self) -> SocketAddr {
+        self.transport.local_address()
+    }
+
+    pub(crate) fn pin(&self) -> &str {
+        &self.pin
+    }
+
+    pub(crate) fn attach_relay(&self, endpoint: RelayEndpoint) -> JoinHandle<()> {
+        let transport = Arc::clone(&self.transport);
+        let roles = Arc::clone(&self.roles);
+        let calls = self.calls.clone();
+        let views = self.views.clone();
+        let dedup = Arc::clone(&self.dedup);
+        let listener = RelayListener::new(endpoint, self.pin.clone());
+        tokio::spawn(async move {
+            loop {
+                match listener.accept_stream().await {
+                    Ok((stream, address)) => {
+                        let transport = Arc::clone(&transport);
+                        let roles = Arc::clone(&roles);
+                        let calls = calls.clone();
+                        let views = views.clone();
+                        let dedup = Arc::clone(&dedup);
+                        tokio::spawn(async move {
+                            match transport.accept_stream(stream, address).await {
+                                Ok(connection) => {
+                                    serve(connection, roles, calls, views, dedup).await;
+                                }
+                                Err(error) => eprintln!("remote relay: {error}"),
+                            }
+                        });
+                    }
+                    Err(NetError::RelayDisabled) => return,
+                    Err(error) => {
+                        eprintln!("remote relay: {error}");
+                        tokio::time::sleep(RETRY).await;
+                    }
+                }
+            }
+        })
     }
 
     pub(crate) fn request(
@@ -406,18 +558,25 @@ impl Gate {
         let pin = key.fingerprint().map_err(io::Error::other)?;
         let roster = Roster::default();
         let identity = keyed(&pin, "home");
-        let transport = KeyedTransport::bind(Direct, identity, key, roster.clone(), listen)
-            .await
-            .map_err(io::Error::other)?;
+        let transport = Arc::new(
+            KeyedTransport::bind(Direct, identity, key, roster.clone(), listen)
+                .await
+                .map_err(io::Error::other)?,
+        );
+        let dedup = DedupCache::default();
         let desktops = Desktops {
             roster,
             roles: Allowed::default(),
             pin,
-            addresses: phone::advertised(
+            addresses: order_direct_addresses(&phone::advertised(
                 transport.local_address(),
                 self.tailnet,
                 phone::interfaces(),
-            ),
+            )),
+            transport: Arc::clone(&transport),
+            calls: calls.clone(),
+            views: views.clone(),
+            dedup: Arc::clone(&dedup),
         };
         for (fingerprint, role) in saved(home) {
             desktops.trust(&fingerprint, role);
@@ -433,6 +592,7 @@ impl Gate {
                             Arc::clone(&roles),
                             calls.clone(),
                             views.clone(),
+                            Arc::clone(&dedup),
                         ));
                     }
                     Err(NetError::Io(error)) => {
@@ -452,6 +612,7 @@ async fn serve(
     roles: Allowed,
     calls: mpsc::Sender<Call>,
     mut views: watch::Receiver<LocalView>,
+    dedup: DedupCache,
 ) {
     let fingerprint = connection.peer().node_key.0.clone();
     loop {
@@ -481,6 +642,22 @@ async fn serve(
             }
             return;
         }
+        let idempotency_key = match &request {
+            LocalRequest::Keyed { key, .. } => Some(key.clone()),
+            _ => None,
+        };
+        if let Some(key) = &idempotency_key {
+            let cached = dedup
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&fingerprint, key);
+            if let Some(reply) = cached {
+                if send(&mut connection, &reply).await.is_err() {
+                    return;
+                }
+                continue;
+            }
+        }
         let (reply, answered) = oneshot::channel();
         if calls
             .send((request, reply, Caller::remote(&fingerprint, role)))
@@ -494,6 +671,12 @@ async fn serve(
         };
         if let LocalReply::View(view) = &mut reply {
             view.cloud = None;
+        }
+        if let Some(key) = idempotency_key {
+            dedup
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .insert(fingerprint.clone(), key, reply.clone());
         }
         if send(&mut connection, &reply).await.is_err() {
             return;
@@ -518,69 +701,401 @@ impl Route for Way {
     }
 }
 
-struct Remote {
-    transport: KeyedTransport<Way>,
-    home: PeerIdentity,
-    addresses: Vec<SocketAddr>,
-}
-
-type Line = <KeyedTransport<Way> as Transport>::Connection;
-
-impl Remote {
-    async fn dial(&self) -> io::Result<Line> {
-        let mut failed = io::Error::other("the home link has no address");
-        for address in &self.addresses {
-            match self.transport.connect(*address, &self.home).await {
-                Ok(connection) => return Ok(connection),
-                Err(error) => failed = io::Error::other(error),
-            }
-        }
-        Err(failed)
-    }
-
-    async fn ask(&self, line: &mut Option<Line>, request: &LocalRequest) -> io::Result<LocalReply> {
-        let connection = match line {
-            Some(connection) => connection,
-            None => line.insert(self.dial().await?),
-        };
-        send(connection, request).await?;
-        receive(connection).await
-    }
-
-    async fn watch(&self, views: &watch::Sender<LocalView>) -> io::Result<()> {
-        let mut connection = self.dial().await?;
-        send(&mut connection, &LocalRequest::Watch).await?;
-        while let LocalReply::View(view) = receive(&mut connection).await? {
-            views.send_replace(*view);
-        }
-        Ok(())
-    }
-}
-
 fn tunnel(ssh: Ssh) -> io::Result<SshTunnel> {
     let key = russh::keys::load_secret_key(&ssh.key, None).map_err(io::Error::other)?;
     Ok(SshTunnel::new(ssh.server, &ssh.user, key, ssh.host_key))
 }
 
+fn target_from_config(config: &RouteConfig) -> io::Result<RouteTarget> {
+    let mut target = RouteTarget::new(order_direct_addresses(&config.addresses))
+        .with_relays(config.relays.clone(), config.relay_enabled);
+    if let Some(ssh) = &config.ssh {
+        let ssh_target = config
+            .addresses
+            .first()
+            .copied()
+            .unwrap_or(ssh.server);
+        target = target.with_ssh(ssh_target, Arc::new(tunnel(ssh.clone())?));
+    }
+    Ok(target)
+}
+
+fn needs_idempotency_key(request: &LocalRequest) -> bool {
+    !matches!(
+        request,
+        LocalRequest::Keyed { .. }
+            | LocalRequest::View
+            | LocalRequest::Watch
+            | LocalRequest::Records { .. }
+            | LocalRequest::Shutdown
+    )
+}
+
+pub(crate) struct RemoteClient {
+    transport: Arc<KeyedTransport<Way>>,
+    home: PeerIdentity,
+    target: RwLock<RouteTarget>,
+    racer: RouteRacer,
+    line: AsyncMutex<Option<LiveConnection>>,
+    health: watch::Sender<SessionHealth>,
+    held: Mutex<VecDeque<LocalRequest>>,
+    next_key: AtomicU64,
+    epoch: u64,
+}
+
+impl RemoteClient {
+    pub(crate) async fn open(directory: &Path, config: RaceConfig) -> io::Result<Self> {
+        let routes = saved_routes(directory)?;
+        let key = device_key(directory)?;
+        let own = key.fingerprint().map_err(io::Error::other)?;
+        let roster = Roster::default();
+        let home = keyed(&routes.pin, "home");
+        roster.trust(routes.pin.clone(), home.clone());
+        let way = Way::new(routes.ssh.clone())?;
+        let local_only = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
+        let transport = Arc::new(
+            KeyedTransport::bind(way, keyed(&own, "desktop"), key, roster, local_only)
+                .await
+                .map_err(io::Error::other)?,
+        );
+        let target = target_from_config(&routes)?;
+        Ok(Self::connect_with(transport, home, target, config))
+    }
+
+    pub(crate) fn connect_with(
+        transport: Arc<KeyedTransport<Way>>,
+        home: PeerIdentity,
+        target: RouteTarget,
+        config: RaceConfig,
+    ) -> Self {
+        let config_ready = !target.direct_addresses.is_empty()
+            || target.ssh.is_some()
+            || (target.relay_enabled && target.relays.iter().any(|r| r.enabled));
+        let (health, _) = watch::channel(SessionHealth::disconnected(config_ready, None));
+        Self {
+            transport,
+            home,
+            target: RwLock::new(target),
+            racer: RouteRacer::new(config, DialGate::default()),
+            line: AsyncMutex::new(None),
+            health,
+            held: Mutex::new(VecDeque::new()),
+            next_key: AtomicU64::new(1),
+            epoch: now_ms().max(1),
+        }
+    }
+
+    pub(crate) fn health(&self) -> watch::Receiver<SessionHealth> {
+        self.health.subscribe()
+    }
+
+    pub(crate) fn update_target(&self, target: RouteTarget) {
+        let config_ready = !target.direct_addresses.is_empty()
+            || target.ssh.is_some()
+            || (target.relay_enabled && target.relays.iter().any(|r| r.enabled));
+        *self.target.write().unwrap_or_else(PoisonError::into_inner) = target;
+        self.health.send_modify(|state| {
+            state.config_ready = config_ready;
+        });
+    }
+
+    pub(crate) fn held_count(&self) -> usize {
+        self.held
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    pub(crate) async fn active_route(&self) -> Option<ActiveRoute> {
+        self.line
+            .lock()
+            .await
+            .as_ref()
+            .map(|live| live.route.clone())
+    }
+
+    fn current_target(&self) -> RouteTarget {
+        self.target
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn wrap_idempotent(&self, request: LocalRequest) -> LocalRequest {
+        if needs_idempotency_key(&request) {
+            let seq = self.next_key.fetch_add(1, Ordering::Relaxed);
+            request.keyed(format!("remote-{}-{seq}", self.epoch))
+        } else {
+            request
+        }
+    }
+
+    fn mark_connected(&self, route: &ActiveRoute) {
+        self.health.send_modify(|state| {
+            state.connection = ConnectionState::Connected;
+            state.authentication = AuthState::Authenticated;
+            state.active_route = Some(route.descriptor());
+            state.last_contact_ms = Some(now_ms());
+            state.stale = false;
+            state.failure_reason = None;
+        });
+    }
+
+    fn mark_failed(&self, error: &NetError, held: bool) {
+        self.health.send_modify(|state| {
+            state.connection = if held {
+                ConnectionState::Held
+            } else {
+                ConnectionState::Reconnecting
+            };
+            if matches!(
+                error,
+                NetError::IdentityMismatch { .. }
+                    | NetError::ForeignTailnet { .. }
+                    | NetError::UnknownPeer(_)
+            ) {
+                state.authentication = AuthState::Refused;
+            }
+            state.active_route = None;
+            state.failure_reason = Some(error.to_string());
+        });
+    }
+
+    async fn dial(&self) -> Result<LiveConnection, NetError> {
+        let target = self.current_target();
+        match self.racer.connect(&self.transport, &self.home, &target).await {
+            Ok(live) => {
+                self.mark_connected(&live.route);
+                Ok(live)
+            }
+            Err(error) => {
+                self.mark_failed(&error, matches!(error, NetError::RelayDisabled));
+                Err(error)
+            }
+        }
+    }
+
+    pub(crate) async fn ask(&self, request: LocalRequest) -> Result<LocalReply, NetError> {
+        let prepared = self.wrap_idempotent(request);
+        let mut guard = self.line.lock().await;
+        for attempt in 0..2 {
+            let live = match guard.as_mut() {
+                Some(live) => live,
+                None => guard.insert(self.dial().await?),
+            };
+            let exchange = async {
+                send(&mut live.connection, &prepared)
+                    .await
+                    .map_err(NetError::Io)?;
+                receive::<LocalReply>(&mut live.connection)
+                    .await
+                    .map_err(NetError::Io)
+            }
+            .await;
+            match exchange {
+                Ok(reply) => {
+                    self.mark_connected(&live.route);
+                    return Ok(reply);
+                }
+                Err(error) => {
+                    *guard = None;
+                    if attempt == 1 {
+                        self.mark_failed(&error, false);
+                        return Err(error);
+                    }
+                }
+            }
+        }
+        Err(NetError::Closed)
+    }
+
+    pub(crate) async fn ask_or_hold(
+        &self,
+        request: LocalRequest,
+    ) -> Result<Option<LocalReply>, NetError> {
+        let prepared = self.wrap_idempotent(request);
+        match self.ask(prepared.clone()).await {
+            Ok(reply) => Ok(Some(reply)),
+            Err(NetError::RelayDisabled) => {
+                self.held
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push_back(prepared);
+                self.mark_failed(&NetError::RelayDisabled, true);
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    pub(crate) async fn flush_held(&self) -> Result<Vec<LocalReply>, NetError> {
+        let mut replies = Vec::new();
+        loop {
+            let next = self
+                .held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .front()
+                .cloned();
+            let Some(request) = next else {
+                return Ok(replies);
+            };
+            let reply = self.ask(request).await?;
+            self.held
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .pop_front();
+            replies.push(reply);
+        }
+    }
+
+    pub(crate) async fn try_upgrade_command_line(&self) -> Option<ActiveRoute> {
+        let current = {
+            let guard = self.line.lock().await;
+            guard.as_ref()?.route.clone()
+        };
+        if current.is_direct() {
+            return None;
+        }
+        let target = self.current_target();
+        let upgraded = self
+            .racer
+            .probe_upgrade(&self.transport, &self.home, &current, &target)
+            .await?;
+        let route = upgraded.route.clone();
+        *self.line.lock().await = Some(upgraded);
+        self.mark_connected(&route);
+        Some(route)
+    }
+
+    pub(crate) async fn subscribe(self: &Arc<Self>) -> Result<RemoteSubscription, NetError> {
+        let mut live = self.dial().await?;
+        send(&mut live.connection, &LocalRequest::Watch)
+            .await
+            .map_err(NetError::Io)?;
+        Ok(RemoteSubscription {
+            client: Arc::clone(self),
+            live,
+            last_view: None,
+            cursor: Cursor {
+                epoch: self.epoch,
+                seq: 0,
+            },
+        })
+    }
+}
+
+pub(crate) struct RemoteSubscription {
+    client: Arc<RemoteClient>,
+    live: LiveConnection,
+    last_view: Option<LocalView>,
+    cursor: Cursor,
+}
+
+impl RemoteSubscription {
+    pub(crate) fn active_route(&self) -> &ActiveRoute {
+        &self.live.route
+    }
+
+    pub(crate) const fn confirmed_cursor(&self) -> Cursor {
+        self.cursor
+    }
+
+    pub(crate) async fn next_view(&mut self) -> Result<LocalView, NetError> {
+        loop {
+            match receive::<LocalReply>(&mut self.live.connection)
+                .await
+                .map_err(NetError::Io)?
+            {
+                LocalReply::View(view) => {
+                    let view = *view;
+                    if self.last_view.as_ref() == Some(&view) {
+                        continue;
+                    }
+                    self.cursor.seq += 1;
+                    self.last_view = Some(view.clone());
+                    self.client.health.send_modify(|state| {
+                        state.last_contact_ms = Some(now_ms());
+                        state.stale = false;
+                        state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
+                    });
+                    return Ok(view);
+                }
+                LocalReply::Refused { reason } => {
+                    return Err(NetError::Relay(reason));
+                }
+                _ => {}
+            }
+        }
+    }
+
+    pub(crate) async fn upgrade_while_delivering(
+        &mut self,
+        delivered: &mut Vec<LocalView>,
+    ) -> Option<ActiveRoute> {
+        if self.live.route.is_direct() {
+            return None;
+        }
+        let target = self.client.current_target();
+        let current = self.live.route.clone();
+        let probe = async {
+            let mut candidate = self
+                .client
+                .racer
+                .probe_upgrade(&self.client.transport, &self.client.home, &current, &target)
+                .await?;
+            if send(&mut candidate.connection, &LocalRequest::Watch)
+                .await
+                .is_err()
+            {
+                return None;
+            }
+            match receive::<LocalReply>(&mut candidate.connection).await {
+                Ok(LocalReply::View(view)) => Some((candidate, *view)),
+                _ => None,
+            }
+        };
+        tokio::pin!(probe);
+        loop {
+            tokio::select! {
+                result = &mut probe => {
+                    let (candidate, initial_view) = result?;
+                    let route = candidate.route.clone();
+                    self.live = candidate;
+                    self.client.mark_connected(&route);
+                    if self.last_view.as_ref() != Some(&initial_view) {
+                        self.cursor.seq += 1;
+                        self.last_view = Some(initial_view.clone());
+                        self.client.health.send_modify(|state| {
+                            state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
+                        });
+                        delivered.push(initial_view);
+                    }
+                    return Some(route);
+                }
+                incoming = receive::<LocalReply>(&mut self.live.connection) => {
+                    if let Ok(LocalReply::View(view)) = incoming {
+                        let view = *view;
+                        if self.last_view.as_ref() != Some(&view) {
+                            self.cursor.seq += 1;
+                            self.last_view = Some(view.clone());
+                            self.client.health.send_modify(|state| {
+                                state.last_contact_ms = Some(now_ms());
+                                state.stale = false;
+                                state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
+                            });
+                            delivered.push(view);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
-    let joined: Joined = serde_json::from_slice(&fs::read(joined_path(directory))?)?;
-    let key = device_key(directory)?;
-    let own = key.fingerprint().map_err(io::Error::other)?;
-    let roster = Roster::default();
-    let home = keyed(&joined.pin, "home");
-    roster.trust(joined.pin, home.clone());
-    let way = Way::new(joined.ssh)?;
-    let local_only = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
-    let transport = KeyedTransport::bind(way, keyed(&own, "desktop"), key, roster, local_only)
-        .await
-        .map_err(io::Error::other)?;
-    let remote = Arc::new(Remote {
-        transport,
-        home,
-        addresses: joined.addresses,
-    });
-    let mut line = None;
-    let first = remote.ask(&mut line, &LocalRequest::View).await;
+    let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
+    let first = remote.ask(LocalRequest::View).await;
     let LocalReply::View(view) = first.map_err(|error| {
         io::Error::other(format!("the home did not accept this computer: {error}"))
     })?
@@ -592,8 +1107,39 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let watching = Arc::clone(&remote);
     tokio::spawn(async move {
         loop {
-            if let Err(error) = watching.watch(&views).await {
-                eprintln!("remote: {error}");
+            match watching.subscribe().await {
+                Ok(mut subscription) => {
+                    let mut next_upgrade = tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL;
+                    loop {
+                        let relayed = subscription.active_route().is_relayed();
+                        tokio::select! {
+                            incoming = subscription.next_view() => {
+                                match incoming {
+                                    Ok(view) => {
+                                        views.send_replace(view);
+                                    }
+                                    Err(error) => {
+                                        eprintln!("remote: {error}");
+                                        break;
+                                    }
+                                }
+                            }
+                            () = tokio::time::sleep_until(next_upgrade), if relayed => {
+                                next_upgrade = tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL;
+                                let mut caught = Vec::new();
+                                if subscription.upgrade_while_delivering(&mut caught).await.is_some() {
+                                    let _ = watching.try_upgrade_command_line().await;
+                                }
+                                for view in caught {
+                                    views.send_replace(view);
+                                }
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    eprintln!("remote: {error}");
+                }
             }
             tokio::time::sleep(RETRY).await;
         }
@@ -605,39 +1151,292 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
             tokio::time::sleep(Duration::from_millis(100)).await;
             break;
         }
-        match remote.ask(&mut line, &request).await {
+        match remote.ask(request).await {
             Ok(answer) => {
                 reply.send(answer).ok();
             }
             Err(error) => {
                 eprintln!("remote: {error}");
-                line = None;
             }
         }
     }
     Ok(())
 }
 
-#[test]
-fn remote_roles_cannot_inherit_local_cloud_authority() {
-    use orbist_protocol::cloud::Id;
-    use orbist_protocol::cloud::{Change, CloudView};
-    let view = CloudView::default();
-    let restore = LocalRequest::ConfirmRestore(Change::new(&view, Id::default()));
-    let migrate = LocalRequest::ResumeMove(Change::new(&view, Id::default()));
-    for role in [
-        Role::Worker,
-        Role::Standby,
-        Role::Phone,
-        Role::Witness,
-        Role::Coordinator,
-    ] {
-        for request in [&restore, &migrate] {
-            assert!(!allowed(role, request));
-            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbist_net::{RelayServer, RouteRacer};
+    use orbist_protocol::cloud::{Change as CloudChange, CloudView, Id};
+    use orbist_remote::paths::RouteClass;
+
+    #[test]
+    fn remote_roles_cannot_inherit_local_cloud_authority() {
+        let view = CloudView::default();
+        let restore = LocalRequest::ConfirmRestore(CloudChange::new(&view, Id::default()));
+        let migrate = LocalRequest::ResumeMove(CloudChange::new(&view, Id::default()));
+        for role in [
+            Role::Worker,
+            Role::Standby,
+            Role::Phone,
+            Role::Witness,
+            Role::Coordinator,
+        ] {
+            for request in [&restore, &migrate] {
+                assert!(!allowed(role, request));
+                assert!(!allowed(role, &request.clone().keyed("nested".into())));
+            }
+            let status = LocalRequest::CloudStatus(Id::default());
+            assert_eq!(allowed(role, &status), role.access() == Access::Work);
+            assert!(allowed(role, &LocalRequest::DeviceHealth(Id::default())));
         }
-        let status = LocalRequest::CloudStatus(Id::default());
-        assert_eq!(allowed(role, &status), role.access() == Access::Work);
-        assert!(allowed(role, &LocalRequest::DeviceHealth(Id::default())));
+    }
+
+    #[test]
+    fn saved_routes_preserve_legacy_remote_json_and_persist_relays() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let legacy = serde_json::json!({
+            "pin": "test-pin",
+            "addresses": ["100.90.10.2:47625", "192.168.1.5:47625"],
+            "ssh": null
+        });
+        fs::write(joined_path(dir.path()), serde_json::to_vec(&legacy)?)?;
+        let loaded = saved_routes(dir.path())?;
+        assert_eq!(loaded.pin, "test-pin");
+        assert!(loaded.relays.is_empty());
+        assert!(loaded.relay_enabled);
+        assert_eq!(
+            loaded.addresses,
+            vec![
+                SocketAddr::from(([192, 168, 1, 5], 47625)),
+                SocketAddr::from(([100, 90, 10, 2], 47625)),
+            ]
+        );
+        let relay = RelayEndpoint {
+            address: SocketAddr::from(([127, 0, 0, 1], 48000)),
+            token: "tok-1".to_owned(),
+            primary: true,
+            enabled: true,
+        };
+        configure_routes(dir.path(), None, vec![relay.clone()], true)?;
+        let updated = saved_routes(dir.path())?;
+        assert_eq!(updated.relays, vec![relay]);
+        assert!(updated.relay_enabled);
+        set_relay_enabled(dir.path(), false)?;
+        let disabled = saved_routes(dir.path())?;
+        assert!(!disabled.relay_enabled);
+        Ok(())
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn live_commands_fallback_upgrade_and_dedup_over_real_relay_and_direct()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let home_key = DeviceKey::generate()?;
+        let client_key = DeviceKey::generate()?;
+        let home_pin = home_key.fingerprint()?;
+        let client_pin = client_key.fingerprint()?;
+        let home_identity = keyed(&home_pin, "home");
+        let client_identity = keyed(&client_pin, "desktop");
+        let home_roster = Roster::default();
+        home_roster.trust(client_pin.clone(), client_identity.clone());
+        let client_roster = Roster::default();
+        client_roster.trust(home_pin.clone(), home_identity.clone());
+
+        let home_transport = Arc::new(
+            KeyedTransport::bind(
+                Direct,
+                home_identity.clone(),
+                home_key,
+                home_roster.clone(),
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            )
+            .await?,
+        );
+        let direct_addr = home_transport.local_address();
+
+        let relay_server = RelayServer::bind(
+            SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            ["valid-relay-token".to_owned()],
+        )
+        .await?;
+        let relay_endpoint = RelayEndpoint {
+            address: relay_server.local_address(),
+            token: "valid-relay-token".to_owned(),
+            primary: true,
+            enabled: true,
+        };
+
+        let roles: Allowed = Arc::new(RwLock::new(BTreeMap::from([(
+            client_pin.clone(),
+            Role::Worker,
+        )])));
+        let (calls_tx, mut calls_rx) = mpsc::channel::<Call>(32);
+        let initial_view = LocalView {
+            version: "v1".to_owned(),
+            ..LocalView::default()
+        };
+        let (views_tx, views_rx) = watch::channel(initial_view);
+        let dedup = DedupCache::default();
+
+        let executed = Arc::new(AtomicU64::new(0));
+        let executed_count = Arc::clone(&executed);
+        let views_driver = views_tx.clone();
+        let service_task = tokio::spawn(async move {
+            while let Some((request, reply, _caller)) = calls_rx.recv().await {
+                match request {
+                    LocalRequest::View => {
+                        let _ = reply.send(LocalReply::View(Box::new(views_driver.borrow().clone())));
+                    }
+                    LocalRequest::Keyed { request, .. } => {
+                        if let LocalRequest::AddProject { goal, .. } = *request {
+                            let count = executed_count.fetch_add(1, Ordering::SeqCst) + 1;
+                            views_driver.send_modify(|v| {
+                                v.version = format!("goal:{goal}:{count}");
+                            });
+                            let _ = reply.send(LocalReply::Done);
+                        } else {
+                            let _ = reply.send(LocalReply::Done);
+                        }
+                    }
+                    _ => {
+                        let _ = reply.send(LocalReply::Done);
+                    }
+                }
+            }
+        });
+
+        let desktops = Desktops {
+            roster: home_roster,
+            roles: Arc::clone(&roles),
+            pin: home_pin.clone(),
+            addresses: vec![direct_addr],
+            transport: Arc::clone(&home_transport),
+            calls: calls_tx.clone(),
+            views: views_rx.clone(),
+            dedup: Arc::clone(&dedup),
+        };
+        let direct_accept = {
+            let transport = Arc::clone(&home_transport);
+            let roles = Arc::clone(&roles);
+            let calls = calls_tx.clone();
+            let views = views_rx.clone();
+            let dedup = Arc::clone(&dedup);
+            tokio::spawn(async move {
+                while let Ok(conn) = transport.accept().await {
+                    tokio::spawn(serve(
+                        conn,
+                        Arc::clone(&roles),
+                        calls.clone(),
+                        views.clone(),
+                        Arc::clone(&dedup),
+                    ));
+                }
+            })
+        };
+        let relay_accept = desktops.attach_relay(relay_endpoint.clone());
+
+        let client_transport = Arc::new(
+            KeyedTransport::bind(
+                Way::new(None)?,
+                client_identity,
+                client_key,
+                client_roster,
+                SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
+            )
+            .await?,
+        );
+        let fast_config = RaceConfig {
+            direct_head_start: Duration::from_millis(20),
+            primary_head_start: Duration::from_millis(20),
+            fallback_head_start: Duration::from_millis(40),
+            open_timeout: Duration::from_secs(3),
+            upgrade_timeout: Duration::from_secs(2),
+        };
+
+        let unreachable_port = std::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?
+            .local_addr()?;
+        let relay_only_target = RouteTarget::new(vec![unreachable_port])
+            .with_relays(vec![relay_endpoint.clone()], true);
+
+        let client = Arc::new(RemoteClient::connect_with(
+            client_transport,
+            home_identity,
+            relay_only_target,
+            fast_config,
+        ));
+
+        let secret_marker = "confidential-secret-command-marker-998877";
+        let add_cmd = LocalRequest::AddProject {
+            folder: "/tmp/work".to_owned(),
+            goal: secret_marker.to_owned(),
+        };
+        let keyed_cmd = add_cmd.clone().keyed("cmd-once-1".to_owned());
+        assert_eq!(client.ask(keyed_cmd.clone()).await?, LocalReply::Done);
+        assert_eq!(client.ask(keyed_cmd).await?, LocalReply::Done);
+        assert_eq!(executed.load(Ordering::SeqCst), 1);
+
+        let route_after_cmd = client.active_route().await;
+        assert_eq!(
+            route_after_cmd.as_ref().map(|r| r.class),
+            Some(RouteClass::PrimaryRelay)
+        );
+        assert!(
+            !relay_server.tap().is_empty(),
+            "relay must have carried encrypted traffic"
+        );
+        assert!(
+            !relay_server.tap().contains_slice(secret_marker.as_bytes()),
+            "relay must never observe plaintext command"
+        );
+
+        let mut sub = client.subscribe().await?;
+        assert_eq!(sub.active_route().class, RouteClass::PrimaryRelay);
+        let v1 = sub.next_view().await?;
+        assert_eq!(v1.version, format!("goal:{secret_marker}:1"));
+
+        client.update_target(
+            RouteTarget::new(vec![direct_addr]).with_relays(vec![relay_endpoint.clone()], true),
+        );
+        views_tx.send_modify(|v| {
+            v.version = "during-upgrade-v2".to_owned();
+        });
+        let mut during = Vec::new();
+        let upgraded = sub.upgrade_while_delivering(&mut during).await;
+        assert_eq!(upgraded.map(|r| r.class), Some(RouteClass::DirectLan));
+        assert_eq!(sub.active_route().class, RouteClass::DirectLan);
+        assert_eq!(
+            during.iter().filter(|v| v.version == "during-upgrade-v2").count(),
+            1
+        );
+
+        let cmd_upgraded = client.try_upgrade_command_line().await;
+        assert_eq!(cmd_upgraded.map(|r| r.class), Some(RouteClass::DirectLan));
+
+        client.update_target(
+            RouteTarget::new(vec![unreachable_port])
+                .with_relays(vec![relay_endpoint], false),
+        );
+        *client.line.lock().await = None;
+        let held_reply = client
+            .ask_or_hold(LocalRequest::AddProject {
+                folder: "/tmp/held".to_owned(),
+                goal: "queued-while-relay-disabled".to_owned(),
+            })
+            .await?;
+        assert_eq!(held_reply, None);
+        assert_eq!(client.held_count(), 1);
+        assert_eq!(client.health().borrow().connection, ConnectionState::Held);
+
+        client.update_target(RouteTarget::new(vec![direct_addr]));
+        let flushed = client.flush_held().await?;
+        assert_eq!(flushed, vec![LocalReply::Done]);
+        assert_eq!(client.held_count(), 0);
+        assert_eq!(executed.load(Ordering::SeqCst), 2);
+
+        let _ = RouteRacer::default();
+        relay_accept.abort();
+        direct_accept.abort();
+        service_task.abort();
+        Ok(())
     }
 }

@@ -84,6 +84,7 @@ impl Receipt {
     pub fn encode(&self) -> Result<Vec<u8>, HandoffError> {
         serde_json::to_vec(&self.stored).map_err(|_| invalid("Cannot encode handoff receipt."))
     }
+    #[must_use]
     pub fn phase(&self) -> Phase {
         self.stored.phase
     }

@@ -838,7 +838,7 @@ fn eligible<'a>(
 ) -> Result<Eligible<'a>, Blocked> {
     let long_job = stored::<bool>(journal, &format!("long-job/{}", launch.task))?;
     let mut hold = None;
-    let held = reservations(journal)?;
+    let active_reservations = reservations(journal)?;
     let mut unplaced = Unplaced::NoMachine;
     let mut doubted = None;
     let mut found = Eligible {
@@ -872,7 +872,13 @@ fn eligible<'a>(
                     journal,
                     &observation_key(&station.peer.node_key),
                 )?;
-                let mut worker = worker(journal, station, &held, hour, snapshot.as_ref())?;
+                let mut worker = worker(
+                    journal,
+                    station,
+                    &active_reservations,
+                    hour,
+                    snapshot.as_ref(),
+                )?;
                 crate::health::placement(journal, &station.peer.node_key, launch.now, &mut worker)?;
                 let explicit = stored::<bool>(journal, &format!("explicit-only/{id}"))?;
                 let observed = ObservedWorker {
@@ -1044,8 +1050,8 @@ pub fn review_placement(
     });
     PlacementReview {
         decision,
-        reasons,
         node,
+        reasons,
     }
 }
 

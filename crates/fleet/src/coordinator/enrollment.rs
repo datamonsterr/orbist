@@ -419,8 +419,7 @@ fn valid_device_name(name: &str) -> bool {
 }
 
 fn ct_str_eq(left: &str, right: &str) -> bool {
-    left.as_bytes().len() == right.as_bytes().len()
-        && bool::from(left.as_bytes().ct_eq(right.as_bytes()))
+    left.len() == right.len() && bool::from(left.as_bytes().ct_eq(right.as_bytes()))
 }
 
 #[must_use]
@@ -922,6 +921,43 @@ mod tests {
         Ok(dir.join("home.redb"))
     }
 
+    fn complete_handoff_pairing(
+        home: &mut Coordinator,
+        worker: &PeerIdentity,
+        worker_key: &DeviceKey,
+        handoff: &EnrollmentHandoff,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let mut session = home.open(worker.clone())?;
+        let Message::Challenge { nonce: challenge } = session.challenge() else {
+            return Err("expected challenge".into());
+        };
+        let proof = worker_key.prove(&Transcript {
+            nonce: &challenge,
+            identity: worker,
+            role: handoff.role,
+        })?;
+        let welcome = home.receive(
+            &mut session,
+            Message::PairingAccept(PairingAccept {
+                offer_id: handoff.offer.offer_id,
+                secret: handoff.offer.secret,
+                role: handoff.role,
+                advertisement: Advertisement::new(ProtocolVersion::CURRENT, &["heartbeat"]),
+                proof,
+            }),
+            Timestamp(5_000),
+        )?;
+        assert!(matches!(
+            welcome,
+            Message::Welcome {
+                role: Role::Worker,
+                ..
+            }
+        ));
+        assert_eq!(home.confirms(worker), Ok(()));
+        Ok(())
+    }
+
     #[test]
     fn unattended_approve_claim_once_and_complete_pairing() -> Result<(), Box<dyn std::error::Error>>
     {
@@ -1007,35 +1043,7 @@ mod tests {
             Err(EnrollmentError::AlreadyConsumed)
         );
 
-        let mut session = home.open(worker.clone())?;
-        let Message::Challenge { nonce: challenge } = session.challenge() else {
-            return Err("expected challenge".into());
-        };
-        let proof = worker_key.prove(&Transcript {
-            nonce: &challenge,
-            identity: &worker,
-            role: handoff.role,
-        })?;
-        let reply = home.receive(
-            &mut session,
-            Message::PairingAccept(PairingAccept {
-                offer_id: handoff.offer.offer_id,
-                secret: handoff.offer.secret,
-                role: handoff.role,
-                advertisement: Advertisement::new(ProtocolVersion::CURRENT, &["heartbeat"]),
-                proof,
-            }),
-            Timestamp(5_000),
-        )?;
-        assert!(matches!(
-            reply,
-            Message::Welcome {
-                role: Role::Worker,
-                ..
-            }
-        ));
-        assert_eq!(home.confirms(&worker), Ok(()));
-        Ok(())
+        complete_handoff_pairing(&mut home, &worker, &worker_key, &handoff)
     }
 
     #[test]

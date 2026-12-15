@@ -173,6 +173,26 @@ fn proposal_row(p: &Proposal, cx: &mut Context<Shell>) -> AnyElement {
     if !p.blocked {
         line = line.child(button(&p.title, label, p.action.clone(), cx));
     }
+    if let Action::Retire { worker } = &p.action {
+        line = line
+            .child(button(
+                &p.title,
+                tr!("Abort retirement"),
+                Action::AbortRetirement {
+                    worker: worker.clone(),
+                },
+                cx,
+            ))
+            .child(button(
+                &p.title,
+                tr!("Emergency revoke"),
+                Action::EmergencyRevoke {
+                    worker: worker.clone(),
+                    reason: "Emergency revoke from Devices".to_owned(),
+                },
+                cx,
+            ));
+    }
     line.child(button(&p.title, tr!("Cancel"), cancel, cx))
         .into_any_element()
 }

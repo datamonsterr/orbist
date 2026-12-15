@@ -52,6 +52,7 @@ pub struct SensitivePathPolicy {
 }
 
 impl SensitivePathPolicy {
+    #[must_use]
     pub fn blocks(&self, path: &str) -> bool {
         let raw: Vec<&str> = path.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
         let stripped: Vec<String> = raw.iter().map(|s| normalize_segment(s)).collect();

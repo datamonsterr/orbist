@@ -468,7 +468,9 @@ fn admit(
 ) -> Result<(), HandoffError> {
     let mut revs = format!("{}\n", manifest.snapshot);
     for prerequisite in &manifest.prerequisites {
-        revs.push_str(&format!("^{prerequisite}\n"));
+        revs.push('^');
+        revs.push_str(prerequisite);
+        revs.push('\n');
     }
     let out = checked.validate.run(
         cwd,
@@ -710,7 +712,7 @@ fn rollback_in_place(
             },
         )
         .map_err(|e| format!(" {}", e.detail))?;
-    if head.stdout_text().map_or(false, |s| s.trim() == full) {
+    if head.stdout_text().is_ok_and(|s| s.trim() == full) {
         return Err(format!(" The checkout stays on branch {branch}."));
     }
     delete_branch(run, worktree, branch, &manifest.tip)

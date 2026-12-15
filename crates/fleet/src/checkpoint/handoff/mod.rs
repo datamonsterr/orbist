@@ -257,7 +257,9 @@ fn pack_snapshot(
     validate::check_symlinks(&hardened.validate, source, &trees, &links)?;
     let mut revs = format!("{snapshot}\n");
     for prerequisite in &prerequisites {
-        revs.push_str(&format!("^{prerequisite}\n"));
+        revs.push('^');
+        revs.push_str(prerequisite);
+        revs.push('\n');
     }
     let out = hardened.run.run(
         source,

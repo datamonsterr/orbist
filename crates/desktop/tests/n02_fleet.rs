@@ -98,6 +98,17 @@ fn review_host_and_retire(cx: &mut TestAppContext) {
     click(cx, "build host: Approve");
     assert!(!seen(cx, "build host: Approve"));
     click(cx, "studio-mac: Preview retirement");
+    assert_seen(
+        cx,
+        &[
+            "studio-mac: Confirm retirement",
+            "studio-mac: Abort retirement",
+            "studio-mac: Emergency revoke",
+        ],
+    );
+    click(cx, "studio-mac: Abort retirement");
+    assert!(!seen(cx, "studio-mac: Confirm retirement"));
+    click(cx, "studio-mac: Preview retirement");
     click(cx, "studio-mac: Confirm retirement");
     assert!(!seen(cx, "studio-mac: Preview retirement"));
 }

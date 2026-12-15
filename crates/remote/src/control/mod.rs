@@ -35,6 +35,7 @@ pub struct Report {
 }
 
 impl Report {
+    #[must_use]
     pub fn framed(&self) -> String {
         let scope = &self.scope;
         let status = match self.status {
@@ -78,6 +79,7 @@ pub struct RunLog {
 }
 
 impl RunLog {
+    #[must_use]
     pub fn new(scope: RunScope) -> Self {
         Self {
             scope,
@@ -85,10 +87,12 @@ impl RunLog {
         }
     }
 
+    #[must_use]
     pub fn reports(&self) -> &[Report] {
         &self.reports
     }
 
+    #[must_use]
     pub fn finished(&self) -> bool {
         self.reports.last().is_some_and(|r| r.status.terminal())
     }
@@ -161,6 +165,7 @@ impl Retry {
 }
 
 impl RunControl {
+    #[must_use]
     pub fn new(scope: RunScope) -> Self {
         Self {
             log: RunLog::new(scope),
@@ -171,6 +176,7 @@ impl RunControl {
         }
     }
 
+    #[must_use]
     pub fn log(&self) -> &RunLog {
         &self.log
     }
@@ -186,6 +192,7 @@ impl RunControl {
         Ok(())
     }
 
+    #[must_use]
     pub fn pending(&self) -> &[Report] {
         self.log.reports.get(self.received..).unwrap_or_default()
     }
@@ -223,10 +230,12 @@ impl RunControl {
         true
     }
 
+    #[must_use]
     pub fn queue_held(&self) -> bool {
         self.held
     }
 
+    #[must_use]
     pub fn pending_stop(&self) -> Option<&RunScope> {
         (self.held && !self.log.finished()).then_some(&self.log.scope)
     }
@@ -241,6 +250,7 @@ pub struct BrainPermit {
     fence: u64,
 }
 
+#[must_use]
 pub fn permit_of(
     live_fence: Option<u64>,
     expires_at_ms: u64,
@@ -259,6 +269,7 @@ pub fn permit_of(
 }
 
 impl BrainPermit {
+    #[must_use]
     pub fn valid_at(&self, current_fence: Option<u64>, now: Instant, now_wall_ms: u64) -> bool {
         current_fence == Some(self.fence) && now < self.until && now_wall_ms < self.until_wall_ms
     }

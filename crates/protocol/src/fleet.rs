@@ -61,6 +61,13 @@ pub enum Action {
     Retire {
         worker: NodeKey,
     },
+    AbortRetirement {
+        worker: NodeKey,
+    },
+    EmergencyRevoke {
+        worker: NodeKey,
+        reason: String,
+    },
     ReviewHost {
         id: String,
         allow: bool,

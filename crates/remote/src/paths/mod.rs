@@ -15,24 +15,32 @@ const RETRY_MAX: Duration = Duration::from_millis(300_000);
 pub const ESTABLISHED_RECONNECT_MIN: Duration = Duration::from_millis(500);
 pub const ESTABLISHED_RECONNECT_MAX: Duration = Duration::from_millis(2_500);
 
+#[must_use]
 pub fn established_reconnect_delay(random: f64) -> Duration {
     let r = if random.is_nan() {
         0.0
     } else {
         random.clamp(0.0, 1.0)
     };
-    let min_ms = ESTABLISHED_RECONNECT_MIN.as_millis() as f64;
-    let span_ms = (ESTABLISHED_RECONNECT_MAX - ESTABLISHED_RECONNECT_MIN).as_millis() as f64;
-    Duration::from_millis((min_ms + span_ms * r).round() as u64)
+    let min_ms = ESTABLISHED_RECONNECT_MIN.as_secs_f64() * 1_000.0;
+    let span_ms = ESTABLISHED_RECONNECT_MAX
+        .saturating_sub(ESTABLISHED_RECONNECT_MIN)
+        .as_secs_f64()
+        * 1_000.0;
+    Duration::from_secs_f64((min_ms + span_ms * r).round() / 1_000.0)
 }
 
+#[must_use]
 pub fn retry_delay(failures: f64, random: f64, established: bool) -> Duration {
     let step = if failures.is_nan() || failures <= 0.0 {
         0
     } else if failures >= 9.0 {
         9
     } else {
-        failures.trunc() as u32
+        (1_u32..9)
+            .rev()
+            .find(|&n| failures >= f64::from(n))
+            .unwrap_or(0)
     };
     let r = if random.is_nan() {
         0.0
@@ -40,10 +48,13 @@ pub fn retry_delay(failures: f64, random: f64, established: bool) -> Duration {
         random.clamp(0.0, 1.0)
     };
     if established && step == 0 {
-        return Duration::from_millis((125.0 + 125.0 * r).round() as u64);
+        return Duration::from_secs_f64((125.0 + 125.0 * r).round() / 1_000.0);
     }
-    let ceiling = RETRY_MAX.min(RETRY_BASE * 2u32.pow(step + 1)).as_millis() as f64;
-    Duration::from_millis((ceiling / 2.0 + ceiling / 2.0 * r).round() as u64)
+    let ceiling = RETRY_MAX
+        .min(RETRY_BASE * 2_u32.pow(step + 1))
+        .as_secs_f64()
+        * 1_000.0;
+    Duration::from_secs_f64((ceiling / 2.0 + ceiling / 2.0 * r).round() / 1_000.0)
 }
 pub const OPEN_TIMEOUT: Duration = Duration::from_secs(25);
 pub const DIRECT_UPGRADE_INTERVAL: Duration = Duration::from_secs(60);
@@ -53,6 +64,7 @@ pub const DEFAULT_DIRECT_HEAD_START_MS: u64 = 100;
 pub const DEFAULT_PRIMARY_HEAD_START_MS: u64 = 150;
 pub const DEFAULT_FALLBACK_HEAD_START_MS: u64 = 250;
 
+#[must_use]
 pub fn shared_direct_candidate(raw: &str) -> Option<SocketAddr> {
     let addr: SocketAddr = raw.parse().ok()?;
     let private = match addr.ip() {
@@ -149,6 +161,7 @@ pub struct RaceSchedule {
     pub fallback_start_ms: u64,
 }
 
+#[must_use]
 pub fn compute_schedule(
     relay_won_last: bool,
     has_direct: bool,
@@ -216,10 +229,12 @@ pub enum RaceOutcome {
     Canceled,
 }
 
+#[must_use]
 pub fn is_node_refusal_code(code: u16, is_bad_message2: bool) -> bool {
     !is_bad_message2 && (code == 4401 || code == 4400)
 }
 
+#[must_use]
 pub fn evaluate_race_events(
     initial_relay_won_last: bool,
     events: &[RaceEvent],
@@ -241,7 +256,7 @@ pub fn evaluate_race_events(
                 relay_won_last = true;
                 outcome = RaceOutcome::Relay;
             }
-            RaceEvent::DirectClose { .. } => {}
+            RaceEvent::DirectClose { .. } | RaceEvent::BadMessage2 => {}
             RaceEvent::RelayClose { code } => {
                 if is_node_refusal_code(*code, false) {
                     outcome = RaceOutcome::Refused;
@@ -254,7 +269,6 @@ pub fn evaluate_race_events(
                 aborted = true;
                 break;
             }
-            RaceEvent::BadMessage2 => {}
             RaceEvent::DirectConfirmFail => {
                 outcome = RaceOutcome::RetryRelayOnly;
             }
@@ -284,12 +298,15 @@ pub struct Attempt {
 }
 
 impl Attempt {
+    #[must_use]
     pub fn candidate(&self) -> &RaceCandidate {
         &self.candidate
     }
+    #[must_use]
     pub fn after(&self) -> Option<Cursor> {
         self.after
     }
+    #[must_use]
     pub fn window(&self) -> (Duration, Duration) {
         (self.start, self.deadline)
     }
@@ -304,6 +321,7 @@ pub struct Link {
 }
 
 impl Link {
+    #[must_use]
     pub fn new(peer: [u8; 32]) -> Self {
         Self {
             peer,
@@ -314,9 +332,11 @@ impl Link {
         }
     }
 
+    #[must_use]
     pub fn active(&self) -> Option<&RaceCandidate> {
         self.active.as_ref()
     }
+    #[must_use]
     pub fn resume_from(&self) -> Option<Cursor> {
         self.confirmed
     }

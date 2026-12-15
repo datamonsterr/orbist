@@ -6,9 +6,12 @@ use serde_json::json;
 fn section_priority_truncation_keeps_current_over_history() -> Result<(), MandatoryOverflow> {
     let mut user_md = String::from("## History\n");
     for i in 0..60 {
-        user_md.push_str(&format!(
-            "- Historical superseded preference entry number {i:02}\n"
-        ));
+        user_md.push_str("- Historical superseded preference entry number ");
+        if i < 10 {
+            user_md.push('0');
+        }
+        user_md.push_str(&i.to_string());
+        user_md.push('\n');
     }
     user_md.push_str("## Current\n- CURRENT_ANCHOR_FACT: active primary workspace is goat2.\n");
     let sections = [
@@ -92,7 +95,7 @@ fn describe_stop_words_multi_tier_and_availability() {
         catalog.discover("", 50),
         [tools[2].info, tools[0].info, tools[1].info]
     );
-    assert!(catalog.discover("secret", 50).is_empty());
+    assert_eq!(catalog.discover("secret", 50).len(), 0);
     assert_eq!(catalog.schema("thread.send"), Some(&schema));
     for path in ["secret.send", "code.run", "missing", "thread"] {
         assert_eq!(catalog.schema(path), None);

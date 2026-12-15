@@ -24,6 +24,50 @@ fn provisioned_service(kind: ProviderKind, instance: u64, plan: &Plan) -> Result
     Ok(service)
 }
 
+fn verify_revocation_and_reenrollment(
+    registry: &RelayRegistry,
+    workspace: Id,
+    device: Id,
+    identity: DeviceIdentity,
+    direct_lease: AllocationLease,
+    disabled_policy: &RelayPolicy<'_>,
+) -> Test {
+    registry.revoke(workspace, device, 2)?;
+    assert_eq!(
+        registry.enrollment(workspace, device)?.map(|e| e.state),
+        Some(EnrollmentState::Revoked { epoch: 2 })
+    );
+    assert!(registry.active_allocation(workspace, device)?.is_none());
+    assert_eq!(registry.release_connector(direct_lease), Err(Reason::Stale));
+    assert_eq!(
+        registry.allocate_connector(
+            AllocationRequest {
+                workspace,
+                device,
+                allocation_id: Id::new(102)?,
+                path: RoutePath::Direct {
+                    endpoint: "192.168.1.42:47021".into(),
+                },
+                cursor: Cursor { epoch: 1, seq: 2 },
+            },
+            disabled_policy,
+        ),
+        Err(Reason::Denied)
+    );
+
+    assert_eq!(registry.enroll(workspace, identity, 3), Err(Reason::Denied));
+    let replacement_key = RelayPeerKey::generate();
+    let replacement_identity = replacement_key.identity(device);
+    assert_eq!(
+        registry.enroll(workspace, replacement_identity, 2),
+        Err(Reason::Denied)
+    );
+    let reenrolled = registry.enroll(workspace, replacement_identity, 3)?;
+    assert_eq!(reenrolled.state, EnrollmentState::Active);
+    assert_eq!(registry.release_connector(direct_lease), Err(Reason::Stale));
+    Ok(())
+}
+
 #[test]
 fn separation_of_enrollment_availability_allocation_and_revocation() -> Test {
     let registry = RelayRegistry::memory()?;
@@ -102,41 +146,14 @@ fn separation_of_enrollment_availability_allocation_and_revocation() -> Test {
     )?;
     assert!(direct_outcome.replaced.is_none());
     let direct_lease = direct_outcome.allocation.lease();
-
-    registry.revoke(workspace, device, 2)?;
-    assert_eq!(
-        registry.enrollment(workspace, device)?.map(|e| e.state),
-        Some(EnrollmentState::Revoked { epoch: 2 })
-    );
-    assert!(registry.active_allocation(workspace, device)?.is_none());
-    assert_eq!(registry.release_connector(direct_lease), Err(Reason::Stale));
-    assert_eq!(
-        registry.allocate_connector(
-            AllocationRequest {
-                workspace,
-                device,
-                allocation_id: Id::new(102)?,
-                path: RoutePath::Direct {
-                    endpoint: "192.168.1.42:47021".into(),
-                },
-                cursor: Cursor { epoch: 1, seq: 2 },
-            },
-            &disabled_policy,
-        ),
-        Err(Reason::Denied)
-    );
-
-    assert_eq!(registry.enroll(workspace, identity, 3), Err(Reason::Denied));
-    let replacement_key = RelayPeerKey::generate();
-    let replacement_identity = replacement_key.identity(device);
-    assert_eq!(
-        registry.enroll(workspace, replacement_identity, 2),
-        Err(Reason::Denied)
-    );
-    let reenrolled = registry.enroll(workspace, replacement_identity, 3)?;
-    assert_eq!(reenrolled.state, EnrollmentState::Active);
-    assert_eq!(registry.release_connector(direct_lease), Err(Reason::Stale));
-    Ok(())
+    verify_revocation_and_reenrollment(
+        &registry,
+        workspace,
+        device,
+        identity,
+        direct_lease,
+        &disabled_policy,
+    )
 }
 
 #[test]
@@ -217,6 +234,65 @@ fn late_cleanup_is_fenced_after_allocation_replacement() -> Test {
     assert!(third.allocation.generation > second.allocation.generation);
     assert_eq!(registry.release_connector(first_lease), Err(Reason::Stale));
     assert_eq!(registry.release_connector(second_lease), Err(Reason::Stale));
+    Ok(())
+}
+
+fn verify_cursor_and_stale_commit(
+    registry: &RelayRegistry,
+    workspace: Id,
+    device: Id,
+    identity: DeviceIdentity,
+    upgraded_lease: AllocationLease,
+    relay_dest: Destination,
+    policy: &RelayPolicy<'_>,
+) -> Test {
+    let mut tracker = CursorTracker::default();
+    assert_eq!(
+        tracker.accept(workspace, device, Cursor { epoch: 2, seq: 11 }),
+        CursorDecision::Deliver
+    );
+    assert_eq!(
+        tracker.accept(workspace, device, Cursor { epoch: 2, seq: 11 }),
+        CursorDecision::Duplicate
+    );
+    assert_eq!(
+        tracker.accept(workspace, device, Cursor { epoch: 1, seq: 99 }),
+        CursorDecision::Stale
+    );
+    assert_eq!(
+        tracker.accept(workspace, device, Cursor { epoch: 2, seq: 12 }),
+        CursorDecision::Deliver
+    );
+
+    let stale_candidate = registry.prepare_upgrade(
+        upgraded_lease,
+        RoutePath::Relayed {
+            destination: relay_dest,
+        },
+        identity,
+        Cursor { epoch: 2, seq: 12 },
+        policy,
+    )?;
+    let replacement = registry.allocate_connector(
+        AllocationRequest {
+            workspace,
+            device,
+            allocation_id: Id::new(303)?,
+            path: RoutePath::Direct {
+                endpoint: "100.64.0.9:47021".into(),
+            },
+            cursor: Cursor { epoch: 2, seq: 12 },
+        },
+        policy,
+    )?;
+    assert_eq!(
+        registry.commit_upgrade(stale_candidate, Id::new(304)?, policy),
+        Err(Reason::Stale)
+    );
+    assert_eq!(
+        registry.active_allocation(workspace, device)?,
+        Some(replacement.allocation)
+    );
     Ok(())
 }
 
@@ -311,55 +387,161 @@ fn generation_fenced_upgrade_preserves_delivery_and_rejects_stale_commit() -> Te
         registry.release_connector(relayed_lease),
         Err(Reason::Stale)
     );
-
-    let mut tracker = CursorTracker::default();
-    assert_eq!(
-        tracker.accept(workspace, device, Cursor { epoch: 2, seq: 11 }),
-        CursorDecision::Deliver
-    );
-    assert_eq!(
-        tracker.accept(workspace, device, Cursor { epoch: 2, seq: 11 }),
-        CursorDecision::Duplicate
-    );
-    assert_eq!(
-        tracker.accept(workspace, device, Cursor { epoch: 1, seq: 99 }),
-        CursorDecision::Stale
-    );
-    assert_eq!(
-        tracker.accept(workspace, device, Cursor { epoch: 2, seq: 12 }),
-        CursorDecision::Deliver
-    );
-
-    let stale_candidate = registry.prepare_upgrade(
-        upgraded.lease(),
-        RoutePath::Relayed {
-            destination: relay_dest,
-        },
+    verify_cursor_and_stale_commit(
+        &registry,
+        workspace,
+        device,
         identity,
-        Cursor { epoch: 2, seq: 12 },
+        upgraded.lease(),
+        relay_dest,
         &policy,
-    )?;
-    let replacement = registry.allocate_connector(
-        AllocationRequest {
-            workspace,
-            device,
-            allocation_id: Id::new(303)?,
-            path: RoutePath::Direct {
-                endpoint: "100.64.0.9:47021".into(),
-            },
-            cursor: Cursor { epoch: 2, seq: 12 },
-        },
-        &policy,
-    )?;
+    )
+}
+
+fn verify_reply_and_tamper_checks(
+    registry: &RelayRegistry,
+    passthrough: &mut RelayPassthrough,
+    workspace: Id,
+    coord: (&RelayPeerKey, AllocationLease),
+    worker: (&RelayPeerKey, AllocationLease),
+    received: &SealedRelayFrame,
+    policy: &RelayPolicy<'_>,
+) -> Test {
+    let (coordinator_key, coord_lease) = coord;
+    let (worker_key, worker_lease) = worker;
+    let coordinator_id = coord_lease.device;
+    let worker_id = worker_lease.device;
+    let coordinator_ident = coordinator_key.identity(coordinator_id);
+    let worker_ident = worker_key.identity(worker_id);
+
+    let output = RelayMessage {
+        kind: RelayPayloadKind::Output,
+        cursor: Cursor { epoch: 1, seq: 2 },
+        payload: b"stream-output-chunk".to_vec(),
+    };
+    let sealed_output = worker_key.seal_for(workspace, worker_id, coordinator_ident, 7, &output)?;
+    let subscription = RelayMessage {
+        kind: RelayPayloadKind::Subscription,
+        cursor: Cursor { epoch: 1, seq: 3 },
+        payload: b"subscribe:cards:after=1:2".to_vec(),
+    };
+    let sealed_sub =
+        worker_key.seal_for(workspace, worker_id, coordinator_ident, 7, &subscription)?;
+    passthrough.forward(registry, worker_lease, sealed_output, policy)?;
+    passthrough.forward(registry, worker_lease, sealed_sub, policy)?;
+    let reply_frames = passthrough.drain(registry, coord_lease)?;
+    assert_eq!(reply_frames.len(), 2);
     assert_eq!(
-        registry.commit_upgrade(stale_candidate, Id::new(304)?, &policy),
-        Err(Reason::Stale)
+        coordinator_key.open_from(coordinator_id, worker_ident, &reply_frames[0])?,
+        output
     );
     assert_eq!(
-        registry.active_allocation(workspace, device)?,
-        Some(replacement.allocation)
+        coordinator_key.open_from(coordinator_id, worker_ident, &reply_frames[1])?,
+        subscription
+    );
+
+    let mut tampered = received.clone();
+    tampered.cursor.seq = 99;
+    assert_eq!(
+        worker_key.open_from(worker_id, coordinator_ident, &tampered),
+        Err(Reason::Denied)
+    );
+    let mut flipped = received.clone();
+    if let Some(last) = flipped.ciphertext.last_mut() {
+        *last ^= 0x01;
+    }
+    assert_eq!(
+        worker_key.open_from(worker_id, coordinator_ident, &flipped),
+        Err(Reason::Denied)
     );
     Ok(())
+}
+
+fn verify_authorization_denials(
+    registry: &RelayRegistry,
+    passthrough: &mut RelayPassthrough,
+    leases: (AllocationLease, AllocationLease),
+    outsider_id: Id,
+    sealed: SealedRelayFrame,
+    alternate_relay: Destination,
+    policy: &RelayPolicy<'_>,
+) -> Test {
+    let (coord_lease, worker_lease) = leases;
+    let workspace = coord_lease.workspace;
+    let mut switched_routes = policy.routes.clone();
+    switched_routes.set_relay(alternate_relay);
+    let switched_policy = RelayPolicy {
+        enabled: true,
+        routes: &switched_routes,
+        providers: policy.providers,
+    };
+    assert_eq!(
+        passthrough.forward(registry, coord_lease, sealed.clone(), &switched_policy),
+        Err(Reason::Denied)
+    );
+
+    let local_routes = Routes::default();
+    let local = Service::default();
+    let local_providers: [&dyn Provider; 1] = [&local];
+    let local_policy = RelayPolicy {
+        enabled: true,
+        routes: &local_routes,
+        providers: &local_providers,
+    };
+    assert_eq!(
+        evaluate_relay_availability(&local_policy),
+        RelayAvailability::Unavailable {
+            destination: Destination::default(),
+            reason: Reason::Unsupported,
+        }
+    );
+
+    let unauthorized = SealedRelayFrame {
+        workspace,
+        from: coord_lease.device,
+        to: outsider_id,
+        session_id: 9,
+        cursor: Cursor { epoch: 1, seq: 2 },
+        ciphertext: sealed.ciphertext.clone(),
+    };
+    assert_eq!(
+        passthrough.forward(registry, coord_lease, unauthorized, policy),
+        Err(Reason::Denied)
+    );
+
+    registry.revoke(workspace, worker_lease.device, 2)?;
+    assert_eq!(
+        passthrough.forward(registry, coord_lease, sealed, policy),
+        Err(Reason::Denied)
+    );
+    assert_eq!(
+        passthrough.drain(registry, worker_lease),
+        Err(Reason::Denied)
+    );
+    Ok(())
+}
+
+fn allocate_relayed(
+    registry: &RelayRegistry,
+    workspace: Id,
+    device: Id,
+    allocation_id: u64,
+    destination: Destination,
+    policy: &RelayPolicy<'_>,
+) -> Result<AllocationLease, Box<dyn std::error::Error>> {
+    Ok(registry
+        .allocate_connector(
+            AllocationRequest {
+                workspace,
+                device,
+                allocation_id: Id::new(allocation_id)?,
+                path: RoutePath::Relayed { destination },
+                cursor: Cursor { epoch: 1, seq: 0 },
+            },
+            policy,
+        )?
+        .allocation
+        .lease())
 }
 
 #[test]
@@ -399,16 +581,12 @@ fn e2e_encrypted_relay_passthrough_and_authorization_denials() -> Test {
         providers: &providers,
     };
 
-    let coord_alloc = registry.allocate_connector(
-        AllocationRequest {
-            workspace,
-            device: coordinator_id,
-            allocation_id: Id::new(401)?,
-            path: RoutePath::Relayed {
-                destination: primary_relay,
-            },
-            cursor: Cursor { epoch: 1, seq: 0 },
-        },
+    let coord_lease = allocate_relayed(
+        &registry,
+        workspace,
+        coordinator_id,
+        401,
+        primary_relay,
         &policy,
     )?;
 
@@ -431,29 +609,13 @@ fn e2e_encrypted_relay_passthrough_and_authorization_denials() -> Test {
         outsider_key.open_from(worker_id, coordinator_ident, &sealed),
         Err(Reason::Locked)
     );
-
     assert_eq!(
-        passthrough.forward(
-            &registry,
-            coord_alloc.allocation.lease(),
-            sealed.clone(),
-            &policy
-        ),
+        passthrough.forward(&registry, coord_lease, sealed.clone(), &policy),
         Err(Reason::Offline)
     );
 
-    let worker_alloc = registry.allocate_connector(
-        AllocationRequest {
-            workspace,
-            device: worker_id,
-            allocation_id: Id::new(402)?,
-            path: RoutePath::Relayed {
-                destination: primary_relay,
-            },
-            cursor: Cursor { epoch: 1, seq: 0 },
-        },
-        &policy,
-    )?;
+    let worker_lease =
+        allocate_relayed(&registry, workspace, worker_id, 402, primary_relay, &policy)?;
 
     let disabled_policy = RelayPolicy {
         enabled: false,
@@ -461,141 +623,36 @@ fn e2e_encrypted_relay_passthrough_and_authorization_denials() -> Test {
         providers: &providers,
     };
     assert_eq!(
-        passthrough.forward(
-            &registry,
-            coord_alloc.allocation.lease(),
-            sealed.clone(),
-            &disabled_policy,
-        ),
+        passthrough.forward(&registry, coord_lease, sealed.clone(), &disabled_policy),
         Err(Reason::Denied)
     );
 
-    passthrough.forward(
-        &registry,
-        coord_alloc.allocation.lease(),
-        sealed.clone(),
-        &policy,
-    )?;
+    passthrough.forward(&registry, coord_lease, sealed.clone(), &policy)?;
     assert_eq!(passthrough.pending_count(workspace, worker_id), 1);
 
-    let received = passthrough.drain(&registry, worker_alloc.allocation.lease())?;
+    let received = passthrough.drain(&registry, worker_lease)?;
     assert_eq!(received.len(), 1);
     assert_eq!(received[0].ciphertext, sealed.ciphertext);
     let opened = worker_key.open_from(worker_id, coordinator_ident, &received[0])?;
     assert_eq!(opened, command);
-
-    let output = RelayMessage {
-        kind: RelayPayloadKind::Output,
-        cursor: Cursor { epoch: 1, seq: 2 },
-        payload: b"stream-output-chunk".to_vec(),
-    };
-    let sealed_output = worker_key.seal_for(workspace, worker_id, coordinator_ident, 7, &output)?;
-    let subscription = RelayMessage {
-        kind: RelayPayloadKind::Subscription,
-        cursor: Cursor { epoch: 1, seq: 3 },
-        payload: b"subscribe:cards:after=1:2".to_vec(),
-    };
-    let sealed_sub =
-        worker_key.seal_for(workspace, worker_id, coordinator_ident, 7, &subscription)?;
-    passthrough.forward(
+    verify_reply_and_tamper_checks(
         &registry,
-        worker_alloc.allocation.lease(),
-        sealed_output,
-        &policy,
-    )?;
-    passthrough.forward(
-        &registry,
-        worker_alloc.allocation.lease(),
-        sealed_sub,
-        &policy,
-    )?;
-    let reply_frames = passthrough.drain(&registry, coord_alloc.allocation.lease())?;
-    assert_eq!(reply_frames.len(), 2);
-    assert_eq!(
-        coordinator_key.open_from(coordinator_id, worker_ident, &reply_frames[0])?,
-        output
-    );
-    assert_eq!(
-        coordinator_key.open_from(coordinator_id, worker_ident, &reply_frames[1])?,
-        subscription
-    );
-
-    let mut tampered = received[0].clone();
-    tampered.cursor.seq = 99;
-    assert_eq!(
-        worker_key.open_from(worker_id, coordinator_ident, &tampered),
-        Err(Reason::Denied)
-    );
-    let mut flipped = received[0].clone();
-    if let Some(last) = flipped.ciphertext.last_mut() {
-        *last ^= 0x01;
-    }
-    assert_eq!(
-        worker_key.open_from(worker_id, coordinator_ident, &flipped),
-        Err(Reason::Denied)
-    );
-
-    let mut switched_routes = routes.clone();
-    switched_routes.set_relay(alternate_relay);
-    let switched_policy = RelayPolicy {
-        enabled: true,
-        routes: &switched_routes,
-        providers: &providers,
-    };
-    assert_eq!(
-        passthrough.forward(
-            &registry,
-            coord_alloc.allocation.lease(),
-            sealed.clone(),
-            &switched_policy,
-        ),
-        Err(Reason::Denied)
-    );
-
-    let local_routes = Routes::default();
-    let local = Service::default();
-    let local_providers: [&dyn Provider; 1] = [&local];
-    let local_policy = RelayPolicy {
-        enabled: true,
-        routes: &local_routes,
-        providers: &local_providers,
-    };
-    assert_eq!(
-        evaluate_relay_availability(&local_policy),
-        RelayAvailability::Unavailable {
-            destination: Destination::default(),
-            reason: Reason::Unsupported,
-        }
-    );
-
-    let unauthorized = SealedRelayFrame {
+        &mut passthrough,
         workspace,
-        from: coordinator_id,
-        to: outsider_id,
-        session_id: 9,
-        cursor: Cursor { epoch: 1, seq: 2 },
-        ciphertext: sealed.ciphertext.clone(),
-    };
-    assert_eq!(
-        passthrough.forward(
-            &registry,
-            coord_alloc.allocation.lease(),
-            unauthorized,
-            &policy
-        ),
-        Err(Reason::Denied)
-    );
-
-    registry.revoke(workspace, worker_id, 2)?;
-    assert_eq!(
-        passthrough.forward(&registry, coord_alloc.allocation.lease(), sealed, &policy),
-        Err(Reason::Denied)
-    );
-    assert_eq!(
-        passthrough.drain(&registry, worker_alloc.allocation.lease()),
-        Err(Reason::Denied)
-    );
-    Ok(())
+        (&coordinator_key, coord_lease),
+        (&worker_key, worker_lease),
+        &received[0],
+        &policy,
+    )?;
+    verify_authorization_denials(
+        &registry,
+        &mut passthrough,
+        (coord_lease, worker_lease),
+        outsider_id,
+        sealed,
+        alternate_relay,
+        &policy,
+    )
 }
 
 #[test]

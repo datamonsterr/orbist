@@ -60,15 +60,15 @@ impl TokenCounts {
         input_tokens: u64,
         cache_read_tokens: u64,
         cache_creation_input_tokens: Option<u64>,
-        ephemeral_5m_input_tokens: Option<u64>,
-        ephemeral_1h_input_tokens: Option<u64>,
+        short_ttl_cache_tokens: Option<u64>,
+        long_ttl_cache_tokens: Option<u64>,
         output_tokens: u64,
         reasoning_tokens: u64,
     ) -> Option<Self> {
         let cache_write_tokens = match (
             cache_creation_input_tokens,
-            ephemeral_5m_input_tokens,
-            ephemeral_1h_input_tokens,
+            short_ttl_cache_tokens,
+            long_ttl_cache_tokens,
         ) {
             (None, None, None) => return None,
             (None | Some(0), short, long) => short.unwrap_or(0).saturating_add(long.unwrap_or(0)),
@@ -116,7 +116,7 @@ impl TokenCounts {
         if total_input == 0 {
             return 0.0;
         }
-        let shift = (u64::BITS - total_input.leading_zeros()).saturating_sub(u32::BITS);
+        let shift = total_input.bit_width().saturating_sub(u32::BITS);
         let numerator = u32::try_from(self.cache_read_tokens >> shift).unwrap_or(u32::MAX);
         let denominator = u32::try_from(total_input >> shift)
             .unwrap_or(u32::MAX)

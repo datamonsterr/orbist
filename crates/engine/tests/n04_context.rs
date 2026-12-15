@@ -305,19 +305,15 @@ fn opt_in_before_learning_and_pause_after_restart() {
     assert!(!preference_learning(&home).unwrap());
     correct(&mut home, project, &mut current, "brief", "one").unwrap();
     note_correction(&mut home, project, "brief", "two").unwrap();
-    assert!(current.corrections().is_empty());
-    assert!(
-        home.records(orbist_store::Scope::Engine)
-            .unwrap()
-            .is_empty()
-    );
+    assert_eq!(current.corrections().len(), 0);
+    assert_eq!(home.records(orbist_store::Scope::Engine).unwrap().len(), 0);
     set_preference_learning(&mut home, true).unwrap();
     drop(home);
 
     let mut home = support::home(&path);
     assert!(preference_learning(&home).unwrap());
     note_correction(&mut home, project, "brief", "three").unwrap();
-    assert!(suggestions(&home, project).unwrap().is_empty());
+    assert_eq!(suggestions(&home, project).unwrap().len(), 0);
     note_correction(&mut home, project, "brief", "four").unwrap();
     assert_eq!(
         suggestions(&home, project).unwrap()[0].evidence,
@@ -329,7 +325,7 @@ fn opt_in_before_learning_and_pause_after_restart() {
 
     let mut home = support::home(&path);
     assert!(!preference_learning(&home).unwrap());
-    assert!(suggestions(&home, project).unwrap().is_empty());
+    assert_eq!(suggestions(&home, project).unwrap().len(), 0);
     note_correction(&mut home, project, "brief", "five").unwrap();
     set_preference_learning(&mut home, true).unwrap();
     assert_eq!(
@@ -365,7 +361,7 @@ fn bound_approved_context_and_preserve_explicit_scope() {
     assert_eq!(preference_prompt(&home, other, &prompt).unwrap(), prompt);
     assert_eq!(preferences(&home, other).unwrap(), ["plain"]);
     undo_preference(&mut home, "global").unwrap();
-    assert!(preferences(&home, other).unwrap().is_empty());
+    assert_eq!(preferences(&home, other).unwrap().len(), 0);
 }
 
 #[test]

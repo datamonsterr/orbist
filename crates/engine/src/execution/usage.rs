@@ -278,6 +278,7 @@ pub fn system1_breakdown(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orbist_remote::usage::CodexUsage;
     use secrecy::SecretString;
 
     #[derive(Default)]

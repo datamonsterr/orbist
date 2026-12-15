@@ -3,6 +3,7 @@ mod approvals;
 mod catalog;
 mod checkpoints;
 mod decisions;
+pub mod fleet;
 mod host;
 mod journal;
 mod projects;

@@ -156,7 +156,9 @@ pub(super) fn save(home: &mut Coordinator, run: &Run) -> Result<(), ReplicaError
 }
 
 pub fn runs(home: &Coordinator) -> Result<Vec<Run>, ReplicaError> {
-    journal::list(home, RUNS)
+    let mut all = journal::list(home, RUNS)?;
+    super::fleet::project_runs(home, &mut all);
+    Ok(all)
 }
 
 pub(super) fn run_of(home: &Coordinator, task: &str) -> Result<Option<Run>, ReplicaError> {
@@ -189,7 +191,7 @@ fn requeue(
 pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), ReplicaError> {
     execution::record_start(&mut Journal(home), "desktop")?;
     register_logins(home, &setup.installed())?;
-    let cut: Vec<Run> = runs(home)?
+    let cut: Vec<Run> = journal::list::<Run>(home, RUNS)?
         .into_iter()
         .filter(|run| run.state == RunState::Working)
         .collect();
@@ -351,7 +353,8 @@ pub(super) fn scrubbed(text: &str) -> String {
 }
 
 pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Order>, ReplicaError> {
-    let waiting: Vec<Run> = runs(home)?
+    super::fleet::reconcile(home, home.now().0)?;
+    let waiting: Vec<Run> = journal::list::<Run>(home, RUNS)?
         .into_iter()
         .filter(|run| run.state == RunState::Waiting)
         .collect();
@@ -366,8 +369,18 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
             .map(|driver| driver.harness)
             .collect::<Vec<_>>(),
     )?;
+    let local_ready = !installed.is_empty()
+        && execution::logins(&Journal(home))?.iter().any(|login| {
+            login.owned
+                && installed
+                    .iter()
+                    .any(|driver| driver.harness == execution::harness_for(&login.provider))
+        });
     let mut orders = Vec::new();
     for run in waiting {
+        if super::fleet::place(home, &run, local_ready, home.now().0)? {
+            continue;
+        }
         if let Some(order) = prepare(home, setup, &installed, run)? {
             orders.push(order);
         }
@@ -473,16 +486,134 @@ fn managed_config(
     config
 }
 
+struct LocalStamp<'a> {
+    harness: Harness,
+    driver: Option<&'a execution::Installed>,
+    snapshot: Option<&'a orbist_system1::Snapshot>,
+    mode: String,
+    run: &'a Run,
+    resume: Option<String>,
+    started: u64,
+}
+
+fn record_local_stamp(
+    home: &mut Coordinator,
+    setup: Setup<'_>,
+    info: LocalStamp<'_>,
+) -> Result<(), ReplicaError> {
+    let stamp = execution::capture_attempt_stamp(
+        setup.programs,
+        execution::AttemptStampRequest {
+            config_revision: info.snapshot.map_or(0, |s| s.applied_revision),
+            harness: info.harness,
+            instance_id: home.identity().node_key.0.clone(),
+            display_name: None,
+            cli_version: info.driver.map(|d| d.version.clone()),
+            model: String::new(),
+            model_options: serde_json::Map::new(),
+            environment_id: home.identity().node_key.0.clone(),
+            machine_label: Some(home.identity().device_name.clone()),
+            execution_location: execution::ExecutionLocation::Local,
+            runtime_mode: info.mode,
+            workspace: Some(execution::Workspace {
+                repo: None,
+                branch: None,
+                worktree_path: Some(info.run.directory.display().to_string()),
+            }),
+            thread_id: info.run.task.clone(),
+            native_session_ref: info.resume,
+            stamped_at: info.started.to_string(),
+        },
+        Some(&info.run.account),
+    );
+    let _ = execution::record_attempt_stamp(&mut Journal(home), &info.run.task, &stamp)?;
+    Ok(())
+}
+
+fn compose_prompt(prompt: String, resumed: bool, messages: &[(String, String)]) -> String {
+    if !messages.is_empty() {
+        let updates = messages
+            .iter()
+            .map(|(_, body)| body.as_str())
+            .collect::<Vec<_>>()
+            .join("\n\n");
+        if resumed {
+            updates
+        } else {
+            format!("{prompt}\n\n{updates}")
+        }
+    } else if resumed {
+        CONTINUE.to_owned()
+    } else {
+        prompt
+    }
+}
+
+fn save_started(
+    home: &mut Coordinator,
+    working: &Run,
+    messages: Vec<(String, String)>,
+) -> Result<(), ReplicaError> {
+    if messages.is_empty() {
+        save(home, working)
+    } else {
+        super::fleet::begin(home, working, messages)
+    }
+}
+
+fn apply_native_env(
+    native: &mut NativeLaunch,
+    setup: Setup<'_>,
+    harness: Harness,
+    account: &str,
+    instructions: Option<&str>,
+    resume: Option<&str>,
+    compress: bool,
+) {
+    if account.starts_with("system-") {
+        native.environment.clear();
+    }
+    if let Some(path) = setup.programs.search_path().to_str() {
+        native.environment.push(("PATH", path.to_owned()));
+    }
+    if let Some(instructions) = instructions {
+        *native = native.clone().instructed(harness, instructions);
+    }
+    if let Some(session) = resume {
+        *native = native.clone().resuming(harness, session);
+        if compress && harness == Harness::Claude {
+            native.with_system1_session(session);
+        }
+    }
+}
+
+fn local_busy(home: &Coordinator) -> Result<Vec<Run>, ReplicaError> {
+    Ok(journal::list::<Run>(home, RUNS)?
+        .into_iter()
+        .filter(|other| other.state == RunState::Working)
+        .collect())
+}
+
+fn task_prompt(home: &Coordinator, task: &work::Task) -> Result<String, ReplicaError> {
+    match task.target {
+        NavigationTarget::Project(id) => work::preference_prompt(home, id, &task.input),
+        NavigationTarget::Global => Ok(task.input.clone()),
+    }
+}
+
+fn active_resume(home: &mut Coordinator, run: &Run) -> Result<Option<String>, ReplicaError> {
+    Ok(execution::agent_session(&Journal(home), &run.task)?
+        .filter(|held| held.account == run.account)
+        .and_then(|held| held.confirmed.filter(|known| *known == held.session)))
+}
+
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
     installed: &[execution::Installed],
     run: Run,
 ) -> Result<Option<Order>, ReplicaError> {
-    let busy: Vec<Run> = runs(home)?
-        .into_iter()
-        .filter(|other| other.state == RunState::Working)
-        .collect();
+    let busy = local_busy(home)?;
     if busy.len() >= MAX_RUNS {
         return Ok(None);
     }
@@ -496,10 +627,7 @@ fn prepare(
     if busy.iter().any(|other| other.directory == directory) {
         return Ok(None);
     }
-    let prompt = match task.target {
-        NavigationTarget::Project(id) => work::preference_prompt(home, id, &task.input)?,
-        NavigationTarget::Global => task.input.clone(),
-    };
+    let prompt = task_prompt(home, &task)?;
     let mate = task.target.conversation().0;
     let mode = login_mode(home, &mate)?;
     let chosen = mode.strip_prefix("Pinned:").unwrap_or(&mode);
@@ -526,12 +654,6 @@ fn prepare(
         let reason = format!("{} is not installed on this computer", run.provider);
         return refuse(home, run, &reason).map(|()| None);
     };
-    if launch.account.starts_with("system-") {
-        native.environment.clear();
-    }
-    if let Some(path) = setup.programs.search_path().to_str() {
-        native.environment.push(("PATH", path.to_owned()));
-    }
     let mut instructions = launch.instructions;
     let scope = system1_scope(home, &task);
     let snapshot = execution::system1::active(&Journal(home), &scope, setup.data);
@@ -539,28 +661,40 @@ fn prepare(
     let delivery = snapshot
         .as_ref()
         .and_then(|s| append_context(home, setup, &task, &run, s, &mut instructions));
-    if let Some(instructions) = &instructions {
-        native = native.instructed(harness, instructions);
-    }
-    let resume = execution::agent_session(&Journal(home), &run.task)?
-        .filter(|held| held.account == run.account)
-        .and_then(|held| held.confirmed.filter(|known| *known == held.session));
-    if let Some(session) = &resume {
-        native = native.resuming(harness, session);
-        if system1.compress && harness == Harness::Claude {
-            native.with_system1_session(session);
-        }
-    }
+    let resume = active_resume(home, &run)?;
+    apply_native_env(
+        &mut native,
+        setup,
+        harness,
+        &launch.account,
+        instructions.as_deref(),
+        resume.as_deref(),
+        system1.compress,
+    );
     let resumed = resume.is_some();
+    let messages = super::fleet::follow_ups(home, &run.task)?;
+    let started = now();
     execution::start_attempt(&mut Journal(home), &run.task)?;
-    save(
+    record_local_stamp(
         home,
-        &Run {
-            state: RunState::Working,
-            started: now(),
-            ..run
+        setup,
+        LocalStamp {
+            harness,
+            driver,
+            snapshot: snapshot.as_ref(),
+            mode,
+            run: &run,
+            resume: resume.clone(),
+            started,
         },
     )?;
+    let working = Run {
+        state: RunState::Working,
+        started,
+        ..run
+    };
+    let prompt = compose_prompt(prompt, resumed, &messages);
+    save_started(home, &working, messages)?;
     Ok(Some(Order {
         task: task.id.0,
         harness,
@@ -572,7 +706,7 @@ fn prepare(
         delivery,
         resume,
         servers: Vec::new(),
-        prompt: if resumed { CONTINUE.to_owned() } else { prompt },
+        prompt,
         stop: Arc::default(),
     }))
 }

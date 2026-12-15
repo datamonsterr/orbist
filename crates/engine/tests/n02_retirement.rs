@@ -70,7 +70,7 @@ async fn finish_attempt(
     attempt: &AttemptRef,
 ) -> TestResult {
     sync_worker(home, name, device, Timestamp(50)).await?;
-    let _ = device
+    device
         .complete(attempt, "done")
         .ok_or("attempt not running")?;
     sync_worker(home, name, device, Timestamp(60)).await?;
@@ -220,8 +220,10 @@ async fn graceful_retirement_pauses_resumes_across_restart_and_is_idempotent() -
         .ok_or("expected persisted retirement after restart")?;
     assert_eq!(persisted.state, RetirementState::Waiting);
 
-    let mut changed = RetirementOptions::default();
-    changed.mode = RetirementMode::FailIfBusy;
+    let changed = RetirementOptions {
+        mode: RetirementMode::FailIfBusy,
+        ..RetirementOptions::default()
+    };
     assert!(matches!(
         retire_machine(&mut restarted, &worker, changed, &FleetProfile::default(), false, 1_500),
         Err(RetirementError::Refused(ref r)) if r.reason == "options_changed"
@@ -405,8 +407,10 @@ async fn refusals_and_abort_preserve_safety_guarantees() -> TestResult {
     ));
 
     let (worker, mut device) = enroll_worker(&mut home, "worker-d").await?;
-    let mut bad_options = RetirementOptions::default();
-    bad_options.wait_timeout_secs = MAX_RETIRE_WAIT_SECS + 1;
+    let bad_options = RetirementOptions {
+        wait_timeout_secs: MAX_RETIRE_WAIT_SECS + 1,
+        ..RetirementOptions::default()
+    };
     assert!(matches!(
         retire_machine(&mut home, &worker, bad_options, &FleetProfile::default(), false, 20),
         Err(RetirementError::Refused(ref r)) if r.reason == "invalid_options"

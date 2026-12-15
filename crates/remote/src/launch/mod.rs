@@ -66,6 +66,7 @@ pub struct RecordedAttempt {
 }
 
 impl RecordedAttempt {
+    #[must_use]
     pub fn new(dispatch: Dispatch) -> Self {
         Self {
             dispatch,
@@ -94,6 +95,7 @@ pub enum RecoverStep<'a> {
     Send(&'a Dispatch),
 }
 
+#[must_use]
 pub fn recover(latest: Option<&RecordedAttempt>) -> RecoverStep<'_> {
     let Some(a) = latest else {
         return RecoverStep::NotSent;
@@ -186,6 +188,7 @@ pub struct Worker {
 }
 
 impl Worker {
+    #[must_use]
     pub fn new(target: String, coordinator: String, term: u64) -> Self {
         Self {
             target,

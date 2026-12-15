@@ -1,13 +1,11 @@
-mod common;
-
 use std::collections::BTreeSet;
 use std::error::Error;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use common::scratch;
 use orbist_fleet::checkpoint::handoff::{
     CaptureRequest, DiskStaging, HANDOFF_CHUNK_BYTES, HANDOFF_STAGING_TTL, HandoffRefusal,
     ImportRequest, PackOffer, RestoreTarget, SensitivePathPolicy, VerifiedPack, capture_pack,
@@ -15,6 +13,19 @@ use orbist_fleet::checkpoint::handoff::{
 };
 
 type TestResult<T = ()> = Result<T, Box<dyn Error>>;
+
+static NEXT_DIR: AtomicU32 = AtomicU32::new(0);
+
+fn scratch(name: &str) -> TestResult<PathBuf> {
+    let unique = NEXT_DIR.fetch_add(1, Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!(
+        "orbist-fleet-handoff-{name}-{}-{unique}",
+        std::process::id()
+    ));
+    drop(fs::remove_dir_all(&dir));
+    fs::create_dir_all(&dir)?;
+    Ok(dir)
+}
 
 fn t0() -> SystemTime {
     UNIX_EPOCH + Duration::from_secs(1_900_000_000)
@@ -76,7 +87,7 @@ struct RepoFixture {
 
 impl RepoFixture {
     fn new(label: &str) -> TestResult<Self> {
-        let root = fs::canonicalize(scratch(label))?;
+        let root = fs::canonicalize(scratch(label)?)?;
         let src = root.join("src");
         let dst = root.join("dst");
         let staging = root.join("staging");
@@ -406,6 +417,26 @@ fn receipt_deduplicates_import_across_restart_and_blocks_key_conflict() -> TestR
     Ok(())
 }
 
+fn expect_capture_refusal(
+    source: &Path,
+    haves: &[String],
+    policy: &SensitivePathPolicy,
+    expected: HandoffRefusal,
+    label: &str,
+) -> TestResult {
+    let refusal = capture_pack(&CaptureRequest {
+        source,
+        destination_haves: haves,
+        transcript: &[],
+        policy,
+    })
+    .err()
+    .ok_or(label)?
+    .refusal;
+    assert_eq!(refusal, expected);
+    Ok(())
+}
+
 #[test]
 fn refuses_sensitive_paths_filters_symlinks_and_non_git_workspaces() -> TestResult {
     let fx = RepoFixture::new("pack-refuse")?;
@@ -422,84 +453,59 @@ fn refuses_sensitive_paths_filters_symlinks_and_non_git_workspaces() -> TestResu
             .refusal,
         HandoffRefusal::UnsupportedWorkspace
     );
-    assert_eq!(
-        capture_pack(&CaptureRequest {
-            source: &non_git,
-            destination_haves: &haves,
-            transcript: &[],
-            policy: &policy,
-        })
-        .err()
-        .ok_or("expected non-git capture refusal")?
-        .refusal,
-        HandoffRefusal::UnsupportedWorkspace
-    );
+    expect_capture_refusal(
+        &non_git,
+        &haves,
+        &policy,
+        HandoffRefusal::UnsupportedWorkspace,
+        "expected non-git capture refusal",
+    )?;
 
     write_file(&fx.src.join(".env"), b"SECRET=1\n")?;
-    assert_eq!(
-        capture_pack(&CaptureRequest {
-            source: &fx.src,
-            destination_haves: &haves,
-            transcript: &[],
-            policy: &policy,
-        })
-        .err()
-        .ok_or("expected sensitive path refusal")?
-        .refusal,
-        HandoffRefusal::SensitivePathBlocked
-    );
+    expect_capture_refusal(
+        &fx.src,
+        &haves,
+        &policy,
+        HandoffRefusal::SensitivePathBlocked,
+        "expected sensitive path refusal",
+    )?;
     fs::remove_file(fx.src.join(".env"))?;
 
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink("../outside.txt", fx.src.join("escape"))?;
-        assert_eq!(
-            capture_pack(&CaptureRequest {
-                source: &fx.src,
-                destination_haves: &haves,
-                transcript: &[],
-                policy: &policy,
-            })
-            .err()
-            .ok_or("expected symlink escape refusal")?
-            .refusal,
-            HandoffRefusal::SymlinkEscape
-        );
+        expect_capture_refusal(
+            &fx.src,
+            &haves,
+            &policy,
+            HandoffRefusal::SymlinkEscape,
+            "expected symlink escape refusal",
+        )?;
         fs::remove_file(fx.src.join("escape"))?;
     }
 
     write_file(&fx.src.join(".gitattributes"), b"*.sec filter=vault\n")?;
     write_file(&fx.src.join("secret.sec"), b"data\n")?;
     run_git(&fx.src, &["config", "filter.vault.clean", "cat"])?;
-    assert_eq!(
-        capture_pack(&CaptureRequest {
-            source: &fx.src,
-            destination_haves: &haves,
-            transcript: &[],
-            policy: &policy,
-        })
-        .err()
-        .ok_or("expected filter refusal")?
-        .refusal,
-        HandoffRefusal::FilteredContent
-    );
+    expect_capture_refusal(
+        &fx.src,
+        &haves,
+        &policy,
+        HandoffRefusal::FilteredContent,
+        "expected filter refusal",
+    )?;
     run_git(&fx.src, &["config", "--unset", "filter.vault.clean"])?;
     fs::remove_file(fx.src.join(".gitattributes"))?;
     fs::remove_file(fx.src.join("secret.sec"))?;
 
     run_git(&fx.src, &["config", "core.sparseCheckout", "true"])?;
-    assert_eq!(
-        capture_pack(&CaptureRequest {
-            source: &fx.src,
-            destination_haves: &haves,
-            transcript: &[],
-            policy: &policy,
-        })
-        .err()
-        .ok_or("expected sparse refusal")?
-        .refusal,
-        HandoffRefusal::UnsupportedWorkspace
-    );
+    expect_capture_refusal(
+        &fx.src,
+        &haves,
+        &policy,
+        HandoffRefusal::UnsupportedWorkspace,
+        "expected sparse refusal",
+    )?;
     run_git(&fx.src, &["config", "--unset", "core.sparseCheckout"])?;
 
     let unrelated = fx.root.join("unrelated");
@@ -509,18 +515,13 @@ fn refuses_sensitive_paths_filters_symlinks_and_non_git_workspaces() -> TestResu
     run_git(&unrelated, &["add", "."])?;
     run_git(&unrelated, &["commit", "-qm", "other"])?;
     let other_haves = repository_haves(&unrelated)?;
-    assert_eq!(
-        capture_pack(&CaptureRequest {
-            source: &fx.src,
-            destination_haves: &other_haves,
-            transcript: &[],
-            policy: &policy,
-        })
-        .err()
-        .ok_or("expected no common ancestor")?
-        .refusal,
-        HandoffRefusal::NoCommonAncestor
-    );
+    expect_capture_refusal(
+        &fx.src,
+        &other_haves,
+        &policy,
+        HandoffRefusal::NoCommonAncestor,
+        "expected no common ancestor",
+    )?;
     Ok(())
 }
 

@@ -271,5 +271,7 @@ pub fn repository_identity(directory: &Path) -> std::io::Result<String> {
         return Err(invalid());
     }
     ids.sort_unstable();
-    Ok(orbist_fleet::checkpoint::hex(&Sha256::digest(ids.join("\n"))))
+    Ok(orbist_fleet::checkpoint::hex(&Sha256::digest(
+        ids.join("\n"),
+    )))
 }

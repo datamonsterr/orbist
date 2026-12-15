@@ -79,7 +79,8 @@ pub struct History {
     pub drained: bool,
     pub ceiling: Option<u32>,
     pub power: Power,
-    #[serde(skip)]
+    pub power_revision: u64,
+    #[serde(skip_deserializing)]
     pub stale: bool,
 }
 
@@ -185,6 +186,75 @@ impl<'a> Device<'a> {
         check: impl FnOnce() -> Activity,
         apply: impl FnOnce() -> Outcome,
     ) -> Result<Outcome, ReplicaError> {
+        self.execute(db, attempt, now, None, check, apply)
+    }
+
+    pub fn set_power(
+        &self,
+        db: &mut impl Durable,
+        expected: u64,
+        power: Power,
+    ) -> Result<bool, ReplicaError> {
+        let mut state = self.history(db, 0)?;
+        if expected != state.power_revision
+            || expected == u64::MAX
+            || power
+                .hours
+                .is_some_and(|(a, b)| a >= 24 || b > 24 || a == b)
+        {
+            return Ok(false);
+        }
+        state.power = power;
+        state.power_revision += 1;
+        self.save(db, &state)?;
+        Ok(true)
+    }
+
+    pub fn power_action(
+        &self,
+        db: &mut impl Durable,
+        command: PowerCommand,
+        mut check: impl FnMut() -> PowerCheck,
+        checkpoint: impl FnOnce() -> bool,
+        apply: impl FnOnce() -> Outcome,
+    ) -> Result<Outcome, ReplicaError> {
+        let PowerCommand {
+            attempt,
+            revision,
+            now,
+        } = command;
+        let state = self.history(db, now)?;
+        self.execute(
+            db,
+            attempt,
+            now,
+            Some(revision),
+            || Activity::Idle,
+            || {
+                let verify = |snapshot: PowerCheck| state.power.verify(attempt.action, snapshot);
+                if let Err(reason) = verify(check()) {
+                    return Outcome::Deferred(reason);
+                }
+                if attempt.action == Action::Sleep && !checkpoint() {
+                    return Outcome::Deferred(Reason::Checkpoint);
+                }
+                if let Err(reason) = verify(check()) {
+                    return Outcome::Deferred(reason);
+                }
+                apply()
+            },
+        )
+    }
+
+    fn execute(
+        &self,
+        db: &mut impl Durable,
+        attempt: Attempt,
+        now: u64,
+        power: Option<u64>,
+        check: impl FnOnce() -> Activity,
+        apply: impl FnOnce() -> Outcome,
+    ) -> Result<Outcome, ReplicaError> {
         let mut state = self.history(db, now)?;
         if let Some(previous) = state.outcomes.iter().find(|o| o.attempt.id == attempt.id) {
             return Ok(if previous.attempt == attempt {
@@ -201,7 +271,12 @@ impl<'a> Device<'a> {
             return Ok(Outcome::Deferred(Reason::Conflict));
         }
         let reason = match attempt.action {
-            Action::Wake | Action::Sleep => Some(Reason::Unsupported),
+            Action::Wake | Action::Sleep if power.is_none() => Some(Reason::Unsupported),
+            _ if power.is_some_and(|revision| revision != state.power_revision) => {
+                Some(Reason::Conflict)
+            }
+            Action::Wake => None,
+            _ if power.is_some() && attempt.action != Action::Sleep => Some(Reason::Unsupported),
             _ if state.stale => Some(Reason::Stale),
             Action::Drain | Action::LimitConcurrency(_) => None,
             _ => state.recommendation(),
@@ -312,4 +387,72 @@ pub struct Power {
     pub wake: bool,
     pub sleep: bool,
     pub hours: Option<(u8, u8)>,
+}
+
+pub struct PowerCommand {
+    pub attempt: Attempt,
+    pub revision: u64,
+    pub now: u64,
+}
+#[derive(Clone, Copy)]
+pub struct PowerCheck {
+    pub hour: u8,
+    pub supported: bool,
+    pub queued: bool,
+    pub activity: Activity,
+    pub safe_disconnect: bool,
+}
+impl Power {
+    fn verify(self, action: Action, check: PowerCheck) -> Result<(), Reason> {
+        if !check.supported {
+            return Err(Reason::Unsupported);
+        }
+        if !(match action {
+            Action::Wake => self.wake,
+            Action::Sleep => self.sleep,
+            _ => false,
+        }) {
+            return Err(Reason::Disabled);
+        }
+        let hour = check.hour;
+        if hour >= 24
+            || self.hours.is_some_and(|(a, b)| {
+                if a < b {
+                    hour < a || hour >= b
+                } else {
+                    hour < a && hour >= b
+                }
+            })
+        {
+            return Err(Reason::OutsideHours);
+        }
+        if action == Action::Wake {
+            if !check.queued {
+                return Err(Reason::NoWork);
+            }
+        } else if !check.safe_disconnect || check.queued || check.activity != Activity::Idle {
+            return Err(Reason::Busy);
+        }
+        Ok(())
+    }
+}
+
+pub struct Usage {
+    pub service: Vec<orbist_cloud::Usage>,
+    pub provider: crate::execution::Standing,
+}
+
+pub fn usage(
+    db: &impl Durable,
+    ledger: &orbist_cloud::Ledger,
+    account: &str,
+    now_ms: u64,
+) -> Result<Usage, orbist_cloud::Reason> {
+    let service = orbist_cloud::Resource::ALL
+        .into_iter()
+        .map(|r| ledger.usage(r))
+        .collect::<Result<_, _>>()?;
+    let provider = crate::execution::standing(db, account, now_ms)
+        .map_err(|_| orbist_cloud::Reason::Unavailable)?;
+    Ok(Usage { service, provider })
 }

@@ -149,11 +149,95 @@ fn maintenance_history() {
     assert_eq!(view.samples.len(), HISTORY_LIMIT);
     assert_eq!(view.samples.last().unwrap().sample.sequence, 100);
     assert!(
-        Device::authorized(&desktop, &[desktop.clone()])
+        Device::authorized(&desktop, std::slice::from_ref(&desktop))
             .unwrap()
             .history(&db, 111)
             .unwrap()
             .samples
             .is_empty()
+    );
+}
+
+#[test]
+fn guarded_power() {
+    let tmp = tempfile::tempdir().unwrap();
+    let mut db = Store::open(&tmp.path().join("db")).unwrap();
+    let node = NodeKey("worker".into());
+    let host = Device::authorized(&node, std::slice::from_ref(&node)).unwrap();
+    host.receive(&mut db, sample(1, 1), 2).unwrap();
+    let options = Power {
+        wake: true,
+        sleep: true,
+        hours: Some((8, 18)),
+    };
+    let wake = |id| Attempt {
+        id,
+        action: Action::Wake,
+        session: None,
+    };
+    let sleep = |id| Attempt {
+        action: Action::Sleep,
+        ..wake(id)
+    };
+    let calls = std::cell::Cell::new(0);
+    let execute = |db: &mut Store, attempt, revision, hour, after| {
+        host.power_action(
+            db,
+            PowerCommand {
+                attempt,
+                now: 3,
+                revision,
+            },
+            || PowerCheck {
+                hour,
+                supported: true,
+                queued: attempt.action == Action::Wake,
+                activity: Activity::Idle,
+                safe_disconnect: true,
+            },
+            || after,
+            || {
+                calls.set(calls.get() + 1);
+                Outcome::Applied
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(
+        execute(&mut db, wake(1), 0, 8, true),
+        Outcome::Deferred(Reason::Disabled)
+    );
+    host.set_power(&mut db, 0, options).unwrap();
+    assert_eq!(
+        execute(&mut db, wake(2), 1, 18, true),
+        Outcome::Deferred(Reason::OutsideHours)
+    );
+    for _ in 0..2 {
+        assert_eq!(execute(&mut db, wake(3), 1, 8, true), Outcome::Applied);
+    }
+    assert_eq!(
+        execute(&mut db, sleep(4), 1, 8, false),
+        Outcome::Deferred(Reason::Checkpoint)
+    );
+    assert_eq!(execute(&mut db, sleep(5), 1, 8, true), Outcome::Applied);
+    host.set_power(&mut db, 1, Power::default()).unwrap();
+    host.set_power(&mut db, 2, options).unwrap();
+    assert_eq!(
+        execute(&mut db, wake(6), 1, 8, true),
+        Outcome::Deferred(Reason::Conflict)
+    );
+    assert_eq!(calls.get(), 2);
+}
+
+#[test]
+fn usage_is_separate() {
+    let tmp = tempfile::tempdir().unwrap();
+    let db = Store::open(&tmp.path().join("db")).unwrap();
+    let ledger = orbist_cloud::Ledger::memory().unwrap();
+    let limits = usage(&db, &ledger, "account", 1).unwrap();
+    assert_eq!(limits.service.len(), orbist_cloud::Resource::ALL.len());
+    assert_eq!(
+        limits.provider.allowance,
+        orbist_engine::execution::Allowance::Unknown
     );
 }

@@ -318,6 +318,7 @@ impl Runtime {
 
     pub(super) fn sample_health(&self, home: &mut Coordinator) {
         if let Err(reason) = machine::ingest(home, self.host().as_ref()) {
+            orbist_trace::event!("machine.health_error");
             eprintln!("Cannot record device health. {reason}");
         }
     }

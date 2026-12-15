@@ -593,6 +593,7 @@ where
             let generation = replica.lock().generation();
             let (_, mut calls) = local::listen(directory, None)?;
             println!("listening {}", transport.local_address());
+            orbist_trace::event!("fleet.following", "generation": generation);
             println!("following generation {generation}");
             let replication =
                 serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
@@ -601,6 +602,7 @@ where
                 term = elected(&replica, &mut calls) => term,
             }
         };
+        orbist_trace::event!("fleet.leading", "generation": term);
         let voters = replica.lock().topology().data_voters.clone();
         let standbys = others
             .iter()
@@ -640,9 +642,12 @@ async fn elected(replica: &Link, calls: &mut tokio::sync::mpsc::Receiver<local::
         }
         tokio::select! {
             () = tokio::time::sleep(ELECTION_POLL) => {}
-            Some((_, reply, _)) = calls.recv() => {
+            Some((request, reply, _)) = calls.recv() => {
+                let op = crate::service::trace::begin(&request);
                 let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
-                reply.send(LocalReply::Refused { reason }).ok();
+                let refused = LocalReply::Refused { reason };
+                crate::service::trace::finish(op, &refused);
+                reply.send(refused).ok();
             }
         }
     }
@@ -820,6 +825,7 @@ async fn coordinate<T: Transport>(
             }
             Some((request, reply, caller)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {
+                    crate::service::trace::finish(crate::service::trace::begin(&request), &LocalReply::Done);
                     reply.send(LocalReply::Done).ok();
                     return Ok(());
                 }
@@ -879,8 +885,14 @@ async fn session<C: Connection>(
         Ok(Ok(()) | Err(SessionError::Net(NetError::Closed))) => {
             println!("session {name}: ok");
         }
-        Ok(Err(error)) => println!("session {name}: {error}"),
-        Err(_) => println!("session {name}: {}", NetError::TimedOut),
+        Ok(Err(error)) => {
+            orbist_trace::event!("fleet.session_error", "refused": matches!(error, SessionError::Refused(_)));
+            println!("session {name}: {error}");
+        }
+        Err(_) => {
+            orbist_trace::event!("fleet.session_timeout");
+            println!("session {name}: {}", NetError::TimedOut);
+        }
     }
     Ok(())
 }
@@ -921,8 +933,20 @@ async fn work<T: Transport>(
     device.accept_offer(offer);
     device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
     let mut enrolled = false;
+    let mut previous = None;
     loop {
-        match device.sync(transport).await {
+        let synced = device.sync(transport).await;
+        let state = match &synced {
+            Ok(()) => "connected",
+            Err(SessionError::Refused(_)) => "refused",
+            Err(SessionError::NotLeader { .. }) => "not_leader",
+            Err(_) => "disconnected",
+        };
+        if previous != Some(state) {
+            orbist_trace::event!("worker.connection", "state": state);
+            previous = Some(state);
+        }
+        match synced {
             Ok(()) => {
                 if !enrolled {
                     println!("enrolled");

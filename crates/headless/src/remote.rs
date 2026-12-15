@@ -428,7 +428,7 @@ impl Gate {
             loop {
                 match transport.accept().await {
                     Ok(connection) => {
-                        tokio::spawn(serve(
+                        tokio::spawn(desktop_session(
                             connection,
                             Arc::clone(&roles),
                             calls.clone(),
@@ -447,6 +447,17 @@ impl Gate {
     }
 }
 
+async fn desktop_session(
+    connection: impl Connection,
+    roles: Allowed,
+    calls: mpsc::Sender<Call>,
+    views: watch::Receiver<LocalView>,
+) {
+    orbist_trace::event!("desktop.connected");
+    serve(connection, roles, calls, views).await;
+    orbist_trace::event!("desktop.disconnected");
+}
+
 async fn serve(
     mut connection: impl Connection,
     roles: Allowed,
@@ -462,6 +473,7 @@ async fn serve(
             return;
         };
         if !allowed(role, &request) {
+            orbist_trace::event!("desktop.refused", "role": role);
             let refused = LocalReply::Refused {
                 reason: "this device may not do that".to_owned(),
             };

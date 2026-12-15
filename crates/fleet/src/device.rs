@@ -147,7 +147,9 @@ impl Device {
         let state = AttemptState::Completed {
             output: output.to_owned(),
         };
-        self.note_attempt(attempt, state).ok()
+        self.note_attempt(attempt, state).ok()?;
+        orbist_trace::event!("worker.completed", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
+        Some(())
     }
 
     fn note_attempt(
@@ -186,6 +188,7 @@ impl Device {
                     self.standbys.retain(|pin| *pin != standby);
                     self.standbys.push(home);
                     self.home = Some(standby);
+                    orbist_trace::event!("worker.failover");
                     return Ok(self.remember_homes()?);
                 }
                 Err(error) => failure = error,
@@ -332,6 +335,7 @@ impl Device {
         if let Some(state) = on_offer(self.attempts.get(&attempt)) {
             self.note_attempt(&attempt, state)?;
             self.executions += 1;
+            orbist_trace::event!("worker.started", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         }
         Ok(Message::AssignmentAck {
             attempt,
@@ -342,6 +346,7 @@ impl Device {
     fn withdraw(&mut self, attempt: AttemptRef) -> Result<Message, ReplicaError> {
         if let Some(state) = on_withdrawal(self.attempts.get(&attempt)) {
             self.note_attempt(&attempt, state)?;
+            orbist_trace::event!("worker.withdrawn", "task": attempt.task_id.0, "attempt": attempt.attempt_id.0);
         }
         Ok(Message::AssignmentAck {
             attempt,

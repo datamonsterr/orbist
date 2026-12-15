@@ -32,6 +32,7 @@ use crate::{
 };
 
 pub mod cloud;
+pub(crate) mod trace;
 
 pub(crate) enum Report {
     Session(String, String),
@@ -125,7 +126,9 @@ impl Service {
             data: &data,
             programs: &programs,
         };
-        if let Err(error) = desktop::recover_runs(home, setup) {
+        let recovered = desktop::recover_runs(home, setup);
+        orbist_trace::event!("service.recovery", "success": recovered.is_ok());
+        if let Err(error) = recovered {
             eprintln!("cannot recover the runs: {error}");
         } else {
             cloud.sample_health(home);
@@ -190,6 +193,7 @@ impl Service {
 
     pub(crate) fn advance(&mut self, home: &mut Coordinator) {
         let orders = desktop::prepare_runs(home, self.setup()).unwrap_or_else(|error| {
+            orbist_trace::event!("service.prepare_error");
             eprintln!("cannot start the runs: {error}");
             Vec::new()
         });
@@ -251,11 +255,17 @@ impl Service {
         let millis = view::millis();
         match desktop::capture_runs(home, millis) {
             Ok(failures) => {
+                if !failures.is_empty() {
+                    orbist_trace::event!("recovery.capture_failed", "count": failures.len());
+                }
                 for failure in failures {
                     eprintln!("cannot keep a recoverable copy of {failure}");
                 }
             }
-            Err(error) => eprintln!("cannot keep recoverable copies: {error}"),
+            Err(error) => {
+                orbist_trace::event!("recovery.capture_error");
+                eprintln!("cannot keep recoverable copies: {error}");
+            }
         }
     }
 
@@ -266,7 +276,7 @@ impl Service {
                 desktop::note_session(home, &task, &session)
             }
             Report::Ask(task, ask, answer) => {
-                desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
+                request_approval(home, &task, &ask).map(|ruled| match ruled {
                     Ruled::Waiting(approval) => {
                         self.waiting.entry(approval.id).or_default().push(Box::new(
                             move |allowed| {
@@ -288,14 +298,14 @@ impl Service {
                         eprintln!("cannot record System 1 usage");
                     }
                 }
-                let prefix = format!("{task}/");
-                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                self.interrupt_approvals(&task);
                 self.stops.remove(&task);
                 self.capture(home);
                 desktop::settle_run(home, self.setup(), &task, outcome)
             }
         };
         if let Err(error) = recorded {
+            orbist_trace::event!("service.report_error");
             eprintln!("cannot record the run: {error}");
         }
     }
@@ -317,6 +327,7 @@ impl Service {
         reply: oneshot::Sender<LocalReply>,
         caller: &cloud::Caller,
     ) {
+        let op = trace::begin(&request);
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
@@ -334,6 +345,7 @@ impl Service {
             {
                 self.refresh(home);
             }
+            trace::finish(op, &answered);
             reply.send(answered).ok();
             return;
         }
@@ -360,7 +372,7 @@ impl Service {
                     crate::system1::tool(home, &self.data, &agent, arguments)
                 }
                 Ok(_) if name == tools::APPROVAL => {
-                    return self.request(home, &agent, &arguments, reply);
+                    return self.request(home, &agent, &arguments, reply, op);
                 }
                 Ok(_) => tools::act(home, &agent, &name, arguments)
                     .map_or_else(|error| refused(&error), LocalReply::Output),
@@ -369,6 +381,7 @@ impl Service {
             request => self.answer(home, request),
         };
         self.advance(home);
+        trace::finish(op, &answered);
         reply.send(answered).ok();
     }
 
@@ -378,31 +391,36 @@ impl Service {
         agent: &str,
         arguments: &Value,
         reply: oneshot::Sender<LocalReply>,
+        op: Option<&'static str>,
     ) {
+        let send = move |answer| {
+            trace::finish(op, &answer);
+            reply.send(answer).ok();
+        };
         let decided = |allowed: bool| LocalReply::Output(json!({ "allowed": allowed }));
         let Some(summary) = arguments["summary"].as_str() else {
-            reply.send(refused(&"summary is missing")).ok();
+            send(refused(&"summary is missing"));
             return;
         };
         let ask = Ask {
             tool: tools::APPROVAL.to_owned(),
             detail: summary.to_owned(),
         };
-        match desktop::request_approval(home, agent, &ask) {
+        match request_approval(home, agent, &ask) {
             Ok(Ruled::Waiting(approval)) => {
                 self.waiting
                     .entry(approval.id)
                     .or_default()
                     .push(Box::new(move |allowed| {
-                        reply.send(decided(allowed)).ok();
+                        send(decided(allowed));
                     }));
                 self.advance(home);
             }
             Ok(ruled) => {
-                reply.send(decided(matches!(ruled, Ruled::Allowed))).ok();
+                send(decided(matches!(ruled, Ruled::Allowed)));
             }
             Err(error) => {
-                reply.send(refused(&error)).ok();
+                send(refused(&error));
             }
         }
     }
@@ -529,6 +547,15 @@ impl Service {
         }
     }
 
+    fn interrupt_approvals(&mut self, task: &str) {
+        let prefix = format!("{task}/");
+        let pending = self.waiting.len();
+        self.waiting.retain(|id, _| !id.starts_with(&prefix));
+        if self.waiting.len() < pending {
+            orbist_trace::event!("approval.interrupted", "task": task);
+        }
+    }
+
     fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
         let held = desktop::runs(home).map(|runs| {
             runs.into_iter()
@@ -537,8 +564,7 @@ impl Service {
         });
         match held {
             Ok(Some(RunState::Working)) => {
-                let prefix = format!("{task}/");
-                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                self.interrupt_approvals(task);
                 match self.stops.get(task) {
                     Some(stop) => {
                         stop.store(true, Ordering::SeqCst);
@@ -566,6 +592,7 @@ impl Service {
             Ok(None) => return refused(&"nothing waits on this approval"),
             Err(error) => return refused(&error),
         };
+        orbist_trace::event!("approval.decision", "task": approval.task, "approval": id, "allow": allow);
         match self.waiting.remove(id) {
             Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
                 |allowed| {
@@ -577,6 +604,30 @@ impl Service {
             None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
         }
     }
+}
+
+fn request_approval(home: &mut Coordinator, task: &str, ask: &Ask) -> Result<Ruled, ReplicaError> {
+    let result = desktop::request_approval(home, task, ask);
+    if orbist_trace::enabled() {
+        let outcome = match &result {
+            Ok(Ruled::Waiting(_)) => "waiting",
+            Ok(Ruled::Allowed) => "allowed",
+            Ok(Ruled::Denied) => "denied",
+            Err(_) => "error",
+        };
+        let tool = if ask.tool.len() <= 128
+            && ask
+                .tool
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"_-./".contains(&b))
+        {
+            ask.tool.as_str()
+        } else {
+            "unknown"
+        };
+        orbist_trace::event!("approval.request", "task": task, "tool": tool, "outcome": outcome);
+    }
+    result
 }
 
 fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {

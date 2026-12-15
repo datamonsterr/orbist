@@ -1,0 +1,282 @@
+use anyhow::anyhow;
+use orbist_protocol::CardView;
+use orbist_remote::cards::{CardChange, MachineCards, Unservable};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CardCursor {
+    pub generation: [u8; 16],
+    pub seq: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceCursor {
+    pub epoch: String,
+    pub seq: u64,
+}
+
+pub struct CardProjection {
+    projection: MachineCards<CardView>,
+    connection_epoch: u64,
+    source_seq: u64,
+}
+
+impl CardProjection {
+    pub fn new() -> anyhow::Result<Self> {
+        let projection =
+            MachineCards::new().map_err(|_| anyhow!("cannot initialize card projection"))?;
+        Ok(Self {
+            projection,
+            connection_epoch: 1,
+            source_seq: 0,
+        })
+    }
+
+    #[must_use]
+    pub fn cursor(&self) -> CardCursor {
+        CardCursor {
+            generation: *self.projection.generation(),
+            seq: self.projection.seq(),
+        }
+    }
+
+    #[must_use]
+    pub fn resume_from(&self) -> Option<SourceCursor> {
+        self.projection
+            .resume_from()
+            .map(|(epoch, seq)| SourceCursor { epoch, seq })
+    }
+
+    #[must_use]
+    pub fn needs_replay(&self) -> bool {
+        self.projection.needs_replay()
+    }
+
+    #[must_use]
+    pub fn cards(&self) -> Vec<(u64, CardView)> {
+        self.projection
+            .ordered_cards()
+            .into_iter()
+            .map(|(seq, card)| (seq, card.clone()))
+            .collect()
+    }
+
+    pub fn catch_up(&self, cursor: &CardCursor) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        self.projection.catch_up(&cursor.generation, cursor.seq)
+    }
+
+    pub fn disconnected(&mut self) {
+        self.projection.disconnected();
+    }
+
+    pub fn reconnect(&mut self) {
+        self.connection_epoch = self.connection_epoch.saturating_add(1);
+        self.source_seq = 0;
+        self.projection.disconnected();
+    }
+
+    pub fn sync_view(
+        &mut self,
+        cards: &[CardView],
+    ) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        let next_seq = self.source_seq.saturating_add(1);
+        let epoch = format!("connection-{}", self.connection_epoch);
+        let changes = self.projection.snapshot(
+            epoch,
+            next_seq,
+            cards.iter().cloned().map(|card| (card.id.clone(), card)),
+        )?;
+        self.source_seq = next_seq;
+        Ok(changes)
+    }
+
+    pub fn apply_snapshot(
+        &mut self,
+        cursor: SourceCursor,
+        cards: impl IntoIterator<Item = CardView>,
+    ) -> Result<Vec<CardChange<CardView>>, Unservable> {
+        self.projection.snapshot(
+            cursor.epoch,
+            cursor.seq,
+            cards.into_iter().map(|card| (card.id.clone(), card)),
+        )
+    }
+
+    pub fn begin_replay(&mut self) {
+        self.projection.begin_replay();
+    }
+
+    pub fn reset(&mut self, epoch: String) {
+        self.projection.reset(epoch);
+    }
+
+    pub fn changed(&mut self, seq: u64, card: CardView) -> Vec<CardChange<CardView>> {
+        self.projection.changed(card.id.clone(), seq, card)
+    }
+
+    pub fn removed(&mut self, id: String, seq: u64) -> Vec<CardChange<CardView>> {
+        self.projection.removed(id, seq)
+    }
+
+    pub fn caught_up(&mut self, cursor: SourceCursor) -> Vec<CardChange<CardView>> {
+        self.projection.caught_up(cursor.epoch, cursor.seq)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use orbist_protocol::{CardKind, CardView};
+    use orbist_remote::cards::{CardChange, Unservable};
+
+    use super::{CardCursor, CardProjection, SourceCursor};
+
+    fn card(id: &str, task: &str, kind: CardKind, lead: &str) -> CardView {
+        CardView {
+            id: id.to_owned(),
+            task: task.to_owned(),
+            kind,
+            lead: lead.to_owned(),
+            update: lead.to_owned(),
+        }
+    }
+
+    #[test]
+    fn reconnect_preserves_generation_and_diffs_without_clearing_board() -> anyhow::Result<()> {
+        let mut projection = CardProjection::new()?;
+        assert!(projection.needs_replay());
+        let first = card("t1", "t1", CardKind::Question, "Which host?");
+        let changes = projection.sync_view(std::slice::from_ref(&first))?;
+        assert_eq!(changes.len(), 1);
+        let before = projection.cursor();
+        assert_eq!(before.seq, 1);
+
+        projection.disconnected();
+        assert_eq!(projection.cursor(), before);
+        assert_eq!(projection.cards(), vec![(1, first.clone())]);
+
+        projection.reconnect();
+        assert_eq!(projection.cursor(), before);
+        assert_eq!(projection.cards(), vec![(1, first.clone())]);
+
+        let second = card("a2", "t2", CardKind::Approval, "Approve deploy?");
+        let diff = projection.sync_view(&[first.clone(), second.clone()])?;
+        assert_eq!(
+            diff,
+            vec![CardChange::Changed {
+                id: "a2".to_owned(),
+                card_seq: 2,
+                payload: second.clone(),
+            }]
+        );
+        let after = projection.cursor();
+        assert_eq!(after.generation, before.generation);
+        assert_eq!(after.seq, 2);
+        assert_eq!(projection.catch_up(&before), Ok(diff));
+        assert_eq!(projection.cards(), vec![(1, first), (2, second)]);
+        Ok(())
+    }
+
+    #[test]
+    fn malformed_or_rollback_snapshots_are_refused_without_data_loss() -> anyhow::Result<()> {
+        let mut projection = CardProjection::new()?;
+        let initial = card("t1", "t1", CardKind::Question, "Keep me");
+        projection.apply_snapshot(
+            SourceCursor {
+                epoch: "host-a".to_owned(),
+                seq: 5,
+            },
+            [initial.clone()],
+        )?;
+        let saved = projection.cursor();
+
+        assert_eq!(
+            projection.apply_snapshot(
+                SourceCursor {
+                    epoch: "host-a".to_owned(),
+                    seq: 4,
+                },
+                Vec::new(),
+            ),
+            Err(Unservable)
+        );
+        assert_eq!(
+            projection.apply_snapshot(
+                SourceCursor {
+                    epoch: String::new(),
+                    seq: 6,
+                },
+                Vec::new(),
+            ),
+            Err(Unservable)
+        );
+        assert_eq!(
+            projection.sync_view(&[initial.clone(), initial.clone()]),
+            Err(Unservable)
+        );
+        assert_eq!(
+            projection.sync_view(&[card("", "t2", CardKind::Approval, "Bad")]),
+            Err(Unservable)
+        );
+        assert_eq!(projection.cursor(), saved);
+        assert_eq!(projection.cards(), vec![(1, initial)]);
+        assert_eq!(
+            projection.catch_up(&CardCursor {
+                generation: [0; 16],
+                seq: 0,
+            }),
+            Err(Unservable)
+        );
+        assert_eq!(
+            projection.catch_up(&CardCursor {
+                generation: saved.generation,
+                seq: saved.seq + 1,
+            }),
+            Err(Unservable)
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn incremental_replay_and_mid_replay_disconnect_refuse_stale_frames() -> anyhow::Result<()> {
+        let mut projection = CardProjection::new()?;
+        let first = card("t1", "t1", CardKind::Question, "First");
+        let second = card("a2", "t2", CardKind::Approval, "Second");
+
+        projection.begin_replay();
+        assert!(projection.changed(1, first.clone()).is_empty());
+        assert!(projection.changed(2, second.clone()).is_empty());
+        assert!(projection.removed("t1".to_owned(), 3).is_empty());
+        let committed = projection.caught_up(SourceCursor {
+            epoch: "e1".to_owned(),
+            seq: 3,
+        });
+        assert_eq!(
+            committed,
+            vec![CardChange::Changed {
+                id: "a2".to_owned(),
+                card_seq: 1,
+                payload: second.clone(),
+            }]
+        );
+        assert_eq!(
+            projection.resume_from(),
+            Some(SourceCursor {
+                epoch: "e1".to_owned(),
+                seq: 3,
+            })
+        );
+
+        projection.reset("e2".to_owned());
+        projection.disconnected();
+        assert!(projection.changed(1, first).is_empty());
+        assert!(
+            projection
+                .caught_up(SourceCursor {
+                    epoch: "e2".to_owned(),
+                    seq: 1,
+                })
+                .is_empty()
+        );
+        assert_eq!(projection.cards(), vec![(1, second)]);
+        Ok(())
+    }
+}

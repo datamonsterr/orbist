@@ -234,3 +234,41 @@ fn dropped_removals_still_refuse_stale_cards() -> Result<(), ring::error::Unspec
     assert_eq!(ids(&p.changed("x0".into(), 3, "new")), ["+x0@1"]);
     Ok(())
 }
+
+#[test]
+fn full_snapshot_rejects_rollback_and_duplicates_before_replacing_cards()
+-> Result<(), ring::error::Unspecified> {
+    let mut cards = MachineCards::new()?;
+    let generation = *cards.generation();
+    let initial = cards.snapshot("one".into(), 9, [("a".into(), "pending")]);
+    assert_eq!(initial.as_deref().map(ids), Ok(vec!["+a@1".into()]));
+    let same = cards.snapshot("one".into(), 9, [("a".into(), "pending")]);
+    assert_eq!(same, Ok(Vec::new()));
+    assert_eq!(cards.seq(), 1);
+    assert_eq!(cards.snapshot("one".into(), 8, []), Err(Unservable));
+    assert_eq!(cards.snapshot(String::new(), 10, []), Err(Unservable));
+    assert_eq!(
+        cards.snapshot("two".into(), 1, [(String::new(), "bad")]),
+        Err(Unservable)
+    );
+    assert_eq!(
+        cards.snapshot("two".into(), 1, [("b".into(), "one"), ("b".into(), "two")]),
+        Err(Unservable)
+    );
+    assert_eq!(cards.cards()["a"], "pending");
+    assert_eq!(cards.resume_from(), Some(("one".into(), 9)));
+    cards.disconnected();
+    assert_eq!(cards.generation(), &generation);
+    assert_eq!(cards.cards()["a"], "pending");
+    let replaced = cards.snapshot("two".into(), 1, [("b".into(), "new")]);
+    assert_eq!(
+        replaced.as_deref().map(ids),
+        Ok(vec!["-a@2".into(), "+b@3".into()])
+    );
+    assert_eq!(
+        cards.catch_up(&generation, 1).as_deref().map(ids),
+        Ok(vec!["-a@2".into(), "+b@3".into()])
+    );
+    assert_eq!(cards.ordered_cards(), vec![(3, &"new")]);
+    Ok(())
+}

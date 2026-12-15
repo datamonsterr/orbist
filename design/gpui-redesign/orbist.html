@@ -499,6 +499,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <button class="plain" type="button" id="back-stage"><svg class="i" aria-hidden="true"><use href="#i-back"/></svg>First mate</button>
       <a class="plain" href="#fleet" aria-current="location"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg>Devices</a>
       <a class="plain" href="#phone"><svg class="i" aria-hidden="true"><use href="#i-devices"/></svg>Phone</a>
+      <a class="plain" href="#system1"><svg class="i" aria-hidden="true"><use href="#i-settings"/></svg>System 1</a>
       <a class="plain" href="#forecast"><svg class="i" aria-hidden="true"><use href="#i-pulse"/></svg>Forecast</a>
       <a class="plain" href="#failover"><svg class="i" aria-hidden="true"><use href="#i-shield"/></svg>Recovery</a>
     </nav>
@@ -550,6 +551,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             </form>
             <p class="muted" id="phone-result" tabindex="-1"></p>
           </div>
+        </div>
+      </section>
+      <section class="settings-section" id="system1" aria-labelledby="system1-title">
+        <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge ok">One config · Orbist + CLI hooks</span></header>
+        <div class="panel pad stack">
+          <div class="stat-grid">
+            <div class="stat"><span class="quiet small">Subscription saved (30d)</span><strong class="cyan" id="s1-saved"></strong></div>
+            <div class="stat"><span class="quiet small">System 1 spend</span><strong id="s1-spend"></strong></div>
+            <div class="stat"><span class="quiet small">Account selection</span><strong class="mono">0 tokens</strong></div>
+          </div>
+          <div class="field">
+            <label for="s1-chain">Decision &amp; extraction chain</label>
+            <select id="s1-chain">
+              <option value="cf-jev">Cloudflare Clef/Clairic → TypeSafe Jev → Cheapest slotted</option>
+              <option value="jev">TypeSafe Jev → Cheapest slotted</option>
+              <option value="gemini">Google Gemini Decision 1 → Cheapest slotted</option>
+              <option value="slotted">Cheapest slotted model only (fail-soft deterministic)</option>
+            </select>
+          </div>
+          <div class="stack" id="s1-toggles"></div>
+          <p class="small muted" id="s1-summary" aria-live="polite"></p>
         </div>
       </section>
       <section class="settings-section" id="forecast" aria-labelledby="forecast-title">
@@ -638,7 +660,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         purpose: "Make field research searchable", crew: ["FLD-12", "FLD-13", "FLD-10"],
         history: [["You", "Make the field notes searchable. Keep everything in the folder."], ["First mate", "Claude is indexing 48 local notes. Pi landed a site-visit template. This folder has no Git repository."]] }
     ],
-    preferences: {}, revisionApplied: false
+    preferences: {}, revisionApplied: false,
+    system1: { chain: "cf-jev", skills: true, compress: true, mcp: true, terse: false, cli: true }
   };
   const storageKey = "orbist-design-reference-v1";
   let state = structuredClone(initial);
@@ -646,6 +669,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const cached = JSON.parse(localStorage.getItem(storageKey));
     if (cached?.projects?.length >= 3 && cached.recent?.length && cached.preferences) state = cached;
   } catch {}
+  state.system1 = { ...initial.system1, ...(state.system1 || {}) };
   function save() {
     try { localStorage.setItem(storageKey, JSON.stringify(state)); } catch {}
   }
@@ -761,6 +785,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("projectbar").hidden = true;
     $("open-devices").setAttribute("aria-current", "page");
     renderDevices();
+    renderSystem1();
     renderRecovery();
     $("settings-title").focus();
     window.scrollTo(0, 0);
@@ -1124,6 +1149,40 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("forecast-caption").textContent = (workers ? "One worker slot is reserved for interactive asks. " : "New placements are held. ") +
       "At the sampled pace Codex reaches its limit near 16:30. Queued tasks wait for an eligible route within project policy.";
   }
+  function renderSystem1() {
+    const s1 = state.system1;
+    const features = [
+      ["skills", "Hidden skill routing", "Inject only prompt-relevant skill descriptions from categorized bank", 1.8, 0.04],
+      ["compress", "Tool-output compression", "Deterministic filters + Clairic/Clef extraction; spill full output for on-demand ask", 3.9, 0.08],
+      ["mcp", "MCP tool-list pruning", "Prune oversized MCP tool schemas through Orbist’s stdio proxy", 1.1, 0.02],
+      ["terse", "Terse instruction preset", "Apply concise prose and YAGNI-first coding rules via prompt append", 0.9, 0],
+      ["cli", "Standalone coding tools", "Share config and savings ledger via Orbist CLI hooks (Claude, Codex, OpenCode)", 0, 0]
+    ];
+    const savedM = features.reduce((sum, [k, , , m]) => sum + (s1[k] ? m : 0), 0);
+    const spend = s1.chain === "slotted" ? 0 : features.reduce((sum, [k, , , , c]) => sum + (s1[k] ? c : 0), 0);
+    $("s1-saved").textContent = savedM ? `${savedM.toFixed(1)}M tokens` : "0 tokens";
+    $("s1-spend").textContent = s1.chain === "slotted" ? "Slotted fallback" : `$${spend.toFixed(2)} / 30d`;
+    $("s1-chain").value = s1.chain;
+    $("s1-toggles").innerHTML = features.map(([key, label, hint]) =>
+      `<label class="option"><input type="checkbox" data-s1="${key}"${s1[key] ? " checked" : ""}><span>${label}<br><span class="small muted">${hint}</span></span></label>`
+    ).join("");
+    $("s1-summary").textContent = s1.cli
+      ? "Applied to Orbist-launched harnesses and shared with standalone CLI hooks. Account selection stays deterministic with zero model tokens."
+      : "Applied to Orbist-launched harnesses only. Account selection stays deterministic with zero model tokens.";
+  }
+  $("s1-chain").addEventListener("change", event => {
+    state.system1.chain = event.target.value;
+    save();
+    renderSystem1();
+  });
+  $("s1-toggles").addEventListener("change", event => {
+    const key = event.target.dataset.s1;
+    if (!key) return;
+    state.system1[key] = event.target.checked;
+    save();
+    renderSystem1();
+  });
+
   function renderRecovery() {
     const fault = !fleet().coordinator;
     const entry = fleet();

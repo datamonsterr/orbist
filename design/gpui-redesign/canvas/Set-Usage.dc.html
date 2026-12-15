@@ -27,7 +27,7 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}svg{fill:none;stroke-li
 
 </style>
 </helmet>
-<div style="width: 1280px; min-height: 1560px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
+<div style="width: 1280px; min-height: 1680px; background: #05070d; color: #e9eef8; font-family: 'Space Grotesk', sans-serif; display: flex; flex-direction: column">
   <div style="height: 40px; display: flex; align-items: center; gap: 8px; padding: 0 8px 0 10px; border-bottom: 1px solid rgba(150,180,255,.12); flex: none">
     <button class="ib" style="width: auto; padding: 0 10px; gap: 6px; display: flex; align-items: center; font: 500 13px 'Space Grotesk'; color: #e9eef8" aria-label="Back to the first mate"><svg width="14" height="14" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M15 6l-6 6 6 6"></path></svg>Settings</button>
     <span class="kc">Esc</span>
@@ -69,6 +69,14 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}svg{fill:none;stroke-li
           <div style="flex: 1; padding: 18px 20px; display: flex; flex-direction: column; gap: 6px"><span class="ml">{{r.k}}</span><span class="mono" style="font-size: 34px; font-weight: 300; letter-spacing: -0.02em">{{r.v}}</span></div>
         </sc-for>
       </div>
+      <section class="sc">
+        <span class="ml" style="padding-inline-start: 4px">System 1 savings</span>
+        <div class="box" style="flex-direction: row">
+          <sc-for list="{{savings}}" as="s" hint-placeholder-count="3">
+            <div style="flex: 1; padding: 14px 20px; display: flex; flex-direction: column; gap: 4px"><span class="ml">{{s.k}}</span><span class="mono" style="font-size: 22px; font-weight: 400; color: {{s.fg}}">{{s.v}}</span><span style="font-size: 12px; color: #7a86a0">{{s.sub}}</span></div>
+          </sc-for>
+        </div>
+      </section>
       <section class="sc">
         <span class="ml" style="padding-inline-start: 4px">Daily usage</span>
         <div class="box" style="padding: 16px 20px 12px; gap: 10px">
@@ -116,7 +124,7 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}svg{fill:none;stroke-li
   </div>
 </div>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1560}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1680}}'>
 class Component extends DCLogic {
   constructor(p) { super(p); this.state = { mode: 'Tokens', per: '30 days', day: -1, model: 0, sort: 'Newest' }; }
   renderVals() {
@@ -152,7 +160,9 @@ class Component extends DCLogic {
     const segO = (opts, cur, set) => opts.map((n) => ({ name: n, bg: n === cur ? '#161c30' : 'transparent', fg: n === cur ? '#e9eef8' : '#7a86a0', pick: () => set(n) }));
     const per = st.per, mode = st.mode, days = { '7 days': 7, '30 days': 30, '90 days': 90 }[per];
     const TOT = { 7: 4.2e6, 30: 18.4e6, 90: 51e6 }[days], TASKS = { 7: 21, 30: 84, 90: 230 }[days], RATE = 8.4e-6;
+    const SAVED = { 7: 1.6e6, 30: 6.8e6, 90: 19.2e6 }[days], S1_TOK = { 7: 210e3, 30: 890e3, 90: 2.5e6 }[days], S1_RATE = 1.6e-7;
     const fmt = (n) => mode === 'Tokens' ? (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : Math.round(n / 1e3) + 'k') : '$' + (n * RATE).toFixed(n * RATE < 10 ? 2 : 0);
+    const fmtS1 = (n) => mode === 'Tokens' ? (n >= 1e6 ? (n / 1e6).toFixed(1) + 'M' : Math.round(n / 1e3) + 'k') : '$' + (n * S1_RATE).toFixed(2);
     const raw = Array.from({ length: days }, (_, i) => 0.3 + 0.7 * Math.abs(Math.sin(i * 1.7) * Math.cos(i * 0.6)));
     const sum = raw.reduce((a, b) => a + b, 0), mx = Math.max(...raw);
     const sel = st.day < 0 ? days - 1 : Math.min(st.day, days - 1);
@@ -167,6 +177,11 @@ class Component extends DCLogic {
     const out = { hasNotice: false, notice: { d: '', ic: '', text: '', meta: '' },
       ctl: [{ k: 'Show usage as', opts: segO(['Tokens', 'Estimated $'], mode, (n) => this.setState({ mode: n })) }, { k: 'Period', opts: segO(['7 days', '30 days', '90 days'], per, (n) => this.setState({ per: n, day: -1 })) }], sortO: segO(['Newest', 'Highest cost'], st.sort, (n) => this.setState({ sort: n })),
       reads: [['Total', TOT], ['Per day', TOT / days], ['Per task', TOT / TASKS]].map(([k, v]) => ({ k, v: fmt(v) })),
+      savings: [
+        { k: 'Subscription saved', v: fmt(SAVED), fg: '#7fdcff', sub: 'Compression 58% · Skills 27% · MCP 15%' },
+        { k: 'System 1 spend', v: fmtS1(S1_TOK), fg: '#e9eef8', sub: 'clef-flash + clairic · fail-soft' },
+        { k: 'Coverage', v: 'Orbist + 3 CLIs', fg: '#98a4bd', sub: 'Claude, Codex, OpenCode hooks' }
+      ],
       days: dayBars, dayLabel: dayName(sel), dayVal: fmt(raw[sel] / sum * TOT),
       parts: P.map(([name, f, bg]) => ({ name, pct: Math.round(f * 100) + '%', bg })),
       models: M.map(([name, a, f], i) => ({ name, ...mk(a), w: Math.round(f / 0.38 * 100) + '%', val: fmt(f * TOT), bar: i === mi ? '#7fdcff' : '#98a4bd', pick: () => this.setState({ model: i }) })),

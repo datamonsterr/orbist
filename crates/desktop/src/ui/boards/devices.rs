@@ -373,6 +373,14 @@ fn tile(spoken: &str, intent: Intent, cx: &mut Context<Shell>) -> Stateful<Div> 
     framed(act(spoken.to_owned(), intent, cx))
 }
 
+fn invite_addresses(link: &str) -> impl Iterator<Item = &str> {
+    link.split(['?', '&'])
+        .filter_map(|field| field.split_once('='))
+        .filter(|(name, _)| matches!(*name, "at" | "also" | "addr"))
+        .flat_map(|(_, value)| value.split(','))
+        .filter(|address| address.parse::<std::net::SocketAddr>().is_ok())
+}
+
 fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
     let action = |spoken: &str, text: &str, key: &str, intent: Intent, cx: &mut Context<Shell>| {
         outline(spoken.to_owned(), text.to_owned(), intent, cx)
@@ -427,10 +435,7 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(8.0))
                 .child(titled(tr!("Add a phone"), expiry))
                 .children(
-                    invite
-                        .link
-                        .split("&addr=")
-                        .skip(1)
+                    invite_addresses(&invite.link)
                         .map(|address| mono(address.to_owned(), 12.0).text_color(theme::quiet())),
                 )
                 .child(actions),
@@ -731,4 +736,16 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         ),
         body,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invitation_lists_only_phone_addresses() {
+        let link = "orbist://join?as=view&at=100.64.0.1:47624&key=pin&code=secret&also=[::1]:1234,192.168.1.2:47624";
+        assert_eq!(
+            super::invite_addresses(link).collect::<Vec<_>>(),
+            ["100.64.0.1:47624", "[::1]:1234", "192.168.1.2:47624"]
+        );
+    }
 }

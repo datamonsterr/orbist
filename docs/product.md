@@ -301,9 +301,9 @@ Proceed within grants without upfront plan approval. Pause only affected steps f
 <a id="n12"></a>
 ### N12 · Fleet health and maintenance
 
-In desktop Devices, inspect current and historical health, last contact, resource pressure, optimization recommendations and maintenance outcomes per computer. Disconnect a worker and distinguish stale observations from live readings. Explain every automatic adjustment and honor overrides under [N07](#n07).
+In desktop Devices, inspect current and historical health, last contact, resource pressure, optimization recommendations and maintenance outcomes per computer. Disconnect a worker and distinguish stale observations from live readings. Separate service limits from shared provider usage. Apply physical headroom, user ceilings and reservations before ranking, including pinned work. Explain every automatic adjustment and honor overrides under [N07](#n07).
 
-Opt into smart wake and sleep on supported computers. Queue work inside and outside allowed hours, unplug a laptop and simulate thermal pressure. Verify power policy, concurrency reductions and deferred maintenance. Reclaim only safe unused caches. Preserve active builds and unrelated processes. Checkpoint before sleep and skip sleep when it would interrupt other work. Disable automation and verify no further power actions.
+Opt into smart wake and sleep on supported computers. Queue work inside and outside allowed hours, unplug a laptop and simulate thermal pressure. Verify power policy, concurrency reductions and deferred maintenance. Drain new dispatch without terminating active work. Record update attempts and actual cleanup outcomes per computer. Reclaim only safe unused caches. Preserve active builds and unrelated processes. Checkpoint before sleep and skip sleep when it would interrupt other work. Disable automation and verify no further power actions.
 
 <a id="r01"></a>
 ### R01 · Delivery and reuse

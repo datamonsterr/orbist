@@ -44,7 +44,8 @@ pub trait MachineAdapter {
     fn read_dotfiles(&mut self) -> Result<BTreeMap<String, String>, InventoryError>;
     fn read_packages(&mut self) -> Result<Vec<RawPackage>, InventoryError>;
     fn read_resources(&mut self) -> Result<RawResources, InventoryError>;
-    fn poll_changes(&mut self) -> Result<Vec<RawChange>, InventoryError>;
+    fn poll_changes(&mut self, _scopes: &BTreeSet<Scope>)
+    -> Result<Vec<RawChange>, InventoryError>;
 }
 
 #[derive(Debug, Clone)]
@@ -96,7 +97,8 @@ impl SimulatedAdapter {
         } else {
             self.packages.push(package.clone());
         }
-        self.pending_changes.push(RawChange::PackageUpdated(package));
+        self.pending_changes
+            .push(RawChange::PackageUpdated(package));
     }
 
     pub fn set_dotfile(&mut self, path: String, content: String) {
@@ -164,7 +166,10 @@ impl MachineAdapter for SimulatedAdapter {
         Ok(self.resources.clone())
     }
 
-    fn poll_changes(&mut self) -> Result<Vec<RawChange>, InventoryError> {
+    fn poll_changes(
+        &mut self,
+        _scopes: &BTreeSet<Scope>,
+    ) -> Result<Vec<RawChange>, InventoryError> {
         self.change_polls = self.change_polls.saturating_add(1);
         Ok(std::mem::take(&mut self.pending_changes))
     }
@@ -205,9 +210,8 @@ impl MachineScanner {
             let _ = self.withdraw_consent();
             return;
         }
-        if consent.mode != ScanMode::Continuous {
-            self.watching = false;
-        }
+        self.watching = false;
+        self.pending_batch.clear();
         self.consent = Some(consent);
     }
 
@@ -259,106 +263,78 @@ impl MachineScanner {
         let scopes = self.require_active_scopes(true)?;
         let platform = adapter.platform();
         self.last_platform = Some(platform);
-        let raw_changes = adapter.poll_changes()?;
-        let mut staged = 0usize;
-        for change in raw_changes {
-            match change {
-                RawChange::VariableUpdated { name, value } if scopes.contains(&Scope::Variables) => {
-                    match sanitize_variable(&name, &value, &self.vault) {
-                        Ok(sanitized) => {
-                            self.pending_batch.push(PendingObservation::Upsert(
-                                ItemId::new(Scope::Variables, name),
-                                sanitized,
-                            ));
-                        }
-                        Err(reason) => {
-                            self.pending_batch.push(PendingObservation::Omit(OmittedEntry {
-                                scope: Scope::Variables,
-                                key: name,
-                                reason,
-                            }));
-                        }
-                    }
-                    staged = staged.saturating_add(1);
-                }
-                RawChange::VariableRemoved { name } if scopes.contains(&Scope::Variables) => {
-                    self.pending_batch
-                        .push(PendingObservation::Remove(ItemId::new(Scope::Variables, name)));
-                    staged = staged.saturating_add(1);
-                }
-                RawChange::DotfileUpdated { path, content } if scopes.contains(&Scope::Dotfiles) => {
-                    match sanitize_dotfile(&path, &content, &self.vault) {
-                        Ok((normalized, sanitized)) => {
-                            self.pending_batch.push(PendingObservation::Upsert(
-                                ItemId::new(Scope::Dotfiles, normalized),
-                                sanitized,
-                            ));
-                        }
-                        Err(reason) => {
-                            self.pending_batch.push(PendingObservation::Omit(OmittedEntry {
-                                scope: Scope::Dotfiles,
-                                key: path,
-                                reason,
-                            }));
-                        }
-                    }
-                    staged = staged.saturating_add(1);
-                }
-                RawChange::DotfileRemoved { path } if scopes.contains(&Scope::Dotfiles) => {
-                    self.pending_batch
-                        .push(PendingObservation::Remove(ItemId::new(Scope::Dotfiles, path)));
-                    staged = staged.saturating_add(1);
-                }
-                RawChange::PackageUpdated(pkg) if scopes.contains(&Scope::Packages) => {
-                    match sanitize_package(&pkg.manager, &pkg.name, &pkg.version, &self.vault) {
-                        Ok((id, sanitized)) => {
-                            self.pending_batch
-                                .push(PendingObservation::Upsert(id, sanitized));
-                        }
-                        Err(reason) => {
-                            self.pending_batch.push(PendingObservation::Omit(OmittedEntry {
-                                scope: Scope::Packages,
-                                key: format!("{}:{}", pkg.manager, pkg.name),
-                                reason,
-                            }));
-                        }
-                    }
-                    staged = staged.saturating_add(1);
-                }
-                RawChange::PackageRemoved { manager, name } if scopes.contains(&Scope::Packages) => {
-                    self.pending_batch.push(PendingObservation::Remove(ItemId::new(
-                        Scope::Packages,
-                        format!("{manager}:{name}"),
-                    )));
-                    staged = staged.saturating_add(1);
-                }
-                RawChange::ResourcesUpdated(res) if scopes.contains(&Scope::Resources) => {
-                    match sanitize_resources(
-                        &res.os,
-                        &res.arch,
-                        res.cpu_cores,
-                        res.memory_mb,
-                        res.disk_free_mb,
-                        &self.vault,
-                    ) {
-                        Ok((id, sanitized)) => {
-                            self.pending_batch
-                                .push(PendingObservation::Upsert(id, sanitized));
-                        }
-                        Err(reason) => {
-                            self.pending_batch.push(PendingObservation::Omit(OmittedEntry {
-                                scope: Scope::Resources,
-                                key: "host".to_owned(),
-                                reason,
-                            }));
-                        }
-                    }
-                    staged = staged.saturating_add(1);
-                }
-                _ => {}
+        let before = self.pending_batch.len();
+        for change in adapter.poll_changes(&scopes)? {
+            if let Some(observation) = self.observe(change, &scopes) {
+                self.pending_batch.push(observation)
             }
         }
-        Ok(staged)
+        Ok(self.pending_batch.len() - before)
+    }
+
+    fn observe(&self, change: RawChange, scopes: &BTreeSet<Scope>) -> Option<PendingObservation> {
+        let vault = &self.vault;
+        let (id, value) = match change {
+            RawChange::VariableUpdated { name, value } if scopes.contains(&Scope::Variables) => {
+                let result = sanitize_variable(&name, &value, vault);
+                (ItemId::new(Scope::Variables, name), result)
+            }
+            RawChange::DotfileUpdated { path, content } if scopes.contains(&Scope::Dotfiles) => {
+                let result = sanitize_dotfile(&path, &content, vault);
+                (
+                    ItemId::new(Scope::Dotfiles, path),
+                    result.map(|(_, value)| value),
+                )
+            }
+            RawChange::PackageUpdated(pkg) if scopes.contains(&Scope::Packages) => {
+                let result = sanitize_package(&pkg.manager, &pkg.name, &pkg.version, vault);
+                (
+                    ItemId::new(Scope::Packages, format!("{}:{}", pkg.manager, pkg.name)),
+                    result.map(|(_, value)| value),
+                )
+            }
+            RawChange::ResourcesUpdated(r) if scopes.contains(&Scope::Resources) => {
+                let result = sanitize_resources(
+                    &r.os,
+                    &r.arch,
+                    r.cpu_cores,
+                    r.memory_mb,
+                    r.disk_free_mb,
+                    vault,
+                );
+                (
+                    ItemId::new(Scope::Resources, "host"),
+                    result.map(|(_, value)| value),
+                )
+            }
+            RawChange::VariableRemoved { name } if scopes.contains(&Scope::Variables) => {
+                return Some(PendingObservation::Remove(ItemId::new(
+                    Scope::Variables,
+                    name,
+                )));
+            }
+            RawChange::DotfileRemoved { path } if scopes.contains(&Scope::Dotfiles) => {
+                return Some(PendingObservation::Remove(ItemId::new(
+                    Scope::Dotfiles,
+                    path,
+                )));
+            }
+            RawChange::PackageRemoved { manager, name } if scopes.contains(&Scope::Packages) => {
+                return Some(PendingObservation::Remove(ItemId::new(
+                    Scope::Packages,
+                    format!("{manager}:{name}"),
+                )));
+            }
+            _ => return None,
+        };
+        Some(match value {
+            Ok(value) => PendingObservation::Upsert(id, value),
+            Err(reason) => PendingObservation::Omit(OmittedEntry {
+                scope: id.scope,
+                key: id.key,
+                reason,
+            }),
+        })
     }
 
     pub fn flush_pending(&mut self) -> Result<Option<InventoryDelta>, InventoryError> {
@@ -384,6 +360,9 @@ impl MachineScanner {
                     removed.insert(id);
                 }
                 PendingObservation::Omit(entry) => {
+                    let id = ItemId::new(entry.scope, entry.key.clone());
+                    upserted.remove(&id);
+                    removed.insert(id);
                     omitted.push(entry);
                 }
             }
@@ -405,8 +384,14 @@ impl MachineScanner {
         self.flush_pending()
     }
 
-    fn require_active_scopes(&self, require_continuous: bool) -> Result<BTreeSet<Scope>, InventoryError> {
-        let consent = self.consent.as_ref().ok_or(InventoryError::ConsentRequired)?;
+    fn require_active_scopes(
+        &self,
+        require_continuous: bool,
+    ) -> Result<BTreeSet<Scope>, InventoryError> {
+        let consent = self
+            .consent
+            .as_ref()
+            .ok_or(InventoryError::ConsentRequired)?;
         if consent.device != self.device {
             return Err(InventoryError::DeviceMismatch);
         }

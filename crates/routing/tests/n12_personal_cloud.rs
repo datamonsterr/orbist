@@ -4,14 +4,13 @@ use orbist_routing::{
 };
 use std::collections::BTreeMap;
 
-#[test]
-fn pressure_limits() {
+fn available() -> Worker<'static> {
     let slots = Slots {
         active: 1,
         capacity: 5,
         interactive_reserve: 1,
     };
-    let base = Worker {
+    Worker {
         permissions: &[],
         config: Some("v1"),
         trusted: true,
@@ -20,7 +19,12 @@ fn pressure_limits() {
         build_slots: slots,
         admission: Admission::UNRESTRICTED,
         quality: 10,
-    };
+    }
+}
+
+#[test]
+fn pressure_limits() {
+    let base = available();
     let pressure = Pressure {
         free_mib: 512,
         agent_limit: 2,

@@ -35,8 +35,8 @@ pub enum InventoryError {
     DestinationNotPrivate,
     #[error("push was not approved")]
     PushDenied,
-    #[error("remote URL changed from {expected} to {actual}; reauthorization required")]
-    RemoteChanged { expected: String, actual: String },
+    #[error("remote URL changed; reauthorization required")]
+    RemoteChanged {},
     #[error("outgoing history changed since review; re-review required")]
     ReviewRequired,
     #[error("outgoing history contains unrelated commits: {0:?}")]
@@ -138,12 +138,7 @@ pub struct ScanConsent {
 
 impl ScanConsent {
     #[must_use]
-    pub fn new(
-        id: ConsentId,
-        device: DeviceId,
-        mode: ScanMode,
-        scopes: BTreeSet<Scope>,
-    ) -> Self {
+    pub fn new(id: ConsentId, device: DeviceId, mode: ScanMode, scopes: BTreeSet<Scope>) -> Self {
         let active = mode != ScanMode::Off && !scopes.is_empty();
         Self {
             id,
@@ -334,7 +329,7 @@ impl InventoryMemory {
             }
         }
 
-        self.omitted = delta.omitted.clone();
+        self.omitted.clone_from(&delta.omitted);
         Ok(())
     }
 
@@ -377,14 +372,19 @@ impl InventoryMemory {
         }
     }
 
-    pub fn merge_remote(&mut self, remote_items: &[InventoryItem], remote_tombstones: &[Tombstone]) {
+    pub fn merge_remote(
+        &mut self,
+        remote_items: &[InventoryItem],
+        remote_tombstones: &[Tombstone],
+    ) {
         for tombstone in remote_tombstones {
             let replace_tombstone = self
                 .tombstones
                 .get(&tombstone.id)
                 .is_none_or(|local| tombstone.revision >= local.revision);
             if replace_tombstone {
-                self.tombstones.insert(tombstone.id.clone(), tombstone.clone());
+                self.tombstones
+                    .insert(tombstone.id.clone(), tombstone.clone());
             }
             if let Some(local_item) = self.items.get(&tombstone.id)
                 && tombstone.revision >= local_item.revision
@@ -409,7 +409,9 @@ impl InventoryMemory {
                 self.items
                     .insert(remote_item.id.clone(), remote_item.clone());
             }
-            self.next_revision = self.next_revision.max(remote_item.revision.saturating_add(1));
+            self.next_revision = self
+                .next_revision
+                .max(remote_item.revision.saturating_add(1));
         }
     }
 

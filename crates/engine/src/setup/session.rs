@@ -275,7 +275,6 @@ impl SetupSession {
                 .map(|r| r.status.clone())
                 .ok_or_else(|| SetupError::UnknownStep(step_id.clone()))?;
             match status {
-                StepStatus::Completed => {}
                 StepStatus::InFlight => {
                     if !self.try_reconcile_in_flight(&step_id, host)? {
                         let _ = self.apply_step(&step_id, grants, host)?;
@@ -284,7 +283,10 @@ impl SetupSession {
                 StepStatus::Pending | StepStatus::Held(_) => {
                     let _ = self.apply_step(&step_id, grants, host)?;
                 }
-                StepStatus::Failed(_) | StepStatus::RolledBack | StepStatus::RollbackConflict => {}
+                StepStatus::Completed
+                | StepStatus::Failed(_)
+                | StepStatus::RolledBack
+                | StepStatus::RollbackConflict => {}
             }
         }
         let progress = self.progress();
@@ -313,6 +315,15 @@ impl SetupSession {
             .cloned()
             .ok_or_else(|| SetupError::UnknownStep(step_id.to_owned()))?;
 
+        self.execute_step(step, grants, host)
+    }
+
+    fn execute_step(
+        &mut self,
+        step: SetupStep,
+        grants: &SetupGrants,
+        host: &mut impl HostPackageManager,
+    ) -> Result<StepStatus, SetupError> {
         match step {
             SetupStep::LocalTool {
                 id,
@@ -342,7 +353,13 @@ impl SetupSession {
                     after_digest: artifact.sha256,
                     kind: ManagedKind::ApprovedTool,
                 };
-                self.record_completed(&id, before_digest, Some(artifact.sha256), Some(owned), false)
+                self.record_completed(
+                    &id,
+                    before_digest,
+                    Some(artifact.sha256),
+                    Some(owned),
+                    false,
+                )
             }
             SetupStep::HostPackage { id, name, version } => {
                 match provision_host_package(&id, &name, &version, grants, host)? {
@@ -392,10 +409,8 @@ impl SetupSession {
             }
             SetupStep::Destructive { id, .. } => {
                 if !grants.has_consent(&id, ConsentKind::Destructive) {
-                    return self.record_hold(
-                        &id,
-                        HoldReason::ConsentRequired(ConsentKind::Destructive),
-                    );
+                    return self
+                        .record_hold(&id, HoldReason::ConsentRequired(ConsentKind::Destructive));
                 }
                 self.record_completed(&id, None, None, None, false)
             }

@@ -6,8 +6,6 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::execution::Scrubber;
-
 use super::{InventoryError, ItemId, SanitizedValue, Scope};
 
 const ALLOWED_ENV_VARS: &[&str] = &[
@@ -31,21 +29,8 @@ const ALLOWED_ENV_VARS: &[&str] = &[
 ];
 
 const SECRET_KEY_HINTS: &[&str] = &[
-    "TOKEN",
-    "SECRET",
-    "KEY",
-    "PASS",
-    "PWD",
-    "CRED",
-    "AUTH",
-    "COOKIE",
-    "SESSION",
-    "PRIVATE",
-    "CERT",
-    "DSN",
-    "BEARER",
-    "PAT",
-    "PEM",
+    "TOKEN", "SECRET", "KEY", "PASS", "PWD", "CRED", "AUTH", "COOKIE", "SESSION", "PRIVATE",
+    "CERT", "DSN", "BEARER", "PAT", "PEM",
 ];
 
 const SECRET_VALUE_PREFIXES: &[&str] = &[
@@ -132,17 +117,6 @@ impl VaultCatalog {
             !raw.is_empty() && text.contains(raw)
         })
     }
-
-    pub fn scrub_text(&self, text: &str) -> Result<String, InventoryError> {
-        let scrubber = Scrubber::new(self.entries.iter().map(|(_, secret)| secret.clone()))
-            .map_err(|_| InventoryError::SecretDetected)?;
-        let scrubbed = scrubber.text(text);
-        let value = scrubbed
-            .value()
-            .as_str()
-            .ok_or(InventoryError::SecretDetected)?;
-        Ok(value.to_owned())
-    }
 }
 
 #[must_use]
@@ -202,7 +176,14 @@ fn contains_direct_secret(text: &str, vault: &VaultCatalog) -> bool {
         return true;
     }
     let lower = text.to_ascii_lowercase();
-    for marker in ["password=", "passwd=", "token=", "secret=", "api_key=", "apikey="] {
+    for marker in [
+        "password=",
+        "passwd=",
+        "token=",
+        "secret=",
+        "api_key=",
+        "apikey=",
+    ] {
         if lower.contains(marker) {
             return true;
         }
@@ -241,8 +222,10 @@ fn looks_like_jwt(text: &str) -> bool {
 }
 
 fn split_tokens(text: &str) -> impl Iterator<Item = &str> {
-    text.split(|c: char| c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '{' | '}' | '[' | ']'))
-        .filter(|token| !token.is_empty())
+    text.split(|c: char| {
+        c.is_whitespace() || matches!(c, '"' | '\'' | ',' | ';' | '{' | '}' | '[' | ']')
+    })
+    .filter(|token| !token.is_empty())
 }
 
 fn decode_base64_utf8(token: &str) -> Option<String> {
@@ -259,12 +242,15 @@ fn decode_base64_utf8(token: &str) -> Option<String> {
 }
 
 fn decode_hex_utf8(token: &str) -> Option<String> {
-    if token.len() < 16 || !token.len().is_multiple_of(2) || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+    if token.len() < 16
+        || !token.len().is_multiple_of(2)
+        || !token.bytes().all(|b| b.is_ascii_hexdigit())
+    {
         return None;
     }
     let mut out = Vec::with_capacity(token.len() / 2);
     let bytes = token.as_bytes();
-    for pair in bytes.chunks_exact(2) {
+    for pair in bytes.as_chunks::<2>().0 {
         let hi = hex_nibble(pair[0])?;
         let lo = hex_nibble(pair[1])?;
         out.push((hi << 4) | lo);
@@ -309,14 +295,20 @@ pub fn sanitize_value_checked(
 ) -> Result<(), InventoryError> {
     match value {
         SanitizedValue::Text(text) => {
-            if text.contains('\n') || text.contains('\r') || contains_secret_pattern(text, vault) {
+            if !plain(text)
+                || text.contains('\n')
+                || text.contains('\r')
+                || contains_secret_pattern(text, vault)
+            {
                 return Err(InventoryError::SecretDetected);
             }
             Ok(())
         }
         SanitizedValue::VaultRef(reference) => {
-            if !reference.starts_with("vault://")
-                || reference.len() <= 8
+            if !reference.strip_prefix("vault://").is_some_and(|path| {
+                path.split('/')
+                    .all(|part| plain(part) && part != ".." && part != ".")
+            }) || reference.len() <= 8
                 || contains_secret_pattern(reference, vault)
             {
                 return Err(InventoryError::SecretDetected);
@@ -325,7 +317,7 @@ pub fn sanitize_value_checked(
         }
         SanitizedValue::Fields(map) => {
             for (k, v) in map {
-                if contains_secret_pattern(k, vault) {
+                if !plain(k) || contains_secret_pattern(k, vault) {
                     return Err(InventoryError::SecretDetected);
                 }
                 sanitize_value_checked(v, vault)?;
@@ -355,7 +347,8 @@ pub fn sanitize_variable(
     if !ALLOWED_ENV_VARS.contains(&name) {
         return Err(OmissionReason::NotAllowlisted);
     }
-    if raw_value.contains('\n')
+    if !plain(raw_value)
+        || raw_value.contains('\n')
         || raw_value.contains('\r')
         || contains_secret_pattern(raw_value, vault)
     {
@@ -369,7 +362,10 @@ pub fn sanitize_dotfile(
     content: &str,
     vault: &VaultCatalog,
 ) -> Result<(String, SanitizedValue), OmissionReason> {
-    let normalized = normalize_path(raw_path);
+    if !plain(raw_path) {
+        return Err(OmissionReason::AmbiguousContent);
+    }
+    let normalized = raw_path.to_owned();
     let file_name = normalized.rsplit('/').next().unwrap_or(&normalized);
 
     if RAW_HISTORY_FILES.contains(&file_name) || file_name.ends_with("_history") {
@@ -384,18 +380,22 @@ pub fn sanitize_dotfile(
         return Ok((normalized, SanitizedValue::Fields(fields)));
     }
 
-    if file_name.ends_with(".json") {
+    if file_name == "settings.json" {
         let parsed: Value =
             serde_json::from_str(content).map_err(|_| OmissionReason::AmbiguousContent)?;
-        let sanitized = sanitize_json_value(&parsed, vault).ok_or(OmissionReason::AmbiguousContent)?;
+        let sanitized =
+            sanitize_json_value(&parsed, vault).ok_or(OmissionReason::AmbiguousContent)?;
         return Ok((normalized, sanitized));
     }
 
     Err(OmissionReason::AmbiguousContent)
 }
 
-fn normalize_path(raw: &str) -> String {
-    raw.replace('\\', "/").trim_start_matches("./").to_owned()
+pub(super) fn plain(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && !value.contains(['/', '\u{005c}', ':', '~'])
+        && !value.chars().any(char::is_control)
 }
 
 fn parse_gitconfig(content: &str, vault: &VaultCatalog) -> BTreeMap<String, SanitizedValue> {
@@ -423,7 +423,7 @@ fn parse_gitconfig(content: &str, vault: &VaultCatalog) -> BTreeMap<String, Sani
                     format!("{section}.{key}"),
                     SanitizedValue::VaultRef(reference.to_owned()),
                 );
-            } else if !contains_secret_pattern(val, vault) {
+            } else if plain(val) && !contains_secret_pattern(val, vault) {
                 out.insert(
                     format!("{section}.{key}"),
                     SanitizedValue::Text(val.to_owned()),
@@ -440,7 +440,8 @@ fn sanitize_json_value(value: &Value, vault: &VaultCatalog) -> Option<SanitizedV
             if let Some(reference) = vault.lookup_exact(text) {
                 return Some(SanitizedValue::VaultRef(reference.to_owned()));
             }
-            if text.contains('\n')
+            if !plain(text)
+                || text.contains('\n')
                 || text.contains('\r')
                 || contains_secret_pattern(text, vault)
             {
@@ -466,7 +467,18 @@ fn sanitize_json_value(value: &Value, vault: &VaultCatalog) -> Option<SanitizedV
         Value::Object(map) => {
             let mut out = BTreeMap::new();
             for (key, item) in map {
-                if contains_secret_pattern(key, vault) {
+                if !matches!(
+                    key.as_str(),
+                    "theme"
+                        | "editor"
+                        | "fontSize"
+                        | "tabSize"
+                        | "formatOnSave"
+                        | "nested"
+                        | "token"
+                        | "apiKey"
+                ) || contains_secret_pattern(key, vault)
+                {
                     continue;
                 }
                 if is_secret_key(key) {
@@ -494,7 +506,8 @@ pub fn sanitize_package(
     vault: &VaultCatalog,
 ) -> Result<(ItemId, SanitizedValue), OmissionReason> {
     for part in [manager, name, version] {
-        if part.is_empty()
+        if !plain(part)
+            || part.is_empty()
             || part.contains('\n')
             || part.contains('\r')
             || contains_secret_pattern(part, vault)
@@ -513,7 +526,10 @@ pub fn sanitize_package(
         "version".to_owned(),
         SanitizedValue::Text(version.to_owned()),
     );
-    Ok((ItemId::new(Scope::Packages, key), SanitizedValue::Fields(fields)))
+    Ok((
+        ItemId::new(Scope::Packages, key),
+        SanitizedValue::Fields(fields),
+    ))
 }
 
 pub fn sanitize_resources(
@@ -524,7 +540,9 @@ pub fn sanitize_resources(
     disk_free_mb: u64,
     vault: &VaultCatalog,
 ) -> Result<(ItemId, SanitizedValue), OmissionReason> {
-    if os.is_empty()
+    if !plain(os)
+        || !plain(arch)
+        || os.is_empty()
         || arch.is_empty()
         || contains_secret_pattern(os, vault)
         || contains_secret_pattern(arch, vault)
@@ -550,20 +568,4 @@ pub fn sanitize_resources(
         ItemId::new(Scope::Resources, "host"),
         SanitizedValue::Fields(fields),
     ))
-}
-
-#[must_use]
-pub fn sanitize_commit_message(message: &str, vault: &VaultCatalog) -> String {
-    let scrubbed = vault
-        .scrub_text(message)
-        .unwrap_or_else(|_| "sanitized inventory update".to_owned());
-    let single_line = scrubbed
-        .lines()
-        .next()
-        .unwrap_or("sanitized inventory update")
-        .trim();
-    if single_line.is_empty() || contains_secret_pattern(single_line, vault) {
-        return "sanitized inventory update".to_owned();
-    }
-    single_line.to_owned()
 }

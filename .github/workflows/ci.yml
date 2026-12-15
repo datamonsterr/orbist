@@ -43,6 +43,19 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
+      - name: Account, enrollment and update platform journeys
+        env:
+          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
+          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
+          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
+        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
+
+      - name: Live worker enrollment
+        if: github.event_name == 'workflow_dispatch' && vars.ORBIST_TAILNET == '1'
+        env:
+          ORBIST_TAILNET: '1'
+        run: cargo test --locked -p orbist-sim --test n02_enrollment -- --test-threads=1
+
       - name: Check workspace
         env:
           CHECK_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
@@ -132,11 +145,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
 
+      - name: Account, enrollment and update platform journeys
+        env:
+          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
+          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
+          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
+        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
+
       - name: Clippy
         run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+        run: cargo test --locked -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   platform-windows:
     runs-on: windows-2025
@@ -163,11 +183,18 @@ jobs:
           restore-keys: |
             ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
 
+      - name: Account, enrollment and update platform journeys
+        env:
+          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
+          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
+          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
+        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
+
       - name: Clippy
         run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+        run: cargo test --locked -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   model-sweep:
     runs-on: ubuntu-24.04

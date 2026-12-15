@@ -42,3 +42,7 @@ sha2 = "0.11"
 tar = "0.4"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
 trybuild = "1"
+
+[[test]]
+name = "n03_accounts"
+path = "../../platform/tests/n03_accounts.rs"

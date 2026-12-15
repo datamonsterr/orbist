@@ -75,15 +75,26 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - name: Install desktop build libraries
+      - name: Build against glibc 2.31
         if: matrix.os == 'linux'
         run: |
-          sudo apt-get update
-          sudo apt-get install --yes --no-install-recommends libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          mkdir -p target/release
+          docker run --rm -v "$(rustc --print sysroot):/rust:ro" \
+            -v "$PWD:/src:ro" -w /src -v "$PWD/target/release:/out" debian:11 bash -ec '
+              sed -i "s/deb.debian.org/archive.debian.org/g; /bullseye-updates/d" /etc/apt/sources.list
+              apt-get update
+              apt-get install -y --no-install-recommends build-essential ca-certificates cmake pkg-config \
+                libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+              export PATH="/rust/bin:$PATH"
+              cargo build --release --locked -p orbist-desktop --target-dir /tmp/build
+              /tmp/build/release/orbist --version
+              cp /tmp/build/release/orbist /out/
+            '
       - run: cargo test --locked -p xtask --test n08_installers
         env:
           ORBIST_INSTALLER_MIRROR: ${{ vars.ORBIST_INSTALLER_MIRROR }}
       - run: cargo build --release --locked -p orbist-desktop
+        if: matrix.os != 'linux'
       - name: Import the Apple signing identity
         if: needs.check.outputs.signed == 'true' && matrix.os == 'macos'
         env:
@@ -131,6 +142,17 @@ jobs:
           name: binary-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
+      - name: Smoke test Linux archive
+        if: matrix.os == 'linux'
+        run: |
+          tar -xzf "dist/orbist-$VERSION-linux-$TARGET_ARCH.tar.gz" -C "$RUNNER_TEMP" orbist
+          for image in debian:12 ubuntu:22.04; do
+            docker run --rm -v "$RUNNER_TEMP/orbist:/orbist:ro" "$image" sh -ec '
+              apt-get update
+              apt-get install -y --no-install-recommends libxkbcommon-x11-0
+              /orbist --version
+            '
+          done
 
   package:
     needs: [check, binaries]

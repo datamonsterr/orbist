@@ -207,8 +207,20 @@ pub fn full(shell: &Shell, kind: Resource) -> bool {
             && capacity(&view, kind).is_some_and(|u| u.used >= u.limit)
     })
 }
+fn columns(items: impl IntoIterator<Item = AnyElement>, width: f32) -> AnyElement {
+    div()
+        .flex()
+        .flex_wrap()
+        .children(
+            items
+                .into_iter()
+                .map(|item| div().flex_1().min_w(px(width)).child(item)),
+        )
+        .into_any_element()
+}
 fn limits(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let mut rows = vec![];
+    let mut members = vec![];
     let details = shell.sources().cloud_details();
     for kind in Resource::ALL {
         let Some(usage) = capacity(view, kind) else {
@@ -227,11 +239,11 @@ fn limits(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> Option<An
         rows.push(
             row(format!("{title} · {count}"))
                 .child(titled(title, note))
-                .child(mono(count, 12.0))
+                .children(list.is_none().then(|| mono(count.clone(), 12.0)))
                 .children(list.map(|_| {
                     link(
                         tr!("Show {resource}", resource = title.to_lowercase()),
-                        tr!("View list"),
+                        count,
                         Intent::Cloud(Action::List(kind)),
                         cx,
                     )
@@ -241,10 +253,15 @@ fn limits(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> Option<An
         if shell.pages.cloud.list == Some(kind)
             && let Some((_, names)) = list
         {
-            rows.extend(names.iter().map(text));
+            members.extend(names.iter().map(text));
         }
     }
-    (!rows.is_empty()).then(|| section(tr!("Orbist Managed · account limits"), divided(rows)))
+    (!rows.is_empty()).then(|| {
+        section(
+            tr!("Orbist Managed · account limits"),
+            divided(std::iter::once(columns(rows, 235.0)).chain(members)),
+        )
+    })
 }
 fn account(view: &CloudView, state: &State, cx: &mut Context<Shell>) -> AnyElement {
     let title = tr!("Orbist account");
@@ -324,7 +341,14 @@ fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyEleme
                 || format!("{} · #{}", provider(kind), number(destination.instance)),
                 |(_, name)| name,
             );
-        rows.push(fact(tr!("Destination"), name));
+        if view.identity.issuer.is_some() && !state.account {
+            rows.push(columns(
+                [fact(tr!("Destination"), name), account(view, state, cx)],
+                320.0,
+            ));
+        } else {
+            rows.push(fact(tr!("Destination"), name));
+        }
         let categories = state
             .plan
             .as_ref()
@@ -341,7 +365,9 @@ fn storage(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyEleme
                 .into_any_element(),
         );
     }
-    rows.push(account(view, state, cx));
+    if view.identity.issuer.is_none() || state.account || kind == ProviderKind::Local {
+        rows.push(account(view, state, cx));
+    }
     rows.extend(route_actions(state, view, kind, cx));
     section(tr!("Storage"), divided(rows))
 }
@@ -426,7 +452,17 @@ fn number(id: Id) -> String {
     serde_json::to_string(&id).unwrap_or_default()
 }
 fn recovery(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElement {
-    let mut rows = vec![fact(tr!("Last confirmed copy"), confirmed(view))];
+    let title = tr!("Last confirmed copy");
+    let value = confirmed(view);
+    let mut rows = vec![
+        row(format!("{title} · {value}"))
+            .child(titled(title, value))
+            .children(
+                (shell.pages.cloud.preview.is_none() && view.sync.last.is_some())
+                    .then(|| primary(tr!("Review recovery"), Intent::Cloud(Action::Recover), cx)),
+            )
+            .into_any_element(),
+    ];
     if let Some(stalled) = view.sync.stalled {
         let title = tr!("Sync paused");
         let why = reason(stalled);
@@ -484,20 +520,9 @@ fn recovery(shell: &Shell, view: &CloudView, cx: &mut Context<Shell>) -> AnyElem
                 .child(action(tr!("Cancel"), Action::Cancel, cx))
                 .into_any_element(),
         );
-    } else if view.sync.last.is_some() {
-        rows.push(
-            row(tr!("Restore a workspace"))
-                .child(titled(
-                    tr!("Restore a workspace"),
-                    tr!("Review the last confirmed copy before restoring."),
-                ))
-                .child(primary(
-                    tr!("Review recovery"),
-                    Intent::Cloud(Action::Recover),
-                    cx,
-                ))
-                .into_any_element(),
-        );
+    }
+    if shell.pages.cloud.preview.is_none() {
+        return section(tr!("Recovery"), card().child(columns(rows, 340.0)));
     }
     section(tr!("Recovery"), divided(rows))
 }
@@ -577,7 +602,7 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
     if rows.is_empty() {
         rows.push(text(tr!("No health readings available")));
     }
-    body.push(section(tr!("Health"), divided(rows)));
+    body.push(section(tr!("Health"), card().child(columns(rows, 340.0))));
     if let Some(policy) = power {
         body.push(power_controls(&policy, cx));
     }
@@ -713,7 +738,10 @@ fn power_controls(policy: &PowerChange, cx: &mut Context<Shell>) -> AnyElement {
                 .into_any_element()
         });
 
-    section(tr!("Power · off by default"), divided(toggles))
+    section(
+        tr!("Power · off by default"),
+        card().child(columns(toggles, 340.0)),
+    )
 }
 fn setup(
     shell: &Shell,

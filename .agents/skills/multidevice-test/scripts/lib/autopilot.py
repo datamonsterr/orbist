@@ -13,7 +13,11 @@ import re
 import subprocess
 from typing import Any, Callable
 
-from .explore_workspace import PREDEFINED_GOALS
+from .explore_workspace import (
+    PREDEFINED_GOALS,
+    detect_round_tier,
+    resolve_goal_for_tier,
+)
 from .reporting import (
     FIXES_ISSUE_RE,
     build_round_title,
@@ -603,6 +607,7 @@ def plan_next_actions(
                 }
             )
 
+    explore_tier = detect_round_tier(round_dir)
     explorer_template = _load_fenced_template(SCRIPTS_DIR / "explorer-prompt.md")
     pending_explore: list[dict[str, Any]] = []
     for goal in explore_goals:
@@ -610,14 +615,16 @@ def plan_next_actions(
         if (ws_dir / "findings.json").is_file():
             continue
 
-        hosts: list[str] = list(
-            PREDEFINED_GOALS.get(goal, {}).get("default_hosts", ["c1", "c2", "c3"])
-        )
+        hosts: list[str] = list(resolve_goal_for_tier(goal, explore_tier)["hosts"])
         ws_meta_path = ws_dir / "workspace.json"
         if ws_meta_path.is_file():
             try:
                 ws_meta = json.loads(ws_meta_path.read_text(encoding="utf-8"))
-                if isinstance(ws_meta.get("hosts"), list) and ws_meta["hosts"]:
+                if (
+                    ws_meta.get("tier") in (None, explore_tier)
+                    and isinstance(ws_meta.get("hosts"), list)
+                    and ws_meta["hosts"]
+                ):
                     hosts = [str(h) for h in ws_meta["hosts"]]
             except (OSError, json.JSONDecodeError):
                 pass
@@ -629,6 +636,10 @@ def plan_next_actions(
                 str(SCRIPTS_DIR / "explore"),
                 "--goal",
                 goal,
+                "--tier",
+                explore_tier,
+                "--hosts",
+                ",".join(hosts),
                 "--round-dir",
                 str(round_dir),
             ]
@@ -658,23 +669,28 @@ def plan_next_actions(
 
     explorer_actions: list[dict[str, Any]] = []
     if pending_explore:
+        cleanup_depends: list[str] = []
         if split:
             for item in pending_explore:
                 deps: list[str] = []
                 if item["prep_action"] is not None:
                     explorer_actions.append(item["prep_action"])
                     deps.append(item["prep_action"]["name"])
+                spawn_name = f"explore-{item['goal']}"
                 explorer_actions.append(
                     {
                         "kind": "spawn",
                         "role": "explorer",
-                        "name": f"explore-{item['goal']}",
+                        "name": spawn_name,
                         "goal": item["goal"],
+                        "hosts": item["hosts"],
+                        "tier": explore_tier,
                         "workspace_dir": str(item["ws_dir"]),
                         "prompt": item["prompt"],
                         "depends_on": deps,
                     }
                 )
+                cleanup_depends.append(spawn_name)
         else:
             prep_actions = [
                 item["prep_action"]
@@ -688,6 +704,7 @@ def plan_next_actions(
                     "role": "explorer",
                     "name": "explore-batch",
                     "goals": [item["goal"] for item in pending_explore],
+                    "tier": explore_tier,
                     "workspace_dirs": [str(item["ws_dir"]) for item in pending_explore],
                     "prompt": _build_batch_explorer_prompt(
                         pending_explore,
@@ -696,6 +713,46 @@ def plan_next_actions(
                     "depends_on": [act["name"] for act in prep_actions],
                 }
             )
+            cleanup_depends.append("explore-batch")
+
+        explorer_actions.append(
+            {
+                "kind": "run",
+                "name": "explore-cleanup",
+                "cmd": [
+                    str(SCRIPTS_DIR / "explore"),
+                    "--cleanup",
+                    "--round-dir",
+                    str(round_dir),
+                    "--tier",
+                    explore_tier,
+                ],
+                "depends_on": cleanup_depends,
+            }
+        )
+    else:
+        env_state_path = round_dir / "explore" / ".env.json"
+        if env_state_path.is_file():
+            try:
+                env_state = json.loads(env_state_path.read_text(encoding="utf-8"))
+                if isinstance(env_state, dict) and not env_state.get("cleanup_done", True):
+                    explorer_actions.append(
+                        {
+                            "kind": "run",
+                            "name": "explore-cleanup",
+                            "cmd": [
+                                str(SCRIPTS_DIR / "explore"),
+                                "--cleanup",
+                                "--round-dir",
+                                str(round_dir),
+                                "--tier",
+                                str(env_state.get("tier") or explore_tier),
+                            ],
+                            "depends_on": [],
+                        }
+                    )
+            except (OSError, json.JSONDecodeError):
+                pass
 
     if triage_actions or explorer_actions:
         if triage_actions and explorer_actions:

@@ -445,6 +445,89 @@ class AutopilotTests(unittest.TestCase):
         self.assertEqual(len([a for a in payload_split["actions"] if a.get("role") == "triage"]), 9)
         self.assertEqual(len([a for a in payload_split["actions"] if a.get("role") == "explorer"]), 4)
 
+    def test_explorer_tier_hosts_and_final_cleanup_action(self) -> None:
+        self._copy_pre_merge()
+
+        # Containers round -> all explorer preps and prompts use c1/c2/c3, and cleanup runs after explore-batch
+        plan = plan_next_actions(
+            self.round_dir,
+            gh_issues_fn=lambda _repo: [],
+            gh_prs_fn=lambda _repo: [],
+        )
+        preps = {
+            a["name"]: a for a in plan["actions"] if a["kind"] == "run" and a["name"].startswith("explore-prep-")
+        }
+        self.assertIn("--tier", preps["explore-prep-run-remote-task"]["cmd"])
+        self.assertIn("containers", preps["explore-prep-run-remote-task"]["cmd"])
+        self.assertIn("c1,c2", preps["explore-prep-run-remote-task"]["cmd"])
+        self.assertIn("c1,c2,c3", preps["explore-prep-offline-visibility"]["cmd"])
+        self.assertIn("c1,c2,c3", preps["explore-prep-revoke-rejoin"]["cmd"])
+
+        explore_batch = next(a for a in plan["actions"] if a.get("role") == "explorer")
+        self.assertEqual(explore_batch["tier"], "containers")
+        self.assertIn("Hosts: c1, c2", explore_batch["prompt"])
+        self.assertNotIn("Hosts: thinkbook", explore_batch["prompt"])
+
+        cleanup = next(a for a in plan["actions"] if a["name"] == "explore-cleanup")
+        self.assertEqual(cleanup["kind"], "run")
+        self.assertEqual(cleanup["depends_on"], ["explore-batch"])
+        self.assertIn("--cleanup", cleanup["cmd"])
+        self.assertIn("containers", cleanup["cmd"])
+
+        # Split mode -> explore-cleanup depends on all 4 explorer spawns
+        plan_split = plan_next_actions(
+            self.round_dir,
+            split=True,
+            gh_issues_fn=lambda _repo: [],
+            gh_prs_fn=lambda _repo: [],
+        )
+        cleanup_split = next(a for a in plan_split["actions"] if a["name"] == "explore-cleanup")
+        self.assertEqual(
+            cleanup_split["depends_on"],
+            [f"explore-{g}" for g in DEFAULT_EXPLORE_GOALS],
+        )
+
+        # Real round -> explorer preps and cleanup target thinkbook/dat-home/tophost
+        rpath = self.round_dir / "round.json"
+        data = json.loads(rpath.read_text(encoding="utf-8"))
+        data["tier"] = "real"
+        rpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
+
+        plan_real = plan_next_actions(
+            self.round_dir,
+            gh_issues_fn=lambda _repo: [],
+            gh_prs_fn=lambda _repo: [],
+        )
+        preps_real = {
+            a["name"]: a for a in plan_real["actions"] if a["kind"] == "run" and a["name"].startswith("explore-prep-")
+        }
+        self.assertIn("real", preps_real["explore-prep-run-remote-task"]["cmd"])
+        self.assertIn("thinkbook,tophost", preps_real["explore-prep-run-remote-task"]["cmd"])
+        self.assertIn("thinkbook,dat-home", preps_real["explore-prep-revoke-rejoin"]["cmd"])
+        cleanup_real = next(a for a in plan_real["actions"] if a["name"] == "explore-cleanup")
+        self.assertIn("real", cleanup_real["cmd"])
+
+        # After all findings exist, pending .env.json cleanup still emits explore-cleanup before merge+report
+        self._copy_triage()
+        self._complete_all_explore_outputs()
+        env_path = self.round_dir / "explore" / ".env.json"
+        env_path.write_text(json.dumps({"tier": "real", "cleanup_done": False}), encoding="utf-8")
+        plan_pending_cleanup = plan_next_actions(
+            self.round_dir,
+            gh_issues_fn=lambda _repo: [],
+            gh_prs_fn=lambda _repo: [],
+        )
+        self.assertEqual(plan_pending_cleanup["phase"], "explore")
+        self.assertEqual([a["name"] for a in plan_pending_cleanup["actions"]], ["explore-cleanup"])
+
+        env_path.write_text(json.dumps({"tier": "real", "cleanup_done": True}), encoding="utf-8")
+        plan_after_cleanup = plan_next_actions(
+            self.round_dir,
+            gh_issues_fn=lambda _repo: [],
+            gh_prs_fn=lambda _repo: [],
+        )
+        self.assertEqual(plan_after_cleanup["phase"], "merge+report")
+
 
 if __name__ == "__main__":
     unittest.main()

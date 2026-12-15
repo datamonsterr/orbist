@@ -9,14 +9,18 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 SKILL_DIR = Path(__file__).resolve().parents[1]
 SCRIPTS_DIR = SKILL_DIR / "scripts"
 sys.path.insert(0, str(SCRIPTS_DIR))
 
 from lib.explore_workspace import (  # noqa: E402
+    cleanup_explorer_environment,
+    detect_round_tier,
     find_source_leaks,
     prepare_explorer_workspace,
+    resolve_goal_for_tier,
     sanitize_user_doc,
 )
 
@@ -134,6 +138,142 @@ class ExploreWorkspaceTests(unittest.TestCase):
             self.assertIn("ok-line", entry["stdout"])
             self.assertNotIn("ORBIST-CANARY-EXPLORE99", entry["stdout"])
             self.assertNotIn("ghp_1234567890abcdefghijklmnopqrstuvwxyz", entry["stdout"])
+
+    def test_tier_host_mapping_for_containers_and_real(self) -> None:
+        self.assertEqual(resolve_goal_for_tier("connect-three", "containers")["hosts"], ["c1", "c2", "c3"])
+        self.assertEqual(resolve_goal_for_tier("run-remote-task", "containers")["hosts"], ["c1", "c2"])
+        self.assertEqual(resolve_goal_for_tier("offline-visibility", "containers")["hosts"], ["c1", "c2", "c3"])
+        self.assertEqual(resolve_goal_for_tier("revoke-rejoin", "containers")["hosts"], ["c1", "c2", "c3"])
+
+        self.assertEqual(
+            resolve_goal_for_tier("connect-three", "real")["hosts"],
+            ["thinkbook", "dat-home", "tophost"],
+        )
+        self.assertEqual(
+            resolve_goal_for_tier("run-remote-task", "real")["hosts"],
+            ["thinkbook", "tophost"],
+        )
+        self.assertEqual(
+            resolve_goal_for_tier("offline-visibility", "real")["hosts"],
+            ["thinkbook", "dat-home", "tophost"],
+        )
+        self.assertEqual(
+            resolve_goal_for_tier("revoke-rejoin", "real")["hosts"],
+            ["thinkbook", "dat-home"],
+        )
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            round_dir = root / "round"
+            round_dir.mkdir()
+            (round_dir / "round.json").write_text(json.dumps({"tier": "containers"}), encoding="utf-8")
+            self.assertEqual(detect_round_tier(round_dir), "containers")
+
+            checkout = root / "checkout"
+            checkout.mkdir()
+            meta = prepare_explorer_workspace(
+                goal="run-remote-task",
+                round_dir=round_dir,
+                target_checkout=checkout,
+                dry_run=True,
+            )
+            self.assertEqual(meta["tier"], "containers")
+            self.assertEqual(meta["hosts"], ["c1", "c2"])
+            brief = Path(meta["brief_path"]).read_text(encoding="utf-8")
+            self.assertIn("`c1, c2`", brief)
+            self.assertNotIn("dat-home", brief)
+            self.assertNotIn("tophost", brief)
+
+    def test_explore_env_prep_inits_missing_hosts_serves_manifest_and_cleanup_resets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            round_dir = root / "round"
+            round_dir.mkdir()
+            (round_dir / "round.json").write_text(json.dumps({"tier": "containers"}), encoding="utf-8")
+            checkout = root / "checkout"
+            checkout.mkdir()
+
+            client = mock.Mock()
+            # First goal: c2 probe fails -> triggers hosts/init containers and hosts/serve-release
+            def probe_first(host, argv, timeout=15):
+                if host == "c2":
+                    raise RuntimeError("container not running")
+                return {"exit_code": 0}
+
+            client.exec.side_effect = probe_first
+            client.init.return_value = {"ok": True, "hosts": [{"name": "c1"}, {"name": "c2"}, {"name": "c3"}]}
+            manifest_url = "https://dat-1.ts.net:8443/orbist-test-release/update-manifest.json"
+            install_url = "https://dat-1.ts.net:8443/orbist-test-release/install.sh"
+            client.serve_release.return_value = {
+                "ok": True,
+                "manifest_url": manifest_url,
+                "install_script_url": install_url,
+            }
+
+            meta1 = prepare_explorer_workspace(
+                goal="run-remote-task",
+                round_dir=round_dir,
+                target_checkout=checkout,
+                ensure_env=True,
+                client=client,
+                url_reachable_fn=lambda _u: False,
+            )
+            client.init.assert_called_once_with("containers")
+            client.serve_release.assert_called_once_with(checkout.resolve())
+            client.reset.assert_not_called()
+            self.assertEqual(meta1["manifest_url"], manifest_url)
+            brief1 = Path(meta1["brief_path"]).read_text(encoding="utf-8")
+            self.assertIn(manifest_url, brief1)
+            self.assertIn(install_url, brief1)
+            self.assertEqual(find_source_leaks(brief1, target_checkout=checkout), [])
+
+            # Second goal: hosts are ready and manifest is reachable -> reuses without re-init/re-serve
+            client.exec.side_effect = None
+            client.exec.return_value = {"exit_code": 0}
+            meta2 = prepare_explorer_workspace(
+                goal="offline-visibility",
+                round_dir=round_dir,
+                target_checkout=checkout,
+                ensure_env=True,
+                client=client,
+                url_reachable_fn=lambda u: u == manifest_url,
+            )
+            self.assertEqual(client.init.call_count, 1)
+            self.assertEqual(client.serve_release.call_count, 1)
+            self.assertEqual(meta2["manifest_url"], manifest_url)
+            self.assertIn(manifest_url, Path(meta2["brief_path"]).read_text(encoding="utf-8"))
+
+            # Cleanup runs hosts/reset once after explorer phase and marks cleanup_done=True
+            client.reset.return_value = {"ok": True}
+            cleanup_res = cleanup_explorer_environment(
+                round_dir=round_dir,
+                tier="containers",
+                client=client,
+            )
+            self.assertTrue(cleanup_res["ok"])
+            client.reset.assert_called_once_with("containers")
+            env_state = json.loads((round_dir / "explore" / ".env.json").read_text(encoding="utf-8"))
+            self.assertTrue(env_state["cleanup_done"])
+
+            # CLI --cleanup --dry-run succeeds without touching hosts
+            proc = subprocess.run(
+                [
+                    sys.executable,
+                    str(SCRIPTS_DIR / "explore"),
+                    "--cleanup",
+                    "--round-dir",
+                    str(round_dir),
+                    "--dry-run",
+                ],
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            self.assertEqual(proc.returncode, 0, msg=proc.stderr)
+            payload = json.loads(proc.stdout)
+            self.assertTrue(payload["ok"])
+            self.assertEqual(payload["action"], "cleanup")
+            self.assertEqual(payload["tier"], "containers")
 
 
 if __name__ == "__main__":

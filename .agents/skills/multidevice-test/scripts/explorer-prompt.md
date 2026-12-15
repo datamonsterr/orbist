@@ -14,17 +14,21 @@ Workspace: <WORKSPACE_DIR>
 Goal: <GOAL>
 Hosts: <HOSTS>
 
-1. Read ONLY `<WORKSPACE_DIR>/brief.md` to learn your goal, the public documentation,
-   the CLI `--help` reference, and the exact `findings.json` schema.
+1. Read ONLY `<WORKSPACE_DIR>/brief.md` to learn your goal, target tier hosts (`<HOSTS>`),
+   live release installer manifest URL (if provided), public documentation, CLI `--help`
+   reference, and the exact `findings.json` schema.
 2. STRICT BOUNDARY: Do NOT read any repository source files (`crates/`, `src/`,
    `Cargo.toml`, `docs/adr/`, or skill scripts). You only know what is in `brief.md`,
    what `--help` prints on the hosts, and what the UI shows.
-3. Run EVERY host command through the recording shim:
+3. Run EVERY host command on the assigned hosts (`<HOSTS>`) through the recording shim:
      `<WORKSPACE_DIR>/bin/run-on <host> -- <cmd...>`
    Never bypass the shim — it records your exact inputs and outputs to
    `<WORKSPACE_DIR>/transcript.jsonl` with secrets redacted.
-4. On every visible desktop or phone state change, capture a screenshot:
+   When installing Orbist, use the live installer manifest URL from `brief.md` (if present).
+4. On real desktop/phone hosts (`thinkbook`/`phone`), capture a screenshot on every visible
+   state change:
      `<WORKSPACE_DIR>/bin/screenshot <thinkbook|phone> <step-name>.png`
+   (Skip screenshots when targeting headless container hosts `c1`/`c2`/`c3`.)
 5. Record every stumble, confusing error message, missing doc step, dead end, or bug.
 6. Stop as soon as:
    - the goal succeeds and you have verified the end state, OR

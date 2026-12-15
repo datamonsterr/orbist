@@ -9,13 +9,22 @@ from pathlib import Path
 import re
 import shlex
 import subprocess
-from typing import Any
+from typing import Any, Callable
+import urllib.error
+import urllib.request
 
+from .hosts_client import HostCommandError, HostsClient
 from .redaction import redact_text
 
 SKILL_DIR = Path(__file__).resolve().parents[2]
-HOSTS_EXEC = SKILL_DIR / "scripts" / "hosts" / "exec"
-HOSTS_SCREENSHOT = SKILL_DIR / "scripts" / "hosts" / "screenshot"
+HOSTS_DIR = SKILL_DIR / "scripts" / "hosts"
+HOSTS_EXEC = HOSTS_DIR / "exec"
+HOSTS_SCREENSHOT = HOSTS_DIR / "screenshot"
+
+TIER_HOSTS: dict[str, list[str]] = {
+    "containers": ["c1", "c2", "c3"],
+    "real": ["thinkbook", "dat-home", "tophost"],
+}
 
 PREDEFINED_GOALS: dict[str, dict[str, Any]] = {
     "connect-three": {
@@ -26,6 +35,10 @@ PREDEFINED_GOALS: dict[str, dict[str, Any]] = {
             "into one working fleet."
         ),
         "default_hosts": ["c1", "c2", "c3"],
+        "tier_hosts": {
+            "containers": ["c1", "c2", "c3"],
+            "real": ["thinkbook", "dat-home", "tophost"],
+        },
         "related_cases": ["N08", "N11", "I07", "N02"],
     },
     "run-remote-task": {
@@ -35,6 +48,20 @@ PREDEFINED_GOALS: dict[str, dict[str, Any]] = {
             "tophost from thinkbook, verifying you can see its status and output."
         ),
         "default_hosts": ["thinkbook", "tophost"],
+        "tier_hosts": {
+            "containers": ["c1", "c2"],
+            "real": ["thinkbook", "tophost"],
+        },
+        "tier_overrides": {
+            "containers": {
+                "title": "Run a remote task on c2 from coordinator c1",
+                "description": (
+                    "Using only the public documentation and CLI help, connect coordinator c1 "
+                    "and worker c2 into a fleet and run a remote task on c2 from c1, verifying "
+                    "you can see its status and output."
+                ),
+            }
+        },
         "related_cases": ["N06", "N01"],
     },
     "offline-visibility": {
@@ -44,6 +71,19 @@ PREDEFINED_GOALS: dict[str, dict[str, Any]] = {
             "clearly shows which machine is offline and why, and verify recovery when it returns."
         ),
         "default_hosts": ["thinkbook", "dat-home", "tophost"],
+        "tier_hosts": {
+            "containers": ["c1", "c2", "c3"],
+            "real": ["thinkbook", "dat-home", "tophost"],
+        },
+        "tier_overrides": {
+            "containers": {
+                "description": (
+                    "Inspect the fleet across c1, c2, and c3 when one machine goes offline, "
+                    "determine whether the CLI clearly shows which machine is offline and why, "
+                    "and verify recovery when it returns."
+                ),
+            }
+        },
         "related_cases": ["N05", "N03"],
     },
     "revoke-rejoin": {
@@ -53,9 +93,72 @@ PREDEFINED_GOALS: dict[str, dict[str, Any]] = {
             "confirm revocation took effect, then rejoin dat-home cleanly."
         ),
         "default_hosts": ["thinkbook", "dat-home"],
+        "tier_hosts": {
+            "containers": ["c1", "c2", "c3"],
+            "real": ["thinkbook", "dat-home"],
+        },
+        "tier_overrides": {
+            "containers": {
+                "title": "Revoke a worker (c2) and rejoin it",
+                "description": (
+                    "Revoke worker c2 from the fleet (coordinator c1, peers c2/c3) so c2 can no "
+                    "longer access the coordinator, confirm revocation took effect, then rejoin "
+                    "c2 cleanly."
+                ),
+            }
+        },
         "related_cases": ["N10"],
     },
 }
+
+
+def detect_round_tier(round_dir: Path | None) -> str:
+    """Detect effective explorer tier ('containers' or 'real') from round.json."""
+    if round_dir is not None:
+        rjson = round_dir / "round.json"
+        if rjson.is_file():
+            try:
+                data = json.loads(rjson.read_text(encoding="utf-8"))
+                raw_tier = str(data.get("tier") or "").strip().lower()
+                if raw_tier == "real":
+                    return "real"
+                if raw_tier == "both":
+                    # Use real tier if real journeys actually executed, else containers.
+                    if any(
+                        str(j.get("tier") or "").strip().lower() == "real"
+                        for j in data.get("journeys", [])
+                        if isinstance(j, dict)
+                    ):
+                        return "real"
+                    return "containers"
+                if raw_tier == "containers":
+                    return "containers"
+            except (OSError, json.JSONDecodeError):
+                pass
+    return "containers"
+
+
+def resolve_goal_for_tier(goal_slug: str, tier: str) -> dict[str, Any]:
+    """Return tier-appropriate title, description, and hosts for a predefined or custom goal."""
+    norm_tier = "real" if str(tier).strip().lower() == "real" else "containers"
+    preset = PREDEFINED_GOALS.get(goal_slug)
+    if not preset:
+        return {
+            "title": goal_slug,
+            "description": f"Accomplish the goal as a first-time user: {goal_slug}",
+            "hosts": list(TIER_HOSTS[norm_tier]),
+        }
+    override = (preset.get("tier_overrides") or {}).get(norm_tier, {})
+    hosts = list(
+        (preset.get("tier_hosts") or {}).get(norm_tier)
+        or preset.get("default_hosts")
+        or TIER_HOSTS[norm_tier]
+    )
+    return {
+        "title": str(override.get("title") or preset["title"]),
+        "description": str(override.get("description") or preset["description"]),
+        "hosts": hosts,
+    }
 
 # Patterns that must never appear in an explorer brief (source-tree leakage).
 SOURCE_LEAK_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
@@ -283,6 +386,146 @@ def build_screenshot_shim_script(
     )
 
 
+def _default_url_reachable(url: str) -> bool:
+    if not url:
+        return False
+    try:
+        with urllib.request.urlopen(url, timeout=5) as resp:
+            return 200 <= getattr(resp, "status", 200) < 300
+    except (OSError, urllib.error.URLError, ValueError):
+        return False
+
+
+def ensure_explore_environment(
+    *,
+    round_dir: Path,
+    tier: str,
+    hosts: list[str],
+    checkout: Path | None,
+    client: Any | None = None,
+    url_reachable_fn: Callable[[str], bool] = _default_url_reachable,
+) -> dict[str, Any]:
+    """Ensure tier hosts are initialized and release manifest URL is live for explorer goals.
+
+    Never tears down hosts or the release server; cleanup happens once after the explorer phase.
+    """
+    norm_tier = "real" if str(tier).strip().lower() == "real" else "containers"
+    effective_client = client if client is not None else HostsClient(HOSTS_DIR)
+
+    explore_root = round_dir.resolve() / "explore"
+    explore_root.mkdir(parents=True, exist_ok=True)
+    env_state_path = explore_root / ".env.json"
+    env_state: dict[str, Any] = {}
+    if env_state_path.is_file():
+        try:
+            loaded = json.loads(env_state_path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                env_state = loaded
+        except (OSError, json.JSONDecodeError):
+            env_state = {}
+
+    missing_hosts: list[str] = []
+    for host in hosts:
+        try:
+            res = effective_client.exec(host, ["true"], timeout=15)
+            if int(res.get("exit_code", 0)) != 0:
+                missing_hosts.append(host)
+        except Exception:  # noqa: BLE001
+            missing_hosts.append(host)
+
+    initialized_hosts = False
+    if missing_hosts:
+        effective_client.init(norm_tier)
+        initialized_hosts = True
+
+    manifest_url = str(env_state.get("manifest_url") or "").strip()
+    install_script_url = str(env_state.get("install_script_url") or "").strip() or None
+    cached_checkout = str(env_state.get("checkout") or "").strip()
+    checkout_str = str(checkout.resolve()) if checkout is not None else ""
+
+    served_release = False
+    need_serve = not (
+        manifest_url
+        and not env_state.get("cleanup_done")
+        and env_state.get("tier") == norm_tier
+        and (not checkout_str or cached_checkout == checkout_str)
+        and url_reachable_fn(manifest_url)
+    )
+    if need_serve and checkout is not None and checkout.is_dir():
+        serve_res = effective_client.serve_release(checkout)
+        manifest_url = str(serve_res.get("manifest_url") or "").strip()
+        install_script_url = (
+            str(serve_res.get("install_script_url") or "").strip()
+            or (manifest_url.rsplit("/", 1)[0] + "/install.sh" if "/" in manifest_url else None)
+        )
+        served_release = True
+
+    updated_state = {
+        "tier": norm_tier,
+        "hosts": list(hosts),
+        "checkout": checkout_str,
+        "manifest_url": manifest_url,
+        "install_script_url": install_script_url,
+        "cleanup_done": False,
+        "updated_at": utc_now(),
+    }
+    env_state_path.write_text(json.dumps(updated_state, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    return {
+        "tier": norm_tier,
+        "missing_hosts": missing_hosts,
+        "initialized_hosts": initialized_hosts,
+        "served_release": served_release,
+        "manifest_url": manifest_url or None,
+        "install_script_url": install_script_url,
+        "env_state_path": str(env_state_path),
+    }
+
+
+def cleanup_explorer_environment(
+    *,
+    round_dir: Path,
+    tier: str | None = None,
+    dry_run: bool = False,
+    client: Any | None = None,
+) -> dict[str, Any]:
+    """Reset explorer hosts and stop release serving after the explorer phase finishes."""
+    resolved_tier = tier or detect_round_tier(round_dir)
+    norm_tier = "real" if str(resolved_tier).strip().lower() == "real" else "containers"
+    explore_root = round_dir.resolve() / "explore"
+    env_state_path = explore_root / ".env.json"
+
+    reset_result: dict[str, Any] | None = None
+    if not dry_run:
+        effective_client = client if client is not None else HostsClient(HOSTS_DIR)
+        reset_result = effective_client.reset(norm_tier)
+
+    if explore_root.is_dir() or env_state_path.is_file():
+        explore_root.mkdir(parents=True, exist_ok=True)
+        env_state: dict[str, Any] = {}
+        if env_state_path.is_file():
+            try:
+                loaded = json.loads(env_state_path.read_text(encoding="utf-8"))
+                if isinstance(loaded, dict):
+                    env_state = loaded
+            except (OSError, json.JSONDecodeError):
+                env_state = {}
+        env_state["tier"] = norm_tier
+        env_state["cleanup_done"] = True
+        env_state["cleaned_at"] = utc_now()
+        env_state_path.write_text(
+            json.dumps(env_state, indent=2, sort_keys=True) + "\n", encoding="utf-8"
+        )
+
+    return {
+        "ok": True,
+        "action": "cleanup",
+        "tier": norm_tier,
+        "round_dir": str(round_dir.resolve()),
+        "dry_run": dry_run,
+        "reset_result": reset_result,
+    }
+
+
 def render_brief_markdown(
     *,
     goal_slug: str,
@@ -297,65 +540,102 @@ def render_brief_markdown(
     findings_path: Path,
     user_docs: list[tuple[str, str]],
     cli_help: dict[str, str],
+    tier: str = "containers",
+    manifest_url: str | None = None,
+    install_script_url: str | None = None,
 ) -> str:
     """Render the self-contained user-only explorer brief markdown."""
     hosts_str = ", ".join(hosts)
+    has_gui_host = any(h in ("thinkbook", "phone") for h in hosts)
     lines: list[str] = [
         f"# New-User Explorer Brief: {goal_title}",
         "",
         f"- **Goal ID**: `{goal_slug}`",
+        f"- **Tier**: `{tier}`",
         f"- **Target hosts**: `{hosts_str}`",
         f"- **Budget**: at most `{budget_steps}` commands or `{budget_minutes}` minutes",
         f"- **Command shim**: `./bin/run-on <host> -- <cmd...>`",
         f"- **Screenshot helper**: `./bin/screenshot <thinkbook|phone> <step-name>.png`",
         f"- **Transcript (auto-recorded)**: `./transcript.jsonl`",
         f"- **Output findings file**: `./findings.json`",
-        "",
-        "## Your Goal",
-        "",
-        goal_description,
-        "",
-        "## Rules (First-Time User Persona)",
-        "",
-        "1. Act strictly like a new user seeing Orbist for the first time.",
-        "2. Use ONLY the public docs below, `--help` output on the hosts, and the desktop/phone UI.",
-        "3. Do NOT inspect any repository source code, internal design notes, or test harness scripts.",
-        "4. Run EVERY host command through the command shim so the transcript records exact inputs and outputs.",
-        "5. Capture a screenshot with the screenshot helper on every visible desktop or phone state change.",
-        "6. Record every stumble, confusing message, dead end, or doc mismatch as a friction item.",
-        "7. Stop as soon as the goal succeeds, you hit a hard blocker, or you reach the budget.",
-        "",
-        "## Required Output (`findings.json`)",
-        "",
-        "Write a single JSON object to the output findings file with this schema:",
-        "",
-        "```json",
-        json.dumps(
-            {
-                "goal": goal_slug,
-                "status": "pass | fail | blocked",
-                "steps_taken": 0,
-                "time_to_goal_s": 0,
-                "transcript": "./transcript.jsonl",
-                "screenshots": [],
-                "friction": [
-                    {
-                        "kind": "ux | bug | docs",
-                        "severity": "high | medium | low",
-                        "title": "Short summary of the stumble or defect",
-                        "what_happened": "Exact observed behavior and error text",
-                        "expected": "Expected user experience (cite spec case ID if known, e.g. N08)",
-                        "evidence": ["./transcript.jsonl#L1"],
-                    }
-                ],
-            },
-            indent=2,
-        ),
-        "```",
-        "",
-        "## CLI `--help` Reference",
-        "",
     ]
+    if manifest_url:
+        lines.append(f"- **Installer manifest URL**: `{manifest_url}`")
+    if install_script_url:
+        lines.append(f"- **Installer script URL**: `{install_script_url}`")
+    lines.extend(
+        [
+            "",
+            "## Your Goal",
+            "",
+            goal_description,
+            "",
+        ]
+    )
+    if manifest_url:
+        installer_url = install_script_url or (
+            manifest_url.rsplit("/", 1)[0] + "/install.sh"
+        )
+        lines.extend(
+            [
+                "## Live Release Installer",
+                "",
+                "A live candidate release manifest is served for this test round. When installing Orbist on a target host, pass `ORBIST_MANIFEST_URL` to the installer:",
+                "",
+                "```sh",
+                f"curl -fsSL {installer_url} | ORBIST_MANIFEST_URL={manifest_url} sh -s -- --yes",
+                "```",
+                "",
+            ]
+        )
+    lines.extend(
+        [
+            "## Rules (First-Time User Persona)",
+            "",
+            "1. Act strictly like a new user seeing Orbist for the first time.",
+            "2. Use ONLY the public docs below, `--help` output on the hosts, and the desktop/phone UI.",
+            "3. Do NOT inspect any repository source code, internal design notes, or test harness scripts.",
+            "4. Run EVERY host command through the command shim so the transcript records exact inputs and outputs.",
+            (
+                "5. Capture a screenshot with the screenshot helper on every visible desktop or phone state change."
+                if has_gui_host
+                else "5. Target hosts are headless containers; screenshots are not required unless a desktop/phone host is targeted."
+            ),
+            "6. Record every stumble, confusing message, dead end, or doc mismatch as a friction item.",
+            "7. Stop as soon as the goal succeeds, you hit a hard blocker, or you reach the budget.",
+            "",
+            "## Required Output (`findings.json`)",
+            "",
+            "Write a single JSON object to the output findings file with this schema:",
+            "",
+            "```json",
+            json.dumps(
+                {
+                    "goal": goal_slug,
+                    "status": "pass | fail | blocked",
+                    "steps_taken": 0,
+                    "time_to_goal_s": 0,
+                    "transcript": "./transcript.jsonl",
+                    "screenshots": [],
+                    "friction": [
+                        {
+                            "kind": "ux | bug | docs",
+                            "severity": "high | medium | low",
+                            "title": "Short summary of the stumble or defect",
+                            "what_happened": "Exact observed behavior and error text",
+                            "expected": "Expected user experience (cite spec case ID if known, e.g. N08)",
+                            "evidence": ["./transcript.jsonl#L1"],
+                        }
+                    ],
+                },
+                indent=2,
+            ),
+            "```",
+            "",
+            "## CLI `--help` Reference",
+            "",
+        ]
+    )
 
     if cli_help:
         for name, output in cli_help.items():
@@ -383,24 +663,44 @@ def prepare_explorer_workspace(
     goal: str,
     round_dir: Path,
     hosts: list[str] | None = None,
+    tier: str | None = None,
     goal_text: str | None = None,
     target_checkout: Path | None = None,
     budget_steps: int = 25,
     budget_minutes: int = 15,
     dry_run: bool = False,
+    ensure_env: bool = False,
+    client: Any | None = None,
+    url_reachable_fn: Callable[[str], bool] = _default_url_reachable,
     hosts_exec: Path = HOSTS_EXEC,
     hosts_screenshot: Path = HOSTS_SCREENSHOT,
 ) -> dict[str, Any]:
     """Create `<round_dir>/explore/<goal>/` with brief, shims, and leak check."""
     goal_slug = sanitize_goal_slug(goal)
-    preset = PREDEFINED_GOALS.get(goal_slug)
-    goal_title = preset["title"] if preset else goal
-    goal_description = goal_text or (preset["description"] if preset else f"Accomplish the goal as a first-time user: {goal}")
-    resolved_hosts = list(hosts) if hosts else list(preset["default_hosts"] if preset else ["c1", "c2", "c3"])
+    resolved_tier = "real" if str(tier or detect_round_tier(round_dir)).strip().lower() == "real" else "containers"
+    resolved_goal = resolve_goal_for_tier(goal_slug, resolved_tier)
+    goal_title = resolved_goal["title"]
+    goal_description = goal_text or resolved_goal["description"]
+    resolved_hosts = list(hosts) if hosts else list(resolved_goal["hosts"])
 
     checkout = discover_target_checkout(explicit=target_checkout, round_dir=round_dir)
     user_docs = collect_user_docs(checkout)
     cli_help = collect_cli_help(checkout)
+
+    env_info: dict[str, Any] = {}
+    manifest_url: str | None = None
+    install_script_url: str | None = None
+    if ensure_env and not dry_run:
+        env_info = ensure_explore_environment(
+            round_dir=round_dir,
+            tier=resolved_tier,
+            hosts=resolved_hosts,
+            checkout=checkout,
+            client=client,
+            url_reachable_fn=url_reachable_fn,
+        )
+        manifest_url = env_info.get("manifest_url")
+        install_script_url = env_info.get("install_script_url")
 
     ws_dir = round_dir.resolve() / "explore" / goal_slug
     bin_dir = ws_dir / "bin"
@@ -425,6 +725,9 @@ def prepare_explorer_workspace(
         findings_path=findings_path,
         user_docs=user_docs,
         cli_help=cli_help,
+        tier=resolved_tier,
+        manifest_url=manifest_url,
+        install_script_url=install_script_url,
     )
 
     leaks = find_source_leaks(brief_text, target_checkout=checkout)
@@ -463,6 +766,7 @@ def prepare_explorer_workspace(
         "ok": True,
         "goal": goal_slug,
         "goal_title": goal_title,
+        "tier": resolved_tier,
         "hosts": resolved_hosts,
         "dry_run": dry_run,
         "budget_steps": budget_steps,
@@ -475,6 +779,9 @@ def prepare_explorer_workspace(
         "transcript_path": str(transcript_path),
         "findings_path": str(findings_path),
         "screenshots_dir": str(screenshots_dir),
+        "manifest_url": manifest_url,
+        "install_script_url": install_script_url,
+        "env_prep": env_info or None,
         "docs_included": [title for title, _ in user_docs],
         "cli_help_included": sorted(cli_help.keys()),
         "leak_check_passed": True,

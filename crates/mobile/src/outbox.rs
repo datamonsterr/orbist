@@ -28,6 +28,8 @@ pub enum Action {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Status {
     Pending,
+    Applied,
+    Refused(Refusal),
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -40,10 +42,13 @@ struct Entry {
 #[derive(Clone, Default, Serialize, Deserialize)]
 struct Cache {
     history: Vec<String>,
+    epoch: u64,
     actions: Vec<Entry>,
 }
 
 pub struct Outbox {
+    workspace: String,
+    device: String,
     directory: File,
     path: PathBuf,
     binding: Vec<u8>,
@@ -82,6 +87,8 @@ impl Outbox {
             Err(e) => return Err(e.into()),
         };
         Ok(Self {
+            workspace: workspace.into(),
+            device: device.into(),
             directory,
             path,
             binding,
@@ -117,6 +124,7 @@ impl Outbox {
     pub fn cache(&mut self, history: Vec<String>) -> Result<()> {
         self.commit(Cache {
             history,
+            epoch: self.data.epoch,
             actions: self.data.actions.clone(),
         })
     }
@@ -128,6 +136,7 @@ impl Outbox {
 
     pub fn queue(&mut self, id: &str, action: Action) -> Result<()> {
         ensure!(valid_id(id), "invalid request id");
+        ensure!(action.valid(), "invalid action");
         if let Some(old) = self.data.actions.iter().find(|entry| entry.id == id) {
             ensure!(old.action == action, "changed submission");
             return Ok(());
@@ -148,5 +157,193 @@ impl Outbox {
             .iter()
             .find(|entry| entry.id == id)
             .map(|entry| entry.status)
+    }
+}
+
+use std::collections::BTreeMap;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Refusal {
+    Expired,
+    Superseded,
+    Unauthorized,
+    Changed,
+}
+
+#[derive(Clone, Default, Serialize, Deserialize)]
+pub struct Grants {
+    pub read_only: bool,
+}
+
+impl Action {
+    fn valid(&self) -> bool {
+        let text = |s: &str| !s.trim().is_empty() && s.len() <= 16384;
+        match self {
+            Self::Ask(message) => text(message),
+            Self::Schedule { id, value, .. } => valid_id(id) && text(value),
+            Self::Decision { id, reply, .. } => valid_id(id) && text(reply),
+        }
+    }
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Authority {
+    workspace: String,
+    epoch: u64,
+    members: BTreeMap<String, Grants>,
+    decisions: BTreeMap<String, (u64, u64)>,
+    schedules: BTreeMap<String, (u64, String)>,
+    receipts: Vec<(String, Entry)>,
+}
+
+impl Authority {
+    pub fn new(workspace: &str, epoch: u64) -> Result<Self> {
+        ensure!(valid_id(workspace), "invalid workspace");
+        Ok(Self {
+            workspace: workspace.into(),
+            epoch,
+            members: BTreeMap::new(),
+            decisions: BTreeMap::new(),
+            schedules: BTreeMap::new(),
+            receipts: Vec::new(),
+        })
+    }
+
+    pub fn promote(&mut self, epoch: u64) -> Result<()> {
+        ensure!(epoch > self.epoch, "stale authority");
+        self.epoch = epoch;
+        Ok(())
+    }
+
+    pub fn enroll(&mut self, device: &str, grants: Grants) -> Result<()> {
+        ensure!(
+            valid_id(device) && !self.members.contains_key(device),
+            "invalid enrollment"
+        );
+        self.members.insert(device.into(), grants);
+        Ok(())
+    }
+
+    pub fn schedule(&mut self, id: &str, revision: u64, value: &str) -> Result<()> {
+        ensure!(
+            valid_id(id)
+                && self
+                    .schedules
+                    .get(id)
+                    .is_none_or(|(old, _)| revision > *old),
+            "invalid schedule revision"
+        );
+        self.schedules.insert(id.into(), (revision, value.into()));
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn schedule_value(&self, id: &str) -> Option<&str> {
+        self.schedules.get(id).map(|(_, value)| value.as_str())
+    }
+
+    pub fn decision(&mut self, id: &str, revision: u64, expires: u64) -> Result<()> {
+        ensure!(
+            valid_id(id)
+                && self
+                    .decisions
+                    .get(id)
+                    .is_none_or(|(old, _)| revision > *old),
+            "invalid decision revision"
+        );
+        self.decisions.insert(id.into(), (revision, expires));
+        Ok(())
+    }
+
+    pub fn applied(&self) -> impl Iterator<Item = (&str, &Action)> {
+        self.receipts
+            .iter()
+            .filter(|(_, e)| e.status == Status::Applied)
+            .map(|(device, e)| (device.as_str(), &e.action))
+    }
+
+    pub fn replay(
+        &mut self,
+        phones: &mut [&mut Outbox],
+        epoch: u64,
+        now: u64,
+        persist: impl FnOnce(&Self) -> Result<()>,
+    ) -> Result<()> {
+        ensure!(self.epoch == epoch, "stale authority");
+        let mut next = self.clone();
+        let mut updates = Vec::new();
+        for phone in phones.iter() {
+            ensure!(
+                phone.workspace == self.workspace && phone.data.epoch <= epoch,
+                "wrong workspace or stale authority"
+            );
+            let mut data = phone.data.clone();
+            data.epoch = epoch;
+            for entry in &mut data.actions {
+                if entry.status == Status::Pending {
+                    next.receive(&phone.device, entry, now);
+                }
+            }
+            updates.push(data);
+        }
+        persist(&next)?;
+        *self = next;
+        for (phone, data) in phones.iter_mut().zip(updates) {
+            phone.commit(data)?;
+        }
+        Ok(())
+    }
+
+    fn receive(&mut self, device: &str, entry: &mut Entry, now: u64) {
+        if self.members.get(device).is_none_or(|grant| grant.read_only) {
+            entry.status = Status::Refused(Refusal::Unauthorized);
+            return;
+        }
+        if let Some((_, old)) = self
+            .receipts
+            .iter()
+            .find(|(owner, e)| owner == device && e.id == entry.id)
+        {
+            entry.status = if old.action == entry.action {
+                old.status
+            } else {
+                Status::Refused(Refusal::Changed)
+            };
+            return;
+        }
+        entry.status = match self.apply(&entry.action, now) {
+            Ok(()) => Status::Applied,
+            Err(reason) => Status::Refused(reason),
+        };
+        self.receipts.push((device.into(), entry.clone()));
+    }
+
+    fn apply(&mut self, action: &Action, now: u64) -> Result<(), Refusal> {
+        match action {
+            Action::Ask(_) => (),
+            Action::Schedule {
+                id,
+                revision,
+                value,
+            } => {
+                let (current, text) = self.schedules.get_mut(id).ok_or(Refusal::Superseded)?;
+                if current != revision {
+                    return Err(Refusal::Superseded);
+                }
+                *current = current.checked_add(1).ok_or(Refusal::Superseded)?;
+                text.clone_from(value);
+            }
+            Action::Decision { id, revision, .. } => {
+                let (current, expires) = self.decisions.get_mut(id).ok_or(Refusal::Superseded)?;
+                if current != revision || *expires == 0 {
+                    return Err(Refusal::Superseded);
+                }
+                if now >= *expires {
+                    return Err(Refusal::Expired);
+                }
+                *expires = 0;
+            }
+        }
+        Ok(())
     }
 }

@@ -59,19 +59,40 @@ fn replay_after_lost_receipt_and_takeover_applies_once() -> Result<()> {
     home.decision("expired", 1, 10)?;
     home.decision("changed", 2, 11)?;
     phone.queue("ask", Action::Ask("review".into()))?;
-    phone.queue("schedule", Action::Schedule { id: "daily".into(), revision: 1, value: "09:00".into() })?;
+    phone.queue(
+        "schedule",
+        Action::Schedule {
+            id: "daily".into(),
+            revision: 1,
+            value: "09:00".into(),
+        },
+    )?;
     for id in ["current", "expired", "changed"] {
-        phone.queue(id, Action::Decision { id: id.into(), revision: 1, reply: "yes".into() })?;
+        phone.queue(
+            id,
+            Action::Decision {
+                id: id.into(),
+                revision: 1,
+                reply: "yes".into(),
+            },
+        )?;
     }
     let mut snapshot = Vec::new();
-    assert!(home.replay(&mut [&mut phone], 1, 10, |next| {
-        snapshot = serde_json::to_vec(next)?;
-        anyhow::bail!("lost acknowledgment")
-    }).is_err());
+    assert!(
+        home.replay(&mut [&mut phone], 1, 10, |next| {
+            snapshot = serde_json::to_vec(next)?;
+            anyhow::bail!("lost acknowledgment")
+        })
+        .is_err()
+    );
     assert_eq!(phone.status("current"), Some(Status::Pending));
     let mut successor: Authority = serde_json::from_slice(&snapshot)?;
     successor.promote(2)?;
-    assert!(successor.replay(&mut [&mut phone], 1, 11, |_| Ok(())).is_err());
+    assert!(
+        successor
+            .replay(&mut [&mut phone], 1, 11, |_| Ok(()))
+            .is_err()
+    );
     successor.replay(&mut [&mut phone], 2, 11, |_| Ok(()))?;
     successor.replay(&mut [&mut phone], 2, 12, |_| Ok(()))?;
     assert_eq!(successor.applied().count(), 3);
@@ -79,7 +100,13 @@ fn replay_after_lost_receipt_and_takeover_applies_once() -> Result<()> {
     for id in ["ask", "schedule", "current"] {
         assert_eq!(phone.status(id), Some(Status::Applied));
     }
-    assert_eq!(phone.status("expired"), Some(Status::Refused(Refusal::Expired)));
-    assert_eq!(phone.status("changed"), Some(Status::Refused(Refusal::Superseded)));
+    assert_eq!(
+        phone.status("expired"),
+        Some(Status::Refused(Refusal::Expired))
+    );
+    assert_eq!(
+        phone.status("changed"),
+        Some(Status::Refused(Refusal::Superseded))
+    );
     Ok(())
 }

@@ -669,3 +669,99 @@ fn retired_power_controls_are_rejected_across_restart() {
         view.revision
     );
 }
+
+fn latest(home: &mut orbist_fleet::Coordinator) -> orbist_engine::health::History {
+    use orbist_engine::{desktop::Journal, health::Device};
+    let node = home.identity().node_key.clone();
+    Device::authorized(&node, std::slice::from_ref(&node))
+        .unwrap()
+        .history(&Journal(home), crate::view::millis() / 1000)
+        .unwrap()
+}
+
+fn pressure_of(home: &mut orbist_fleet::Coordinator) -> (u32, u32) {
+    let history = latest(home);
+    let p = history.samples.last().unwrap().sample.pressure;
+    (p.agents, p.builds)
+}
+
+fn reserve(
+    home: &mut orbist_fleet::Coordinator,
+    task: &str,
+    machine: &str,
+    kind: orbist_engine::execution::WorkKind,
+) {
+    use orbist_engine::{
+        desktop::Journal,
+        execution::{self, Resources, Routed, Urgency},
+    };
+    use orbist_fleet::Durable;
+    let held = Routed {
+        machine: machine.to_owned(),
+        borrowed: Vec::new(),
+        account: None,
+        model: None,
+        reuse_session: false,
+        kind,
+        resources: Resources::default(),
+        urgency: Urgency::Normal,
+        background: false,
+        released: false,
+    };
+    Journal(home)
+        .record(&execution::claim(task, &held).unwrap())
+        .unwrap();
+}
+
+#[test]
+fn a_running_agent_turns_the_local_recommendation_busy() {
+    use orbist_engine::health::Reason;
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = sensed(folder.path());
+    assert_eq!(pressure_of(&mut home), (0, 0));
+    assert_eq!(latest(&mut home).recommendation(), None);
+    service.cloud.sample_health(&mut home, 1);
+    assert_eq!(pressure_of(&mut home), (1, 0));
+    assert_eq!(latest(&mut home).recommendation(), Some(Reason::Busy));
+    let LocalReply::Health(health) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::DeviceHealth(Id::default()),
+    ) else {
+        panic!()
+    };
+    assert_ne!(health.recommendation, "No adjustment recommended");
+    service.cloud.sample_health(&mut home, 0);
+    assert_eq!(latest(&mut home).recommendation(), None);
+}
+
+#[test]
+fn builds_are_counted_apart_from_agents() {
+    use orbist_engine::execution::WorkKind;
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, service) = sensed(folder.path());
+    reserve(&mut home, "build-1", "desk", WorkKind::Build);
+    reserve(&mut home, "build-2", "desk", WorkKind::Build);
+    reserve(&mut home, "elsewhere", "other", WorkKind::Build);
+    service.cloud.sample_health(&mut home, 0);
+    assert_eq!(pressure_of(&mut home), (0, 2));
+    service.cloud.sample_health(&mut home, 3);
+    assert_eq!(pressure_of(&mut home), (3, 2));
+}
+
+#[test]
+fn a_run_that_is_both_reserved_and_live_is_counted_once() {
+    use orbist_engine::execution::{self, WorkKind};
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, service) = sensed(folder.path());
+    // Routing holds the turn the service is also running; routing takes the `max`.
+    reserve(&mut home, "turn", "desk", WorkKind::Agent);
+    service.cloud.sample_health(&mut home, 1);
+    assert_eq!(pressure_of(&mut home), (1, 0));
+    // A held agent that is no longer running is routing's load, not a live one.
+    service.cloud.sample_health(&mut home, 0);
+    assert_eq!(pressure_of(&mut home), (0, 0));
+    execution::release(&mut orbist_engine::desktop::Journal(&mut home), "turn").unwrap();
+    service.cloud.sample_health(&mut home, 1);
+    assert_eq!(pressure_of(&mut home), (1, 0));
+}

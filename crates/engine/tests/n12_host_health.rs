@@ -15,6 +15,7 @@ use orbist_engine::{
     },
     setup::TargetOs,
 };
+use orbist_routing::{Admission, Connection, Slots, Worker};
 use recorded::{Recorded, fixture};
 
 fn linux() -> Recorded {
@@ -83,6 +84,73 @@ fn a_reading_becomes_routing_pressure_with_safe_defaults() {
         (10_893, Some(87), 47)
     );
     assert_eq!(pressure(reading, 0, 0, 0).agent_limit, 1);
+}
+
+fn history(agents: u32, builds: u32) -> health::History {
+    let reading = read_pressure(TargetOs::Linux, &linux()).unwrap();
+    health::History {
+        samples: vec![health::Reading {
+            sample: health::Sample {
+                boot: 1,
+                sequence: 1,
+                observed: 10,
+                revision: 0,
+                session: None,
+                pressure: pressure(reading, 8, agents, builds),
+            },
+            received: 10,
+        }],
+        ..health::History::default()
+    }
+}
+
+/// `agents` and `builds` are what routing already holds for the machine.
+fn constrained(history: &health::History, agents: u32, builds: u32) -> (u32, u32) {
+    let slots = |active| Slots {
+        active,
+        capacity: 8,
+        interactive_reserve: 0,
+    };
+    let mut worker = Worker {
+        permissions: &[],
+        config: None,
+        trusted: true,
+        connection: Connection::Local,
+        agent_slots: slots(agents),
+        build_slots: slots(builds),
+        admission: Admission::UNRESTRICTED,
+        quality: 0,
+    };
+    history.constrain(&mut worker);
+    (worker.agent_slots.active, worker.build_slots.active)
+}
+
+#[test]
+fn a_running_agent_makes_the_host_busy_and_raises_agent_slots() {
+    let idle = history(0, 0);
+    assert_eq!(idle.recommendation(), None);
+    assert_eq!(constrained(&idle, 0, 0), (0, 0));
+    let running = history(1, 0);
+    assert_eq!(running.recommendation(), Some(health::Reason::Busy));
+    assert_eq!(constrained(&running, 0, 0), (1, 0));
+}
+
+#[test]
+fn builds_are_counted_apart_from_agents() {
+    let building = history(0, 2);
+    assert_eq!(building.recommendation(), Some(health::Reason::Busy));
+    assert_eq!(constrained(&building, 0, 0), (0, 2));
+    assert_eq!(constrained(&history(3, 1), 0, 0), (3, 1));
+}
+
+#[test]
+fn live_counts_floor_the_routing_load_and_never_add_to_it() {
+    // The same turn is both held by routing and running here: one agent, not two.
+    assert_eq!(constrained(&history(1, 1), 1, 1), (1, 1));
+    // Routing also knows queued and setup work the live sample cannot see.
+    assert_eq!(constrained(&history(1, 0), 3, 2), (3, 2));
+    // A live process routing has not yet booked still counts.
+    assert_eq!(constrained(&history(2, 0), 1, 0), (2, 0));
 }
 
 fn entry(root: &std::path::Path, name: &str, marks: &[&str]) {

@@ -320,8 +320,8 @@ impl Runtime {
         Ok(view)
     }
 
-    pub(super) fn sample_health(&self, home: &mut Coordinator) {
-        if let Err(reason) = machine::ingest(home, self.host().as_ref()) {
+    pub(super) fn sample_health(&self, home: &mut Coordinator, running_agents: usize) {
+        if let Err(reason) = machine::ingest(home, self.host().as_ref(), running_agents) {
             eprintln!("Cannot record device health. {reason}");
         }
     }

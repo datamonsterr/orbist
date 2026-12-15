@@ -97,7 +97,43 @@ fn boot() -> u64 {
     *BOOT.get_or_init(now)
 }
 
-pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<()> {
+/// Live work on this machine, as reported in the local health sample.
+///
+/// Owner of live counts: this sample owns the processes actually running here.
+/// Agents come from the service's own registry of native turns (`Service::stops`),
+/// which is inserted when a turn starts and removed when it reports done. Builds
+/// come from the unreleased `WorkKind::Build` reservations held for this machine,
+/// the only place builds are registered. The routing merge in
+/// `execution/routing.rs::worker` owns reservations, queued and setup work and
+/// remote observations. The two meet in `Pressure::constrain`, which takes the
+/// `max` of each count and never their sum, so a turn that is both running and
+/// reserved is one agent. Agents and builds are never mixed into one count.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Live {
+    pub(super) agents: u32,
+    pub(super) builds: u32,
+}
+
+pub(super) fn live(home: &mut Coordinator, running_agents: usize) -> Result<Live> {
+    let machine = home.identity().device_name.clone();
+    let builds = orbist_engine::execution::reservations(&Journal(home))
+        .map_err(|_| UNKNOWN)?
+        .iter()
+        .filter(|held| {
+            held.machine == machine && held.kind == orbist_engine::execution::WorkKind::Build
+        })
+        .count();
+    Ok(Live {
+        agents: u32::try_from(running_agents).unwrap_or(u32::MAX),
+        builds: u32::try_from(builds).unwrap_or(u32::MAX),
+    })
+}
+
+pub(super) fn ingest(
+    home: &mut Coordinator,
+    source: &dyn HostSource,
+    running_agents: usize,
+) -> Result<()> {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let local = home.identity().node_key.clone();
     let device = health::Device::authorized(&local, std::slice::from_ref(&local)).ok_or(UNKNOWN)?;
@@ -105,6 +141,7 @@ pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<
     let Ok(reading) = health::host::read_pressure(host_os(), source) else {
         return Ok(());
     };
+    let live = live(home, running_agents)?;
     let cores =
         std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
     let sample = health::Sample {
@@ -113,7 +150,7 @@ pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<
         observed: at,
         revision: 0,
         session: None,
-        pressure: health::host::pressure(reading, cores, 0, 0),
+        pressure: health::host::pressure(reading, cores, live.agents, live.builds),
     };
     device
         .receive(&mut Journal(home), sample, at)

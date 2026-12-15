@@ -128,7 +128,8 @@ impl Service {
         if let Err(error) = desktop::recover_runs(home, setup) {
             eprintln!("cannot recover the runs: {error}");
         } else {
-            cloud.sample_health(home);
+            // No turn can be running before the service starts.
+            cloud.sample_health(home, 0);
         }
         if let Err(error) = adopt_selection(home) {
             eprintln!("cannot carry the selected conversation over: {error}");
@@ -217,7 +218,7 @@ impl Service {
             self.capture(home);
         }
         if self.sampled.elapsed() >= SAMPLE_EVERY {
-            self.cloud.sample_health(home);
+            self.cloud.sample_health(home, self.stops.len());
             self.sampled = Instant::now();
         }
         if self.swept.elapsed() >= SWEEP_EVERY {

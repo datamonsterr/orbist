@@ -23,6 +23,8 @@ def build_exec_argv(host: str, cmd: list[str]) -> tuple[list[str], dict[str, str
         cname = lib.container_name(host)
         remote = lib.shell_join(
             [
+                "sudo",
+                "-n",
                 "docker",
                 "exec",
                 "-u",
@@ -35,24 +37,15 @@ def build_exec_argv(host: str, cmd: list[str]) -> tuple[list[str], dict[str, str
                 *cmd,
             ]
         )
-        return [*lib.ssh_base_args(), lib.SSH_TARGETS["tophost"], remote], None
+        return [*lib.ssh_base_args(), lib.ssh_target("tophost"), remote], None
 
     inner_cmd = lib.shell_join(cmd)
     path_env = f"/home/{lib.TEST_USER}/.local/bin:/usr/local/bin:/usr/bin:/bin"
-    if host == "dat-home":
-        remote = (
-            f"sudo -n -u {shlex.quote(lib.TEST_USER)} -H "
-            f"env PATH={shlex.quote(path_env)} bash -lc {shlex.quote(inner_cmd)}"
-        )
-        return [*lib.ssh_base_args(), lib.SSH_TARGETS["dat-home"], remote], None
-
-    # tophost (root)
     remote = (
-        f"runuser -u {shlex.quote(lib.TEST_USER)} -- "
-        f"env HOME=/home/{lib.TEST_USER} PATH={shlex.quote(path_env)} "
-        f"bash -lc {shlex.quote(inner_cmd)}"
+        f"sudo -n -u {shlex.quote(lib.TEST_USER)} -H "
+        f"env PATH={shlex.quote(path_env)} bash -lc {shlex.quote(inner_cmd)}"
     )
-    return [*lib.ssh_base_args(), lib.SSH_TARGETS["tophost"], remote], None
+    return [*lib.ssh_base_args(), lib.ssh_target(host), remote], None
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -88,10 +81,14 @@ def main(argv: list[str] | None = None) -> None:
     except ValueError as exc:
         lib.fail_json(str(exc))
 
-    if host == "dat-home":
-        ok, err = lib.check_dat_home_sudo()
+    if lib.is_container(host):
+        ok, err = lib.check_sudo("tophost")
         if not ok:
-            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+            lib.fail_json(err, extra={"host": host})
+    elif host != "thinkbook":
+        ok, err = lib.check_sudo(host)
+        if not ok:
+            lib.fail_json(err, extra={"host": host})
 
     argv_run, env = build_exec_argv(host, args.cmd)
     res = lib.run_cmd(argv_run, timeout=args.timeout, env=env)

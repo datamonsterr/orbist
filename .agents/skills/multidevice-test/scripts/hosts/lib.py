@@ -28,20 +28,15 @@ CONTAINERS = ("c1", "c2", "c3")
 REAL_HOSTS = ("thinkbook", "dat-home", "tophost")
 ALL_HOSTS = REAL_HOSTS + CONTAINERS
 
-SSH_TARGETS = {
-    "dat-home": "dat-home",
-    "tophost": "root@103.70.114.167",
+SSH_TARGET_ENV_VARS = {
+    "dat-home": ("MDT_DATHOME_SSH", "dat-home"),
+    "tophost": ("MDT_TOPHOST_SSH", "agent@dat-1"),
 }
 
 PHONE_ADDR_DEFAULT = "100.91.255.106:5555"
 PHONE_OFFLINE_MSG = (
     "Phone is offline or unreachable via adb over Tailscale. "
     "Fix: enable Tailscale on phone; run `adb tcpip 5555` over USB once"
-)
-
-DAT_HOME_SUDO_FIX = (
-    'ssh dat-home "echo \'dat ALL=(ALL) NOPASSWD: ALL\' | '
-    'sudo tee /etc/sudoers.d/dat-nopasswd && sudo chmod 440 /etc/sudoers.d/dat-nopasswd"'
 )
 
 SERVE_HTTPS_PORT = 8443
@@ -259,6 +254,54 @@ def run_cmd(
     }
 
 
+def ssh_target(host: str, extra_env_paths: Iterable[Path] = ()) -> str:
+    if host not in SSH_TARGET_ENV_VARS:
+        raise ValueError(f"Host '{host}' does not have an SSH target")
+    env_var, default = SSH_TARGET_ENV_VARS[host]
+    return load_env_var(env_var, extra_env_paths=extra_env_paths) or default
+
+
+def ssh_user(host: str, extra_env_paths: Iterable[Path] = ()) -> str:
+    target = ssh_target(host, extra_env_paths=extra_env_paths)
+    if "@" in target:
+        return target.split("@", 1)[0]
+    return os.environ.get("USER") or "dat"
+
+
+def sudo_fix_cmd(host: str, extra_env_paths: Iterable[Path] = ()) -> str:
+    target = ssh_target(host, extra_env_paths=extra_env_paths)
+    user = ssh_user(host, extra_env_paths=extra_env_paths)
+    return (
+        f"ssh {target} \"echo '{user} ALL=(ALL) NOPASSWD: ALL' | "
+        f"sudo tee /etc/sudoers.d/{user}-nopasswd && sudo chmod 440 /etc/sudoers.d/{user}-nopasswd\""
+    )
+
+
+def is_ssh_auth_failure(res: dict[str, Any]) -> bool:
+    if res.get("exit_code") != 255:
+        return False
+    combined = f"{res.get('stderr', '')}\n{res.get('stdout', '')}".lower()
+    return "permission denied" in combined and "publickey" in combined
+
+
+def default_ssh_pubkey() -> str:
+    ssh_dir = Path.home() / ".ssh"
+    for name in ("id_ed25519.pub", "id_rsa.pub", "id_ecdsa.pub"):
+        if (ssh_dir / name).is_file():
+            return f"~/.ssh/{name}"
+    return "~/.ssh/id_ed25519.pub"
+
+
+def ssh_auth_fix_msg(host: str, extra_env_paths: Iterable[Path] = ()) -> str:
+    target = ssh_target(host, extra_env_paths=extra_env_paths)
+    user = ssh_user(host, extra_env_paths=extra_env_paths)
+    pubkey = default_ssh_pubkey()
+    return (
+        f"SSH publickey auth failed for {target}. "
+        f"Authorize {pubkey} for {user} on {host} (e.g. ssh-copy-id -i {pubkey} {target})."
+    )
+
+
 def ssh_run(
     host: str,
     remote_cmd: str,
@@ -266,7 +309,7 @@ def ssh_run(
     timeout: int = DEFAULT_SSH_TIMEOUT,
     input_text: str | None = None,
 ) -> dict[str, Any]:
-    target = SSH_TARGETS[host]
+    target = ssh_target(host)
     argv = [*ssh_base_args(), target, remote_cmd]
     return run_cmd(argv, timeout=timeout, input_text=input_text)
 
@@ -277,33 +320,32 @@ def ssh_run_root_script(
     *,
     timeout: int = DEFAULT_CMD_TIMEOUT,
 ) -> dict[str, Any]:
-    """Run a bash script as root on tophost or via `sudo -n` on dat-home."""
-    if host == "tophost":
-        remote = "bash -s"
-    elif host == "dat-home":
-        remote = "sudo -n bash -s"
-    else:
+    """Run a bash script via `sudo -n bash -s` on a remote real host."""
+    if host not in SSH_TARGET_ENV_VARS:
         raise ValueError(f"Host '{host}' does not support remote root scripts")
-    return ssh_run(host, remote, timeout=timeout, input_text=script)
+    return ssh_run(host, "sudo -n bash -s", timeout=timeout, input_text=script)
 
 
-def check_dat_home_sudo() -> tuple[bool, str]:
-    res = ssh_run("dat-home", "sudo -n true", timeout=15)
+def check_sudo(host: str) -> tuple[bool, str]:
+    res = ssh_run(host, "sudo -n true", timeout=15)
     if res["exit_code"] == 0:
         return True, ""
+    if is_ssh_auth_failure(res):
+        return False, ssh_auth_fix_msg(host)
     detail = (res["stderr"] or res["stdout"]).strip()
     return (
         False,
-        f"Passwordless sudo unavailable on dat-home ({detail or 'sudo -n failed'}). "
-        f"Fix with: {DAT_HOME_SUDO_FIX}",
+        f"Passwordless sudo unavailable on {host} ({detail or 'sudo -n failed'}). "
+        f"Fix with: {sudo_fix_cmd(host)}",
     )
 
 
-def load_ts_authkey(extra_env_paths: Iterable[Path] = ()) -> str | None:
-    """Read TS_AUTHKEY from process env or untracked .env without logging it."""
-    val = os.environ.get("TS_AUTHKEY", "").strip()
+def load_env_var(name: str, extra_env_paths: Iterable[Path] = ()) -> str | None:
+    """Read an env var from process env or untracked .env without logging it."""
+    val = os.environ.get(name, "").strip()
     if val:
         return val
+    prefix = f"{name}="
     candidates: list[Path] = [repo_root() / ".env", *extra_env_paths]
     # Also check git common dir parent in case this is a worktree
     git_res = run_cmd(["git", "rev-parse", "--git-common-dir"], timeout=5, cwd=repo_root())
@@ -325,13 +367,18 @@ def load_ts_authkey(extra_env_paths: Iterable[Path] = ()) -> str | None:
                     continue
                 if line.startswith("export "):
                     line = line[len("export "):].strip()
-                if line.startswith("TS_AUTHKEY="):
+                if line.startswith(prefix):
                     parsed = line.split("=", 1)[1].strip().strip('"').strip("'")
                     if parsed:
                         return parsed
         except OSError:
             continue
     return None
+
+
+def load_ts_authkey(extra_env_paths: Iterable[Path] = ()) -> str | None:
+    """Read TS_AUTHKEY from process env or untracked .env without logging it."""
+    return load_env_var("TS_AUTHKEY", extra_env_paths=extra_env_paths)
 
 
 def collect_canaries(extra_canaries: Iterable[str] = ()) -> list[str]:

@@ -317,5 +317,131 @@ class TestEndToEndLocalJsonShapes(unittest.TestCase):
         self.assertFalse(mod._is_offline_error("connected to 100.91.255.106:5555", ""))
 
 
+class TestSshAndSudoHelpers(unittest.TestCase):
+    def test_ssh_target_defaults_and_env_overrides(self) -> None:
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("MDT_TOPHOST_SSH", None)
+            os.environ.pop("MDT_DATHOME_SSH", None)
+            with mock.patch.object(lib, "load_env_var", return_value=None):
+                self.assertEqual(lib.ssh_target("tophost"), "agent@dat-1")
+                self.assertEqual(lib.ssh_target("dat-home"), "dat-home")
+                self.assertEqual(lib.ssh_user("tophost"), "agent")
+
+        with mock.patch.dict(
+            os.environ,
+            {"MDT_TOPHOST_SSH": "ops@dat-1.ts.net", "MDT_DATHOME_SSH": "alice@dat-home"},
+            clear=False,
+        ):
+            self.assertEqual(lib.ssh_target("tophost"), "ops@dat-1.ts.net")
+            self.assertEqual(lib.ssh_user("tophost"), "ops")
+            self.assertEqual(lib.ssh_target("dat-home"), "alice@dat-home")
+            self.assertEqual(lib.ssh_user("dat-home"), "alice")
+
+    def test_ssh_target_reads_dotenv_file(self) -> None:
+        from unittest import mock
+
+        with tempfile.TemporaryDirectory() as tmp:
+            env_file = Path(tmp) / ".env"
+            env_file.write_text(
+                'MDT_TOPHOST_SSH="builder@dat-1"\nexport MDT_DATHOME_SSH=bob@dat-home\n',
+                encoding="utf-8",
+            )
+            with mock.patch.dict(os.environ, {}, clear=False):
+                os.environ.pop("MDT_TOPHOST_SSH", None)
+                os.environ.pop("MDT_DATHOME_SSH", None)
+                self.assertEqual(
+                    lib.ssh_target("tophost", extra_env_paths=[env_file]),
+                    "builder@dat-1",
+                )
+                self.assertEqual(
+                    lib.ssh_target("dat-home", extra_env_paths=[env_file]),
+                    "bob@dat-home",
+                )
+
+    def test_ssh_run_root_script_uses_sudo_for_all_remote_hosts(self) -> None:
+        from unittest import mock
+
+        captured: list[list[str]] = []
+
+        def fake_run_cmd(argv, **kwargs):
+            captured.append(list(argv))
+            return {"exit_code": 0, "stdout": "", "stderr": "", "timed_out": False, "duration_ms": 1}
+
+        with mock.patch.dict(
+            os.environ,
+            {"MDT_TOPHOST_SSH": "agent@dat-1", "MDT_DATHOME_SSH": "dat-home"},
+            clear=False,
+        ):
+            with mock.patch.object(lib, "run_cmd", side_effect=fake_run_cmd):
+                lib.ssh_run_root_script("tophost", "id")
+                lib.ssh_run_root_script("dat-home", "id")
+
+        self.assertEqual(captured[0][-2:], ["agent@dat-1", "sudo -n bash -s"])
+        self.assertEqual(captured[1][-2:], ["dat-home", "sudo -n bash -s"])
+
+    def test_check_sudo_and_publickey_auth_failure(self) -> None:
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"MDT_TOPHOST_SSH": "agent@dat-1"}, clear=False):
+            with mock.patch.object(
+                lib,
+                "ssh_run",
+                return_value={"exit_code": 0, "stdout": "", "stderr": "", "timed_out": False, "duration_ms": 1},
+            ):
+                ok, err = lib.check_sudo("tophost")
+                self.assertTrue(ok)
+                self.assertEqual(err, "")
+
+            with mock.patch.object(
+                lib,
+                "ssh_run",
+                return_value={
+                    "exit_code": 1,
+                    "stdout": "",
+                    "stderr": "sudo: a password is required",
+                    "timed_out": False,
+                    "duration_ms": 1,
+                },
+            ):
+                ok, err = lib.check_sudo("tophost")
+                self.assertFalse(ok)
+                self.assertIn("agent ALL=(ALL) NOPASSWD: ALL", err)
+                self.assertIn("/etc/sudoers.d/agent-nopasswd", err)
+                self.assertIn("ssh agent@dat-1", err)
+
+            with mock.patch.object(
+                lib,
+                "ssh_run",
+                return_value={
+                    "exit_code": 255,
+                    "stdout": "",
+                    "stderr": "agent@dat-1: Permission denied (publickey).",
+                    "timed_out": False,
+                    "duration_ms": 1,
+                },
+            ):
+                ok, err = lib.check_sudo("tophost")
+                self.assertFalse(ok)
+                self.assertIn("Authorize ~/.ssh/", err)
+                self.assertIn("for agent on tophost", err)
+                self.assertIn("agent@dat-1", err)
+
+    def test_exec_build_argv_uses_sudo_and_tailscale_target(self) -> None:
+        from unittest import mock
+
+        mod = load_script_module("exec")
+        with mock.patch.dict(os.environ, {"MDT_TOPHOST_SSH": "agent@dat-1"}, clear=False):
+            argv_top, _ = mod.build_exec_argv("tophost", ["id", "-u"])
+            self.assertEqual(argv_top[-2], "agent@dat-1")
+            self.assertIn("sudo -n -u orbist-test", argv_top[-1])
+            self.assertNotIn("runuser", argv_top[-1])
+
+            argv_c1, _ = mod.build_exec_argv("c1", ["id", "-u"])
+            self.assertEqual(argv_c1[-2], "agent@dat-1")
+            self.assertTrue(argv_c1[-1].startswith("sudo -n docker exec "))
+
+
 if __name__ == "__main__":
     unittest.main()

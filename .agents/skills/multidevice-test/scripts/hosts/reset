@@ -229,10 +229,9 @@ def reset_thinkbook() -> dict[str, Any]:
 
 def reset_remote_real(host: str) -> dict[str, Any]:
     lib.log(f"Resetting remote host {host}")
-    if host == "dat-home":
-        ok, err = lib.check_dat_home_sudo()
-        if not ok:
-            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+    ok, err = lib.check_sudo(host)
+    if not ok:
+        lib.fail_json(err, extra={"host": host})
 
     res = lib.ssh_run_root_script(host, REMOTE_RESET_SCRIPT, timeout=90)
     if res["exit_code"] != 0:
@@ -265,6 +264,9 @@ def reset_remote_real(host: str) -> dict[str, Any]:
 
 def reset_containers(target_host: str | None) -> dict[str, Any]:
     lib.log(f"Resetting containers on tophost (target={target_host or 'all'})")
+    ok, err = lib.check_sudo("tophost")
+    if not ok:
+        lib.fail_json(err, extra={"host": "tophost"})
     container_filter = ""
     if target_host and target_host in lib.CONTAINERS:
         cname = lib.container_name(target_host)

@@ -77,10 +77,9 @@ def init_thinkbook() -> dict[str, Any]:
 
 def init_remote_real(host: str) -> dict[str, Any]:
     lib.log(f"Initializing remote host {host}")
-    if host == "dat-home":
-        ok, err = lib.check_dat_home_sudo()
-        if not ok:
-            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+    ok, err = lib.check_sudo(host)
+    if not ok:
+        lib.fail_json(err, extra={"host": host})
 
     res = lib.ssh_run_root_script(host, REMOTE_REAL_INIT_SCRIPT, timeout=60)
     if res["exit_code"] != 0:
@@ -103,7 +102,7 @@ def init_remote_real(host: str) -> dict[str, Any]:
         if host == "tophost"
         else ["coordinator", "standby", "worker", "witness"]
     )
-    addr = info.get("tailscale_dns") or info.get("tailscale_ip") or lib.SSH_TARGETS[host]
+    addr = info.get("tailscale_dns") or info.get("tailscale_ip") or lib.ssh_target(host)
     return {
         "name": host,
         "addr": addr,
@@ -117,6 +116,9 @@ def init_remote_real(host: str) -> dict[str, Any]:
 
 def init_containers() -> dict[str, Any]:
     lib.log("Initializing container tier on tophost")
+    ok, err = lib.check_sudo("tophost")
+    if not ok:
+        lib.fail_json(err, extra={"host": "tophost"})
     dockerfile_path = lib.docker_dir() / "Dockerfile"
     entrypoint_path = lib.docker_dir() / "entrypoint.sh"
     if not dockerfile_path.is_file() or not entrypoint_path.is_file():

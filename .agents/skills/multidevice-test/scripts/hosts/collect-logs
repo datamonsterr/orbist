@@ -80,10 +80,9 @@ def collect_thinkbook(outdir: Path, canaries: list[str]) -> tuple[list[str], int
 
 
 def collect_remote_real(host: str, outdir: Path, canaries: list[str], lines: int) -> tuple[list[str], int]:
-    if host == "dat-home":
-        ok, err = lib.check_dat_home_sudo()
-        if not ok:
-            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+    ok, err = lib.check_sudo(host)
+    if not ok:
+        lib.fail_json(err, extra={"host": host})
 
     written: list[str] = []
     total_redactions = 0
@@ -125,6 +124,9 @@ fi
 
 
 def collect_container(host: str, outdir: Path, canaries: list[str], lines: int) -> tuple[list[str], int]:
+    ok, err = lib.check_sudo("tophost")
+    if not ok:
+        lib.fail_json(err, extra={"host": host})
     cname = lib.container_name(host)
     written: list[str] = []
     total_redactions = 0

@@ -34,12 +34,16 @@ def _scp_install(host: str, src_dir: Path) -> dict[str, Any]:
         return {"ok": True, "host": host, "mode": "scp", "installed": installed}
 
     if lib.is_container(host):
+        ok, err = lib.check_sudo("tophost")
+        if not ok:
+            lib.fail_json(err, extra={"host": host})
         cname = lib.container_name(host)
-        stage_dir = f"/var/cache/orbist-test-scp-{host}"
-        lib.ssh_run_root_script("tophost", f"mkdir -p {shlex.quote(stage_dir)}", timeout=20)
+        target = lib.ssh_target("tophost")
+        stage_dir = f".cache/orbist-test-scp-{host}"
+        lib.ssh_run("tophost", f"mkdir -p {shlex.quote(stage_dir)}", timeout=20)
         for b in bins:
             scp_res = lib.run_cmd(
-                [*lib.scp_base_args(), str(b), f"{lib.SSH_TARGETS['tophost']}:{stage_dir}/{b.name}"],
+                [*lib.scp_base_args(), str(b), f"{target}:{stage_dir}/{b.name}"],
                 timeout=120,
             )
             if scp_res["exit_code"] != 0:
@@ -49,11 +53,13 @@ def _scp_install(host: str, src_dir: Path) -> dict[str, Any]:
                 )
             copy_script = f"""
 set -euo pipefail
+STAGE_HOME="$(getent passwd "${{SUDO_USER:-{lib.ssh_user('tophost')}}}" | cut -d: -f6)"
+SRC="$STAGE_HOME/{stage_dir}/{b.name}"
 docker exec {shlex.quote(cname)} mkdir -p /home/{lib.TEST_USER}/.local/bin
-docker cp {shlex.quote(stage_dir + '/' + b.name)} {shlex.quote(cname + ':/home/' + lib.TEST_USER + '/.local/bin/' + b.name)}
+docker cp "$SRC" {shlex.quote(cname + ':/home/' + lib.TEST_USER + '/.local/bin/' + b.name)}
 docker exec {shlex.quote(cname)} chown {lib.TEST_USER}:{lib.TEST_USER} /home/{lib.TEST_USER}/.local/bin/{b.name}
 docker exec {shlex.quote(cname)} chmod 755 /home/{lib.TEST_USER}/.local/bin/{b.name}
-rm -f {shlex.quote(stage_dir + '/' + b.name)}
+rm -f "$SRC"
 """
             res = lib.ssh_run_root_script("tophost", copy_script, timeout=60)
             if res["exit_code"] != 0:
@@ -63,13 +69,12 @@ rm -f {shlex.quote(stage_dir + '/' + b.name)}
             installed.append(f"/home/{lib.TEST_USER}/.local/bin/{b.name}")
         return {"ok": True, "host": host, "mode": "scp", "installed": installed}
 
-    if host == "dat-home":
-        ok, err = lib.check_dat_home_sudo()
-        if not ok:
-            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+    ok, err = lib.check_sudo(host)
+    if not ok:
+        lib.fail_json(err, extra={"host": host})
 
-    target = lib.SSH_TARGETS[host]
-    stage_dir = ".cache/orbist-test-scp" if host == "dat-home" else "/var/cache/orbist-test-scp"
+    target = lib.ssh_target(host)
+    stage_dir = ".cache/orbist-test-scp"
     lib.ssh_run(host, f"mkdir -p {shlex.quote(stage_dir)}", timeout=15)
 
     for b in bins:
@@ -81,10 +86,8 @@ rm -f {shlex.quote(stage_dir + '/' + b.name)}
             lib.fail_json(f"scp to {host} failed for {b.name}: {scp_res['stderr'].strip()}")
         move_script = f"""
 set -euo pipefail
-SRC="{stage_dir}/{b.name}"
-if [ "{host}" = "dat-home" ]; then
-    SRC="/home/dat/{stage_dir}/{b.name}"
-fi
+STAGE_HOME="$(getent passwd "${{SUDO_USER:-{lib.ssh_user(host)}}}" | cut -d: -f6)"
+SRC="$STAGE_HOME/{stage_dir}/{b.name}"
 mkdir -p /home/{lib.TEST_USER}/.local/bin
 install -o {lib.TEST_USER} -g {lib.TEST_USER} -m 755 "$SRC" "/home/{lib.TEST_USER}/.local/bin/{b.name}"
 rm -f "$SRC"
@@ -137,25 +140,22 @@ def _manifest_install(
                 input_text=local_script_text,
             )
         else:
-            if host == "dat-home":
-                ok, err = lib.check_dat_home_sudo()
-                if not ok:
-                    lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+            ssh_host = "tophost" if lib.is_container(host) else host
+            ok, err = lib.check_sudo(ssh_host)
+            if not ok:
+                lib.fail_json(err, extra={"host": host})
             inner = f"ORBIST_MANIFEST_URL={shlex.quote(manifest_url)} sh -s -- {flags_str}"
             if lib.is_container(host):
                 cname = lib.container_name(host)
                 remote = (
-                    f"docker exec -i -u {lib.TEST_USER} -e HOME=/home/{lib.TEST_USER} "
+                    f"sudo -n docker exec -i -u {lib.TEST_USER} -e HOME=/home/{lib.TEST_USER} "
                     f"-e ORBIST_MANIFEST_URL={shlex.quote(manifest_url)} "
                     f"{shlex.quote(cname)} sh -s -- {flags_str}"
                 )
                 res = lib.ssh_run("tophost", remote, timeout=180, input_text=local_script_text)
-            elif host == "dat-home":
-                remote = f"sudo -n -u {lib.TEST_USER} -H sh -c {shlex.quote(inner)}"
-                res = lib.ssh_run("dat-home", remote, timeout=180, input_text=local_script_text)
             else:
-                remote = f"runuser -u {lib.TEST_USER} -- sh -c {shlex.quote(inner)}"
-                res = lib.ssh_run("tophost", remote, timeout=180, input_text=local_script_text)
+                remote = f"sudo -n -u {lib.TEST_USER} -H sh -c {shlex.quote(inner)}"
+                res = lib.ssh_run(host, remote, timeout=180, input_text=local_script_text)
     else:
         # Real one-liner fetching install.sh alongside update-manifest.json over HTTPS
         base_url = manifest_url.rsplit("/", 1)[0]
@@ -170,21 +170,21 @@ def _manifest_install(
             env["ORBIST_MANIFEST_URL"] = manifest_url
             res = lib.run_cmd(["sh", "-c", one_liner], timeout=180, env=env)
         elif lib.is_container(host):
+            ok, err = lib.check_sudo("tophost")
+            if not ok:
+                lib.fail_json(err, extra={"host": host})
             cname = lib.container_name(host)
             remote = (
-                f"docker exec -u {lib.TEST_USER} -e HOME=/home/{lib.TEST_USER} "
+                f"sudo -n docker exec -u {lib.TEST_USER} -e HOME=/home/{lib.TEST_USER} "
                 f"{shlex.quote(cname)} sh -c {shlex.quote(one_liner)}"
             )
             res = lib.ssh_run("tophost", remote, timeout=180)
-        elif host == "dat-home":
-            ok, err = lib.check_dat_home_sudo()
-            if not ok:
-                lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
-            remote = f"sudo -n -u {lib.TEST_USER} -H sh -c {shlex.quote(one_liner)}"
-            res = lib.ssh_run("dat-home", remote, timeout=180)
         else:
-            remote = f"runuser -u {lib.TEST_USER} -- sh -c {shlex.quote(one_liner)}"
-            res = lib.ssh_run("tophost", remote, timeout=180)
+            ok, err = lib.check_sudo(host)
+            if not ok:
+                lib.fail_json(err, extra={"host": host})
+            remote = f"sudo -n -u {lib.TEST_USER} -H sh -c {shlex.quote(one_liner)}"
+            res = lib.ssh_run(host, remote, timeout=180)
 
     if res["exit_code"] != 0:
         lib.fail_json(

@@ -62,6 +62,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
 
 
 def _apply_container_fault(host: str, action: str, value: str | None, ttl: int) -> dict[str, Any]:
+    ok, err = lib.check_sudo("tophost")
+    if not ok:
+        lib.fail_json(err, extra={"host": host})
     cname = lib.container_name(host)
     unit = f"orbist-test-netfault-{host}"
     nft_rules = ""
@@ -137,10 +140,9 @@ def _apply_real_fault(host: str, action: str, value: str | None, ttl: int) -> di
             "Direct nftables/tc netfault on local thinkbook is not supported without root; "
             "run netfault on dat-home, tophost, or containers c1..c3."
         )
-    if host == "dat-home":
-        ok, err = lib.check_dat_home_sudo()
-        if not ok:
-            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+    ok, err = lib.check_sudo(host)
+    if not ok:
+        lib.fail_json(err, extra={"host": host})
 
     # Query orbist-test uid on remote host
     uid_res = lib.ssh_run_root_script(host, f"id -u {lib.TEST_USER}", timeout=15)

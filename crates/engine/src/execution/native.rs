@@ -793,7 +793,12 @@ impl Process {
         })
     }
 
-    pub(crate) fn stop_on(&mut self, stop: Arc<AtomicBool>) {
+    #[must_use]
+    pub fn id(&self) -> u32 {
+        self.child.id()
+    }
+
+    pub fn stop_on(&mut self, stop: Arc<AtomicBool>) {
         self.stop = stop;
     }
 }

@@ -9,6 +9,7 @@ use windows as platform;
 
 use std::{io, path::Path};
 
+use crate::service::cloud::Caller;
 use orbist_protocol::{LocalReply, LocalRequest, LocalView};
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt},
@@ -18,7 +19,7 @@ use tokio::{
 const LIMIT: usize = 16 << 20;
 const QUEUE: usize = 16;
 
-pub(crate) type Call = (LocalRequest, oneshot::Sender<LocalReply>);
+pub(crate) type Call = (LocalRequest, oneshot::Sender<LocalReply>, Caller);
 
 pub(crate) async fn write<T: serde::Serialize>(
     stream: &mut (impl AsyncWrite + Unpin),
@@ -104,7 +105,7 @@ async fn serve(
             }
         }
         let (reply, replied) = oneshot::channel();
-        if calls.send((request, reply)).await.is_err() {
+        if calls.send((request, reply, Caller::owner())).await.is_err() {
             return;
         }
         let Ok(reply) = replied.await else {

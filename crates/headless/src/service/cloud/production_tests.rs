@@ -528,3 +528,93 @@ async fn stock_service_signs_in_syncs_retries_and_restores_against_a_fake_remote
     assert!(path.join("personal-cloud/restored-workspace").exists());
     drop(service);
 }
+
+#[test]
+fn caller_roles_limit_personal_cloud_requests() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open(folder.path()).unwrap();
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let view = current(&service);
+    let phone = Caller::remote("phone-fingerprint", orbist_protocol::Role::Phone);
+    let desktop = Caller::remote("desktop-fingerprint", orbist_protocol::Role::Worker);
+    let restore = LocalRequest::ConfirmRestore(Change::new(&view, Id::default()));
+    let migrate = LocalRequest::ResumeMove(Change::new(&view, Id::default()));
+    let sign = LocalRequest::SignIn(Change::new(&view, SignInChoice::Skip));
+    let revoke = LocalRequest::RevokeDevice(Change::new(&view, Id::default()));
+    for caller in [&phone, &desktop] {
+        for request in [&restore, &migrate, &sign, &revoke] {
+            let keyed = request.clone().keyed("denied".into());
+            for asked in [request, &keyed] {
+                let reply = service
+                    .cloud
+                    .handle(&mut home, asked, folder.path(), caller);
+                assert_eq!(
+                    reply,
+                    Reply::Refused {
+                        reason: REFUSED.into()
+                    }
+                );
+            }
+        }
+    }
+    let status = LocalRequest::CloudStatus(Id::default());
+    let reply = service
+        .cloud
+        .handle(&mut home, &status, folder.path(), &phone);
+    assert_eq!(
+        reply,
+        Reply::Refused {
+            reason: REFUSED.into()
+        }
+    );
+    let Reply::Cloud(seen) = service
+        .cloud
+        .handle(&mut home, &status, folder.path(), &desktop)
+    else {
+        panic!()
+    };
+    assert_eq!(seen.proof, None);
+    let health = LocalRequest::DeviceHealth(Id::default());
+    let reply = service
+        .cloud
+        .handle(&mut home, &health, folder.path(), &phone);
+    assert!(!matches!(&reply, Reply::Refused { reason } if reason == REFUSED));
+    let no_receipt = home
+        .records(orbist_store::Scope::Engine)
+        .unwrap()
+        .iter()
+        .any(|r| r.key.ends_with("/denied"));
+    assert!(!no_receipt);
+}
+
+#[test]
+fn two_callers_do_not_share_operation_keys() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open(folder.path()).unwrap();
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let view = current(&service);
+    let a = Caller::remote("desktop-a", orbist_protocol::Role::Worker);
+    let b = Caller::remote("desktop-b", orbist_protocol::Role::Coordinator);
+    assert_ne!(a, b);
+    let retry = LocalRequest::RetrySync(Change::new(&view, Destination::default()))
+        .keyed("same".into());
+    let first = service.cloud.handle(&mut home, &retry, folder.path(), &a);
+    let view = service.cloud.read(&mut home).unwrap();
+    let retry_b = LocalRequest::RetrySync(Change::new(&view, Destination::default()))
+        .keyed("same".into());
+    let second = service.cloud.handle(&mut home, &retry_b, folder.path(), &b);
+    assert!(
+        matches!(first, Reply::Sync(_)) && matches!(second, Reply::Sync(_)),
+        "{first:?} {second:?}"
+    );
+    let keys: Vec<_> = home
+        .records(orbist_store::Scope::Engine)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.key)
+        .filter(|k| k.ends_with("/same"))
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert_ne!(keys[0], keys[1]);
+    assert!(keys.iter().all(|k| k.starts_with("personal-cloud/desktop-")));
+}

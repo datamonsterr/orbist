@@ -26,7 +26,7 @@ use orbist_fleet::{Coordinator, HomeMove, ReplicaError};
 use orbist_protocol::{
     Capture, Command, LocalReply, LocalRequest, LocalView, PhoneMove, PhoneProject, PhoneRefusal,
     PhoneReply, PhoneRequest, PhoneSystem, PhoneTask, PhoneView, Photo, PushRegistration,
-    RequestId,
+    RequestId, Role,
 };
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,10 @@ use tokio::sync::{mpsc, oneshot};
 pub(crate) use listen::Whois;
 pub(crate) use relay::{Hosted, relay_url};
 
-use crate::{service::Service, view};
+use crate::{
+    service::{Service, cloud::Caller},
+    view,
+};
 
 pub(crate) type Job = Box<dyn FnOnce(&mut Coordinator, &mut Service) + Send>;
 
@@ -517,7 +520,7 @@ pub(crate) fn serve(
                 key: format!("phone-{pin}-{key}"),
                 request: Box::new(request),
             };
-            service.handle(home, request, reply);
+            service.handle_as(home, request, reply, &Caller::remote(pin, Role::Phone));
             match answered.try_recv() {
                 Ok(LocalReply::Done) => PhoneReply::Done,
                 Ok(LocalReply::Accepted { task }) => PhoneReply::Accepted { task },

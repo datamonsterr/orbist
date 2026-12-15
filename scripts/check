@@ -137,6 +137,7 @@ run_check 'Installer behaviour' python3 scripts/install_test.py
 run_check 'Release packaging' python3 scripts/package_test.py
 run_check 'Rust format' cargo fmt --all --check
 run_check 'Rust comments' cargo --locked xtask no-comments
+run_check 'Debug trace coverage' cargo --locked xtask trace-coverage
 run_check 'Scenario coverage' cargo --locked xtask scenarios --require-all --no-pending
 run_check 'Engine plan' cargo --locked xtask engine-plan
 run_check 'Visual verdicts' cargo --locked xtask verdicts

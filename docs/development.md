@@ -6,13 +6,15 @@ Use Git, Bash, Python 3 and rustup. Cargo reads [the toolchain pin](../rust-tool
 
 ## Debug trace coverage
 
-Run `CHECK_BASE=origin/main cargo --locked xtask trace-coverage` to check a branch. Both `scripts/check --quick` and CI run this check. It compares new and changed function bodies under `crates/*/src` with the base revision, including methods, default trait implementations and untracked Rust files. Tests, simulations, the trace recorder and xtask are outside this check.
+Run `CHECK_BASE=origin/main cargo --locked xtask trace-coverage` to check a branch. Both `scripts/check --quick` and CI enforce the rule. Without `CHECK_BASE`, the check uses the common ancestor of `HEAD` and `origin/main`, or `HEAD` when the remote branch is unavailable.
 
-Use `orbist_trace::event!("run.queued", "task": task)` at the transition. Record safe identifiers and outcomes. Exclude credentials, unsent text, environment values and raw tool or network payloads.
+The check compares Rust function bodies under `crates/*/src`, including methods, default trait implementations and untracked files. Tests, simulations, the trace recorder and xtask are outside this check.
 
-For a helper, a frequent poll or a sensitive operation, give a specific reason in that function, for example `orbist_trace::skip!("The caller records the result after commit")`. A skip emits nothing. A trace in another function or a test provides no coverage.
+Use `orbist_trace::event!("run.queued", "task": task)` at the transition. Use the full path and a literal dotted event name. Record safe identifiers and outcomes. Exclude credentials, unsent text, environment values and raw tool or network payloads. The desktop bridge uses `orbist_trace::record` to forward existing events.
 
-Handle new service operations explicitly in the [request and reply policy](../crates/headless/src/service/trace.rs). Keep matches exhaustive so new variants require a choice. Test the real event fields and confirm prohibited data stays out of the recording.
+For a helper, frequent poll or sensitive operation, give a specific reason in that function, for example `orbist_trace::skip!("The caller records the result after commit")`. A skip emits nothing. Blank reasons, placeholders and traces in another function or a test fail the check. When a crate first uses these macros, add `orbist-trace = { path = "../trace" }` to its dependencies.
+
+Handle new operations explicitly in the [service](../crates/headless/src/service/trace.rs) and [phone](../crates/headless/src/phone/mod.rs) matches. Keep them exhaustive so new variants require a choice. The syntax check cannot prove which branches run or what data reaches the trace. Test the actual events and confirm prohibited data stays out of the recording.
 
 ## Orca and SO
 

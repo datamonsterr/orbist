@@ -694,8 +694,10 @@ fn trace_coverage_rejects_fake_markers_and_unexplained_skips() {
         fn test_stmt() { #[cfg(test)] orbist_trace::event!("test.fake"); }
         fn test_cond() { if cfg!(test) { orbist_trace::event!("test.fake"); } }
         fn dead() { if false { orbist_trace::event!("test.fake"); } }
+        fn dead_else() { if true {} else { orbist_trace::event!("test.fake"); } }
         fn blank() { orbist_trace::skip!("  "); }
         fn placeholder() { orbist_trace::skip!("TODO: decide later"); }
+        fn mixed() { orbist_trace::event!("worker.poll"); orbist_trace::skip!("TBD!"); }
         fn dynamic() { orbist_trace::skip!(reason); }
         fn unnamed() { orbist_trace::event!(""); }
         fn invalid() { orbist_trace::record("incomplete.call"); }
@@ -714,8 +716,10 @@ fn trace_coverage_rejects_fake_markers_and_unexplained_skips() {
         "test_stmt",
         "test_cond",
         "dead",
+        "dead_else",
         "blank",
         "placeholder",
+        "mixed",
         "dynamic",
         "unnamed",
         "invalid",
@@ -724,6 +728,11 @@ fn trace_coverage_rejects_fake_markers_and_unexplained_skips() {
     }
     assert!(!log.contains("adjacent") && !log.contains("inner"), "{log}");
     assert!(log.contains("orbist_trace::skip!"), "{log}");
+    assert!(
+        log.contains("blank: skip! requires a specific reason"),
+        "{log}"
+    );
+    assert!(log.contains("unnamed: event! requires a dotted"), "{log}");
 }
 
 #[test]

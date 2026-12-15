@@ -104,8 +104,8 @@ pub(super) fn check(root: &Path) -> Result<bool, String> {
         }
         let mut after = Functions::default();
         after.read(path, &super::read_text(&file)?)?;
-        for (name, _) in after.uncovered.difference(&before.uncovered) {
-            eprintln!("{path}: {name}: missing or invalid debug trace decision");
+        for (name, _, reason) in after.uncovered.difference(&before.uncovered) {
+            eprintln!("{path}: {name}: {reason}");
             clean = false;
         }
     }
@@ -137,8 +137,14 @@ fn test_module(path: &Path) -> Result<bool, String> {
             .filter(|source| source.is_file() && *source != path)
         {
             let text = super::read_text(source)?;
-            if text.contains(name) && syn::parse_file(&text).map_err(|error| format!("{}: {error}", source.display()))?
-                .items.iter().any(|item| matches!(item, Item::Mod(m) if m.ident == name && m.content.is_none() && tests(&m.attrs))) {
+            if !text.contains("cfg") || !text.contains(name) {
+                continue;
+            }
+            let file =
+                syn::parse_file(&text).map_err(|error| format!("{}: {error}", source.display()))?;
+            if file.items.iter().any(|item| {
+                matches!(item, Item::Mod(m) if m.ident == name && m.content.is_none() && tests(&m.attrs))
+            }) {
                 return Ok(true);
             }
         }
@@ -175,7 +181,7 @@ fn test_cfg(meta: &Meta) -> bool {
 #[derive(Default)]
 struct Functions {
     scope: Vec<String>,
-    uncovered: BTreeSet<(String, String)>,
+    uncovered: BTreeSet<(String, String, &'static str)>,
 }
 
 impl Functions {
@@ -196,14 +202,22 @@ impl Functions {
         self.visit_block_mut(block);
         let mut decision = Decision::default();
         decision.visit_block(block);
-        if !decision.found || decision.invalid {
+        if let Some(reason) = decision
+            .error
+            .or((!decision.found).then_some("missing debug trace decision"))
+        {
             let body = block
                 .stmts
                 .iter()
-                .filter(|s| !matches!(s, Stmt::Item(_)))
+                .filter(|s| {
+                    !matches!(
+                        s,
+                        Stmt::Item(Item::Fn(_) | Item::Impl(_) | Item::Mod(_) | Item::Trait(_))
+                    )
+                })
                 .map(|s| s.to_token_stream().to_string())
                 .collect::<String>();
-            self.uncovered.insert((self.scope.join("::"), body));
+            self.uncovered.insert((self.scope.join("::"), body, reason));
         }
         self.scope.pop();
     }
@@ -262,7 +276,7 @@ impl VisitMut for Functions {
 #[derive(Default)]
 struct Decision {
     found: bool,
-    invalid: bool,
+    error: Option<&'static str>,
     excluded: bool,
 }
 
@@ -296,19 +310,19 @@ impl<'a> Visit<'a> for Decision {
         if tests(&expr.attrs) {
             return;
         }
-        let dead = match &*expr.cond {
-            Expr::Lit(lit) => matches!(&lit.lit, syn::Lit::Bool(b) if !b.value),
-            Expr::Macro(m) if m.mac.path.is_ident("cfg") => {
-                m.mac.parse_body::<Meta>().is_ok_and(|meta| test_cfg(&meta))
+        match &*expr.cond {
+            Expr::Lit(lit) if matches!(&lit.lit, syn::Lit::Bool(b) if b.value) => {
+                self.visit_block(&expr.then_branch);
+                return;
             }
-            _ => false,
-        };
-        if dead {
-            if let Some((_, other)) = &expr.else_branch {
-                self.visit_expr(other);
-            }
-        } else {
-            visit::visit_expr_if(self, expr);
+            Expr::Lit(lit) if matches!(lit.lit, syn::Lit::Bool(_)) => {}
+            Expr::Macro(m)
+                if m.mac.path.is_ident("cfg")
+                    && m.mac.parse_body::<Meta>().is_ok_and(|meta| test_cfg(&meta)) => {}
+            _ => return visit::visit_expr_if(self, expr),
+        }
+        if let Some((_, other)) = &expr.else_branch {
+            self.visit_expr(other);
         }
     }
 
@@ -320,7 +334,9 @@ impl<'a> Visit<'a> for Decision {
             && trace_path(&p.path, "record")
         {
             self.found = true;
-            self.invalid |= call.args.len() != 2;
+            if call.args.len() != 2 {
+                self.error = Some("orbist_trace::record requires an event name and fields");
+            }
         }
         visit::visit_expr_call(self, call);
     }
@@ -352,15 +368,26 @@ impl<'a> Visit<'a> for Decision {
                                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
                     }))
             } else {
-                let reason = name.trim().to_ascii_lowercase();
+                let reason = name
+                    .trim_matches(|c: char| !c.is_alphanumeric())
+                    .to_ascii_lowercase();
                 Ok(reason.chars().any(char::is_alphabetic)
-                    && !matches!(reason.as_str(), "skip" | "none" | "placeholder")
                     && !matches!(
-                        reason.split([' ', ':', '.']).next(),
-                        Some("todo" | "tbd" | "fixme" | "n/a")
+                        reason.as_str(),
+                        "skip" | "none" | "placeholder" | "n/a" | "not applicable"
+                    )
+                    && !matches!(
+                        reason.split(|c: char| !c.is_alphanumeric()).next(),
+                        Some("todo" | "tbd" | "fixme")
                     ))
             }
         });
-        self.invalid |= !matches!(valid, Ok(true));
+        if !matches!(valid, Ok(true)) {
+            self.error = Some(if event {
+                "event! requires a dotted string literal and named fields"
+            } else {
+                "skip! requires a specific reason in a string literal"
+            });
+        }
     }
 }

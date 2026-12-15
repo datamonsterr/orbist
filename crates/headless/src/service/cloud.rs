@@ -312,8 +312,14 @@ impl Runtime {
                 view.sync.retry_at = state.retry_at;
             }
         }
-        machine::refresh(home, &mut view, self.host().as_ref())?;
+        machine::refresh(home, &mut view)?;
         Ok(view)
+    }
+
+    pub(super) fn sample_health(&self, home: &mut Coordinator) {
+        if let Err(reason) = machine::ingest(home, self.host().as_ref()) {
+            eprintln!("Cannot record device health. {reason}");
+        }
     }
 
     pub(super) fn host(

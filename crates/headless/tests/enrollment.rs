@@ -265,7 +265,9 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
     drop(home);
     let [spare, third] = followers;
     assert!(generation(&spare, "leading") > 1);
-    assert_eq!(spare.line_starting("session box: "), "ok");
+    for _ in 0..2 {
+        assert_eq!(spare.line_starting("session box: "), "ok");
+    }
     drop((worker, third));
     fs::remove_dir_all(&dir).ok();
 }

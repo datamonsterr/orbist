@@ -8,10 +8,13 @@ unset FMT_STATUS HOLD CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY CHECK_BASE GIT_DIR G
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=
 mkdir -p "$TMP_CHECK/main/scripts"
 cp "$(dirname "$0")/check" "$TMP_CHECK/main/scripts/"
+mkdir -p "$TMP_CHECK/main/.agents/skills/multidevice-test" "$TMP_CHECK/main/.claude/skills"
+touch "$TMP_CHECK/main/.agents/skills/multidevice-test/SKILL.md"
+ln -s ../../.agents/skills/multidevice-test "$TMP_CHECK/main/.claude/skills/multidevice-test"
 cd "$TMP_CHECK"
 git init -q main
 git -C main config grep.threads 1
-git -C main add scripts/check
+git -C main add scripts/check .agents .claude
 git -C main -c user.name=Test -c user.email=test@example.org commit -qm fixture
 
 cat > stub <<'STUB'
@@ -50,7 +53,7 @@ called cargo test --locked --workspace --no-fail-fast
 CALLS
 check=main/scripts/check
 "$check" > full
-grep -qx '0 of 18 checks failed.' full
+grep -qx '0 of 19 checks failed.' full
 diff -u expected <(grep '^called ' full)
 mkdir unlocked
 ln -s "$(type -P false)" unlocked/flock
@@ -58,7 +61,7 @@ PATH="$PWD/unlocked:$PATH" CI=true "$check" > ci
 diff -u expected <(grep '^called ' ci)
 PATH="$PWD/unlocked:$PATH" "$check" --quick > quick
 grep -q 'Quick checks only' quick
-grep -qx '0 of 16 checks failed.' quick
+grep -qx '0 of 17 checks failed.' quick
 diff -u <(sed '/^called cargo clippy/,$d' expected) <(grep '^called ' quick)
 
 reject() {
@@ -74,8 +77,14 @@ reject --quick extra
 if FMT_STATUS=7 "$check" > failed 2>&1; then exit 1; fi
 sed '/^called cargo --locked xtask no-comments/,$d' failed > early
 grep -qxE 'FAIL Rust format \(exit 7\) \[[0-9]+s\]' early
-grep -qx '1 of 18 checks failed.' failed
+grep -qx '1 of 19 checks failed.' failed
 diff -u expected <(grep '^called ' failed)
+
+mv main/.agents/skills/multidevice-test/SKILL.md unresolved
+if "$check" > dangling 2>&1; then exit 1; fi
+grep -q 'Skill symlink does not resolve to SKILL.md' dangling
+grep -qx '1 of 19 checks failed.' dangling
+mv unresolved main/.agents/skills/multidevice-test/SKILL.md
 
 wait_for() {
     for ((i=0; i<200; i++)); do
@@ -98,5 +107,5 @@ if command -v flock >/dev/null; then
     echo go 1<>release
     wait "$first"
     wait "$second"
-    grep -qx '0 of 18 checks failed.' second
+    grep -qx '0 of 19 checks failed.' second
 fi

@@ -297,6 +297,10 @@ pub fn select_channel(
     channel: ReleaseChannel,
 ) -> Result<(), UpdateError> {
     let mut machine = load(journal, name)?;
+    if machine.selected != channel && machine.phase == Phase::Available {
+        machine.phase = Phase::Idle;
+        machine.status.clear();
+    }
     machine.selected = channel;
     save(journal, name, &machine)
 }

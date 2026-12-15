@@ -403,7 +403,7 @@ class AutopilotTests(unittest.TestCase):
             self.assertEqual(run["kind"], "run")
             self.assertEqual(run["depends_on"], [] if run is first else [report["name"]])
             cmd = run["cmd"]
-            self.assertEqual(cmd[:7], [str(SCRIPTS_DIR / "run-round"), "--pr", number,
+            self.assertEqual(cmd[:9], [str(SCRIPTS_DIR / "run-round"), "--artifacts", "ci", "--pr", number,
                                       "--rerun-failed", str(self.round_dir), "--only", only])
             slug = cmd[cmd.index("--round-id") + 1]
             self.assertRegex(slug, r"^[a-z0-9-]+$")

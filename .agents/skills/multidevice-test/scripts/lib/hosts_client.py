@@ -136,8 +136,13 @@ class HostsClient:
     def init(self, tier: str, host: str | None = None) -> dict[str, Any]:
         return self._invoke("init", [tier, "--host", host] if host else [tier], timeout=180)
 
-    def serve_release(self, target_checkout: Path) -> dict[str, Any]:
-        return self._invoke("serve-release", [str(target_checkout)], timeout=180)
+    def serve_release(
+        self, target_checkout: Path, *, from_dir: Path | None = None
+    ) -> dict[str, Any]:
+        args = [str(target_checkout)]
+        if from_dir is not None:
+            args.extend(["--from-dir", str(from_dir)])
+        return self._invoke("serve-release", args, timeout=180)
 
     def install(
         self, host: str, manifest_url: str, scp_dir: Path | None = None

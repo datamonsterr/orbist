@@ -28,8 +28,9 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
 2. **Run Scripted Round**:
    ```bash
    .agents/skills/multidevice-test/scripts/run-round --pr <N>
-   # or --branch <B> [--tier containers|real|both] [--partial] [--only J01,J01b] [--dry-run]
+   # or --branch <B> [--tier containers|real|both] [--artifacts ci|local] [--partial] [--only J01,J01b] [--dry-run]
    ```
+   `--artifacts` defaults to `ci` (GitHub Actions `release.yml` dry run, skipping the local release cargo build) for `--tier real` and autopilot `verify-fix` reruns, and `local` for containers, both tiers together, desktop-only runs, `--source` and `--scp`. The runner polls every 20 seconds for up to 25 minutes, verifies the checkout SHA and records the run URL and archive digests. Dispatch permission errors trigger a warning and a recorded local fallback. Use `--scp` only with local artifacts.
 
    For the desktop walk alone, run `scripts/run-round --branch <B> --tier real --only J12`
    on thinkbook. This uses only the isolated thinkbook home, builds the snapshot binary

@@ -543,7 +543,7 @@ def _verification_actions(
                 "kind": "run",
                 "name": name,
                 "cmd": [
-                    str(SCRIPTS_DIR / "run-round"), "--pr", number,
+                    str(SCRIPTS_DIR / "run-round"), "--artifacts", "ci", "--pr", number,
                     "--rerun-failed", str(round_dir), "--only", ",".join(journeys),
                     "--round-id", slug, "--tier", str(round_data.get("tier") or "both"),
                     *(["--partial"] if round_data.get("partial") else []),

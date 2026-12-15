@@ -104,6 +104,9 @@ class DesktopTests(unittest.TestCase):
                 self.assertEqual(argv[3:], ["--mode", "live"])
                 out = argv[2]
             Path(out).write_bytes(b"\x89PNG\r\n\x1a\n" + bytes(4) + b"IEND" + bytes(4))
+            if argv[1] == "thinkbook":
+                from lib.capture_metadata import mark_window
+                mark_window(Path(out))
             return {"exit_code": 0}
 
         client.exec.side_effect = execute
@@ -156,7 +159,8 @@ class DesktopTests(unittest.TestCase):
             journey, = data["journeys"]
             self.assertEqual(journey["status"], "pass")
             images = [link for s in journey["steps"] for link in s["links"] if link.startswith("![")]
-            self.assertEqual(len(images), 4)
+            self.assertEqual(len(images), 1)
+            self.assertIn("j12-live.png", images[0])
             self.assertTrue(all("mdt-evidence" in link for link in images))
             from lib.reporting import build_report_plan
             data["findings"] = [{"kind": "ux", "case": "I02", "journey_id": "J12",
@@ -186,8 +190,8 @@ class DesktopTests(unittest.TestCase):
             root = Path(tmp)
             (root / "hypr/session").mkdir(parents=True)
             (root / "hypr/session/hyprland.lock").write_text("123\nwayland-1\n")
-            window = dict(pid=42, address="0xab", at=[10, 20], size=[800, 600], mapped=True)
-            request = mock.Mock(side_effect=[b"[]", json.dumps([dict(window, pid=1), window]), b"error: lua", b"ok"])
+            window = dict(pid=42, address="0xab", at=[10, 20], size=[800, 600], mapped=True, **{"class": "orbist"})
+            request = mock.Mock(side_effect=[b"[]", json.dumps([dict(window, pid=1), window]), json.dumps(window), b"error: lua", b"ok"])
             with (
                 mock.patch.dict(capture.__globals__, _hypr_request=request),
                 mock.patch.object(lib, "thinkbook_home", return_value=root),

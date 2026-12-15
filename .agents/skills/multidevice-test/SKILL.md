@@ -34,7 +34,9 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
    For the desktop walk alone, run `scripts/run-round --branch <B> --tier real --only J12`
    on thinkbook. This uses only the isolated thinkbook home, builds the snapshot binary
    in `target/snapshot`, and captures three fixtures plus the installed Hyprland window
-   with grim. With `--source`, supply both prebuilt binaries in their release directories.
+   with grim. Only focused Orbist window captures with a matching SHA-256 sidecar
+   can be published. Fixtures and phone screenshots stay local. Prefer CLI and never
+   send desktop input unless doctor reports a dedicated session. With `--source`, supply both prebuilt binaries in their release directories.
 
 3. **Autopilot Loop**:
    Repeat until `done` or `waiting`. On `waiting`, surface `reasons` and resume after the pending review or decision changes.

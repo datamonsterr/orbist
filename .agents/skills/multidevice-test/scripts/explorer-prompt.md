@@ -25,7 +25,8 @@ Hosts: <HOSTS>
    Never bypass the shim — it records your exact inputs and outputs to
    `<WORKSPACE_DIR>/transcript.jsonl` with secrets redacted.
    When installing Orbist, use the live installer manifest URL from `brief.md` (if present).
-4. On real desktop/phone hosts (`thinkbook`/`phone`), capture a screenshot on every visible
+4. Prefer CLI. Never send keyboard or mouse input to the shared desktop unless doctor explicitly reports a dedicated session. Use only the screenshot helper. Skip refused captures.
+   On real desktop/phone hosts (`thinkbook`/`phone`), capture a screenshot on every visible
    state change:
      `<WORKSPACE_DIR>/bin/screenshot <thinkbook|phone> <step-name>.png`
    On `blocked: needs_human (unlock)`, record environment friction, skip further thinkbook captures and continue other steps.

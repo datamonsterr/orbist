@@ -916,6 +916,12 @@ def plan_next_actions(
     journey_repair_actions: list[dict[str, Any]] = []
     issue_journeys: dict[int, set[str]] = {}
     reasons = []
+    # The report records issue identity, but closures can follow filing.
+    live_states = {}
+    if filed_info["source"] == "round.json" and filed_info["issues"]:
+        live_states = {i["number"]: str(i.get("state")).upper()
+                       for i in (gh_issues_fn or default_gh_issues)(effective_repo)
+                       if i.get("number")}
     seen_fix_issues: set[int] = set()
     seen_journey_repairs: set[tuple[str, str]] = set()
     repaired_journeys = {
@@ -929,8 +935,14 @@ def plan_next_actions(
         skip_fix = finding.get("harness_induced") or finding.get("failure_class") in ("infra", "environment")
         matched_issue = _match_issue_for_finding(finding, filed_info["issues"])
         issue_num = None
-        if matched_issue and str(matched_issue.get("state")).upper() != "CLOSED":
+        if matched_issue:
             issue_num = int(matched_issue.get("number") or 0)
+            if live_states.get(issue_num, str(matched_issue.get("state")).upper()) == "CLOSED":
+                for pr in merged_prs:
+                    ref = f"#{pr['number']}"
+                    if _pr_fixes_issue(pr, issue_num) and ref not in merged_fix_prs:
+                        merged_fix_prs.append(ref)
+                continue
             if issue_num:
                 journeys = issue_journeys.setdefault(issue_num, set())
                 jid = str(finding.get("journey_id") or "").strip()
@@ -1036,6 +1048,10 @@ def plan_next_actions(
                 ref = f"#{p['number']}"
                 if ref not in merged_fix_prs:
                     merged_fix_prs.append(ref)
+            continue
+
+        if filed_info["source"] == "round.json" and live_states.get(issue_num) != "OPEN":
+            reasons.append(f"could not confirm open state for #{issue_num}")
             continue
 
         fix_actions.append(

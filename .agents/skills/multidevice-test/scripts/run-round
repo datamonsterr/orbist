@@ -332,6 +332,8 @@ def _teardown_netfaults(client: Any, faulted_hosts: list[str]) -> list[str]:
     """Clear and verify no orbist_test nft table / tc qdisc remains on faulted hosts."""
     errors: list[str] = []
     for host in faulted_hosts:
+        if host == "thinkbook":  # hosts/netfault rejects it before applying any rules.
+            continue
         try:
             res = client.netfault(host, ["clear"])
         except Exception as exc:  # noqa: BLE001
@@ -443,6 +445,10 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
         directory.mkdir(parents=True, exist_ok=True)
         tokens["evidence_dir"] = str(directory)
     raw_argv = list(step.get("command", step.get("args", [])))
+    if action == "netfault" and host == "thinkbook":
+        host = host_map.get(step.get("peer"), host)
+        if raw_argv[:1] == ["drop-peer"]:
+            raw_argv[1] = "{" + role + "_ip}"
     if raw_argv[:1] == ["{headless}"]:
         raw_argv[:1] = headless_commands.get(host, ["orbist", "--headless"])
     argv = _substitute_tokens(raw_argv, tokens)
@@ -464,7 +470,10 @@ def _run_step(client, step, host_map, context, headless_commands, *, bg_procs=No
     timestamp = dt.datetime.now(dt.timezone.utc).isoformat()
     started = time.monotonic()
     failure, reason = None, "ok"
-    if unresolved:
+    if action == "netfault" and host not in ("dat-home", "tophost", *CONTAINER_ROTATIONS):
+        failure, reason = FAILURE_INFRA, f"No supported netfault endpoint for {host}"
+        result = {"exit_code": None, "stdout": "", "stderr": reason}
+    elif unresolved:
         failure = FAILURE_INFRA
         reason = f"unresolved placeholder(s): {', '.join(unresolved)}"
         result: dict[str, Any] = {"exit_code": None, "stdout": "", "stderr": reason}

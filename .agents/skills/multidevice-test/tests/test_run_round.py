@@ -134,6 +134,7 @@ class RoundTests(unittest.TestCase):
         root = Path(__file__).resolve().parents[1]
         run_step = runpy.run_path(str(root / "scripts/run-round"))["_run_step"]
         journey = json.loads((root / "journeys/J01-install-onboarding.json").read_text())
+        self.assertNotIn("--snapshot", json.dumps(journey))
         step = next(s for s in journey["steps"] if s["id"] == "N08-headless-linkage")
         client = mock.Mock()
         for lib in ("libX11", "libxcb-xkb", "libwayland-client", "libxkbcommon", "libc"):
@@ -251,6 +252,32 @@ class RoundTests(unittest.TestCase):
         kill_call = client.exec.call_args.args
         self.assertEqual(kill_call[0], "c1")
         self.assertIn("4242", kill_call[1][2])
+
+    def test_real_faults_use_supported_endpoint_for_apply_clear_and_teardown(self):
+        root = Path(__file__).resolve().parents[1]
+        runner = runpy.run_path(str(root / "scripts/run-round"))
+        client = mock.Mock()
+        client.netfault.return_value = {"ok": True}
+        self.assertEqual(runner["_teardown_netfaults"](client, ["thinkbook"]), [])
+        client.netfault.assert_not_called()
+        for jid in ("J03", "J06", "J08"):
+            journey = json.loads(next((root / "journeys").glob(jid + "-*")).read_text())
+            for rotation in runner["REAL_ROTATIONS"]:
+                client.reset_mock()
+                tracked = []
+                context = {"coordinator_ip": "10.0.0.1", "worker_ip": "10.0.0.2", "standby_ip": "10.0.0.3"}
+                for step in journey["steps"]:
+                    if step["action"] == "netfault":
+                        runner["_run_step"](client, step, rotation, context, {}, faulted_hosts=tracked)
+                self.assertEqual(runner["_teardown_netfaults"](client, tracked), [])
+                apply, clear, teardown = client.netfault.call_args_list
+                self.assertIn(apply.args[0], ("dat-home", "tophost"))
+                self.assertEqual(clear.args, (apply.args[0], ["clear"]))
+                self.assertEqual(teardown.args, clear.args)
+                if rotation["worker"] == "thinkbook" and jid in ("J03", "J06"):
+                    self.assertEqual(apply.args[0], "dat-home")
+                    if jid == "J06":
+                        self.assertEqual(apply.args[1], ["drop-peer", context["worker_ip"]])
 
     def test_netfault_drop_peer_journeys_parse_with_ip(self):
         root = Path(__file__).resolve().parents[1]

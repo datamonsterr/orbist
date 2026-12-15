@@ -1,4 +1,6 @@
+use orbist_domain::recovery::{RecoveryState, may_auto_recover};
 use orbist_fleet::{Durable, ReplicaError};
+use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
 use crate::journal;
@@ -9,6 +11,10 @@ pub struct Interrupted {
     pub point: Option<String>,
     pub finished: bool,
     resumed_in: usize,
+    #[serde(default)]
+    pub consecutive_recoveries: u8,
+    #[serde(default)]
+    pub recovery_state: RecoveryState,
 }
 
 impl Interrupted {
@@ -36,16 +42,31 @@ fn keep(journal: &mut impl Durable, known: &Interrupted) -> Result<(), ReplicaEr
     journal.record(&[journal::put(key(&known.task), known)?])
 }
 
-pub fn start_attempt(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
-    if tracked(journal, task)?.is_some() {
-        return Ok(());
-    }
-    let known = Interrupted {
+fn fresh(task: &str) -> Interrupted {
+    Interrupted {
         task: task.to_owned(),
         point: None,
         finished: false,
         resumed_in: 0,
-    };
+        consecutive_recoveries: 0,
+        recovery_state: RecoveryState::Interrupted,
+    }
+}
+
+pub(crate) fn clear_attempt(task: &str) -> Change {
+    journal::delete(key(task))
+}
+
+pub fn start_attempt(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    if tracked(journal, task)?.is_some_and(|known| !known.finished) {
+        return Ok(());
+    }
+    keep(journal, &fresh(task))
+}
+
+pub fn request_stop(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    let mut known = tracked(journal, task)?.unwrap_or_else(|| fresh(task));
+    known.recovery_state = RecoveryState::Stopped;
     keep(journal, &known)
 }
 
@@ -69,6 +90,7 @@ pub fn finish_attempt(journal: &mut impl Durable, task: &str) -> Result<(), Repl
             journal,
             &Interrupted {
                 finished: true,
+                consecutive_recoveries: 0,
                 ..known
             },
         ),
@@ -97,22 +119,41 @@ pub fn interrupted(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaEr
     let start = service_starts(journal)?.len() - 1;
     Ok(attempts(journal)?
         .into_iter()
-        .filter(|known| !known.finished && known.resumed_in < start)
+        .filter(|known| {
+            !known.finished
+                && known.resumed_in < start
+                && may_auto_recover(known.recovery_state, known.consecutive_recoveries)
+        })
         .collect())
 }
 
-pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
-    let start = service_starts(journal)?.len() - 1;
-    match tracked(journal, task)? {
-        Some(known) => keep(
-            journal,
-            &Interrupted {
-                resumed_in: start,
-                ..known
-            },
-        ),
-        None => Ok(()),
+// Commit this change alongside the queued run so another crash cannot charge it twice.
+pub(crate) fn recovery_change(
+    journal: &impl Durable,
+    task: &str,
+    state: RecoveryState,
+) -> Result<Result<Change, RecoveryState>, ReplicaError> {
+    let mut known = tracked(journal, task)?.unwrap_or_else(|| fresh(task));
+    let state = if known.finished {
+        RecoveryState::Settled
+    } else if known.recovery_state != RecoveryState::Interrupted {
+        known.recovery_state
+    } else {
+        state
+    };
+    if !may_auto_recover(state, known.consecutive_recoveries) {
+        return Ok(Err(state));
     }
+    known.resumed_in = service_starts(journal)?.len() - 1;
+    known.consecutive_recoveries += 1;
+    Ok(Ok(journal::put(key(task), &known)?))
+}
+
+pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
+    if let Ok(change) = recovery_change(journal, task, RecoveryState::Interrupted)? {
+        journal.record(&[change])?;
+    }
+    Ok(())
 }
 
 pub fn resumed(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {

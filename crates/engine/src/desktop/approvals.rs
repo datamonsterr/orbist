@@ -183,6 +183,7 @@ pub fn decide_waiting(
 ) -> Result<bool, ReplicaError> {
     let allowed = decide_approval(home, approval, allow)?;
     keep(home, approval, Some(allowed))?;
+    host::resume_answered(home, &approval.task)?;
     Ok(allowed)
 }
 

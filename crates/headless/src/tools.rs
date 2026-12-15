@@ -283,7 +283,12 @@ fn launch(home: &mut Coordinator, task: &str) -> Result<Value, String> {
         .map_err(text)?
         .into_iter()
         .find(|run| run.task == task);
-    if held.is_some_and(|run| matches!(run.state, RunState::Waiting | RunState::Working)) {
+    if held.is_some_and(|run| {
+        matches!(
+            run.state,
+            RunState::Waiting | RunState::WaitingOnUser | RunState::Working
+        )
+    }) {
         return Err(format!("{task} is already running"));
     }
     desktop::queue_run(home, task).map_err(text)?;

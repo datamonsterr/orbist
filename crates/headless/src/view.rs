@@ -23,6 +23,7 @@ const fn status(state: RunState) -> CrewStatus {
     match state {
         RunState::Waiting => CrewStatus::Queued,
         RunState::Working => CrewStatus::Working,
+        RunState::WaitingOnUser => CrewStatus::Asking,
         RunState::Done => CrewStatus::Landed,
         RunState::Failed => CrewStatus::Failed,
     }

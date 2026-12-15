@@ -10,7 +10,6 @@ use support::{Client, agent, coordinator};
 const WAIT: &str = r#"
 read line
 echo '{"type":"system","subtype":"init","session_id":"original"}'
-echo '{"type":"control_request","request_id":"a","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"echo hello"}}}'
 read reply
 "#;
 
@@ -31,7 +30,7 @@ fn restart(session: &str) {
     assert!(matches!(accepted, LocalReply::Accepted { .. }));
     let run = loop {
         let view = watcher.view();
-        if !view.approvals.is_empty()
+        if !view.runs.is_empty()
             && view.runs[0]
                 .recovery
                 .as_ref()

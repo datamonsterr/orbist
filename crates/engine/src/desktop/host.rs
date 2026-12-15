@@ -4,7 +4,7 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
-use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
+use orbist_domain::{projects::NavigationTarget, recovery::RecoveryState, tasks::TaskId};
 use orbist_fleet::{Coordinator, ReplicaError};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -33,6 +33,7 @@ const NATIVE: [(Harness, &str); 3] = [
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum RunState {
     Waiting,
+    WaitingOnUser,
     Working,
     Done,
     Failed,
@@ -166,13 +167,14 @@ pub(super) fn run_of(home: &Coordinator, task: &str) -> Result<Option<Run>, Repl
 }
 
 pub fn queue_run(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
-    requeue(home, task, None)
+    requeue(home, task, None, execution::clear_attempt(task))
 }
 
 fn requeue(
     home: &mut Coordinator,
     task: &str,
     source: Option<checkpoints::Restart>,
+    attempt: orbist_store::Change,
 ) -> Result<(), ReplicaError> {
     let key = checkpoints::restart_key(task);
     let restart = match source {
@@ -184,6 +186,7 @@ fn requeue(
         &[
             journal::put(format!("{RUNS}{task}"), &Run::waiting(task))?,
             restart,
+            attempt,
         ],
     )
 }
@@ -193,15 +196,64 @@ pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), Repl
     register_logins(home, &setup.installed())?;
     let cut: Vec<Run> = journal::list::<Run>(home, RUNS)?
         .into_iter()
-        .filter(|run| run.state == RunState::Working)
+        .filter(|run| matches!(run.state, RunState::Working | RunState::WaitingOnUser))
         .collect();
     for run in cut {
-        execution::dispatch_recovery(&mut Journal(home), &run.task)?;
-        release(home, setup, &run.task)?;
-        let source = checkpoints::restart_source(home, &run)?;
-        requeue(home, &run.task, source)?;
+        if run.state == RunState::Working {
+            release(home, setup, &run.task)?;
+        }
+        recover_run(home, run)?;
     }
     Ok(())
+}
+
+pub(super) fn resume_answered(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
+    if let Some(run) = run_of(home, task)?.filter(|run| run.state == RunState::WaitingOnUser) {
+        recover_run(home, run)?;
+    }
+    Ok(())
+}
+
+fn recover_run(home: &mut Coordinator, mut run: Run) -> Result<(), ReplicaError> {
+    let state = if work::finished_tasks(home)?.contains(&run.task) {
+        RecoveryState::Settled
+    } else if !work::blocked(home, &run.task)?.is_empty()
+        || super::pending_approvals(home)?
+            .iter()
+            .any(|approval| approval.task == run.task)
+    {
+        RecoveryState::WaitingOnUser
+    } else {
+        RecoveryState::Interrupted
+    };
+    match execution::recovery_change(&Journal(home), &run.task, state)? {
+        Ok(attempt) => {
+            let source = checkpoints::restart_source(home, &run)?;
+            requeue(home, &run.task, source, attempt)
+        }
+        Err(RecoveryState::WaitingOnUser) => {
+            if run.state == RunState::WaitingOnUser {
+                return Ok(());
+            }
+            run.state = RunState::WaitingOnUser;
+            run.detail = "Answer the pending request to continue.".into();
+            save(home, &run)
+        }
+        Err(RecoveryState::Interrupted) => refuse(
+            home,
+            run,
+            "Automatic recovery limit reached. Review the last checkpoint and retry.",
+        ),
+        Err(RecoveryState::Stopped) => {
+            super::approvals::forget_approvals(home, &run.task)?;
+            refuse(home, run, "Stopped")
+        }
+        Err(_) => refuse(
+            home,
+            run,
+            "Recovery paused. Review the run before retrying.",
+        ),
+    }
 }
 
 fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), ReplicaError> {
@@ -767,16 +819,19 @@ pub fn settle_run(
     let Some(run) = run_of(home, task)? else {
         return Ok(());
     };
+    if outcome.is_ok() {
+        execution::finish_attempt(&mut Journal(home), task)?;
+    }
     release(home, setup, task)?;
-    super::approvals::forget_approvals(home, task)?;
     let turn = match outcome {
         Ok(turn) => turn,
         Err(reason) => {
             forget_session(home, task)?;
-            return refuse(home, run, &reason);
+            refuse(home, run, &reason)?;
+            return super::approvals::forget_approvals(home, task);
         }
     };
-    execution::finish_attempt(&mut Journal(home), task)?;
+    super::approvals::forget_approvals(home, task)?;
     note_session(home, task, &turn.session)?;
     if turn.tokens > 0 {
         let charge = format!("{task}/{}", run.started);

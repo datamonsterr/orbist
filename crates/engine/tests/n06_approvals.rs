@@ -79,3 +79,129 @@ fn a_decision_delivered_to_a_live_agent_is_not_kept() {
     assert_eq!(pending_approvals(&home).unwrap(), []);
     assert_ne!(waiting(&mut home, &task, "git push").id, asked.id);
 }
+
+#[cfg(unix)]
+mod recovery {
+    use super::*;
+    use orbist_engine::{
+        desktop::{self, Journal, RunState, Setup},
+        execution::{self, Programs},
+    };
+    use std::{fs, os::unix::fs::PermissionsExt, path::Path};
+
+    fn start(data: &Path, programs: &Programs) -> (Coordinator, String) {
+        let driver = data.join("claude");
+        fs::write(&driver, "#!/bin/sh\necho 2.1.121\n").unwrap();
+        fs::set_permissions(driver, fs::Permissions::from_mode(0o755)).unwrap();
+        let mut coord = home(data);
+        let task = started(&mut coord);
+        let setup = Setup { data, programs };
+        assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        (coord, task)
+    }
+
+    fn reopen(setup: Setup<'_>) -> Coordinator {
+        let mut coord = home(setup.data);
+        desktop::recover_runs(&mut coord, setup).unwrap();
+        coord
+    }
+
+    #[test]
+    fn crash_loop_requires_review_after_three_recoveries() {
+        let data = scratch("crash-loop");
+        let programs = Programs::confined(&data, &data);
+        let setup = Setup {
+            data: &data,
+            programs: &programs,
+        };
+        let (coord, task) = start(&data, &programs);
+        drop(coord);
+        for count in 1..=3 {
+            let mut coord = reopen(setup);
+            let known = execution::attempts(&Journal(&mut coord)).unwrap();
+            assert_eq!(known[0].consecutive_recoveries, count);
+            drop(coord);
+            // A crash after queuing, before launch, cannot spend another recovery.
+            let mut coord = reopen(setup);
+            assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        }
+        for _ in 0..2 {
+            let mut coord = reopen(setup);
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            let run = desktop::runs(&coord).unwrap().remove(0);
+            assert_eq!(run.state, RunState::Failed);
+            assert!(run.detail.contains("retry"));
+        }
+        let mut coord = reopen(setup);
+        queue_run(&mut coord, &task).unwrap();
+        assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        drop(coord);
+        let mut coord = reopen(setup);
+        assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        desktop::settle_run(
+            &mut coord,
+            setup,
+            &task,
+            Ok(execution::Turn {
+                session: "restored".into(),
+                reply: "done".into(),
+                tokens: 0,
+            }),
+        )
+        .unwrap();
+        let known = execution::attempts(&Journal(&mut coord)).unwrap();
+        assert_eq!(known[0].consecutive_recoveries, 0);
+        drop(coord);
+        assert_eq!(
+            desktop::runs(&reopen(setup)).unwrap()[0].state,
+            RunState::Done
+        );
+    }
+
+    #[test]
+    fn pending_question_holds_until_answer_and_finished_attempt_never_resumes() {
+        let data = scratch("crash-question");
+        let programs = Programs::confined(&data, &data);
+        let setup = Setup {
+            data: &data,
+            programs: &programs,
+        };
+        let (mut coord, task) = start(&data, &programs);
+        work::block(&mut coord, &task, "which branch?").unwrap();
+        drop(coord);
+        let mut coord = reopen(setup);
+        assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+        desktop::answer(&mut coord, &task, "which branch?", "main").unwrap();
+        assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        execution::finish_attempt(&mut Journal(&mut coord), &task).unwrap();
+        drop(coord);
+        let mut coord = reopen(setup);
+        assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+    }
+
+    #[test]
+    fn interrupted_approval_waits_for_an_answer_and_stop_survives_a_crash() {
+        let data = scratch("crash-approval");
+        let programs = Programs::confined(&data, &data);
+        let setup = Setup {
+            data: &data,
+            programs: &programs,
+        };
+        let (mut coord, task) = start(&data, &programs);
+        let asked = waiting(&mut coord, &task, "git push");
+        drop(coord);
+        let mut coord = reopen(setup);
+        assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+        assert_eq!(
+            desktop::runs(&coord).unwrap()[0].state,
+            RunState::WaitingOnUser
+        );
+        assert!(decide_waiting(&mut coord, &asked, true).unwrap());
+        assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        execution::request_stop(&mut Journal(&mut coord), &task).unwrap();
+        drop(coord);
+        let mut coord = reopen(setup);
+        assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+        assert_eq!(desktop::runs(&coord).unwrap()[0].detail, "Stopped");
+    }
+}

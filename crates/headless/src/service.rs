@@ -536,18 +536,19 @@ impl Service {
                 .map(|run| run.state)
         });
         match held {
-            Ok(Some(RunState::Working)) => {
-                let prefix = format!("{task}/");
-                self.waiting.retain(|id, _| !id.starts_with(&prefix));
-                match self.stops.get(task) {
-                    Some(stop) => {
-                        stop.store(true, Ordering::SeqCst);
-                        LocalReply::Done
+            Ok(Some(RunState::Working)) => match self.stops.get(task) {
+                Some(stop) => {
+                    if let Err(error) = execution::request_stop(&mut desktop::Journal(home), task) {
+                        return refused(&error);
                     }
-                    None => refused(&"nothing is running"),
+                    let prefix = format!("{task}/");
+                    self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                    stop.store(true, Ordering::SeqCst);
+                    LocalReply::Done
                 }
-            }
-            Ok(Some(RunState::Waiting)) => done(desktop::settle_run(
+                None => refused(&"nothing is running"),
+            },
+            Ok(Some(RunState::Waiting | RunState::WaitingOnUser)) => done(desktop::settle_run(
                 home,
                 self.setup(),
                 task,

@@ -272,3 +272,16 @@ fn a_retry_that_loses_its_reply_is_held_again() {
     );
     assert_eq!(service.calls, 2);
 }
+
+#[test]
+fn legacy_interrupted_attempt_starts_with_a_full_recovery_budget() {
+    let known: orbist_engine::execution::Interrupted = serde_json::from_str(
+        r#"{"task":"legacy","point":"saved","finished":false,"resumed_in":1}"#,
+    )
+    .unwrap();
+    assert_eq!(known.consecutive_recoveries, 0);
+    assert_eq!(
+        known.recovery_state,
+        orbist_domain::recovery::RecoveryState::Interrupted
+    );
+}

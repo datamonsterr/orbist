@@ -7,7 +7,6 @@ use super::{
 };
 use crate::service::tests::{call, open_with};
 use orbist_cloud::PrivateKey;
-use orbist_engine::inventory::MachineAdapter;
 use orbist_protocol::LocalRequest;
 use orbist_protocol::cloud::{Change, DeviceApproval};
 

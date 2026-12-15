@@ -5,6 +5,8 @@ use orbist_routing::{Pressure, Worker};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod host;
+
 pub const HISTORY_LIMIT: usize = 64;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -456,4 +458,30 @@ pub fn usage(
     let provider = crate::execution::standing(db, account, now_ms)
         .map_err(|_| orbist_cloud::Reason::Unavailable)?;
     Ok(Usage { service, provider })
+}
+
+pub(crate) fn remote_sample(
+    telemetry: &crate::execution::Telemetry,
+    capacity: &crate::execution::Capacity,
+    observed: u64,
+) -> Option<Sample> {
+    let ram = *capacity.caps.get(&crate::execution::Gauge::Ram)?;
+    Some(Sample {
+        boot: 0,
+        sequence: observed,
+        observed,
+        revision: 0,
+        session: None,
+        pressure: Pressure {
+            free_mib: ram.saturating_sub(telemetry.used.ram_mib),
+            agent_limit: capacity.agents,
+            build_limit: capacity.builds,
+            agents: 0,
+            builds: 0,
+            battery_percent: telemetry.battery_percent,
+            min_battery: capacity.min_battery_percent,
+            celsius: telemetry.celsius,
+            max_celsius: capacity.max_celsius,
+        },
+    })
 }

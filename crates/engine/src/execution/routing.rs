@@ -376,12 +376,21 @@ pub fn report_telemetry(
         store(journal, doubt_key(node), &doubt)?;
         return Err(Blocked::Distrusted(doubt));
     }
-    journal
-        .record(&[
-            journal::put(telemetry_key(node), &report.telemetry)?,
-            journal::delete(doubt_key(node)),
-        ])
-        .map_err(Into::into)
+    journal.record(&[
+        journal::put(telemetry_key(node), &report.telemetry)?,
+        journal::delete(doubt_key(node)),
+    ])?;
+    if let Some(name) = home.member_name(node) {
+        let capacity = capacity(journal, name)?;
+        if let Some(sample) =
+            crate::health::remote_sample(&report.telemetry, &capacity, report.observed_at)
+            && let Some(device) =
+                crate::health::Device::authorized(node, std::slice::from_ref(node))
+        {
+            device.receive(journal, sample, now)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn demand(journal: &impl Durable, task: &str) -> Result<Demand, ReplicaError> {

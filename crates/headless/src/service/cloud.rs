@@ -38,6 +38,9 @@ use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub struct Runtime {
+    pub host: Option<
+        std::sync::Arc<dyn orbist_engine::inventory::host::HostSource + Send + std::marker::Sync>,
+    >,
     pub setup_grants: BTreeMap<Id, orbist_engine::setup::SetupGrants>,
     pub conflicts: BTreeMap<Id, (u64, BTreeMap<Id, PolicyChange>)>,
     pub upgrade: Option<(Destination, Id, Box<dyn cloud::UpgradeHost + Send>)>,
@@ -264,8 +267,17 @@ impl Runtime {
                 view.sync.retry_at = state.retry_at;
             }
         }
-        machine::refresh(home, &mut view)?;
+        machine::refresh(home, &mut view, self.host().as_ref())?;
         Ok(view)
+    }
+
+    pub(super) fn host(
+        &self,
+    ) -> std::sync::Arc<dyn orbist_engine::inventory::host::HostSource + Send + std::marker::Sync>
+    {
+        self.host
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(orbist_engine::inventory::host::System))
     }
 
     pub(super) fn handle(

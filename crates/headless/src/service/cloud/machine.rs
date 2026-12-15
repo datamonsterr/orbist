@@ -5,7 +5,7 @@ use super::{
 use orbist_engine::{
     desktop::Journal,
     health,
-    inventory::host::System,
+    inventory::host::{HostSource, System},
     setup::{self, SetupSession, SetupStep, TargetOs},
 };
 use orbist_fleet::Coordinator;
@@ -58,7 +58,11 @@ pub(super) fn entries(home: &mut Coordinator, view: &CloudView, id: Id) -> Resul
         .collect())
 }
 
-pub(super) fn refresh(home: &mut Coordinator, view: &mut CloudView) -> Result<()> {
+pub(super) fn refresh(
+    home: &mut Coordinator,
+    view: &mut CloudView,
+    source: &dyn HostSource,
+) -> Result<()> {
     let local = home.identity().node_key.clone();
     view.device_names.clear();
     view.device_names.insert(Id::default(), local.0.clone());
@@ -73,22 +77,63 @@ pub(super) fn refresh(home: &mut Coordinator, view: &mut CloudView) -> Result<()
             return Err(UNKNOWN);
         }
     }
+    ingest(home, &local, source)?;
     view.health.clear();
     for (&id, name) in &view.device_names {
         let target = NodeKey(name.clone());
-        let mut history = authorized(view, &target)?
-            .history(&Journal(home), now())
-            .map_err(|_| UNKNOWN)?;
+        let host = authorized(view, &target)?;
+        let mut history = host.history(&Journal(home), now()).map_err(|_| UNKNOWN)?;
         if target != local
             && home
                 .status(&target, home.now())
                 .is_none_or(|s| s.liveness != orbist_fleet::Liveness::Online)
         {
+            if !history.disconnected {
+                host.disconnect(&mut Journal(home)).map_err(|_| UNKNOWN)?;
+            }
             history.stale = true;
         }
         view.health.push(project(id, &history));
     }
     Ok(())
+}
+
+const SAMPLE_GAP_SECS: u64 = 5;
+const WAKE_LEAD_SECS: u64 = 60;
+
+fn boot() -> u64 {
+    static BOOT: std::sync::OnceLock<u64> = std::sync::OnceLock::new();
+    *BOOT.get_or_init(now)
+}
+
+fn ingest(home: &mut Coordinator, local: &NodeKey, source: &dyn HostSource) -> Result<()> {
+    static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let device = health::Device::authorized(local, std::slice::from_ref(local)).ok_or(UNKNOWN)?;
+    let at = now();
+    let history = device.history(&Journal(home), at).map_err(|_| UNKNOWN)?;
+    if history
+        .last_contact()
+        .is_some_and(|last| at.saturating_sub(last) < SAMPLE_GAP_SECS)
+    {
+        return Ok(());
+    }
+    let Ok(reading) = health::host::read_pressure(host_os(), source) else {
+        return Ok(());
+    };
+    let cores =
+        std::thread::available_parallelism().map_or(1, |n| u32::try_from(n.get()).unwrap_or(1));
+    let sample = health::Sample {
+        boot: boot(),
+        sequence: SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+        observed: at,
+        revision: 0,
+        session: None,
+        pressure: health::host::pressure(reading, cores, 0, 0),
+    };
+    device
+        .receive(&mut Journal(home), sample, at)
+        .map(|_| ())
+        .map_err(|_| UNKNOWN)
 }
 
 fn project(device: Id, history: &health::History) -> HealthView {
@@ -280,6 +325,146 @@ fn session(
     Ok(Reply::Setup(summary))
 }
 
+fn power(
+    host: &health::Device<'_>,
+    home: &mut Coordinator,
+    (attempt, history, activity, queued): (
+        health::Attempt,
+        &health::History,
+        health::Activity,
+        bool,
+    ),
+    source: &dyn HostSource,
+    data: &Path,
+    at: u64,
+) -> std::result::Result<health::Outcome, orbist_fleet::ReplicaError> {
+    let effects = std::cell::RefCell::new(health::host::OsPower::new(
+        source,
+        host_os(),
+        health::host::Consent::granted(history.power),
+        data.to_path_buf(),
+    ));
+    host.power_action(
+        &mut Journal(home),
+        health::PowerCommand {
+            attempt,
+            revision: history.power_revision,
+            now: at,
+        },
+        || health::PowerCheck {
+            hour: health::host::local_hour(host_os(), source).unwrap_or(24),
+            supported: health::host::PowerEffects::supported(&*effects.borrow()),
+            queued,
+            activity,
+            safe_disconnect: true,
+        },
+        || health::host::PowerEffects::checkpoint(&mut *effects.borrow_mut()),
+        || {
+            let mut effects = effects.borrow_mut();
+            let done = if attempt.action == health::Action::Sleep {
+                health::host::PowerEffects::suspend(&mut *effects)
+            } else {
+                health::host::PowerEffects::wake_at(&mut *effects, at + WAKE_LEAD_SECS)
+            };
+            done.map_or(
+                health::Outcome::Deferred(health::Reason::Unsupported),
+                |()| health::Outcome::Applied,
+            )
+        },
+    )
+}
+
+fn maintain(
+    home: &mut Coordinator,
+    view: &mut CloudView,
+    change: &orbist_protocol::cloud::Change<orbist_protocol::cloud::MaintenanceRequest>,
+    source: &dyn HostSource,
+    data: &Path,
+) -> Result<Reply> {
+    let request = checked(view, change)?;
+    device(view, request.device)?;
+    let target = node(view, request.device)?;
+    let host = authorized(view, &target)?;
+    let action = match request.action {
+        Action::Wake => health::Action::Wake,
+        Action::Sleep => health::Action::Sleep,
+        Action::LimitConcurrency(n) => health::Action::LimitConcurrency(n),
+        Action::Reclaim(_) => health::Action::Reclaim,
+    };
+    let attempt = health::Attempt {
+        id: view.revision.saturating_add(1),
+        action,
+        session: None,
+    };
+    let at = now();
+    let history = host.history(&Journal(home), at).map_err(|_| UNKNOWN)?;
+    let local = request.device == Id::default();
+    let activity = match history.samples.last() {
+        None => health::Activity::Unknown,
+        Some(last) if last.sample.pressure.agents + last.sample.pressure.builds > 0 => {
+            health::Activity::Busy
+        }
+        Some(_) => health::Activity::Idle,
+    };
+    let outcome = match action {
+        health::Action::Wake | health::Action::Sleep if local => {
+            let queued = view.sessions.iter().any(|s| !s.ready);
+            power(
+                &host,
+                home,
+                (attempt, &history, activity, queued),
+                source,
+                data,
+                at,
+            )
+        }
+        health::Action::Reclaim if local => {
+            let target = match request.action {
+                Action::Reclaim(id) => id.get(),
+                _ => return Err(UNKNOWN),
+            };
+            host.maintain(
+                &mut Journal(home),
+                attempt,
+                at,
+                || activity,
+                || {
+                    let mut cache = health::host::DirCache::new(data.join("cache"));
+                    let result = health::reclaim(&mut cache, [target]);
+                    health::Outcome::Reclaimed {
+                        bytes: result.bytes,
+                        failed: result.skipped.len(),
+                    }
+                },
+            )
+        }
+        _ => host.maintain(
+            &mut Journal(home),
+            attempt,
+            at,
+            || {
+                if matches!(action, health::Action::LimitConcurrency(_)) {
+                    health::Activity::Idle
+                } else {
+                    health::Activity::Unknown
+                }
+            },
+            || health::Outcome::Deferred(health::Reason::Unsupported),
+        ),
+    }
+    .map_err(|_| UNKNOWN)?;
+    let (applied, reclaimed) = match outcome {
+        health::Outcome::Applied => (true, 0),
+        health::Outcome::Reclaimed { bytes, failed } => (failed == 0, bytes),
+        _ => (false, 0),
+    };
+    Ok(Reply::Maintenance(Decision {
+        applied,
+        reason: format!("{outcome:?}"),
+        reclaimed,
+    }))
+}
+
 pub(super) fn change(
     runtime: &super::Runtime,
     home: &mut Coordinator,
@@ -313,46 +498,10 @@ pub(super) fn change(
             {
                 return Err("Check the device and local time window");
             }
-            refresh(home, view)?;
+            refresh(home, view, runtime.host().as_ref())?;
             Ok(Reply::Health(device(view, power.device)?.clone()))
         }
-        Request::Maintain(change) => {
-            let request = checked(view, change)?;
-            device(view, request.device)?;
-            let target = node(view, request.device)?;
-            let host = authorized(view, &target)?;
-            let action = match request.action {
-                Action::Wake => health::Action::Wake,
-                Action::Sleep => health::Action::Sleep,
-                Action::LimitConcurrency(n) => health::Action::LimitConcurrency(n),
-                Action::Reclaim(_) => health::Action::Reclaim,
-            };
-            let attempt = health::Attempt {
-                id: view.revision.saturating_add(1),
-                action,
-                session: None,
-            };
-            let outcome = host
-                .maintain(
-                    &mut Journal(home),
-                    attempt,
-                    now(),
-                    || {
-                        if matches!(action, health::Action::LimitConcurrency(_)) {
-                            health::Activity::Idle
-                        } else {
-                            health::Activity::Unknown
-                        }
-                    },
-                    || health::Outcome::Deferred(health::Reason::Unsupported),
-                )
-                .map_err(|_| UNKNOWN)?;
-            Ok(Reply::Maintenance(Decision {
-                applied: outcome == health::Outcome::Applied,
-                reason: format!("{outcome:?}"),
-                reclaimed: 0,
-            }))
-        }
+        Request::Maintain(change) => maintain(home, view, change, runtime.host().as_ref(), data),
         _ => session(runtime, home, view, request, data),
     }
 }

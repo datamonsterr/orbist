@@ -1,0 +1,196 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mobile — Conversation, Search &amp; Cards Inbox</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+  @font-face{font-family:"Space Grotesk";src:url("../../../android/app/src/main/res/font/space_grotesk.ttf") format("truetype");font-weight:300 700;font-display:swap}
+  @font-face{font-family:"JetBrains Mono";src:url("../../../android/app/src/main/res/font/jetbrains_mono.ttf") format("truetype");font-weight:400 600;font-display:swap}
+  *{box-sizing:border-box}
+  x-dc{display:block}
+  helmet{display:none}
+  body{margin:0;background:#05070d;color:#e9eef8;font:14px/1.45 "Space Grotesk",system-ui,sans-serif}
+  .board{width:1280px;min-height:920px;padding:40px 44px;background:#05070d}
+  .board-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:28px;border-bottom:1px solid rgba(150,180,255,.16);padding-bottom:14px}
+  .board-head h1{margin:0;font:400 26px/1.2 "Space Grotesk",system-ui,sans-serif;letter-spacing:-.02em}
+  .board-head p{margin:4px 0 0;color:#98a4bd;font-size:13px}
+  .board-head code{font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:#7fdcff}
+  .grid{display:flex;gap:32px;align-items:flex-start}
+  .frame-col{display:flex;flex-direction:column;gap:10px}
+  .frame-label{font:500 11px/1.3 "JetBrains Mono",ui-monospace,monospace;letter-spacing:.08em;text-transform:uppercase;color:#7a86a0}
+  .phone{
+    --bg:#05070d;--panel:#0a0e18;--surface:#0f1424;--raised:#161c30;
+    --ink:#e9eef8;--sec:#98a4bd;--muted:#7a86a0;
+    --line:rgba(150,180,255,.2);--line-s:rgba(150,180,255,.28);
+    --accent:#7fdcff;--accent-dim:rgba(127,220,255,.14);--on-accent:#05070d;
+    --warn:#ffa257;--danger:#ff6b52;
+    width:360px;height:780px;background:var(--panel);color:var(--ink);
+    border:1px solid var(--line-s);border-radius:30px;overflow:hidden;
+    display:flex;flex-direction:column;box-shadow:0 24px 48px -24px rgba(0,0,0,.65)
+  }
+  .phone.light{
+    --bg:#eef1f7;--panel:#f7f9fc;--surface:#ffffff;--raised:#e7ecf5;
+    --ink:#151b2b;--sec:#4d5a75;--muted:#6c7891;
+    --line:rgba(30,50,90,.18);--line-s:rgba(30,50,90,.28);
+    --accent:#0e8fd0;--accent-dim:rgba(14,143,208,.12);--on-accent:#ffffff;
+    --warn:#d97a1f;--danger:#cf4a2e;
+    box-shadow:0 18px 36px -18px rgba(20,30,60,.25)
+  }
+  .grab{width:36px;height:4px;border-radius:2px;background:var(--line-s);margin:10px auto 4px}
+  .sheet-head{padding:4px 16px 10px;display:flex;align-items:center;justify-content:space-between}
+  .sheet-head h2{margin:0;font:600 17px "Space Grotesk",system-ui,sans-serif}
+  .done-btn{min-height:44px;padding:0 10px;display:inline-flex;align-items:center;color:var(--accent);font:500 14px "Space Grotesk",system-ui,sans-serif}
+  .seg{margin:0 16px 10px;padding:3px;border-radius:10px;border:1px solid var(--line);background:var(--bg);display:grid;grid-template-columns:1fr 1fr;gap:3px}
+  .seg-btn{min-height:38px;border-radius:8px;display:flex;align-items:center;justify-content:center;font:500 13px "Space Grotesk",system-ui,sans-serif;color:var(--sec)}
+  .seg-btn.active{background:var(--raised);color:var(--ink);border:1px solid var(--line)}
+  .search-wrap{padding:0 16px 10px;display:flex;flex-direction:column;gap:6px;border-bottom:1px solid var(--line)}
+  .search-box{min-height:44px;padding:0 4px 0 12px;border-radius:10px;border:1px solid var(--line-s);background:var(--surface);display:flex;align-items:center;gap:8px}
+  .search-query{flex:1;font-size:13.5px;color:var(--ink)}
+  .clear-btn{width:44px;height:44px;display:inline-flex;align-items:center;justify-content:center;color:var(--sec);font-size:16px}
+  .search-meta{display:flex;align-items:center;justify-content:space-between;font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
+  .scroll{flex:1;padding:12px 16px 18px;display:flex;flex-direction:column;gap:14px;overflow:hidden}
+  .earlier-btn{min-height:44px;border-radius:10px;border:1px solid var(--line);background:var(--surface);display:flex;align-items:center;justify-content:center;gap:8px;font:500 13px "Space Grotesk",system-ui,sans-serif;color:var(--accent)}
+  .day-div{display:flex;align-items:center;gap:10px;font:400 11px "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
+  .day-div::before,.day-div::after{content:"";flex:1;height:1px;background:var(--line)}
+  .time-mark{text-align:center;font:400 10.5px "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
+  .bubble-row{display:flex;justify-content:flex-end}
+  .bubble{max-width:86%;padding:8px 12px;border-radius:14px 14px 5px 14px;background:rgba(150,180,255,.14);font-size:13.5px}
+  .phone.light .bubble{background:rgba(30,50,90,.09)}
+  .mate-row{display:flex;gap:8px;align-items:flex-start;font-size:13.5px;line-height:1.45}
+  .mate-dot{width:16px;height:16px;border-radius:50%;border:1.5px solid var(--accent);margin-top:2px;flex:0 0 auto;display:grid;place-items:center}
+  .mate-dot::after{content:"";width:5px;height:5px;border-radius:50%;background:var(--accent)}
+  mark{background:var(--accent-dim);color:var(--accent);padding:0 2px;border-radius:3px}
+  .empty{padding:32px 16px;text-align:center;display:flex;flex-direction:column;gap:10px;align-items:center;color:var(--sec)}
+  .sec-lbl{font:500 10.5px "JetBrains Mono",ui-monospace,monospace;letter-spacing:.09em;text-transform:uppercase;color:var(--muted)}
+  .tile{min-height:52px;padding:10px 12px;border-radius:12px;border:1px solid var(--line);background:var(--surface);display:flex;flex-direction:column;gap:5px}
+  .tile-top{display:flex;align-items:center;gap:8px}
+  .chip{padding:2px 7px;border-radius:999px;border:1px solid var(--accent);color:var(--accent);font:500 10.5px "JetBrains Mono",ui-monospace,monospace;display:inline-flex;align-items:center;gap:5px}
+  .chip.muted{border-color:var(--line);color:var(--sec)}
+  .chip-dot{width:5px;height:5px;border-radius:50%;background:currentColor}
+  .tile-title{flex:1;font:500 13.5px/1.35 "Space Grotesk",system-ui,sans-serif;color:var(--ink)}
+  .tile-meta{display:flex;justify-content:space-between;font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:var(--muted)}
+  .note-bar{padding:8px 12px;border-radius:10px;border:1px solid var(--line);background:var(--bg);font:400 12px "Space Grotesk",system-ui,sans-serif;color:var(--sec)}
+  svg.i{width:16px;height:16px;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round;color:var(--sec)}
+</style>
+</helmet>
+<body>
+<main class="board">
+  <header class="board-head">
+    <div>
+      <h1>Mobile — Conversation, Search &amp; Cards Inbox</h1>
+      <p>Search loaded history with clear, count &amp; empty states, Load earlier paging, and Cards acting as a project-scoped decision inbox.</p>
+    </div>
+    <code>Everything Search · Empty + Paging · Decision Inbox</code>
+  </header>
+
+  <div class="grid">
+    <!-- Frame 1: Search loaded history -->
+    <div class="frame-col">
+      <span class="frame-label">1 · 360dp Dark · Search Loaded History</span>
+      <section class="phone" aria-label="Conversation search matches">
+        <div class="grab"></div>
+        <div class="sheet-head"><h2>Conversation</h2><span class="done-btn">Done</span></div>
+        <div class="seg">
+          <div class="seg-btn active">Everything</div>
+          <div class="seg-btn">Cards</div>
+        </div>
+        <div class="search-wrap">
+          <div class="search-box">
+            <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="search-query">sunflowers</span>
+            <span class="clear-btn" aria-label="Clear search">×</span>
+          </div>
+          <div class="search-meta"><span>2 matches in 2 loaded</span><span>Moonrise</span></div>
+        </div>
+        <div class="scroll">
+          <div class="earlier-btn">Load earlier · 1 more</div>
+          <div class="day-div">Today</div>
+          <div class="time-mark">14:12</div>
+          <div class="bubble-row"><div class="bubble">Use the <mark>sunflowers</mark> for the header</div></div>
+          <div class="mate-row"><span class="mate-dot"></span><span>Updated the garden club hero to lead with <mark>sunflowers</mark> and queued the contrast check.</span></div>
+          <div class="time-mark">14:28</div>
+          <div class="tile">
+            <div class="tile-top"><span class="chip"><span class="chip-dot"></span>Decision</span><span class="tile-title">Pick the photo for the garden club’s home page</span></div>
+            <div class="tile-meta"><span>ORB-24 · Open on Home</span><span>14:28</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 2: Empty search + Load earlier -->
+    <div class="frame-col">
+      <span class="frame-label">2 · 360dp Light · Search Empty State</span>
+      <section class="phone light" aria-label="Conversation search empty">
+        <div class="grab"></div>
+        <div class="sheet-head"><h2>Conversation</h2><span class="done-btn">Done</span></div>
+        <div class="seg">
+          <div class="seg-btn active">Everything</div>
+          <div class="seg-btn">Cards</div>
+        </div>
+        <div class="search-wrap">
+          <div class="search-box">
+            <svg class="i" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+            <span class="search-query">migration-key</span>
+            <span class="clear-btn" aria-label="Clear search">×</span>
+          </div>
+          <div class="search-meta"><span>0 matches in 2 loaded</span><span>All projects</span></div>
+        </div>
+        <div class="scroll">
+          <div class="empty">
+            <strong style="color:var(--ink);font-size:15px">No matches in loaded history</strong>
+            <span style="font-size:13px">Search checks the 2 rounds loaded on this phone. Load earlier rounds from Northstar to search further back.</span>
+            <div class="earlier-btn" style="width:100%;margin-top:6px">Load earlier · 1 more</div>
+            <div class="earlier-btn" style="width:100%;color:var(--sec)">Clear search</div>
+          </div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 3: Cards Decision Inbox -->
+    <div class="frame-col">
+      <span class="frame-label">3 · 360dp Dark · Cards Decision Inbox</span>
+      <section class="phone" aria-label="Cards decision inbox">
+        <div class="grab"></div>
+        <div class="sheet-head"><h2>Conversation</h2><span class="done-btn">Done</span></div>
+        <div class="seg">
+          <div class="seg-btn">Everything</div>
+          <div class="seg-btn active">Cards</div>
+        </div>
+        <div class="scroll">
+          <div class="note-bar">Scoped to <strong>Moonrise</strong> · Decisions open individually on Home.</div>
+          <div class="sec-lbl">Needs your answer · 2</div>
+          <div class="tile">
+            <div class="tile-top"><span class="chip"><span class="chip-dot"></span>Decision</span><span class="tile-title">Pick the photo for the garden club’s home page</span></div>
+            <div class="tile-meta"><span>ORB-24 · Open on Home</span><span>14:28</span></div>
+          </div>
+          <div class="tile">
+            <div class="tile-top"><span class="chip"><span class="chip-dot"></span>Decision</span><span class="tile-title">Choose the font weight for task headers</span></div>
+            <div class="tile-meta"><span>ORB-27 · Open on Home</span><span>14:30</span></div>
+          </div>
+          <div class="note-bar">Execution approvals stay on Northstar. A phone reply records your decision for the first mate.</div>
+          <div class="sec-lbl" style="margin-top:4px">Answered &amp; other · 2</div>
+          <div class="tile">
+            <div class="tile-top"><span class="chip muted"><span class="chip-dot"></span>Answered</span><span class="tile-title">Use Space Grotesk for task headers</span></div>
+            <div class="tile-meta"><span>SC-12 · You chose: Apply</span><span>11:40</span></div>
+          </div>
+          <div class="tile">
+            <div class="tile-top"><span class="chip muted"><span class="chip-dot"></span>Note</span><span class="tile-title">Contrast audit passed on light tokens</span></div>
+            <div class="tile-meta"><span>ORB-19 · Waiting on crew</span><span>Yesterday</span></div>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":920}}'>
+class Component extends DCLogic { renderVals() { return {}; } }
+</script>
+</body>
+</html>

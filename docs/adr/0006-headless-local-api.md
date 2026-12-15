@@ -6,7 +6,9 @@ Local clients talk to it over `local.sock` in the state directory. The socket is
 
 The service handles device sessions, local requests and agent reports on one task, so only one of them changes the home at a time. A slow device session delays local requests until the session timeout.
 
-The desktop is a client. It connects to the service on this computer and otherwise starts `orbist --headless`, on the configured tailnet node or else on a loopback node. It reads settings with `Records` and writes them with `Apply`, which names the engine's settings operations and is refused unless it carries the revision that was read. Secrets, device revocation, sign-ins and integrations have their own requests, and `Apply` cannot reach them. The remaining settings writes move to typed requests later.
+The desktop is a client. It connects to the service on this computer and otherwise starts `orbist --headless` on the configured tailnet node, falling back to a loopback node and saying why, or on a loopback node when none is configured. It reads with `Records` and writes with typed requests, each naming one edit that the service applies to what it holds. No request writes a named record.
+
+One thread in the desktop owns the socket calls and keeps a copy of the view and records, so the window never waits for the service. When the service stops answering, the window says so and the thread reconnects or starts it again with backoff, which also lets a service manager bring it back first. `Shutdown` stops the service so a retry can start it on the tailnet again.
 
 Pending approvals are stored with the home. A restarted agent that asks for the same thing gets the same approval, and a decision made while no agent waits applies once to the next matching ask.
 

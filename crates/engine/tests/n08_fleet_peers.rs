@@ -11,7 +11,7 @@ use orbist_engine::execution::{
     self, Drain, FleetPeers, InstallError, InstallStep, Installation, MemberStanding, Peers,
     Proposal, ProposalRefusal, ReleaseChannel, UpdateHost,
 };
-use orbist_fleet::{Link, Relay, Remote, Replica, Topology};
+use orbist_fleet::{Follower, Link, Relay, Remote, Replica, Reply, Request, Topology};
 use orbist_net::{MemoryNetwork, MemoryTransport};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use orbist_store::Store;
@@ -253,4 +253,34 @@ fn a_silent_member_is_offline_and_costs_quorum() {
     assert!(!peers.quorum_without("spare"));
     assert_eq!(peers.census("spare").offline, 2);
     assert!(peers.attest("judge").is_none());
+}
+
+struct Forgetful(Remote<MemoryTransport>);
+
+impl Follower for Forgetful {
+    fn id(&self) -> &str {
+        self.0.id()
+    }
+
+    fn call(&self, request: Request) -> Option<Reply> {
+        let lost = matches!(&request, Request::Member(body) if body.contains("Propose"));
+        let reply = self.0.call(request);
+        if lost { None } else { reply }
+    }
+}
+
+#[test]
+fn a_member_whose_reply_is_lost_counts_once_it_attests() {
+    let fleet = Fleet::start(&NAMES);
+    let spare = Remote::new(
+        fleet.relay.clone(),
+        Arc::clone(&fleet.transports[0]),
+        "spare",
+        address(1),
+        Duration::from_secs(5),
+    );
+    let voters = NAMES.map(str::to_owned).to_vec();
+    let mut peers = FleetPeers::new("desk", voters, vec![Forgetful(spare)]);
+    assert!(peers.propose("spare", &proposal("desk")).is_ok());
+    assert_eq!(fleet.version("spare"), "2.0.0");
 }

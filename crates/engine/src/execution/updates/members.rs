@@ -12,7 +12,7 @@ use super::{
 };
 
 const RETURN_POLL: Duration = Duration::from_millis(200);
-const RETURN_PATIENCE: Duration = Duration::from_secs(60);
+const RETURN_PATIENCE: Duration = Duration::from_secs(180);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct MemberStanding {
@@ -151,9 +151,8 @@ impl<F: Follower> Peers for FleetPeers<F> {
 
     fn propose(&mut self, member: &str, proposal: &Proposal) -> Result<Census, ProposalRefusal> {
         let census = self.census(member);
-        match self.ask(member, &Ask::Propose(proposal.clone())) {
-            Some(Answer::Proposed(outcome)) => outcome?,
-            _ => return Err(ProposalRefusal::Incomplete),
+        if let Some(Answer::Proposed(outcome)) = self.ask(member, &Ask::Propose(proposal.clone())) {
+            outcome?;
         }
         if self.returned(member, &proposal.version) {
             Ok(census)

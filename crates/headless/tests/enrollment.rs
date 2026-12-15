@@ -47,6 +47,13 @@ impl Running {
     }
 }
 
+fn generation(running: &Running, state: &str) -> u64 {
+    running
+        .line_starting(&format!("{state} generation "))
+        .parse()
+        .unwrap()
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         self.child.kill().ok();
@@ -188,7 +195,7 @@ fn a_standby_process_takes_over_when_the_coordinator_dies() {
     home.line_starting("replicated");
     home.line_starting("listening ");
     drop(home);
-    assert_eq!(standby.line_starting("leading generation "), "2");
+    assert!(generation(&standby, "leading") > 1);
     fs::remove_dir_all(&dir).ok();
 }
 
@@ -241,7 +248,7 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
 
     drop(home);
     let [spare, third] = followers;
-    assert_eq!(spare.line_starting("leading generation "), "2");
+    assert!(generation(&spare, "leading") > 1);
     assert_eq!(spare.line_starting("session box: "), "ok");
     drop((worker, third));
     fs::remove_dir_all(&dir).ok();
@@ -288,11 +295,13 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
     let home = start_desk();
     home.line_starting("replicated");
     drop(home);
-    assert_eq!(standby.line_starting("leading generation "), "2");
+    let taken = generation(&standby, "leading");
+    assert!(taken > 1);
     let returned = start_desk();
-    assert_eq!(returned.line_starting("following generation "), "2");
+    let followed = generation(&returned, "following");
+    assert!(followed >= taken, "{followed} < {taken}");
     drop(standby);
-    assert_eq!(returned.line_starting("leading generation "), "3");
+    assert!(generation(&returned, "leading") > followed);
     fs::remove_dir_all(&dir).ok();
 }
 

@@ -87,9 +87,8 @@ pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail}
 pub use hooks::{Hook, HookError, bracket, post_failures};
 pub use judgment::{Judge, judge, provider};
 pub use lease::{
-    CustodyState, Lease, LeaseError, Transfer, authorize_epoch, bar_device, begin_refresh,
-    finish_refresh, import_login, lease, pending_transfer, reconcile_transfer, stage_transfer,
-    store_lease, transfer_lease,
+    Lease, LeaseError, authorize_epoch, bar_device, begin_refresh, finish_refresh, import_login,
+    lease, store_lease, transfer_lease,
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
@@ -164,4 +163,4 @@ pub struct Closed;
 pub fn dispatch(_order: &Order) -> Result<(), Closed> {
     Err(Closed)
 }
-pub use vault::{Keyring, Vault, VaultError};
+pub use vault::{ChildGrant, ChildOutput, Keyring, LaunchError, Vault, VaultError};

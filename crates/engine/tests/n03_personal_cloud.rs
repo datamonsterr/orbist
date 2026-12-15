@@ -1,4 +1,76 @@
 #![allow(clippy::unwrap_used)]
+
+use std::{env, process::Command};
+
+use orbist_engine::execution::{ChildGrant, LaunchError};
+
+#[derive(Debug)]
+struct ExternalVault(Option<SecretString>);
+
+impl Vault for ExternalVault {
+    fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
+        assert_eq!(name, "build");
+        self.0
+            .clone()
+            .map(Some)
+            .ok_or_else(|| VaultError("private backend error".into()))
+    }
+
+    fn store(&self, _: &str, _: &SecretString) -> Result<(), VaultError> {
+        unreachable!()
+    }
+
+    fn remove(&self, _: &str) -> Result<(), VaultError> {
+        unreachable!()
+    }
+}
+
+#[test]
+fn dependent() {
+    if let Ok(value) = env::var("ORBIST_TEST_BUILD") {
+        println!("received={value}");
+    }
+}
+
+#[test]
+fn locked_vault() {
+    let program = env::current_exe().unwrap();
+    let args = ["--exact", "dependent", "--nocapture"];
+    let grant = ChildGrant {
+        program: &program,
+        args: &args,
+        variable: "ORBIST_TEST_BUILD",
+        reference: "build",
+    };
+    let mut vault = ExternalVault(None);
+    assert_eq!(
+        grant.run(&vault, &program, &args).unwrap_err(),
+        LaunchError::WaitingForVault
+    );
+    let sibling = Command::new(&program).args(args).output().unwrap();
+    assert!(sibling.status.success());
+    assert!(
+        !String::from_utf8(sibling.stdout)
+            .unwrap()
+            .contains("received=")
+    );
+    vault.0 = Some("fresh-token".into());
+    let result = grant.run(&vault, &program, &args).unwrap();
+    assert!(result.status.success());
+    assert!(
+        result
+            .stdout
+            .value()
+            .as_str()
+            .unwrap()
+            .contains("received=[masked]")
+    );
+    vault.0 = None;
+    assert_eq!(
+        grant.run(&vault, &program, &args).unwrap_err(),
+        LaunchError::WaitingForVault
+    );
+}
 #[path = "support/custody.rs"]
 mod support;
 use orbist_engine::execution::{
@@ -36,7 +108,7 @@ impl Vault for Lockable {
 }
 
 #[tokio::test(start_paused = true)]
-async fn locked_vault() {
+async fn relock_after_disclosure() {
     let mut rig = Rig::new();
     let worker = rig.worker("worker", 2).await;
     let sibling = rig.worker("sibling", 3).await;
@@ -80,38 +152,4 @@ async fn locked_vault() {
         assert!(resolve(intended).unwrap());
         assert_eq!(custody.history().len(), 2);
     }
-}
-
-#[test]
-fn interrupted_refresh_custody() {
-    use orbist_engine::execution::{
-        CustodyState, authorize_epoch, begin_refresh, finish_refresh, import_login,
-        reconcile_transfer, stage_transfer, transfer_lease,
-    };
-    let scratch = tempfile::tempdir().unwrap();
-    let path = scratch.path().join("leases");
-    let mut db = orbist_store::Store::open(&path).unwrap();
-    import_login(&mut db, "alice", "codex", "home", "portable").unwrap();
-    begin_refresh(&mut db, "alice", "home", 1).unwrap();
-    assert!(stage_transfer(&mut db, "alice", "worker", 1).is_err());
-    finish_refresh(&mut db, "alice").unwrap();
-    let pending = stage_transfer(&mut db, "alice", "worker", 1).unwrap();
-    drop(db);
-    let mut db = orbist_store::Store::open(&path).unwrap();
-    assert!(reconcile_transfer(&mut db, &pending, CustodyState::Unknown).is_err());
-    assert!(authorize_epoch(&db, "alice", "home", 1).is_err());
-    assert!(authorize_epoch(&db, "alice", "worker", 2).is_err());
-    assert!(transfer_lease(&mut db, "alice", "other", 1).is_err());
-    let moved = reconcile_transfer(&mut db, &pending, CustodyState::ExclusiveTarget).unwrap();
-    assert_eq!(moved.epoch, 2);
-    assert!(authorize_epoch(&db, "alice", "home", 1).is_err());
-    assert_eq!(authorize_epoch(&db, "alice", "worker", 2).unwrap(), moved);
-    assert!(reconcile_transfer(&mut db, &pending, CustodyState::ExclusiveOrigin).is_err());
-    let denied = stage_transfer(&mut db, "alice", "home", 2).unwrap();
-    assert_eq!(
-        reconcile_transfer(&mut db, &denied, CustodyState::ExclusiveOrigin)
-            .unwrap()
-            .holder,
-        "worker"
-    );
 }

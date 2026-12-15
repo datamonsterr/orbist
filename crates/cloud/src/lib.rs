@@ -6,7 +6,9 @@ pub use migration::*;
 pub use provider::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize,
+)]
 #[error("{self:?}")]
 pub enum Reason {
     #[error("Managed {0:?} limit reached")]
@@ -61,3 +63,8 @@ fn check(bytes: &[u8]) -> Result<(), Reason> {
     }
     Ok(())
 }
+
+mod envelope;
+mod identity;
+pub use envelope::*;
+pub use identity::*;

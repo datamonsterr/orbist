@@ -1,3 +1,4 @@
+pub mod backup;
 mod checkpoint;
 pub mod consensus;
 mod control;

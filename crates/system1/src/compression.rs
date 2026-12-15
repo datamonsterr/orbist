@@ -1,5 +1,5 @@
 use super::{Output, PrunePolicy, Tool, valid_ranges};
-use std::{cmp::Reverse, ops::Range};
+use std::{cmp::Reverse, collections::BTreeSet, ops::Range};
 
 fn plain(bytes: &[u8]) -> Option<&str> {
     let s = std::str::from_utf8(bytes).ok()?;
@@ -122,4 +122,17 @@ pub fn prune(tools: &[Tool], policy: &PrunePolicy) -> Vec<usize> {
         }
     }
     (0..tools.len()).filter(|&i| selected[i]).collect()
+}
+fn terms(text: &str) -> BTreeSet<String> {
+    text.to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| t.len() >= 3)
+        .map(str::to_owned)
+        .collect()
+}
+#[must_use]
+pub fn relevance(context: &str, name: &str, description: &str) -> u32 {
+    let wanted = terms(context);
+    let offered = terms(&format!("{name} {description}"));
+    u32::try_from(wanted.intersection(&offered).count()).unwrap_or(u32::MAX)
 }

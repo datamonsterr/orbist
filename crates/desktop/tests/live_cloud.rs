@@ -105,3 +105,63 @@ fn live_recovery_uses_only_handles_and_requires_current_local_contents() -> anyh
     assert!(std::fs::read_to_string(&target)?.contains("theme"));
     Ok(())
 }
+
+struct Discovery;
+
+impl orbist_cloud::OidcClient for Discovery {
+    fn authenticate(
+        &self,
+        issuer: orbist_cloud::Issuer,
+        nonce: &[u8; 32],
+    ) -> Result<orbist_cloud::Claims, orbist_cloud::Reason> {
+        Ok(orbist_cloud::Claims {
+            issuer,
+            audience: "orbist".into(),
+            nonce: *nonce,
+            subject: "account".into(),
+            email: String::new(),
+            expires: u64::MAX,
+        })
+    }
+
+    fn discover(
+        &self,
+        _: &orbist_cloud::Subject,
+    ) -> Result<Vec<orbist_cloud::Id>, orbist_cloud::Reason> {
+        Ok(vec![orbist_cloud::Id::new(2)?])
+    }
+}
+
+#[gpui::test]
+fn first_run_sign_in_discovers_locked_work_without_enrollment(cx: &mut gpui::TestAppContext) {
+    use orbist_desktop::live::{Home, LiveWorkspace};
+    use orbist_headless::{CloudRuntime, testing::Embedded};
+    use std::rc::Rc;
+
+    let folder = tempfile::tempdir().expect("profile");
+    let path = folder.path();
+    let runtime = CloudRuntime {
+        login: Some(Box::new(Discovery)),
+        ..CloudRuntime::default()
+    };
+    let _service = Embedded::start_with_cloud(path, Programs::none(), runtime).expect("home");
+    let home = Home::connect(path, path).expect("local socket");
+    home.settle();
+    let before = home.cloud().expect("cloud view");
+    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+    common::click(cx, "Continue with GitHub");
+    assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
+    let after = home.cloud().expect("signed in");
+    assert_eq!(after.identity.issuer, Some(orbist_cloud::Issuer::GitHub));
+    assert_eq!(
+        after.identity.locked,
+        [orbist_cloud::Id::new(2).expect("id")]
+    );
+    assert_eq!(after.device_names, before.device_names);
+    assert_eq!(after.routes, before.routes);
+    assert_eq!(after.proof, None);
+    assert!(
+        home.cloud_request(LocalRequest::CloudStatus(after.identity.locked[0]))
+            .is_err()
+    );
+}

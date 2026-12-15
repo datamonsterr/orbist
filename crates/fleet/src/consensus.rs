@@ -64,6 +64,8 @@ pub enum Payload<T> {
 pub struct Entry<T> {
     pub generation: u64,
     pub index: u64,
+    #[serde(default)]
+    pub writer: String,
     pub payload: Payload<T>,
 }
 
@@ -73,6 +75,8 @@ pub struct Append<T> {
     pub leader: String,
     after: u64,
     after_generation: u64,
+    #[serde(default)]
+    after_writer: String,
     entries: Vec<Entry<T>>,
     commit: u64,
     committed: (u64, u64),
@@ -271,13 +275,13 @@ impl<T: Clone> Node<T> {
             .map_or((0, 0), |entry| (entry.generation, entry.index))
     }
 
-    fn generation_at(&self, index: u64) -> Option<u64> {
+    fn term_at(&self, index: u64) -> Option<(u64, &str)> {
         match index {
-            0 => Some(0),
+            0 => Some((0, "")),
             _ => self
                 .log
                 .get(length(index - 1))
-                .map(|entry| entry.generation),
+                .map(|entry| (entry.generation, entry.writer.as_str())),
         }
     }
 
@@ -296,6 +300,7 @@ impl<T: Clone> Node<T> {
         self.log.push(Entry {
             generation: self.state.promised,
             index,
+            writer: self.id.clone(),
             payload,
         });
         index
@@ -371,11 +376,13 @@ impl<T: Clone> Node<T> {
             .get(peer)
             .copied()
             .unwrap_or(self.state.commit);
+        let (after_generation, after_writer) = self.term_at(after)?;
         Some(Append {
             generation: self.state.promised,
             leader: self.id.clone(),
             after,
-            after_generation: self.generation_at(after)?,
+            after_generation,
+            after_writer: after_writer.to_owned(),
             entries: self
                 .log
                 .get(length(after)..)?
@@ -384,7 +391,7 @@ impl<T: Clone> Node<T> {
                 .cloned()
                 .collect(),
             commit: self.state.commit,
-            committed: (self.generation_at(self.state.commit)?, self.state.commit),
+            committed: (self.term_at(self.state.commit)?.0, self.state.commit),
             witness: self.topology().witness.clone(),
         })
     }
@@ -421,7 +428,8 @@ impl<T: Clone> Node<T> {
             self.state.watermark = self.state.watermark.max(append.committed);
             return Copied::Witnessed;
         }
-        if self.generation_at(append.after) != Some(append.after_generation) {
+        let expected = (append.after_generation, append.after_writer.as_str());
+        if self.term_at(append.after) != Some(expected) {
             self.state.current = false;
             return Copied::Mismatch {
                 commit: self.state.commit,
@@ -430,7 +438,7 @@ impl<T: Clone> Node<T> {
         let mut last = append.after;
         for entry in append.entries {
             last = entry.index;
-            if self.generation_at(entry.index) != Some(entry.generation) {
+            if self.term_at(entry.index) != Some((entry.generation, entry.writer.as_str())) {
                 self.log.truncate(length(entry.index - 1));
                 self.log.push(entry);
             }

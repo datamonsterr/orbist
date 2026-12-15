@@ -15,6 +15,12 @@ Status: accepted, 2026-12-15.
 - External effects record intent through the same durability before the call. An unknown outcome is held, never retried blindly.
 - A checkpoint publishes its content and manifest in one change. Repositories travel as a base bundle plus changed files, folders as a content-addressed snapshot.
 
+## Term identity
+
+A generation does not name one writer. Two claimants can hold the same generation (conflicting topologies, or two machines that each believe they are home), and each writes its own entry at the same index. Entries first matched on generation and index alone, so after the claimants were resolved the follower kept the rival's entry, reported it as copied, and the winner committed data only it held. Each entry now records its writer, and a follower matches the previous entry and every appended entry on generation and writer. Entries written before this carry an empty writer and still match each other.
+
+The model did not catch this reliably because its random simulation ran on every core, so each run sampled different traces. Both searches now run on one thread with a fixed seed, and [the model](../../crates/fleet/tests/model.rs) replays the failing trace as a regression test.
+
 ## Machine check
 
 The election, log and fence rules are sans-I/O transitions in `orbist_fleet::consensus`. `Replica` persists and links them, and [`stateright`](https://crates.io/crates/stateright) (MIT) drives the same functions in [the model](../../crates/fleet/tests/model.rs): three data voters, two data voters with a witness, two machines and conflicting claimants, with loss, delay, reorder, duplication, kills and restarts. It searches exhaustively to depth 8 and then samples traces to depth 60. This is bounded evidence, not a proof.

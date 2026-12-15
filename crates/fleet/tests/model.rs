@@ -401,17 +401,16 @@ impl Model for Cluster {
 }
 
 fn check(cluster: fn() -> Cluster, successor: bool) {
-    let threads = std::thread::available_parallelism().map_or(1, usize::from);
     let exhaustive = cluster()
         .checker()
-        .threads(threads)
+        .threads(1)
         .target_max_depth(EXHAUSTIVE_DEPTH)
         .finish_when(HasDiscoveries::AnyFailures)
         .spawn_bfs()
         .join();
     let random = cluster()
         .checker()
-        .threads(threads)
+        .threads(1)
         .target_max_depth(RANDOM_DEPTH)
         .target_state_count(RANDOM_STATES)
         .finish_when(HasDiscoveries::AnyFailures)
@@ -482,4 +481,48 @@ fn equal_generation_claimants_keep_the_safety_properties() {
         },
         true,
     );
+}
+
+fn step(cluster: &Cluster, world: &World, step: Step) -> World {
+    let mut open = Vec::new();
+    cluster.actions(world, &mut open);
+    assert!(open.contains(&step), "{step:?} is not open in {world:?}");
+    cluster.next_state(world, step).unwrap()
+}
+
+fn delivery(world: &World, wanted: impl Fn(&Packet) -> bool) -> Step {
+    let packet = world.network.iter().find(|packet| wanted(packet));
+    Step::Deliver(packet.unwrap().clone())
+}
+
+#[test]
+fn a_rival_entry_of_the_same_generation_is_not_counted_as_a_copy() {
+    let cluster = Cluster {
+        names: &["a", "b"],
+        topology: topology(&["a", "b"], None),
+        conflicting: true,
+    };
+    let mut world = cluster.init_states().remove(0);
+    for next in [
+        Step::Propose(0),
+        Step::Propose(1),
+        Step::Send(1, 0),
+        Step::Fence(1),
+        Step::Fence(1),
+    ] {
+        world = step(&cluster, &world, next);
+    }
+    let claim = delivery(&world, |packet| matches!(packet, Packet::Append(0, _)));
+    world = step(&cluster, &world, claim);
+    let fenced = world.receipts.iter().max().unwrap().clone();
+    world = step(&cluster, &world, Step::Choose(0, Fence::Receipt(fenced)));
+    world = step(&cluster, &world, Step::Send(0, 1));
+    let copy = delivery(&world, |packet| matches!(packet, Packet::Append(1, _)));
+    world = step(&cluster, &world, copy);
+    let reply = delivery(&world, |packet| matches!(packet, Packet::Appended(0, _)));
+    world = step(&cluster, &world, reply);
+
+    assert_eq!(world.nodes[0].commit(), 2);
+    assert_eq!(world.nodes[1].log(), world.nodes[0].log());
+    assert_eq!(world.broken, BTreeSet::new());
 }

@@ -28,3 +28,10 @@ origin = "https://github.com/datamonsterr/infinitary-apps.git"
 revision = "9a264649d50f83aa83a28be23c86149672cfe161"
 license = "MIT"
 notice = "notices/infinitary-MIT.txt"
+
+[[dependency]]
+name = "goat"
+origin = "https://github.com/goat-si/goat.git"
+revision = "a577131011d3105ca2d8063fe3b2497cd123938b"
+license = "MIT"
+notice = "notices/goat-MIT.txt"

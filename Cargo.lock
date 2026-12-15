@@ -6144,6 +6144,7 @@ dependencies = [
  "fs4",
  "jiff 0.2.46",
  "keyring",
+ "keyring-core",
  "minisign",
  "minisign-verify",
  "orbist-cloud",
@@ -6159,6 +6160,7 @@ dependencies = [
  "rustix",
  "rustls",
  "secrecy",
+ "secret-service",
  "semver",
  "serde",
  "serde_json",
@@ -6169,6 +6171,8 @@ dependencies = [
  "tokio",
  "trybuild",
  "ureq",
+ "zbus 5.19.0",
+ "zbus-secret-service-keyring-store",
  "zip",
 ]
 
@@ -6218,6 +6222,7 @@ dependencies = [
  "rcgen",
  "rmcp",
  "russh",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

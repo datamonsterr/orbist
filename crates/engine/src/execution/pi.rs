@@ -28,14 +28,15 @@ fn pi_provider(provider: &str) -> (&str, Option<&'static str>) {
 #[must_use]
 pub fn pi_launch(provider: &str, root: &Path, key: Option<SecretString>) -> NativeLaunch {
     let (id, variable) = pi_provider(provider);
-    NativeLaunch {
-        program: "pi",
-        arguments: ["--mode", "rpc", "--provider", id]
+    NativeLaunch::managed(
+        "pi",
+        ["--mode", "rpc", "--provider", id]
             .map(str::to_owned)
             .to_vec(),
-        environment: vec![("PI_CODING_AGENT_DIR", root.display().to_string())],
-        secret: variable.zip(key),
-    }
+        vec![("PI_CODING_AGENT_DIR", root.display().to_string())],
+        variable.zip(key),
+        root,
+    )
 }
 
 pub fn prepare_pi_home(provider: &str, model: &str, root: &Path) -> io::Result<()> {

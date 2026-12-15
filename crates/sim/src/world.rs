@@ -12,8 +12,8 @@ use std::{
 };
 
 use orbist_domain::projects::{NavigationTarget, ProjectId};
-use orbist_engine::execution::Need;
 use orbist_engine::execution::{Custodian, Judge, Telemetry};
+use orbist_engine::execution::{Need, RefreshAttempt};
 use orbist_fleet::{
     Fence, HomeMove, Link, MoveStep, Project, Relay, Remote, Replica, Replicated, Topology,
     Watchdog,
@@ -116,6 +116,7 @@ pub(crate) struct World {
     pub(crate) rigs: BTreeMap<String, crate::journey::updates::Rig>,
     pub(crate) disks: BTreeMap<String, crate::journey::updates::Disk>,
     pub(crate) over_budget: BTreeMap<String, Vec<String>>,
+    pub(crate) refreshes: Vec<RefreshAttempt>,
     pub(crate) fixtures: BTreeSet<(String, String)>,
     pub(crate) shared: BTreeMap<String, Vec<String>>,
     pub(crate) crashes_in_recovery: bool,

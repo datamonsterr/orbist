@@ -34,6 +34,7 @@ use crate::{
 pub mod cloud;
 
 pub(crate) enum Report {
+    Authorize(String, Sender<Result<(), orbist_protocol::Refusal>>),
     Session(String, String),
     Ask(String, Ask, Sender<bool>),
     Done(
@@ -206,7 +207,20 @@ impl Service {
                 reports: self.reports.clone(),
             };
             thread::spawn(move || {
-                let outcome = desktop::drive(&order, &reporter);
+                let outcome = desktop::drive_checked(&order, &reporter, || {
+                    let (answer, decision) = channel();
+                    let request = Report::Authorize(reporter.task.clone(), answer);
+                    let denied = || {
+                        std::io::Error::new(
+                            std::io::ErrorKind::PermissionDenied,
+                            orbist_protocol::Refusal::Revoked,
+                        )
+                    };
+                    reporter.reports.send(request).map_err(|_| denied())?;
+                    decision.recv().map_err(|_| denied())?.map_err(|reason| {
+                        std::io::Error::new(std::io::ErrorKind::PermissionDenied, reason)
+                    })
+                });
                 drop(reporter.reports.send(Report::Done(
                     reporter.task.clone(),
                     outcome,
@@ -262,11 +276,19 @@ impl Service {
 
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
         let recorded = match report {
+            Report::Authorize(task, answer) => {
+                answer.send(home.check_caller(&task)).ok();
+                return;
+            }
             Report::Session(task, session) => {
                 self.recovery.invalidate_active();
                 desktop::note_session(home, &task, &session)
             }
             Report::Ask(task, ask, answer) => {
+                if home.check_caller(&task).is_err() {
+                    answer.send(false).ok();
+                    return;
+                }
                 desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
                     Ruled::Waiting(approval) => {
                         self.waiting.entry(approval.id).or_default().push(Box::new(
@@ -281,6 +303,10 @@ impl Service {
                 })
             }
             Report::Done(task, outcome, delivery) => {
+                let outcome = home
+                    .check_caller(&task)
+                    .map_err(|reason| execution::DriveError::Refused(reason.to_string()))
+                    .and(outcome);
                 if let (Ok(turn), Some(mut entry)) = (&outcome, delivery) {
                     entry.0.session.clone_from(&turn.session);
                     if execution::record_system1(&mut desktop::Journal(home), &entry.0, &entry.1)
@@ -349,6 +375,9 @@ impl Service {
                 offset,
                 limit,
             } => crate::system1::requery(home, &self.data, &handle, offset, limit),
+            LocalRequest::Tool { ref agent, .. } if home.check_caller(agent).is_err() => {
+                refused(&orbist_protocol::Refusal::Revoked)
+            }
             LocalRequest::Tool {
                 agent,
                 name,
@@ -408,7 +437,13 @@ impl Service {
         }
     }
 
-    fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
+    pub(crate) fn once(
+        &mut self,
+        home: &mut Coordinator,
+        key: &str,
+        request: LocalRequest,
+        caller: Option<&phone::Phone>,
+    ) -> LocalReply {
         if matches!(
             request,
             LocalRequest::Keyed { .. }
@@ -431,11 +466,27 @@ impl Service {
         if applied.iter().any(|record| record.key == key) {
             return LocalReply::Done;
         }
+        let resumed = match &request {
+            LocalRequest::Retry { task } | LocalRequest::Answer { task, .. } => Some(task.clone()),
+            _ => None,
+        };
         self.batch.begin();
         let reply = self.answer(home, request);
         crash_point();
         let mut changes = self.batch.take();
         if !matches!(reply, LocalReply::Refused { .. }) {
+            let task = match &reply {
+                LocalReply::Accepted { task } => Some(task),
+                _ => resumed.as_ref(),
+            };
+            if let (Some(task), Some(phone)) = (task, caller) {
+                changes.push(Change::Put(Record {
+                    scope: Scope::Engine,
+                    key: Coordinator::caller_key(task),
+                    updated_at: 0,
+                    value: json!({"pin":phone.pin, "grant":phone.grant, "node":phone.node}),
+                }));
+            }
             applied.sort_by_key(|record| record.updated_at);
             let next = applied.last().map_or(0, |record| record.updated_at + 1);
             let stale = (applied.len() + 1).saturating_sub(KEPT_KEYS);
@@ -468,7 +519,7 @@ impl Service {
             }
             LocalRequest::Tool { name, .. } => refused(&format!("{name} was not routed")),
             LocalRequest::Submit(command) => submit(home, &command),
-            LocalRequest::Keyed { key, request } => self.once(home, &key, *request),
+            LocalRequest::Keyed { key, request } => self.once(home, &key, *request, None),
             LocalRequest::Select { target } => done(work::select(home, PRINCIPAL, target)),
             LocalRequest::Answer {
                 task,
@@ -568,6 +619,7 @@ impl Service {
             Ok(None) => return refused(&"nothing waits on this approval"),
             Err(error) => return refused(&error),
         };
+        let allow = allow && home.check_caller(&approval.task).is_ok();
         match self.waiting.remove(id) {
             Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
                 |allowed| {
@@ -627,7 +679,20 @@ fn retry(home: &mut Coordinator, task: &str) -> LocalReply {
             .map(|run| run.state)
     });
     match held {
-        Ok(Some(RunState::Done | RunState::Failed)) => done(desktop::queue_run(home, task)),
+        Ok(Some(RunState::Done | RunState::Failed)) => {
+            if let Err(error) = desktop::queue_run(home, task) {
+                return refused(&error);
+            }
+            // An explicit retry gets its own caller. A phone binding, if any,
+            // is written in the same staged batch by once().
+            done(home.commit_with(
+                None,
+                &[Change::Delete {
+                    scope: Scope::Engine,
+                    key: Coordinator::caller_key(task),
+                }],
+            ))
+        }
         Ok(_) => refused(&"this task has no finished run to retry"),
         Err(error) => refused(&error),
     }

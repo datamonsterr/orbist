@@ -28,9 +28,9 @@ pub use checkpoints::{
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub(crate) use host::working;
 pub use host::{
-    Order, Run, RunState, Setup, choose_login, dispatch_recovery, drive, login_mode, note_session,
-    prepare_runs, publish_report, queue_run, recover_runs, resume_pools, runs, settle_run,
-    system_logins, task_of,
+    Order, Run, RunState, Setup, choose_login, dispatch_recovery, drive, drive_checked, login_mode,
+    note_session, prepare_runs, publish_report, queue_run, recover_runs, resume_pools, runs,
+    settle_run, system_logins, task_of,
 };
 pub use journal::Journal;
 pub use projects::{AssignError, Project, Settings, assign, projects, save_project};

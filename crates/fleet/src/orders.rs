@@ -67,6 +67,33 @@ pub fn approve(log: &mut impl Durable, approval: &str, scope: &str) -> Result<()
     save(log, approval, &record)
 }
 
+/// Reserve a single launch for the admitted digest. A duplicate must never
+/// renew a spent, expired or revoked grant.
+pub fn reserve_launch(
+    log: &mut impl Durable,
+    approval: &str,
+    digest: &str,
+    now_ms: u64,
+) -> Result<(), OrderError> {
+    match standing(log, approval, digest, now_ms) {
+        Err(OrderError::Unknown) => {
+            let window = crate::coordinator::HEARTBEAT_TIMEOUT.as_secs() * 1000;
+            save(
+                log,
+                approval,
+                &Approval {
+                    scope: digest.to_owned(),
+                    spent: false,
+                    revoked: false,
+                    expires_at: Some(now_ms.saturating_add(window)),
+                },
+            )?;
+            Ok(())
+        }
+        other => other.map(drop),
+    }
+}
+
 pub fn revoke(log: &mut impl Durable, approval: &str) -> Result<(), OrderError> {
     let mut record = load(log, approval)?;
     record.revoked = true;

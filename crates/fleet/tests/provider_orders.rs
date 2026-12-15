@@ -186,7 +186,8 @@ impl FleetLink<'_> {
         event: Option<Event>,
         now: u64,
     ) -> Result<Batch, Box<dyn Error>> {
-        let poll = poll_with(vec![profile(&["read"])], capacity, now, event);
+        let mut poll = poll_with(vec![profile(&["read"])], capacity, now, event);
+        poll.generation = self.device.authenticated_generation().unwrap_or_default();
         sync_work(
             self.coord,
             self.home,
@@ -779,25 +780,36 @@ async fn failover_generation_fencing_and_worker_reconnect() -> TestResult {
         None,
         12,
     );
-    let done_poll = poll_with(vec![profile(&["read"])], 2, 3, Some(done));
-    let reply = sync_dual_homes(
-        &mut coord_a,
-        &primary_net,
-        &mut coord_b,
-        &standby_net,
-        &mut worker,
-        &worker_net,
-        &done_poll,
-    )
-    .await?;
-    assert_eq!(reply.generation, 2);
-    assert_eq!(
-        reply.receipt,
-        Some(Receipt {
-            attempt: id.clone(),
-            sequence: 2
-        })
-    );
+    let mut done_poll = poll_with(vec![profile(&["read"])], 2, 3, Some(done));
+    for generation in [1, 2] {
+        done_poll.generation = generation;
+        let reply = sync_dual_homes(
+            &mut coord_a,
+            &primary_net,
+            &mut coord_b,
+            &standby_net,
+            &mut worker,
+            &worker_net,
+            &done_poll,
+        )
+        .await?;
+        assert_eq!(reply.generation, 2);
+        if generation == 1 {
+            assert!(reply.receipt.is_none());
+            assert_eq!(
+                coord_b.assignment(&id).map(|a| &a.state),
+                Some(&AttemptState::Running)
+            );
+        } else {
+            assert_eq!(
+                reply.receipt,
+                Some(Receipt {
+                    attempt: id.clone(),
+                    sequence: 2
+                })
+            );
+        }
+    }
     assert_eq!(
         coord_b.assignment(&id).map(|a| &a.state),
         Some(&AttemptState::Completed {
@@ -891,5 +903,65 @@ async fn pending_orders_stops_events_and_notify_survive_restart() -> TestResult 
     );
     assert_eq!(batch.order, Some(pending_order));
     assert_eq!(batch.stops, vec![stopped_id]);
+    Ok(())
+}
+
+#[test]
+fn a_spent_launch_cannot_be_renewed_by_redelivery() -> TestResult {
+    let mut store = Store::open(&scratch("spent")?)?;
+    orbist_fleet::reserve_launch(&mut store, "task/run", "digest", 100)?;
+    let change = orbist_fleet::spending(&store, "task/run", "digest", 101)?;
+    store.apply(&[change])?;
+    orbist_fleet::reserve_launch(&mut store, "task/run", "digest", 102)?;
+    assert!(matches!(
+        orbist_fleet::spending(&store, "task/run", "digest", 102),
+        Err(orbist_fleet::OrderError::Spent)
+    ));
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_repaired_phone_cannot_send_its_old_queued_order() -> TestResult {
+    let network = MemoryNetwork::new();
+    let home = network.bind(identity("home"), address(1));
+    let worker = network.bind(identity("worker"), address(2));
+    let mut coord = Coordinator::restore(
+        home.local_identity().clone(),
+        home.local_address(),
+        Store::open(&scratch("repaired")?)?,
+    )?;
+    let mut device = Device::new(DeviceKey::generate()?, Role::Worker);
+    device.accept_offer(coord.issue_offer("worker", Role::Worker, LATER)?);
+    let mut link = FleetLink {
+        coord: &mut coord,
+        home: &home,
+        device: &mut device,
+        worker: &worker,
+    };
+    link.poll(1, None, 1000).await?;
+    let id = attempt("queued", "1");
+    let pairing = |key, grant: &str| {
+        Change::Put(Record {
+            scope: Scope::Engine,
+            key,
+            updated_at: 0,
+            value: serde_json::json!({"pin":"abc", "node":"phone", "grant":grant}),
+        })
+    };
+    link.coord.commit_with(
+        None,
+        &[
+            pairing(Coordinator::caller_key("queued"), "initial"),
+            pairing("phone/device/abc".into(), "initial"),
+        ],
+    )?;
+    link.coord.dispatch_order(
+        order(&worker.local_identity().node_key, id, profile(&["read"])),
+        &[],
+    )?;
+    link.coord
+        .commit_with(None, &[pairing("phone/device/abc".into(), "new")])?;
+    assert_eq!(link.coord.check_caller("queued"), Err(Refusal::Revoked));
+    assert!(link.poll(1, None, 1010).await?.order.is_none());
     Ok(())
 }

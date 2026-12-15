@@ -133,6 +133,8 @@ fn title(card: &CardView, view: &PhoneView) -> String {
 
 pub(crate) struct Outgoing {
     pub pin: String,
+    grant: String,
+    node: Option<String>,
     pub path: RelayPath,
     pub registration: PushRegistration,
     pub post: RelayPost,
@@ -160,6 +162,8 @@ impl Notifier {
     ) -> Option<Outgoing> {
         Some(Outgoing {
             pin: phone.pin.clone(),
+            grant: phone.grant.clone(),
+            node: phone.node.clone(),
             path,
             registration: registration.clone(),
             post: RelayPost {
@@ -291,13 +295,31 @@ pub(crate) async fn notify(
             let relay = relay.clone();
             let Outgoing {
                 pin,
+                grant,
+                node,
                 path,
                 registration,
                 post,
             } = outgoing;
-            let status = tokio::task::spawn_blocking(move || relay.post(path, &post))
-                .await
-                .unwrap_or_default();
+            let jobs_for_check = jobs.clone();
+            let recipient = pin.clone();
+            let expected = registration.clone();
+            let Ok(Ok(status)) = tokio::task::spawn_blocking(move || {
+                let check = listen::ask(&jobs_for_check, move |home, _| {
+                    listen::authorized(home, &recipient, node.as_deref(), Some(&grant))
+                        .filter(|phone| phone.push.as_ref() == Some(&expected))
+                        .ok_or(orbist_protocol::Refusal::Revoked)
+                        .map(drop)
+                });
+                tokio::runtime::Handle::current()
+                    .block_on(check)
+                    .map_err(|_| orbist_protocol::Refusal::Revoked)??;
+                Ok::<_, orbist_protocol::Refusal>(relay.post(path, &post))
+            })
+            .await
+            else {
+                continue;
+            };
             if notifier.answered(&pin, status, Instant::now()) {
                 forget(&jobs, pin, registration).await;
             }

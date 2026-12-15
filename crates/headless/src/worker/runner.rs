@@ -80,6 +80,7 @@ pub(super) fn spawn_native(
     order: &Order,
     workspace: &Path,
     updates: Sender<RunUpdate>,
+    check: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<(u32, ActiveRun)> {
     let driver_root = directory.join("drivers").join(&order.profile.account);
     ensure_private_dir(&driver_root)?;
@@ -101,7 +102,8 @@ pub(super) fn spawn_native(
     }
     let stop = Arc::new(AtomicBool::new(false));
     let run = format!("{}/{}", order.attempt.task_id.0, order.attempt.attempt_id.0);
-    let mut process = Process::spawn(&launch, programs, workspace, &run, Arc::clone(&stop))?;
+    let mut process =
+        Process::spawn_checked(&launch, programs, workspace, &run, Arc::clone(&stop), check)?;
     let pid = process.id();
 
     let attempt = order.attempt.clone();

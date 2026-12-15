@@ -38,8 +38,8 @@ pub use jobs::{Cleanup, Identity, Job, Processes, cleanup_jobs, register_job};
 pub use movement::{HomeMove, MoveError, MoveStatus, MoveStep, Project, StartupPhase};
 pub use orbist_domain::tasks::AttemptId;
 pub use orders::{
-    Approval, OrderError, accept_request, approvals, approve, expire, request, requests, revoke,
-    spend, spending, standing,
+    Approval, OrderError, accept_request, approvals, approve, expire, request, requests,
+    reserve_launch, revoke, spend, spending, standing,
 };
 pub use replica::{Election, Link, Replica, ReplicaError};
 pub use session::{SessionError, exchange, serve};

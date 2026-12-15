@@ -192,7 +192,13 @@ pub fn delegate(home: &mut Coordinator, parent: &str, task: &str) -> Result<(), 
         parent: parent.to_owned(),
         grants: approved,
     };
-    commit(home, journal::put(format!("{ORIGIN}{task}"), &origin)?)
+    let mut changes = vec![journal::put(format!("{ORIGIN}{task}"), &origin)?];
+    if let Some(caller) = journal::get::<serde_json::Value>(home, &Coordinator::caller_key(parent))?
+    {
+        changes.push(journal::put(Coordinator::caller_key(task), &caller)?);
+    }
+    home.commit_with(None, &changes)
+        .map_err(|_| ReplicaError::Unreplicated)
 }
 
 fn origin(home: &Coordinator, task: &str) -> Result<Option<Origin>, ReplicaError> {
@@ -762,8 +768,10 @@ pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), Repli
                 &data,
             )?);
         }
-        home.notify_parent(&id, &updates)
-            .map_err(|_| ReplicaError::Unreplicated)?;
+        match home.notify_parent(&id, &updates) {
+            Ok(_) | Err(orbist_protocol::Refusal::Revoked) => {}
+            Err(_) => return Err(ReplicaError::Unreplicated),
+        }
     }
     for run in super::runs(home)? {
         if run.state == RunState::Done && !journal::keys(home, &wake_prefix(&run.task))?.is_empty()

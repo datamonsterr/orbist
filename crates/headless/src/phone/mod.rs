@@ -26,20 +26,17 @@ use orbist_fleet::{Coordinator, HomeMove, ReplicaError};
 use orbist_protocol::{
     Capture, Command, LocalReply, LocalRequest, LocalView, PhoneMove, PhoneProject, PhoneRefusal,
     PhoneReply, PhoneRequest, PhoneSystem, PhoneTask, PhoneView, Photo, PushRegistration,
-    RequestId, Role,
+    RequestId,
 };
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 
 pub(crate) use listen::Whois;
 pub(crate) use relay::{Hosted, relay_url};
 
-use crate::{
-    service::{Service, cloud::Caller},
-    view,
-};
+use crate::{service::Service, view};
 
 pub(crate) type Job = Box<dyn FnOnce(&mut Coordinator, &mut Service) + Send>;
 
@@ -515,16 +512,12 @@ pub(crate) fn serve(
             if key.is_empty() || key.len() > 128 {
                 return request_refused("a change needs a key of 1 to 128 characters");
             }
-            let (reply, mut answered) = oneshot::channel();
-            let request = LocalRequest::Keyed {
-                key: format!("phone-{pin}-{key}"),
-                request: Box::new(request),
-            };
-            service.handle_as(home, request, reply, &Caller::remote(pin, Role::Phone));
-            match answered.try_recv() {
-                Ok(LocalReply::Done) => PhoneReply::Done,
-                Ok(LocalReply::Accepted { task }) => PhoneReply::Accepted { task },
-                Ok(LocalReply::Refused { reason }) => request_refused(&reason),
+            let reply = service.once(home, &format!("phone-{pin}-{key}"), request, Some(&known));
+            service.advance(home);
+            match reply {
+                LocalReply::Done => PhoneReply::Done,
+                LocalReply::Accepted { task } => PhoneReply::Accepted { task },
+                LocalReply::Refused { reason } => request_refused(&reason),
                 _ => request_refused("the service did not answer"),
             }
         }

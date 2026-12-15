@@ -1,5 +1,8 @@
 use orbist_protocol::workload::{Batch, EXECUTION, Poll};
-use std::{collections::BTreeMap, time::Duration};
+use std::{
+    collections::BTreeMap,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
 
 use orbist_domain::tasks::AttemptRef;
 use orbist_net::{Connection, NetError, Transport};
@@ -9,6 +12,7 @@ use orbist_protocol::{
     Refusal, Role, Transcript,
 };
 
+use orbist_remote::control::{BrainPermit, permit_of};
 use orbist_remote::launch::{Decision, Worker};
 use orbist_store::{Scope, Store};
 use serde::{Deserialize, Serialize};
@@ -68,6 +72,14 @@ pub struct Device {
     progress: Option<Progress>,
     drivers: Vec<DriverReport>,
     drivers_known_by: Option<HomePin>,
+}
+
+fn wall_ms() -> Result<u64, SessionError> {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .ok_or(SessionError::Refused(Refusal::Revoked))
 }
 
 impl Device {
@@ -221,9 +233,24 @@ impl Device {
         transport: &T,
         poll: Option<&Poll>,
     ) -> Result<Option<Batch>, SessionError> {
+        // A dial can cross a leadership change. Never relabel a prepared report
+        // with the successor's generation. The durable outbox retries next poll.
+        let sent = Instant::now();
+        let wall = wall_ms()?;
+        let permit = permit_of(
+            poll.map(|p| p.generation)
+                .filter(|generation| *generation == self.generation),
+            crate::coordinator::HEARTBEAT_TIMEOUT.as_secs() * 1000,
+            0,
+            sent,
+            wall,
+        );
         self.session = None;
         let home = self.home.clone().ok_or(SessionError::NotPaired)?;
-        let mut failure = match self.sync_with(transport, &home, poll).await {
+        let mut failure = match self
+            .sync_with(transport, &home, poll, permit.as_ref())
+            .await
+        {
             Ok(reply) => return Ok(reply),
             Err(error) => error,
         };
@@ -231,7 +258,10 @@ impl Device {
             if standby == home || !failure.allows_another_home() {
                 continue;
             }
-            match self.sync_with(transport, &standby, poll).await {
+            match self
+                .sync_with(transport, &standby, poll, permit.as_ref())
+                .await
+            {
                 Ok(reply) => {
                     self.standbys.retain(|pin| *pin != standby);
                     self.standbys.push(home);
@@ -260,6 +290,7 @@ impl Device {
         transport: &T,
         home: &HomePin,
         poll: Option<&Poll>,
+        permit: Option<&BrainPermit>,
     ) -> Result<Option<Batch>, SessionError> {
         let mut connection = transport.connect(home.address, &home.identity).await?;
         let nonce = match self.receive(&mut connection).await? {
@@ -344,7 +375,7 @@ impl Device {
             poll.filter(|_| execution && self.role.runs_work() && self.control.is_none())
         {
             return self
-                .exchange_work_poll(&mut connection, transport.local_identity(), poll)
+                .exchange_work_poll(&mut connection, transport.local_identity(), poll, permit)
                 .await;
         }
         Ok(None)
@@ -386,8 +417,15 @@ impl Device {
         connection: &mut C,
         local: &orbist_protocol::PeerIdentity,
         poll: &Poll,
+        permit: Option<&BrainPermit>,
     ) -> Result<Option<Batch>, SessionError> {
         let mut authenticated = poll.clone();
+        let now = wall_ms()?;
+        if !permit.is_some_and(|p| p.valid_at(self.authenticated_generation(), Instant::now(), now))
+        {
+            authenticated.event = None;
+            authenticated.transfer = None;
+        }
         authenticated.generation = self.generation;
         self.send(connection, Message::WorkPoll(Box::new(authenticated)))
             .await?;

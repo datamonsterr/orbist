@@ -817,6 +817,17 @@ impl Process {
         run: &str,
         stop: Arc<AtomicBool>,
     ) -> io::Result<Self> {
+        Self::spawn_checked(launch, programs, directory, run, stop, || Ok(()))
+    }
+
+    pub fn spawn_checked(
+        launch: &NativeLaunch,
+        programs: &Programs,
+        directory: &Path,
+        run: &str,
+        stop: Arc<AtomicBool>,
+        check: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<Self> {
         let checkout = Reservation::turn_waiting(
             directory,
             run,
@@ -836,6 +847,7 @@ impl Process {
         command.wrap(process_wrap::std::ProcessGroup::leader());
         #[cfg(windows)]
         command.wrap(process_wrap::std::JobObject);
+        check()?;
         let mut child = command.spawn()?;
         let (Some(input), Some(output)) = (child.stdin().take(), child.stdout().take()) else {
             drop(child.kill());

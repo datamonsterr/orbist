@@ -6,7 +6,8 @@ use orbist_protocol::{
     workload::{Batch, EXECUTION, Event, Order, Poll, Profile, Receipt, Started},
 };
 use orbist_remote::control::{RunLog, RunScope, Status};
-use orbist_store::Change;
+use orbist_store::{Change, Scope};
+use serde::Deserialize;
 
 use super::{Coordinator, Execution, HEARTBEAT_TIMEOUT, Session};
 
@@ -16,7 +17,42 @@ pub(super) struct WorkerProfile {
     pub(super) capacity: u32,
 }
 
+#[derive(Deserialize, PartialEq, Eq)]
+struct Pairing {
+    pin: String,
+    #[serde(default)]
+    grant: String,
+    node: Option<String>,
+}
+
 impl Coordinator {
+    #[must_use]
+    pub fn caller_key(task: &str) -> String {
+        format!("phone/caller/{task}")
+    }
+
+    pub fn check_caller(&self, task: &str) -> Result<(), Refusal> {
+        self.generation()?;
+        let records = self
+            .records(Scope::Engine)
+            .map_err(|_| Refusal::StorageUnavailable)?;
+        let key = Self::caller_key(task);
+        let Some(binding) = records.iter().find(|r| r.key == key) else {
+            return Ok(());
+        };
+        let caller = Pairing::deserialize(&binding.value).map_err(|_| Refusal::Revoked)?;
+        let device = format!("phone/device/{}", caller.pin);
+        let current = records
+            .iter()
+            .find(|r| r.key == device)
+            .and_then(|r| Pairing::deserialize(&r.value).ok());
+        if current == Some(caller) {
+            Ok(())
+        } else {
+            Err(Refusal::Revoked)
+        }
+    }
+
     #[must_use]
     pub fn authority_generation(&self) -> Option<u64> {
         self.generation().ok()
@@ -35,7 +71,7 @@ impl Coordinator {
     }
 
     pub fn dispatch_order(&mut self, order: Order, extra: &[Change]) -> Result<(), Refusal> {
-        self.generation()?;
+        self.check_caller(&order.attempt.task_id.0)?;
         if !valid_order_scope(&order) {
             return Err(Refusal::OutOfScope);
         }
@@ -111,6 +147,7 @@ impl Coordinator {
         if !current.state.is_final() || exec.parent_notified {
             return Ok(false);
         }
+        self.check_caller(&attempt.task_id.0)?;
         let mut updated = current.clone();
         if let Some(exec) = updated.execution.as_deref_mut() {
             exec.parent_notified = true;
@@ -283,6 +320,13 @@ impl Coordinator {
         let Some((attempt, order)) = chosen else {
             return Ok(None);
         };
+        if let Err(error) = self.check_caller(&attempt.task_id.0) {
+            if error != Refusal::Revoked {
+                return Err(error);
+            }
+            self.stop_order(&attempt)?;
+            return Ok(None);
+        }
         self.mark_offered(&attempt)?;
         Ok(Some(order))
     }

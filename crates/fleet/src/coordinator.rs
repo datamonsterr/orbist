@@ -36,7 +36,7 @@ pub struct Execution {
 
 const MOVED: &str = "moved";
 
-const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
+pub(crate) const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assignment {

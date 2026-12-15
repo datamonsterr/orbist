@@ -918,12 +918,21 @@ fn prepare(
 }
 
 pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
-    let mut process = Process::spawn(
+    drive_checked(order, client, || Ok(()))
+}
+
+pub fn drive_checked(
+    order: &Order,
+    client: &dyn Client,
+    check: impl FnOnce() -> std::io::Result<()>,
+) -> Result<Turn, DriveError> {
+    let mut process = Process::spawn_checked(
         &order.launch,
         &order.programs,
         &order.directory,
         &order.task,
         order.stop_switch(),
+        check,
     )?;
     let opening = Opening {
         resume: order.resume.as_deref(),

@@ -19,7 +19,7 @@ use orbist_domain::tasks::AttemptRef;
 use orbist_engine::execution::{self, DriveError, Programs, Turn};
 use orbist_fleet::Device;
 use orbist_protocol::{
-    AttemptState, NodeKey,
+    AttemptState, NodeKey, Refusal,
     workload::{Batch, Event, Order, Poll, Profile, Started},
 };
 use orbist_remote::{
@@ -85,6 +85,7 @@ pub(crate) struct Worker {
     last_now_ms: u64,
     max_concurrent: u32,
     handoff: HandoffResolver,
+    launch_time: fn() -> io::Result<u64>,
 }
 
 impl Worker {
@@ -110,6 +111,7 @@ impl Worker {
             last_now_ms: 0,
             max_concurrent: 1,
             handoff: crate::transfer::imported,
+            launch_time: wall_ms,
         })
     }
 
@@ -201,6 +203,12 @@ impl Worker {
     }
 
     pub(crate) fn receive(&mut self, device: &mut Device, batch: Batch) -> io::Result<()> {
+        if device.authenticated_generation() != Some(batch.generation) {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                Refusal::Revoked,
+            ));
+        }
         let mut dirty = self.drain_updates(device)?;
         if let Some(receipt) = batch.receipt
             && let Some(entry) = self.runs.get_mut(&receipt.attempt)
@@ -349,6 +357,19 @@ impl Worker {
                 true,
             );
         }
+        let key = serde_json::to_string(&order.attempt)?;
+        let scope = format!("{digest:x?}");
+        if let Err(error) =
+            orbist_fleet::reserve_launch(&mut self.pools, &key, &scope, (self.launch_time)()?)
+        {
+            return self.fail_before_start(
+                device,
+                &order.attempt,
+                digest,
+                &launch_error(error).to_string(),
+                false,
+            );
+        }
         let workspace = match self.prepare_workspace(&repository, &order) {
             Ok(path) => path,
             Err(error) => {
@@ -364,7 +385,7 @@ impl Worker {
         if let Some(entry) = self.runs.get_mut(&order.attempt) {
             entry.workspace = Some(workspace.clone());
         }
-        self.start_process(device, order, digest, harness, &workspace)
+        self.start_process(device, order, digest, harness, &workspace, &repository)
     }
 
     fn start_process(
@@ -374,6 +395,7 @@ impl Worker {
         digest: [u8; 32],
         harness: orbist_engine::execution::Harness,
         workspace: &Path,
+        repository: &Path,
     ) -> io::Result<()> {
         let (pid, mut active_run) = match runner::spawn_native(
             &self.directory,
@@ -382,6 +404,27 @@ impl Worker {
             &order,
             workspace,
             self.updates_tx.clone(),
+            || {
+                if device.authenticated_generation().is_none()
+                    || device.withdrawal_requested(&order.attempt)
+                    || !config::authorize_profile(&self.directory, &order.profile)
+                        .is_ok_and(|(current, _)| current == repository)
+                {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        Refusal::Revoked,
+                    ));
+                }
+                let key = serde_json::to_string(&order.attempt)?;
+                let change = orbist_fleet::spending(
+                    &self.pools,
+                    &key,
+                    &format!("{digest:x?}"),
+                    (self.launch_time)()?,
+                )
+                .map_err(launch_error)?;
+                self.pools.apply(&[change]).map_err(io::Error::other)
+            },
         ) {
             Ok(spawned) => spawned,
             Err(error) => {
@@ -769,6 +812,20 @@ fn scope_for(order: &Order, node: &NodeKey) -> RunScope {
         run: order.attempt.attempt_id.0.clone(),
         worker: node.0.clone(),
     }
+}
+
+fn wall_ms() -> io::Result<u64> {
+    let elapsed = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(io::Error::other)?;
+    u64::try_from(elapsed.as_millis()).map_err(io::Error::other)
+}
+
+fn launch_error(error: orbist_fleet::OrderError) -> io::Error {
+    if matches!(error, orbist_fleet::OrderError::Durability(_)) {
+        return io::Error::other(error);
+    }
+    io::Error::new(io::ErrorKind::PermissionDenied, Refusal::Revoked)
 }
 
 fn order_digest(order: &Order) -> io::Result<[u8; 32]> {

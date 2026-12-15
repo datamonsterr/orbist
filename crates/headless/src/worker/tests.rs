@@ -4,7 +4,10 @@ use std::{
     net::SocketAddr,
     path::{Path, PathBuf},
     process::Command,
-    sync::Mutex,
+    sync::{
+        Mutex,
+        atomic::{AtomicU64, Ordering},
+    },
     thread,
     time::{Duration, Instant},
 };
@@ -908,5 +911,56 @@ async fn coordinator_dispatch_launches_once_reports_started_to_completed_and_sur
         }
     );
     assert_eq!(fs::read_to_string(&launches_file)?.lines().count(), 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn a_grant_expiring_during_preparation_refuses_and_reports_the_order() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join("repo");
+    let profile = Profile {
+        project: 1,
+        repository: init_git_repo(&repo)?,
+        revision: 1,
+        driver: "codex".into(),
+        account: "system-codex".into(),
+        grants: vec!["read".into()],
+    };
+    let bin = temp.path().join("bin");
+    let proof = temp.path().join("launches");
+    write_executable(&bin, "codex", &counting_codex_script(&proof))?;
+    let programs = Programs::confined(bin.as_os_str(), temp.path()).recording();
+    let state = temp.path().join("worker");
+    configure(&state, &repo, &profile)?;
+    let mut fleet = TestFleet::new(temp.path())?;
+    let mut device = fleet.open_device().await?;
+    let node = TestFleet::worker_node();
+    let mut worker = Worker::open(&state, &programs, &node)?;
+    worker.launch_time = || {
+        static NOW: AtomicU64 = AtomicU64::new(1);
+        Ok(NOW.fetch_add(60_000, Ordering::Relaxed))
+    };
+    let order = Order {
+        attempt: attempt("expiry", "1"),
+        origin: "first-mate".into(),
+        worker: node,
+        profile,
+        prompt: "must not start".into(),
+        instructions: vec![],
+        handoff: None,
+    };
+    receive_batch(&mut worker, &mut device, Some(order.clone()), vec![])?;
+    let event = wait_for_event(&mut worker, &mut device, 1000)?;
+    assert_eq!(
+        event.report.status,
+        Status::PreparationFailed { can_retry: false }
+    );
+    assert_eq!(
+        event.report.summary,
+        orbist_protocol::Refusal::Revoked.to_string()
+    );
+    receive_batch(&mut worker, &mut device, Some(order), vec![])?;
+    assert_eq!(device.executions(), 0);
+    assert!(!proof.exists());
     Ok(())
 }

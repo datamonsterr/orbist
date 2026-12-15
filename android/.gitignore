@@ -2,10 +2,3 @@
 .kotlin/
 build/
 local.properties
-# android-release.yml copies the listing here from packaging/play-store/, where it is kept.
-app/src/main/play/
-*.keystore
-*.jks
-*.p12
-google-services.json
-app/src/main/res/values/firebase.xml

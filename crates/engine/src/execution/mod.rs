@@ -85,7 +85,7 @@ pub use gate::{
 };
 pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail};
 pub use hooks::{Hook, HookError, bracket, post_failures};
-pub use judgment::{Judge, judge};
+pub use judgment::{Judge, judge, provider};
 pub use lease::{
     Lease, LeaseError, authorize_epoch, bar_device, begin_refresh, finish_refresh, import_login,
     lease, store_lease, transfer_lease,

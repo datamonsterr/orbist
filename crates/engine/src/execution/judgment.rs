@@ -3,7 +3,17 @@ use orbist_routing::judgment::residual;
 
 use crate::{journal, work::spec_digest};
 
+pub mod provider;
+
 pub trait Judge {
+    fn cache_scope(&self) -> Option<String> {
+        None
+    }
+
+    fn tiers_enabled(&self) -> bool {
+        true
+    }
+
     fn choose(&mut self, subject: &str, choices: &[&str]) -> Option<String>;
 }
 
@@ -23,7 +33,11 @@ pub fn judge<'a>(
     policy_revision: u64,
     tied: &[&'a str],
 ) -> Result<Option<&'a str>, ReplicaError> {
-    let key = judgment_key(subject, policy_revision, tied)?;
+    let scoped = judge
+        .cache_scope()
+        .map(|scope| serde_json::to_string(&(scope, subject)))
+        .transpose()?;
+    let key = judgment_key(scoped.as_deref().unwrap_or(subject), policy_revision, tied)?;
     let remembered: Option<String> = journal::read(journal, &key)?;
     let Some(judged) = residual(tied, remembered.as_deref(), |choices| {
         judge.choose(subject, choices)

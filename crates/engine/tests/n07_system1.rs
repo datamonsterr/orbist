@@ -1,3 +1,168 @@
+#![allow(clippy::unwrap_used)]
+mod system1;
+use orbist_engine::execution::{Judge, provider::*};
+use orbist_policy::Permission;
+use orbist_routing::routes::{Mode, Route};
+use orbist_system1::{Answer, Candidate, Failure, Tier};
+use serde_json::json;
+use system1::*;
+
+#[test]
+fn skip_missing_key() {
+    let mut r = rig(Permission::Allow);
+    r.keys.missing = true;
+    let (answer, calls) = r.run(&choice(), vec![Ok(json!({"answer":{"choice":"b"}}))], false);
+    assert_eq!(answer, Some(Answer::Choice("b".into())));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0["model"], "second");
+    assert_eq!(r.paid.len(), 1);
+    r.keys.locked = true;
+    assert_eq!(r.run(&choice(), vec![], false), (None, vec![]));
+}
+
+#[test]
+fn bound_outage() {
+    let mut r = rig(Permission::Allow);
+    r.config.limits.deadline_ms = 25;
+    let (answer, calls) = r.run(
+        &choice(),
+        vec![
+            Err(Failure::Timeout),
+            Err(Failure::Unavailable),
+            Err(Failure::Unavailable),
+        ],
+        false,
+    );
+    assert_eq!(answer, None);
+    assert_eq!(calls.iter().map(|c| c.1).collect::<Vec<_>>(), [25, 15, 5]);
+    assert_eq!(r.paid.len(), 3);
+    r.scope.operation = "next".into();
+    r.config.limits.deadline_ms = 10;
+    let (answer, calls) = r.run(
+        &choice(),
+        vec![Ok(json!({"answer":{"choice":"b"},"usage":{"input":4}}))],
+        false,
+    );
+    assert_eq!((answer, calls.len()), (None, 1));
+    assert_eq!(r.paid.last().unwrap().attempt.usage.input, Some(4));
+}
+
+struct Last;
+impl Judge for Last {
+    fn choose(&mut self, _: &str, choices: &[&str]) -> Option<String> {
+        assert_eq!(choices, ["fast", "best"]);
+        Some("best".into())
+    }
+}
+#[test]
+fn honor_routing_mode() {
+    let mut r = rig(Permission::Allow);
+    let candidates = [
+        ("base", Tier::Low),
+        ("fast", Tier::High),
+        ("best", Tier::High),
+    ]
+    .map(|(id, tier)| Candidate {
+        id: id.into(),
+        tier,
+        family: None,
+    });
+    let upstream = Route {
+        model: "base",
+        account: "fixed",
+    };
+    let best = Route {
+        model: "best",
+        ..upstream
+    };
+    let mut launch = |mode, pin, budget| {
+        let plan = TierPlan {
+            mode,
+            upstream,
+            pin,
+            subject: "fix",
+            complexity: Some(Tier::High),
+            family: None,
+            policy_revision: 1,
+        };
+        plan.route(&mut r.journal, &mut Last, &candidates, |route| {
+            route.model != "best" || budget
+        })
+        .unwrap()
+    };
+    let preview = launch(Mode::Preview, None, true).unwrap();
+    assert_eq!(preview.executes, upstream);
+    assert_eq!(preview.comparison, Some(best));
+    assert_eq!(
+        launch(Mode::Upstream, None, true).unwrap().executes,
+        upstream
+    );
+    assert_eq!(launch(Mode::Active, None, true).unwrap().executes, best);
+    assert_eq!(
+        launch(Mode::Active, Some("base"), true).unwrap().executes,
+        upstream
+    );
+    assert_eq!(
+        launch(Mode::Active, None, false).unwrap().executes.model,
+        "fast"
+    );
+    assert!(launch(Mode::Active, Some("best"), false).is_none());
+}
+
+#[test]
+fn invalidate_binding_cache() {
+    use orbist_engine::execution::judge;
+    use std::cell::Cell;
+    let mut r = rig(Permission::Allow);
+    let dir = tempfile::tempdir().unwrap();
+    let mut cache = orbist_store::Store::open(&dir.path().join("cache")).unwrap();
+    let clock = Cell::new(0);
+    let mut wire = Wire {
+        clock: &clock,
+        home: &r.home,
+        calls: vec![],
+        responses: vec![Ok(json!({"answer":{"choice":"b"}})); 3],
+        revoke: false,
+    };
+    for (i, (binding, project)) in [(1, 1), (1, 1), (2, 1), (2, 2)].into_iter().enumerate() {
+        r.bindings[0].revision = binding;
+        r.scope.project_revision = project;
+        r.scope.operation = i.to_string();
+        let mut chain = Chain {
+            journal: &mut r.journal,
+            home: &r.home,
+            context: &r.scope,
+            config: &r.config,
+            bindings: &r.bindings,
+            authorize: &|_, _| Ok(()),
+            vault: &r.keys,
+            scrubber: &r.scrubber,
+            transport: &mut wire,
+            remaining_ms: &|| 1500,
+            record: &mut |receipt| r.paid.push(receipt),
+        };
+        assert_eq!(
+            judge(&mut cache, &mut chain, "fix", 1, &["a", "b"]).unwrap(),
+            Some("b")
+        );
+    }
+    assert_eq!(wire.calls.len(), 3);
+    assert_eq!(r.paid.len(), 3);
+}
+
+#[test]
+fn skip_unavailable_slot() {
+    let mut r = rig(Permission::Allow);
+    r.config.chain = vec![orbist_system1::Target::CheapestSlotted];
+    r.bindings[0].target = orbist_system1::Target::CheapestSlotted;
+    r.bindings[0].slot.estimated_micros = Some(1);
+    r.keys.missing = true;
+    let (answer, calls) = r.run(&choice(), vec![Ok(json!({"answer":{"choice":"a"}}))], false);
+    assert_eq!(answer, Some(Answer::Choice("a".into())));
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0["model"], "last");
+}
+
 use orbist_engine::execution::spill::compact;
 use orbist_system1::{Handle, Output, Page, SpillError, SpillStore};
 struct Full;

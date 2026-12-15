@@ -309,6 +309,22 @@ pub fn queued(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
     Ok(queued)
 }
 
+pub(super) fn check_disclosure(
+    journal: &impl Durable,
+    home: &impl Authority,
+    request: &Request<'_>,
+    sent: bool,
+) -> Result<(), Refused> {
+    let clearance = cleared(journal, home, request, true)?;
+    if clearance.needs_approval {
+        let grant = standing(journal, request.effect, &clearance.scope, clearance.now)?;
+        if grant.spent != sent {
+            return Err(Refused::Denied);
+        }
+    }
+    Ok(())
+}
+
 pub fn commit(
     journal: &mut impl Durable,
     home: &impl Authority,

@@ -22,6 +22,9 @@ type Result<T> = std::result::Result<T, &'static str>;
 mod inventory;
 mod machine;
 mod mobile;
+#[cfg(test)]
+mod production_tests;
+mod vault;
 use orbist_engine::inventory::{GitInventory, MachineAdapter, MachineScanner, SanitizedValue};
 use orbist_mobile::outbox::{Authority, Challenge, Outbox};
 use std::collections::BTreeMap;
@@ -46,6 +49,31 @@ pub struct Runtime {
     pub providers: Vec<(cloud::Service, cloud::Store)>,
     pub login: Option<Box<dyn cloud::OidcClient + Send>>,
     pub sync: Option<(Sync, cloud::Custody, PathBuf)>,
+    pub vault: Option<vault::Vault>,
+    pub members: Vec<vault::Member>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct Caller(String);
+
+impl Caller {
+    #[must_use]
+    pub(crate) fn owner() -> Self {
+        Self("owner".into())
+    }
+
+    #[cfg(test)]
+    pub(crate) fn named(name: &str) -> Result<Self> {
+        if (1..=64).contains(&name.len())
+            && name
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        {
+            Ok(Self(name.into()))
+        } else {
+            Err("Unknown caller")
+        }
+    }
 }
 
 fn effective(runtime: &Runtime, routes: &RouteChange) -> Vec<Effective> {
@@ -228,6 +256,7 @@ impl Runtime {
                 view.sync.pending = state.pending;
                 view.sync.stalled = state.stalled;
                 view.sync.last = state.last;
+                view.sync.retry_at = state.retry_at;
             }
         }
         machine::refresh(home, &mut view)?;
@@ -239,14 +268,21 @@ impl Runtime {
         home: &mut Coordinator,
         request: &Request,
         data: &Path,
+        caller: &Caller,
     ) -> Reply {
-        self.dispatch(home, request, data)
+        self.dispatch(home, request, data, caller)
             .unwrap_or_else(|reason| Reply::Refused {
                 reason: reason.into(),
             })
     }
 
-    fn dispatch(&mut self, home: &mut Coordinator, outer: &Request, data: &Path) -> Result<Reply> {
+    fn dispatch(
+        &mut self,
+        home: &mut Coordinator,
+        outer: &Request,
+        data: &Path,
+        caller: &Caller,
+    ) -> Result<Reply> {
         let records = home
             .records(Scope::Engine)
             .map_err(|_| "Cannot read workspace")?;
@@ -294,7 +330,7 @@ impl Runtime {
         {
             return Err("Invalid operation id");
         }
-        let receipt = format!("{PREFIX}owner/{key}");
+        let receipt = format!("{PREFIX}{}/{key}", caller.0);
         let input = digest(request)?;
         if let Some(record) = records.iter().find(|r| r.key == receipt) {
             let (prior, reply): ([u8; 32], Reply) = serde_json::from_value(record.value.clone())
@@ -463,29 +499,7 @@ impl Runtime {
                 if *checked(view, change)? != view.sync.destination {
                     return Err("Destination unavailable");
                 }
-                let (sync, keys, path) = self
-                    .sync
-                    .as_mut()
-                    .ok_or("Unlock the vault before retrying sync")?;
-                if sync.status().destination != view.sync.destination || sync.status().pending == 0
-                {
-                    return Err("No pending changes to retry");
-                }
-                let (provider, store) = self
-                    .providers
-                    .iter()
-                    .find(|(p, _)| p.destination() == view.sync.destination)
-                    .ok_or("Reconnect the sync provider")?;
-                sync.policy.excluded.clone_from(&view.sync.policy.excluded);
-                sync.policy.edits = view.sync.policy.edits.map(|d| (view.workspace, d));
-                let result = sync.retry(keys, provider, store, crate::view::millis() / 1000);
-                sync.save(keys, path)
-                    .map_err(|_| "Cannot save sync receipt")?;
-                let state = sync.status();
-                view.sync.pending = state.pending;
-                view.sync.last = state.last;
-                view.sync.stalled = result.err();
-                Ok(Reply::Sync(view.sync.clone()))
+                self.retry_sync(view)
             }
             _ => Err("Unknown configuration request"),
         }

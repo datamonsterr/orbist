@@ -120,3 +120,186 @@ fn retain_verified() -> Test {
     assert!(store.retain_verified(1).is_err());
     Ok(())
 }
+
+#[test]
+fn local_state_key_is_independent_of_the_signer() -> Test {
+    let kit = PrivateKey::generate();
+    let owner = Custody::new(Id::default(), kit.public());
+    let record = owner.protect_local(b"pending state")?;
+    let reopened = Custody::from_vault(owner.pin(), &owner.vault_record()?)?;
+    assert_eq!(&*reopened.read_local(&record)?, b"pending state");
+    let exported = Custody::from_vault(owner.pin(), &owner.reader_record()?)?;
+    assert_eq!(exported.read_local(&record), Err(Reason::Corrupt));
+    let again = owner.protect_local(b"pending state")?;
+    assert_ne!(record, again);
+    assert!(
+        !owner
+            .vault_record()?
+            .windows(13)
+            .any(|w| w == b"pending state")
+    );
+    Ok(())
+}
+
+#[test]
+fn legacy_local_state_migrates_without_loss() -> Test {
+    let kit = PrivateKey::generate();
+    let owner = Custody::new(Id::default(), kit.public());
+    let saved = owner.legacy_protect_local(b"saved before the upgrade")?;
+    let mut upgraded = Custody::from_vault(owner.pin(), &owner.legacy_vault_record()?)?;
+    assert!(upgraded.migrating());
+    let (plain, migrated) = upgraded.open_local(&saved)?;
+    assert!(migrated);
+    assert_eq!(&*plain, b"saved before the upgrade");
+    let reloaded = Custody::from_vault(owner.pin(), &upgraded.vault_record()?)?;
+    assert!(reloaded.migrating());
+    assert_eq!(&*reloaded.read_local(&saved)?, &*plain);
+    let fresh = upgraded.protect_local(&plain)?;
+    let (again, migrated) = upgraded.open_local(&fresh)?;
+    assert!(!migrated);
+    assert_eq!(&*again, &*plain);
+    upgraded.retire_legacy();
+    assert!(!upgraded.migrating());
+    assert_eq!(upgraded.read_local(&saved), Err(Reason::Corrupt));
+    assert_eq!(&*upgraded.read_local(&fresh)?, &*plain);
+    let settled = Custody::from_vault(owner.pin(), &upgraded.vault_record()?)?;
+    assert!(!settled.migrating());
+    assert_eq!(&*settled.read_local(&fresh)?, &*plain);
+    assert_eq!(settled.read_local(&saved), Err(Reason::Corrupt));
+    Ok(())
+}
+
+#[test]
+fn only_writer_devices_sign() -> Test {
+    let kit = PrivateKey::generate();
+    let writer = PrivateKey::generate();
+    let reader = PrivateKey::generate();
+    let mut owner = Custody::new(Id::default(), kit.public());
+    owner.authorize(reader.public())?;
+    owner.authorize_writer(writer.public())?;
+    let pin = owner.pin();
+    let record = owner.reader_record()?;
+    let mut holder = Custody::from_vault(pin, &record)?;
+    assert!(!holder.can_sign());
+    assert_eq!(holder.seal(1, 0, b"forged"), Err(Reason::Denied));
+    assert_eq!(holder.signer_grant(writer.public()), Err(Reason::Denied));
+    assert_eq!(
+        holder.authorize_writer(reader.public()),
+        Err(Reason::Denied)
+    );
+    let grant = owner.signer_grant(writer.public())?;
+    assert_eq!(holder.accept_signer(&reader, &grant), Err(Reason::Denied));
+    assert!(!holder.can_sign());
+    assert_eq!(owner.signer_grant(reader.public()), Err(Reason::Denied));
+    let mut allowed = Custody::from_vault(pin, &record)?;
+    allowed.accept_signer(&writer, &grant)?;
+    let copy = allowed.seal(1, 0, b"from a writer")?;
+    let dir = tempfile::tempdir()?;
+    let mut marks = HighWater::open(&dir.path().join("marks"))?;
+    assert_eq!(&*marks.accept(pin, &reader, &copy)?, b"from a writer");
+    let stranger = Custody::new(Id::default(), kit.public());
+    let forged = stranger.seal(1, 0, b"forged")?;
+    assert!(pin.open(&kit, 1, &forged).is_err());
+    let mut other = Custody::new(Id::default(), kit.public());
+    other.authorize_writer(writer.public())?;
+    let mut wrong = Custody::from_vault(pin, &record)?;
+    assert_eq!(
+        wrong.accept_signer(&writer, &other.signer_grant(writer.public())?),
+        Err(Reason::Denied)
+    );
+    assert!(!wrong.can_sign());
+    owner.revoke(writer.public())?;
+    assert_eq!(owner.signer_grant(writer.public()), Err(Reason::Denied));
+    Ok(())
+}
+
+#[test]
+fn high_water_blocks_rollback_and_substitution() -> Test {
+    let dir = tempfile::tempdir()?;
+    let kit = PrivateKey::generate();
+    let owner = Custody::new(Id::default(), kit.public());
+    let pin = owner.pin();
+    let copies = [
+        owner.seal(1, 0, b"one")?,
+        owner.seal(2, 1, b"two")?,
+        owner.seal(3, 2, b"three")?,
+    ];
+    let mut marks = HighWater::open(&dir.path().join("marks"))?;
+    marks.record(pin, &copies[1])?;
+    assert_eq!(marks.check(pin, &copies[0]), Err(Reason::Stale));
+    assert_eq!(marks.check(pin, &copies[1]), Ok(()));
+    assert_eq!(marks.check(pin, &copies[2]), Ok(()));
+    assert_eq!(
+        marks.restore(pin, &kit, &copies[0]).map(|_| ()),
+        Err(Reason::Stale)
+    );
+    assert_eq!(&*marks.restore(pin, &kit, &copies[2])?, b"three");
+    assert_eq!(marks.record(pin, &copies[1]), Err(Reason::Stale));
+    let twin = owner.seal(3, 2, b"three")?;
+    assert_eq!(marks.check(pin, &twin), Err(Reason::Stale));
+    Ok(())
+}
+
+#[test]
+fn identity_claims_are_checked_branch_by_branch() -> Test {
+    struct Scripted(fn(&mut Claims, &[u8; 32]));
+    impl OidcClient for Scripted {
+        fn authenticate(&self, issuer: Issuer, nonce: &[u8; 32]) -> Result<Claims, Reason> {
+            let mut claims = Claims {
+                issuer,
+                subject: "subject".into(),
+                email: String::new(),
+                audience: "orbist".into(),
+                nonce: *nonce,
+                expires: 10,
+            };
+            (self.0)(&mut claims, nonce);
+            Ok(claims)
+        }
+        fn discover(&self, _: &Subject) -> Result<Vec<Id>, Reason> {
+            Ok(vec![])
+        }
+    }
+    let attempt = |script: fn(&mut Claims, &[u8; 32]), audience: &str, now: u64| {
+        Profile::default().sign_in(
+            SignIn::Provider(Issuer::Google),
+            &Scripted(script),
+            audience,
+            now,
+        )
+    };
+    assert!(attempt(|_, _| {}, "orbist", 5)?.is_some());
+    let denied = Err(Reason::Denied);
+    assert_eq!(
+        attempt(|c, _| c.nonce = [0; 32], "orbist", 5).map(|_| ()),
+        denied
+    );
+    assert_eq!(
+        attempt(|c, n| c.nonce = [n[0] ^ 1; 32], "orbist", 5).map(|_| ()),
+        denied
+    );
+    assert_eq!(
+        attempt(|c, _| c.audience = "other".into(), "orbist", 5).map(|_| ()),
+        denied
+    );
+    assert_eq!(attempt(|_, _| {}, "", 5).map(|_| ()), denied);
+    assert_eq!(
+        attempt(|c, _| c.audience.clear(), "", 5).map(|_| ()),
+        denied
+    );
+    assert_eq!(
+        attempt(|c, _| c.issuer = Issuer::GitHub, "orbist", 5).map(|_| ()),
+        denied
+    );
+    assert_eq!(attempt(|_, _| {}, "orbist", 10).map(|_| ()), denied);
+    assert_eq!(
+        attempt(|c, _| c.subject = "  ".into(), "orbist", 5).map(|_| ()),
+        denied
+    );
+    assert_eq!(
+        attempt(|c, _| c.subject = "x".repeat(256), "orbist", 5).map(|_| ()),
+        denied
+    );
+    assert!(attempt(|c, _| c.subject = "x".repeat(255), "orbist", 5)?.is_some());
+    Ok(())
+}

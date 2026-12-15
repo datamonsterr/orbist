@@ -190,3 +190,50 @@ fn only_opted_in_phone_can_confirm_exact_unexpired_device_once() -> Result<()> {
     assert!(successor.approve("captain", &request, true, 11).is_err());
     Ok(())
 }
+
+#[test]
+fn device_approval_and_key_wrapping_commit_together() -> Result<()> {
+    let mut home = Authority::new("work", 1)?;
+    home.enroll(
+        "captain",
+        Grants {
+            approve_role: Some("worker".into()),
+            ..Grants::default()
+        },
+    )?;
+    let request = home.challenge("device-key", "worker", "desk", 20)?;
+    let failed: Result<()> = home.approve_with("captain", &request, true, 10, |_| {
+        anyhow::bail!("vault unavailable")
+    });
+    assert!(failed.is_err());
+    let mut wrapped = 0;
+    assert!(
+        home.approve_with("ordinary", &request, true, 10, |_| {
+            wrapped += 1;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert!(
+        home.approve_with("captain", &request, false, 10, |_| {
+            wrapped += 1;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(wrapped, 0);
+    let key = home.approve_with("captain", &request, true, 10, |challenge| {
+        wrapped += 1;
+        Ok(challenge.public_key.clone())
+    })?;
+    assert_eq!((key.as_str(), wrapped), ("device-key", 1));
+    assert!(
+        home.approve_with("captain", &request, true, 11, |_| {
+            wrapped += 1;
+            Ok(())
+        })
+        .is_err()
+    );
+    assert_eq!(wrapped, 1);
+    Ok(())
+}

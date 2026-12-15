@@ -1,0 +1,356 @@
+use super::{CloudView, Reply, Result, Runtime, recovery::Unlocked};
+use orbist_cloud::{
+    Custody, Destination, HighWater, Id, Pin, PrivateKey, Provider, Reason, Recipient, Service,
+    Store,
+};
+use orbist_engine::{
+    execution::Scrubber,
+    personal_cloud::{Confirmed, Sync, SyncPolicy},
+};
+use orbist_mobile::outbox::{Authority, Grants, Outbox};
+use orbist_protocol::cloud::Category;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+};
+
+pub(super) const DIR: &str = "personal-cloud";
+const WORKSPACE: &str = "personal-cloud";
+const LOCAL: &str = "local";
+
+pub struct Vault {
+    base: PathBuf,
+    device: PrivateKey,
+    pub(super) kit: Option<zeroize::Zeroizing<[u8; 32]>>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct Member {
+    pub(super) id: Id,
+    pub(super) name: String,
+    pub(super) recipient: Recipient,
+}
+
+fn custody_error(reason: Reason) -> io::Error {
+    io::Error::other(format!("personal cloud custody: {reason}"))
+}
+
+fn private_directory(path: &Path) -> io::Result<()> {
+    fs::create_dir_all(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(path, fs::Permissions::from_mode(0o700))?;
+    }
+    Ok(())
+}
+
+pub(super) fn write_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let folder = path
+        .parent()
+        .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(bytes)?;
+    file.as_file().sync_all()?;
+    file.persist(path).map_err(|error| error.error)?;
+    Ok(())
+}
+
+fn read_optional(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn random_id() -> std::result::Result<Id, Reason> {
+    let mut bytes = [0; 8];
+    getrandom::fill(&mut bytes).map_err(|_| Reason::Unavailable)?;
+    Id::new(u64::from_be_bytes(bytes) >> 1)
+}
+
+impl Vault {
+    fn path(&self, name: &str) -> PathBuf {
+        self.base.join(name)
+    }
+
+    pub(super) fn marks(&self) -> std::result::Result<HighWater, Reason> {
+        HighWater::open(&self.path("marks"))
+    }
+
+    pub(super) fn device(&self) -> std::result::Result<PrivateKey, Reason> {
+        PrivateKey::from_vault(&self.device.offline_kit()[..])
+    }
+
+    pub(super) fn restore_path(&self) -> PathBuf {
+        self.path("restored-workspace")
+    }
+
+    pub(super) fn phones(&self) -> PathBuf {
+        self.path("phones")
+    }
+
+    pub(super) fn save_custody(&self, keys: &Custody) -> io::Result<()> {
+        write_private(&self.path("custody.pin"), &keys.pin().encode())?;
+        write_private(
+            &self.path("custody.vault"),
+            &keys.vault_record().map_err(custody_error)?,
+        )
+    }
+
+    pub(super) fn save_authority(&self, authority: &Authority) -> io::Result<()> {
+        write_private(
+            &self.path("authority.json"),
+            &serde_json::to_vec(authority).map_err(io::Error::other)?,
+        )
+    }
+
+    pub(super) fn save_members(&self, members: &[Member]) -> io::Result<()> {
+        write_private(
+            &self.path("members.json"),
+            &serde_json::to_vec(members).map_err(io::Error::other)?,
+        )
+    }
+}
+
+fn device_key(base: &Path) -> io::Result<PrivateKey> {
+    let path = base.join("device.key");
+    if let Some(bytes) = read_optional(&path)? {
+        return PrivateKey::from_vault(&bytes).map_err(custody_error);
+    }
+    let key = PrivateKey::generate();
+    write_private(&path, &key.offline_kit()[..])?;
+    Ok(key)
+}
+
+type Opened = (Custody, Option<zeroize::Zeroizing<[u8; 32]>>);
+
+fn custody(vault: &Vault, device: &PrivateKey) -> io::Result<Opened> {
+    let stored = read_optional(&vault.path("custody.vault"))?;
+    if let Some(bytes) = stored {
+        let pin = read_optional(&vault.path("custody.pin"))?
+            .ok_or_else(|| custody_error(Reason::Corrupt))?;
+        let keys = Custody::from_vault(Pin::decode(&pin).map_err(custody_error)?, &bytes)
+            .map_err(custody_error)?;
+        if keys.migrating() {
+            vault.save_custody(&keys)?;
+        }
+        return Ok((keys, None));
+    }
+    let kit = PrivateKey::generate();
+    let mut keys = Custody::new(Id::default(), kit.public());
+    keys.authorize_writer(device.public())
+        .map_err(custody_error)?;
+    vault.save_custody(&keys)?;
+    Ok((keys, Some(kit.offline_kit())))
+}
+
+fn store(path: &Path, destination: Destination, workspace: Id) -> io::Result<Store> {
+    if !path.exists() {
+        let partial = path.with_extension("partial");
+        match std::fs::remove_file(&partial) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+            _ => {}
+        }
+        drop(Store::create(&partial, destination, workspace).map_err(custody_error)?);
+        std::fs::rename(&partial, path)?;
+    }
+    Store::open(path, destination, workspace).map_err(custody_error)
+}
+
+fn authority(vault: &Vault) -> io::Result<Authority> {
+    if let Some(bytes) = read_optional(&vault.path("authority.json"))? {
+        return serde_json::from_slice(&bytes).map_err(io::Error::other);
+    }
+    let mut authority = Authority::new(WORKSPACE, 1).map_err(io::Error::other)?;
+    authority
+        .enroll(
+            LOCAL,
+            Grants {
+                manage_devices: true,
+                approve_any: true,
+                ..Grants::default()
+            },
+        )
+        .map_err(io::Error::other)?;
+    vault.save_authority(&authority)?;
+    Ok(authority)
+}
+
+fn members(vault: &Vault) -> io::Result<Vec<Member>> {
+    read_optional(&vault.path("members.json"))?
+        .map_or_else(|| Ok(Vec::new()), |b| serde_json::from_slice(&b))
+        .map_err(io::Error::other)
+}
+
+impl Runtime {
+    pub fn open(directory: &Path) -> io::Result<Self> {
+        let base = directory.join(DIR);
+        private_directory(&base)?;
+        let device = device_key(&base)?;
+        let mut vault = Vault {
+            base,
+            device,
+            kit: None,
+        };
+        let device = vault.device().map_err(custody_error)?;
+        let (mut keys, kit) = custody(&vault, &device)?;
+        vault.kit = kit;
+        let local = Destination::default();
+        let workspace = keys.pin().workspace;
+        let state = vault.path("sync.state");
+        let mut sync = if state.exists() {
+            Sync::resume(&keys, &state, local, SyncPolicy::default()).map_err(custody_error)?
+        } else {
+            Sync::new(local, workspace)
+        };
+        if keys.migrating() {
+            keys.retire_legacy();
+            vault.save_custody(&keys)?;
+        }
+        sync.guard(vault.marks().map_err(custody_error)?);
+        let source = store(&vault.path("local.store"), local, workspace)?;
+        let authority = authority(&vault)?;
+        let epoch = authority.epoch();
+        let mut runtime = Self {
+            providers: vec![(Service::default(), source)],
+            mobile: Some((authority, epoch)),
+            sync: Some((sync, keys, state)),
+            ..Self::default()
+        };
+        runtime.reopen_phones(&vault)?;
+        runtime.vault = Some(vault);
+        runtime.unlock_latest().map_err(custody_error)?;
+        Ok(runtime)
+    }
+
+    fn reopen_phones(&mut self, vault: &Vault) -> io::Result<()> {
+        let Some((_, keys, _)) = &self.sync else {
+            return Ok(());
+        };
+        for member in members(vault)? {
+            let folder = vault.phones().join(&member.name);
+            private_directory(&folder)?;
+            let key = keys.derive(&format!("outbox:{}", member.name));
+            let outbox =
+                Outbox::open(&folder, WORKSPACE, &member.name, &key).map_err(io::Error::other)?;
+            self.phones.insert(member.id, outbox);
+            self.mobile_devices.insert(member.id, member.name.clone());
+            self.members.push(member);
+        }
+        Ok(())
+    }
+
+    pub fn take_account_kit(&mut self) -> Option<zeroize::Zeroizing<[u8; 32]>> {
+        self.vault.as_mut().and_then(|vault| vault.kit.take())
+    }
+
+    pub(super) fn unlock_latest(&mut self) -> std::result::Result<(), Reason> {
+        let (Some(vault), Some((sync, keys, _)), Some((_, store))) =
+            (&self.vault, &self.sync, self.providers.first())
+        else {
+            return Ok(());
+        };
+        let Some((revision, time)) = sync.last() else {
+            return Ok(());
+        };
+        let Some((_, bytes)) = store.latest_copy()? else {
+            return Ok(());
+        };
+        let pin = keys.pin();
+        let proof = vault.device()?;
+        let copy = Confirmed::verified(pin, &proof, revision, time, &bytes)?;
+        self.recovery = Some(Unlocked::guarded(
+            pin,
+            proof,
+            copy,
+            Destination::default().instance,
+            vault.restore_path(),
+            vault.marks()?,
+        )?);
+        Ok(())
+    }
+
+    pub(super) fn snapshot(view: &CloudView) -> Vec<(Category, Value)> {
+        let mut source = vec![
+            (
+                Category::Preferences,
+                json!({"name":"personal-cloud","enabled":true}),
+            ),
+            (
+                Category::Policies,
+                json!({"name":"sync-retention","scope":view.sync.policy.retention.to_string(),"enabled":true}),
+            ),
+        ];
+        if let Some(issuer) = view.identity.issuer {
+            let name = format!("{issuer:?}").to_lowercase();
+            source.push((
+                Category::AccountReferences,
+                json!({"name":name,"issuer":name}),
+            ));
+        }
+        source
+    }
+
+    pub(super) fn retry_sync(&mut self, view: &mut CloudView) -> Result<Reply> {
+        let production = self.vault.is_some();
+        let now = crate::view::millis() / 1000;
+        let (sync, keys, path) = self
+            .sync
+            .as_mut()
+            .ok_or("Unlock the vault before retrying sync")?;
+        if sync.status().destination != view.sync.destination {
+            return Err("No pending changes to retry");
+        }
+        sync.policy.excluded.clone_from(&view.sync.policy.excluded);
+        sync.policy.edits = view.sync.policy.edits.map(|d| (view.workspace, d));
+        if sync.status().pending == 0 {
+            if !production {
+                return Err("No pending changes to retry");
+            }
+            let operation = random_id().map_err(|_| "Cannot prepare a copy")?;
+            let scrub = Scrubber::new([]).map_err(|_| "Cannot prepare a copy")?;
+            sync.stage(keys, operation, &Self::snapshot(view), &scrub)
+                .map_err(|_| "Nothing is eligible to sync")?;
+        }
+        let (provider, store) = self
+            .providers
+            .iter()
+            .find(|(p, _)| p.destination() == view.sync.destination)
+            .ok_or("Reconnect the sync provider")?;
+        let result = sync.retry(keys, provider, store, now);
+        sync.save(keys, path)
+            .map_err(|_| "Cannot save sync receipt")?;
+        let state = sync.status();
+        view.sync.pending = state.pending;
+        view.sync.last = state.last;
+        view.sync.stalled = result.err();
+        view.sync.retry_at = state.retry_at;
+        if result.is_ok() {
+            self.unlock_latest()
+                .map_err(|_| "Copy saved, but recovery could not be prepared")?;
+        }
+        Ok(Reply::Sync(view.sync.clone()))
+    }
+
+    pub(crate) fn auto_sync(&mut self, home: &mut orbist_fleet::Coordinator) {
+        let now = crate::view::millis() / 1000;
+        let due = self
+            .sync
+            .as_ref()
+            .is_some_and(|(sync, _, _)| self.vault.is_some() && sync.due(now));
+        if !due {
+            return;
+        }
+        let Ok(mut view) = self.read(home) else {
+            return;
+        };
+        if let Err(reason) = self.retry_sync(&mut view) {
+            eprintln!("Sync paused. {reason}");
+        }
+    }
+}

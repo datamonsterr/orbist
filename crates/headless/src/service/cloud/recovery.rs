@@ -1,5 +1,5 @@
 use super::{CloudView, Id, Preview, Reply, RestoreRequest, Result};
-use orbist_cloud::{Pin, PrivateKey, Reason};
+use orbist_cloud::{HighWater, Pin, PrivateKey, Reason};
 use orbist_engine::personal_cloud::{Confirmed, Recovery};
 use std::path::PathBuf;
 
@@ -36,6 +36,19 @@ impl Unlocked {
             recovery: Recovery::new(path, pin),
             staged: None,
         })
+    }
+
+    pub fn guarded(
+        pin: Pin,
+        key: PrivateKey,
+        copy: Confirmed,
+        destination: Id,
+        path: PathBuf,
+        marks: HighWater,
+    ) -> std::result::Result<Self, Reason> {
+        let mut unlocked = Self::new(pin, key, copy, destination, path.clone())?;
+        unlocked.recovery = Recovery::with_marks(path, pin, marks);
+        Ok(unlocked)
     }
 
     #[must_use]

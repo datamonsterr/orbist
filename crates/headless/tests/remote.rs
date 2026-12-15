@@ -86,10 +86,9 @@ fn another_computer_uses_a_home_with_the_role_it_was_given() {
     };
     assert_eq!(client.call(&add), LocalReply::Done);
     let added = client.until(|view| view.mates.len() == 2);
-    assert_eq!(
-        added,
-        Client::connect(&home).view_after(&LocalRequest::View)
-    );
+    let mut direct = Client::connect(&home).view_after(&LocalRequest::View);
+    direct.cloud = None;
+    assert_eq!(added, direct);
     while watcher.view() != added {}
 
     allow("phone");

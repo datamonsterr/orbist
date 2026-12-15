@@ -100,3 +100,16 @@ fn witness_loss() -> Test {
     assert!(a.authority().is_none());
     Ok(())
 }
+
+#[test]
+fn witness_down_refuses_one_data_voter_alone() -> Test {
+    let mut a = Node::<u8>::new("a", topology());
+    let mut b = Node::<u8>::new("b", topology());
+    let alone = b.campaign(1).map_err(|_| "campaign")?;
+    assert!(b.authority().is_none());
+    assert!(b.propose(1).is_err());
+    let reply = a.on_vote(&alone);
+    assert!(b.on_vote_reply(&reply).map_err(|_| "votes")?);
+    assert!(b.authority().is_some());
+    Ok(())
+}

@@ -310,3 +310,72 @@ fn configured_providers() -> Test {
     }
     Ok(())
 }
+
+fn moved_pair(dir: &std::path::Path) -> Result<(Store, Store, MovePlan), Reason> {
+    let workspace = Id::new(1)?;
+    let source = Store::create(&dir.join("a"), destination(ProviderKind::Local), workspace)?;
+    let target = Store::stage(&dir.join("b"), destination(ProviderKind::Docker), workspace)?;
+    let plan = source.plan(&target, Id::new(9)?)?;
+    Ok((source, target, plan))
+}
+
+#[test]
+fn write_receipts_bind_workspace_operation_epoch_and_digest() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (source, target, plan) = moved_pair(dir.path())?;
+    let op = Id::new(5)?;
+    source.write(1, op, b"first")?;
+    let receipt = source.write_receipt(op)?.ok_or("missing receipt")?;
+    assert_eq!(
+        (receipt.workspace, receipt.operation, receipt.epoch),
+        (Id::new(1)?, op, 1)
+    );
+    source.write(1, op, b"first")?;
+    assert_eq!(source.write_receipt(op)?, Some(receipt));
+    assert_eq!(source.write(1, op, b"other"), Err(Reason::Conflict));
+    assert_eq!(source.write(2, op, b"first"), Err(Reason::Stale));
+    assert_eq!(source.head()?.revision, 1);
+    let mut phase = Phase::Preflight;
+    while phase != Phase::Active {
+        phase = source.advance(&target, &plan, &plan, &Access::default(), &mut Direct)?;
+    }
+    assert_eq!(target.write_receipt(op)?, Some(receipt));
+    target.write(2, op, b"first")?;
+    assert_eq!(target.write(2, op, b"forged"), Err(Reason::Conflict));
+    assert_eq!(target.head()?.revision, 1);
+    Ok(())
+}
+
+#[test]
+fn fencing_and_activation_advance_the_source_epoch() -> Test {
+    let dir = tempfile::tempdir()?;
+    let (source, target, plan) = moved_pair(dir.path())?;
+    assert_eq!((source.epoch()?, target.epoch()?), (1, 0));
+    let mut phase = Phase::Preflight;
+    while phase != Phase::Verified {
+        phase = source.advance(&target, &plan, &plan, &Access::default(), &mut Direct)?;
+        assert_eq!(source.epoch()?, 1);
+    }
+    assert_eq!(
+        source.advance(&target, &plan, &plan, &Access::default(), &mut Direct)?,
+        Phase::Fenced
+    );
+    assert_eq!(source.epoch()?, 2);
+    assert_eq!(source.write(1, Id::new(3)?, b"old"), Err(Reason::Stale));
+    assert_eq!(source.write(2, Id::new(3)?, b"new"), Err(Reason::Stale));
+    assert_eq!(target.write(2, Id::new(3)?, b"early"), Err(Reason::Stale));
+    assert_eq!(
+        source.advance(&target, &plan, &plan, &Access::default(), &mut Direct)?,
+        Phase::Active
+    );
+    assert_eq!((source.epoch()?, target.epoch()?), (2, 2));
+    target.write(2, Id::new(3)?, b"accepted")?;
+    let back = target.plan(&source, Id::new(10)?)?;
+    let mut phase = Phase::Preflight;
+    while phase != Phase::Active {
+        phase = target.advance(&source, &back, &back, &Access::default(), &mut Direct)?;
+    }
+    assert_eq!((target.epoch()?, source.epoch()?), (3, 3));
+    source.write(3, Id::new(4)?, b"fresh")?;
+    Ok(())
+}

@@ -108,7 +108,7 @@ fn not_started(reason: &str) -> io::Error {
 
 impl Embedded {
     pub fn start(directory: &Path, programs: Programs) -> io::Result<Self> {
-        Self::start_with_cloud(directory, programs, crate::CloudRuntime::default())
+        Self::start_with_cloud(directory, programs, crate::CloudRuntime::open(directory)?)
     }
 
     pub fn start_with_cloud(

@@ -6078,7 +6078,9 @@ dependencies = [
  "chacha20poly1305",
  "crypto_box",
  "ed25519-dalek",
+ "hkdf 0.13.0",
  "hmac 0.13.0",
+ "orbist-cloud",
  "rusqlite",
  "serde",
  "serde_json",
@@ -6220,6 +6222,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "widestring",
+ "zeroize",
 ]
 
 [[package]]

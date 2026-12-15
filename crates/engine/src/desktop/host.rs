@@ -214,41 +214,55 @@ pub(super) fn resume_answered(home: &mut Coordinator, task: &str) -> Result<(), 
     Ok(())
 }
 
-fn recover_run(home: &mut Coordinator, mut run: Run) -> Result<(), ReplicaError> {
-    let state = if work::finished_tasks(home)?.contains(&run.task) {
-        RecoveryState::Settled
-    } else if !work::blocked(home, &run.task)?.is_empty()
+fn recovery_state(home: &Coordinator, task: &str) -> Result<RecoveryState, ReplicaError> {
+    if work::finished_tasks(home)?.iter().any(|id| id == task) {
+        Ok(RecoveryState::Settled)
+    } else if !work::blocked(home, task)?.is_empty()
         || super::pending_approvals(home)?
             .iter()
-            .any(|approval| approval.task == run.task)
+            .any(|approval| approval.task == task)
     {
-        RecoveryState::WaitingOnUser
+        Ok(RecoveryState::WaitingOnUser)
     } else {
-        RecoveryState::Interrupted
-    };
+        Ok(RecoveryState::Interrupted)
+    }
+}
+
+fn recover_run(home: &mut Coordinator, run: Run) -> Result<(), ReplicaError> {
+    let state = recovery_state(home, &run.task)?;
     match execution::recovery_change(&Journal(home), &run.task, state)? {
         Ok(attempt) => {
             let source = checkpoints::restart_source(home, &run)?;
             requeue(home, &run.task, source, attempt)
         }
-        Err(RecoveryState::WaitingOnUser) => {
-            if run.state == RunState::WaitingOnUser {
+        Err(state) => hold_recovery(home, run, state),
+    }
+}
+
+fn hold_recovery(
+    home: &mut Coordinator,
+    mut run: Run,
+    state: RecoveryState,
+) -> Result<(), ReplicaError> {
+    match state {
+        RecoveryState::WaitingOnUser => {
+            if run.state != RunState::Working {
                 return Ok(());
             }
             run.state = RunState::WaitingOnUser;
             run.detail = "Answer the pending request to continue.".into();
             save(home, &run)
         }
-        Err(RecoveryState::Interrupted) => refuse(
+        RecoveryState::Interrupted => refuse(
             home,
             run,
             "Automatic recovery limit reached. Review the last checkpoint and retry.",
         ),
-        Err(RecoveryState::Stopped) => {
+        RecoveryState::Stopped => {
             super::approvals::forget_approvals(home, &run.task)?;
             refuse(home, run, "Stopped")
         }
-        Err(_) => refuse(
+        _ => refuse(
             home,
             run,
             "Recovery paused. Review the run before retrying.",
@@ -430,6 +444,13 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
         });
     let mut orders = Vec::new();
     for run in waiting {
+        if let Some(known) = execution::tracked_attempt(&Journal(home), &run.task)? {
+            let state = known.effective_state(recovery_state(home, &run.task)?);
+            if state != RecoveryState::Interrupted {
+                hold_recovery(home, run, state)?;
+                continue;
+            }
+        }
         if super::fleet::place(home, &run, local_ready, home.now().0)? {
             continue;
         }

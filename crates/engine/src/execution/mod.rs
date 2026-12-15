@@ -119,7 +119,7 @@ pub use recovery::{
     Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
     record_start, request_stop, resumed, save_point, service_starts, start_attempt,
 };
-pub(crate) use recovery::{clear_attempt, recovery_change};
+pub(crate) use recovery::{clear_attempt, recovery_change, tracked as tracked_attempt};
 pub(crate) use routing::check_destination;
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, PlacementReview,

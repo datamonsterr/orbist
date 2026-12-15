@@ -1,10 +1,26 @@
 # Failure and recovery journeys
 
-All 35 additions across the 19 acceptance cases are active. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
+The original 35 additions across the 19 acceptance cases are active. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
 
 Run the forge restart case with `heavy cargo test -p orbist-sim --test i04_delivery scope_forge_delivery_ids_by_origin`. A failing simulation can expose a missing simulator path. Check the corresponding entry point before attributing a failure to shipped code.
 
 The [coordinator integration test](../crates/headless/tests/phone.rs) uses a Rust client on the same native transport as the Unix companion. Physical phones, a deployed relay and a live tailnet still need verification.
+
+## System 1 priority for T5
+
+Run these pending [ADR 0009](adr/0009-system1.md) journeys end to end in the multi-device simulator. Use independent journals, a virtual clock, controllable links and recorded harnesses. Assert actual outbound calls and durable receipts across restart. Each edge links to its planned Rust target.
+
+| Edge | Status | Devices | Action | Observable result |
+| --- | --- | --- | --- | --- |
+| [N03-E49](edge-cases/n03.md#system-1) | pending | Home and worker A with Claude, Codex, ACP and standalone hook, worker B unchanged | Toggle skills and terse once in Decisions | Next supported prompts on A contain one matching description and one preset from the same revision, B receives neither |
+| [N03-E50](edge-cases/n03.md#system-1) | pending | Home and worker with two projects, managed launch and standalone proxy | Disable pruning for one project then clear override | Only target project bypasses pruning, clearing restores computer default on both paths |
+| [N03-E51](edge-cases/n03.md#system-1) | pending | Home and partitioned worker | Edit chain while worker offline then replay stale acknowledgment | Last applied local rules remain usable, disclosure waits for fresh authority, newest revision applies once on reconnect |
+| [N07-E44](edge-cases/n07.md#system-1) | pending | Home and two workers with multiple logins | Replay placement under quota and power changes | Same snapshot gives identical worker and account order, zero judge calls and tokens for either ranking |
+| [N07-E45](edge-cases/n07.md#system-1) | pending | Home and two workers with fake provider | Restart then vary task, policy or tied choices separately | Identical residual tie reuses one valid answer, each changed tie asks once, singleton never asks |
+| [N07-E54](edge-cases/n07.md#system-1) | pending | Home and worker holding private spill | Compact conversation then restart local service and page to EOF | Owner reconstructs exact original locally including omitted middle, peer has no bytes |
+| [R01-E20](edge-cases/r01.md#system-1) | pending | Home and clean worker with recorded harness | Run placement, skills, compression, proxy and hook with helper executables absent | Orbist delivers selected descriptions and compact output without spawning so, otherskill or tokimi |
+| [I03-E26](edge-cases/i03.md#system-1) | pending | Home and two workers reusing a turn ID | Mix standalone and managed turns offline then replay after restart | Distinct origins counted once each, replay changes no totals, reporting opt-out respected |
+| [I06-E24](edge-cases/i06.md#system-1) | pending | Home and worker with delayed provider | Revoke approving device between send and answer | Discard late output, no fallback send or cache write, retain known cost and local rules |
 
 ## Test index
 

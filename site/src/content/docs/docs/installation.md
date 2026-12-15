@@ -38,10 +38,10 @@ irm https://datamonsterr.github.io/orbist/install.ps1 | iex
 
 ### Options
 
-Pass `--headless` to skip the desktop and `--channel stable` or `--channel alpha` to select an [update channel](../updates/). Alpha needs an explicit version such as `--channel alpha --version v1.1.0-alpha.1`. PowerShell uses `-Channel`, `-Version` and `-Headless`. For an always-on machine use
+Pass `--headless` to skip the desktop, `--yes` to skip confirmation (required when no terminal is available, such as CI or SSH without a TTY), and `--channel stable` or `--channel alpha` to select an [update channel](../updates/). Alpha needs an explicit version such as `--channel alpha --version v1.1.0-alpha.1`. On Unix, `install.sh` installs to `~/.local/bin/orbist` by default. PowerShell uses `-Channel`, `-Version`, `-Headless` and `-Yes`. For an always-on machine use
 
 ```sh
-curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless
+curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headless --yes
 ```
 
 See [Headless](../headless/) for pairing and startup.

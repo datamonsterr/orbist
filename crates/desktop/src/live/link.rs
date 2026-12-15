@@ -355,8 +355,14 @@ impl Worker {
                 mirror
                     .system1_scope
                     .clone()
-                    .unwrap_or_else(|| System1Scope::Computer {
-                        machine: "This computer".to_owned(),
+                    .unwrap_or_else(|| match view.selected {
+                        NavigationTarget::Global => System1Scope::Computer {
+                            machine: "This computer".to_owned(),
+                        },
+                        NavigationTarget::Project(id) => System1Scope::Project {
+                            machine: "This computer".to_owned(),
+                            project: id.0.to_string(),
+                        },
                     }),
             )
         };
@@ -374,8 +380,8 @@ impl Worker {
                 .collect::<Result<Vec<Record>, _>>()?;
             records.push((scope, found));
         }
-        let system1 = match call(socket, &LocalRequest::ReadSystem1 { scope })? {
-            LocalReply::System1(snapshot) => Some(snapshot),
+        let system1 = match call(socket, &LocalRequest::ReadSystem1 { scope }) {
+            Ok(LocalReply::System1(snapshot)) => Some(snapshot),
             _ => None,
         };
         let mut mirror = held(&self.mirror);

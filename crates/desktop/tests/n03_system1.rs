@@ -245,8 +245,7 @@ mod recorded {
         }
     }
 
-    #[gpui::test]
-    fn edit_decisions_over_recorded_api(cx: &mut TestAppContext) {
+    pub(super) fn edit_decisions_over_recorded_api(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().expect("tempdir");
         let _server = RecordedServer::start(dir.path(), initial_snapshot(), recorded_view());
         {
@@ -324,9 +323,6 @@ mod recorded {
     fn edit_decisions_over_embedded_service(cx: &mut TestAppContext) {
         let dir = tempfile::tempdir().expect("tempdir");
         let served = Served::new(dir.path(), Programs::none());
-        served.set_system1_scope(Scope::Computer {
-            machine: "embedded".into(),
-        });
         served.settle();
         let (shell, cx) = open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&served))));
         press(cx, "enter");
@@ -361,4 +357,10 @@ mod recorded {
             ],
         );
     }
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn edit_decisions_live(cx: &mut TestAppContext) {
+    recorded::edit_decisions_over_recorded_api(cx);
 }

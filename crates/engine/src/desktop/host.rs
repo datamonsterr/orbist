@@ -115,20 +115,29 @@ impl Order {
         &self.servers
     }
 
-    #[must_use]
-    pub fn system1(&self) -> &orbist_system1::Config {
-        &self.system1
-    }
-
     pub fn serve_actions(&mut self, server: &ToolServer) {
-        let effective = if self.system1.prune || self.system1.compress {
+        let effective = if self.system1.prune {
             server.proxied(&server.program)
         } else {
             server.clone()
         };
         self.launch.serve(self.harness, &effective);
-        self.launch
-            .with_system1_hooks(self.harness, &server.program, &self.system1, true);
+        if self.harness == Harness::Claude && self.system1.compress {
+            if let Some(pair) = server
+                .arguments
+                .windows(2)
+                .find(|args| args[0] == "--state")
+            {
+                self.launch
+                    .environment
+                    .push(("ORBIST_DATA_DIR", pair[1].clone()));
+            }
+            self.launch
+                .environment
+                .push(("ORBIST_SYSTEM1_TASK", self.task.clone()));
+            self.launch
+                .with_system1_hooks(self.harness, &server.program, &self.system1, true);
+        }
         if self.harness == Harness::Antigravity {
             self.servers = vec![effective.acp()];
         }
@@ -344,8 +353,14 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
     if waiting.is_empty() {
         return Ok(Vec::new());
     }
-    let installed = setup.installed();
-    register_logins(home, &installed)?;
+    let installed = execution::discover(setup.programs);
+    register_logins(
+        home,
+        &installed
+            .iter()
+            .map(|driver| driver.harness)
+            .collect::<Vec<_>>(),
+    )?;
     let mut orders = Vec::new();
     for run in waiting {
         if let Some(order) = prepare(home, setup, &installed, run)? {
@@ -424,10 +439,23 @@ fn append_context(
     )))
 }
 
+fn managed_config(
+    snapshot: Option<&orbist_system1::Snapshot>,
+    driver: Option<&execution::Installed>,
+) -> orbist_system1::Config {
+    let mut config = snapshot.map_or_else(orbist_system1::Config::default, |s| s.effective.clone());
+    if let Some(driver) = driver
+        && driver.harness == Harness::Claude
+    {
+        config.compress &= execution::system1::supports_claude_output(&driver.version);
+    }
+    config
+}
+
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
-    installed: &[Harness],
+    installed: &[execution::Installed],
     run: Run,
 ) -> Result<Option<Order>, ReplicaError> {
     let busy: Vec<Run> = runs(home)?
@@ -466,8 +494,8 @@ fn prepare(
         directory: directory.clone(),
         ..run
     };
-    let native = native_launch(harness, &setup.logins().join(&launch.account))
-        .filter(|_| installed.contains(&harness));
+    let driver = installed.iter().find(|driver| driver.harness == harness);
+    let native = driver.and_then(|_| native_launch(harness, &setup.logins().join(&launch.account)));
     let Some(mut native) = native else {
         release(home, setup, &run.task)?;
         let reason = format!("{} is not installed on this computer", run.provider);
@@ -482,9 +510,7 @@ fn prepare(
     let mut instructions = launch.instructions;
     let scope = system1_scope(home, &task);
     let snapshot = execution::system1::read(&Journal(home), &scope).ok();
-    let system1 = snapshot
-        .as_ref()
-        .map_or_else(orbist_system1::Config::default, |s| s.effective.clone());
+    let system1 = managed_config(snapshot.as_ref(), driver);
     let delivery = snapshot
         .as_ref()
         .and_then(|s| append_context(home, setup, &task, &run, s, &mut instructions));
@@ -496,7 +522,9 @@ fn prepare(
         .and_then(|held| held.confirmed.filter(|known| *known == held.session));
     if let Some(session) = &resume {
         native = native.resuming(harness, session);
-        native.with_system1_session(session);
+        if system1.compress && harness == Harness::Claude {
+            native.with_system1_session(session);
+        }
     }
     let resumed = resume.is_some();
     execution::start_attempt(&mut Journal(home), &run.task)?;

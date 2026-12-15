@@ -946,44 +946,7 @@ pub fn codex_hooks_config(
 #[must_use]
 pub fn opencode_bridge(orbist: &str) -> String {
     let binary = serde_json::to_string(orbist).unwrap_or_else(|_| "\"orbist\"".to_owned());
-    format!(
-        "import {{ spawnSync }} from \"node:child_process\";\n\
-         const ORBIST = {binary};\n\
-         const run = (ctx) => async (input, output) => {{\n\
-           try {{\n\
-             if (!output || typeof output !== \"object\" || output.error != null) return;\n\
-             const field = typeof output.output === \"string\" ? \"output\" : typeof output.result === \"string\" ? \"result\" : null;\n\
-             if (!field) return;\n\
-             const session = input?.sessionID ?? input?.session_id ?? input?.session ?? process.env.ORBIST_SYSTEM1_SESSION ?? \"\";\n\
-             const call = input?.callID ?? input?.call_id ?? input?.id ?? \"\";\n\
-             const cwd = input?.cwd ?? ctx?.directory ?? ctx?.worktree ?? process.cwd();\n\
-             if (!session || !call || !cwd) return;\n\
-             const res = spawnSync(ORBIST, [\"hook\", \"opencode\", \"execute.after\"], {{\n\
-               input: JSON.stringify({{ session_id: session, call_id: call, cwd, result: output[field] }}),\n\
-               encoding: \"utf8\",\n\
-               timeout: 1500,\n\
-               stdio: [\"pipe\", \"pipe\", \"ignore\"],\n\
-             }});\n\
-             if (res.error || res.status !== 0 || !res.stdout) return;\n\
-             const parsed = JSON.parse(res.stdout);\n\
-             if (typeof parsed === \"string\") {{\n\
-               output[field] = parsed;\n\
-             }} else if (parsed && typeof parsed === \"object\" && typeof parsed.result === \"string\") {{\n\
-               output[field] = parsed.result;\n\
-             }} else if (parsed && typeof parsed === \"object\" && typeof parsed.output === \"string\") {{\n\
-               output[field] = parsed.output;\n\
-             }}\n\
-           }} catch {{}}\n\
-         }};\n\
-         export const OrbistSystem1 = async (ctx) => {{\n\
-           const after = run(ctx);\n\
-           return {{\n\
-             \"execute.after\": after,\n\
-             \"tool.execute.after\": after,\n\
-           }};\n\
-         }};\n\
-         export default OrbistSystem1;\n"
-    )
+    include_str!("orbist-system1.mjs").replacen("\"orbist\"", &binary, 1)
 }
 
 pub fn write_opencode_bridge(directory: &Path, orbist: &str) -> io::Result<PathBuf> {

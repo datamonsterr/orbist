@@ -58,7 +58,13 @@ mod live {
             .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX))
     }
 
-    fn op(account: &str, session: &str, operation: &str, source: Source, timestamp: u64) -> Operation {
+    fn op(
+        account: &str,
+        session: &str,
+        operation: &str,
+        source: Source,
+        timestamp: u64,
+    ) -> Operation {
         Operation {
             machine: "embedded".into(),
             project: "global".into(),

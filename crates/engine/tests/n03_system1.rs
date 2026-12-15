@@ -342,6 +342,8 @@ fn opencode_bridge_maps_both_events_and_fails_open() {
     assert!(source.contains(r#""tool.execute.after""#));
     assert!(source.contains("ORBIST_SYSTEM1_SESSION"));
     assert!(source.contains("output.error != null"));
+    assert!(source.contains("ctx.tool.hook"));
+    assert!(source.contains("event.status === \"completed\""));
     assert!(!source.contains("//"));
     assert!(!source.contains("/*"));
 
@@ -358,7 +360,7 @@ fn fake_driver(bin: &Path, name: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::create_dir_all(bin).unwrap();
     let script = bin.join(name);
-    std::fs::write(&script, "#!/bin/sh\necho 1.0\n").unwrap();
+    std::fs::write(&script, "#!/bin/sh\necho 2.1.121\n").unwrap();
     std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
 
@@ -467,9 +469,18 @@ fn managed_order_wires_claude_proxy_hooks_and_session() {
     let mut orders = desktop::prepare_runs(&mut home, setup).unwrap();
     let actions1 = ToolServer {
         program: "/opt/orbist".into(),
-        arguments: vec!["mcp".into(), "--agent".into(), t1],
+        arguments: vec![
+            "mcp".into(),
+            "--state".into(),
+            "/data".into(),
+            "--agent".into(),
+            t1.clone(),
+        ],
     };
     orders[0].serve_actions(&actions1);
+    let env = &orders[0].launch().environment;
+    assert!(env.contains(&("ORBIST_SYSTEM1_TASK", t1)));
+    assert!(env.contains(&("ORBIST_DATA_DIR", "/data".into())));
     let args = &orders[0].launch().arguments;
     assert_eq!(args.join(" ").matches(preset(true)).count(), 1);
     let settings = args

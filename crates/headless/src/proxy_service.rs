@@ -25,10 +25,9 @@ fn launch(home: &mut Coordinator, actions: &ToolServer, event: &HookEvent) -> Op
     let (scope, account) = if let Some(argv) = event.payload.get("argv") {
         let argv: Vec<String> = serde_json::from_value(argv.clone()).ok()?;
         let task = argv.last()?;
-        let mut expected = vec![actions.program.clone()];
-        expected.extend(actions.arguments.clone());
-        expected.extend(["--agent".into(), task.clone()]);
-        if expected != argv {
+        let mut expected = actions.clone();
+        expected.arguments.extend(["--agent".into(), task.clone()]);
+        if !expected.matches_argv(&argv) {
             return None;
         }
         let run = desktop::runs(home)
@@ -128,6 +127,10 @@ impl Proxies {
             }
             self.0
                 .insert(event.session.clone(), launch(home, actions, event)?);
+            return Some(LocalReply::Done);
+        }
+        if event.event == "close" {
+            self.0.remove(&event.session)?;
             return Some(LocalReply::Done);
         }
         let session = self.0.get_mut(&event.session)?;

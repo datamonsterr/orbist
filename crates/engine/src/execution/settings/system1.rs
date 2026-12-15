@@ -177,3 +177,12 @@ pub fn bind_hook(
     journal.record(&[crate::journal::put(key, scope)?])?;
     Ok(true)
 }
+
+#[must_use]
+pub fn supports_claude_output(version: &str) -> bool {
+    version
+        .split_whitespace()
+        .next()
+        .and_then(crate::execution::release_version)
+        .is_some_and(|v| (v.major, v.minor, v.patch) >= (2, 1, 121))
+}

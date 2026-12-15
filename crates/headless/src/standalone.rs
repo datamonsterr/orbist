@@ -48,12 +48,9 @@ fn decode(harness: &str, event: &str, input: &[u8]) -> Option<HookEvent> {
                 .and_then(Value::as_str)
                 .map(str::to_owned)
                 .or_else(|| env::var("CLAUDE_CODE_VERSION").ok())
+                && !orbist_engine::execution::system1::supports_claude_output(&version)
             {
-                let release =
-                    orbist_engine::execution::release_version(version.split_whitespace().next()?)?;
-                if (release.major, release.minor, release.patch) < (2, 1, 121) {
-                    return None;
-                }
+                return None;
             }
             let response = raw.get("tool_response")?;
             if !(response.is_string()
@@ -298,9 +295,9 @@ fn run_proxy(state: &Path, argv: &[OsString]) -> Option<ExitCode> {
         .enable_all()
         .build()
         .ok()?;
-    let code = runtime
-        .block_on(crate::proxy::relay(&argv, policy, delivered))
-        .ok()?;
+    let result = runtime.block_on(crate::proxy::relay(&argv, policy, delivered));
     runtime.shutdown_background();
-    Some(ExitCode::from(u8::try_from(code).unwrap_or(1)))
+    event.event = "close".into();
+    drop(call(state, event));
+    Some(ExitCode::from(u8::try_from(result.ok()?).unwrap_or(1)))
 }

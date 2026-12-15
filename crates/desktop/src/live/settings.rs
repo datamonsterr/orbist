@@ -179,7 +179,10 @@ impl Home {
                 .filter(|slot| slot.name != MATE_SLOT)
                 .nth(index),
             ModelSlot::Mate => slots.iter().find(|slot| slot.name == MATE_SLOT),
-            ModelSlot::Task(_) | ModelSlot::Decisions | ModelSlot::Image => None,
+            ModelSlot::Decisions => slots
+                .iter()
+                .find(|slot| slot.name.eq_ignore_ascii_case("decisions")),
+            ModelSlot::Task(_) | ModelSlot::Image => None,
         };
         if let Some(chosen) = chosen {
             let mut model = chosen.model.clone();
@@ -638,17 +641,29 @@ impl ModelSource for Home {
         let Some(snapshot) = self.link.mirror().system1.clone() else {
             return;
         };
-        let overrides = orbist_system1::Overrides {
-            chain: Some(config.chain.iter().copied().map(system1_target).collect()),
-            limits: snapshot.overrides.limits,
-            tiers: snapshot.overrides.tiers,
-            skills: Some(config.skills),
-            compress: Some(config.compress),
-            extract: snapshot.overrides.extract,
-            prune: Some(config.prune),
-            terse: Some(config.terse),
-            standalone: Some(config.standalone),
+        let mut overrides = snapshot.overrides;
+        let Ok(previous) = orbist_system1::resolve(&snapshot.effective, &overrides) else {
+            return;
         };
+        let previous = system1_config(&previous);
+        if config.chain != previous.chain {
+            overrides.chain = Some(config.chain.iter().copied().map(system1_target).collect());
+        }
+        for (current, next, value) in [
+            (previous.skills, config.skills, &mut overrides.skills),
+            (previous.compress, config.compress, &mut overrides.compress),
+            (previous.prune, config.prune, &mut overrides.prune),
+            (previous.terse, config.terse, &mut overrides.terse),
+            (
+                previous.standalone,
+                config.standalone,
+                &mut overrides.standalone,
+            ),
+        ] {
+            if current != next {
+                *value = Some(next);
+            }
+        }
         report(
             self.link.edit_system1(LocalRequest::EditSystem1 {
                 scope: snapshot.scope,
@@ -665,8 +680,12 @@ impl ModelSource for Home {
         let (routing_mode, summarize, reporting) =
             (prefs.routing_mode, prefs.summarize, prefs.reporting);
         drop(prefs);
-        let levels = self
-            .slots()
+        let slots = self.slots();
+        let decisions = slots
+            .iter()
+            .find(|slot| slot.name.eq_ignore_ascii_case("decisions"))
+            .map_or_else(String::new, |slot| slot.model.name.clone());
+        let levels = slots
             .into_iter()
             .filter(|slot| slot.name != MATE_SLOT)
             .map(|slot| Level {
@@ -679,7 +698,7 @@ impl ModelSource for Home {
         ModelBoard {
             system1: self.system1_snapshot(),
             levels,
-            decisions: String::new(),
+            decisions,
             decisions_uses: String::new(),
             web_search: String::new(),
             image: String::new(),
@@ -959,9 +978,7 @@ impl UsageSource for Home {
         let targets = self.targets();
         let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
-        let chosen_entry = work
-            .checked_sub(1)
-            .and_then(|index| targets.get(index));
+        let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
         let chosen = chosen_entry.map(|(name, _)| name);
         let since = today().saturating_sub(u64::from(days.max(1)) - 1);
         let savings = self.system1_savings(

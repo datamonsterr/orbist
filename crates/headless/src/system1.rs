@@ -18,6 +18,17 @@ pub fn settings(home: &mut Coordinator, request: &LocalRequest) -> LocalReply {
     else {
         return refused();
     };
+    let mut resolved;
+    let scope = if matches!(request, LocalRequest::ReadSystem1 { .. }) {
+        resolved = scope.clone();
+        let (Scope::Computer { machine } | Scope::Project { machine, .. }) = &mut resolved;
+        if machine == "This computer" {
+            machine.clone_from(&home.identity().device_name);
+        }
+        &resolved
+    } else {
+        scope
+    };
     let (Scope::Computer { machine } | Scope::Project { machine, .. }) = scope;
     let local = machine == &home.identity().device_name;
     if machine.is_empty()

@@ -51,6 +51,7 @@ pub struct Runtime {
     pub sync: Option<(Sync, cloud::Custody, PathBuf)>,
     pub vault: Option<vault::Vault>,
     pub members: Vec<vault::Member>,
+    pub kit_requests: std::collections::BTreeSet<Id>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

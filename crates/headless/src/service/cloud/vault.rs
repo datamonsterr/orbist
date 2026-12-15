@@ -25,7 +25,12 @@ const LOCAL: &str = "local";
 pub struct Vault {
     base: PathBuf,
     device: PrivateKey,
-    pub(super) kit: Option<zeroize::Zeroizing<[u8; 32]>>,
+}
+
+pub struct KitRequest(Id);
+
+pub struct KitConsent {
+    pub kept_offline: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -142,9 +147,9 @@ fn device_key(base: &Path) -> io::Result<PrivateKey> {
     Ok(key)
 }
 
-type Opened = (Custody, Option<zeroize::Zeroizing<[u8; 32]>>);
+const KIT: &str = "account-kit.sealed";
 
-fn custody(vault: &Vault, device: &PrivateKey) -> io::Result<Opened> {
+fn custody(vault: &Vault, device: &PrivateKey) -> io::Result<Custody> {
     let stored = read_optional(&vault.path("custody.vault"))?;
     if let Some(bytes) = stored {
         let pin = read_optional(&vault.path("custody.pin"))?
@@ -154,14 +159,18 @@ fn custody(vault: &Vault, device: &PrivateKey) -> io::Result<Opened> {
         if keys.migrating() {
             vault.save_custody(&keys)?;
         }
-        return Ok((keys, None));
+        return Ok(keys);
     }
     let kit = PrivateKey::generate();
     let mut keys = Custody::new(Id::default(), kit.public());
     keys.authorize_writer(device.public())
         .map_err(custody_error)?;
+    let sealed = keys
+        .protect_local(&kit.offline_kit()[..])
+        .map_err(custody_error)?;
+    write_private(&vault.path(KIT), &sealed)?;
     vault.save_custody(&keys)?;
-    Ok((keys, Some(kit.offline_kit())))
+    Ok(keys)
 }
 
 fn store(path: &Path, destination: Destination, workspace: Id) -> io::Result<Store> {
@@ -240,14 +249,9 @@ impl Runtime {
         let base = directory.join(DIR);
         private_directory(&base)?;
         let device = device_key(&base)?;
-        let mut vault = Vault {
-            base,
-            device,
-            kit: None,
-        };
+        let vault = Vault { base, device };
         let device = vault.device().map_err(custody_error)?;
-        let (mut keys, kit) = custody(&vault, &device)?;
-        vault.kit = kit;
+        let mut keys = custody(&vault, &device)?;
         let local = Destination::default();
         let workspace = keys.pin().workspace;
         let state = vault.path("sync.state");
@@ -295,8 +299,55 @@ impl Runtime {
         Ok(())
     }
 
-    pub fn take_account_kit(&mut self) -> Option<zeroize::Zeroizing<[u8; 32]>> {
-        self.vault.as_mut().and_then(|vault| vault.kit.take())
+    pub fn request_kit_export(&mut self) -> Result<KitRequest> {
+        let (Some(vault), Some(_)) = (&self.vault, &self.sync) else {
+            return Err("No account kit on this device");
+        };
+        if !vault.path(KIT).exists() {
+            return Err("No account kit on this device");
+        }
+        let id = random_id().map_err(|_| "Cannot prepare the export")?;
+        self.kit_requests.insert(id);
+        Ok(KitRequest(id))
+    }
+
+    pub fn export_account_kit(
+        &mut self,
+        request: KitRequest,
+        consent: &KitConsent,
+    ) -> Result<zeroize::Zeroizing<[u8; 32]>> {
+        if !self.kit_requests.remove(&request.0) {
+            return Err("Request an export first");
+        }
+        if !consent.kept_offline {
+            return Err("Confirm the kit will be kept offline");
+        }
+        let (Some(vault), Some((_, keys, _))) = (&self.vault, &self.sync) else {
+            return Err("No account kit on this device");
+        };
+        let sealed = read_optional(&vault.path(KIT))
+            .map_err(|_| "Cannot read the account kit")?
+            .ok_or("No account kit on this device")?;
+        let bytes = keys
+            .read_local(&sealed)
+            .map_err(|_| "Cannot unlock the account kit")?;
+        let kit: [u8; 32] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Account kit is damaged")?;
+        Ok(zeroize::Zeroizing::new(kit))
+    }
+
+    pub fn retire_account_kit(&mut self, consent: &KitConsent) -> Result<()> {
+        if !consent.kept_offline {
+            return Err("Confirm the kit is stored offline first");
+        }
+        let vault = self.vault.as_ref().ok_or("No account kit on this device")?;
+        match fs::remove_file(vault.path(KIT)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("Cannot remove the account kit"),
+        }
     }
 
     pub(super) fn unlock_latest(&mut self) -> std::result::Result<(), Reason> {

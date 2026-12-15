@@ -47,11 +47,9 @@ impl cloud::OidcClient for Login {
 #[test]
 fn stock_runtime_builds_custody_marks_sync_and_mobile_state() {
     let folder = tempfile::tempdir().unwrap();
-    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let runtime = Runtime::open(folder.path()).unwrap();
     assert!(runtime.sync.is_some() && runtime.mobile.is_some());
     assert_eq!(runtime.providers.len(), 1);
-    assert!(runtime.take_account_kit().is_some());
-    assert!(runtime.take_account_kit().is_none());
     let base = folder.path().join("personal-cloud");
     for name in [
         "custody.vault",
@@ -75,9 +73,8 @@ fn stock_runtime_builds_custody_marks_sync_and_mobile_state() {
     }
     let pin = runtime.sync.as_ref().unwrap().1.pin();
     drop(runtime);
-    let mut again = Runtime::open(folder.path()).unwrap();
+    let again = Runtime::open(folder.path()).unwrap();
     assert_eq!(again.sync.as_ref().unwrap().1.pin(), pin);
-    assert!(again.take_account_kit().is_none());
 }
 
 #[test]
@@ -930,4 +927,66 @@ fn two_devices_edit_offline_then_the_stock_sync_merges_and_resolves() {
         call(&mut home, &mut service, ours),
         Reply::Refused { .. }
     ));
+}
+
+#[test]
+fn account_kit_is_sealed_at_rest_and_exported_once_per_request() {
+    use super::vault::KitConsent;
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let path = folder.path().join("personal-cloud/account-kit.sealed");
+    let sealed = fs::read(&path).unwrap();
+    let recovery = runtime.sync.as_ref().unwrap().1.reader_record().unwrap();
+    assert!(!recovery.is_empty());
+    let yes = KitConsent { kept_offline: true };
+    let no = KitConsent {
+        kept_offline: false,
+    };
+
+    let first = runtime.request_kit_export().unwrap();
+    assert_eq!(
+        runtime.export_account_kit(first, &no).map(|_| ()),
+        Err("Confirm the kit will be kept offline")
+    );
+    let second = runtime.request_kit_export().unwrap();
+    let kit = runtime.export_account_kit(second, &yes).unwrap();
+    assert!(!sealed.windows(32).any(|w| w == &kit[..]));
+    assert_ne!(*kit, [0; 32]);
+    let spent = runtime.request_kit_export().unwrap();
+    assert_eq!(runtime.kit_requests.len(), 1);
+    let again = runtime.export_account_kit(spent, &yes).unwrap();
+    assert_eq!(*again, *kit);
+    assert!(runtime.kit_requests.is_empty());
+    drop(runtime);
+
+    let mut reopened = Runtime::open(folder.path()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), sealed);
+    let request = reopened.request_kit_export().unwrap();
+    assert_eq!(*reopened.export_account_kit(request, &yes).unwrap(), *kit);
+    assert_eq!(
+        reopened.retire_account_kit(&no),
+        Err("Confirm the kit is stored offline first")
+    );
+    reopened.retire_account_kit(&yes).unwrap();
+    assert!(!path.exists());
+    assert!(reopened.request_kit_export().is_err());
+    drop(reopened);
+    let last = Runtime::open(folder.path()).unwrap();
+    assert!(!path.exists());
+    drop(last);
+}
+
+#[test]
+fn account_kit_unlocks_a_recovery_of_the_synced_copy() {
+    use super::vault::KitConsent;
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let request = runtime.request_kit_export().unwrap();
+    let kit = runtime
+        .export_account_kit(request, &KitConsent { kept_offline: true })
+        .unwrap();
+    let account = PrivateKey::from_vault(&kit[..]).unwrap();
+    let keys = &runtime.sync.as_ref().unwrap().1;
+    let sealed = keys.seal(1, 0, b"synced").unwrap();
+    assert_eq!(&*keys.pin().open(&account, 1, &sealed).unwrap(), b"synced");
 }

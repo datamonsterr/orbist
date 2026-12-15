@@ -6111,6 +6111,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-headless",
  "orbist-protocol",
+ "orbist-routing",
  "orbist-store",
  "orbist-system1",
  "qrcodegen",

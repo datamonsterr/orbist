@@ -1,6 +1,5 @@
 use super::{
-    Action, CloudView, Decision, HealthView, Id, Path, PowerChange, Reply, Request, Result,
-    SessionView, checked, device,
+    Action, CloudView, Decision, Id, Path, Reply, Request, Result, SessionView, checked, device,
 };
 use orbist_engine::{
     desktop::Journal,
@@ -93,7 +92,7 @@ pub(super) fn refresh(
             }
             history.stale = true;
         }
-        view.health.push(project(id, &history));
+        view.health.push(health::project(id, &history));
     }
     Ok(())
 }
@@ -134,40 +133,6 @@ fn ingest(home: &mut Coordinator, local: &NodeKey, source: &dyn HostSource) -> R
         .receive(&mut Journal(home), sample, at)
         .map(|_| ())
         .map_err(|_| UNKNOWN)
-}
-
-fn project(device: Id, history: &health::History) -> HealthView {
-    let (start_hour, end_hour) = history.power.hours.unwrap_or_default();
-    let mut host = HealthView {
-        device,
-        last_contact: history.last_contact(),
-        stale: history.stale,
-        power: "Unknown".into(),
-        recommendation: history.recommendation().map_or_else(
-            || "No adjustment recommended".to_owned(),
-            |reason| format!("{reason:?}"),
-        ),
-        policy: PowerChange {
-            device,
-            wake: history.power.wake,
-            sleep: history.power.sleep,
-            start_hour,
-            end_hour,
-        },
-        ..HealthView::default()
-    };
-    if let Some(last) = history.samples.last() {
-        let p = last.sample.pressure;
-        host.free_memory = Some(p.free_mib);
-        host.power = p.battery_percent.map_or_else(
-            || "External power".to_owned(),
-            |pct| format!("{pct}% battery"),
-        );
-        let limit = history.ceiling.unwrap_or(u32::MAX);
-        host.agent_slots = p.agent_limit.min(limit).saturating_sub(p.agents);
-        host.build_slots = p.build_limit.min(limit).saturating_sub(p.builds);
-    }
-    host
 }
 
 fn host_os() -> TargetOs {

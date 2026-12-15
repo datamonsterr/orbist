@@ -6,9 +6,9 @@ use orbist_protocol::{
     cloud::{
         Action, ApprovedPlan, ApprovedPrune, Capability, Category, Change, CloudView, Decision,
         Destination, Effective, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, Issuer,
-        MovePlan, MoveStatus, Phase, PolicyChange, PowerChange, Preview, ProviderKind, RepoChoice,
-        Resource, RestoreRequest, RouteChange, ScanMode, SessionView, SignInChoice, SyncState,
-        UpgradeChoice, Usage, VERSION,
+        MovePlan, MoveStatus, Phase, PolicyChange, Preview, ProviderKind, RepoChoice, Resource,
+        RestoreRequest, RouteChange, ScanMode, SessionView, SignInChoice, SyncState, UpgradeChoice,
+        Usage, VERSION,
     },
 };
 use orbist_store::{Change as Write, Record, Scope};

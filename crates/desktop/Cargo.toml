@@ -24,6 +24,7 @@ orbist-engine = { path = "../engine" }
 orbist-headless = { path = "../headless" }
 orbist-fleet = { path = "../fleet" }
 orbist-protocol = { path = "../protocol" }
+orbist-routing = { path = "../routing" }
 orbist-store = { path = "../store" }
 orbist-system1 = { path = "../system1" }
 orbist-cloud = { path = "../cloud" }

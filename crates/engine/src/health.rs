@@ -485,3 +485,41 @@ pub(crate) fn remote_sample(
         },
     })
 }
+
+#[must_use]
+pub fn project(
+    device: orbist_protocol::cloud::Id,
+    history: &History,
+) -> orbist_protocol::cloud::HealthView {
+    let (start_hour, end_hour) = history.power.hours.unwrap_or_default();
+    let mut host = orbist_protocol::cloud::HealthView {
+        device,
+        last_contact: history.last_contact(),
+        stale: history.stale,
+        power: "Unknown".into(),
+        recommendation: history.recommendation().map_or_else(
+            || "No adjustment recommended".to_owned(),
+            |reason| format!("{reason:?}"),
+        ),
+        policy: orbist_protocol::cloud::PowerChange {
+            device,
+            wake: history.power.wake,
+            sleep: history.power.sleep,
+            start_hour,
+            end_hour,
+        },
+        ..orbist_protocol::cloud::HealthView::default()
+    };
+    if let Some(last) = history.samples.last() {
+        let p = last.sample.pressure;
+        host.free_memory = Some(p.free_mib);
+        host.power = p.battery_percent.map_or_else(
+            || "External power".to_owned(),
+            |pct| format!("{pct}% battery"),
+        );
+        let limit = history.ceiling.unwrap_or(u32::MAX);
+        host.agent_slots = p.agent_limit.min(limit).saturating_sub(p.agents);
+        host.build_slots = p.build_limit.min(limit).saturating_sub(p.builds);
+    }
+    host
+}

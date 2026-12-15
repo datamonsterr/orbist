@@ -10,7 +10,7 @@ use tempfile::NamedTempFile;
 #[derive(Clone)]
 pub struct Confirmed {
     revision: u64,
-    confirmed_at: u64,
+    time: u64,
     bytes: Vec<u8>,
 }
 
@@ -25,7 +25,7 @@ impl Confirmed {
         pin.open(proof, revision, bytes)?;
         Ok(Self {
             revision,
-            confirmed_at,
+            time: confirmed_at,
             bytes: bytes.to_vec(),
         })
     }
@@ -119,7 +119,7 @@ impl Recovery {
             id,
             workspace: self.pin.workspace,
             revision: copy.revision,
-            confirmed_at: copy.confirmed_at,
+            confirmed_at: copy.time,
             destination: self.destination.clone(),
             local_bytes_at_risk: local.map_or(0, |b| b.len()),
         })

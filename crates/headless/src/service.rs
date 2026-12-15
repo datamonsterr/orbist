@@ -127,12 +127,13 @@ impl Service {
         };
         if let Err(error) = desktop::recover_runs(home, setup) {
             eprintln!("cannot recover the runs: {error}");
+        } else {
+            cloud.sample_health(home);
         }
         if let Err(error) = adopt_selection(home) {
             eprintln!("cannot carry the selected conversation over: {error}");
         }
         let mut recovery = view::Recovery::default();
-        cloud.sample_health(home);
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let service = Self {
             data,

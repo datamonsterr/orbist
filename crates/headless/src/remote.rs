@@ -607,3 +607,19 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     }
     Ok(())
 }
+
+#[test]
+fn remote_roles_cannot_inherit_local_cloud_authority() {
+    use orbist_protocol::cloud::Id;
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        let request = LocalRequest::CloudStatus(Id::default());
+        assert!(!allowed(role, &request));
+        assert!(!allowed(role, &request.keyed("nested".into())));
+    }
+}

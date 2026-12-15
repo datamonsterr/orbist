@@ -579,7 +579,7 @@ mod tests {
     use super::*;
     use crate::staged::Staged;
 
-    fn open(folder: &Path) -> (Coordinator, Service) {
+    pub(super) fn open(folder: &Path) -> (Coordinator, Service) {
         let identity = PeerIdentity {
             node_key: NodeKey("local".to_owned()),
             tailnet_id: TailnetId("local".to_owned()),
@@ -606,7 +606,11 @@ mod tests {
         }
     }
 
-    fn call(home: &mut Coordinator, service: &mut Service, request: LocalRequest) -> LocalReply {
+    pub(super) fn call(
+        home: &mut Coordinator,
+        service: &mut Service,
+        request: LocalRequest,
+    ) -> LocalReply {
         let (reply, mut answered) = oneshot::channel();
         service.handle(home, request, reply);
         answered.try_recv().unwrap()
@@ -679,3 +683,6 @@ mod tests {
         assert!(kept(3) && kept(KEPT_KEYS + 2));
     }
 }
+
+#[cfg(test)]
+mod cloud_tests;

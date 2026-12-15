@@ -148,3 +148,130 @@ fn selective_sync_and_device_history() {
         LocalRequest::DeviceHealth(Id::new(2).unwrap()),
     ));
 }
+
+struct Login;
+impl orbist_cloud::OidcClient for Login {
+    fn authenticate(
+        &self,
+        issuer: Issuer,
+        nonce: &[u8; 32],
+    ) -> Result<orbist_cloud::Claims, Reason> {
+        Ok(orbist_cloud::Claims {
+            issuer,
+            nonce: *nonce,
+            subject: "opaque".into(),
+            audience: "orbist".into(),
+            email: String::new(),
+            expires: u64::MAX,
+        })
+    }
+    fn discover(&self, _: &orbist_cloud::Subject) -> Result<Vec<Id>, Reason> {
+        Ok(vec![Id::new(2)?])
+    }
+}
+struct Platform;
+impl orbist_cloud::Platform for Platform {
+    fn ensure(&mut self, _: Destination, _: Binding) -> Result<Id, Reason> {
+        Ok(Id::default())
+    }
+}
+
+#[test]
+fn bound_identity_encrypted_retry_and_verified_move() {
+    use orbist_cloud::{Custody, Plan, PrivateKey, Provider, Service, Store};
+    use orbist_engine::{execution::Scrubber, personal_cloud::Sync};
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open(folder.path());
+    let id = Id::default();
+    let local = Destination::default();
+    let docker = Destination {
+        kind: ProviderKind::Docker,
+        instance: id,
+    };
+    let source = Store::create(&folder.path().join("local"), local, id).unwrap();
+    let target = Store::stage(&folder.path().join("docker"), docker, id).unwrap();
+    let mut provider = Service::new(docker);
+    provider.provision(&Plan::free(), &mut Platform).unwrap();
+    let keys = Custody::new(id, PrivateKey::generate().public());
+    let mut sync = Sync::new(local, id);
+    sync.stage(
+        &keys,
+        id,
+        &[(
+            Category::Preferences,
+            serde_json::json!({"name":"appearance"}),
+        )],
+        &Scrubber::new([]).unwrap(),
+    )
+    .unwrap();
+    service.cloud.providers = vec![(Service::default(), source), (provider, target)];
+    service.cloud.login = Some(Box::new(Login));
+    service.cloud.sync = Some((sync, keys, folder.path().join("pending")));
+    let current = |service: &super::Service| service.views().borrow().cloud.clone().unwrap();
+    let sign = LocalRequest::SignIn(Change::new(&current(&service), SignInChoice::Google))
+        .keyed("google".into());
+    let LocalReply::Identity(ident) = call(&mut home, &mut service, sign) else {
+        panic!()
+    };
+    assert_eq!(ident.locked, vec![Id::new(2).unwrap()]);
+    denied(call(
+        &mut home,
+        &mut service,
+        LocalRequest::CloudStatus(ident.locked[0]),
+    ));
+    let retry =
+        LocalRequest::RetrySync(Change::new(&current(&service), local)).keyed("sync".into());
+    let response = call(&mut home, &mut service, retry.clone());
+    assert!(matches!(
+        response,
+        LocalReply::Sync(SyncState {
+            last: Some((1, _)),
+            pending: 0,
+            ..
+        })
+    ));
+    assert_eq!(call(&mut home, &mut service, retry), response);
+    let routes = RouteChange {
+        primary: docker,
+        ..RouteChange::default()
+    };
+    let plan = LocalRequest::PlanCloud(Change::new(&current(&service), routes.clone()));
+    let LocalReply::CloudPlan(plan) = call(&mut home, &mut service, plan) else {
+        panic!()
+    };
+    let apply = LocalRequest::ApplyCloud(Change::new(
+        &current(&service),
+        ApprovedPlan {
+            id: plan.id,
+            routes,
+        },
+    ))
+    .keyed("move".into());
+    assert_eq!(
+        call(&mut home, &mut service, apply),
+        LocalReply::Pending(plan.id)
+    );
+    for _ in 0..5 {
+        service.advance(&mut home);
+    }
+    assert_eq!(current(&service).routes.primary, docker);
+    assert_eq!(
+        service.cloud.providers[0].1.head().unwrap(),
+        service.cloud.providers[1].1.head().unwrap()
+    );
+    assert!(
+        service.cloud.providers[0]
+            .1
+            .write(1, Id::new(3).unwrap(), b"late")
+            .is_err()
+    );
+    let clean = LocalRequest::CleanupSource(Change::new(
+        &current(&service),
+        ApprovedPrune {
+            id: plan.id,
+            source: local,
+        },
+    ))
+    .keyed("cleanup".into());
+    assert_eq!(call(&mut home, &mut service, clean), LocalReply::Done);
+}

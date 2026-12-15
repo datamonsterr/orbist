@@ -163,4 +163,4 @@ pub struct Closed;
 pub fn dispatch(_order: &Order) -> Result<(), Closed> {
     Err(Closed)
 }
-pub use vault::{Keyring, Vault, VaultError};
+pub use vault::{ChildGrant, ChildOutput, Keyring, LaunchError, Vault, VaultError};

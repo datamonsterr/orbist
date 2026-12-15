@@ -281,3 +281,45 @@ async fn reject_stale_switch() -> Result {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn recheck_sibling_after_restart() -> Result {
+    let mut sim = active_turn("Auto").await?;
+    sim.act("home", Action::CutOff("crew", "rate-limit"))?;
+    sim.kill("home");
+    sim.restart("home");
+    sim.act("home", Action::RateHeader("c", "gemini", 0, 120))?;
+    sim.act("home", Action::NextTurn("crew"))?;
+    assert_eq!(
+        sim.history("home", Record::TurnBindings("crew"))?,
+        ["a:confirmed", "b:confirmed"]
+    );
+    assert_eq!(
+        sim.history("home", Record::PoolWindows("a", "gemini"))?,
+        ["daily:0@60"]
+    );
+    assert_eq!(
+        sim.history("home", Record::PoolWindows("c", "gemini"))?,
+        ["daily:0@120"]
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending N07-E38"]
+async fn reject_delayed_pre_cutoff_sample() -> Result {
+    let mut sim = active_turn("Auto").await?;
+    sim.act("home", Action::CutOff("crew", "quota"))?;
+    sim.advance(Duration::from_secs(59)).await;
+    sim.act("home", Action::PoolWindow("a", "gemini", "daily", 80, 60))?;
+    sim.act("home", Action::SelectAccount("probe", "gemini", "Pinned:a"))?;
+    assert_eq!(
+        sim.history("home", Record::PoolWindows("a", "gemini"))?,
+        ["daily:0@60"]
+    );
+    assert_eq!(
+        sim.history("home", Record::AccountRank("probe"))?,
+        [] as [String; 0]
+    );
+    Ok(())
+}

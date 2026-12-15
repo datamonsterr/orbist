@@ -165,3 +165,21 @@ fn first_run_sign_in_discovers_locked_work_without_enrollment(cx: &mut gpui::Tes
             .is_err()
     );
 }
+
+#[gpui::test]
+fn keyboard_opens_the_setup_session_for_the_local_computer(cx: &mut gpui::TestAppContext) {
+    use orbist_desktop::{live::LiveWorkspace, pages::SettingsTab};
+    use std::rc::Rc;
+
+    let folder = tempfile::tempdir().expect("profile");
+    let home = Served::new(folder.path(), Programs::none());
+    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(&home))));
+    common::press(cx, "escape");
+    common::show_settings(&shell, cx, SettingsTab::DeviceHealth(0));
+    common::assert_seen(cx, &["Start setup"]);
+    common::press(cx, "enter");
+    common::assert_seen(cx, &["Open session"]);
+    common::press(cx, "enter");
+    common::assert_seen(cx, &["Machine setup · This computer"]);
+    assert_eq!(home.cloud().expect("view").sessions.len(), 1);
+}

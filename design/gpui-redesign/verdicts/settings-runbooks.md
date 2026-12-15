@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 92
 Majors: 0
-Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
+Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
 
 1. Title block (board: count line level with subtitle): capture sets count level with title. Minor.
 2. Icons for Moving from kunchenguid/firstmate (board: arrow, capture chevron), Lessons, Programs, Advanced architecture differ. Minor.

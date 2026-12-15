@@ -1,6 +1,6 @@
 # Development setup
 
-Use Git, Bash, Python 3 and rustup. Cargo reads [the toolchain pin](../rust-toolchain.toml) and [lockfile](../Cargo.lock). Run `scripts/check` once after final edits. The gate needs no live accounts. On machines with the `heavy` limiter, prefix builds and checks with `heavy`.
+Use Git, Bash, Python 3 and rustup. Cargo reads [the toolchain pin](../rust-toolchain.toml) and [lockfile](../Cargo.lock). The gate needs no live accounts. On machines with the `heavy` limiter, prefix builds and checks with `heavy`.
 
 ## Orca and SO
 
@@ -16,10 +16,19 @@ The shared Git post-checkout hook copies to new worktrees below these roots, inc
 
 On the configured Linux workstation, Cargo uses separate targets and a shared sccache. The two `heavy` slots each allow six CPU cores. The user timers `disk-clean.timer` and `cargo-target-prune.timer` handle idle build output, clean merged SO worktrees and stale incremental cache. Check `disk-clean clean --dry-run` before manual cleanup.
 
+## Instruction to merge
+
+1. Coordinator records the UTC timestamp of the first implementation instruction. Fetch and sync with `origin/main` before SO fanout and again before opening the PR.
+2. SO agents run affected tests and return results with their commits. The coordinator owns integration. Run `heavy scripts/check --quick` locally before costly integration.
+3. After final sync and edits, the coordinator runs `CHECK_BASE=origin/main heavy scripts/check` once on the integrated result to include PR whitespace. Omit `heavy` if unavailable. Report failures and use targeted diagnostics. Keep full CI coverage unchanged.
+4. Share the ready PR immediately. While responsible, run `gh pr checks --watch --fail-fast` and surface blockers promptly. Merge only with explicit authorization and all required checks passing on the reviewed head. Never bypass checks.
+
+Target half the elapsed time from instruction to merge. Run `scripts/pr-cycle PR=UTC_ISO_TIMESTAMP ...` with PR numbers and recorded starts for each cohort. Compare mean totals for completed PRs of the same scope, including all wait time. Report open PRs separately.
+
 ## Desktop
 
 `cargo run -p orbist-desktop` opens the native shell over fixture data.
-`cargo xtask snapshot` renders every state in [visual-states.toml](../design/gpui-redesign/visual-states.toml) offscreen to `target/visual/<state>.png` and its canvas boards to `<state>.reference.png`.
+Use `cargo xtask snapshot [STATE ...]` for focused iteration. Before UI handoff, capture full evidence with `cargo xtask snapshot`, which renders every state in [visual-states.toml](../design/gpui-redesign/visual-states.toml) offscreen to `target/visual/<state>.png` and its canvas boards to `<state>.reference.png`.
 It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binary.
 
 ## Agent launches in tests

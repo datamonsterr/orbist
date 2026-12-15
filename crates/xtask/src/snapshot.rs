@@ -1,4 +1,5 @@
 use std::env;
+use std::ffi::{OsStr, OsString};
 use std::fs;
 use std::path::Path;
 use std::process::Command;
@@ -38,10 +39,32 @@ struct Board {
     state: toml::Table,
 }
 
-pub(super) fn capture(root: &Path) -> Result<bool, String> {
+fn select(mut states: Vec<VisualState>, names: &[OsString]) -> Result<Vec<VisualState>, String> {
+    if names.is_empty() {
+        return Ok(states);
+    }
+    for name in names {
+        if !states.iter().any(|state| name == OsStr::new(&state.name)) {
+            let available = states
+                .iter()
+                .map(|state| state.name.as_str())
+                .collect::<Vec<_>>();
+            return Err(format!(
+                "Unknown snapshot state {}. Available states: {}",
+                name.display(),
+                available.join(", ")
+            ));
+        }
+    }
+    states.retain(|state| names.iter().any(|name| name == OsStr::new(&state.name)));
+    Ok(states)
+}
+
+pub(super) fn capture(root: &Path, names: &[OsString]) -> Result<bool, String> {
     let manifest = root.join(DESIGN).join("visual-states.toml");
     let manifest: Manifest = toml::from_str(&super::read_text(&manifest)?)
         .map_err(|error| format!("visual-states.toml: {error}"))?;
+    let states = select(manifest.state, names)?;
     let output = root.join("target/visual");
     let work = output.join("work");
     fs::create_dir_all(&work).map_err(|error| format!("{}: {error}", work.display()))?;
@@ -51,7 +74,7 @@ pub(super) fn capture(root: &Path) -> Result<bool, String> {
     )?;
     build(root)?;
     let binary = root.join("target/debug/orbist");
-    for state in &manifest.state {
+    for state in &states {
         let app = output.join(format!("{}.png", state.name));
         run(Command::new(&binary)
             .arg("--snapshot")
@@ -172,4 +195,43 @@ fn render(root: &Path, work: &Path, board: &Board, output: &Path) -> Result<(), 
         .arg(format!("--window-size={},{}", board.width, board.height))
         .arg(format!("--screenshot={}", output.display()))
         .arg(format!("file://{}", page.display())))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn selected(names: &[&str]) -> Result<Vec<String>, String> {
+        let states = ["one", "two", "three"].map(|name| VisualState {
+            name: name.to_owned(),
+            width: 1,
+            height: 1,
+            board: Vec::new(),
+        });
+        let names = names.iter().map(OsString::from).collect::<Vec<_>>();
+        Ok(select(states.into(), &names)?
+            .into_iter()
+            .map(|state| state.name)
+            .collect())
+    }
+
+    #[test]
+    fn defaults_to_full_manifest() -> Result<(), String> {
+        assert_eq!(selected(&[])?, ["one", "two", "three"]);
+        Ok(())
+    }
+
+    #[test]
+    fn captures_requested_states_once_in_manifest_order() -> Result<(), String> {
+        assert_eq!(selected(&["three", "one", "three"])?, ["one", "three"]);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_unknown_state_after_valid_name() {
+        assert!(
+            selected(&["one", "missing"])
+                .is_err_and(|error| error.contains("missing") && error.contains("two"))
+        );
+    }
 }

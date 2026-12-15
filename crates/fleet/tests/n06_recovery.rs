@@ -41,7 +41,10 @@ fn capture_turn_evidence() {
         .unwrap()
         .unwrap();
     assert_eq!(saved.evidence, evidence());
-    assert_eq!(saved.files.keys().collect::<Vec<_>>(), ["src/parser.rs"]);
+    assert_eq!(
+        saved.files.keys().collect::<Vec<_>>(),
+        [Path::new("src").join("parser.rs").to_str().unwrap()]
+    );
 }
 
 #[test]

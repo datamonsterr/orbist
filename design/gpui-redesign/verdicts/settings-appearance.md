@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
+Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
 
 1. Section order Language, Appearance, Theme, Fonts, Ambient music matches Set-Appearance; size steps 80-150%, theme preview tiles with checked Dark, stepped bars for Window wash and Volume present. Severity: none.
 2. Window wash and Volume add minus and plus buttons the board lacks; reasonable affordance. Severity: minor.

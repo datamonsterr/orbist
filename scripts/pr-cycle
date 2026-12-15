@@ -1,0 +1,71 @@
+#!/usr/bin/env python3
+"""Measure elapsed seconds from instruction to GitHub merge, split at PR creation."""
+
+import argparse
+import json
+import re
+import subprocess
+from datetime import datetime
+
+
+def timestamp(value):
+    if not isinstance(value, str) or not re.fullmatch(
+        r"(?a)\d{4}-\d{2}-\d{2}[Tt ]\d{2}:\d{2}(:\d{2}([.]\d+)?)?"
+        r"(Z|[+-]\d{2}:?[0-5]\d)",
+        value,
+    ):
+        raise ValueError(f"expected ISO 8601 timestamp with zone, got {value!r}")
+    return datetime.fromisoformat(value.replace("Z", "+00:00"))
+
+
+def seconds(value):
+    return f"{value:.7f}".rstrip("0").rstrip(".") + "s"
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("samples", nargs="+", metavar="PR=ISO8601_WITH_ZONE",
+                        help="example: 42=2026-01-01T08:00:00Z")
+    args = parser.parse_args()
+    starts = {}
+    for sample in args.samples:
+        pr, _, start = sample.partition("=")
+        if not re.fullmatch("[1-9][0-9]*", pr) or pr in starts:
+            parser.error(f"expected a unique positive PR number in {sample!r}")
+        try:
+            starts[pr] = timestamp(start)
+        except ValueError as error:
+            parser.error(f"#{pr} {error}")
+
+    totals = []
+    for pr, start in starts.items():
+        try:
+            data = json.loads(subprocess.check_output(
+                ["gh", "pr", "view", pr, "--json", "createdAt,mergedAt"]
+            ))
+            created = timestamp(data["createdAt"])
+            if created < start:
+                parser.error(f"#{pr} instruction follows PR creation")
+            if data["mergedAt"] is None:
+                print(f"#{pr} unmerged")
+                continue
+            merged = timestamp(data["mergedAt"])
+            if merged < created:
+                parser.error(f"#{pr} merge precedes PR creation")
+        except (OSError, subprocess.CalledProcessError, ValueError, KeyError, TypeError) as error:
+            parser.error(f"#{pr} cannot read GitHub timestamps: {error}")
+
+        total = (merged - start).total_seconds()
+        totals.append(total)
+        print(f"#{pr} instruction_to_pr={seconds((created - start).total_seconds())} "
+              f"pr_to_merge={seconds((merged - created).total_seconds())} total={seconds(total)}")
+
+    if totals:
+        mean = sum(totals) / len(totals)
+        print(f"completed={len(totals)} mean={seconds(mean)} half_target={seconds(mean / 2)}")
+    else:
+        print("completed=0 mean=n/a half_target=n/a")
+
+
+if __name__ == "__main__":
+    main()

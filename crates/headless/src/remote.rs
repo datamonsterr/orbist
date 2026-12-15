@@ -23,7 +23,8 @@ use orbist_protocol::{
     TailnetId,
 };
 use orbist_remote::paths::{
-    AuthState, ConnectionState, Cursor, DIRECT_UPGRADE_INTERVAL, SessionHealth,
+    AuthState, CLOCK_JUMP_THRESHOLD, ConnectionState, Cursor, DIRECT_UPGRADE_INTERVAL,
+    PeerRetryOwner, ProbeAction, SessionHealth, UPGRADE_JITTER, WakeAction, detect_clock_jump,
     order_direct_addresses,
 };
 use orbist_store::{Change, Record, Scope};
@@ -44,7 +45,19 @@ const LIMIT: usize = 16 << 20;
 const DESKTOPS: &str = "remote/desktop/";
 const SCHEME: &str = "orbist://home?v=1&";
 const RETRY: Duration = Duration::from_secs(1);
+const WAKE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const MAX_DEDUP_ENTRIES: usize = 256;
+
+fn jitter_sample() -> f64 {
+    let mut bytes = [0_u8; 8];
+    if getrandom::fill(&mut bytes).is_err() {
+        return 0.5;
+    }
+    let bits = u64::from_le_bytes(bytes) >> 11;
+    #[allow(clippy::cast_precision_loss)]
+    let fraction = (bits as f64) / ((1_u64 << 53) as f64);
+    fraction.clamp(0.0, 1.0)
+}
 
 type Allowed = Arc<RwLock<BTreeMap<String, Role>>>;
 type DedupCache = Arc<Mutex<DedupStore>>;
@@ -1003,6 +1016,35 @@ impl RemoteClient {
         }
     }
 
+    pub(crate) async fn probe_active_path(&self, probe_timeout: Duration) -> bool {
+        let mut guard = self.line.lock().await;
+        let Some(live) = guard.as_mut() else {
+            return false;
+        };
+        let probe = async {
+            send(&mut live.connection, &LocalRequest::View)
+                .await
+                .map_err(NetError::Io)?;
+            match receive::<LocalReply>(&mut live.connection)
+                .await
+                .map_err(NetError::Io)?
+            {
+                LocalReply::View(_) => Ok(()),
+                _ => Err(NetError::Closed),
+            }
+        };
+        match tokio::time::timeout(probe_timeout, probe).await {
+            Ok(Ok(())) => {
+                self.mark_connected(&live.route);
+                true
+            }
+            _ => {
+                *guard = None;
+                false
+            }
+        }
+    }
+
     pub(crate) async fn try_upgrade_command_line(&self) -> Option<ActiveRoute> {
         let current = {
             let guard = self.line.lock().await;
@@ -1174,18 +1216,28 @@ fn spawn_watch_loop(
     views: watch::Sender<LocalView>,
 ) {
     tokio::spawn(async move {
+        let mut retry_owner = PeerRetryOwner::new();
         loop {
             if let Ok(routes) = saved_routes(&routes_dir)
                 && let Ok(target) = target_from_config(&routes)
             {
                 watching.update_target(target);
             }
-            match watching.subscribe().await {
+            let wait = match watching.subscribe().await {
                 Ok(mut subscription) => {
+                    let connected_at = now_ms();
+                    retry_owner.on_connected(connected_at);
+                    let mut last_wall_ms = connected_at;
+                    let mut last_mono = tokio::time::Instant::now();
                     if watching.held_count() > 0 {
                         watching.flush_held().await.ok();
                     }
-                    let mut next_upgrade = tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL;
+                    let upgrade_jitter =
+                        Duration::from_secs_f64(UPGRADE_JITTER.as_secs_f64() * jitter_sample());
+                    let mut next_upgrade =
+                        tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL + upgrade_jitter;
+                    let mut next_wake_check = last_mono + WAKE_CHECK_INTERVAL;
+                    let mut replace_immediately = false;
                     loop {
                         let relayed = subscription.active_route().is_relayed();
                         tokio::select! {
@@ -1205,7 +1257,12 @@ fn spawn_watch_loop(
                                 }
                             }
                             () = tokio::time::sleep_until(next_upgrade), if relayed => {
-                                next_upgrade = tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL;
+                                let upgrade_jitter = Duration::from_secs_f64(
+                                    UPGRADE_JITTER.as_secs_f64() * jitter_sample(),
+                                );
+                                next_upgrade = tokio::time::Instant::now()
+                                    + DIRECT_UPGRADE_INTERVAL
+                                    + upgrade_jitter;
                                 let mut caught = Vec::new();
                                 if subscription.upgrade_while_delivering(&mut caught).await.is_some() {
                                     watching.try_upgrade_command_line().await;
@@ -1214,14 +1271,47 @@ fn spawn_watch_loop(
                                     views.send_replace(view);
                                 }
                             }
+                            () = tokio::time::sleep_until(next_wake_check) => {
+                                let current_wall_ms = now_ms();
+                                let elapsed_mono = last_mono.elapsed();
+                                let wake = detect_clock_jump(
+                                    last_wall_ms,
+                                    current_wall_ms,
+                                    elapsed_mono,
+                                    CLOCK_JUMP_THRESHOLD,
+                                );
+                                last_wall_ms = current_wall_ms;
+                                last_mono = tokio::time::Instant::now();
+                                next_wake_check = last_mono + WAKE_CHECK_INTERVAL;
+                                if let Some(reason) = wake
+                                    && let WakeAction::ProbePath { timeout } = retry_owner
+                                        .on_wake(reason, subscription.active_route().is_direct())
+                                {
+                                    let healthy = watching.probe_active_path(timeout).await;
+                                    if retry_owner.on_probe_result(now_ms(), healthy)
+                                        == ProbeAction::ReplacePath
+                                    {
+                                        replace_immediately = true;
+                                        break;
+                                    }
+                                }
+                            }
                         }
+                    }
+                    if replace_immediately {
+                        Duration::ZERO
+                    } else {
+                        retry_owner.on_disconnected(now_ms(), jitter_sample()).delay
                     }
                 }
                 Err(error) => {
                     eprintln!("remote: {error}");
+                    retry_owner.on_dial_failure(jitter_sample()).delay
                 }
+            };
+            if !wait.is_zero() {
+                tokio::time::sleep(wait).await;
             }
-            tokio::time::sleep(RETRY).await;
         }
     });
 }
@@ -1569,12 +1659,14 @@ mod tests {
 
         let cmd_upgraded = client.try_upgrade_command_line().await;
         assert_eq!(cmd_upgraded.map(|r| r.class), Some(RouteClass::DirectLan));
+        assert!(client.probe_active_path(Duration::from_secs(2)).await);
 
         client.update_target(
             RouteTarget::new(vec![unreachable_port])
                 .with_relays(vec![harness.relay_endpoint.clone()], false),
         );
         *client.line.lock().await = None;
+        assert!(!client.probe_active_path(Duration::from_secs(1)).await);
         let held_reply = client
             .ask_or_hold(LocalRequest::AddProject {
                 folder: "/tmp/held".to_owned(),

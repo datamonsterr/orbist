@@ -37,6 +37,11 @@ def archive(path, entries):
 
 class Installer(unittest.TestCase):
     def setUp(self):
+        if platform.system() == "Darwin":
+            import faulthandler
+            # Bound hangs outside subprocess timeouts, including test cleanup.
+            faulthandler.dump_traceback_later(240, exit=True)
+            self.addCleanup(faulthandler.cancel_dump_traceback_later)
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name).resolve()
@@ -109,8 +114,9 @@ class CleanHost(Installer):
         else:
             import pty
             master, slave = pty.openpty()
-            self.addCleanup(os.close, master)
+            # Cleanups run in reverse. Disconnect before Darwin drains unread echo.
             self.addCleanup(os.close, slave)
+            self.addCleanup(os.close, master)
             os.write(master, b"n\n")
             declined = subprocess.run(**command, stdin=slave, capture_output=True, text=True, timeout=60)
         self.assertNotEqual(declined.returncode, 0, declined)
@@ -282,4 +288,4 @@ class Replacement(Installer):
 
 
 if __name__ == "__main__":
-    unittest.main()
+    unittest.main(verbosity=2 if platform.system() == "Darwin" else 1)

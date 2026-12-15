@@ -1,0 +1,37 @@
+{
+  "kind": "bug",
+  "case": "N02",
+  "journey_id": "J03",
+  "failure_class": "infra",
+  "fingerprint": "J03|direct-lan-connect|hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+  "rotations": ["c1", "c2", "c3"],
+  "title": "J03 passes unresolved `{pairing_token}` and `{coordinator_fp}` placeholders without starting a coordinator",
+  "what_was_tested": "J03 step `direct-lan-connect` on containers tier across rotations c1, c2, c3: running `worker --node lan --pin {coordinator}={coordinator_fp} --join {pairing_token} --once`.",
+  "repro": "scripts/run-round --tier containers --only J03",
+  "evidence": [
+    "round.json J03/direct-lan-connect (c1/c3, c2/c1, c3/c2): exit 1, stderr: `malformed wire data: invalid pairing token`",
+    "journeys/J03-network-relay-identity.json:18-30 passes literal `{pairing_token}` and `{coordinator_fp}` and omits `--name`"
+  ],
+  "root_cause": "crates/protocol/src/pairing.rs:35-41 (`PairingOffer::from_str`) and crates/headless/src/run.rs:145-146 parse `--join` as URL-safe base64 JSON before connecting. scripts/run-round:656-667 never populates `{pairing_token}` or `{coordinator_fp}`, and journeys/J03-network-relay-identity.json never starts a coordinator or issues an offer. In addition, `direct-lan-connect` omits `--name` (required for `--node lan` by crates/headless/src/run/keyed.rs:20-23), and `reject-wrong-identity` uses `deadbeef00000000` which fails format validation (crates/headless/src/run/keyed.rs:81-83 requires 32-byte URL-safe base64) rather than handshake identity mismatch.",
+  "proposed_fix": "Update journeys/J03-network-relay-identity.json to run `remote-key` on coordinator and worker, start a background coordinator issuing a real pairing offer, pass `--name`, `--bind`, `--port`, `--pin`, and the extracted token to `worker`, and use a valid 32-byte base64url mismatched fingerprint for `reject-wrong-identity`.",
+  "journey_fix": {
+    "file": "journeys/J03-network-relay-identity.json",
+    "issues": [
+      "No coordinator started and no `remote-key` fingerprint exchange before `direct-lan-connect`",
+      "Unresolved `{pairing_token}` and `{coordinator_fp}` placeholders (not in scripts/run-round context)",
+      "Missing `--name {worker}`, `--bind <worker_ip>`, and `--port <P2>` on `worker --node lan`",
+      "`reject-wrong-identity` uses `deadbeef00000000` instead of a valid 32-byte base64url fingerprint (e.g. `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`)"
+    ],
+    "corrected_steps": [
+      "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j03-coord` -> `<coord_fp>`",
+      "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j03-worker` -> `<worker_fp>`",
+      "3. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j03-coord --bind <coord_ip> --port 14301 --offer {worker}=worker --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+      "4. On worker (`direct-lan-connect`): `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j03-worker --bind <worker_ip> --port 14302 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and `enrolled`",
+      "5. Apply `netfault block-direct` on worker, verify relay fallback using `--node system` (or Tailscale path) without `--pin` (crates/headless/src/run.rs:191-193 forbids `--pin` on `--node system`), then `netfault clear`",
+      "6. On worker (`reject-wrong-identity`): `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j03-wrong-id --bind <worker_ip> --port 14303 --pin {coordinator}=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA --join <token> --once` -> expect exit 1",
+      "7. Stop background coordinator"
+    ]
+  },
+  "verify": "After fixing J03 and runner token capture, run `scripts/run-round --tier containers --only J03`.",
+  "needs_decision": false
+}

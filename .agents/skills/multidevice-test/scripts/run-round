@@ -51,6 +51,7 @@ from lib.journeys import (  # noqa: E402
 )
 from lib.preflight_core import evaluate_readiness, headless_command  # noqa: E402
 from lib.redaction import redact_structure, redact_text  # noqa: E402
+from lib.reporting import format_coordinator  # noqa: E402
 
 FIXED_SEED = "20261215"
 CONTAINER_ROTATIONS: tuple[str, ...] = ("c1", "c2", "c3")
@@ -573,7 +574,7 @@ def _render_report_md(round_data: dict[str, Any]) -> str:
         "",
         f"- **Target**: {target_label}",
         f"- **Tier**: `{round_data['tier']}`",
-        f"- **Coordinator**: `{round_data['coordinator']}`",
+        f"- **Coordinator**: `{format_coordinator(round_data)}`",
         f"- **Seed**: `{round_data['seed']}`",
         f"- **Partial**: `{round_data['partial']}`",
         f"- **Overall result**: `{round_data['overall_result']}`",
@@ -703,7 +704,11 @@ def main(argv: list[str] | None = None) -> int:
             }
         )
 
-    real_rotation = _next_real_rotation(STATE_DIR, record=not args.dry_run)
+    real_rotation = (
+        _next_real_rotation(STATE_DIR, record=not args.dry_run)
+        if args.tier in ("real", "both")
+        else None
+    )
 
     if args.dry_run:
         dry_output = {
@@ -942,6 +947,27 @@ def main(argv: list[str] | None = None) -> int:
     else:
         overall = "pass"
 
+    container_coords: list[str] = []
+    for jr in journey_results:
+        if jr.get("tier") == "containers":
+            c = str(jr.get("coordinator") or "").strip()
+            if c and c not in container_coords:
+                container_coords.append(c)
+    if not container_coords and args.tier in ("containers", "both"):
+        container_coords = list(CONTAINER_ROTATIONS)
+
+    if args.tier == "containers":
+        coordinators_list = list(container_coords)
+        coordinator_summary = "/".join(container_coords) if container_coords else "unassigned"
+    elif args.tier == "real":
+        real_coord = str((real_rotation or {}).get("coordinator") or "unassigned")
+        coordinators_list = [real_coord]
+        coordinator_summary = real_coord
+    else:
+        real_coord = str((real_rotation or {}).get("coordinator") or "unassigned")
+        coordinators_list = [*container_coords, real_coord]
+        coordinator_summary = f"{'/'.join(container_coords)} (containers), {real_coord} (real)"
+
     round_data: dict[str, Any] = redact_structure(
         {
             "round_id": ts,
@@ -955,7 +981,8 @@ def main(argv: list[str] | None = None) -> int:
             "partial": args.partial,
             "seed": seed,
             "canaries": [canary],
-            "coordinator": real_rotation["coordinator"],
+            "coordinator": coordinator_summary,
+            "coordinators": coordinators_list,
             "real_rotation": real_rotation,
             "container_rotations": list(CONTAINER_ROTATIONS),
             "overall_result": overall,

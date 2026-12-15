@@ -394,6 +394,64 @@ def _classify_journey_groups(round_data, actions=()):
     return classified
 
 
+def format_coordinator(round_data: dict[str, Any]) -> str:
+    """Render coordinator summary, recording per-rotation coordinators for container runs."""
+    tier = str(round_data.get("tier") or "").strip().lower()
+
+    def _ordered_unique(values: list[str]) -> list[str]:
+        seen: list[str] = []
+        for val in values:
+            item = str(val or "").strip()
+            if item and item not in seen:
+                seen.append(item)
+        return seen
+
+    container_coords = _ordered_unique(
+        [
+            str(j.get("coordinator", ""))
+            for j in round_data.get("journeys", [])
+            if str(j.get("tier", "")).lower() == "containers"
+        ]
+    )
+    if not container_coords and tier in ("containers", "both"):
+        raw = round_data.get("coordinators") or round_data.get("container_rotations") or []
+        if isinstance(raw, list):
+            container_coords = _ordered_unique([str(c) for c in raw])
+
+    real_coords = _ordered_unique(
+        [
+            str(j.get("coordinator", ""))
+            for j in round_data.get("journeys", [])
+            if str(j.get("tier", "")).lower() == "real"
+        ]
+    )
+    if not real_coords:
+        real_rot = round_data.get("real_rotation")
+        if isinstance(real_rot, dict) and real_rot.get("coordinator"):
+            real_coords = [str(real_rot["coordinator"]).strip()]
+
+    if tier == "containers":
+        if container_coords:
+            return "/".join(container_coords)
+        return str(round_data.get("coordinator") or "unassigned")
+
+    if tier == "both":
+        parts: list[str] = []
+        if container_coords:
+            parts.append(f"{'/'.join(container_coords)} (containers)")
+        real_label = "/".join(real_coords) or str(round_data.get("coordinator") or "").strip()
+        if real_label and real_label not in ("unassigned", "/".join(container_coords)):
+            if parts and "(containers)" not in real_label:
+                parts.append(f"{real_label} (real)")
+            elif not parts:
+                parts.append(real_label)
+        return ", ".join(parts) if parts else "unassigned"
+
+    if real_coords:
+        return "/".join(real_coords)
+    return str(round_data.get("coordinator") or "unassigned")
+
+
 def build_round_body(round_data, canaries, actions=()):
     sections = {key: [] for key in SECTIONS}
     passed_steps = []
@@ -444,7 +502,7 @@ def build_round_body(round_data, canaries, actions=()):
         f"## {build_round_title(round_data)}",
         "",
         f"- **Target**: {target} @ `{round_data.get('sha')}`",
-        f"- **Tier**: {round_data.get('tier')} · **Coordinator**: {round_data.get('coordinator')}",
+        f"- **Tier**: {round_data.get('tier')} · **Coordinator**: {format_coordinator(round_data)}",
         f"- **Partial**: {'yes' if round_data.get('partial') else 'no'} · **Overall result**: {round_data.get('overall_result')}",
         "- **Journeys**: " + " · ".join(
             f"{key} {sum(1 for kind, *_ in items if kind == 'journey_group')}"
@@ -685,7 +743,7 @@ def build_pr_summary_comment(
         f"- **Blocked / infra (harness)**: {', '.join(infra_items) or 'none'}",
         f"- **Passed**: {', '.join(passed_items) or 'none'}",
         f"- **Round issue**: {round_issue_ref}",
-        f"- **Tier**: `{round_data.get('tier', 'both')}` | **Coordinator**: `{round_data.get('coordinator', 'unassigned')}` | **Overall**: `{overall}`",
+        f"- **Tier**: `{round_data.get('tier', 'both')}` | **Coordinator**: `{format_coordinator(round_data)}` | **Overall**: `{overall}`",
     ]
     if round_data.get("partial"):
         lines.append("- **Note**: Partial round (`--partial`).")
@@ -1243,6 +1301,7 @@ def execute_report_plan(
                     "action": "comment_existing",
                     "kind": fplan["kind"],
                     "title": fplan["title"],
+                    "fingerprint": fplan.get("fingerprint"),
                     "issue_ref": f"#{num}",
                     "issue_number": int(num),
                 }
@@ -1265,6 +1324,7 @@ def execute_report_plan(
                     "action": "create_sub_issue",
                     "kind": fplan["kind"],
                     "title": fplan["title"],
+                    "fingerprint": fplan.get("fingerprint"),
                     "issue_ref": f"#{child_num}",
                     "issue_number": int(child_num),
                 }

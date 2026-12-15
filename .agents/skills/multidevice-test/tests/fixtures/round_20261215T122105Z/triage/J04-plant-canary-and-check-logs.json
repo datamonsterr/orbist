@@ -1,0 +1,35 @@
+{
+  "kind": "bug",
+  "case": "N03",
+  "journey_id": "J04",
+  "failure_class": "infra",
+  "fingerprint": "J04|plant-canary-and-check-logs|hosts/exec failed (exit 1): address already in use (os error 98)",
+  "rotations": ["c1", "c2", "c3"],
+  "title": "J04 runs foreground `coordinator` on default port 4100 until timeout, then retry collides with `Address already in use`",
+  "what_was_tested": "J04 step `plant-canary-and-check-logs` on containers tier across rotations c1, c2, c3: running `orbist --headless coordinator --state /tmp/orbist-j04-coord --name {coordinator}` as a foreground step with 60s timeout.",
+  "repro": "scripts/run-round --tier containers --only J04",
+  "evidence": [
+    "round.json J04/plant-canary-and-check-logs (c1): elapsed 60.9s, exit 1, stderr: `Address already in use (os error 98)`",
+    "round.json J04/plant-canary-and-check-logs (c2): elapsed 60.96s, exit 1, stderr: `Address already in use (os error 98)`",
+    "round.json J04/plant-canary-and-check-logs (c3): elapsed 61.57s, exit 1, stderr: `Address already in use (os error 98)`"
+  ],
+  "root_cause": "crates/headless/src/run.rs:39,161,186,200 and crates/net/src/tailscale.rs:39-41 bind `DEFAULT_PORT` (4100) and run `coordinator` as a long-running foreground daemon. journeys/J04-config-vault-canary.json invokes `coordinator` synchronously with `timeout_seconds: 60` and no `--port` or shutdown trigger: attempt 1 binds port 4100 and hangs until timeout (leaving the remote process alive), then scripts/lib/hosts_client.py:77-81 retries once on timeout and attempt 2 immediately fails with `os error 98` on port 4100. Step 2 also passes unresolved `{pairing_token}` without `--node lan`/`--pin`.",
+  "proposed_fix": "Update journeys/J04-config-vault-canary.json to use an explicit per-journey `--port` with `--node lan --bind <coord_ip>`, run coordinator in background with `remote-key` + `--offer`/`--pin`, enroll worker with the captured token, stop coordinator cleanly, and assert `{canary}` never appears in stdout/stderr/logs.",
+  "journey_fix": {
+    "file": "journeys/J04-config-vault-canary.json",
+    "issues": [
+      "`coordinator` is a long-running server; running it as foreground `exec` expecting exit 0 hangs until 60s timeout and leaves port 4100 occupied for the retry",
+      "No explicit `--port` or `--node lan --bind <coord_ip>`",
+      "Step 2 (`verify-worker-config-isolation`) passes unresolved `{pairing_token}` and omits `--pin`"
+    ],
+    "corrected_steps": [
+      "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j04-coord` -> `<coord_fp>`",
+      "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j04-worker` -> `<worker_fp>`",
+      "3. On coordinator (background, redirecting stdout/stderr to log): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j04-coord --bind <coord_ip> --port 14401 --offer {worker}=worker --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+      "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j04-worker --bind <worker_ip> --port 14402 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0, stdout/stderr not containing `{canary}`",
+      "5. Stop background coordinator cleanly and assert coordinator logs and synced worker state do not contain `{canary}`"
+    ]
+  },
+  "verify": "After fixing J04 and runner background-process lifecycle, run `scripts/run-round --tier containers --only J04`.",
+  "needs_decision": false
+}

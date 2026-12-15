@@ -98,6 +98,38 @@ def main(argv: list[str] | None = None) -> int:
         )
     else:
         result = execute_report_plan(round_data, repo=repo)
+
+    # Persist filed issue map into round.json for downstream autopilot consumption.
+    filed_issues: dict[str, object] = {
+        "repo": result.get("repo", repo),
+        "parent_issue_number": result.get("parent_issue_number"),
+        "round_issue_number": result.get("round_issue_number"),
+        "issues": [
+            {
+                "number": int(f["issue_number"])
+                if f.get("issue_number")
+                else int(str(f.get("issue_ref", "#0")).lstrip("#")),
+                "issue_ref": f.get("issue_ref"),
+                "kind": f.get("kind"),
+                "title": f.get("title"),
+                "fingerprint": f.get("fingerprint"),
+                "action": f.get("action"),
+            }
+            for f in result.get("findings", [])
+            if f.get("issue_number") or f.get("issue_ref")
+        ],
+    }
+    if result.get("pr_number") is not None and round_data.get("pr_number") is None:
+        round_data["pr_number"] = result["pr_number"]
+    if args.update_round_issue is not None and not filed_issues["issues"]:
+        existing_map = round_data.get("filed_issues")
+        if isinstance(existing_map, dict) and existing_map.get("issues"):
+            filed_issues["issues"] = existing_map["issues"]
+            if filed_issues.get("parent_issue_number") is None:
+                filed_issues["parent_issue_number"] = existing_map.get("parent_issue_number")
+    round_data["filed_issues"] = filed_issues
+    args.round_json.write_text(json.dumps(round_data, indent=2) + "\n", encoding="utf-8")
+
     print(json.dumps(result, indent=2))
     return 0
 

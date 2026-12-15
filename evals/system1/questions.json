@@ -1,0 +1,24 @@
+{
+  "family": {
+    "type": "choice",
+    "instructions": "Which task family best matches the requested deliverable?",
+    "criteria": {
+      "analysis": "Research or compare options and advise",
+      "engineering": "Implement or fix software or automation",
+      "design": "Create or revise a visual interface"
+    }
+  },
+  "skill": {
+    "type": "choice",
+    "instructions": "Which single specialist skill is most useful for the request?",
+    "criteria": {
+      "architecture": "System design, tradeoffs and cross-tool integration",
+      "ui-design": "Interface layout and design canvas",
+      "ci-debugging": "Build pipelines, flaky tests and CI performance"
+    }
+  },
+  "changes": {
+    "type": "noul",
+    "instructions": "The user requests making changes now. Investigation alone or explicitly deferring edits does not count."
+  }
+}

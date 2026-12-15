@@ -153,7 +153,8 @@ pub use updates::{
     update_state, whats_new,
 };
 pub use usage::{
-    Operation, Reporter, Source, System1Receipt, System1Totals, Usage, system1_totals,
+    Operation, Reporter, Source, System1Receipt, System1Slice, System1Totals, Usage,
+    system1_breakdown, system1_receipts, system1_totals,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]

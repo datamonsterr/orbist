@@ -345,7 +345,10 @@ fn tool(name: &str, relevance: u32) -> Tool {
 fn local_relevance_decides_which_tools_survive() {
     let described = [
         ("docker_run", "Run a container image"),
-        ("git_commit", "Record staged changes in the repository history"),
+        (
+            "git_commit",
+            "Record staged changes in the repository history",
+        ),
         ("git_log", "Show repository history"),
         ("sql_query", "Run a database query"),
     ];
@@ -370,14 +373,13 @@ fn local_relevance_decides_which_tools_survive() {
         ["docker_run", "git_commit"]
     );
     let git = rank("commit the staged changes in git");
-    assert_eq!(
-        names(&git, prune(&git, &policy)),
-        ["git_commit", "git_log"]
-    );
+    assert_eq!(names(&git, prune(&git, &policy)), ["git_commit", "git_log"]);
     let sql = rank("explain this database query");
     assert_eq!(
         names(&sql, prune(&sql, &policy)),
         ["docker_run", "sql_query"]
     );
-    assert!(relevance("Git GIT git", "git_log", "x") <= relevance("git history", "git_log", "history"));
+    assert!(
+        relevance("Git GIT git", "git_log", "x") <= relevance("git history", "git_log", "history")
+    );
 }

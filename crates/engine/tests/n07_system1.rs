@@ -280,3 +280,76 @@ fn never_send_worker_ties_to_the_chain() {
     assert_eq!(wire.calls, vec![]);
     assert_eq!(picked.machine, "left");
 }
+
+#[test]
+fn model_page_returns_permitted_scrubbed_lines() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution::{
+        Scrubber,
+        spill::{Owner, Spills},
+    };
+    use orbist_system1::SpillStore;
+    use secrecy::SecretString;
+    let dir = tempfile::tempdir()?;
+    let mut spills = Spills::new(
+        dir.path(),
+        [3; 32],
+        Owner {
+            user: "u".into(),
+            machine: "m".into(),
+            project: "p".into(),
+            session: "s".into(),
+            operation: "o".into(),
+            revision: 1,
+        },
+        0,
+        10,
+        1 << 20,
+    );
+    let output = Output {
+        stdout:
+            b"ok: built\nnoise line\nerror: bad file src/a.rs:3 for canary\nwarning: token leaked\n"
+                .to_vec(),
+        stderr: b"fatal: stack overflow\nprivate detail\n".to_vec(),
+        exit: Some(1),
+    };
+    let handle = spills.put(&output).map_err(|e| format!("{e:?}"))?;
+    let scrubber = Scrubber::new([SecretString::from("canary")])?;
+    let page = spills
+        .model_page(&handle, 0, 4096, &scrubber)
+        .map_err(|e| format!("{e:?}"))?;
+    let text = String::from_utf8(page.bytes)?;
+    assert_eq!(
+        text,
+        "stdout\nok: built\n[withheld]\nerror: bad file src/a.rs:3 for [masked]\n[withheld]\nstderr\nfatal: stack overflow\n[withheld]\n"
+    );
+    assert_eq!(page.next, None);
+    let first = spills
+        .model_page(&handle, 0, 10, &scrubber)
+        .map_err(|e| format!("{e:?}"))?;
+    assert_eq!(first.next, Some(10));
+    assert!(spills.model_page(&handle, 0, 0, &scrubber).is_err());
+    Ok(())
+}
+
+#[test]
+fn attempt_receipts_snapshot_the_binding_price() {
+    use orbist_engine::execution::{System1Receipt, system1_receipts};
+    let mut r = rig(Permission::Allow);
+    r.run(
+        &choice(),
+        vec![Ok(
+            json!({"answer":{"choice":"b"},"usage":{"input":4,"output":2}}),
+        )],
+        false,
+    );
+    assert_eq!(r.paid[0].price_per_million, Some(250_000));
+    let receipts = system1_receipts(&r.journal).unwrap();
+    assert_eq!(receipts.len(), 1);
+    assert!(matches!(
+        receipts[0].1,
+        System1Receipt::Attempt {
+            price_per_million: Some(250_000),
+            ..
+        }
+    ));
+}

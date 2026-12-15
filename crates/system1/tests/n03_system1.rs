@@ -18,18 +18,37 @@ fn reject_invalid_chains_and_limits() {
         vec![],
         vec![Target::OpenRouterJev],
         vec![Target::CheapestSlotted, Target::OpenRouterJev],
-        vec![Target::OpenRouterJev, Target::OpenRouterJev, Target::CheapestSlotted],
+        vec![
+            Target::OpenRouterJev,
+            Target::OpenRouterJev,
+            Target::CheapestSlotted,
+        ],
     ] {
         assert_eq!(chain(invalid), Err(ConfigError::Chain));
     }
     assert!(chain(vec![Target::CloudflareClef, Target::CheapestSlotted]).is_ok());
     let base = computer().limits;
     for broken in [
-        Limits { prompt_bytes: 0, ..base },
-        Limits { output_bytes: 0, ..base },
-        Limits { schema_bytes: 1_048_577, ..base },
-        Limits { deadline_ms: 0, ..base },
-        Limits { deadline_ms: 60_001, ..base },
+        Limits {
+            prompt_bytes: 0,
+            ..base
+        },
+        Limits {
+            output_bytes: 0,
+            ..base
+        },
+        Limits {
+            schema_bytes: 1_048_577,
+            ..base
+        },
+        Limits {
+            deadline_ms: 0,
+            ..base
+        },
+        Limits {
+            deadline_ms: 60_001,
+            ..base
+        },
     ] {
         let limits = Overrides {
             limits: Some(broken),

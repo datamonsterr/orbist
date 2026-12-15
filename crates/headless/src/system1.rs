@@ -471,7 +471,8 @@ fn read_page(
         if agent != b.task {
             return None;
         }
-        return store.model_page(handle, offset, limit).ok();
+        let scrubber = orbist_engine::execution::Scrubber::new(Vec::new()).ok()?;
+        return store.model_page(handle, offset, limit, &scrubber).ok();
     }
     store.read(handle, offset, limit).ok()
 }

@@ -93,3 +93,48 @@ fn separate_origins_even_if_turn_ids_collide() {
     assert_eq!(charges(&db, "login").unwrap().len(), 2);
     assert_eq!(system1_totals(&db, 0..11, None).unwrap().tokens, Some(24));
 }
+
+#[test]
+fn break_totals_down_by_feature_and_source() {
+    use orbist_engine::execution::{System1Slice, system1_breakdown};
+    let tmp = tempfile::tempdir().unwrap();
+    let mut db = Store::open(&tmp.path().join("db")).unwrap();
+    let delivery = |feature: &str, after: usize| Receipt::Delivery {
+        features: vec![feature.into()],
+        estimator: "utf8-v1".into(),
+        savings: savings(&"a".repeat(480), &"a".repeat(after)),
+    };
+    let mut put = |source, operation: &str, receipt: &Receipt| {
+        let op = Operation {
+            source,
+            operation: operation.into(),
+            ..op()
+        };
+        record_system1(&mut db, &op, receipt).unwrap();
+    };
+    put(Source::Hook, "a", &delivery("compress", 160));
+    put(Source::Proxy, "b", &delivery("prune", 240));
+    put(Source::Proxy, "c", &delivery("prune", 320));
+    put(Source::Proxy, "d", &attempt("1", Some(3)));
+    let slices = system1_breakdown(&db, 0..11, |_| true).unwrap();
+    let slice = |source, feature: &str| System1Slice {
+        source,
+        feature: feature.into(),
+        account: "login".into(),
+    };
+    let prune = &slices[&slice(Source::Proxy, "prune")];
+    assert_eq!((prune.saved, prune.before, prune.after), (100, 240, 140));
+    assert_eq!(slices[&slice(Source::Hook, "compress")].saved, 80);
+    let decision = &slices[&slice(Source::Proxy, "decision")];
+    assert_eq!(
+        (decision.attempts, decision.tokens, decision.usd_micros),
+        (1, Some(12), Some(3))
+    );
+    assert_eq!(slices.len(), 3);
+    assert_eq!(
+        system1_breakdown(&db, 0..11, |o| o.source == Source::Hook)
+            .unwrap()
+            .len(),
+        1
+    );
+}

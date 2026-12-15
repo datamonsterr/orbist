@@ -266,15 +266,15 @@ pub fn resolve_within(
     {
         return Err(ConfigError::Chain);
     }
-    let limits = [bounds.managed, bounds.harness]
-        .into_iter()
-        .flatten()
-        .fold(project.limits.unwrap_or(computer.limits), |l, cap| Limits {
+    let limits = [bounds.managed, bounds.harness].into_iter().flatten().fold(
+        project.limits.unwrap_or(computer.limits),
+        |l, cap| Limits {
             prompt_bytes: l.prompt_bytes.min(cap.prompt_bytes),
             output_bytes: l.output_bytes.min(cap.output_bytes),
             schema_bytes: l.schema_bytes.min(cap.schema_bytes),
             deadline_ms: l.deadline_ms.min(cap.deadline_ms),
-        });
+        },
+    );
     if !(1..=60000).contains(&limits.deadline_ms)
         || ![
             limits.prompt_bytes,

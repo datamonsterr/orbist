@@ -1,8 +1,8 @@
 use std::{cell::RefCell, collections::VecDeque, io, path::Path};
 
 use orbist_engine::execution::{
-    Ask, Client, DriveError, Harness, Opening, ToolServer, Turn, Wire, converse, native_launch,
-    pi_launch, prepare_pi_home,
+    Ask, Cause, Client, CutOff, DriveError, Harness, Opening, ToolServer, Turn, Wire, converse,
+    native_launch, pi_launch, prepare_pi_home,
 };
 use secrecy::SecretString;
 use serde_json::{Value, json};
@@ -122,7 +122,9 @@ fn drive_recorded_claude_turn() -> Result<(), DriveError> {
         &Opening::in_directory(work),
         "hi",
     );
-    assert!(matches!(refused, Err(DriveError::SignedOut)));
+    assert!(
+        matches!(refused, Err(DriveError::CutOff(CutOff {cause: Cause::Auth, pool, resets_at: None})) if pool == "claude")
+    );
     Ok(())
 }
 
@@ -163,7 +165,9 @@ fn drive_recorded_antigravity_turn() -> Result<(), DriveError> {
         &Opening::in_directory(work),
         "hi",
     );
-    assert!(matches!(refused, Err(DriveError::SignedOut)));
+    assert!(
+        matches!(refused, Err(DriveError::CutOff(CutOff {cause: Cause::Auth, pool, resets_at: None})) if pool == "antigravity")
+    );
     Ok(())
 }
 

@@ -16,7 +16,7 @@ use std::{
 };
 
 use orbist_domain::tasks::AttemptRef;
-use orbist_engine::execution::{DriveError, Programs, Turn};
+use orbist_engine::execution::{self, DriveError, Programs, Turn};
 use orbist_fleet::Device;
 use orbist_protocol::{
     AttemptState, NodeKey,
@@ -76,6 +76,7 @@ struct PersistedStateRef<'a> {
 pub(crate) struct Worker {
     directory: PathBuf,
     programs: Programs,
+    pools: orbist_store::Store,
     node: NodeKey,
     runs: BTreeMap<AttemptRef, RunEntry>,
     active: BTreeMap<AttemptRef, ActiveRun>,
@@ -99,6 +100,8 @@ impl Worker {
         Ok(Self {
             directory: directory.to_path_buf(),
             programs: programs.clone(),
+            pools: orbist_store::Store::open(&directory.join("worker-pools.redb"))
+                .map_err(io::Error::other)?,
             node: node.clone(),
             runs,
             active: BTreeMap::new(),
@@ -150,6 +153,21 @@ impl Worker {
         Ok(canonical)
     }
 
+    fn pool_available(&self, profile: &Profile) -> io::Result<bool> {
+        let pool = if profile.driver == "agy" {
+            "antigravity"
+        } else {
+            &profile.driver
+        };
+        execution::available(
+            &self.pools,
+            &profile.account,
+            pool,
+            self.current_ms() / 1000,
+        )
+        .map_err(io::Error::other)
+    }
+
     pub(crate) fn poll(&mut self, device: &mut Device, now_ms: u64) -> io::Result<Poll> {
         self.last_now_ms = now_ms;
         let mut dirty = self.reconcile_orphans(device)?;
@@ -158,7 +176,12 @@ impl Worker {
         if dirty {
             self.save()?;
         }
-        let profiles = config::active_profiles(&self.directory, &self.programs)?;
+        let mut profiles = Vec::new();
+        for profile in config::active_profiles(&self.directory, &self.programs)? {
+            if self.pool_available(&profile)? {
+                profiles.push(profile);
+            }
+        }
         let busy = self
             .runs
             .values()
@@ -317,6 +340,15 @@ impl Worker {
             );
         }
 
+        if !self.pool_available(&order.profile)? {
+            return self.fail_before_start(
+                device,
+                &order.attempt,
+                digest,
+                "account pool exhausted",
+                true,
+            );
+        }
         let workspace = match self.prepare_workspace(&repository, &order) {
             Ok(path) => path,
             Err(error) => {
@@ -547,11 +579,35 @@ impl Worker {
         let Some((digest, stop_held)) = self
             .runs
             .get(attempt)
+            .filter(|entry| entry.lifecycle == Lifecycle::Running)
             .map(|entry| (entry.digest, entry.control.queue_held()))
         else {
             return Ok(());
         };
         let stopped = cancelled || stop_held || device.withdrawal_requested(attempt);
+        if !stopped
+            && let Err(DriveError::CutOff(signal)) = &outcome
+            && let Some(started) = self
+                .runs
+                .get(attempt)
+                .and_then(|entry| entry.started.as_ref())
+        {
+            // Workers accept only a locally authorized system-<driver> profile.
+            // Scope the hold to the exact attempt, never a replacement order.
+            let account = config::expected_account(&started.driver);
+            let task = serde_json::to_string(attempt)?;
+            let now = self.current_ms() / 1000;
+            execution::bind_pool(
+                &mut self.pools,
+                &task,
+                &account,
+                &signal.pool,
+                &format!("Pinned:{account}"),
+            )
+            .map_err(io::Error::other)?;
+            execution::record_cut_off(&mut self.pools, &task, now, Some(signal), |_| Ok(None))
+                .map_err(io::Error::other)?;
+        }
         let (attempt_state, status, summary, tokens) = classify_outcome(stopped, outcome);
         device
             .finish_order(attempt, digest, attempt_state)
@@ -681,8 +737,8 @@ fn classify_outcome(
                 turn.tokens,
             )
         }
-        Err(DriveError::SignedOut) => {
-            let reason = "the account is signed out".to_owned();
+        Err(DriveError::CutOff(signal)) => {
+            let reason = signal.to_string();
             (
                 AttemptState::Failed {
                     reason: reason.clone(),

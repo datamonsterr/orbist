@@ -293,8 +293,10 @@ pub trait Client {
 pub enum DriveError {
     #[error("this provider has no native driver")]
     Unsupported,
-    #[error("the account is signed out")]
-    SignedOut,
+    #[error("{0}")]
+    CutOff(CutOff),
+    #[error("{0}")]
+    Other(String),
     #[error("the driver refused: {0}")]
     Refused(String),
     #[error("the driver ended before the turn finished")]
@@ -483,23 +485,73 @@ fn acp_permission(
     Ok(true)
 }
 
-fn failure(error: &Value) -> DriveError {
-    let message = error["message"].as_str().unwrap_or("unknown error");
-    if message.to_ascii_lowercase().contains("auth") {
-        DriveError::SignedOut
-    } else {
-        DriveError::Refused(message.to_owned())
+impl From<String> for DriveError {
+    fn from(message: String) -> Self {
+        Self::Other(message)
     }
 }
 
-fn answer(wire: &mut impl Wire, id: u64) -> Result<Value, DriveError> {
+impl From<&str> for DriveError {
+    fn from(message: &str) -> Self {
+        Self::Other(message.to_owned())
+    }
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error,
+)]
+pub enum Cause {
+    #[error("quota exhausted")]
+    Quota,
+    #[error("rate limit reached")]
+    RateLimit,
+    #[error("the account is signed out")]
+    Auth,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize, thiserror::Error)]
+#[error("{cause}")]
+pub struct CutOff {
+    pub cause: Cause,
+    pub pool: String,
+    pub resets_at: Option<u64>,
+}
+
+// Only recognize recorded provider failures. A mention of auth or limits in
+// arbitrary provider text is insufficient to exhaust an account.
+fn failure(harness: Harness, error: &Value, message: &str) -> DriveError {
+    let pool = match harness {
+        Harness::Claude if message == "Not logged in · Please run /login" => "claude",
+        Harness::Antigravity if error["code"] == -32000 && message == "Authentication required" => {
+            "antigravity"
+        }
+        // Codex and Pi recordings contain no documented cut-off signal; explicit unknown mapping.
+        Harness::Codex | Harness::Pi => return DriveError::Refused(message.to_owned()),
+        _ => return DriveError::Refused(message.to_owned()),
+    };
+    DriveError::CutOff(CutOff {
+        cause: Cause::Auth,
+        pool: pool.into(),
+        resets_at: None,
+    })
+}
+
+fn rpc_failure(harness: Harness, error: &Value) -> DriveError {
+    failure(
+        harness,
+        error,
+        error["message"].as_str().unwrap_or("unknown error"),
+    )
+}
+
+fn answer(wire: &mut impl Wire, id: u64, harness: Harness) -> Result<Value, DriveError> {
     loop {
         let message = next(wire)?;
         if refuse_request(wire, &message)? || message["id"] != id {
             continue;
         }
         return match message.get("error") {
-            Some(error) => Err(failure(error)),
+            Some(error) => Err(rpc_failure(harness, error)),
             None => Ok(message["result"].clone()),
         };
     }
@@ -515,7 +567,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         "method": "initialize",
         "params": { "clientInfo": { "name": "orbist", "version": env!("CARGO_PKG_VERSION") } },
     }))?;
-    answer(wire, 1)?;
+    answer(wire, 1, Harness::Codex)?;
     wire.send(&json!({ "method": "initialized" }))?;
     let directory = opening.directory;
     let (method, mut params) = match opening.resume {
@@ -529,13 +581,13 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         params["developerInstructions"] = json!(instructions);
     }
     wire.send(&json!({ "id": 2, "method": method, "params": params }))?;
-    let session = text_of(&answer(wire, 2)?["thread"]["id"])?;
+    let session = text_of(&answer(wire, 2, Harness::Codex)?["thread"]["id"])?;
     wire.send(&json!({
         "id": 3,
         "method": "turn/start",
         "params": { "threadId": session, "input": [{ "type": "text", "text": text }] },
     }))?;
-    answer(wire, 3)?;
+    answer(wire, 3, Harness::Codex)?;
     opening.started(&session);
     let mut reply = String::new();
     let mut tokens = 0;
@@ -571,7 +623,7 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
                         tokens,
                     })
                 } else {
-                    Err(failure(&turn["error"]))
+                    Err(rpc_failure(Harness::Codex, &turn["error"]))
                 };
             }
             _ => {}
@@ -598,11 +650,7 @@ fn claude(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Tur
         }
         let reply = text_of(&message["result"])?;
         if message["is_error"] == true {
-            return Err(if reply.contains("/login") {
-                DriveError::SignedOut
-            } else {
-                DriveError::Refused(reply)
-            });
+            return Err(failure(Harness::Claude, &message, &reply));
         }
         let usage = &message["usage"];
         return Ok(Turn {
@@ -632,16 +680,16 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
         "initialize",
         &json!({ "protocolVersion": 1, "clientCapabilities": {} }),
     )?;
-    answer(wire, 1)?;
+    answer(wire, 1, Harness::Antigravity)?;
     let mut params = opening.acp_params();
     let session = if let Some(session) = opening.resume {
         params["sessionId"] = json!(session);
         call(wire, 2, "session/load", &params)?;
-        answer(wire, 2)?;
+        answer(wire, 2, Harness::Antigravity)?;
         session.to_owned()
     } else {
         call(wire, 2, "session/new", &params)?;
-        text_of(&answer(wire, 2)?["sessionId"])?
+        text_of(&answer(wire, 2, Harness::Antigravity)?["sessionId"])?
     };
     drive_prompts(wire, opening, session, text)
 }
@@ -686,7 +734,7 @@ fn drive_prompts(
             open.retain(|known| *known != id);
             if let Some(error) = message.get("error") {
                 let Some((_, rejected)) = steered.iter().find(|(known, _)| *known == id) else {
-                    return Err(failure(error));
+                    return Err(rpc_failure(Harness::Antigravity, error));
                 };
                 replacement = Some(rejected.clone());
                 cancel(wire, &session)?;
@@ -729,7 +777,7 @@ fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, D
         if update["type"] == "text_delta" {
             reply.push_str(update["delta"].as_str().unwrap_or_default());
         } else if update["type"] == "error" {
-            return Err(DriveError::Refused("the provider failed".to_owned()));
+            return Err(failure(Harness::Pi, update, "the provider failed"));
         } else if message["type"] == "agent_settled" {
             return if message["aborted"] == true {
                 Err(DriveError::Refused("aborted".to_owned()))
@@ -754,11 +802,7 @@ fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
             Ok(message["data"].clone())
         } else {
             let reason = message["error"].as_str().unwrap_or("unknown error");
-            Err(if reason.to_ascii_lowercase().contains("api key") {
-                DriveError::SignedOut
-            } else {
-                DriveError::Refused(reason.to_owned())
-            })
+            Err(failure(Harness::Pi, &message, reason))
         };
     }
 }
@@ -986,4 +1030,71 @@ pub fn write_opencode_bridge(directory: &Path, orbist: &str) -> io::Result<PathB
     let target = directory.join(OPENCODE_BRIDGE);
     file.persist(&target).map_err(|error| error.error)?;
     Ok(target)
+}
+
+#[cfg(test)]
+mod cutoff_tests {
+    use std::collections::VecDeque;
+
+    use super::*;
+
+    struct Script(VecDeque<Value>);
+
+    impl Wire for Script {
+        fn send(&mut self, _: &Value) -> io::Result<()> {
+            Ok(())
+        }
+
+        fn receive(&mut self) -> io::Result<Option<Value>> {
+            Ok(self.0.pop_front())
+        }
+    }
+
+    #[test]
+    fn unknown_providers_do_not_inherit_another_drivers_error_mapping()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let recorded = include_str!("../../tests/fixtures/native/agy_signed_out.jsonl");
+        let reply: Value = serde_json::from_str(
+            recorded
+                .lines()
+                .next_back()
+                .ok_or("missing recorded ACP failure")?,
+        )?;
+        for harness in [Harness::Codex, Harness::Pi] {
+            assert!(matches!(
+                rpc_failure(harness, &reply["error"]),
+                DriveError::Refused(_)
+            ));
+        }
+
+        // Codex handshake errors must use Harness::Codex, not Antigravity's mapping.
+        let mut codex_wire = Script(VecDeque::from([json!({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "error": reply["error"],
+        })]));
+        let codex_err = converse(
+            Harness::Codex,
+            &mut codex_wire,
+            &Opening::in_directory(Path::new("/tmp")),
+            "hi",
+        );
+        assert!(matches!(codex_err, Err(DriveError::Refused(_))));
+
+        // Pi error responses must not cut off even when mirroring Claude's recorded text.
+        let mut pi_wire = Script(VecDeque::from([json!({
+            "type": "response",
+            "id": "state",
+            "success": false,
+            "error": "Not logged in · Please run /login",
+        })]));
+        let pi_err = converse(
+            Harness::Pi,
+            &mut pi_wire,
+            &Opening::in_directory(Path::new("/tmp")),
+            "hi",
+        );
+        assert!(matches!(pi_err, Err(DriveError::Refused(_))));
+        Ok(())
+    }
 }

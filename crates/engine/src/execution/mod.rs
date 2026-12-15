@@ -94,17 +94,18 @@ pub use lease::{
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
-    Ask, Client, DriveError, NativeLaunch, Opening, Process, SYSTEM1_SESSION_ENV, ToolServer, Turn,
-    Wire, claude_hooks_config, codex_hooks_config, converse, native_launch, opencode_bridge,
-    system1_context, write_opencode_bridge,
+    Ask, Cause, Client, CutOff, DriveError, NativeLaunch, Opening, Process, SYSTEM1_SESSION_ENV,
+    ToolServer, Turn, Wire, claude_hooks_config, codex_hooks_config, converse, native_launch,
+    opencode_bridge, system1_context, write_opencode_bridge,
 };
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
+pub(crate) use pools::resume_pool;
 pub use pools::{
-    Assignment, PoolAccount, Window, assignment, cut_off, held_assignments, next_turn,
-    pool_account, record_pushed_limit, record_window, resume_pools, select_account,
-    set_account_metric,
+    Assignment, PoolAccount, Window, assignment, available, bind_pool, cut_off, held_assignments,
+    next_turn, pool_account, record_cut_off, record_pushed_limit, record_window, register_pool,
+    release_pool, resume_pools, select_account, set_account_metric,
 };
 pub use profile::{Profile, payload};
 pub use programs::Programs;

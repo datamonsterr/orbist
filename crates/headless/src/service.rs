@@ -38,7 +38,7 @@ pub(crate) enum Report {
     Ask(String, Ask, Sender<bool>),
     Done(
         String,
-        Result<Turn, String>,
+        Result<Turn, execution::DriveError>,
         Option<Box<(execution::Operation, execution::System1Receipt)>>,
     ),
 }
@@ -205,7 +205,7 @@ impl Service {
                 reports: self.reports.clone(),
             };
             thread::spawn(move || {
-                let outcome = desktop::drive(&order, &reporter).map_err(|error| error.to_string());
+                let outcome = desktop::drive(&order, &reporter);
                 drop(reporter.reports.send(Report::Done(
                     reporter.task.clone(),
                     outcome,
@@ -552,7 +552,7 @@ impl Service {
                 home,
                 self.setup(),
                 task,
-                Err(STOPPED.to_owned()),
+                Err(STOPPED.to_owned().into()),
             )),
             Ok(_) => refused(&"nothing is running"),
             Err(error) => refused(&error),

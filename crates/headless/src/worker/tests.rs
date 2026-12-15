@@ -527,6 +527,69 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
 
 #[cfg(unix)]
 #[tokio::test]
+async fn auth_cutoff_blocks_profile_across_worker_restart() -> TestResult {
+    let temp = tempfile::tempdir()?;
+    let repo = temp.path().join("repo");
+    let repo_id = init_git_repo(&repo)?;
+    let bin = temp.path().join("bin");
+    write_executable(
+        &bin,
+        "claude",
+        &format!(
+            "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.1.121; exit; fi\nread -r line\nprintf '%s' '{}'\n",
+            include_str!("../../../engine/tests/fixtures/native/claude_signed_out.jsonl")
+        ),
+    )?;
+    let programs = Programs::confined(bin.as_os_str(), temp.path());
+    let state = temp.path().join("worker");
+
+    let profile = Profile {
+        project: 3,
+        repository: repo_id,
+        revision: 1,
+        driver: "claude".to_owned(),
+        account: "system-claude".to_owned(),
+        grants: Vec::new(),
+    };
+    configure(&state, &repo, &profile)?;
+
+    let mut fleet = TestFleet::new(temp.path())?;
+    let mut device = fleet.open_device().await?;
+    let node = TestFleet::worker_node();
+    let mut worker = Worker::open(&state, &programs, &node)?;
+
+    let run_ref = attempt("ORB-52", "crash-1");
+    let order = Order {
+        attempt: run_ref.clone(),
+        origin: "first-mate".to_owned(),
+        worker: node.clone(),
+        profile,
+        prompt: "interrupted".to_owned(),
+        instructions: Vec::new(),
+        handoff: None,
+    };
+    receive_batch(&mut worker, &mut device, Some(order.clone()), Vec::new())?;
+    let unacked_start = wait_for_event(&mut worker, &mut device, 1000)?;
+    assert_eq!(unacked_start.report.status, Status::Started);
+    ack(&mut worker, &mut device, &run_ref, 1)?;
+    let blocked = wait_for_event(&mut worker, &mut device, 1100)?;
+    assert_eq!(blocked.report.status, Status::Blocked);
+    drop(worker);
+    let mut worker = Worker::open(&state, &programs, &node)?;
+    assert!(worker.poll(&mut device, 1200)?.profiles.is_empty());
+    let held =
+        orbist_engine::execution::assignment(&worker.pools, &serde_json::to_string(&run_ref)?)?
+            .ok_or("missing hold")?;
+    assert!(held.held);
+    assert_eq!(
+        held.failure.ok_or("missing cause")?.cause,
+        orbist_engine::execution::Cause::Auth
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
 async fn crash_recovery_reconciles_running_attempt_without_duplicate_or_guessed_result()
 -> TestResult {
     let temp = tempfile::tempdir()?;

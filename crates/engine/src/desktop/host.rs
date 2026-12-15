@@ -176,19 +176,61 @@ fn requeue(
     source: Option<checkpoints::Restart>,
     attempt: orbist_store::Change,
 ) -> Result<(), ReplicaError> {
+    let mut changes = queue_changes(task, source)?;
+    changes.push(attempt);
+    commit(home, &changes)
+}
+
+fn queue_changes(
+    task: &str,
+    source: Option<checkpoints::Restart>,
+) -> Result<Vec<orbist_store::Change>, ReplicaError> {
     let key = checkpoints::restart_key(task);
     let restart = match source {
         Some(source) => journal::put(key, &source)?,
         None => journal::delete(key),
     };
-    commit(
-        home,
-        &[
-            journal::put(format!("{RUNS}{task}"), &Run::waiting(task))?,
-            restart,
-            attempt,
-        ],
-    )
+    Ok(vec![
+        journal::put(format!("{RUNS}{task}"), &Run::waiting(task))?,
+        restart,
+    ])
+}
+
+pub fn resume_pools(home: &mut Coordinator, at: u64) -> Result<(), ReplicaError> {
+    for task in execution::held_assignments(&Journal(home))? {
+        let Some(run) = run_of(home, &task)? else {
+            continue;
+        };
+        if run.state != RunState::WaitingOnUser
+            || recovery_state(home, &task)? != RecoveryState::Interrupted
+        {
+            continue;
+        }
+        let source = checkpoints::restart_source(home, &run)?;
+        let eligible = pool_logins(home, &run.provider)?;
+        execution::resume_pool(
+            &mut Journal(home),
+            &task,
+            at,
+            Some(&eligible),
+            queue_changes(&task, source)?,
+        )?;
+    }
+    Ok(())
+}
+
+fn pool_logins(home: &mut Coordinator, provider: &str) -> Result<Vec<String>, ReplicaError> {
+    let mut ids = Vec::new();
+    for login in execution::logins(&Journal(home))? {
+        if login.owned
+            && login.provider == provider
+            && execution::resolve_mode(&Journal(home), &login.account).is_ok()
+        {
+            execution::register_pool(&mut Journal(home), &login.account, provider)?;
+            ids.push(login.account);
+        }
+    }
+    Ok(ids)
 }
 
 pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), ReplicaError> {
@@ -230,6 +272,11 @@ fn recovery_state(home: &Coordinator, task: &str) -> Result<RecoveryState, Repli
 
 fn recover_run(home: &mut Coordinator, run: Run) -> Result<(), ReplicaError> {
     let state = recovery_state(home, &run.task)?;
+    if state == RecoveryState::Interrupted
+        && execution::assignment(&Journal(home), &run.task)?.is_some_and(|a| a.held)
+    {
+        return Ok(());
+    }
     match execution::recovery_change(&Journal(home), &run.task, state)? {
         Ok(attempt) => {
             let source = checkpoints::restart_source(home, &run)?;
@@ -271,6 +318,7 @@ fn hold_recovery(
 }
 
 fn release(home: &mut Coordinator, setup: Setup<'_>, task: &str) -> Result<(), ReplicaError> {
+    commit(home, &[execution::release_pool(task)])?;
     match execution::finish_agent(&mut Journal(home), &setup.logins(), task) {
         Err(AgentError::Journal(error)) => Err(error),
         _ => Ok(()),
@@ -680,6 +728,42 @@ fn active_resume(home: &mut Coordinator, run: &Run) -> Result<Option<String>, Re
         .and_then(|held| held.confirmed.filter(|known| *known == held.session)))
 }
 
+fn launch_login(
+    home: &mut Coordinator,
+    task: &str,
+    mode: &str,
+) -> Result<Option<String>, ReplicaError> {
+    let binding = execution::assignment(&Journal(home), task)?;
+    let chosen = binding
+        .as_ref()
+        .filter(|a| a.mode == mode && !a.held && !a.turns.is_empty())
+        .and_then(|a| a.account.as_deref())
+        .unwrap_or_else(|| {
+            mode.strip_prefix("Pinned:")
+                .map_or(mode, |pin| pin.strip_suffix(":failover").unwrap_or(pin))
+        });
+    let mut chosen = chosen.to_owned();
+    if let Ok(login) = execution::resolve_mode(&Journal(home), &chosen)
+        && !execution::available(&Journal(home), &login.account, &login.provider, now())?
+    {
+        if mode != "Auto" && !mode.ends_with(":failover") {
+            return Ok(None);
+        }
+        let mut sibling = None;
+        for account in pool_logins(home, &login.provider)? {
+            if execution::available(&Journal(home), &account, &login.provider, now())? {
+                sibling = Some(account);
+                break;
+            }
+        }
+        let Some(account) = sibling else {
+            return Ok(None);
+        };
+        chosen = account;
+    }
+    Ok(Some(chosen))
+}
+
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -703,8 +787,10 @@ fn prepare(
     let prompt = task_prompt(home, &task)?;
     let mate = task.target.conversation().0;
     let mode = login_mode(home, &mate)?;
-    let chosen = mode.strip_prefix("Pinned:").unwrap_or(&mode);
-    let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, chosen);
+    let Some(chosen) = launch_login(home, &run.task, &mode)? else {
+        return refuse(home, run, "Account exhausted. No eligible sibling.").map(|()| None);
+    };
+    let launched = execution::launch_agent(&mut Journal(home), &setup.logins(), &run.task, &chosen);
     let launch = match launched {
         Ok(launch) => launch,
         Err(AgentError::Queued) => return Ok(None),
@@ -747,6 +833,13 @@ fn prepare(
     let resumed = resume.is_some();
     let messages = super::fleet::follow_ups(home, &run.task)?;
     let started = now();
+    execution::bind_pool(
+        &mut Journal(home),
+        &run.task,
+        &run.account,
+        &run.provider,
+        &mode,
+    )?;
     execution::start_attempt(&mut Journal(home), &run.task)?;
     record_local_stamp(
         home,
@@ -835,11 +928,39 @@ pub fn settle_run(
     home: &mut Coordinator,
     setup: Setup<'_>,
     task: &str,
-    outcome: Result<Turn, String>,
+    outcome: Result<Turn, DriveError>,
 ) -> Result<(), ReplicaError> {
     let Some(run) = run_of(home, task)? else {
         return Ok(());
     };
+    if let Err(DriveError::CutOff(signal)) = &outcome {
+        if run.state != RunState::Working
+            || execution::assignment(&Journal(home), task)?
+                .is_none_or(|a| a.account.as_ref() != Some(&run.account) || a.cut_off)
+        {
+            return Ok(());
+        }
+        if execution::tracked_attempt(&Journal(home), task)?.is_some_and(|a| {
+            a.effective_state(RecoveryState::Interrupted) == RecoveryState::Interrupted
+        }) {
+            pool_logins(home, &run.provider)?;
+            let at = now();
+            let _captured = checkpoints::capture_run(home, &run, at.saturating_mul(1000));
+            execution::record_cut_off(&mut Journal(home), task, at, Some(signal), |assignment| {
+                let offer = assignment.offers.first().or(assignment.blocked.as_ref());
+                let detail =
+                    offer.map_or_else(|| signal.to_string(), |offer| format!("{signal}. {offer}"));
+                let held = Run {
+                    state: RunState::WaitingOnUser,
+                    detail,
+                    ..run
+                };
+                journal::put(format!("{RUNS}{task}"), &held).map(Some)
+            })?;
+            release(home, setup, task)?;
+            return resume_pools(home, at);
+        }
+    }
     if outcome.is_ok() {
         execution::finish_attempt(&mut Journal(home), task)?;
     }
@@ -848,7 +969,7 @@ pub fn settle_run(
         Ok(turn) => turn,
         Err(reason) => {
             forget_session(home, task)?;
-            refuse(home, run, &reason)?;
+            refuse(home, run, &reason.to_string())?;
             return super::approvals::forget_approvals(home, task);
         }
     };

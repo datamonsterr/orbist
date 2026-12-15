@@ -151,3 +151,35 @@ fn restart_dispatch_rechecks_a_new_pool_hold() -> Result {
     assert_eq!(resumed(&store)?, ["task"]);
     Ok(())
 }
+
+#[test]
+fn native_cutoff_preserves_cause_and_only_arms_a_known_future_reset() -> Result {
+    use crate::execution::{Cause, CutOff};
+    for (cause, reset) in [
+        (Cause::Quota, Some(60)),
+        (Cause::RateLimit, Some(10)),
+        (Cause::Auth, None),
+    ] {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(&dir.path().join("pool.redb"))?;
+        bind_pool(&mut store, "task", "a", "gemini", "Pinned:a")?;
+        register_pool(&mut store, "b", "gemini")?;
+        let signal = CutOff {
+            cause,
+            pool: "gemini".into(),
+            resets_at: reset,
+        };
+        record_cut_off(&mut store, "task", 10, Some(&signal), |_| Ok(None))?;
+        let held = assignment(&store, "task")?.ok_or("missing hold")?;
+        assert_eq!(held.failure, Some(signal));
+        assert_eq!(held.offers, ["Switch to b"]);
+        assert_eq!(held.resume.is_some(), reset == Some(60));
+        assert!(available(&store, "a", "claude", 11)?);
+        resume_pools(&mut store, 60)?;
+        assert_eq!(held_assignments(&store)?.is_empty(), reset == Some(60));
+        if reset.is_none() {
+            assert!(!available(&store, "a", "gemini", 60)?);
+        }
+    }
+    Ok(())
+}

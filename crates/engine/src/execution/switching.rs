@@ -75,7 +75,10 @@ fn least_loaded(journal: &impl Durable) -> Result<Option<Login>, ReplicaError> {
 
 pub fn resolve_mode(journal: &impl Durable, mode: &str) -> Result<Login, SwitchError> {
     let found = if let Some(account) = mode.strip_prefix("Pinned:") {
-        usable(journal, account)?
+        usable(
+            journal,
+            account.strip_suffix(":failover").unwrap_or(account),
+        )?
     } else if mode == "Auto" {
         least_loaded(journal)?
     } else {

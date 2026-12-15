@@ -135,6 +135,125 @@ mod recovery {
             .unwrap()
     }
 
+    struct NativeClient;
+
+    impl execution::Client for NativeClient {
+        fn started(&self, session: &str) {
+            assert_eq!(session, "session-recorded");
+        }
+        fn allow(&self, _: &Ask) -> bool {
+            false
+        }
+    }
+
+    #[test]
+    fn recorded_auth_hold_requeues_once_after_restart_and_reset() {
+        let data = scratch("native-cutoff");
+        let driver = data.join("claude");
+        fs::write(&driver, format!("#!/bin/sh\nif [ \"$1\" = --version ]; then echo 2.1.121; exit; fi\nread -r line\nprintf '%s' '{}'\n", include_str!("fixtures/native/claude_signed_out.jsonl"))).unwrap();
+        fs::set_permissions(driver, fs::Permissions::from_mode(0o755)).unwrap();
+        let programs = Programs::confined(&data, &data);
+        let setup = Setup {
+            data: &data,
+            programs: &programs,
+        };
+        let mut coord = home(&data);
+        let task = started(&mut coord);
+        desktop::choose_login(&mut coord, setup, "global", "Pinned:system-claude").unwrap();
+        let reset = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_secs()
+            + 600;
+        execution::record_window(
+            &mut Journal(&mut coord),
+            "system-claude",
+            "claude",
+            execution::Window {
+                name: "daily".into(),
+                remaining: 100,
+                resets_at: reset,
+            },
+            reset - 600,
+        )
+        .unwrap();
+        let order = desktop::prepare_runs(&mut coord, setup).unwrap().remove(0);
+        let outcome = desktop::drive(&order, &NativeClient);
+        assert!(
+            matches!(&outcome, Err(execution::DriveError::CutOff(_))),
+            "{outcome:?}"
+        );
+        desktop::note_session(&mut coord, &task, "session-recorded").unwrap();
+        desktop::settle_run(&mut coord, setup, &task, outcome).unwrap();
+        let held = execution::assignment(&Journal(&mut coord), &task)
+            .unwrap()
+            .unwrap();
+        assert!(held.held && held.cut_off);
+        assert_eq!(held.failure.unwrap().cause, execution::Cause::Auth);
+        assert_eq!(
+            execution::pool_account(&Journal(&mut coord), "system-claude")
+                .unwrap()
+                .pools["claude"][0]
+                .remaining,
+            0
+        );
+        drop(coord);
+        let mut coord = reopen(setup);
+        desktop::resume_pools(&mut coord, reset - 1).unwrap();
+        assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+        assert_eq!(attempt(&mut coord, &task).consecutive_recoveries, 0);
+        desktop::resume_pools(&mut coord, reset).unwrap();
+        drop(coord);
+        let mut coord = reopen(setup);
+        desktop::resume_pools(&mut coord, reset + 1).unwrap();
+        assert_eq!(attempt(&mut coord, &task).consecutive_recoveries, 1);
+        assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+        assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+        assert_eq!(
+            execution::agent_session(&Journal(&mut coord), &task)
+                .unwrap()
+                .unwrap()
+                .confirmed
+                .as_deref(),
+            Some("session-recorded")
+        );
+    }
+
+    #[test]
+    fn auto_and_pinned_failover_launch_the_ranked_sibling() {
+        for (dir, mode) in [
+            ("auto-failover", "Auto"),
+            ("pinned-failover", "Pinned:system-claude:failover"),
+        ] {
+            with_run(dir, |setup, mut coord, task| {
+                execution::record_login(&mut Journal(&mut coord), "other", "claude").unwrap();
+                desktop::choose_login(&mut coord, setup, "global", mode).unwrap();
+                execution::bind_pool(
+                    &mut Journal(&mut coord),
+                    task,
+                    "system-claude",
+                    "claude",
+                    mode,
+                )
+                .unwrap();
+                let signal = execution::CutOff {
+                    cause: execution::Cause::Quota,
+                    pool: "claude".into(),
+                    resets_at: None,
+                };
+                desktop::settle_run(
+                    &mut coord,
+                    setup,
+                    task,
+                    Err(execution::DriveError::CutOff(signal)),
+                )
+                .unwrap();
+                assert_eq!(desktop::prepare_runs(&mut coord, setup).unwrap().len(), 1);
+                assert_eq!(desktop::runs(&coord).unwrap()[0].account, "other");
+            });
+        }
+    }
+
     #[test]
     fn crash_loop_requires_review_after_three_recoveries() {
         let data = scratch("crash-loop");

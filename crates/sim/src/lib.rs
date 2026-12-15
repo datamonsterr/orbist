@@ -115,9 +115,20 @@ impl Sim {
     }
 
     pub fn offer(&mut self, name: &str, role: Role) -> Result<PairingOffer, SimError> {
+        self.offer_to(name, role, None)
+    }
+
+    pub fn offer_to(
+        &mut self,
+        name: &str,
+        role: Role,
+        pin: Option<NodeKey>,
+    ) -> Result<PairingOffer, SimError> {
         let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
         let expires_at = Timestamp(self.now.saturating_add(lifetime));
-        Ok(self.coordinator.issue_offer(name, role, expires_at)?)
+        Ok(self
+            .coordinator
+            .issue_offer_to(name, role, expires_at, pin)?)
     }
 
     pub async fn enroll(&mut self, name: &str, offer: &PairingOffer) -> Result<(), SimError> {

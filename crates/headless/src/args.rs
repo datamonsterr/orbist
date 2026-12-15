@@ -1,7 +1,11 @@
-use std::{net::SocketAddr, path::PathBuf, str::FromStr};
+use std::{
+    net::{IpAddr, SocketAddr},
+    path::PathBuf,
+    str::FromStr,
+};
 
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use orbist_protocol::Role;
+use orbist_protocol::{NodeKey, Role};
 
 use crate::remote::Ssh;
 
@@ -100,12 +104,12 @@ pub(crate) enum ServicePlatform {
 
 #[derive(Args)]
 pub(crate) struct SshArgs {
-    #[arg(long = "ssh", value_name = "ADDRESS", requires_all = ["user", "key", "host_key"])]
+    #[arg(long = "ssh", value_name = "ADDRESS", requires_all = ["user", "ssh_key", "host_key"])]
     pub server: Option<SocketAddr>,
     #[arg(long = "ssh-user", value_name = "NAME", requires = "server")]
     pub user: Option<String>,
     #[arg(long = "ssh-key", value_name = "FILE", requires = "server")]
-    pub key: Option<PathBuf>,
+    pub ssh_key: Option<PathBuf>,
     #[arg(long = "ssh-host-key", value_name = "SHA256", requires = "server")]
     pub host_key: Option<String>,
 }
@@ -115,7 +119,7 @@ impl SshArgs {
         Some(Ssh {
             server: self.server?,
             user: self.user?,
-            key: self.key?,
+            key: self.ssh_key?,
             host_key: self.host_key?,
         })
     }
@@ -149,6 +153,20 @@ pub(crate) struct NodeArgs {
     pub state: Option<PathBuf>,
     #[arg(long)]
     pub port: Option<u16>,
+    #[arg(
+        long,
+        value_name = "IP",
+        help = "LAN or SSH listener IP (defaults to loopback)"
+    )]
+    pub bind: Option<IpAddr>,
+    #[arg(
+        long = "pin",
+        value_name = "NAME=FINGERPRINT",
+        help = "Trust the remote-key fingerprint of this member"
+    )]
+    pub pins: Vec<String>,
+    #[command(flatten)]
+    pub ssh: SshArgs,
     #[arg(long, value_name = "ADDRESS")]
     pub remote_listen: Option<SocketAddr>,
     #[arg(long, value_name = "ADDRESS")]
@@ -192,12 +210,15 @@ pub(crate) enum NodeKind {
     System,
     Embedded,
     Loopback,
+    Lan,
+    Ssh,
 }
 
 #[derive(Clone)]
 pub(crate) struct Offer {
     pub name: String,
     pub role: Role,
+    pub pin: Option<NodeKey>,
 }
 
 impl FromStr for Offer {
@@ -209,6 +230,7 @@ impl FromStr for Offer {
         Ok(Self {
             name: name.to_owned(),
             role,
+            pin: None,
         })
     }
 }

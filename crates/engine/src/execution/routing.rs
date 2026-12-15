@@ -219,6 +219,8 @@ pub struct Launch<'a> {
 
 #[derive(Debug, thiserror::Error)]
 pub enum Blocked {
+    #[error(transparent)]
+    Refused(#[from] Refusal),
     #[error("already running")]
     Running,
     #[error(transparent)]
@@ -320,6 +322,15 @@ fn reservation_key(task: &str) -> String {
 
 pub fn capacity(journal: &impl Durable, machine: &str) -> Result<Capacity, ReplicaError> {
     stored(journal, &capacity_key(machine))
+}
+
+pub(crate) fn check_destination(home: &Coordinator, node: &NodeKey) -> Result<(), Blocked> {
+    let name = home.member_name(node).ok_or(Refusal::NotEnrolled)?;
+    let capacity = journal::get::<Capacity>(home, &capacity_key(name))?;
+    if capacity.is_some_and(|known| known.preset == Preset::Paused) {
+        return Err(Blocked::Held(HoldReason::Paused));
+    }
+    Ok(())
 }
 
 pub fn set_capacity(

@@ -78,7 +78,7 @@ fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
     options.open(path)?.write_all(bytes)
 }
 
-fn device_key(directory: &Path) -> io::Result<DeviceKey> {
+pub(crate) fn device_key(directory: &Path) -> io::Result<DeviceKey> {
     let path = key_path(directory);
     fs::create_dir_all(directory.join("remote"))?;
     if !path.exists() {
@@ -139,7 +139,7 @@ pub(crate) fn leave(directory: &Path) -> io::Result<()> {
     }
 }
 
-fn keyed(fingerprint: &str, name: &str) -> PeerIdentity {
+pub(crate) fn keyed(fingerprint: &str, name: &str) -> PeerIdentity {
     PeerIdentity {
         node_key: NodeKey(fingerprint.to_owned()),
         tailnet_id: TailnetId("keyed".to_owned()),
@@ -489,7 +489,13 @@ async fn serve(
     }
 }
 
-struct Way(Option<SshTunnel>);
+pub(crate) struct Way(Option<SshTunnel>);
+
+impl Way {
+    pub(crate) fn new(ssh: Option<Ssh>) -> io::Result<Self> {
+        Ok(Self(ssh.map(tunnel).transpose()?))
+    }
+}
 
 impl Route for Way {
     async fn open(&self, address: SocketAddr) -> Result<Stream, NetError> {
@@ -551,7 +557,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     let roster = Roster::default();
     let home = keyed(&joined.pin, "home");
     roster.trust(joined.pin, home.clone());
-    let way = Way(joined.ssh.map(tunnel).transpose()?);
+    let way = Way::new(joined.ssh)?;
     let local_only = SocketAddr::from((Ipv4Addr::LOCALHOST, 0));
     let transport = KeyedTransport::bind(way, keyed(&own, "desktop"), key, roster, local_only)
         .await

@@ -361,3 +361,30 @@ async fn restore_ordered_steps() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn a_matching_name_cannot_spend_an_offer_pinned_to_another_key() -> Result<(), SimError> {
+    let mut sim = Sim::new("home", "team");
+    sim.add("box", Role::Worker, "team")?;
+    let wrong = sim.offer_to(
+        "box",
+        Role::Worker,
+        Some(orbist_protocol::NodeKey("old-key".into())),
+    )?;
+    sim.restart("home");
+    assert!(matches!(
+        sim.enroll("box", &wrong).await,
+        Err(SimError::Session(SessionError::Refused(
+            Refusal::OutOfScope
+        )))
+    ));
+    assert_eq!(sim.liveness("box"), None);
+    let current = sim.offer_to(
+        "box",
+        Role::Worker,
+        Some(orbist_protocol::NodeKey("node-box".into())),
+    )?;
+    sim.enroll("box", &current).await?;
+    assert_eq!(sim.liveness("box"), Some(Liveness::Online));
+    Ok(())
+}

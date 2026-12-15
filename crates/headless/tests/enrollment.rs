@@ -331,3 +331,142 @@ fn a_reserved_port_is_never_handed_out_again_while_members_start() {
         }
     });
 }
+
+fn keyed_home(dir: &Path) -> anyhow::Result<(Running, String)> {
+    let worker = orbist_headless::desktop_key(&dir.join("box"))?;
+    let mut command = headless();
+    command
+        .args(["coordinator", "--node", "lan", "--name", "desk"])
+        .args(["--bind", "127.0.0.1", "--port", "0", "--state"])
+        .arg(dir.join("home"))
+        .arg("--confine-programs")
+        .arg(dir)
+        .arg("--pin")
+        .arg(format!("box={worker}"))
+        .args(["--offer", "box=worker"]);
+    let home = start(command);
+    let token = home.line_starting("offer box ");
+    Ok((home, token))
+}
+
+fn keyed_worker(dir: &Path, node: &str, token: &str) -> Command {
+    let mut command = headless();
+    command
+        .args([
+            "worker", "--node", node, "--name", "box", "--once", "--join", token,
+        ])
+        .arg("--state")
+        .arg(dir)
+        .arg("--confine-programs")
+        .arg(dir);
+    command
+}
+
+#[test]
+fn lan_enrollment_pins_both_keys_before_spending_the_offer() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (_home, token) = keyed_home(dir.path())?;
+    let mut offer: orbist_protocol::PairingOffer = token.parse()?;
+    assert_eq!(
+        offer.home.identity.node_key.0,
+        orbist_headless::desktop_key(&dir.path().join("home"))?
+    );
+    let impostor = dir.path().join("impostor");
+    let worker = dir.path().join("box");
+    offer.home.identity.node_key.0 = orbist_headless::desktop_key(&impostor)?;
+    assert!(
+        !keyed_worker(&worker, "lan", &offer.to_token()?)
+            .output()?
+            .status
+            .success()
+    );
+    assert!(
+        !keyed_worker(&impostor, "lan", &token)
+            .output()?
+            .status
+            .success()
+    );
+    let joined = keyed_worker(&worker, "lan", &token).output()?;
+    assert!(joined.status.success(), "{joined:?}");
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn ssh_enrollment_checks_the_host_key_before_pairing() -> anyhow::Result<()> {
+    let sshd = Path::new("/usr/sbin/sshd");
+    let Ok(user) = std::env::var("USER") else {
+        return Ok(());
+    };
+    if !sshd.exists() {
+        return Ok(());
+    }
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    for name in ["host", "client"] {
+        let status = Command::new("ssh-keygen")
+            .args(["-q", "-t", "ed25519", "-N", "", "-f"])
+            .arg(root.join(name))
+            .status()?;
+        assert!(status.success());
+    }
+    let address = free_address();
+    let port = address.parse::<SocketAddr>()?.port();
+    let config = root.join("sshd_config");
+    let directory = root.display();
+    fs::write(
+        &config,
+        format!(
+            "Port {port}\nListenAddress 127.0.0.1\nHostKey {directory}/host\n\
+             AuthorizedKeysFile {directory}/client.pub\nStrictModes no\nUsePAM no\n\
+             PasswordAuthentication no\nPidFile {directory}/sshd.pid\n"
+        ),
+    )?;
+    let mut command = Command::new(sshd);
+    command.args(["-D", "-e", "-f"]).arg(config);
+    let mut server = start(command);
+    let deadline = std::time::Instant::now() + Duration::from_secs(10);
+    while std::net::TcpStream::connect(&address).is_err() {
+        assert!(server.child.try_wait()?.is_none() && std::time::Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (_home, token) = keyed_home(root)?;
+    for name in ["client", "host"] {
+        let key = russh::keys::load_secret_key(root.join(name), None)?;
+        let pin = key.public_key().fingerprint(russh::keys::HashAlg::Sha256);
+        let joined = keyed_worker(&root.join("box"), "ssh", &token)
+            .args(["--ssh", &address, "--ssh-user", &user, "--ssh-key"])
+            .arg(root.join("client"))
+            .arg("--ssh-host-key")
+            .arg(pin.to_string())
+            .output()?;
+        assert_eq!(joined.status.success(), name == "host", "{joined:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn keyed_offers_require_a_unique_member_fingerprint() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let pin = orbist_headless::desktop_key(&dir.path().join("box"))?;
+    let worker = format!("box={pin}");
+    let alias = format!("other={pin}");
+    for (args, reason) in [
+        (vec![], "missing --pin for box"),
+        (vec!["--pin", "box=bad"], "invalid or repeated fingerprint"),
+        (
+            vec!["--pin", &worker, "--pin", &alias],
+            "invalid or repeated fingerprint",
+        ),
+    ] {
+        let output = headless()
+            .args(["coordinator", "--node", "lan", "--name", "desk"])
+            .args(["--offer", "box=worker", "--port", "0", "--state"])
+            .arg(dir.path().join("home"))
+            .args(args)
+            .output()?;
+        assert!(!output.status.success());
+        assert!(String::from_utf8(output.stderr)?.contains(reason));
+    }
+    Ok(())
+}

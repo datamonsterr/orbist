@@ -114,6 +114,7 @@ pub use recovery::{
     Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
     record_start, resumed, save_point, service_starts, start_attempt,
 };
+pub(crate) use routing::check_destination;
 pub use routing::{
     AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
     Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency,

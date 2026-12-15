@@ -17,9 +17,14 @@ Status: accepted, 2026-12-15.
 
 A system `ssh` process was not used, because its host key and prompt handling depend on the user's configuration.
 
+## Headless members
+
+Use `remote-key` with the member’s state directory to obtain its fingerprint. Verify it out of band. Start the coordinator with `--node lan --name desk --bind IP --pin box=FINGERPRINT --offer box=worker`. The offer pins the home and the coordinator stores the expected member key with the offer. Keep the pins on subsequent starts. The listener defaults to loopback.
+
+The worker joins with `--node lan --name box --join TOKEN` for direct TCP. For a tunnel use `--node ssh` and supply `--ssh ADDRESS --ssh-user NAME --ssh-key FILE --ssh-host-key SHA256`. The path applies to outbound connections from that process. The coordinator can accept both on the same keyed listener.
+
 ## Limits
 
-- Node-to-node traffic in the headless service still uses only the Tailscale and loopback backends.
 - A desktop on another computer does use these paths. `request-desktop` on the home queues a fingerprint and role for Settings → Devices. The link it prints grants nothing until the home approves that exact request. The direct command `allow-desktop` records its key fingerprint and role on the home and prints a link with the home's fingerprint and addresses. The home serves the local API to it on port 47625, and `remote` on the desktop proxies it on the usual local socket. A tailnet address works through this path when the system Tailscale is running.
 - The SSH path is chosen with `remote-join --ssh`; the window does not offer it.
 - Encrypted SSH private keys, agent sign-in and RSA keys are not supported.

@@ -10,7 +10,10 @@ use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
 use super::{instructions, intake};
-use crate::journal;
+use crate::{
+    execution::{Blocked, check_destination},
+    journal,
+};
 
 #[derive(Debug, Default, Clone, Serialize, Deserialize)]
 struct Project {
@@ -251,7 +254,7 @@ pub fn start_task(
         })
 }
 
-pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Refusal> {
+pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Blocked> {
     let (prior, latest) = home
         .assignments()
         .filter(|(attempt, _)| attempt.task_id == *task)
@@ -268,12 +271,31 @@ pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Res
         task_id: task.clone(),
         attempt_id: AttemptId((latest + 1_u64).to_string()),
     };
-    home.supersede(&prior.ok_or(Refusal::OutOfScope)?, worker, next, &[])
+    let prior = prior.ok_or(Refusal::OutOfScope)?;
+    check_destination(home, worker)?;
+    home.supersede(&prior, worker, next, &[])?;
+    Ok(())
+}
+
+fn task_project(home: &Coordinator, task: &TaskId) -> Result<Option<ProjectId>, ReplicaError> {
+    let order: Option<TaskOrder> = journal::get(home, &format!("order/{}", task.0))?;
+    Ok(match order.map(|order| order.target) {
+        Some(NavigationTarget::Project(project)) => Some(project),
+        _ => None,
+    })
+}
+
+pub fn remember_decision(
+    home: &mut Coordinator,
+    task: &TaskId,
+    decision: &str,
+) -> Result<(), super::MemoryError> {
+    let project = task_project(home, task)?.ok_or(Refusal::OutOfScope)?;
+    super::remember(home, project, decision, "decision")
 }
 
 pub fn task_summary(home: &Coordinator, task: &TaskId) -> Result<Option<String>, ReplicaError> {
-    let order: Option<TaskOrder> = journal::get(home, &format!("order/{}", task.0))?;
-    let Some(NavigationTarget::Project(project)) = order.map(|order| order.target) else {
+    let Some(project) = task_project(home, task)? else {
         return Ok(None);
     };
     Ok(load(home, project)?.summary)

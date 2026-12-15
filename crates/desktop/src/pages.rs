@@ -1,7 +1,7 @@
 use crate::flows::{Enrollment, Observe, Profile, Scale, Workload, observe_available};
 use crate::sources::{
     APP_FONTS, AccountChange, Appearance, CODE_FONTS, DeviceAction, LANGUAGES, ModelSlot,
-    ProjectChange, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources,
+    ProjectChange, READING_FONTS, RuleChoice, RuleDraft, STYLES, SettingsSources, System1Config,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
@@ -90,6 +90,7 @@ pub enum Intent {
     Model(ModelSlot, String),
     Reasoning(ModelSlot, usize),
     Summarize(usize),
+    System1(System1Config),
     Reporting(bool),
     Refresh,
     Account(String, AccountChange),
@@ -99,6 +100,7 @@ pub enum Intent {
     },
     Period(u16),
     ShowCost(bool),
+    SavingsSource(usize),
     UsageWork(usize),
     SortByCost(bool),
     UsageModel(usize),
@@ -162,6 +164,7 @@ pub struct RuleView {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UsageView {
     pub dollars: bool,
+    pub savings_source: usize,
     pub work: usize,
     pub costliest: bool,
     pub model: usize,
@@ -255,6 +258,7 @@ fn command(intent: &Intent, sources: &dyn SettingsSources) {
         Intent::Model(slot, model) => sources.set_model(*slot, model),
         Intent::Reasoning(slot, reasoning) => sources.set_reasoning(*slot, *reasoning),
         Intent::Summarize(choice) => sources.set_summarize(*choice),
+        Intent::System1(config) => sources.edit_system1(config),
         Intent::Reporting(on) => sources.set_reporting(*on),
         Intent::EndAccess(name) => sources.end_access(name),
         Intent::SetAction(name, action, on) => sources.set_action(name, action, *on),
@@ -282,6 +286,7 @@ fn view(intent: &Intent, state: &mut PageState) {
     match intent {
         Intent::Period(days) => state.period = *days,
         Intent::ShowCost(cost) => state.usage.dollars = *cost,
+        Intent::SavingsSource(source) => state.usage.savings_source = *source,
         Intent::UsageWork(work) => state.usage.work = *work,
         Intent::SortByCost(cost) => state.usage.costliest = *cost,
         Intent::UsageModel(model) => state.usage.model = *model,
@@ -393,6 +398,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Revoke => pairing(sources, Enrollment::revoke),
         Intent::Period(..)
         | Intent::ShowCost(..)
+        | Intent::SavingsSource(..)
         | Intent::UsageWork(..)
         | Intent::SortByCost(..)
         | Intent::UsageModel(..)
@@ -408,6 +414,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::Model(..)
         | Intent::Reasoning(..)
         | Intent::Summarize(..)
+        | Intent::System1(..)
         | Intent::Reporting(..)
         | Intent::EndAccess(..)
         | Intent::SetAction(..)

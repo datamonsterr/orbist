@@ -11,8 +11,9 @@ use crate::sources::{
     IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
     ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange,
     ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource,
-    Secret, SecretBoard, SecretSource, Server, Shortage, Standby, TaskRoute, TaskSpend, Tone,
-    Trace, Turn, UsageBoard, UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config, System1Snapshot,
+    System1Usage, TaskRoute, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource, WorkShare,
+    cycle_panel, default_panels, move_panel,
 };
 
 pub struct FixtureSettings {
@@ -21,7 +22,7 @@ pub struct FixtureSettings {
     projects: RefCell<Vec<ProjectSettings>>,
     task_key: RefCell<String>,
     pub(crate) devices: RefCell<DeviceBoard>,
-    models: RefCell<ModelBoard>,
+    pub models: RefCell<ModelBoard>,
     intelligence: RefCell<IntelligenceBoard>,
     secrets: RefCell<SecretBoard>,
     integrations: RefCell<Vec<Integration>>,
@@ -720,6 +721,7 @@ impl DeviceSource for FixtureSettings {
 }
 
 fn models() -> ModelBoard {
+    use crate::sources::DecisionTarget::{CheapestSlotted, Clairic, Clef, Jev};
     let level = |name: &str, preferred: &str, fallback: &str, reasoning: &str| Level {
         name: name.to_owned(),
         preferred: preferred.to_owned(),
@@ -733,6 +735,23 @@ fn models() -> ModelBoard {
     };
     let route = |label: &str, value: &str| (label.to_owned(), value.to_owned());
     ModelBoard {
+        system1: Some(System1Snapshot {
+            machine: "studio-mac".into(),
+            project: None,
+            revision: 4,
+            applied_revision: 4,
+            effective: System1Config {
+                chain: vec![Clef, Clairic, Jev, CheapestSlotted],
+                skills: true,
+                compress: true,
+                prune: true,
+                terse: false,
+                standalone: true,
+            },
+            pending: None,
+            hooks: owned(&["Claude", "Codex", "OpenCode"]),
+            outage: false,
+        }),
         levels: vec![
             level("low", "claude-haiku-5-5", "gpt-5.5-mini", "Low"),
             level("medium", "claude-sonnet-5-5", "gpt-5.5", "Medium"),
@@ -766,6 +785,12 @@ fn models() -> ModelBoard {
 }
 
 impl ModelSource for FixtureSettings {
+    fn edit_system1(&self, config: &System1Config) {
+        if let Some(s) = &mut self.models.borrow_mut().system1 {
+            s.revision += 1;
+            s.pending = Some(config.clone());
+        }
+    }
     fn models(&self) -> ModelBoard {
         self.models.borrow().clone()
     }
@@ -888,6 +913,39 @@ fn task_spend(
     }
 }
 
+fn savings(days: u16) -> Vec<System1Usage> {
+    let (managed, cli) = match days {
+        7 => ((1_599_920, 209_988, 24_000), (80, Some(12), Some(10_000))),
+        90 => ((19_000_000, 2_300_000, 368_000), (200_000, None, None)),
+        _ => (
+            (5_600_000, 740_000, 118_000),
+            (1_200_000, Some(150_000), Some(24_000)),
+        ),
+    };
+    vec![
+        System1Usage {
+            hooks: vec![],
+            before: managed.0 + 1_000_000,
+            after: 1_000_000,
+            input: Some(managed.1 - 10_000),
+            output: Some(10_000),
+            usd_micros: Some(managed.2),
+        },
+        System1Usage {
+            hooks: if days == 7 {
+                owned(&["Claude"])
+            } else {
+                owned(&["Claude", "Codex", "OpenCode"])
+            },
+            before: cli.0 + 40,
+            after: 40,
+            input: cli.1.map(|tokens| tokens - 2),
+            output: Some(2),
+            usd_micros: cli.2,
+        },
+    ]
+}
+
 impl UsageSource for FixtureSettings {
     fn works(&self) -> Vec<String> {
         owned(&WORKS)
@@ -907,6 +965,7 @@ impl UsageSource for FixtureSettings {
             work_shares.retain(|entry| entry.name == *chosen);
         }
         UsageBoard {
+            savings: savings(days),
             days,
             total: amount("18.4M", "$42.10"),
             per_day: amount("613k", "$1.40"),

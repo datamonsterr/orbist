@@ -549,6 +549,7 @@ impl ModelSource for Home {
             })
             .collect();
         ModelBoard {
+            system1: None,
             levels,
             decisions: String::new(),
             decisions_uses: String::new(),
@@ -742,6 +743,7 @@ impl UsageSource for Home {
         let most = accounts.first().map_or(0, |(_, cost)| *cost);
         let charged = by(&|spend| spend.charge.clone()).len();
         UsageBoard {
+            savings: Vec::new(),
             days,
             total: used.amount(),
             per_day: used.split(u64::from(days)).amount(),

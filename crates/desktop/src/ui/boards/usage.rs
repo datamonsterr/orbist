@@ -147,6 +147,134 @@ fn totals(board: &UsageBoard, view: UsageView) -> AnyElement {
         .into_any_element()
 }
 
+fn tokens(count: i128) -> String {
+    let amount = if count.abs() >= 1_000_000 {
+        let tenths = (count.abs() + 50_000) / 100_000;
+        format!(
+            "{}{}.{}M",
+            if count < 0 { "−" } else { "" },
+            tenths / 10,
+            tenths % 10
+        )
+    } else if count.abs() >= 1000 && count % 1000 == 0 {
+        format!("{}k", count / 1000)
+    } else {
+        count.to_string()
+    };
+    tr!("{amount} tokens", amount = amount)
+}
+
+fn savings_filter(source: usize, cx: &mut Context<Shell>) -> AnyElement {
+    segmented(
+        tr!("Savings source"),
+        [tr!("All"), tr!("Orbist"), tr!("CLI hooks")]
+            .into_iter()
+            .enumerate()
+            .map(|(i, name)| (name.to_owned(), Intent::SavingsSource(i)))
+            .collect(),
+        source,
+        cx,
+    )
+}
+
+fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyElement {
+    let selected = board.savings.iter().filter(|row| match source {
+        1 => row.hooks.is_empty(),
+        2 => !row.hooks.is_empty(),
+        _ => true,
+    });
+    let mut gross = 0;
+    let mut delta = 0;
+    let mut decision_tokens = Some(0_i128);
+    let mut price = Some(0_u128);
+    let mut hooks = Vec::new();
+    let mut managed = false;
+    for row in selected {
+        managed |= row.hooks.is_empty();
+        hooks.extend(row.hooks.iter().cloned());
+        gross += i128::from(row.before.saturating_sub(row.after));
+        delta += i128::from(row.before) - i128::from(row.after);
+        decision_tokens = decision_tokens
+            .and_then(|total| Some(total + i128::from(row.input?) + i128::from(row.output?)));
+        price = price.and_then(|total| Some(total + u128::from(row.usd_micros?)));
+    }
+    let net = decision_tokens.map_or_else(
+        || tr!("Net incomplete").to_owned(),
+        |used| tr!("Net · {value}", value = tokens(delta - used)),
+    );
+    let spent = decision_tokens.map_or_else(|| tr!("Tokens unknown").to_owned(), tokens);
+    let cost = price.map_or_else(
+        || tr!("Price unknown").to_owned(),
+        |micros| {
+            let cents = (micros + 5000) / 10000;
+            format!("${}.{:02}", cents / 100, cents % 100)
+        },
+    );
+    let coverage = if hooks.is_empty() {
+        tr!("Orbist only").to_owned()
+    } else if managed && hooks.len() == 1 {
+        tr!("Orbist + 1 CLI").to_owned()
+    } else if managed {
+        tr!("Orbist + {n} CLIs", n = hooks.len())
+    } else {
+        tr!("CLI hooks").to_owned()
+    };
+    let saved = tokens(gross);
+    let figures = [
+        (
+            tr!("Subscription saved"),
+            tr!("Estimated subscription savings · {value}", value = saved),
+            saved,
+            net,
+            theme::accent(),
+        ),
+        (
+            tr!("System 1 spend"),
+            tr!(
+                "System 1 spend · {tokens} · {cost}",
+                tokens = spent,
+                cost = cost
+            ),
+            spent,
+            cost,
+            theme::text(),
+        ),
+        (
+            tr!("Coverage"),
+            coverage.clone(),
+            coverage,
+            hooks.join(", "),
+            theme::muted(),
+        ),
+    ]
+    .map(|(name, spoken, value, hint, color)| {
+        control(SharedString::from(spoken.clone()), Role::Group, spoken)
+            .flex_1()
+            .min_w(px(170.0))
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .child(heading(name))
+            .child(mono(value, 18.0).text_color(color))
+            .children(
+                (!hint.is_empty()).then(|| super::label(hint.clone()).child(super::quiet(hint))),
+            )
+    });
+    card()
+        .p(px(16.0))
+        .gap(px(12.0))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .child(heading(tr!("Estimated savings")))
+                .child(savings_filter(source, cx)),
+        )
+        .child(div().flex().flex_wrap().gap(px(16.0)).children(figures))
+        .into_any_element()
+}
+
 fn chart(board: &UsageBoard, view: UsageView) -> AnyElement {
     let last = board.daily.len().saturating_sub(1);
     let bars = board.daily.iter().enumerate().map(|(index, day)| {
@@ -439,6 +567,12 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let board = shell.sources().usage(state.period, view.work);
     let mut body = vec![controls(shell, state, &board, cx)];
     body.push(totals(&board, view));
+    if !board.savings.is_empty() {
+        body.push(section(
+            tr!("System 1 savings"),
+            savings(&board, view.savings_source, cx),
+        ));
+    }
     body.push(section(tr!("Daily usage"), chart(&board, view)));
     body.push(section(tr!("Where it went"), went(&board)));
     body.extend(models(&board, view, cx));

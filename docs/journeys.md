@@ -22,6 +22,16 @@ Run these pending [ADR 0009](adr/0009-system1.md) journeys end to end in the mul
 | [I03-E26](edge-cases/i03.md#system-1) | pending | Home and two workers reusing a turn ID | Mix standalone and managed turns offline then replay after restart | Distinct origins counted once each, replay changes no totals, reporting opt-out respected |
 | [I06-E24](edge-cases/i06.md#system-1) | pending | Home and worker with delayed provider | Revoke approving device between send and answer | Discard late output, no fallback send or cache write, retain known cost and local rules |
 
+## Personal cloud priority
+
+Run these pending [ADR 0010](adr/0010-personal-cloud.md) journeys in the multi-device simulator with independent durable stores, virtual time, synthetic keys and recorded provider calls. Restart at each acknowledgment boundary and compare external effects as well as journal entries.
+
+1. **Protect authority** ([N09-E16–20](edge-cases/n09.md#personal-cloud), [N05-E29–32](edge-cases/n05.md#personal-cloud)). Migrate during writes, lose the activation reply, partition the witness and kill the coordinator. Reconnect stale writers and move back to Local. Assert one current writer, intact approvals and zero witness replicas.
+2. **Recover after loss** ([N10-E03–08](edge-cases/n10.md#personal-cloud), [N06-E37–40](edge-cases/n06.md#personal-cloud)). Sign in on a replacement, test phone approval then lose all devices. Recover two defaults and one isolated workspace with matching kits. Cancel and retry preview. Compare standby edits with Cloud backup off and on.
+3. **Revoke before replay** ([I07-E33–35](edge-cases/i07.md#personal-cloud), [N10-E12–18](edge-cases/n10.md#personal-cloud)). Queue conflicting offline changes and phone decisions, revoke while hosts sleep and reconnect twice across failover. Check last confirmed copy, refusals, single effects, one generic alert and zero traffic in strict offline mode.
+4. **Work without hosted dependencies** ([N02-E24–26](edge-cases/n02.md#personal-cloud), [N09-E02–13](edge-cases/n09.md#personal-cloud), [I06-E29–30](edge-cases/i06.md#personal-cloud)). Pair across networks, switch direct to relay and back, cut central services and replay inbox deliveries. Race Managed limits independently of shared account usage. Check local work continues.
+5. **Rebuild under load** ([N11-E01–13](edge-cases/n11.md#personal-cloud), [N03-E59–65](edge-cases/n03.md#personal-cloud), [N12-E02–08](edge-cases/n12.md#personal-cloud)). Recreate a worker, inspect sanitized history, interrupt setup and rotate a lease. Resume without repeating steps. Partition the laptop, heat it under load and attempt sleep during an unrelated build. Verify safe placement, history and deferred maintenance.
+
 ## Test index
 
 | Edge | Layer | Status | Test |

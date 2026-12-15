@@ -76,9 +76,22 @@ pub fn act(
     cx: &mut Context<Shell>,
 ) -> Stateful<Div> {
     let label: SharedString = label.into();
-    button(label.clone(), label).on_click(cx.listener(move |shell, _, window, cx| {
-        shell.run_setting(&intent, window, cx);
-    }))
+    let keyboard = matches!(&intent, Intent::System1(_) | Intent::SavingsSource(_))
+        || matches!(&intent, Intent::Menu(name) if name == tr!("Decision & extraction chain"));
+    button(label.clone(), label)
+        .when(keyboard, |button| {
+            let action = intent.clone();
+            button
+                .on_action(cx.listener(move |shell, _: &super::Open, window, cx| {
+                    shell.run_setting(&action, window, cx);
+                }))
+                .focusable()
+                .tab_stop(true)
+                .focus(|style| style.border_2().border_color(theme::accent()))
+        })
+        .on_click(cx.listener(move |shell, _, window, cx| {
+            shell.run_setting(&intent, window, cx);
+        }))
 }
 
 pub fn outline(

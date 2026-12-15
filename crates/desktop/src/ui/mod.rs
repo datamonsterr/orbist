@@ -325,9 +325,7 @@ impl Shell {
             InputState::new(window, cx)
                 .placeholder(tr!("give your first mate a task, or hold right ⌥ to talk"))
         });
-        let query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("Search commands, cards and settings"))
-        });
+        let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
         let new_goal = hinted(tr!("What it is for"), window, cx);
         let wording = hinted(tr!("Reword it before you approve"), window, cx);

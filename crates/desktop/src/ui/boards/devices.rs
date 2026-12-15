@@ -12,7 +12,7 @@ use super::super::{
     ALLOW_DESKTOP_KEY, COPY_INVITE_KEY, NEW_INVITE_KEY, REFUSE_DESKTOP_KEY, REVOKE_INVITE_KEY,
     Shell,
 };
-use super::{Head, act, card, divided, item, outline, popup, row, section, segmented, titled};
+use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
 use crate::flows::{Constraint, Enrollment, Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState};
@@ -236,7 +236,8 @@ fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
     let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
     let act_on = |action| Intent::Device(name.clone(), action);
     let phone = device.phone;
-    popup(
+    floating(
+        true,
         [
             ("download", tr!("Update app"), act_on(DeviceAction::Update)),
             (
@@ -372,6 +373,14 @@ fn tile(spoken: &str, intent: Intent, cx: &mut Context<Shell>) -> Stateful<Div> 
     framed(act(spoken.to_owned(), intent, cx))
 }
 
+fn invite_addresses(link: &str) -> impl Iterator<Item = &str> {
+    link.split(['?', '&'])
+        .filter_map(|field| field.split_once('='))
+        .filter(|(name, _)| matches!(*name, "at" | "also" | "addr"))
+        .flat_map(|(_, value)| value.split(','))
+        .filter(|address| address.parse::<std::net::SocketAddr>().is_ok())
+}
+
 fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
     let action = |spoken: &str, text: &str, key: &str, intent: Intent, cx: &mut Context<Shell>| {
         outline(spoken.to_owned(), text.to_owned(), intent, cx)
@@ -393,7 +402,8 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
     };
     let actions = div()
         .flex()
-        .flex_wrap()
+        .flex_col()
+        .items_start()
         .gap(px(8.0))
         .children(copy)
         .child(action(
@@ -415,7 +425,7 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
         );
     framed(div())
         .flex()
-        .items_center()
+        .items_start()
         .child(code(&invite.link))
         .child(
             div()
@@ -425,10 +435,7 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
                 .gap(px(8.0))
                 .child(titled(tr!("Add a phone"), expiry))
                 .children(
-                    invite
-                        .link
-                        .split("&addr=")
-                        .skip(1)
+                    invite_addresses(&invite.link)
                         .map(|address| mono(address.to_owned(), 12.0).text_color(theme::quiet())),
                 )
                 .child(actions),
@@ -446,6 +453,7 @@ fn adders(invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) -> AnyElement {
     };
     div()
         .flex()
+        .flex_none()
         .flex_wrap()
         .gap(px(12.0))
         .child(
@@ -728,4 +736,16 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
         ),
         body,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn invitation_lists_only_phone_addresses() {
+        let link = "orbist://join?as=view&at=100.64.0.1:47624&key=pin&code=secret&also=[::1]:1234,192.168.1.2:47624";
+        assert_eq!(
+            super::invite_addresses(link).collect::<Vec<_>>(),
+            ["100.64.0.1:47624", "[::1]:1234", "192.168.1.2:47624"]
+        );
+    }
 }

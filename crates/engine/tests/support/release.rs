@@ -83,12 +83,13 @@ pub fn publish(new: &str, forge_metadata: bool, forge_artifact: bool) -> Publish
         "channel": "stable",
         "minSupportedVersion": "0.1.0",
         "releaseNotesUrl": "https://example.invalid/notes",
-        "artifacts": [{
+        "artifacts": (["desktop", "headless"].map(|kind| serde_json::json!({
+            "kind": kind,
             "os": if cfg!(target_os = "macos") { "macos" } else { "linux" },
             "arch": if cfg!(target_arch = "aarch64") { "arm64" } else { "x86_64" },
             "url": format!("{base}/orbist.tar.gz"),
             "sha256": digest,
-        }],
+        }))),
         "changes": [],
     })
     .to_string()

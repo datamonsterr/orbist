@@ -58,7 +58,7 @@ curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh -s -- --headles
 irm https://datamonsterr.github.io/orbist/install.ps1 | iex
 ```
 
-macOS, Linux and WSL require curl, Python 3 and sha256sum or shasum. Windows requires PowerShell 5.1+. Add the prefix's bin directory to PATH. Defaults are `~/.local` and `%LOCALAPPDATA%\Orbist`. Headless mode prints startup instructions including a Linux systemd user service. Pair separately using [N02](product.md#n02).
+macOS, Linux and WSL require curl, Python 3 and sha256sum or shasum. Windows requires PowerShell 5.1+. Add the prefix's bin directory to PATH. Defaults are `~/.local` and `%LOCALAPPDATA%\Orbist`. On Unix, `--headless` selects a separate archive containing the standalone service as `orbist`. Headless mode prints startup instructions including a Linux systemd user service. Pair separately using [N02](product.md#n02).
 
 Stable resolves GitHub Releases `latest/download/update-manifest.json`. Pin with `--version v1.0.0` or `--channel alpha --version v1.1.0-alpha.1` under `download/<tag>/`. PowerShell uses `-Channel`, `-Version`, `-Headless`, `-Prefix` and `-BaseUrl`. Installer `--base-url` replaces the GitHub releases root. `ORBIST_MANIFEST_URL` selects an exact trusted manifest, including a local `file://` fixture. Verify SHA-256 before extracting the single executable. A digest relies on trust in the manifest host. Require signed metadata and platform signature checks before automatic upgrades.
 
@@ -86,9 +86,9 @@ The [generator](../scripts/release-notes.py) emits UTF-8 JSON. Schema version 1 
 | publishedAt, minSupportedVersion | UTC timestamp and lowest supported starting version. Foundation uses v0.0.0. Older clients need guided migration. |
 | releaseNotesUrl | HTTPS What's New page under the public base. |
 | changes, highlights | Full selected ledger entries and ordered highlighted entry IDs, lowest rank first. |
-| artifacts | Array of unique OS and architecture pairs, empty for source only. |
+| artifacts | Array of unique OS, architecture and kind combinations, empty for source only. |
 
-Pass an array like this to `manifest --artifacts-json PATH` once binaries exist. Use macos, linux or windows with x86_64 or arm64. Each HTTPS archive contains orbist (tar.gz) or orbist.exe (ZIP). Replace the example digest and URL with real build outputs.
+Pass an array like this to `manifest --artifacts-json PATH` once binaries exist. Use macos, linux or windows with x86_64 or arm64. Set `kind` to `desktop` (default for older manifests) or `headless` (Linux and macOS). Each HTTPS archive contains orbist (tar.gz) or orbist.exe (ZIP). Replace the example digest and URL with real build outputs.
 
 ```json
 [{"os":"linux","arch":"arm64","url":"https://example.org/orbist.tar.gz","sha256":"0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"}]

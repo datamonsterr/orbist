@@ -12,7 +12,7 @@ use flate2::read::GzDecoder;
 use minisign_verify::{PublicKey, Signature};
 use thiserror::Error;
 
-use super::{Drain, InstallError, InstallStep, UpdateHost};
+use super::{ArtifactKind, Drain, InstallError, InstallStep, UpdateHost};
 
 const DOWNLOAD_LIMIT: u64 = 1 << 30;
 const METADATA_LIMIT: u64 = 1 << 20;
@@ -34,6 +34,7 @@ pub struct ReleaseHost {
     manifest: Option<(String, String)>,
     signatures: RefCell<BTreeMap<usize, String>>,
     probe: Vec<String>,
+    kind: ArtifactKind,
 }
 
 fn local(url: &str) -> bool {
@@ -84,12 +85,17 @@ impl ReleaseHost {
             drain: Drain::Quiet,
             manifest: None,
             signatures: RefCell::default(),
+            kind: ArtifactKind::Desktop,
             probe: vec!["--version".to_owned()],
         })
     }
 
     pub fn set_drain(&mut self, drain: Drain) {
         self.drain = drain;
+    }
+
+    pub fn set_artifact_kind(&mut self, kind: ArtifactKind) {
+        self.kind = kind;
     }
 
     pub fn set_probe(&mut self, arguments: &[&str]) {
@@ -198,6 +204,10 @@ impl UpdateHost for ReleaseHost {
             other => other,
         };
         (env::consts::OS.to_owned(), arch.to_owned())
+    }
+
+    fn artifact_kind(&self) -> ArtifactKind {
+        self.kind
     }
 
     fn download(&mut self, url: &str) -> Option<Vec<u8>> {

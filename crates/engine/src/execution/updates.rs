@@ -18,7 +18,9 @@ pub use host::{HostError, ReleaseHost};
 pub use install::{
     InstallError, InstallStep, advance, cancel, recover, scheduled_check, update_now,
 };
-pub use manifest::{Artifact, Change, ReleaseChannel, ReleaseManifest, release_version};
+pub use manifest::{
+    Artifact, ArtifactKind, Change, ReleaseChannel, ReleaseManifest, release_version,
+};
 pub use members::{FleetPeers, MemberStanding, answer_member, is_proposal};
 pub use notice::{Upgrade, dismiss_whats_new, whats_new};
 pub use verify::Rejection;
@@ -73,6 +75,9 @@ pub enum Drain {
 pub trait UpdateHost {
     fn drain(&mut self) -> Drain;
     fn target(&self) -> (String, String);
+    fn artifact_kind(&self) -> ArtifactKind {
+        ArtifactKind::Desktop
+    }
     fn download(&mut self, url: &str) -> Option<Vec<u8>>;
     fn metadata_signed(&self, manifest: &str) -> bool;
     fn platform_signed(&self, payload: &[u8]) -> bool;

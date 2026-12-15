@@ -13,7 +13,9 @@ import zipfile
 
 SCRIPTS = Path(__file__).resolve().parent
 ROOT = SCRIPTS.parent
-TARGETS = [(system, arch) for system in ("linux", "macos", "windows") for arch in ("x86_64", "arm64")]
+TARGETS = {(system, arch, kind) for system in ("linux", "macos", "windows")
+           for arch in ("x86_64", "arm64") for kind in ("desktop", "headless")
+           if system != "windows" or kind == "desktop"}
 FAKE_SIGNER = "#!/bin/sh\nprintf ' signed-with-a-fake-key' >> \"$1\"\n"
 
 
@@ -35,9 +37,9 @@ class PackageTest(unittest.TestCase):
         self.binary = self.root / "built"
         self.binary.write_bytes(b"#!/bin/sh\necho orbist\n")
 
-    def archive(self, system, arch, version="v1.2.3", out="dist"):
+    def archive(self, system, arch, version="v1.2.3", out="dist", kind="desktop"):
         result = run(
-            "archive", "--os", system, "--arch", arch, "--version", version,
+            "archive", "--kind", kind, "--os", system, "--arch", arch, "--version", version,
             "--binary", self.binary, "--out", self.root / out,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -85,12 +87,13 @@ class PackageTest(unittest.TestCase):
         partial = run("artifacts", "--dir", self.root / "dist", "--version", "v1.2.3", "--base-url", base, "--out", artifacts)
         self.assertNotEqual(partial.returncode, 0)
         self.assertIn("windows", partial.stderr)
-        for system, arch in TARGETS:
-            self.archive(system, arch)
+        for system, arch, kind in TARGETS:
+            self.archive(system, arch, kind=kind)
         done = run("artifacts", "--dir", self.root / "dist", "--version", "v1.2.3", "--base-url", base, "--out", artifacts)
         self.assertEqual(done.returncode, 0, done.stderr)
         listed = json.loads(artifacts.read_text())
-        self.assertEqual({(item["os"], item["arch"]) for item in listed}, set(TARGETS))
+        self.assertEqual({(item["os"], item["arch"], item["kind"]) for item in listed}, TARGETS)
+        self.assertEqual(len({item["url"] for item in listed}), len(TARGETS))
         for item in listed:
             made = self.root / "dist" / item["url"].removeprefix(base + "/")
             self.assertEqual(item["sha256"], hashlib.sha256(made.read_bytes()).hexdigest())

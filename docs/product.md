@@ -244,7 +244,7 @@ In strict `Pinned`, hold and offer one switch action naming the eligible sibling
 ### N08 · Public site, installation, mobile release and auto-updates
 
 Reach the landing page, documentation and generated What's New on one GitHub Pages site.
-Install desktop or headless Orbist in one line on macOS, Linux, WSL and Windows. Verify the platform archive checksum before extraction and preserve the installed copy on failure.
+Install desktop or headless Orbist in one line on macOS, Linux, WSL and Windows. On Linux, WSL and macOS, `install.sh --headless` selects a dedicated build without GUI dependencies and keeps the same `orbist --headless` command and installation path. Verify the platform archive checksum before extraction and preserve the installed copy on failure.
 Scan a mobile QR code and reach the correct verified store listing. Deliver the same release ledger through automated App Store and Google Play test and production tracks with changelogs.
 [Linux desktop releases](../.github/workflows/release.yml) support x86_64 and arm64 with glibc 2.31 or newer. Run `orbist --version` without a display to check the installed binary.
 Offer one-click updates and separately opt-in auto-updates. Reject downgrades across channels, drain crew safely, preserve in-flight work and verify coordinator and worker versions match before resuming placement. Keep interrupted workers excluded until they report a fresh matching version and channel after recovery.

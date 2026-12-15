@@ -115,10 +115,11 @@ fetch() {
 }
 guidance="Foundation has no published binary yet. Run git clone https://github.com/datamonsterr/orbist.git then cd orbist && cargo build --workspace to build the Rust libraries."
 fetch "$manifest" "$work/manifest" || fail "Manifest unavailable. $guidance"
-python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" > "$work/artifact" <<'PY' || fail "$guidance"
+python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" "$headless" > "$work/artifact" <<'PY' || fail "$guidance"
 import json, re, sys
 
-path, channel, version, system, arch = sys.argv[1:]
+path, channel, version, system, arch, headless = sys.argv[1:]
+kind = "headless" if headless == "true" else "desktop"
 with open(path, encoding="utf-8") as source:
     data = json.load(source)
 pattern = r"v[0-9]+\.[0-9]+\.[0-9]+"
@@ -128,9 +129,10 @@ if (type(data.get("schemaVersion")) is not int or data["schemaVersion"] != 1
         or data.get("channel") != channel or not re.fullmatch(pattern, data.get("version", ""))
         or version and data["version"] != version or not isinstance(data.get("artifacts"), list)):
     sys.exit("Unexpected manifest schema, channel or version")
-matches = [item for item in data["artifacts"] if item.get("os") == system and item.get("arch") == arch]
+matches = [item for item in data["artifacts"] if item.get("os") == system
+           and item.get("arch") == arch and item.get("kind", "desktop") == kind]
 if len(matches) != 1:
-    sys.exit("Expected exactly one matching artifact")
+    sys.exit("Expected exactly one matching artifact for " + kind)
 artifact = matches[0]
 if not re.fullmatch(r"[0-9a-fA-F]{64}", artifact.get("sha256", "")) or not re.fullmatch(r"[^\x00-\x1f\x7f]+", artifact.get("url", "")):
     sys.exit("Invalid SHA256 or URL")

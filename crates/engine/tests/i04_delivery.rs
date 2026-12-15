@@ -68,7 +68,10 @@ fn recover_setup_removal() {
         Err(RegistryError::ScopeChanged)
     ));
     let dirty = removal_scope(&home, retried).unwrap();
-    assert_eq!(dirty.uncommitted, ["api/draft.txt"]);
+    assert_eq!(
+        dirty.uncommitted,
+        [Path::new("api").join("draft.txt").to_str().unwrap()]
+    );
     remove_project(&mut home, retried, &dirty).unwrap();
     assert_eq!(registered(&home).unwrap(), []);
     assert_eq!(

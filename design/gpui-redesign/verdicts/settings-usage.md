@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
+Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
 
 1. Filters (board: Show usage as, Period, Work on one row, Wrapped right-aligned): Work is a labelled dropdown and Wrapped wraps to its own left-aligned row. Minor.
 2. Below Recent tasks a cut-off "Affected FM3K-118 and FM3K-120" card the board lacks; frame ends mid-card. Minor.

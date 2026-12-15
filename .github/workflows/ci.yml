@@ -2,7 +2,7 @@ name: CI and source distribution
 
 on:
   pull_request:
-    branches: [main]
+    branches: [main, datamonsterr/build-everything]
   push:
     branches: [main]
     tags: ['v*']
@@ -10,6 +10,11 @@ on:
 
 permissions:
   contents: read
+
+env:
+  CARGO_INCREMENTAL: '0'
+  CARGO_PROFILE_DEV_DEBUG: '0'
+  CARGO_PROFILE_TEST_DEBUG: '0'
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
@@ -19,13 +24,17 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          fetch-depth: 0
+          # PR merge commits include the base at depth 2. Main pushes may span many commits.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
           persist-credentials: false
+
+      - name: Test CI scripts
+        run: |
+          scripts/check-test
+          python3 -B scripts/pr_cycle_test.py
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -34,9 +43,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-debug0-cargo-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-cargo-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+            ${{ runner.os }}-${{ runner.arch }}-debug0-cargo-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
 
       - name: Install desktop build libraries
         run: |
@@ -48,13 +57,40 @@ jobs:
           CHECK_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
         run: scripts/check
 
+  licenses:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      CARGO_DENY_VERSION: '0.22.3'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: cargo-deny
+        with:
+          path: ${{ runner.temp }}/deny/bin/cargo-deny
+          key: ${{ runner.os }}-${{ runner.arch }}-cargo-deny-${{ env.CARGO_DENY_VERSION }}
+
+      - name: Install cargo-deny
+        if: steps.cargo-deny.outputs.cache-hit != 'true'
+        run: cargo install --locked cargo-deny --version "=$CARGO_DENY_VERSION" --root "$RUNNER_TEMP/deny"
+
       - name: Check dependency licenses
-        run: |
-          cargo install --locked cargo-deny --version 0.22.3
-          cargo deny --locked --all-features check licenses
+        run: PATH="$RUNNER_TEMP/deny/bin:$PATH" cargo deny --locked --all-features check licenses
+
+  package:
+    needs: [check, licenses]
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: Package and verify source
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         shell: bash
         run: |
           archive="orbist-${GITHUB_SHA}.tar.gz"
@@ -67,7 +103,6 @@ jobs:
           sha256sum --check SHA256SUMS
 
       - name: Upload source and checksum
-        if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: orbist-source-${{ github.sha }}
@@ -78,8 +113,6 @@ jobs:
   release-boundary:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    env:
-      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -92,9 +125,9 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-debug0-release-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-release-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+            ${{ runner.os }}-${{ runner.arch }}-debug0-release-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
 
       - name: Install desktop build libraries
         run: |
@@ -114,8 +147,6 @@ jobs:
   platform-macos:
     runs-on: macos-15
     timeout-minutes: 45
-    env:
-      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -128,21 +159,20 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-debug0-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+            ${{ runner.os }}-${{ runner.arch }}-debug0-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
 
       - name: Clippy
         run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+        run: cargo test --locked --no-fail-fast -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   platform-windows:
     runs-on: windows-2025
     timeout-minutes: 60
     env:
-      CARGO_INCREMENTAL: '0'
       AWS_LC_SYS_PREBUILT_NASM: '1'
     steps:
       - name: Keep line endings as committed
@@ -159,25 +189,34 @@ jobs:
             ~/.cargo/registry/cache
             ~/.cargo/git/db
             target
-          key: ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          key: ${{ runner.os }}-${{ runner.arch }}-debug0-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
           restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+            ${{ runner.os }}-${{ runner.arch }}-debug0-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
 
       - name: Clippy
         run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
 
       - name: Test
-        run: cargo test --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+        run: cargo test --locked --no-fail-fast -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   model-sweep:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      CARGO_INCREMENTAL: '0'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-debug0-model-sweep-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-debug0-model-sweep-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
 
       - name: Search the fleet model to its extended bounds
         run: cargo test --locked --release -p orbist-fleet --test model -- --ignored --nocapture

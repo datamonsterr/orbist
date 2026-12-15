@@ -230,11 +230,27 @@ fn gate(root: &Path) -> Command {
                 std::env::var("PATH").unwrap()
             ),
         )
+        .env_remove("CI")
         .env_remove("GITHUB_ACTIONS")
         .env_remove("GITHUB_STEP_SUMMARY")
         .env_remove("CHECK_BASE")
         .env_remove("FAIL_RUST");
     cmd
+}
+
+#[cfg(unix)]
+fn without_timings(log: &str) -> Vec<&str> {
+    log.lines()
+        .map(|line| {
+            if line.starts_with("PASS ") || line.starts_with("FAIL ") {
+                let (step, time) = line.rsplit_once(" [").unwrap();
+                assert!(time.strip_suffix("s]").unwrap().parse::<u64>().is_ok());
+                step
+            } else {
+                line
+            }
+        })
+        .collect()
 }
 
 #[cfg(unix)]
@@ -252,7 +268,7 @@ fn run_single_gate() {
     fs::remove_file(&calls).unwrap();
     let ci = run(gate(root).env("GITHUB_ACTIONS", "true"), true);
     assert_eq!(commands, fs::read_to_string(calls).unwrap());
-    assert_eq!(local, ci);
+    assert_eq!(without_timings(&local), without_timings(&ci));
     assert!(include_str!("../../../.github/workflows/ci.yml").contains("run: scripts/check"));
 }
 
@@ -392,7 +408,10 @@ fn distinguish_reference_tooling() {
         "bin/npm",
         "#!/bin/sh\ntouch .git/unexpected\nexit 1\n",
     );
-    assert_eq!(baseline, run(&mut gate(root), true));
+    assert_eq!(
+        without_timings(&baseline),
+        without_timings(&run(&mut gate(root), true))
+    );
     assert!(!root.join(".git/unexpected").exists());
 }
 

@@ -5,7 +5,7 @@ use gpui::{
 
 use gpui_component::input::Input;
 
-use super::common::{button, control, dot, heading, icon, keycap, size_of};
+use super::common::{button, control, dot, heading, icon, keycap, mono, size_of};
 use super::draw::tesseract;
 use super::stage::glow;
 use super::{Shell, chrome};
@@ -130,6 +130,18 @@ fn check_again() -> gpui::Stateful<gpui::Div> {
         )
 }
 
+fn connect_button(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    button(id, label)
+        .justify_start()
+        .px(px(10.0))
+        .py(px(6.0))
+        .rounded(px(8.0))
+        .border_1()
+        .border_color(theme::hairline_strong())
+        .text_size(size_of(13.0))
+        .child(label)
+}
+
 fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
     let command = format!("orbist --headless request-desktop {key}");
     let status = shell
@@ -166,26 +178,22 @@ fn connect(shell: &Shell, key: &str, cx: &mut Context<Shell>) -> AnyElement {
                 )),
         )
         .child(
-            div()
-                .text_size(size_of(11.5))
-                .text_color(theme::quiet())
-                .child(command.clone()),
+            mono(command.clone(), 12.5).text_color(theme::muted()),
         )
         .child(
-            button("copy-command", tr!("Copy command"))
-                .child(tr!("Copy command"))
+            connect_button("copy-command", tr!("Copy command"))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(command.clone()));
                 }),
         )
         .child(
             control("home-link", Role::Group, tr!("Link from that computer"))
+                .font_family(theme::mono())
                 .child(Input::new(&shell.joining.link)),
         )
         .child(
-            button("connect", tr!("Connect"))
-                .gap(px(8.0))
-                .child(tr!("Connect"))
+            connect_button("connect", tr!("Connect"))
+                .border_color(theme::accent().opacity(0.6))
                 .child(keycap(Command::Open.keycap()))
                 .on_click(cx.listener(|shell, _, window, cx| shell.connect_home(window, cx))),
         )

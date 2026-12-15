@@ -118,7 +118,7 @@ def validate_explorer_output(
         raise FindingsValidationError(f"{source}: 'screenshots' must be a list of strings")
 
     transcript = str(data.get("transcript") or f"explore/{goal}/transcript.jsonl").strip()
-    return {
+    out: dict[str, Any] = {
         "goal": goal,
         "status": status,
         "steps_taken": steps_taken,
@@ -127,6 +127,12 @@ def validate_explorer_output(
         "screenshots": screenshots,
         "friction": validated_friction,
     }
+    if isinstance(data.get("hosts"), list) and all(isinstance(h, str) for h in data["hosts"]):
+        out["hosts"] = list(data["hosts"])
+    for opt in ("persona", "brief_excerpt", "goal_title"):
+        if isinstance(data.get(opt), str) and data[opt].strip():
+            out[opt] = data[opt].strip()
+    return out
 
 
 def validate_triage_finding(
@@ -298,4 +304,14 @@ def load_triage_file(path: Path) -> list[dict[str, Any]]:
 def load_explorer_file(path: Path) -> dict[str, Any]:
     raw = json.loads(path.read_text(encoding="utf-8"))
     default_goal = path.parent.name if path.parent.name != "explore" else None
+    ws_path = path.parent / "workspace.json"
+    if isinstance(raw, dict) and ws_path.is_file():
+        try:
+            ws = json.loads(ws_path.read_text(encoding="utf-8"))
+            if "hosts" not in raw and isinstance(ws.get("hosts"), list):
+                raw["hosts"] = ws["hosts"]
+            if "goal_title" not in raw and ws.get("goal_title"):
+                raw["goal_title"] = ws["goal_title"]
+        except (OSError, json.JSONDecodeError):
+            pass
     return validate_explorer_output(raw, source=str(path), default_goal=default_goal)

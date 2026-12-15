@@ -13,7 +13,7 @@ SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
 from lib.evidence import prepare_artifacts, publish
-from lib.reporting import build_report_plan, execute_report_plan  # noqa: E402
+from lib.reporting import build_report_plan, execute_report_plan, update_round_issue  # noqa: E402
 
 
 def detect_repo() -> str:
@@ -64,6 +64,13 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Print planned GitHub API payloads without calling GitHub.",
     )
     parser.add_argument("--no-publish", action="store_true", help="Skip artifact upload.")
+    parser.add_argument(
+        "--update-round-issue",
+        type=int,
+        default=None,
+        metavar="N",
+        help="Re-render and PATCH existing round issue #N (and post PR comment once if missing).",
+    )
     return parser.parse_args(argv)
 
 
@@ -78,12 +85,19 @@ def main(argv: list[str] | None = None) -> int:
         if args.existing_issues_json:
             existing = json.loads(args.existing_issues_json.read_text(encoding="utf-8"))
         plan = build_report_plan(round_data, repo=repo, existing_open_issues=existing)
+        if args.update_round_issue is not None:
+            plan["update_round_issue"] = args.update_round_issue
         print(json.dumps(plan, indent=2))
         return 0
 
     if not args.no_publish:
-        publish(round_data, args.round_json.parent, repo, SCRIPT_DIR.parent / "state")
-    result = execute_report_plan(round_data, repo=repo)
+        publish(round_data, args.round_json.parent, repo)
+    if args.update_round_issue is not None:
+        result = update_round_issue(
+            round_data, repo=repo, round_issue_number=args.update_round_issue
+        )
+    else:
+        result = execute_report_plan(round_data, repo=repo)
     print(json.dumps(result, indent=2))
     return 0
 

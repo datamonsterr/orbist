@@ -164,15 +164,128 @@ def _stage_ref(ref, root, canaries, round_id, scope_id, step_id, name_prefix, re
 
 
 def _iter_explorer_goals(data):
-    raw = data.get("explorer") if data.get("explorer") is not None else data.get("explore")
-    if isinstance(raw, dict):
-        for goal_id, item in raw.items():
-            if isinstance(item, dict):
-                yield str(item.get("goal") or item.get("id") or goal_id), item
-    elif isinstance(raw, list):
-        for idx, item in enumerate(raw):
-            if isinstance(item, dict):
-                yield str(item.get("goal") or item.get("id") or f"goal-{idx + 1}"), item
+    for key in ("explorer_runs", "explorer", "explore"):
+        raw = data.get(key)
+        if raw is None:
+            continue
+        if isinstance(raw, dict):
+            for goal_id, item in raw.items():
+                if isinstance(item, dict):
+                    yield str(item.get("goal") or item.get("id") or goal_id), item
+            return
+        if isinstance(raw, list):
+            for idx, item in enumerate(raw):
+                if isinstance(item, dict):
+                    yield str(item.get("goal") or item.get("id") or f"goal-{idx + 1}"), item
+            return
+
+
+def _extract_brief_context(brief_path, canaries):
+    """Extract persona and goal brief excerpt from an explorer brief.md."""
+    try:
+        text = brief_path.read_text(encoding="utf-8")
+    except OSError:
+        return None, None
+    persona = None
+    m_persona = re.search(r"^##\s+Rules\s*\(([^)]+)\)", text, re.M)
+    if m_persona:
+        persona = m_persona.group(1).strip()
+    elif "## Rules" in text:
+        persona = "First-Time User Persona"
+
+    excerpt = None
+    m_goal = re.search(r"^##\s+Your Goal\s*\n+(.*?)(?=\n##\s|\Z)", text, re.M | re.S)
+    if m_goal:
+        para = " ".join(line.strip() for line in m_goal.group(1).splitlines() if line.strip())
+        if para:
+            para = redact_text(para, canaries)
+            excerpt = para[:400] + ("…" if len(para) > 400 else "")
+    return persona, excerpt
+
+
+def _load_transcript_steps(transcript_path, canaries, *, max_steps=30):
+    """Load redacted command + output excerpts from an explorer transcript.jsonl."""
+    try:
+        lines = transcript_path.read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    steps = []
+    for raw_line in lines[:max_steps]:
+        raw_line = raw_line.strip()
+        if not raw_line:
+            continue
+        try:
+            entry = json.loads(raw_line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(entry, dict):
+            continue
+        cmd = entry.get("cmd")
+        if isinstance(cmd, list):
+            cmd_str = shlex.join(str(x) for x in cmd)
+        else:
+            cmd_str = str(cmd or "")
+        stdout = redact_text(str(entry.get("stdout", entry.get("out", ""))), canaries).strip()
+        stderr = redact_text(str(entry.get("stderr", entry.get("err", ""))), canaries).strip()
+        duration_ms = entry.get("duration_ms")
+        duration_s = round(duration_ms / 1000.0, 1) if isinstance(duration_ms, (int, float)) else None
+        steps.append(
+            {
+                "host": str(entry.get("host", "unknown")),
+                "kind": str(entry.get("kind", "exec")),
+                "cmd": redact_text(cmd_str, canaries),
+                "exit_code": entry.get("exit_code"),
+                "duration_s": duration_s,
+                "stdout_excerpt": stdout[:300] + ("…" if len(stdout) > 300 else ""),
+                "stderr_excerpt": stderr[:300] + ("…" if len(stderr) > 300 else ""),
+            }
+        )
+    return steps
+
+
+def _resolve_in_root(ref, root):
+    if not ref:
+        return None
+    clean_ref = str(ref).split("#", 1)[0].strip()
+    if not clean_ref:
+        return None
+    source = root / clean_ref
+    try:
+        resolved = source.resolve()
+    except OSError:
+        return None
+    if not resolved.is_relative_to(root) or resolved != source or not source.is_file():
+        return None
+    return source
+
+
+def _enrich_explorer_goal(goal_id, goal, root, canaries):
+    """Populate input context and transcript step excerpts from the explore dir on disk."""
+    exp_dir = root / "explore" / goal_id
+    if exp_dir.is_dir():
+        ws_path = exp_dir / "workspace.json"
+        if ws_path.is_file() and not ws_path.is_symlink():
+            try:
+                ws = json.loads(ws_path.read_text(encoding="utf-8"))
+                if not goal.get("hosts") and isinstance(ws.get("hosts"), list):
+                    goal["hosts"] = ws["hosts"]
+                if not goal.get("goal_title") and ws.get("goal_title"):
+                    goal["goal_title"] = str(ws["goal_title"])
+            except (OSError, json.JSONDecodeError):
+                pass
+        brief_path = exp_dir / "brief.md"
+        if brief_path.is_file() and not brief_path.is_symlink():
+            persona, excerpt = _extract_brief_context(brief_path, canaries)
+            if not goal.get("persona") and persona:
+                goal["persona"] = persona
+            if not goal.get("brief_excerpt") and excerpt:
+                goal["brief_excerpt"] = excerpt
+
+    if not goal.get("transcript_steps"):
+        t_ref = goal.get("transcript") or goal.get("transcript_path") or f"explore/{goal_id}/transcript.jsonl"
+        t_path = _resolve_in_root(t_ref, root)
+        if t_path is not None:
+            goal["transcript_steps"] = _load_transcript_steps(t_path, canaries)
 
 
 def prepare_artifacts(data, directory, repo, staging=None):
@@ -189,15 +302,25 @@ def prepare_artifacts(data, directory, repo, staging=None):
                                journey.get("coordinator"), repo, staging)
                 )
     for goal_id, goal in _iter_explorer_goals(data):
+        _enrich_explorer_goal(goal_id, goal, root, canaries)
         refs = []
         for key in ("transcript", "transcript_path"):
             if goal.get(key):
                 refs.append(goal[key])
+        refs.extend(goal.get("screenshots", []))
         refs.extend(goal.get("artifacts", []))
         refs.extend(goal.get("evidence_refs", []))
+        screenshots_dir = root / "explore" / goal_id / "screenshots"
+        if screenshots_dir.is_dir():
+            for png in sorted(screenshots_dir.glob("*.png")):
+                if png.is_file() and not png.is_symlink():
+                    refs.append(str(png.relative_to(root)))
         for item in goal.get("friction", []):
             if isinstance(item, dict):
-                refs.extend(item.get("evidence_refs", []))
+                for ev_ref in list(item.get("evidence_refs", [])) + list(item.get("evidence", [])):
+                    clean = str(ev_ref).split("#", 1)[0].strip()
+                    if clean and not any(ch.isspace() for ch in clean):
+                        refs.append(clean)
         goal["links"] = []
         for ref in dict.fromkeys(refs):
             goal["links"].extend(
@@ -216,9 +339,12 @@ def prepare_artifacts(data, directory, repo, staging=None):
             )
 
 
-def publish(data, directory, repo, state, *, remote=None):
-    state.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(dir=state) as tmp:
+def publish(data, directory, repo, state=None, *, remote=None):
+    tmp_kwargs = {}
+    if state is not None:
+        state.mkdir(parents=True, exist_ok=True)
+        tmp_kwargs["dir"] = state
+    with tempfile.TemporaryDirectory(**tmp_kwargs) as tmp:
         stage = Path(tmp)
         prepare_artifacts(data, directory, repo, stage)
         if not (stage / "rounds").exists():

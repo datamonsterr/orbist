@@ -1,9 +1,9 @@
 use crate::cloud::{
-    ApprovedPlan, ApprovedPrune, Change, CloudView, Decision, Destination, DeviceApproval,
-    HealthView, HistoryPage, HistoryQuery, Id, IdentityView, InventoryEdit, InventoryView,
-    MaintenanceRequest, MovePlan, MoveStatus, PolicyChange, PowerChange, Preview, RepoChoice,
-    ConflictResolution, Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest, SignInChoice,
-    SyncConflicts, SyncState, UpgradeChoice,
+    ApprovedPlan, ApprovedPrune, Change, CloudView, ConflictResolution, Decision, Destination,
+    DeviceApproval, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, InventoryEdit,
+    InventoryView, MaintenanceRequest, MovePlan, MoveStatus, PolicyChange, PowerChange, Preview,
+    RepoChoice, Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest,
+    SignInChoice, SyncConflicts, SyncState, UpgradeChoice,
 };
 use orbist_domain::projects::NavigationTarget;
 pub use orbist_system1::{Handle, HookEvent, HookResult, Overrides, Page, Scope, Snapshot};

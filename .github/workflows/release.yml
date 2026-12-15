@@ -23,6 +23,10 @@ concurrency: release-${{ github.ref }}
 
 jobs:
   check:
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.identity.outputs.version }}
@@ -69,7 +73,7 @@ jobs:
       - name: Install desktop build libraries
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          sudo apt-get install --yes --no-install-recommends libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
       - run: scripts/check
 
   binaries:
@@ -102,7 +106,7 @@ jobs:
         if: matrix.os == 'linux'
         run: |
           sudo apt-get update
-          sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          sudo apt-get install --yes --no-install-recommends libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
       - run: cargo build --release --locked -p orbist-desktop
       - name: Import the Apple signing identity
         if: needs.check.outputs.signed == 'true' && matrix.os == 'macos'

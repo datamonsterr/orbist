@@ -267,7 +267,7 @@ In Cards, put Waiting on you above Answered. Open the exact current card on Home
 
 ### Offline delivery
 
-[Pending asks](canvas/Mobile-Offline.dc.html) appear in Everything and count toward the composer badge. Require a verified pairing with full access and the planned welcome capabilities `orbist-workspace-v1` and `orbist-keyed-asks-v1`. Protocol version alone cannot establish support. Hide Queue and explain why if the host lacks support or the identity cannot be verified.
+[Pending asks](canvas/Mobile-Offline.dc.html) appear in Everything and count toward the composer badge. Require a verified pairing with full access and the planned welcome capabilities `orbist-workspace-v1` and `orbist-keyed-asks-v1`. The authenticated welcome also identifies the pairing with an opaque `orbistPairingId` that changes on re-pair. Protocol version alone cannot establish support. Hide Queue and explain why if the host lacks support or the identity cannot be verified.
 
 - Queue requires an explicit tap. Save only text, leaving photos intact in the draft. Drain queued entries in order on a verified reconnect to the original computer, with the original phone identity, project and key. Ordinary drafts stay unsent.
 - Only an uncertain delivery can offer Retry, online and with the same key. Confirm before removing one locally. “Discard this entry locally? Work may already have started.”

@@ -39,11 +39,17 @@ pub enum Action {
         worker: NodeKey,
         mode: Participation,
     },
+    Cancel {
+        id: String,
+    },
+    Stop {
+        attempt: AttemptRef,
+    },
     StopTree {
-        task: String,
+        attempt: AttemptRef,
     },
     PreviewMove {
-        task: String,
+        attempt: AttemptRef,
         worker: NodeKey,
     },
     ConfirmMove {
@@ -84,6 +90,9 @@ pub struct Worker {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attempt {
     pub id: AttemptRef,
+    pub project: u64,
+    pub active: bool,
+    pub movable: bool,
     pub worker: NodeKey,
     pub state: String,
     pub reason: String,

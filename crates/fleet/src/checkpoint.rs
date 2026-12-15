@@ -1,3 +1,5 @@
+pub mod handoff;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs, io,

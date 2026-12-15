@@ -1,11 +1,15 @@
 use ring::digest::{SHA256, digest};
+use ring::rand::{SecureRandom, SystemRandom};
 use serde::{Deserialize, Serialize};
+use std::fmt::Write as _;
 use std::time::{Duration, SystemTime};
 
 mod validate;
 pub use validate::{LinkPaths, SensitivePathPolicy, escapes, safe_path};
 mod receipt;
 pub use receipt::{Phase, Receipt};
+mod staging;
+pub use staging::{DiskStaging, staging_root, sweep_expired};
 #[cfg(test)]
 mod tests;
 
@@ -14,17 +18,50 @@ pub const HANDOFF_CHUNK_BYTES: usize = 512 * 1024;
 pub const HANDOFF_STAGING_TTL: Duration = Duration::from_secs(15 * 60);
 pub const MAX_TRANSCRIPT_LINES: usize = 1000;
 pub const MAX_TRANSCRIPT_BYTES: usize = 512 * 1024;
+pub const MAX_DESTINATION_HAVES: usize = 32;
+pub const MAX_HANDOFF_COMMITS: usize = 2000;
+pub const MANIFEST_VERSION: u32 = 1;
 const MAX_PREREQUISITES: usize = 64;
-const MANIFEST_VERSION: u32 = 1;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum HandoffRefusal {
-    InvalidHandoff,
+    NoCommonAncestor,
     PackTooLarge,
     ChecksumMismatch,
+    SymlinkEscape,
+    SensitivePathBlocked,
+    DestinationDirty,
+    FilteredContent,
+    UnsupportedWorkspace,
+    InvalidHandoff,
     StagingExpired,
+    WorkspaceBusy,
     KeyConflict,
+    Failed,
 }
+
+impl HandoffRefusal {
+    #[must_use]
+    pub fn code(self) -> &'static str {
+        match self {
+            Self::NoCommonAncestor => "no_common_ancestor",
+            Self::PackTooLarge => "pack_too_large",
+            Self::ChecksumMismatch => "checksum_mismatch",
+            Self::SymlinkEscape => "symlink_escape",
+            Self::SensitivePathBlocked => "sensitive_path_blocked",
+            Self::DestinationDirty => "destination_dirty",
+            Self::FilteredContent => "filtered_content",
+            Self::UnsupportedWorkspace => "unsupported_workspace",
+            Self::InvalidHandoff => "invalid_handoff",
+            Self::StagingExpired => "staging_expired",
+            Self::WorkspaceBusy => "workspace_busy",
+            Self::KeyConflict => "key_conflict",
+            Self::Failed => "failed",
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct HandoffError {
     pub refusal: HandoffRefusal,
@@ -42,15 +79,18 @@ impl HandoffError {
 
 impl std::fmt::Display for HandoffError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.detail)
+        write!(f, "{}: {}", self.refusal.code(), self.detail)
     }
 }
+
 impl std::error::Error for HandoffError {}
+
 fn invalid(detail: impl Into<String>) -> HandoffError {
     HandoffError::new(HandoffRefusal::InvalidHandoff, detail)
 }
 
-fn sha256_hex(bytes: &[u8]) -> String {
+#[must_use]
+pub fn sha256_hex(bytes: &[u8]) -> String {
     const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut out = String::with_capacity(64);
     for &b in digest(&SHA256, bytes).as_ref() {
@@ -60,11 +100,37 @@ fn sha256_hex(bytes: &[u8]) -> String {
     out
 }
 
-fn hex_valid(value: &str, len: usize) -> bool {
+#[must_use]
+pub fn hex_valid(value: &str, len: usize) -> bool {
     value.len() == len
         && value
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+}
+
+pub(crate) fn is_valid_uuid(value: &str) -> bool {
+    value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
+        })
+}
+
+pub fn generate_handoff_id() -> Result<String, HandoffError> {
+    let mut bytes = [0u8; 16];
+    SystemRandom::new()
+        .fill(&mut bytes)
+        .map_err(|_| HandoffError::new(HandoffRefusal::Failed, "Cannot generate handoff id."))?;
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    let mut out = String::with_capacity(36);
+    for (idx, byte) in bytes.iter().enumerate() {
+        if matches!(idx, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        drop(write!(out, "{byte:02x}"));
+    }
+    Ok(out)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -75,6 +141,31 @@ pub struct TranscriptSlice {
 }
 
 impl TranscriptSlice {
+    #[must_use]
+    pub fn tail(lines: &[String]) -> Self {
+        let mut kept = Vec::new();
+        let mut bytes = 0usize;
+        let mut truncated = false;
+        'lines: for line in lines.iter().rev() {
+            let parts: Vec<String> = line.split('\n').map(|p| p.replace('\r', "")).collect();
+            for part in parts.into_iter().rev() {
+                if kept.len() == MAX_TRANSCRIPT_LINES
+                    || bytes + part.len() + 1 > MAX_TRANSCRIPT_BYTES
+                {
+                    truncated = true;
+                    break 'lines;
+                }
+                bytes += part.len() + 1;
+                kept.push(part);
+            }
+        }
+        kept.reverse();
+        Self {
+            lines: kept,
+            truncated,
+        }
+    }
+
     pub fn validate(&self) -> Result<(), HandoffError> {
         let bytes: usize = self.lines.iter().map(|l| l.len() + 1).sum();
         if self.lines.len() > MAX_TRANSCRIPT_LINES || bytes > MAX_TRANSCRIPT_BYTES {
@@ -98,6 +189,8 @@ pub struct HandoffManifest {
     pub object_format: String,
     pub prerequisites: Vec<String>,
     pub tip: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub staged: Option<String>,
     pub snapshot: String,
     pub source_branch: Option<String>,
     pub pack_bytes: u64,
@@ -108,12 +201,14 @@ pub struct HandoffManifest {
 }
 
 impl HandoffManifest {
+    #[must_use]
     pub fn chunk_count(&self) -> usize {
         usize::try_from(self.pack_bytes)
             .unwrap_or(usize::MAX)
             .div_ceil(HANDOFF_CHUNK_BYTES)
     }
 
+    #[must_use]
     pub fn chunk_len(&self, index: usize) -> usize {
         let total = usize::try_from(self.pack_bytes).unwrap_or(usize::MAX);
         total
@@ -135,12 +230,7 @@ impl HandoffManifest {
         if self.version != MANIFEST_VERSION {
             return bad("unsupported version");
         }
-        if self.handoff_id.len() != 36
-            || !self.handoff_id.bytes().enumerate().all(|(i, b)| match i {
-                8 | 13 | 18 | 23 => b == b'-',
-                _ => b.is_ascii_digit() || (b'a'..=b'f').contains(&b),
-            })
-        {
+        if !is_valid_uuid(&self.handoff_id) {
             return bad("handoff id");
         }
         let oid_len = match self.object_format.as_str() {
@@ -158,6 +248,7 @@ impl HandoffManifest {
             || !self.prerequisites.iter().all(|p| hex_valid(p, oid_len))
             || !hex_valid(&self.tip, oid_len)
             || !hex_valid(&self.snapshot, oid_len)
+            || self.staged.as_deref().is_some_and(|s| !hex_valid(s, oid_len))
         {
             return bad("commit ids");
         }
@@ -189,20 +280,22 @@ pub struct HandoffChunk {
 }
 
 pub struct VerifiedPack {
-    manifest: HandoffManifest,
-    bytes: Vec<u8>,
+    pub(crate) manifest: HandoffManifest,
+    pub(crate) bytes: Vec<u8>,
 }
 
 impl VerifiedPack {
+    #[must_use]
     pub fn manifest(&self) -> &HandoffManifest {
         &self.manifest
     }
 
+    #[must_use]
     pub fn bytes(&self) -> &[u8] {
         &self.bytes
     }
 
-    fn verify(&self) -> Result<(), HandoffError> {
+    pub fn verify(&self) -> Result<(), HandoffError> {
         if self.bytes.len() as u64 != self.manifest.pack_bytes
             || sha256_hex(&self.bytes) != self.manifest.pack_sha256
         {
@@ -214,7 +307,8 @@ impl VerifiedPack {
         Ok(())
     }
 }
-fn expired(created_at: SystemTime, now: SystemTime) -> bool {
+
+pub(crate) fn expired(created_at: SystemTime, now: SystemTime) -> bool {
     match now.duration_since(created_at) {
         Ok(age) => age > HANDOFF_STAGING_TTL,
         Err(ahead) => ahead.duration() > HANDOFF_STAGING_TTL,
@@ -226,6 +320,7 @@ pub struct HandoffStaging {
     created_at: SystemTime,
     chunks: Vec<Option<Vec<u8>>>,
 }
+
 impl HandoffStaging {
     pub fn open(
         manifest: HandoffManifest,
@@ -241,6 +336,7 @@ impl HandoffStaging {
         stage.live(now)?;
         Ok(stage)
     }
+
     fn live(&self, now: SystemTime) -> Result<(), HandoffError> {
         if expired(self.created_at, now) {
             return Err(HandoffError::new(
@@ -250,6 +346,7 @@ impl HandoffStaging {
         }
         Ok(())
     }
+
     pub fn accept(&mut self, chunk: HandoffChunk, now: SystemTime) -> Result<(), HandoffError> {
         self.live(now)?;
         if chunk.handoff_id != self.manifest.handoff_id {
@@ -274,17 +371,21 @@ impl HandoffStaging {
         self.chunks[index] = Some(chunk.bytes);
         Ok(())
     }
+
+    #[must_use]
     pub fn missing(&self) -> Vec<u32> {
         self.chunks
             .iter()
             .enumerate()
             .filter(|(_, chunk)| chunk.is_none())
-            .map(|(i, _)| i as u32)
+            .filter_map(|(i, _)| u32::try_from(i).ok())
             .collect()
     }
+
     pub fn finish(&self, now: SystemTime) -> Result<VerifiedPack, HandoffError> {
         self.live(now)?;
-        let mut bytes = Vec::with_capacity(self.manifest.pack_bytes as usize);
+        let capacity = usize::try_from(self.manifest.pack_bytes).unwrap_or(0);
+        let mut bytes = Vec::with_capacity(capacity);
         for chunk in &self.chunks {
             bytes.extend_from_slice(
                 chunk

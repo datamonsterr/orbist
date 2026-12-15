@@ -1,5 +1,5 @@
 pub mod backup;
-mod checkpoint;
+pub mod checkpoint;
 pub mod consensus;
 mod control;
 mod coordinator;

@@ -1,17 +1,15 @@
 # settings-devices-invite
 
 Verdict: pass
-Score: 91
+Score: 90
 Majors: 0
-Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
-Judged against design.md Settings > Devices (invite tile: QR, minutes left, addresses, Copy link Alt+C, New code Alt+N, Revoke Alt+X in lava). The board is worker-drawn.
+Judged against Set-Devices-Invite and design.md Devices (invite tile: QR, minutes left, addresses, Copy link Alt+C, New code Alt+N, Revoke Alt+X in lava).
 
-1. Previous item 1 (tile shorter than its buttons): fixed. The "Add a phone" tile grows to contain QR, title, expiry, address and all three buttons; Revoke Alt+X sits inside the bottom border. Severity: none.
-2. Previous item 2 and 6 (device menu covering the tile): fixed. The menu now sits over the topology and device rows above the tiles and no longer covers the title or expiry. Severity: none.
-3. Address 100.64.0.1:47624 and Alt keycaps are in JetBrains Mono; Revoke is lava with Alt+X; Copy link and New code are bordered with keycaps. Severity: none.
-4. Every-address listing cannot be verified because sample data has one address. Severity: none.
-5. The sibling "Add a computer" tile is stretched to the same height, matching the board. Severity: none.
-6. Menu rows carry icons where the board shows text only. Severity: minor.
-7. Extra amber stalled-move banner and Standby section are sample-state additions not on the board; icon plus text, not colour alone. Severity: minor.
-8. Page title and section spacing sit slightly lower and looser than the board; topology labels are larger. Severity: minor.
+1. Add a phone tile: QR, title, "Expires in 10 min", mono address 100.64.0.1:47624, Copy link Alt+C, New code Alt+N, lava Revoke Alt+X, all inside the tile border. Matches. Severity: none.
+2. Every-address listing cannot be verified with one sample address. Severity: none.
+3. Add a computer tile is stretched to the invite height with its content centred, as on the board. Severity: none.
+4. Personal cloud row and per-row Health links are present, matching the current design.md. Severity: none.
+5. Menu overlays the first two rows and hides their addresses; rows carry icons where the board is text only. Severity: minor.
+6. Extra stalled-move banner is a sample-state addition (icon plus text). Page spacing slightly looser; topology labels larger. Severity: minor.

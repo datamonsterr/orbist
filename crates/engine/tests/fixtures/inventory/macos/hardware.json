@@ -1,0 +1,5 @@
+{
+  "SPHardwareDataType" : [
+    { "_name" : "hardware_overview", "machine_model" : "Mac14,2", "number_processors" : "proc 8:4:4", "physical_memory" : "16 GB" }
+  ]
+}

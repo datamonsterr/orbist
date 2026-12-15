@@ -62,3 +62,36 @@ fn a_majority_may_restore_the_deposed_leader_but_an_operator_may_not() {
         Err(PromotionBlock::IneligibleCandidate)
     );
 }
+
+#[test]
+fn witness_down_needs_both_data_votes() {
+    let topology = CommittedTopology {
+        data_voters: &["a", "b"],
+        witness: Some("w"),
+        leader: "a",
+        epoch: 1,
+    };
+    for alone in [&["b"][..], &["w"][..], &[][..]] {
+        assert_eq!(
+            admit_promotion(&topology, &evidence("b", alone)),
+            Err(PromotionBlock::MajorityRequired),
+            "{alone:?}"
+        );
+    }
+    assert_eq!(
+        admit_promotion(&topology, &evidence("b", &["b", "b"])),
+        Err(PromotionBlock::InvalidVotes)
+    );
+    assert_eq!(
+        admit_promotion(&topology, &evidence("b", &["a", "b"])),
+        Ok(())
+    );
+    assert_eq!(
+        admit_promotion(&topology, &evidence("b", &["b", "w"])),
+        Ok(())
+    );
+    assert_eq!(
+        admit_promotion(&topology, &evidence("b", &["a", "w"])),
+        Err(PromotionBlock::InvalidVotes)
+    );
+}

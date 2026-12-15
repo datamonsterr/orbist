@@ -1,0 +1,34 @@
+{
+  "kind": "bug",
+  "case": "N06",
+  "journey_id": "J09",
+  "failure_class": "infra",
+  "fingerprint": "J09|checkpoint-active-work|hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+  "rotations": ["c1", "c2", "c3"],
+  "title": "J09 invokes `worker --join {pairing_token}` without starting coordinator/standby or capturing a pairing token",
+  "what_was_tested": "J09 step `checkpoint-active-work` on containers tier across rotations c1, c2, c3: running `orbist --headless worker --state /tmp/orbist-j09-worker --name {worker} --join {pairing_token} --once`.",
+  "repro": "scripts/run-round --tier containers --only J09",
+  "evidence": [
+    "round.json J09/checkpoint-active-work (c1/c3, c2/c1, c3/c2): exit 1, stderr: `malformed wire data: invalid pairing token`",
+    "journeys/J09-checkpoints-recovery.json:19-29 passes literal `{pairing_token}` without any preceding coordinator or standby setup"
+  ],
+  "root_cause": "crates/protocol/src/pairing.rs:35-41 (`PairingOffer::from_str`) and crates/headless/src/run.rs:145-146 reject literal `{pairing_token}` because scripts/run-round:656-667 never populates `pairing_token`, and journeys/J09-checkpoints-recovery.json never starts a coordinator or standby or exchanges `remote-key` pins. Step 2 (`simulate-worker-kill-and-recover`) also invokes `orbist --headless remote --state /tmp/orbist-j09-standby` (a desktop proxy command, crates/headless/src/run.rs:727) on an uninitialized standby state directory.",
+  "proposed_fix": "Update journeys/J09-checkpoints-recovery.json to exchange `remote-key` fingerprints, start background LAN coordinator and standby with mutual `--pin` and `--offer {worker}=worker`, extract `<token>` from coordinator stdout, enroll the worker with `--pin {coordinator}=<coord_fp> --join <token> --once`, and inspect standby checkpoint recovery state.",
+  "journey_fix": {
+    "file": "journeys/J09-checkpoints-recovery.json",
+    "issues": [
+      "No coordinator or standby started and no `remote-key` fingerprint exchange before `checkpoint-active-work`",
+      "Unresolved `{pairing_token}` placeholder and missing `--node lan --bind --port --pin`",
+      "Step 2 runs `orbist --headless remote` on uninitialized `/tmp/orbist-j09-standby`"
+    ],
+    "corrected_steps": [
+      "1. Run `orbist --headless remote-key --state /tmp/orbist-j09-{coord,standby,worker}` on coordinator, standby, and worker -> `<coord_fp>`, `<standby_fp>`, `<worker_fp>`",
+      "2. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j09-coord --bind <coord_ip> --port 14901 --standby {standby}=<standby_ip>:14902 --offer {worker}=worker --pin {standby}=<standby_fp> --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+      "3. On standby (background): `orbist --headless standby --node lan --name {standby} --state /tmp/orbist-j09-standby --bind <standby_ip> --port 14902 --home {coordinator}=<coord_ip>:14901 --pin {coordinator}=<coord_fp>`",
+      "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j09-worker --bind <worker_ip> --port 14903 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and `enrolled`",
+      "5. Verify standby replicated state/checkpoints and stop background coordinator and standby"
+    ]
+  },
+  "verify": "After fixing J09 and runner token capture, run `scripts/run-round --tier containers --only J09`.",
+  "needs_decision": false
+}

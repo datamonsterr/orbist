@@ -82,6 +82,28 @@ fn replica_coordinator(
         .map_err(|_| world::FAILED)
 }
 
+impl orbist_engine::execution::Authority for Sim {
+    fn identity(&self) -> &PeerIdentity {
+        self.coordinator.identity()
+    }
+
+    fn now(&self) -> Timestamp {
+        Timestamp(self.now)
+    }
+
+    fn confirms(&self, peer: &PeerIdentity) -> Result<(), Refusal> {
+        let name = &peer.device_name;
+        if self.peer(name).ok() != Some(peer)
+            || !self.world.connected(&self.home, name)
+            || !self.world.running(&self.home)
+            || !self.world.running(name)
+        {
+            return Err(Refusal::OutOfScope);
+        }
+        self.coordinator.confirms(peer)
+    }
+}
+
 impl Sim {
     #[must_use]
     pub fn new(home: &str, tailnet: &str) -> Self {
@@ -312,6 +334,21 @@ impl Sim {
             let identity = node.transport.local_identity().clone();
             node.transport = self.network.bind(identity, address);
         }
+    }
+
+    pub fn peer(&self, name: &str) -> Result<&PeerIdentity, SimError> {
+        self.nodes
+            .get(name)
+            .map(|node| node.transport.local_identity())
+            .ok_or_else(|| SimError::UnknownDevice(name.into()))
+    }
+
+    pub fn coordinator(&mut self) -> &mut Coordinator {
+        &mut self.coordinator
+    }
+
+    pub fn capabilities(&self, name: &str) -> Result<std::collections::BTreeSet<String>, SimError> {
+        Ok(self.coordinator.capabilities(&self.known_key(name)?))
     }
 
     pub fn assign(&mut self, name: &str, attempt: &AttemptRef) -> Result<(), SimError> {

@@ -11,7 +11,11 @@ fn socket(directory: &Path) -> PathBuf {
 }
 
 pub(super) async fn connect(directory: &Path) -> io::Result<UnixStream> {
-    UnixStream::connect(socket(directory)).await
+    let stream = UnixStream::connect(socket(directory)).await?;
+    if stream.peer_cred()?.uid() != UnixStream::pair()?.0.peer_cred()?.uid() {
+        return Err(io::ErrorKind::PermissionDenied.into());
+    }
+    Ok(stream)
 }
 
 pub(super) struct Listener {

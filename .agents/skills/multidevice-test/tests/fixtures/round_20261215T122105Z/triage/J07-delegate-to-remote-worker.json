@@ -1,0 +1,34 @@
+{
+  "kind": "bug",
+  "case": "N04",
+  "journey_id": "J07",
+  "failure_class": "infra",
+  "fingerprint": "J07|delegate-to-remote-worker|hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+  "rotations": ["c1", "c2", "c3"],
+  "title": "J07 invokes `worker --join {pairing_token}` without starting a coordinator or issuing a pairing offer",
+  "what_was_tested": "J07 step `delegate-to-remote-worker` on containers tier across rotations c1, c2, c3 (after `start-coordinator-mcp` passed `mcp --help`): running `orbist --headless worker --state /tmp/orbist-j07-worker --name {worker} --join {pairing_token} --once`.",
+  "repro": "scripts/run-round --tier containers --only J07",
+  "evidence": [
+    "round.json J07/start-coordinator-mcp (c1, c2, c3): passed (`orbist --headless mcp --help`)",
+    "round.json J07/delegate-to-remote-worker (c1/c3, c2/c1, c3/c2): exit 1, stderr: `malformed wire data: invalid pairing token`"
+  ],
+  "root_cause": "crates/protocol/src/pairing.rs:35-41 (`PairingOffer::from_str`) and crates/headless/src/run.rs:145-146 fail to decode literal `{pairing_token}` because journeys/J07-orchestrate-delegate.json only ran `mcp --help` in step 1, never started a coordinator or exchanged `remote-key` pins, and scripts/run-round:656-667 never populates `{pairing_token}`. Step 3 (`interrupt-and-resume`) also attempts to reuse the same single-use `{pairing_token}`.",
+  "proposed_fix": "Update journeys/J07-orchestrate-delegate.json to exchange `remote-key` fingerprints, start a background LAN coordinator with `--offer`/`--pin`, extract `<token>` from `offer {worker} <token>`, enroll the worker once, then exercise MCP (`orbist --headless mcp --state /tmp/orbist-j07-coord --agent <task>`) and worker reconnect without reusing a spent single-use offer.",
+  "journey_fix": {
+    "file": "journeys/J07-orchestrate-delegate.json",
+    "issues": [
+      "Step 1 only runs `mcp --help`; no coordinator is started and no `remote-key` fingerprints are exchanged",
+      "Unresolved `{pairing_token}` placeholder and missing `--node lan --bind --port --pin`",
+      "Step 3 repeats `--join {pairing_token}` which would fail single-use token enforcement even with a real token"
+    ],
+    "corrected_steps": [
+      "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j07-coord` -> `<coord_fp>`",
+      "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j07-worker` -> `<worker_fp>`",
+      "3. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j07-coord --bind <coord_ip> --port 14701 --offer {worker}=worker --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+      "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j07-worker --bind <worker_ip> --port 14702 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and `enrolled`",
+      "5. On coordinator: verify `orbist --headless mcp --state /tmp/orbist-j07-coord --agent j07-task` over stdio (or `--help` smoke check) and stop background coordinator"
+    ]
+  },
+  "verify": "After fixing J07 and runner token capture, run `scripts/run-round --tier containers --only J07`.",
+  "needs_decision": false
+}

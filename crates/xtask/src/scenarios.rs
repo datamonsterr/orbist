@@ -11,6 +11,7 @@ use super::read_text;
 
 #[derive(Default)]
 struct Counts {
+    planned: bool,
     active: usize,
     pending: usize,
     gated: usize,
@@ -22,6 +23,8 @@ struct Row<'a> {
     id: &'a str,
     layer: &'a str,
     test: &'a str,
+    planned: bool,
+    pending: bool,
 }
 
 impl Row<'_> {
@@ -44,11 +47,31 @@ pub(super) fn check(root: &Path, require_all: bool, no_pending: bool) -> Result<
     let mut complete = true;
     let mut tests = BTreeMap::new();
     let mut references = BTreeSet::new();
+    let mut ids = BTreeSet::new();
     let mut optional_missing = 0;
     for document in files_with_extension(&root.join("docs/edge-cases"), "md")? {
         let source = read_text(&document)?;
         for row in test_cells(&source) {
             let location = format!("{}:{}", relative_path(root, &document).display(), row.line);
+            if !row.id.is_empty() && !ids.insert(row.id.to_owned()) {
+                eprintln!("{location}: duplicate row {}", row.id);
+                complete = false;
+            }
+            if no_pending && row.pending {
+                eprintln!("{location}: {} pending", row.id);
+                complete = false;
+            }
+            let case = row.id.split('-').next().unwrap_or_default();
+            if row.planned {
+                if row.pending
+                    && row.layer == "scenario"
+                    && test_reference(row.test).is_some()
+                    && let Some(counts) = cases.get_mut(case)
+                {
+                    counts.planned = true;
+                }
+                continue;
+            }
             let result = verify_test(root, &document, &row, &mut tests);
             if !row.required() {
                 if let Err(error) = result {
@@ -60,7 +83,6 @@ pub(super) fn check(root: &Path, require_all: bool, no_pending: bool) -> Result<
                 }
                 continue;
             }
-            let case = row.id.split('-').next().unwrap_or_default();
             let counts = cases
                 .get_mut(case)
                 .ok_or_else(|| format!("{location}: unknown case {}", row.id))?;
@@ -94,7 +116,7 @@ pub(super) fn check(root: &Path, require_all: bool, no_pending: bool) -> Result<
             "{case}: written={written} passing-active={} pending-ignored={} tailnet-gated={}",
             counts.active, counts.pending, counts.gated
         );
-        if counts.active + counts.pending == 0 {
+        if counts.active + counts.pending == 0 && !counts.planned {
             eprintln!("{case}: missing scenario test");
             complete = false;
         }
@@ -178,13 +200,15 @@ fn test_cells(source: &str) -> impl Iterator<Item = Row<'_>> {
             columns = None;
             return None;
         };
-        if let Some((id, layer, test)) = columns {
+        if let Some((id, layer, test, status, planned)) = columns {
             let value = |column: usize| cells.get(column).copied().unwrap_or_default();
             return Some(Row {
                 line: index + 1,
                 id: value(id),
                 layer: value(layer),
                 test: value(test),
+                pending: value(status).eq_ignore_ascii_case("pending"),
+                planned,
             });
         }
         if cells
@@ -194,11 +218,14 @@ fn test_cells(source: &str) -> impl Iterator<Item = Row<'_>> {
             columns = header.take();
         } else {
             let column = |key: &str| cells.iter().position(|cell| cell.eq_ignore_ascii_case(key));
-            header = column("test").map(|test| {
+            let test = column("test");
+            header = test.or_else(|| column("planned test")).map(|target| {
                 (
                     column("id").unwrap_or(usize::MAX),
                     column("layer").unwrap_or(usize::MAX),
-                    test,
+                    target,
+                    column("status").unwrap_or(usize::MAX),
+                    test.is_none(),
                 )
             });
         }
@@ -380,7 +407,11 @@ pub(super) fn engine_plan(root: &Path) -> Result<bool, String> {
     }
     let cases: BTreeMap<_, _> = sources
         .iter()
-        .flat_map(|(document, source)| test_cells(source).map(move |row| (row.id, (document, row))))
+        .flat_map(|(document, source)| {
+            test_cells(source)
+                .filter(|row| !row.planned)
+                .map(move |row| (row.id, (document, row)))
+        })
         .collect();
     let mut tests = BTreeMap::new();
     let mut failures = 0;
@@ -564,7 +595,9 @@ mod tests {
                 line: 3,
                 id: "I01-E01",
                 layer: "scenario",
-                test: ""
+                test: "",
+                pending: false,
+                planned: false,
             }
         );
         assert!(rows[0].required());

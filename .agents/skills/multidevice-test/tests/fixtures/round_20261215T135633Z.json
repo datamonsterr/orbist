@@ -1,0 +1,70 @@
+{
+  "round_id": "20261215T135633Z",
+  "findings": [
+    {
+      "kind": "bug",
+      "case": "N08",
+      "title": "Support orbist --version after installation (#22, fixed by PR #19)",
+      "journey_id": "J01",
+      "duplicate_of": 22,
+      "evidence": [
+        "excerpt 0"
+      ]
+    },
+    {
+      "kind": "ux",
+      "case": "UX",
+      "title": "Headless binary name differs from CLI reference",
+      "goal": "connect-three",
+      "journey_id": "EXPLORE-connect-three",
+      "duplicate_of": 24,
+      "evidence": [
+        "excerpt 2"
+      ]
+    },
+    {
+      "kind": "ux",
+      "case": "UX",
+      "title": "No CLI pairing example",
+      "goal": "offline-visibility",
+      "journey_id": "EXPLORE-offline-visibility",
+      "duplicate_of": 27,
+      "evidence": [
+        "excerpt 5"
+      ]
+    },
+    {
+      "kind": "ux",
+      "case": "UX",
+      "title": "No fleet status command in help",
+      "goal": "offline-visibility",
+      "journey_id": "EXPLORE-offline-visibility",
+      "duplicate_of": 26,
+      "evidence": [
+        "excerpt 7"
+      ]
+    },
+    {
+      "kind": "ux",
+      "case": "UX",
+      "title": "No CLI pairing example",
+      "goal": "revoke-rejoin",
+      "journey_id": "EXPLORE-revoke-rejoin",
+      "duplicate_of": 27,
+      "evidence": [
+        "excerpt 8"
+      ]
+    },
+    {
+      "kind": "ux",
+      "case": "UX",
+      "title": "No CLI pairing example",
+      "goal": "run-remote-task",
+      "journey_id": "EXPLORE-run-remote-task",
+      "duplicate_of": 27,
+      "evidence": [
+        "excerpt 12"
+      ]
+    }
+  ]
+}

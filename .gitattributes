@@ -11,3 +11,4 @@ android/app/src/main/res/values*/colors.xml linguist-generated
 android/app/src/main/res/xml/locales_config.xml linguist-generated
 android/app/src/main/assets/cards/** linguist-generated
 android/app/src/main/assets/licenses/tailscale-NOTICE.txt linguist-generated
+crates/engine/tests/fixtures/inventory/** -text -whitespace

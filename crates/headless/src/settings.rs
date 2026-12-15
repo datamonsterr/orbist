@@ -28,6 +28,11 @@ fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
         .records(decode(Value::String(scope))?)
         .map_err(text)?
         .iter()
+        .filter(|record| {
+            ![crate::service::cloud::PREFIX, "health/", "setup/session/"]
+                .iter()
+                .any(|prefix| record.key.starts_with(prefix))
+        })
         .map(serde_json::to_value)
         .collect::<Result<_, _>>()
         .map_err(text)?;
@@ -115,6 +120,9 @@ fn follow(home: &mut Coordinator, target: NavigationTarget, task: &str, notice: 
 
 pub(crate) fn answer(home: &mut Coordinator, request: LocalRequest) -> LocalReply {
     let done = match request {
+        LocalRequest::ReadSystem1 { .. } | LocalRequest::EditSystem1 { .. } => {
+            return crate::system1::settings(home, &request);
+        }
         LocalRequest::Records { scope } => {
             return records(home, scope).unwrap_or_else(|reason| LocalReply::Refused { reason });
         }

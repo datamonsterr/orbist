@@ -5,7 +5,9 @@ use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
-use orbist_protocol::{AccountAction, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit};
+use orbist_protocol::{
+    AccountAction, LocalReply, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit,
+};
 use orbist_store::{Record, Scope};
 use secrecy::SecretString;
 use serde::Deserialize;
@@ -17,12 +19,13 @@ use crate::flows::{
 };
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
-    IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend,
-    ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings,
-    ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
-    SecretBoard, SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, Turn, UsageBoard,
-    UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration,
+    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot,
+    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
+    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
+    System1Snapshot, System1Usage, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource,
+    WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -178,7 +181,10 @@ impl Home {
                 .filter(|slot| slot.name != MATE_SLOT)
                 .nth(index),
             ModelSlot::Mate => slots.iter().find(|slot| slot.name == MATE_SLOT),
-            ModelSlot::Task(_) | ModelSlot::Decisions | ModelSlot::Image => None,
+            ModelSlot::Decisions => slots
+                .iter()
+                .find(|slot| slot.name.eq_ignore_ascii_case("decisions")),
+            ModelSlot::Task(_) | ModelSlot::Image => None,
         };
         if let Some(chosen) = chosen {
             let mut model = chosen.model.clone();
@@ -425,6 +431,86 @@ impl Home {
 }
 
 impl DeviceSource for Home {
+    fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView> {
+        self.link.mirror().view.as_ref()?.cloud.as_deref().cloned()
+    }
+
+    fn cloud_details(&self) -> crate::cloud::Details {
+        use orbist_protocol::cloud::{Id, ProviderKind, Resource};
+        let Some(view) = self.cloud() else {
+            return crate::cloud::Details::default();
+        };
+        let mut details = crate::cloud::Details {
+            devices: vec![(self.computer.clone(), Id::default())],
+            ..crate::cloud::Details::default()
+        };
+        details.devices.extend(
+            view.device_names
+                .into_iter()
+                .filter(|(id, name)| *id != Id::default() && name != &self.computer)
+                .map(|(id, name)| (name, id)),
+        );
+        if view.routes.primary.kind == ProviderKind::OrbistManaged {
+            let workspaces = std::iter::once(view.workspace)
+                .chain(
+                    view.identity
+                        .locked
+                        .into_iter()
+                        .filter(|id| *id != view.workspace),
+                )
+                .map(|id| {
+                    tr!(
+                        "Workspace #{id}",
+                        id = serde_json::to_string(&id).unwrap_or_default()
+                    )
+                })
+                .collect();
+            let (phones, computers): (Vec<_>, Vec<_>) = self
+                .devices()
+                .devices
+                .into_iter()
+                .partition(|device| device.phone);
+            details.lists = vec![
+                (Resource::Workspaces, workspaces),
+                (
+                    Resource::Computers,
+                    computers.into_iter().map(|device| device.name).collect(),
+                ),
+                (
+                    Resource::Phones,
+                    phones.into_iter().map(|device| device.name).collect(),
+                ),
+            ];
+        }
+        details
+    }
+
+    fn cloud_request(&self, request: LocalRequest) -> Result<LocalReply, String> {
+        if !request.is_cloud() {
+            return Err(tr!("The Orbist service sent an unexpected reply").to_owned());
+        }
+        let request = match request {
+            LocalRequest::CloudStatus(_)
+            | LocalRequest::PlanCloud(_)
+            | LocalRequest::DeviceHealth(_)
+            | LocalRequest::DeviceHistory(_)
+            | LocalRequest::PreviewRestore(_) => request,
+            _ => {
+                let now = std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_err(|error| error.to_string())?;
+                let mut next = self.requests.borrow_mut();
+                *next += 1;
+                request.keyed(format!(
+                    "cloud-{}-{}-{next}",
+                    std::process::id(),
+                    now.as_nanos()
+                ))
+            }
+        };
+        self.link.request(request)
+    }
+
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, allow: bool) {
         report(
             self.send(&LocalRequest::DecideDesktop {
@@ -531,14 +617,157 @@ impl DeviceSource for Home {
     fn end_connection(&self, _address: &str) {}
 }
 
+const fn decision_target(target: orbist_system1::Target) -> DecisionTarget {
+    match target {
+        orbist_system1::Target::CloudflareClef => DecisionTarget::Clef,
+        orbist_system1::Target::CloudflareClairic => DecisionTarget::Clairic,
+        orbist_system1::Target::OpenRouterJev => DecisionTarget::Jev,
+        orbist_system1::Target::GoogleGeminiDecision1 => DecisionTarget::Gemini,
+        orbist_system1::Target::CheapestSlotted => DecisionTarget::CheapestSlotted,
+    }
+}
+
+const fn system1_target(target: DecisionTarget) -> orbist_system1::Target {
+    match target {
+        DecisionTarget::Clef => orbist_system1::Target::CloudflareClef,
+        DecisionTarget::Clairic => orbist_system1::Target::CloudflareClairic,
+        DecisionTarget::Jev => orbist_system1::Target::OpenRouterJev,
+        DecisionTarget::Gemini => orbist_system1::Target::GoogleGeminiDecision1,
+        DecisionTarget::CheapestSlotted => orbist_system1::Target::CheapestSlotted,
+    }
+}
+
+fn system1_config(config: &orbist_system1::Config) -> System1Config {
+    System1Config {
+        chain: config.chain.iter().copied().map(decision_target).collect(),
+        skills: config.skills,
+        compress: config.compress,
+        prune: config.prune,
+        terse: config.terse,
+        standalone: config.standalone,
+    }
+}
+
+fn hook_label(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    if lower.contains("claude") {
+        Some("Claude")
+    } else if lower.contains("codex") {
+        Some("Codex")
+    } else if lower.contains("opencode") {
+        Some("OpenCode")
+    } else {
+        None
+    }
+}
+
+impl Home {
+    fn machine_hooks(&self, machine: &str) -> Vec<String> {
+        let mut hooks = Vec::new();
+        let mirror = self.link.mirror();
+        if let Some(view) = &mirror.view
+            && let Some(found) = view.machines.iter().find(|item| item.name == machine)
+        {
+            for driver in &found.drivers {
+                if let Some(name) = hook_label(driver)
+                    && !hooks.iter().any(|known| known == name)
+                {
+                    hooks.push(name.to_owned());
+                }
+            }
+        }
+        hooks
+    }
+
+    fn system1_snapshot(&self) -> Option<System1Snapshot> {
+        let snapshot = self.link.mirror().system1.clone()?;
+        let (machine, project) = match snapshot.scope {
+            orbist_system1::Scope::Computer { machine } => (machine, None),
+            orbist_system1::Scope::Project { machine, project } => {
+                let display = project
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|id| {
+                        self.listed_projects()
+                            .into_iter()
+                            .find(|saved| saved.id.0 == id)
+                            .map(|saved| saved.settings.name)
+                    })
+                    .unwrap_or(project);
+                (machine, Some(display))
+            }
+        };
+        let pending = (snapshot.revision != snapshot.applied_revision)
+            .then(|| {
+                orbist_system1::resolve(&snapshot.effective, &snapshot.overrides)
+                    .ok()
+                    .map(|config| system1_config(&config))
+            })
+            .flatten();
+        let hooks = self.machine_hooks(&machine);
+        Some(System1Snapshot {
+            machine,
+            project,
+            revision: snapshot.revision,
+            applied_revision: snapshot.applied_revision,
+            effective: system1_config(&snapshot.effective),
+            pending,
+            hooks,
+            outage: false,
+        })
+    }
+}
+
 impl ModelSource for Home {
+    fn edit_system1(&self, config: &System1Config) {
+        let Some(snapshot) = self.link.mirror().system1.clone() else {
+            return;
+        };
+        let mut overrides = snapshot.overrides;
+        let Ok(previous) = orbist_system1::resolve(&snapshot.effective, &overrides) else {
+            return;
+        };
+        let previous = system1_config(&previous);
+        if config.chain != previous.chain {
+            overrides.chain = Some(config.chain.iter().copied().map(system1_target).collect());
+        }
+        for (current, next, value) in [
+            (previous.skills, config.skills, &mut overrides.skills),
+            (previous.compress, config.compress, &mut overrides.compress),
+            (previous.prune, config.prune, &mut overrides.prune),
+            (previous.terse, config.terse, &mut overrides.terse),
+            (
+                previous.standalone,
+                config.standalone,
+                &mut overrides.standalone,
+            ),
+        ] {
+            if current != next {
+                *value = Some(next);
+            }
+        }
+        report(
+            self.link.edit_system1(LocalRequest::EditSystem1 {
+                scope: snapshot.scope,
+                revision: snapshot.revision,
+                computer_revision: snapshot.computer_revision,
+                overrides,
+            }),
+            "save the decision settings",
+        );
+    }
+
     fn models(&self) -> ModelBoard {
         let prefs = self.prefs.borrow();
         let (routing_mode, summarize, reporting) =
             (prefs.routing_mode, prefs.summarize, prefs.reporting);
         drop(prefs);
-        let levels = self
-            .slots()
+        let slots = self.slots();
+        let decisions = slots
+            .iter()
+            .find(|slot| slot.name.eq_ignore_ascii_case("decisions"))
+            .map_or_else(String::new, |slot| slot.model.name.clone());
+        let levels = slots
             .into_iter()
             .filter(|slot| slot.name != MATE_SLOT)
             .map(|slot| Level {
@@ -549,8 +778,9 @@ impl ModelSource for Home {
             })
             .collect();
         ModelBoard {
+            system1: self.system1_snapshot(),
             levels,
-            decisions: String::new(),
+            decisions,
             decisions_uses: String::new(),
             web_search: String::new(),
             image: String::new(),
@@ -700,6 +930,78 @@ fn grouped(spends: &[(String, u64)]) -> Vec<(String, u64)> {
     totals
 }
 
+fn push_unique(hooks: &mut Vec<String>, name: &str) {
+    if !hooks.iter().any(|known| known == name) {
+        hooks.push(name.to_owned());
+    }
+}
+
+fn slice_hooks(slice: &execution::System1Slice, providers: &[desktop::Account]) -> Vec<String> {
+    if slice.source == execution::Source::Managed {
+        return Vec::new();
+    }
+    let mut hooks = Vec::new();
+    for feature in slice.feature.split('+') {
+        if let Some(name) = hook_label(feature) {
+            push_unique(&mut hooks, name);
+        }
+    }
+    if let Some(name) = hook_label(&slice.account) {
+        push_unique(&mut hooks, name);
+    }
+    if hooks.is_empty()
+        && let Some(account) = providers
+            .iter()
+            .find(|known| known.sign_in.identity == slice.account)
+    {
+        push_unique(&mut hooks, &format!("{:?}", account.sign_in.harness));
+    }
+    if hooks.is_empty() {
+        push_unique(
+            &mut hooks,
+            match slice.source {
+                execution::Source::Proxy => "MCP proxy",
+                execution::Source::Hook => "CLI",
+                execution::Source::Managed => "",
+            },
+        );
+    }
+    hooks
+}
+
+impl Home {
+    fn system1_savings(
+        &self,
+        since: u64,
+        chosen: Option<(NavigationTarget, &str)>,
+        providers: &[desktop::Account],
+    ) -> Vec<System1Usage> {
+        let keep = |op: &execution::Operation| match chosen {
+            None => true,
+            Some((NavigationTarget::Global, _)) => op.project == "global",
+            Some((NavigationTarget::Project(id), name)) => {
+                op.project == id.0.to_string() || op.project == name
+            }
+        };
+        let slices = execution::system1_breakdown(
+            &self.link.records(),
+            since.saturating_mul(DAY)..u64::MAX,
+            keep,
+        );
+        report(slices, "read System 1 savings")
+            .into_iter()
+            .map(|(slice, totals)| System1Usage {
+                hooks: slice_hooks(&slice, providers),
+                before: totals.before,
+                after: totals.after,
+                input: totals.input,
+                output: totals.output,
+                usd_micros: totals.usd_micros,
+            })
+            .collect()
+    }
+}
+
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         let providers = self.accounts();
@@ -713,11 +1015,14 @@ impl UsageSource for Home {
         let targets = self.targets();
         let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
-        let chosen = work
-            .checked_sub(1)
-            .and_then(|index| targets.get(index))
-            .map(|(name, _)| name);
+        let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
+        let chosen = chosen_entry.map(|(name, _)| name);
         let since = today().saturating_sub(u64::from(days.max(1)) - 1);
+        let savings = self.system1_savings(
+            since,
+            chosen_entry.map(|(name, target)| (*target, name.as_str())),
+            &providers,
+        );
         let spends: Vec<_> = spends
             .into_iter()
             .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
@@ -742,6 +1047,7 @@ impl UsageSource for Home {
         let most = accounts.first().map_or(0, |(_, cost)| *cost);
         let charged = by(&|spend| spend.charge.clone()).len();
         UsageBoard {
+            savings,
             days,
             total: used.amount(),
             per_day: used.split(u64::from(days)).amount(),

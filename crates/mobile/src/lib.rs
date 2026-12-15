@@ -1,5 +1,6 @@
 #[cfg(unix)]
 mod companion;
+pub mod outbox;
 pub mod tls;
 mod transport;
 

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 85
 Majors: 0
-Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
 1. Figure (Viz Options compare, decision with option map): labelled dots on a grid with axis names, SQLite lit in accent with mono readout, readable without colour. The board shows bar rows A/B/C; the capture is a 2-axis plot. Minor.
 2. Options (design.md Cards and notes: Ctrl+1..3 pick, Enter go): three rows with keycaps and a trait each, selected row outlined in accent. None.

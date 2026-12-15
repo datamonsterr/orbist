@@ -1,13 +1,16 @@
 # settings-devices
 
 Verdict: pass
-Score: 87
+Score: 88
 Majors: 0
-Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
-1. Top of page: an extra amber "Move to home-server: sending files, 60%, stalled" banner with Retry the move under the update banner; icon plus text, not colour alone. Not on the board, sample-state addition. Severity: minor.
-2. Your first mates: agent-mark glyphs with a mono subtitle, where the board uses a box glyph. Severity: minor.
-3. Topology figure: centre this computer, spokes, dashed laptop link, Updating 42% ring in ember, device rows with Up to date and ember Updating 42%, and the open menu with lava Remove match Set-Devices and design.md Devices. Figure labels are larger than the board. Severity: minor.
-4. Device menu rows carry icons; the board shows text only. Severity: minor.
-5. Add a computer and Add a phone tiles, Connections from other devices, Tailscale on this computer match. The Tailscale dot is ice-cyan where the board dot is grey; an extra Standby section starts at the bottom edge, a sample-state addition. Severity: minor.
-6. Page title and section spacing sit a little lower and looser than the board. Typography (Space Grotesk words, JetBrains Mono addresses and statuses), sentence case, hairlines and the single accent tab all hold. Severity: minor.
+Judged against Set-Devices and design.md Settings > Devices (topology figure, actions behind the three-dot menu, add tiles, Personal cloud opens from here, select a computer for health and history). Previous verdict items 1 to 6 re-checked; none became a blocker or major.
+
+1. Personal cloud row under the banners: title, "Local · No confirmed copy" in Space Grotesk, Open with chevron. Matches design.md "Personal cloud" (current primary and last confirmed sync; opens from Devices). Not on the older board. Severity: none.
+2. Device rows: every computer row carries a "Health" link with chevron before the address, the entry to health and history. Matches the Devices row ("Select a computer for health and history"). The phone row correctly has no Health. Severity: none.
+3. Device menu (Update app, Restart Orbist, Rename, Change address, lava Remove) is open over the first two rows and hides their address and status, and it is anchored by the iPhone node rather than a row's three-dot control; the board anchors it under the home-server row. Severity: minor.
+4. Menu rows carry icons; the board shows text only. Severity: minor.
+5. Extra amber "Move to home-server: sending files, 60%, stalled" banner with Retry the move (icon plus text) is a sample-state addition. Severity: minor.
+6. First mates use agent-mark glyphs; the board uses a box glyph. Topology labels are larger than the board; the iPhone label is hidden under the menu. Page title and sections sit slightly lower and looser. Severity: minor.
+7. Add a computer and Add a phone tiles, Connections from other devices, Tailscale section; tokens, hairlines, sentence case and single accent tab hold. Severity: none.

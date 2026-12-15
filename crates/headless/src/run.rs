@@ -100,6 +100,7 @@ pub(crate) async fn run(
     cli: Cli,
     service_prefix: &[&str],
     restart: Restart,
+    open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
     let (node, task) = match cli.command {
         Command::ServiceUnit {
@@ -146,7 +147,7 @@ pub(crate) async fn run(
             (node, Task::Work { offer, once })
         }
     };
-    start_node(node, task, service_prefix, restart).await
+    start_node(node, task, service_prefix, restart, open_cloud).await
 }
 
 async fn start_node(
@@ -154,6 +155,7 @@ async fn start_node(
     mut task: Task,
     service_prefix: &[&str],
     restart: Restart,
+    open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
     let (role, default_port) = match task {
         Task::Coordinate { .. } => ("coordinator", DEFAULT_PORT),
@@ -169,6 +171,7 @@ async fn start_node(
             Programs::confined(root.as_os_str(), root)
         });
     let agents = Agents {
+        open_cloud,
         programs,
         actions: actions(service_prefix, &directory)?,
         updater,
@@ -574,7 +577,10 @@ where
         others,
         declared,
     } = cluster;
-    confirm_authority(&replica, remotes(&relay, &transport, &others)).await?;
+    tokio::select! {
+        confirmed = confirm_authority(&replica, remotes(&relay, &transport, &others)) => confirmed?,
+        () = serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others)) => return Ok(()),
+    }
     if let Some(updater) = agents.updater.clone() {
         rollouts(updater, &transport, &relay, &replica, &others);
     }
@@ -634,7 +640,7 @@ async fn elected(replica: &Link, calls: &mut tokio::sync::mpsc::Receiver<local::
         }
         tokio::select! {
             () = tokio::time::sleep(ELECTION_POLL) => {}
-            Some((_, reply)) = calls.recv() => {
+            Some((_, reply, _)) = calls.recv() => {
                 let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
                 reply.send(LocalReply::Refused { reason }).ok();
             }
@@ -682,6 +688,7 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
 
 #[derive(Clone)]
 struct Agents {
+    open_cloud: crate::OpenCloud,
     programs: Programs,
     actions: ToolServer,
     updater: Option<Arc<Updater>>,
@@ -770,6 +777,7 @@ async fn coordinate<T: Transport>(
         agents.programs,
         agents.actions,
         batch,
+        (agents.open_cloud)(directory)?,
     )?;
     let (callers, mut calls) = local::listen(directory, service.views())?;
     let desktops = remote::Gate {
@@ -814,7 +822,7 @@ async fn coordinate<T: Transport>(
                 job(&mut coordinator, &mut service);
                 service.advance(&mut coordinator);
             }
-            Some((request, reply)) = calls.recv() => {
+            Some((request, reply, caller)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {
                     reply.send(LocalReply::Done).ok();
                     return Ok(());
@@ -829,7 +837,7 @@ async fn coordinate<T: Transport>(
                 if let Err(error) = reached.await {
                     eprintln!("remote: cannot listen: {error}");
                 }
-                service.handle(&mut coordinator, request, reply);
+                service.handle_as(&mut coordinator, request, reply, &caller);
                 continue;
             }
             Some(report) = reports.recv() => service.take(&mut coordinator, report),

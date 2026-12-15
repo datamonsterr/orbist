@@ -8,6 +8,10 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
+orbist-cloud = { path = "../cloud" }
+aws-lc-rs = "1"
+base64 = "0.22"
+orbist-system1 = { path = "../system1" }
 aho-corasick = "1"
 flate2 = "1"
 fs4 = "1.1.1"
@@ -35,9 +39,12 @@ zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 rustix = { version = "1", features = ["fs"] }
 
 [dev-dependencies]
+orbist-cloud = { path = "../cloud", features = ["legacy-fixtures"] }
 flate2 = "1"
 minisign = "0.11"
 orbist-net = { path = "../net" }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
 sha2 = "0.11"
 tar = "0.4"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }

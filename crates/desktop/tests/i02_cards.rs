@@ -548,10 +548,11 @@ fn the_card_list_shows_each_row_age(cx: &mut TestAppContext) {
 }
 
 #[gpui::test]
-fn first_run_keeps_the_top_bar_and_the_status_bar(cx: &mut TestAppContext) {
+fn first_run_is_a_standalone_step_without_workspace_chrome(cx: &mut TestAppContext) {
     let (_, cx) = open(cx, FixtureWorkspace::first_run());
-    assert!(seen(cx, "Add project"));
-    assert!(seen(cx, "Computer this computer"));
+    assert!(seen(cx, "Continue with GitHub"));
+    assert!(!seen(cx, "Add project"));
+    assert!(!seen(cx, "Computer this computer"));
 }
 
 #[gpui::test]

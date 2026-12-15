@@ -27,11 +27,23 @@ On the configured Linux workstation, Cargo uses separate targets and a shared sc
 
 Target half the elapsed time from instruction to merge. Run `scripts/pr-cycle PR=UTC_ISO_TIMESTAMP ...` with PR numbers and recorded starts for each cohort. Compare mean totals for completed PRs of the same scope, including all wait time. Report open PRs separately.
 
+## CI workflow
+
+[CI](../.github/workflows/ci.yml) checks scripts, formatting, Rust comments, scenario references, spec references and visual verdicts first. Missing test references fail `scenarios --require-all` before platform jobs start. Pending rows allow platform tests to run but fail `--no-pending` in the full Linux `scripts/check`. The `check` aggregate blocks merging if Linux fails.
+
+For PRs and main pushes limited to `docs/`, `site/` or root Markdown files, the required `check` job accepts skips for macOS, Windows, release-boundary and model-sweep. Tags, manual runs and unknown bases require all four. Linux and license checks always remain required.
+
 ## Desktop
 
 `cargo run -p orbist-desktop` opens the native shell over fixture data.
 Use `cargo xtask snapshot [STATE ...]` for focused iteration. Before UI handoff, capture full evidence with `cargo xtask snapshot`, which renders every state in [visual-states.toml](../design/gpui-redesign/visual-states.toml) offscreen to `target/visual/<state>.png` and its canvas boards to `<state>.reference.png`.
 It needs a GPU adapter and Chromium; set `CHROMIUM` to use another browser binary.
+
+### Personal cloud
+
+The desktop reads the optional cloud view from the local service. An older home can omit this view. The default service starts on Local without account credentials. A host with configured providers can call [`start_with_cloud`](../crates/headless/src/lib.rs) and supply a factory that opens [`CloudRuntime`](../crates/headless/src/service/cloud.rs) for its state directory. Supply only resources authorized for that workspace. Reopen durable stores on restart and keep unlocked proof material in the host process. Unconfigured services refuse operations that need external authorization.
+
+[Live desktop tests](../crates/desktop/tests/live_cloud.rs) show how to supply a verified copy or a deterministic identity client to an embedded home. The four visual states are `sign-in`, `settings-personal-cloud`, `settings-device-health` and `card-machine-setup`.
 
 ## Agent launches in tests
 

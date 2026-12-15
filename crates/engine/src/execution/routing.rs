@@ -376,12 +376,21 @@ pub fn report_telemetry(
         store(journal, doubt_key(node), &doubt)?;
         return Err(Blocked::Distrusted(doubt));
     }
-    journal
-        .record(&[
-            journal::put(telemetry_key(node), &report.telemetry)?,
-            journal::delete(doubt_key(node)),
-        ])
-        .map_err(Into::into)
+    journal.record(&[
+        journal::put(telemetry_key(node), &report.telemetry)?,
+        journal::delete(doubt_key(node)),
+    ])?;
+    if let Some(name) = home.member_name(node) {
+        let capacity = capacity(journal, name)?;
+        if let Some(sample) =
+            crate::health::remote_sample(&report.telemetry, &capacity, report.observed_at)
+            && let Some(device) =
+                crate::health::Device::authorized(node, std::slice::from_ref(node))
+        {
+            device.receive(journal, sample, now)?;
+        }
+    }
+    Ok(())
 }
 
 pub fn demand(journal: &impl Durable, task: &str) -> Result<Demand, ReplicaError> {
@@ -814,7 +823,8 @@ fn eligible<'a>(
         match place(launch.task, launch.needs, launch.portable, &only, None) {
             Ok(placement) => {
                 let hour = u8::try_from(launch.now / 3600 % 24).unwrap_or_default();
-                let worker = worker(journal, station, &held, hour)?;
+                let mut worker = worker(journal, station, &held, hour)?;
+                crate::health::placement(journal, &station.peer.node_key, launch.now, &mut worker)?;
                 found.workers.insert(id, worker);
                 found.placed.insert(id, (station, placement.borrowed));
             }
@@ -962,10 +972,14 @@ fn decide(
     } = choices(journal, launch, &demand, &wanted, ranked, &eligible)?;
     let tied = leaders(&offers);
     let ids: Vec<&str> = tied.iter().map(|pick| pick.id).collect();
-    let subject =
-        serde_json::to_string(&(launch.task, &wanted, &demand)).map_err(ReplicaError::from)?;
-    let revision = policy_revision(journal, POLICY)?;
-    let chosen = judge(journal, small, &subject, revision, &ids)?;
+    let chosen = if small.legacy_worker_judgment() {
+        let subject =
+            serde_json::to_string(&(launch.task, &wanted, &demand)).map_err(ReplicaError::from)?;
+        let revision = policy_revision(journal, POLICY)?;
+        judge(journal, small, &subject, revision, &ids)?
+    } else {
+        ids.first().copied()
+    };
     let Some(pick) = tied.into_iter().find(|pick| Some(pick.id) == chosen) else {
         return Err(refusal.unwrap_or(Blocked::Held(HoldReason::NoWorkers)));
     };

@@ -81,7 +81,7 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Helper: Decisions",
+            "System 1 & Decisions",
             "Web search: Built in",
             "Helper: Image generation",
             "Task Plan",
@@ -98,7 +98,7 @@ fn intelligence_is_one_page_with_tabs(cx: &mut TestAppContext) {
     assert_seen(cx, &["Summarize at Each model's limit"]);
     click(cx, "Tab: Limits");
     assert_seen(cx, &["Setting Usage reporting"]);
-    assert!(!seen(cx, "Helper: Decisions"));
+    assert!(!seen(cx, "System 1 & Decisions"));
 }
 
 #[gpui::test]

@@ -1790,6 +1790,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "16182b4f39a82ec8a6851155cc4c0cda3065bb1db33651726a29e1951de0f009"
 dependencies = [
  "aead 0.5.2",
+ "blake2",
  "crypto_secretbox",
  "curve25519-dalek 4.1.3",
  "salsa20 0.10.2",
@@ -2510,6 +2511,12 @@ name = "fallible-iterator"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "2acce4a10f12dc2fb14a218589d4f1f62ef011b2d0cc4b3cb1bba8e94da14649"
+
+[[package]]
+name = "fallible-streaming-iterator"
+version = "0.1.9"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "7360491ce676a36bf9bb3c56c1aa791658183a54d2744120f27285738d90465a"
 
 [[package]]
 name = "fastrand"
@@ -3801,6 +3808,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "hashlink"
+version = "0.12.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "8fe4badf6aa94b0c8888a01da97c6c5b5757556ca683880f3bc77ff3ca3d2aae"
+dependencies = [
+ "hashbrown 0.17.2",
+]
+
+[[package]]
 name = "heapless"
 version = "0.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4821,6 +4837,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "61ff90caf6077a803a240f62fdbe88645a890bbca49ef8174c3cb0404362171d"
 dependencies = [
  "libc",
+]
+
+[[package]]
+name = "libsqlite3-sys"
+version = "0.40.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "b06e69070b7e12262b0cd90832f0a7396f142a2b330181255562decf9f0c6215"
+dependencies = [
+ "cc",
+ "pkg-config",
+ "vcpkg",
 ]
 
 [[package]]
@@ -6045,6 +6072,29 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "04744f49eae99ab78e0d5c0b603ab218f515ea8cfe5a456d7629ad883a3b6e7d"
 
 [[package]]
+name = "orbist-cloud"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "chacha20poly1305",
+ "crypto_box",
+ "ed25519-dalek",
+ "hkdf 0.13.0",
+ "hmac 0.13.0",
+ "orbist-cloud",
+ "rcgen",
+ "rusqlite",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha2 0.11.3",
+ "tempfile",
+ "thiserror 2.0.21",
+ "ureq",
+ "zeroize",
+]
+
+[[package]]
 name = "orbist-desktop"
 version = "0.1.0"
 dependencies = [
@@ -6055,12 +6105,15 @@ dependencies = [
  "image",
  "jiff 0.2.46",
  "notify-rust",
+ "orbist-cloud",
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",
  "orbist-headless",
  "orbist-protocol",
+ "orbist-routing",
  "orbist-store",
+ "orbist-system1",
  "qrcodegen",
  "resvg",
  "rust-i18n",
@@ -6085,12 +6138,15 @@ name = "orbist-engine"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
+ "aws-lc-rs",
+ "base64 0.22.1",
  "flate2",
  "fs4",
  "jiff 0.2.46",
  "keyring",
  "minisign",
  "minisign-verify",
+ "orbist-cloud",
  "orbist-domain",
  "orbist-fleet",
  "orbist-net",
@@ -6098,7 +6154,10 @@ dependencies = [
  "orbist-protocol",
  "orbist-routing",
  "orbist-store",
+ "orbist-system1",
+ "rcgen",
  "rustix",
+ "rustls",
  "secrecy",
  "semver",
  "serde",
@@ -6137,6 +6196,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "base16ct",
  "base64 0.22.1",
  "clap",
  "flate2",
@@ -6146,6 +6206,7 @@ dependencies = [
  "interprocess",
  "mdns-sd",
  "minisign",
+ "orbist-cloud",
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",
@@ -6153,6 +6214,7 @@ dependencies = [
  "orbist-net",
  "orbist-protocol",
  "orbist-store",
+ "orbist-system1",
  "rcgen",
  "rmcp",
  "russh",
@@ -6168,6 +6230,7 @@ dependencies = [
  "tokio-tungstenite",
  "ureq",
  "widestring",
+ "zeroize",
 ]
 
 [[package]]
@@ -6230,7 +6293,9 @@ dependencies = [
  "base64 0.22.1",
  "ed25519-dalek",
  "getrandom 0.4.4",
+ "orbist-cloud",
  "orbist-domain",
+ "orbist-system1",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
@@ -6247,16 +6312,27 @@ dependencies = [
 name = "orbist-sim"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "aws-lc-rs",
+ "base64 0.22.1",
+ "orbist-cloud",
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",
+ "orbist-headless",
+ "orbist-mobile",
  "orbist-net",
  "orbist-policy",
  "orbist-protocol",
+ "orbist-routing",
  "orbist-store",
+ "orbist-system1",
+ "rcgen",
+ "rustls",
  "secrecy",
  "serde_json",
  "sha2 0.11.3",
+ "tempfile",
  "thiserror 2.0.21",
  "tokio",
 ]
@@ -6277,6 +6353,14 @@ dependencies = [
  "sha2 0.11.3",
  "tempfile",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "orbist-system1"
+version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -7648,6 +7732,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "rsqlite-vfs"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "353b74f9810d5b085b6c42c9d86a5f0fdb795553235cdd48753b32e3809d18a7"
+dependencies = [
+ "thiserror 2.0.21",
+]
+
+[[package]]
 name = "rtnetlink"
 version = "0.21.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7673,6 +7766,21 @@ checksum = "9a1efe12a1469752d0e6ff5ebec0b6ef4924cc5c4c71046b0ec730040535819d"
 dependencies = [
  "libc",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "rusqlite"
+version = "0.43.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f172c4812a19b26d1c23cdb0070e69db335503dfa378b910eb857386e5b8beba"
+dependencies = [
+ "bitflags 2.13.2",
+ "fallible-iterator",
+ "fallible-streaming-iterator",
+ "hashlink",
+ "libsqlite3-sys",
+ "smallvec",
+ "sqlite-wasm-rs",
 ]
 
 [[package]]
@@ -8641,6 +8749,16 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "3a0219bd7d979d58245a4f41f695e1ac9f8befdffadd7f61f1bae9e39abc6620"
 dependencies = [
  "zeroize",
+]
+
+[[package]]
+name = "sqlite-wasm-rs"
+version = "0.6.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6cd504cecbfe7eef649988840f9a6cb768d11085efec138f8e99f160632d867"
+dependencies = [
+ "cc",
+ "rsqlite-vfs",
 ]
 
 [[package]]
@@ -10365,6 +10483,12 @@ dependencies = [
  "num-traits",
  "wasm-bindgen",
 ]
+
+[[package]]
+name = "vcpkg"
+version = "0.2.15"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "accd4ea62f7bb7a82fe23066fb0957d48ef677f6eeb8215f372f52e48bb32426"
 
 [[package]]
 name = "version_check"

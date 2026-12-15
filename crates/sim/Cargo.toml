@@ -21,4 +21,17 @@ sha2 = "0.11"
 thiserror = "2"
 
 [dev-dependencies]
+orbist-routing = { path = "../routing" }
+orbist-system1 = { path = "../system1" }
+orbist-headless = { path = "../headless", features = ["testing"] }
+anyhow = "1"
+aws-lc-rs = "1"
+base64 = "0.22"
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+orbist-cloud = { path = "../cloud" }
+tempfile = "3"
 tokio = { version = "1", features = ["macros", "rt", "test-util"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+orbist-mobile = { path = "../mobile" }

@@ -174,6 +174,10 @@ Steer mid-turn with a concurrent `session/prompt`. If unavailable, issue `sessio
 
 Manage System 1 optimization settings (provider and fallback chain, hidden skill routing, tool-output compression, MCP tool pruning and the terse instruction preset) in the same per-computer and per-project configuration surface. Apply them automatically to Orbist-launched harnesses and expose CLI hook and stdio MCP-proxy entrypoints on the Orbist binary so standalone coding-agent tools on that computer share the same settings and savings ledger.
 
+For a registered workspace, enable standalone coverage in Models → System 1 & Decisions. Use `orbist hook claude UserPromptSubmit`, `orbist hook claude PostToolUse`, `orbist hook codex UserPromptSubmit` or the [OpenCode bridge](../crates/engine/src/execution/orbist-system1.mjs) for `orbist hook opencode execute.after`. Configure a Claude result hook only on [Claude Code 2.1.121 or newer](https://code.claude.com/docs/en/changelog) supporting `updatedToolOutput`. The hook reads one JSON object up to 1 MiB. Invalid or unavailable optimizations leave the tool untouched. Set `ORBIST_DATA_DIR` for a nondefault local service directory.
+
+Use `orbist mcp-proxy -- <command> [arguments...]` for an MCP stdio server. Review a new standalone launch in Orbist before invoking it again. A one-time approval covers the exact executable contents, arguments and workspace. Once the authorized server starts, loss of service leaves the original traffic flowing. See [ADR 0009](adr/0009-system1.md#standalone-adapters).
+
 Switch any first mate, interactive session or crewmate instantly in place from the status bar, composer or CLI. Choose `Auto` for smart distribution (default for crewmates) or `Pinned` for a managed account or the host's `system` login.
 Keep the conversation and draft open. Share only non-secret session state where supported. Share Codex `sessions/`, `archived_sessions/`, `AGENTS.md` and non-secret caches across `CODEX_HOME` directories. Carry Claude transcripts across configuration folders. For Antigravity or cross-provider moves, hand off a confirmed checkpoint under [N06](#n06).
 Default each multi-account provider, including Antigravity, to `spread` across the user's own accounts. Offer `one_active` per provider to limit execution to one active account at a time.
@@ -249,7 +253,7 @@ See the [release plan](release.md) for publication gates and outstanding journey
 <a id="n09"></a>
 ### N09 · Cloud providers and migration
 
-Choose one primary per workspace in the app. Advanced settings can override individual capabilities. Show the effective provider, permissions, limits and status for each. Changing the relay alone must leave storage and voting unchanged. No web dashboard. Keep execution on existing computers, including SSH/VPS hosts. Defer all paid compute to v2, including AWS, GCP and Cloudflare.
+Choose one primary per workspace in Settings → Devices → Personal cloud. Show the destination and categories before enabling encrypted sync. Link full Managed resources to their lists. Advanced settings can override individual capabilities. Show the effective provider, permissions, limits and status for each. Changing the relay alone must leave storage and voting unchanged. No web dashboard. Keep execution on existing computers, including SSH/VPS hosts. Defer all paid compute to v2, including AWS, GCP and Cloudflare.
 
 - **Local** starts embedded without sign-in. Pair peers and sync directly with Orbist services unreachable.
 - **Cloudflare** uses scoped authorization to provision Workers and D1 automatically, free tier first. Enable SQLite-backed Durable Objects or R2 only when selected and available. Refuse missing scopes or paid activation, identify affected capabilities and allow safe retry without duplicate resources.
@@ -273,7 +277,7 @@ At launch explain discovery, sync and recovery. Offer optional GitHub or Google 
 
 Give each workspace an independent key. By default wrap each key for recovery with the account recovery key. Lose every trusted device and use the account recovery kit to restore both default workspaces. Explicitly isolate a third workspace with its own kit and verify account recovery leaves it locked until that kit is supplied. Isolate keys, membership, policies, history and memory per workspace. Explicitly share a provider account reference with limited grants under [N03](#n03).
 
-Use automatic end-to-end encrypted sync between authorized peers for preferences, tools, instructions, skills, MCP configuration, account references, projects, policies, history, checkpoints and usage. Require separate opt-ins for eligible secrets and Cloud backup of uncommitted work. Exclude raw edits from Cloud checkpoints unless backup is enabled. Keep browser cookies, machine capacity limits and caches local. Show synced categories, destinations, last revision, failures and configurable retention.
+Use automatic end-to-end encrypted sync between authorized peers for preferences, tools, instructions, skills, MCP configuration, account references, projects, policies, history, checkpoints and usage. Require separate opt-ins for eligible secrets and Cloud backup of uncommitted work. Exclude raw edits from Cloud checkpoints unless backup is enabled. Keep browser cookies, machine capacity limits and caches local. Show synced categories, destinations, last revision, failures and configurable retention. Keep the last confirmed copy visible during a stall and offer retry. After proof, preview the workspace, copy time, destination and local changes at risk. Confirm replacement separately.
 
 Edit different fields offline and merge both on reconnect. Surface incompatible edits for resolution and hold dependent actions. Never broaden grants on conflict. Revoke a device, rotate affected keys and revalidate identity, authority, scope and revision before accepting queued changes. Reject stale writes.
 
@@ -297,9 +301,9 @@ Proceed within grants without upfront plan approval. Pause only affected steps f
 <a id="n12"></a>
 ### N12 · Fleet health and maintenance
 
-In desktop Devices, inspect current and historical health, last contact, resource pressure, optimization recommendations and maintenance outcomes per computer. Disconnect a worker and distinguish stale observations from live readings. Explain every automatic adjustment and honor overrides under [N07](#n07).
+In desktop Devices, select a computer to open its setup session from history. Inspect current and historical health, last contact, resource pressure, optimization recommendations and maintenance outcomes per computer. Disconnect a worker and distinguish stale observations from live readings. Separate service limits from shared provider usage. Apply physical headroom, user ceilings and reservations before ranking, including pinned work. Explain every automatic adjustment and honor overrides under [N07](#n07).
 
-Opt into smart wake and sleep on supported computers. Queue work inside and outside allowed hours, unplug a laptop and simulate thermal pressure. Verify power policy, concurrency reductions and deferred maintenance. Reclaim only safe unused caches. Preserve active builds and unrelated processes. Checkpoint before sleep and skip sleep when it would interrupt other work. Disable automation and verify no further power actions.
+Opt into smart wake and sleep on supported computers. Queue work inside and outside allowed hours, unplug a laptop and simulate thermal pressure. Verify power policy, concurrency reductions and deferred maintenance. Drain new dispatch without terminating active work. Record update attempts and actual cleanup outcomes per computer. Reclaim only safe unused caches. Preserve active builds and unrelated processes. Checkpoint before sleep and skip sleep when it would interrupt other work. Disable automation and verify no further power actions.
 
 <a id="r01"></a>
 ### R01 · Delivery and reuse

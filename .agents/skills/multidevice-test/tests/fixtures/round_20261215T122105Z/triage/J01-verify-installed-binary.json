@@ -1,0 +1,20 @@
+{
+  "kind": "bug",
+  "case": "N08",
+  "journey_id": "J01",
+  "failure_class": "product",
+  "fingerprint": "J01|verify-installed-binary|hosts/exec failed (exit 1): usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+  "rotations": ["c1", "c2", "c3"],
+  "related_pr": "#19",
+  "title": "Desktop binary `orbist --version` exits 1 with Usage error (fixed in PR #19)",
+  "what_was_tested": "J01 step `verify-installed-binary` on containers tier across rotations c1, c2, c3: running installed `/home/orbist-test/.local/bin/orbist --version` immediately after one-line manifest install.",
+  "repro": "scripts/run-round --tier containers --only J01 (or directly: `orbist --version`)",
+  "evidence": [
+    "round.json J01/verify-installed-binary (c1, c2, c3): exit 1, stderr: `Usage: orbist [--snapshot <state> <output.png> <width> <height>]`",
+    "round.json J01/install-coordinator (c1, c2, c3): install succeeded (`/home/orbist-test/.local/bin/orbist`), next step failed immediately on `orbist --version`"
+  ],
+  "root_cause": "crates/desktop/src/main.rs:130-153 — `main()` matches CLI arguments only against `[]` and `[\"--snapshot\", state, output, width, height]`; `--version` and `-V` fall into `_` and print Usage with `ExitCode::FAILURE`. (By contrast, `orbist --headless --version` succeeds via clap `#[command(version)]` in crates/headless/src/args.rs:13.)",
+  "proposed_fix": "Already fixed in PR #19 — do not file a duplicate issue. Reference PR #19 (handle `--version` / `-V` in `crates/desktop/src/main.rs` before the Usage fallback and print `orbist <CARGO_PKG_VERSION>` with exit 0).",
+  "verify": "cargo test -p orbist-desktop && scripts/run-round --tier containers --only J01",
+  "needs_decision": false
+}

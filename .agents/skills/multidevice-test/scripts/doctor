@@ -1,0 +1,44 @@
+#!/usr/bin/env python3
+"""Read-only readiness check for multidevice-test autopilot (JSON + checklist)."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+_SCRIPTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_SCRIPTS_DIR))
+
+from lib.explore_doctor import format_checklist, run_doctor  # noqa: E402
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="scripts/doctor",
+        description="Verify auth/setup prerequisites for multidevice-test autopilot.",
+    )
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--json", action="store_true", help="Output JSON only")
+    mode.add_argument("--checklist", action="store_true", help="Output human checklist only")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    report = run_doctor()
+    if args.json:
+        print(json.dumps(report, indent=2, sort_keys=True))
+    elif args.checklist:
+        print(format_checklist(report))
+    else:
+        print(format_checklist(report))
+        print("")
+        print(json.dumps(report, indent=2, sort_keys=True))
+    if not report["ok"]:
+        sys.exit(1)
+
+
+if __name__ == "__main__":
+    main()

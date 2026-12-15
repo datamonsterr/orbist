@@ -1,0 +1,35 @@
+{
+  "kind": "bug",
+  "case": "N05",
+  "journey_id": "J08",
+  "failure_class": "infra",
+  "fingerprint": "J08|start-standby|hosts/exec failed (exit 2): error: invalid value '<host>={coordinator_addr}' for '--home <name=address>': bad address {coordinator_addr} for more information, try '--help'.",
+  "rotations": ["c1", "c2", "c3"],
+  "title": "J08 passes unresolved `{coordinator_addr}`/`{witness_addr}`/`{standby_addr}` and omits coordinator startup and `--pin` flags",
+  "what_was_tested": "J08 step `start-standby` on containers tier across rotations c1 (standby c2), c2 (standby c3), c3 (standby c1): running `orbist --headless standby --home {coordinator}={coordinator_addr} --peer {witness}={witness_addr}`.",
+  "repro": "scripts/run-round --tier containers --only J08",
+  "evidence": [
+    "round.json J08/start-standby (c1/c2): exit 2, stderr: `error: invalid value 'c1={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}`",
+    "round.json J08/start-standby (c2/c3): exit 2, stderr: `error: invalid value 'c2={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}`",
+    "round.json J08/start-standby (c3/c1): exit 2, stderr: `error: invalid value 'c3={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}`"
+  ],
+  "root_cause": "crates/headless/src/args.rs:142-145,244-256 (`Peer::from_str`) parses `--home <NAME=ADDRESS>` and `--peer <NAME=ADDRESS>` as `SocketAddr` (`IP:PORT`). scripts/run-round:656-667 never populates `{coordinator_addr}`, `{standby_addr}`, or `{witness_addr}` in `context`, so literal `{coordinator_addr}` fails clap argument parsing (exit 2). Additionally, journeys/J08-coordinator-failover.json never starts the coordinator, runs `standby`/`witness` in foreground (both are long-running servers), and omits `--node lan`, `--bind`, `--port`, and mutual `--pin` flags required by crates/headless/src/run/keyed.rs:68-76.",
+  "proposed_fix": "Populate host IP:port addresses in the runner context and update journeys/J08-coordinator-failover.json to exchange `remote-key` fingerprints across all three nodes and start coordinator, standby, and witness in background with `--node lan`, `--bind`, `--port`, `--home`/`--peer`/`--standby`/`--witness`, and mutual `--pin` flags.",
+  "journey_fix": {
+    "file": "journeys/J08-coordinator-failover.json",
+    "issues": [
+      "`{coordinator_addr}`, `{standby_addr}`, `{witness_addr}` are never resolved by scripts/run-round",
+      "No `remote-key` exchange across coordinator, standby, and witness; missing mutual `--pin` flags required by crates/headless/src/run/keyed.rs:68-76",
+      "Coordinator is never started, and `standby`/`witness` are long-running daemons that must be backgrounded with distinct `--bind <ip> --port <P>`"
+    ],
+    "corrected_steps": [
+      "1. Resolve container IPs (`<coord_ip>`, `<standby_ip>`, `<witness_ip>`) and run `orbist --headless remote-key --state /tmp/orbist-j08-{coord,standby,witness}` on each host -> `<coord_fp>`, `<standby_fp>`, `<witness_fp>`",
+      "2. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j08-coord --bind <coord_ip> --port 14801 --standby {standby}=<standby_ip>:14802 --witness {witness}=<witness_ip>:14803 --pin {standby}=<standby_fp> --pin {witness}=<witness_fp>`",
+      "3. On standby (background): `orbist --headless standby --node lan --name {standby} --state /tmp/orbist-j08-standby --bind <standby_ip> --port 14802 --home {coordinator}=<coord_ip>:14801 --peer {witness}=<witness_ip>:14803 --pin {coordinator}=<coord_fp> --pin {witness}=<witness_fp>`",
+      "4. On witness (background): `orbist --headless witness --node lan --name {witness} --state /tmp/orbist-j08-witness --bind <witness_ip> --port 14803 --home {coordinator}=<coord_ip>:14801 --peer {standby}=<standby_ip>:14802 --pin {coordinator}=<coord_fp> --pin {standby}=<standby_fp>`",
+      "5. Apply `netfault drop-peer {standby}` (and `{witness}`) on coordinator, verify standby promotion in standby logs/local API, heal partition, verify old coordinator is fenced, and stop all three background daemons"
+    ]
+  },
+  "verify": "After adding address resolution and fixing J08, run `scripts/run-round --tier containers --only J08`.",
+  "needs_decision": false
+}

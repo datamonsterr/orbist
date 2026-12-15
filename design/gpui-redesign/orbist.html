@@ -517,7 +517,29 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <h1 id="settings-title" tabindex="-1">General</h1>
         <p class="muted" id="settings-lede"></p>
       </header>
-      <div id="settings-page"></div>
+      <div id="settings-page">
+        <section class="settings-section" id="system1" aria-labelledby="system1-title">
+          <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge ok">One config · Orbist + CLI hooks</span></header>
+          <div class="panel pad stack">
+            <div class="stat-grid">
+              <div class="stat"><span class="quiet small">Subscription saved (30d)</span><strong class="cyan" id="s1-saved"></strong></div>
+              <div class="stat"><span class="quiet small">System 1 spend</span><strong id="s1-spend"></strong></div>
+              <div class="stat"><span class="quiet small">Account selection</span><strong class="mono">0 tokens</strong></div>
+            </div>
+            <div class="field">
+              <label for="s1-chain">Decision &amp; extraction chain</label>
+              <select id="s1-chain">
+                <option value="cf-jev">Cloudflare Clef/Clairic → TypeSafe Jev → Cheapest slotted</option>
+                <option value="jev">TypeSafe Jev → Cheapest slotted</option>
+                <option value="gemini">Google Gemini Decision 1 → Cheapest slotted</option>
+                <option value="slotted">Cheapest slotted model only (fail-soft deterministic)</option>
+              </select>
+            </div>
+            <div class="stack" id="s1-toggles"></div>
+            <p class="small muted" id="s1-summary" aria-live="polite"></p>
+          </div>
+        </section>
+      </div>
       <div id="devices-page" hidden>
       <section class="settings-section" id="allow-desktop" aria-labelledby="desktop-title">
         <header class="section-head row spread wrap"><h2 id="desktop-title">Desktop access request</h2></header>
@@ -534,8 +556,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         </div>
       </section>
       <section class="settings-section" id="cloud" aria-labelledby="cloud-title">
-        <header class="section-head row spread wrap"><h2 id="cloud-title">Personal cloud</h2><span class="mono quiet" id="cloud-status"></span></header>
-        <div class="panel" id="cloud-rows"></div>
+        <details><summary id="cloud-title">Personal cloud · <span class="mono quiet" id="cloud-status"></span></summary>
+        <div class="panel" id="cloud-rows"></div></details>
       </section>
       <section class="settings-section" id="fleet" aria-labelledby="fleet-title">
         <header class="section-head row spread wrap">
@@ -597,27 +619,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             </form>
             <p class="muted" id="phone-result" tabindex="-1"></p>
           </div>
-        </div>
-      </section>
-      <section class="settings-section" id="system1" aria-labelledby="system1-title">
-        <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge ok">One config · Orbist + CLI hooks</span></header>
-        <div class="panel pad stack">
-          <div class="stat-grid">
-            <div class="stat"><span class="quiet small">Subscription saved (30d)</span><strong class="cyan" id="s1-saved"></strong></div>
-            <div class="stat"><span class="quiet small">System 1 spend</span><strong id="s1-spend"></strong></div>
-            <div class="stat"><span class="quiet small">Account selection</span><strong class="mono">0 tokens</strong></div>
-          </div>
-          <div class="field">
-            <label for="s1-chain">Decision &amp; extraction chain</label>
-            <select id="s1-chain">
-              <option value="cf-jev">Cloudflare Clef/Clairic → TypeSafe Jev → Cheapest slotted</option>
-              <option value="jev">TypeSafe Jev → Cheapest slotted</option>
-              <option value="gemini">Google Gemini Decision 1 → Cheapest slotted</option>
-              <option value="slotted">Cheapest slotted model only (fail-soft deterministic)</option>
-            </select>
-          </div>
-          <div class="stack" id="s1-toggles"></div>
-          <p class="small muted" id="s1-summary" aria-live="polite"></p>
         </div>
       </section>
       <section class="settings-section" id="forecast" aria-labelledby="forecast-title">
@@ -849,6 +850,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Runbooks", [["Review before merge", "", "On"], ["Release notes", "", "Off"]]]]],
     ["Work", "automation", "Automation", "pulse", "Work your first mate starts on its own.", [
       ["Automations", [["Nightly dependency check", "Every night", "Active"], ["Weekly summary", "Every Monday", "Paused"]]]]],
+    ["Intelligence", "models", "Models and routing", "pulse", "Choose how System 1 routes decisions and saves tokens.", $("system1")],
     ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
       ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["Linear", "Orbist inbox", "Connect"]]]]],
     ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
@@ -868,6 +870,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("settings-title").textContent = title;
     $("settings-lede").textContent = lede;
     $("devices-page").hidden = id !== "devices";
+    if (id === "models") {
+      $("settings-page").replaceChildren(sections);
+      renderSystem1();
+      return;
+    }
     const panel = (heading, rows) => `<section class="settings-section"><header class="section-head"><h2>${heading}</h2></header><div class="panel list">${rows}</div></section>`;
     const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;
     let html = (sections || []).map(([heading, rows]) => panel(heading, rows.map(row).join(""))).join("");
@@ -886,7 +893,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("open-devices").toggleAttribute("aria-current", page === "devices");
     renderSettings();
     renderDevices();
-    renderSystem1();
     renderRecovery();
     $("settings-title").focus();
     window.scrollTo(0, 0);
@@ -1229,12 +1235,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function openWelcome(managed = false) {
     modal("Welcome to Orbist", `<div class="stack">
       <p>Sign in to find your workspaces on another device and recover encrypted work with a trusted computer or recovery key.</p>
-      <p class="muted small">Start locally either way. Turn on encrypted sync later in Settings → Devices.</p>
-      <button class="button" id="github">Continue with GitHub</button>
-      <button class="button" id="google">Continue with Google</button>
+      <p class="muted small">Signing in grants no device trust. Start locally either way. Turn on encrypted sync later in Settings → Devices.</p>
+      <button class="button" id="github">Continue with GitHub <kbd>${keyPrefix}1</kbd></button>
+      <button class="button" id="google">Continue with Google <kbd>${keyPrefix}2</kbd></button>
       <div class="row spread wrap"><span class="quiet small">Preview only · No real sign-in</span>
         <button class="plain" data-action="close">Skip · Stay local <kbd>Esc</kbd></button></div>
-    </div>`, { label: "First run", focus: "github" });
+    </div>`, { label: "First run", kind: "signin", focus: "github" });
     for (const provider of ["GitHub", "Google"]) {
       $(provider.toLowerCase()).onclick = () => {
         cloud.account = provider;
@@ -1314,21 +1320,40 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   function renderCloud() {
     const local = cloud.primary === "Local";
-    $("cloud-status").textContent = local ? "Local only" : "End-to-end encrypted";
+    const copy = cloud.copy || "14:32";
+    const limits = [
+      ["Workspaces", 3, ["Studio"]],
+      ["Computers", 10, Object.values(devices).map(device => device.name)],
+      ["Phones", 2, phoneMode === "paired" ? ["iPhone", "Pixel"] : ["iPhone"]]
+    ];
+    $("cloud-status").textContent = local ? "Local only" : cloud.primary + " · Last confirmed " + copy + (cloud.stalled ? " · Stalled" : "");
     $("cloud-rows").innerHTML =
       setting("pin", cloud.account ? "Mira · " + escape(cloud.account) : "Orbist account",
         cloud.account ? `Studio workspace · ${state.projects.length - 1} projects` : "Optional for local work and self-hosting.",
         cloud.account ? "" : '<button class="button" id="signin">Sign in</button>') +
-      setting("orbit", "Primary", local ? "Work stays on paired computers." : "Encrypted workspace sync · " + escape(cloud.primary),
+      setting("orbit", "Primary", local ? "Work stays on paired computers. No cloud recovery." : "Encrypted workspace sync · " + escape(cloud.primary),
         `<select class="select" id="primary" aria-label="Primary provider">${options(providers, cloud.primary)}</select>`) +
-      (cloud.primary === "Orbist Managed" ? setting("devices", "Account limits", "One workspace holds many projects.",
-        `<span class="mono">1/3 workspaces · ${Object.keys(devices).length}/10 computers · ${phoneMode === "paired" ? 1 : 0}/2 phones</span>`) : "") +
-      setting("pulse", "Health and history", devices[deviceId].name + (deviceInfo(deviceId).offline ? " · Readings stale" : local ? " · Cloud sync off" : " · Synced · Checkpoint #1842"),
+      (cloud.primary === "Orbist Managed" ? limits.map(([label, max, items], index) =>
+        setting("devices", label + " · " + items.length + " / " + max,
+          items.length >= max ? "Limit reached. Remove a device before pairing another." :
+          index === 0 ? "One workspace holds many projects." : "Across your account",
+          `<button class="button" data-resource="${index}">Show ${label.toLowerCase()}</button>`)).join("") : "") +
+      (local ? "" : setting("orbit", "Last confirmed copy · " + escape(copy),
+        cloud.stalled ? "Upload stalled · Provider unavailable" : "Checkpoint #1842 · End-to-end encrypted",
+        '<button class="button" id="sync-test">' + (cloud.stalled ? "Retry" : "Simulate outage") + '</button>')) +
+      setting("pulse", "Health and history", devices[deviceId].name + (deviceInfo(deviceId).offline ? " · Readings stale" : local ? " · Cloud sync off" : cloud.stalled ? " · Upload stalled" : " · Synced · Checkpoint #1842"),
         '<button class="button" id="health">View history</button>') +
       (local ? "" : setting("settings", "Advanced overrides", "History · " + escape(cloud.historyProvider || "Follow primary"),
         '<button class="button" id="overrides">Edit</button>') +
         setting("shield", "Workspace recovery", "Sign-in alone cannot unlock a backup.",
         '<button class="button" id="recover">Recover</button>'));
+    $("cloud-rows").querySelectorAll("[data-resource]").forEach(button => {
+      button.onclick = () => {
+        const [label, max, items] = limits[button.dataset.resource];
+        modal(label, `<div class="panel">${items.map(name => setting("devices", escape(name), "", "")).join("")}</div>`,
+          { label: `Orbist Managed · ${items.length} / ${max}` });
+      };
+    });
     if ($("signin")) $("signin").onclick = () => openWelcome();
     $("primary").onchange = event => {
       const provider = event.target.value;
@@ -1342,12 +1367,22 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       </div>`, { label: "Personal cloud · Simulation", focus: "apply-cloud" });
       $("apply-cloud").onclick = () => {
         cloud.primary = provider;
+        cloud.stalled = false;
+        cloud.copy = destination ? eventTime() : null;
+        cloud.destination = destination;
         delete cloud.historyProvider;
         finishCloud("Primary changed to " + provider, "primary");
       };
     };
     $("health").onclick = openHealth;
     if (local) return;
+    $("sync-test").onclick = () => {
+      cloud.stalled = !cloud.stalled;
+      if (!cloud.stalled) cloud.copy = eventTime();
+      recordCloud(cloud.stalled ? "Upload stalled" : "Encrypted copy confirmed");
+      renderCloud();
+      $("sync-test").focus();
+    };
     $("overrides").onclick = () => {
       modal("Advanced overrides", `<div class="stack">
         <div class="field"><label for="history-provider">Encrypted history</label>
@@ -1361,12 +1396,19 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       };
     };
     $("recover").onclick = () => {
-      modal("Recover Studio", `<div class="stack"><p>Unlock checkpoint #1842 on a replacement computer. Preview a separate copy without replacing current work.</p>
+      modal("Recover Studio", `<div class="stack"><p>Unlock checkpoint #1842 on a replacement computer. Review the copy before replacing current work.</p>
         <p class="quiet small">Use a trusted device or a saved recovery key. No real keys needed.</p>
         <button class="button" id="trusted">Simulate trusted device approval</button>
         <button class="button" id="key-demo">Simulate recovery key</button></div>`, { label: "Encrypted backup" });
-      for (const method of ["trusted", "key-demo"]) $(method).onclick = () =>
-        finishCloud("Recovered #1842 with " + (method === "trusted" ? "a trusted device" : "a recovery key"), "recover");
+      for (const method of ["trusted", "key-demo"]) $(method).onclick = () => {
+        modal("Review recovery", `<div class="stack">
+          <p>Studio · #1842 · Last confirmed ${escape(copy)} · ${escape(cloud.destination || cloud.primary)}</p>
+          <p>Restore to this computer. Unsynced local changes in Studio will be replaced.</p>
+          <div class="row spread">${closeButton}<button class="button lava" id="confirm-restore">Replace local copy <kbd>Enter</kbd></button></div>
+        </div>`, { label: "Recovery preview · Simulation", focus: "confirm-restore" });
+        $("confirm-restore").onclick = () =>
+          finishCloud("Recovered #1842 with " + (method === "trusted" ? "a trusted device" : "a recovery key"), "recover");
+      };
     };
   }
   function finishCloud(event, target) {
@@ -1832,6 +1874,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const shifted = command && event.shiftKey && !event.altKey;
     const key = event.key.toLowerCase();
     if (overlay.open) {
+      if (overlayKind === "signin" && modified && ["1", "2"].includes(key)) {
+        event.preventDefault();
+        $(key === "1" ? "github" : "google").click();
+      }
       if (overlayKind === "decision" && ["1", "2"].includes(key) && !event.altKey) {
         event.preventDefault();
         const option = overlay.querySelector(`[name=decision][value="${Number(key) - 1}"]`);

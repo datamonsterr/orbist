@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 85
 Majors: 0
-Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
 1. Whole card, Crd-Guides question stepper: numbered rows, current row lit with ice border and others dimmed, mono "Not answered" status with dot, Decision chip, "Question 1 of 3" with framed chevron squares, Send answers with Ctrl+Enter keycap bottom-right. Matches the board. Prior mismatches on chevron frames and mono status text are fixed. Severity: none.
 2. Current question expands into Ctrl+1..3 option rows; the board stepper shows none. Accepted under the choices-on-keys rule (design.md Cards and notes). Severity: minor.

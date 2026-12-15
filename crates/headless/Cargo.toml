@@ -11,10 +11,13 @@ workspace = true
 testing = []
 
 [dependencies]
+orbist-cloud = { path = "../cloud" }
+orbist-system1 = { path = "../system1" }
 anyhow = "1"
 orbist-mobile = { path = "../mobile" }
 aws-lc-rs = "1"
 getrandom = "0.4"
+base16ct = { version = "1", features = ["alloc"] }
 base64 = "0.22"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
@@ -28,23 +31,25 @@ orbist-net = { path = "../net" }
 orbist-protocol = { path = "../protocol" }
 orbist-store = { path = "../store" }
 rmcp = { version = "3.14", default-features = false, features = ["server", "transport-io"] }
-serde = "1"
+serde = { version = "1", features = ["derive"] }
+tempfile = "3"
 thiserror = "2"
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt-multi-thread", "sync", "time"] }
-serde_json = "1"
+zeroize = "1"
+tokio = { version = "1", features = ["io-util", "io-std", "process", "macros", "net", "rt-multi-thread", "sync", "time"] }
+serde_json = { version = "1", features = ["raw_value"] }
 mdns-sd = { version = "0.23", default-features = false }
 ureq = { version = "3", default-features = false, features = ["rustls"] }
 if-addrs = "0.15"
 russh = { version = "0.66", default-features = false, features = ["aws-lc-rs", "key-ecdsa"] }
 
 [dev-dependencies]
+orbist-cloud = { path = "../cloud", features = ["legacy-fixtures"] }
 tokio-tungstenite = "0.29"
 futures-util = { version = "0.3", features = ["sink"] }
 flate2 = "1"
 minisign = "0.11"
 serde_json = "1"
 tar = "0.4"
-tempfile = "3"
 
 [target."cfg(windows)".dependencies]
 interprocess = { version = "2", features = ["tokio"] }

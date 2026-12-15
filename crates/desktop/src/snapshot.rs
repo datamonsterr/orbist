@@ -103,14 +103,17 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-projects" => SettingsTab::Projects,
         "settings-project-page" => SettingsTab::ProjectPage(2),
         "settings-intelligence" => SettingsTab::Intelligence,
-        "settings-models" => SettingsTab::Models,
-        "settings-usage" => SettingsTab::Usage,
+        "settings-models" | "settings-models-system1" => SettingsTab::Models,
+        "settings-usage" | "settings-usage-savings" => SettingsTab::Usage,
         "settings-runbooks" => SettingsTab::Runbooks,
         "settings-automation" => SettingsTab::Automation,
         "settings-automation-rule" => SettingsTab::AutomationRule(0),
         "settings-integrations" => SettingsTab::Integrations,
         "settings-secrets" => SettingsTab::Secrets,
         "settings-devices" => SettingsTab::Devices,
+        "settings-personal-cloud" => SettingsTab::PersonalCloud,
+        "settings-device-health" => SettingsTab::DeviceHealth(1),
+        "card-machine-setup" => SettingsTab::MachineSetup(1),
         "settings-observe" => SettingsTab::Observe,
         _ => return None,
     })
@@ -175,19 +178,16 @@ fn record_state(name: &str) -> State {
     state
 }
 
-fn state(name: &str) -> anyhow::Result<State> {
-    if let Some(state) = card_state(name).or_else(|| desktop_state(name)) {
-        return Ok(state);
-    }
+fn settings_state(name: &str) -> Option<State> {
     if name == "settings-appearance-light" {
-        return Ok(State {
+        return Some(State {
             tab: Some(SettingsTab::Appearance),
             prepare: Some(light),
             ..open(Overlay::Settings)
         });
     }
     if name == "settings-devices-invite" {
-        return Ok(State {
+        return Some(State {
             tab: Some(SettingsTab::Devices),
             prepare: Some(|shell, window, cx| {
                 shell.run_setting(&Intent::InvitePhone, window, cx);
@@ -196,10 +196,26 @@ fn state(name: &str) -> anyhow::Result<State> {
         });
     }
     if let Some(tab) = settings_tab(name) {
-        return Ok(State {
-            tab: Some(tab),
-            ..open(Overlay::Settings)
-        });
+        let mut state = open(Overlay::Settings);
+        state.tab = Some(tab);
+        match tab {
+            SettingsTab::PersonalCloud => state.workspace = FixtureWorkspace::managed(),
+            SettingsTab::DeviceHealth(_) | SettingsTab::MachineSetup(_) => {
+                state.workspace = FixtureWorkspace::sample();
+            }
+            _ => {}
+        }
+        return Some(state);
+    }
+    None
+}
+
+fn state(name: &str) -> anyhow::Result<State> {
+    if let Some(state) = card_state(name)
+        .or_else(|| desktop_state(name))
+        .or_else(|| settings_state(name))
+    {
+        return Ok(state);
     }
     Ok(match name {
         "main-rest" => main_state(),
@@ -237,6 +253,10 @@ fn state(name: &str) -> anyhow::Result<State> {
             ..open(Overlay::Search)
         },
         "first-run" => State {
+            workspace: FixtureWorkspace::first_run_reference(),
+            ..main_state()
+        },
+        "sign-in" => State {
             workspace: FixtureWorkspace::first_run(),
             ..main_state()
         },

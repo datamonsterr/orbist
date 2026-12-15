@@ -8,19 +8,29 @@ The [coordinator integration test](../crates/headless/tests/phone.rs) uses a Rus
 
 ## System 1 priority for T5
 
-Run these pending [ADR 0009](adr/0009-system1.md) journeys end to end in the multi-device simulator. Use independent journals, a virtual clock, controllable links and recorded harnesses. Assert actual outbound calls and durable receipts across restart. Each edge links to its planned Rust target.
+Run these [ADR 0009](adr/0009-system1.md) journeys end to end in the multi-device simulator. Use independent journals, a virtual clock, controllable links and recorded harnesses. Assert actual outbound calls and durable receipts across restart. Each edge links to its Rust test.
 
 | Edge | Status | Devices | Action | Observable result |
 | --- | --- | --- | --- | --- |
-| [N03-E49](edge-cases/n03.md#system-1) | pending | Home and worker A with Claude, Codex, ACP and standalone hook, worker B unchanged | Toggle skills and terse once in Decisions | Next supported prompts on A contain one matching description and one preset from the same revision, B receives neither |
-| [N03-E50](edge-cases/n03.md#system-1) | pending | Home and worker with two projects, managed launch and standalone proxy | Disable pruning for one project then clear override | Only target project bypasses pruning, clearing restores computer default on both paths |
-| [N03-E51](edge-cases/n03.md#system-1) | pending | Home and partitioned worker | Edit chain while worker offline then replay stale acknowledgment | Last applied local rules remain usable, disclosure waits for fresh authority, newest revision applies once on reconnect |
-| [N07-E44](edge-cases/n07.md#system-1) | pending | Home and two workers with multiple logins | Replay placement under quota and power changes | Same snapshot gives identical worker and account order, zero judge calls and tokens for either ranking |
-| [N07-E45](edge-cases/n07.md#system-1) | pending | Home and two workers with fake provider | Restart then vary task, policy or tied choices separately | Identical residual tie reuses one valid answer, each changed tie asks once, singleton never asks |
-| [N07-E54](edge-cases/n07.md#system-1) | pending | Home and worker holding private spill | Compact conversation then restart local service and page to EOF | Owner reconstructs exact original locally including omitted middle, peer has no bytes |
-| [R01-E20](edge-cases/r01.md#system-1) | pending | Home and clean worker with recorded harness | Run placement, skills, compression, proxy and hook with helper executables absent | Orbist delivers selected descriptions and compact output without spawning so, otherskill or tokimi |
-| [I03-E26](edge-cases/i03.md#system-1) | pending | Home and two workers reusing a turn ID | Mix standalone and managed turns offline then replay after restart | Distinct origins counted once each, replay changes no totals, reporting opt-out respected |
-| [I06-E24](edge-cases/i06.md#system-1) | pending | Home and worker with delayed provider | Revoke approving device between send and answer | Discard late output, no fallback send or cache write, retain known cost and local rules |
+| [N03-E49](edge-cases/n03.md#system-1) | active | Home and worker A with Claude, Codex, ACP and standalone hook, worker B unchanged | Toggle skills and terse once in Decisions | Next supported prompts on A contain one matching description and one preset from the same revision, B receives neither |
+| [N03-E50](edge-cases/n03.md#system-1) | active | Home and worker with two projects, managed launch and standalone proxy | Disable pruning for one project then clear override | Only target project bypasses pruning, clearing restores computer default on both paths |
+| [N03-E51](edge-cases/n03.md#system-1) | active | Home and partitioned worker | Edit chain while worker offline then replay stale acknowledgment | Last applied local rules remain usable, disclosure waits for fresh authority, newest revision applies once on reconnect |
+| [N07-E44](edge-cases/n07.md#system-1) | active | Home and two workers with multiple logins | Replay placement under quota and power changes | Same snapshot gives identical worker and account order, zero judge calls and tokens for either ranking |
+| [N07-E45](edge-cases/n07.md#system-1) | active | Home and two workers with fake provider | Restart then vary task, policy or tied choices separately | Identical residual tie reuses one valid answer, each changed tie asks once, singleton never asks |
+| [N07-E54](edge-cases/n07.md#system-1) | active | Home and worker holding private spill | Compact conversation then restart local service and page to EOF | Owner reconstructs exact original locally including omitted middle, peer has no bytes |
+| [R01-E20](edge-cases/r01.md#system-1) | active | Home and clean worker with recorded harness | Run placement, skills, compression, proxy and hook with helper executables absent | Orbist delivers selected descriptions and compact output without spawning so, otherskill or tokimi |
+| [I03-E26](edge-cases/i03.md#system-1) | active | Home and two workers reusing a turn ID | Mix standalone and managed turns offline then replay after restart | Distinct origins counted once each, replay changes no totals, reporting opt-out respected |
+| [I06-E24](edge-cases/i06.md#system-1) | active | Home and worker with delayed provider | Revoke approving device between send and answer | Discard late output, no fallback send or cache write, retain known cost and local rules |
+
+## Personal cloud priority
+
+Run these [ADR 0010](adr/0010-personal-cloud.md) journeys in the multi-device simulator with independent durable stores, virtual time, synthetic keys and recorded provider calls. Restart at each acknowledgment boundary and compare external effects as well as journal entries.
+
+1. **Protect authority** ([N09-E16–20](edge-cases/n09.md#personal-cloud), [N05-E29–32](edge-cases/n05.md#personal-cloud)). Migrate during writes, lose the activation reply, partition the witness and kill the coordinator. Reconnect stale writers and move back to Local. Assert one current writer, intact approvals and zero witness replicas.
+2. **Recover after loss** ([N10-E03–08](edge-cases/n10.md#personal-cloud), [N06-E37–40](edge-cases/n06.md#personal-cloud)). Sign in on a replacement, test phone approval then lose all devices. Recover two defaults and one isolated workspace with matching kits. Cancel and retry preview. Compare standby edits with Cloud backup off and on.
+3. **Revoke before replay** ([I07-E33–35](edge-cases/i07.md#personal-cloud), [N10-E12–18](edge-cases/n10.md#personal-cloud)). Queue conflicting offline changes and phone decisions, revoke while hosts sleep and reconnect twice across failover. Check last confirmed copy, refusals, single effects, one generic alert and zero traffic in strict offline mode.
+4. **Work without hosted dependencies** ([N02-E24–26](edge-cases/n02.md#personal-cloud), [N09-E02–13](edge-cases/n09.md#personal-cloud), [I06-E29–30](edge-cases/i06.md#personal-cloud)). Pair across networks, switch direct to relay and back, cut central services and replay inbox deliveries. Race Managed limits independently of shared account usage. Check local work continues.
+5. **Rebuild under load** ([N11-E01–13](edge-cases/n11.md#personal-cloud), [N03-E59–65](edge-cases/n03.md#personal-cloud), [N12-E02–08](edge-cases/n12.md#personal-cloud)). Recreate a worker, inspect sanitized history, interrupt setup and rotate a lease. Resume without repeating steps. Partition the laptop, heat it under load and attempt sleep during an unrelated build. Verify safe placement, history and deferred maintenance.
 
 ## Test index
 

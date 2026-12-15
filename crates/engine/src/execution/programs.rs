@@ -3,6 +3,7 @@ use std::{
     ffi::{OsStr, OsString},
     fs,
     path::{Path, PathBuf},
+    sync::{Arc, Mutex},
 };
 
 const APPS: [&str; 2] = ["orbist", "orbist-headless"];
@@ -11,6 +12,7 @@ const APPS: [&str; 2] = ["orbist", "orbist-headless"];
 pub struct Programs {
     search_path: OsString,
     root: Option<PathBuf>,
+    log: Option<Arc<Mutex<Vec<String>>>>,
 }
 
 impl Programs {
@@ -24,6 +26,7 @@ impl Programs {
             Self {
                 search_path: env::var_os("PATH").unwrap_or_default(),
                 root: None,
+                log: None,
             }
         } else {
             Self::none()
@@ -35,6 +38,7 @@ impl Programs {
         Self {
             search_path: OsString::new(),
             root: None,
+            log: None,
         }
     }
 
@@ -50,7 +54,22 @@ impl Programs {
         Self {
             search_path: search_path.into(),
             root: Some(root),
+            log: None,
         }
+    }
+
+    #[must_use]
+    pub fn recording(mut self) -> Self {
+        self.log = Some(Arc::default());
+        self
+    }
+
+    #[must_use]
+    pub fn recorded(&self) -> Vec<String> {
+        self.log
+            .as_ref()
+            .and_then(|log| log.lock().ok().map(|names| names.clone()))
+            .unwrap_or_default()
     }
 
     #[must_use]
@@ -61,6 +80,11 @@ impl Programs {
     #[must_use]
     #[allow(clippy::missing_panics_doc)]
     pub fn resolve(&self, name: &str) -> Option<PathBuf> {
+        if let Some(log) = &self.log
+            && let Ok(mut names) = log.lock()
+        {
+            names.push(name.to_owned());
+        }
         let file = format!("{name}{}", env::consts::EXE_SUFFIX);
         let path = env::split_paths(&self.search_path)
             .filter(|directory| directory.is_absolute())

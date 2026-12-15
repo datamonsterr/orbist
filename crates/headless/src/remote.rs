@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::{
     local::{self, Call},
     phone,
-    service::Service,
+    service::{Service, cloud::Caller},
 };
 
 const PORT: u16 = 47_625;
@@ -180,9 +180,12 @@ async fn receive<T: DeserializeOwned>(connection: &mut impl Connection) -> io::R
 
 fn allowed(role: Role, request: &LocalRequest) -> bool {
     match request {
+        request if request.is_cloud() => crate::service::cloud::permits(role, request),
         LocalRequest::Keyed { request, .. } => allowed(role, request),
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::Shutdown
+        | LocalRequest::RequerySystem1 { .. }
+        | LocalRequest::System1Hook { .. }
         | LocalRequest::Tool { .. }
         | LocalRequest::Tools { .. }
         | LocalRequest::RequestDesktop { .. }
@@ -469,7 +472,9 @@ async fn serve(
         }
         if request == LocalRequest::Watch {
             while role_of(&roles, &fingerprint).is_some() {
-                let view = LocalReply::View(Box::new(views.borrow_and_update().clone()));
+                let mut snapshot = views.borrow_and_update().clone();
+                snapshot.cloud = None;
+                let view = LocalReply::View(Box::new(snapshot));
                 if send(&mut connection, &view).await.is_err() || views.changed().await.is_err() {
                     break;
                 }
@@ -477,12 +482,19 @@ async fn serve(
             return;
         }
         let (reply, answered) = oneshot::channel();
-        if calls.send((request, reply)).await.is_err() {
+        if calls
+            .send((request, reply, Caller::remote(&fingerprint, role)))
+            .await
+            .is_err()
+        {
             return;
         }
-        let Ok(reply) = answered.await else {
+        let Ok(mut reply) = answered.await else {
             return;
         };
+        if let LocalReply::View(view) = &mut reply {
+            view.cloud = None;
+        }
         if send(&mut connection, &reply).await.is_err() {
             return;
         }
@@ -587,7 +599,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
         }
     });
     println!("listening {}", directory.display());
-    while let Some((request, reply)) = calls.recv().await {
+    while let Some((request, reply, _)) = calls.recv().await {
         if request == LocalRequest::Shutdown {
             reply.send(LocalReply::Done).ok();
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -604,4 +616,28 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+#[test]
+fn remote_roles_cannot_inherit_local_cloud_authority() {
+    use orbist_protocol::cloud::Id;
+    use orbist_protocol::cloud::{Change, CloudView};
+    let view = CloudView::default();
+    let restore = LocalRequest::ConfirmRestore(Change::new(&view, Id::default()));
+    let migrate = LocalRequest::ResumeMove(Change::new(&view, Id::default()));
+    for role in [
+        Role::Worker,
+        Role::Standby,
+        Role::Phone,
+        Role::Witness,
+        Role::Coordinator,
+    ] {
+        for request in [&restore, &migrate] {
+            assert!(!allowed(role, request));
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+        let status = LocalRequest::CloudStatus(Id::default());
+        assert_eq!(allowed(role, &status), role.access() == Access::Work);
+        assert!(allowed(role, &LocalRequest::DeviceHealth(Id::default())));
+    }
 }

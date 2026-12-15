@@ -13,7 +13,8 @@ pub use activity::{
     DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces, usage_by_day,
 };
 pub use approvals::{
-    Approval, Ruled, decide_approval, decide_waiting, pending_approvals, request_approval,
+    Approval, Ruled, approve_proxy, decide_approval, decide_waiting, pending_approvals,
+    request_approval,
 };
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,
@@ -26,7 +27,7 @@ pub use checkpoints::{
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub use host::{
     Order, Run, RunState, Setup, choose_login, drive, login_mode, note_session, prepare_runs,
-    publish_report, queue_run, recover_runs, runs, settle_run, system_logins,
+    publish_report, queue_run, recover_runs, runs, settle_run, system_logins, task_of,
 };
 pub use journal::Journal;
 pub use projects::{AssignError, Project, Settings, assign, projects, save_project};

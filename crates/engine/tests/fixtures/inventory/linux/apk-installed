@@ -1,0 +1,14 @@
+C:Q1abc=
+P:musl
+V:1.2.5-r9
+A:x86_64
+S:383152
+T:the musl c library (libc) implementation
+
+C:Q1def=
+P:busybox
+V:1.37.0-r12
+A:x86_64
+S:798720
+T:Size optimized toolbox of many common UNIX utilities
+

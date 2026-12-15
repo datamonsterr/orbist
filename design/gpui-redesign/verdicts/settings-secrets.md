@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 91
 Majors: 0
-Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
+Desktop tree: `7f2eb7b83925c7db617b356bc8d1b1fde33fc0ea`
 
 1. Keyring banner subline "system keyring . 6 secrets" (board: Mono): Space Grotesk. Minor.
 2. Use lines (board: task id in Mono): whole line in Space Grotesk. Minor.

@@ -15,6 +15,7 @@ use orbist_domain::projects::NavigationTarget;
 use orbist_fleet::{Durable, ReplicaError};
 use orbist_protocol::{LocalReply, LocalRequest, LocalView};
 use orbist_store::{Change, Record, Scope};
+use orbist_system1::{Scope as System1Scope, Snapshot as System1Snapshot};
 
 use super::outbox::Outbox;
 
@@ -56,6 +57,8 @@ pub(super) struct Mirror {
     pub view: Option<LocalView>,
     records: Vec<(Scope, Vec<Record>)>,
     wanted: Vec<Scope>,
+    pub system1_scope: Option<System1Scope>,
+    pub system1: Option<System1Snapshot>,
     pub state: State,
     pub fallback: Option<String>,
     pub remote: bool,
@@ -150,6 +153,7 @@ enum Job {
     Changed,
     Retry,
     Rejoin(PathBuf),
+    Request(LocalRequest, Sender<Result<LocalReply, String>>),
     Settle(Sender<()>),
     Stop(Sender<()>),
 }
@@ -181,6 +185,11 @@ impl Worker {
                     }
                     self.restart();
                 }
+                Ok(Job::Request(request, done)) => {
+                    let result = self.request(&request);
+                    done.send(result).ok();
+                    continue;
+                }
                 Ok(Job::Settle(done)) => {
                     pause = self.step();
                     done.send(()).ok();
@@ -198,6 +207,41 @@ impl Worker {
                 Err(RecvTimeoutError::Disconnected) => return,
             }
             pause = self.step();
+        }
+    }
+
+    fn request(&mut self, request: &LocalRequest) -> Result<LocalReply, String> {
+        let Some(socket) = self.socket.clone() else {
+            return Err(tr!("The Orbist service is not connected").to_owned());
+        };
+        match call(&socket, request) {
+            Ok(LocalReply::Refused { reason }) => Err(reason),
+            Ok(LocalReply::System1(snapshot) | LocalReply::System1Conflict(snapshot))
+                if matches!(request, LocalRequest::EditSystem1 { .. }) =>
+            {
+                let mut mirror = held(&self.mirror);
+                mirror.system1 = Some(snapshot);
+                mirror.version += 1;
+                Ok(LocalReply::Done)
+            }
+            Ok(_) if matches!(request, LocalRequest::EditSystem1 { .. }) => {
+                Err(tr!("The Orbist service sent an unexpected reply").to_owned())
+            }
+            Ok(reply) => {
+                if matches!(request, LocalRequest::Keyed { .. }) {
+                    self.sync().map_err(|error| error.to_string())?;
+                }
+                Ok(reply)
+            }
+            Err(error) => {
+                self.socket = None;
+                let mut mirror = held(&self.mirror);
+                if mirror.state != State::Lost {
+                    mirror.state = State::Lost;
+                    mirror.version += 1;
+                }
+                Err(error.to_string())
+            }
         }
     }
 
@@ -314,7 +358,24 @@ impl Worker {
         let LocalReply::View(view) = call(socket, &LocalRequest::View)? else {
             return Err(io::Error::other("the service sent no view"));
         };
-        let wanted = held(&self.mirror).wanted.clone();
+        let (wanted, scope) = {
+            let mirror = held(&self.mirror);
+            (
+                mirror.wanted.clone(),
+                mirror
+                    .system1_scope
+                    .clone()
+                    .unwrap_or_else(|| match view.selected {
+                        NavigationTarget::Global => System1Scope::Computer {
+                            machine: "This computer".to_owned(),
+                        },
+                        NavigationTarget::Project(id) => System1Scope::Project {
+                            machine: "This computer".to_owned(),
+                            project: id.0.to_string(),
+                        },
+                    }),
+            )
+        };
         let mut records = Vec::new();
         for scope in wanted {
             let name = serde_json::to_value(scope)?;
@@ -329,10 +390,15 @@ impl Worker {
                 .collect::<Result<Vec<Record>, _>>()?;
             records.push((scope, found));
         }
+        let system1 = match call(socket, &LocalRequest::ReadSystem1 { scope }) {
+            Ok(LocalReply::System1(snapshot)) => Some(snapshot),
+            _ => None,
+        };
         let mut mirror = held(&self.mirror);
         let changed = mirror.state != State::Connected
             || drawn(mirror.view.as_ref()) != drawn(Some(&view))
-            || kept(&mirror.records) != kept(&records);
+            || kept(&mirror.records) != kept(&records)
+            || mirror.system1 != system1;
         let minutes = mirror
             .invite
             .as_ref()
@@ -344,6 +410,7 @@ impl Worker {
         mirror.state = State::Connected;
         mirror.view = Some(*view);
         mirror.records = records;
+        mirror.system1 = system1;
         if changed {
             mirror.version += 1;
         }
@@ -428,6 +495,26 @@ impl Link {
 
     pub(super) fn records(&self) -> Records {
         Records(Arc::clone(&self.mirror))
+    }
+
+    pub(super) fn set_system1_scope(&self, scope: System1Scope) {
+        held(&self.mirror).system1_scope = Some(scope);
+        self.jobs.send(Job::Changed).ok();
+    }
+
+    pub(super) fn edit_system1(&self, request: LocalRequest) -> Result<(), String> {
+        self.request(request).map(drop)
+    }
+
+    pub(super) fn request(&self, request: LocalRequest) -> Result<LocalReply, String> {
+        if self.mirror().state != State::Connected {
+            return Err(tr!("The Orbist service is not connected").to_owned());
+        }
+        let (done, reply) = channel();
+        self.jobs
+            .send(Job::Request(request, done))
+            .map_err(|error| error.to_string())?;
+        reply.recv().map_err(|error| error.to_string())?
     }
 
     pub(super) fn send(

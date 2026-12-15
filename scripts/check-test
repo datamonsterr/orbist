@@ -8,10 +8,13 @@ unset ORBIST_CHECK_LOCKED FMT_STATUS HOLD CI GITHUB_ACTIONS GITHUB_STEP_SUMMARY 
 export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 GIT_TEMPLATE_DIR=
 mkdir -p "$TMP_CHECK/main/scripts"
 cp "$(dirname "$0")/check" "$TMP_CHECK/main/scripts/"
+mkdir -p "$TMP_CHECK/main/.agents/skills/multidevice-test" "$TMP_CHECK/main/.claude/skills"
+touch "$TMP_CHECK/main/.agents/skills/multidevice-test/SKILL.md"
+ln -s ../../.agents/skills/multidevice-test "$TMP_CHECK/main/.claude/skills/multidevice-test"
 cd "$TMP_CHECK"
 git init -q main
 git -C main config grep.threads 1
-git -C main add scripts/check
+git -C main add scripts/check .agents .claude
 git -C main -c user.name=Test -c user.email=test@example.org commit -qm fixture
 
 cat > stub <<'STUB'
@@ -35,6 +38,7 @@ called python3 scripts/check-spec
 called python3 scripts/check-mobile
 called python3 scripts/release-notes.py validate
 called python3 -m unittest scripts/release_notes_test.py
+called python3 -B -m unittest discover -s evals/system1
 called sh -n packaging/install/install.sh
 called python3 scripts/install_test.py
 called python3 scripts/package_test.py
@@ -49,7 +53,7 @@ called cargo test --locked --workspace --no-fail-fast
 CALLS
 check=main/scripts/check
 "$check" > full
-grep -qx '0 of 17 checks failed.' full
+grep -qx '0 of 19 checks failed.' full
 diff -u expected <(grep '^called ' full)
 mkdir unlocked
 ln -s "$(type -P false)" unlocked/flock
@@ -57,7 +61,7 @@ PATH="$PWD/unlocked:$PATH" CI=true "$check" > ci
 diff -u expected <(grep '^called ' ci)
 PATH="$PWD/unlocked:$PATH" "$check" --quick > quick
 grep -q 'Quick checks only' quick
-grep -qx '0 of 15 checks failed.' quick
+grep -qx '0 of 17 checks failed.' quick
 diff -u <(sed '/^called cargo clippy/,$d' expected) <(grep '^called ' quick)
 
 reject() {
@@ -74,8 +78,14 @@ reject --local --quick
 if FMT_STATUS=7 "$check" > failed 2>&1; then exit 1; fi
 sed '/^called cargo --locked xtask no-comments/,$d' failed > early
 grep -qxE 'FAIL Rust format \(exit 7\) \[[0-9]+s\]' early
-grep -qx '1 of 17 checks failed.' failed
+grep -qx '1 of 19 checks failed.' failed
 diff -u expected <(grep '^called ' failed)
+
+mv main/.agents/skills/multidevice-test/SKILL.md unresolved
+if "$check" > dangling 2>&1; then exit 1; fi
+grep -q 'Skill symlink does not resolve to SKILL.md' dangling
+grep -qx '1 of 19 checks failed.' dangling
+mv unresolved main/.agents/skills/multidevice-test/SKILL.md
 
 wait_for() {
     for ((i=0; i<200; i++)); do
@@ -119,12 +129,12 @@ STUB
     echo go 1<>release
     wait "$second"
     wait "$third"
-    grep -qx '0 of 17 checks failed.' second
+    grep -qx '0 of 19 checks failed.' second
     diff -u expected <(grep '^called ' second)
     status=0
     FMT_STATUS=7 "$check" --local > local-failed || status=$?
     [[ $status == 1 ]]
-    grep -qx '1 of 17 checks failed.' local-failed
+    grep -qx '1 of 19 checks failed.' local-failed
     printf '#!/bin/bash\nexec "$@" 9>&-\n' > heavy
     if "$check" --local > lost 2>&1; then exit 1; fi
     grep -q 'lock lost' lost

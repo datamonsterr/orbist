@@ -203,3 +203,63 @@ pub fn decide_approval(
     execution::approve(&mut Journal(home), &approval.id, &grant)?;
     Ok(perform(home, &approval.id, &approval.operation).is_ok())
 }
+
+pub fn approve_proxy(
+    home: &mut Coordinator,
+    project: &str,
+    directory: &str,
+    server: &str,
+    digest: &str,
+    revision: u64,
+) -> Result<bool, ReplicaError> {
+    let action = "mcp.launch";
+    let operation = Operation {
+        actor: "local".into(),
+        project: project.into(),
+        task: "mcp-proxy".into(),
+        attempt: String::new(),
+        step: "launch".into(),
+        pin: home.identity().node_key.0.clone(),
+        selection: "stdio".into(),
+        action: action.into(),
+        command_revision: 1,
+        inputs: [("argv_and_executable".into(), digest.into())].into(),
+        data_version: String::new(),
+        scope: directory.into(),
+        destination: server.into(),
+        policy_revision: execution::policy_revision(&Journal(home), action)?,
+        config_revision: revision,
+        secrets: std::collections::BTreeMap::new(),
+    };
+    if let Some(kept) = journal::list::<Kept>(home, APPROVALS)?
+        .into_iter()
+        .find(|k| k.approval.operation == operation)
+    {
+        let Some(allowed) = kept.allowed else {
+            return Ok(false);
+        };
+        forget(home, &kept.approval.id)?;
+        return Ok(allowed);
+    }
+    let number: u64 = journal::get(home, ASKED)?.unwrap_or_default();
+    super::records::commit(home, &[journal::put(ASKED.into(), &(number + 1))?])?;
+    let id = format!("mcp-proxy/approval/{number}");
+    match perform(home, &id, &operation) {
+        Ok(()) => Ok(true),
+        Err(Refused::Order(_)) => {
+            let approval = Approval {
+                id,
+                task: operation.task.clone(),
+                summary: format!(
+                    "Launch MCP server {} in {} ({digest})",
+                    host::scrubbed(server),
+                    host::scrubbed(directory)
+                ),
+                operation,
+            };
+            keep(home, &approval, None)?;
+            Ok(false)
+        }
+        Err(_) => Ok(false),
+    }
+}

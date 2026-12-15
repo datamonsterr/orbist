@@ -395,7 +395,29 @@ width = 1280
 height = 1660
 
 [[state]]
+name = "settings-models-system1"
+width = 1280
+height = 1660
+design = "Settings"
+
+[[state.board]]
+file = "Set-Models.dc.html"
+width = 1280
+height = 1660
+
+[[state]]
 name = "settings-usage"
+width = 1280
+height = 1560
+design = "Settings"
+
+[[state.board]]
+file = "Set-Usage.dc.html"
+width = 1280
+height = 1560
+
+[[state]]
+name = "settings-usage-savings"
 width = 1280
 height = 1560
 design = "Settings"
@@ -553,3 +575,47 @@ width = 1440
 height = 900
 props = {showKey=false}
 state = {sel=""}
+
+[[state]]
+name = "sign-in"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Stg-SignIn.dc.html"
+width = 880
+height = 760
+
+[[state]]
+name = "settings-personal-cloud"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Set-PersonalCloud.dc.html"
+width = 880
+height = 760
+
+[[state]]
+name = "settings-device-health"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Set-DeviceHealth.dc.html"
+width = 880
+height = 760
+
+[[state]]
+name = "card-machine-setup"
+width = 880
+height = 760
+design = "Personal cloud and devices · v1"
+
+[[state.board]]
+file = "Crd-MachineSetup.dc.html"
+width = 880
+height = 760

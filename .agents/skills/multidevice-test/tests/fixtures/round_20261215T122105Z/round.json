@@ -1,0 +1,1532 @@
+{
+  "branch": "datamonsterr/build-everything",
+  "budget_stop_reason": null,
+  "canaries": [
+    "[REDACTED]"
+  ],
+  "case_summary": {
+    "I01": {
+      "journeys": [
+        "J01",
+        "J07"
+      ],
+      "status": "fail"
+    },
+    "I06": {
+      "journeys": [
+        "J04"
+      ],
+      "status": "fail"
+    },
+    "I07": {
+      "journeys": [
+        "J10"
+      ],
+      "status": "infra_error"
+    },
+    "N02": {
+      "journeys": [
+        "J02",
+        "J03"
+      ],
+      "status": "fail"
+    },
+    "N03": {
+      "journeys": [
+        "J04"
+      ],
+      "status": "fail"
+    },
+    "N04": {
+      "journeys": [
+        "J07"
+      ],
+      "status": "fail"
+    },
+    "N05": {
+      "journeys": [
+        "J08"
+      ],
+      "status": "fail"
+    },
+    "N06": {
+      "journeys": [
+        "J09"
+      ],
+      "status": "fail"
+    },
+    "N08": {
+      "journeys": [
+        "J01"
+      ],
+      "status": "fail"
+    },
+    "N10": {
+      "journeys": [
+        "J10"
+      ],
+      "status": "infra_error"
+    },
+    "N11": {
+      "journeys": [
+        "J01"
+      ],
+      "status": "fail"
+    },
+    "N12": {
+      "journeys": [
+        "J06"
+      ],
+      "status": "fail"
+    }
+  },
+  "container_rotations": [
+    "c1",
+    "c2",
+    "c3"
+  ],
+  "coordinator": "tophost",
+  "date": "2026-12-15",
+  "evidence_dir": "/tmp/mdt-fixture/rounds/20261215T122105Z/evidence",
+  "explorer_runs": [
+    {
+      "friction": [
+        {
+          "case": "UX",
+          "evidence": [
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6"
+          ],
+          "expected": "'orbist --help' should document --headless and how to view headless subcommands, and public CLI references should match the installed binary name.",
+          "failure_class": "product",
+          "kind": "ux",
+          "severity": "high",
+          "title": "orbist --help omits --headless and installed binary name differs from CLI reference",
+          "what_happened": "After installing with install.sh --headless, only ~/.local/bin/orbist is installed (no orbist-headless binary exists). Running 'orbist --help' prints only 'Usage: orbist [--snapshot <state> <output.png> <width> <height>]' with no mention of --headless or any fleet/coordinator subcommands."
+        },
+        {
+          "case": "UX",
+          "evidence": [
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L7"
+          ],
+          "expected": "Every subcommand and flag in 'orbist --headless --help' and subcommand help should include concise descriptions, valid values (e.g., for --offer NAME=ROLE), and default state paths.",
+          "failure_class": "product",
+          "kind": "ux",
+          "severity": "high",
+          "title": "All orbist --headless subcommands and most options have blank help descriptions",
+          "what_happened": "'orbist --headless --help' lists 13 subcommands (coordinator, worker, standby, witness, remote, remote-key, remote-join, remote-leave, service-unit, mcp, request-desktop, allow-desktop, forget-desktop) with empty descriptions. Subcommand --help outputs for coordinator and worker also leave --offer <NAME=ROLE>, --join <PAIRING_TOKEN>, --state, --name, and --once completely undocumented (no valid ROLE values or naming requirements)."
+        },
+        {
+          "case": "UX",
+          "evidence": [
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L14"
+          ],
+          "expected": "Provide a CLI inspection command (e.g., 'orbist --headless status' or 'devices') that queries the coordinator's local.sock and lists the coordinator and connected peers with roles and health, and produce actionable error messages instead of raw OS errors.",
+          "failure_class": "product",
+          "kind": "ux",
+          "severity": "high",
+          "title": "No CLI command to inspect connected fleet members from a headless coordinator",
+          "what_happened": "After enrolling c2 and c3 as workers, there is no status/devices/fleet subcommand under 'orbist --headless' to confirm from c1 that all three nodes are connected. Running 'orbist --headless remote --state ~/.local/state/orbist/coordinator' failed with an opaque 'No such file or directory (os error 2)'. Verification was only possible by reading the coordinator's raw stdout log ('listening 100.64.0.1:4100', 'session orbist-test-c2: ok', 'session orbist-test-c3: ok')."
+        },
+        {
+          "case": "UX",
+          "evidence": [
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L9",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L11",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L12"
+          ],
+          "expected": "Document the headless CLI pairing workflow in docs/headless.md, support creating pairing offers against a running coordinator without restarting it, print copyable join commands, and accept join tokens via stdin/file/env rather than exposing them in argv.",
+          "failure_class": "product",
+          "kind": "docs",
+          "severity": "high",
+          "title": "Headless CLI pairing is undocumented, requires restarting coordinator with --offer, and passes secrets via argv",
+          "what_happened": "docs/headless.md only describes pairing through the desktop Devices UI and install.sh advises running 'orbist --headless' and 'Pair separately after startup.' However, there is no command to mint a pairing offer against an already-running coordinator; the user had to kill the bare daemon and restart it with 'orbist --headless coordinator --offer orbist-test-c2=worker --offer orbist-test-c3=worker'. The coordinator prints raw 'offer <name> <token>' lines rather than copyable join commands, and workers must pass the secret token via '--join <TOKEN>' on the command line (visible in ps aux)."
+        },
+        {
+          "case": "UX",
+          "evidence": [
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6"
+          ],
+          "expected": "Log the role, listen address/port, and state directory on startup (like 'orbist --headless coordinator' does) and report the conflicting address/process on bind failure.",
+          "failure_class": "product",
+          "kind": "ux",
+          "severity": "medium",
+          "title": "Bare 'orbist --headless' blocks silently with no startup output and gives opaque bind error",
+          "what_happened": "Running 'orbist --headless' (as instructed by install.sh) produced zero stdout/stderr while blocking in the foreground and listening on 100.64.0.1:4100. Running it a second time immediately exited with 'Address already in use (os error 98)' without naming the port or existing coordinator process."
+        },
+        {
+          "case": "UX",
+          "evidence": [
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L1",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L10"
+          ],
+          "expected": "Update docs/installation.md to document '--yes' for non-interactive headless installs and update docs/headless.md to show 'orbist --headless service-unit' and the resulting 'orbist.service' unit name.",
+          "failure_class": "product",
+          "kind": "docs",
+          "severity": "low",
+          "title": "Installation and headless docs omit --yes, service-unit subcommand, and unit name",
+          "what_happened": "docs/installation.md labels the installer 'Preview only' and omits '--yes' for non-interactive piped installs (only discoverable via install.sh --help). docs/headless.md instructs 'systemctl --user enable --now UNIT' without naming orbist.service or mentioning 'orbist --headless service-unit --platform linux ...'."
+        },
+        {
+          "case": "UX",
+          "evidence": [
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L3",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L4",
+            "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5"
+          ],
+          "expected": "Display download/verification/extraction progress during installation so users know it is not stalled, and consider packaging a lighter headless binary when --headless is passed.",
+          "failure_class": "product",
+          "kind": "ux",
+          "severity": "low",
+          "title": "Headless install downloads a 133 MB binary with ~61s silent wait per machine",
+          "what_happened": "Running install.sh --headless --yes installed a 133.5 MB binary to ~/.local/bin/orbist and took 61-63 seconds per machine with no download or extraction progress output."
+        }
+      ],
+      "goal": "connect-three",
+      "screenshots": [],
+      "status": "pass",
+      "steps_taken": 14,
+      "time_to_goal_s": 275,
+      "transcript": "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl"
+    }
+  ],
+  "finding_candidates": [],
+  "findings": [
+    {
+      "case": "N08",
+      "evidence": [
+        "round.json J01/verify-installed-binary (c1, c2, c3): exit 1, stderr: `Usage: orbist [--snapshot <state> <output.png> <width> <height>]`",
+        "round.json J01/install-coordinator (c1, c2, c3): install succeeded (`/home/orbist-test/.local/bin/orbist`), next step failed immediately on `orbist --version`"
+      ],
+      "failure_class": "product",
+      "fingerprint": "J01|verify-installed-binary|hosts/exec failed (exit 1): usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+      "journey_id": "J01",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Already fixed in PR #19 \u2014 do not file a duplicate issue. Reference PR #19 (handle `--version` / `-V` in `crates/desktop/src/main.rs` before the Usage fallback and print `orbist <CARGO_PKG_VERSION>` with exit 0).",
+      "related_pr": "#19",
+      "repro": "scripts/run-round --tier containers --only J01 (or directly: `orbist --version`)",
+      "root_cause": "crates/desktop/src/main.rs:130-153 \u2014 `main()` matches CLI arguments only against `[]` and `[\"--snapshot\", state, output, width, height]`; `--version` and `-V` fall into `_` and print Usage with `ExitCode::FAILURE`. (By contrast, `orbist --headless --version` succeeds via clap `#[command(version)]` in crates/headless/src/args.rs:13.)",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "Desktop binary `orbist --version` exits 1 with Usage error (fixed in PR #19)",
+      "verify": "cargo test -p orbist-desktop && scripts/run-round --tier containers --only J01",
+      "what_was_tested": "J01 step `verify-installed-binary` on containers tier across rotations c1, c2, c3: running installed `/home/orbist-test/.local/bin/orbist --version` immediately after one-line manifest install."
+    },
+    {
+      "case": "N02",
+      "evidence": [
+        "round.json J02/start-coordinator-with-offer (c1): exit 1, stderr: `missing --pin for c3`",
+        "round.json J02/start-coordinator-with-offer (c2): exit 1, stderr: `missing --pin for c1`",
+        "round.json J02/start-coordinator-with-offer (c3): exit 1, stderr: `missing --pin for c2`"
+      ],
+      "failure_class": "infra",
+      "fingerprint": "J02|start-coordinator-with-offer|hosts/exec failed (exit 1): missing --pin for <host>",
+      "journey_fix": {
+        "corrected_steps": [
+          "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j02-coord` -> capture `<coord_fp>`",
+          "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j02-worker` -> capture `<worker_fp>`",
+          "3. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j02-coord --bind <coord_ip> --port 14201 --offer {worker}=worker --pin {worker}=<worker_fp>` -> wait for stdout line `offer {worker} <token>` and extract `<token>`",
+          "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j02-worker --bind <worker_ip> --port 14202 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and stdout contains `enrolled`",
+          "5. On standby: `orbist --headless worker --node lan --name {standby} --state /tmp/orbist-j02-reuse --bind <standby_ip> --port 14203 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 1 (single-use offer rejected)",
+          "6. Stop background coordinator and clean up `/tmp/orbist-j02-*`"
+        ],
+        "file": "journeys/J02-enrollment-pairing.json",
+        "issues": [
+          "Missing `remote-key --state <dir>` on coordinator and worker to obtain base64url fingerprints",
+          "Missing `--pin {worker}=<worker_fp>`, `--bind <coord_ip>`, and `--port <P1>` on `coordinator`",
+          "`coordinator` is a long-running server and must be backgrounded so stdout `offer {worker} <token>` can be captured while `worker` connects",
+          "`{pairing_token}` is never populated by scripts/run-round; worker also needs `--pin {coordinator}=<coord_fp>`, `--bind <worker_ip>`, `--port <P2>`"
+        ]
+      },
+      "journey_id": "J02",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Update journeys/J02-enrollment-pairing.json and runner support to exchange `remote-key` fingerprints, start the coordinator in background with `--pin` and explicit `--bind`/`--port`, parse `offer {worker} <token>` from coordinator stdout, and pass `--pin {coordinator}=<coord_fp> --join <token> --once` to worker.",
+      "repro": "scripts/run-round --tier containers --only J02",
+      "root_cause": "crates/headless/src/run/keyed.rs:60-67,102-106 \u2014 `--node lan` coordinator intentionally requires `--pin <NAME=FINGERPRINT>` for every `--offer <NAME=ROLE>` (matching docs/product.md:99). journeys/J02-enrollment-pairing.json omits `remote-key` fingerprint exchange, omits `--pin {worker}=<worker_fp>` and `--bind`/`--port`, runs `coordinator` as a foreground `exec` that never exits, and references `{pairing_token}` which scripts/run-round:656-667 never populates.",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "J02 journey omits required `--pin`, `remote-key` exchange, and token capture for LAN coordinator offer",
+      "verify": "After updating J02 and runner token/background support, run `scripts/run-round --tier containers --only J02`.",
+      "what_was_tested": "J02 step `start-coordinator-with-offer` on containers tier across rotations c1 (worker c3), c2 (worker c1), c3 (worker c2): starting headless LAN coordinator with `--offer {worker}=worker`."
+    },
+    {
+      "case": "N02",
+      "evidence": [
+        "round.json J03/direct-lan-connect (c1/c3, c2/c1, c3/c2): exit 1, stderr: `malformed wire data: invalid pairing token`",
+        "journeys/J03-network-relay-identity.json:18-30 passes literal `{pairing_token}` and `{coordinator_fp}` and omits `--name`"
+      ],
+      "failure_class": "infra",
+      "fingerprint": "J03|direct-lan-connect|hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "journey_fix": {
+        "corrected_steps": [
+          "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j03-coord` -> `<coord_fp>`",
+          "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j03-worker` -> `<worker_fp>`",
+          "3. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j03-coord --bind <coord_ip> --port 14301 --offer {worker}=worker --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+          "4. On worker (`direct-lan-connect`): `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j03-worker --bind <worker_ip> --port 14302 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and `enrolled`",
+          "5. Apply `netfault block-direct` on worker, verify relay fallback using `--node system` (or Tailscale path) without `--pin` (crates/headless/src/run.rs:191-193 forbids `--pin` on `--node system`), then `netfault clear`",
+          "6. On worker (`reject-wrong-identity`): `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j03-wrong-id --bind <worker_ip> --port 14303 --pin {coordinator}=AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA --join <token> --once` -> expect exit 1",
+          "7. Stop background coordinator"
+        ],
+        "file": "journeys/J03-network-relay-identity.json",
+        "issues": [
+          "No coordinator started and no `remote-key` fingerprint exchange before `direct-lan-connect`",
+          "Unresolved `{pairing_token}` and `{coordinator_fp}` placeholders (not in scripts/run-round context)",
+          "Missing `--name {worker}`, `--bind <worker_ip>`, and `--port <P2>` on `worker --node lan`",
+          "`reject-wrong-identity` uses `deadbeef00000000` instead of a valid 32-byte base64url fingerprint (e.g. `AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA`)"
+        ]
+      },
+      "journey_id": "J03",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Update journeys/J03-network-relay-identity.json to run `remote-key` on coordinator and worker, start a background coordinator issuing a real pairing offer, pass `--name`, `--bind`, `--port`, `--pin`, and the extracted token to `worker`, and use a valid 32-byte base64url mismatched fingerprint for `reject-wrong-identity`.",
+      "repro": "scripts/run-round --tier containers --only J03",
+      "root_cause": "crates/protocol/src/pairing.rs:35-41 (`PairingOffer::from_str`) and crates/headless/src/run.rs:145-146 parse `--join` as URL-safe base64 JSON before connecting. scripts/run-round:656-667 never populates `{pairing_token}` or `{coordinator_fp}`, and journeys/J03-network-relay-identity.json never starts a coordinator or issues an offer. In addition, `direct-lan-connect` omits `--name` (required for `--node lan` by crates/headless/src/run/keyed.rs:20-23), and `reject-wrong-identity` uses `deadbeef00000000` which fails format validation (crates/headless/src/run/keyed.rs:81-83 requires 32-byte URL-safe base64) rather than handshake identity mismatch.",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "J03 passes unresolved `{pairing_token}` and `{coordinator_fp}` placeholders without starting a coordinator",
+      "verify": "After fixing J03 and runner token capture, run `scripts/run-round --tier containers --only J03`.",
+      "what_was_tested": "J03 step `direct-lan-connect` on containers tier across rotations c1, c2, c3: running `worker --node lan --pin {coordinator}={coordinator_fp} --join {pairing_token} --once`."
+    },
+    {
+      "case": "N03",
+      "evidence": [
+        "round.json J04/plant-canary-and-check-logs (c1): elapsed 60.9s, exit 1, stderr: `Address already in use (os error 98)`",
+        "round.json J04/plant-canary-and-check-logs (c2): elapsed 60.96s, exit 1, stderr: `Address already in use (os error 98)`",
+        "round.json J04/plant-canary-and-check-logs (c3): elapsed 61.57s, exit 1, stderr: `Address already in use (os error 98)`"
+      ],
+      "failure_class": "infra",
+      "fingerprint": "J04|plant-canary-and-check-logs|hosts/exec failed (exit 1): address already in use (os error 98)",
+      "journey_fix": {
+        "corrected_steps": [
+          "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j04-coord` -> `<coord_fp>`",
+          "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j04-worker` -> `<worker_fp>`",
+          "3. On coordinator (background, redirecting stdout/stderr to log): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j04-coord --bind <coord_ip> --port 14401 --offer {worker}=worker --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+          "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j04-worker --bind <worker_ip> --port 14402 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0, stdout/stderr not containing `{canary}`",
+          "5. Stop background coordinator cleanly and assert coordinator logs and synced worker state do not contain `{canary}`"
+        ],
+        "file": "journeys/J04-config-vault-canary.json",
+        "issues": [
+          "`coordinator` is a long-running server; running it as foreground `exec` expecting exit 0 hangs until 60s timeout and leaves port 4100 occupied for the retry",
+          "No explicit `--port` or `--node lan --bind <coord_ip>`",
+          "Step 2 (`verify-worker-config-isolation`) passes unresolved `{pairing_token}` and omits `--pin`"
+        ]
+      },
+      "journey_id": "J04",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Update journeys/J04-config-vault-canary.json to use an explicit per-journey `--port` with `--node lan --bind <coord_ip>`, run coordinator in background with `remote-key` + `--offer`/`--pin`, enroll worker with the captured token, stop coordinator cleanly, and assert `{canary}` never appears in stdout/stderr/logs.",
+      "repro": "scripts/run-round --tier containers --only J04",
+      "root_cause": "crates/headless/src/run.rs:39,161,186,200 and crates/net/src/tailscale.rs:39-41 bind `DEFAULT_PORT` (4100) and run `coordinator` as a long-running foreground daemon. journeys/J04-config-vault-canary.json invokes `coordinator` synchronously with `timeout_seconds: 60` and no `--port` or shutdown trigger: attempt 1 binds port 4100 and hangs until timeout (leaving the remote process alive), then scripts/lib/hosts_client.py:77-81 retries once on timeout and attempt 2 immediately fails with `os error 98` on port 4100. Step 2 also passes unresolved `{pairing_token}` without `--node lan`/`--pin`.",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "J04 runs foreground `coordinator` on default port 4100 until timeout, then retry collides with `Address already in use`",
+      "verify": "After fixing J04 and runner background-process lifecycle, run `scripts/run-round --tier containers --only J04`.",
+      "what_was_tested": "J04 step `plant-canary-and-check-logs` on containers tier across rotations c1, c2, c3: running `orbist --headless coordinator --state /tmp/orbist-j04-coord --name {coordinator}` as a foreground step with 60s timeout."
+    },
+    {
+      "case": "N12",
+      "evidence": [
+        "round.json J06/worker-live-heartbeat (c1/c3, c2/c1, c3/c2): exit 1, stderr: `malformed wire data: invalid pairing token`",
+        "journeys/J06-fleet-health-stale.json:18-28 passes unresolved `{pairing_token}` without a preceding coordinator step"
+      ],
+      "failure_class": "infra",
+      "fingerprint": "J06|worker-live-heartbeat|hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "journey_fix": {
+        "corrected_steps": [
+          "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j06-coord` -> `<coord_fp>`",
+          "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j06-worker` -> `<worker_fp>`",
+          "3. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j06-coord --bind <coord_ip> --port 14601 --offer {worker}=worker --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+          "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j06-worker --bind <worker_ip> --port 14602 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and `enrolled`",
+          "5. Apply `netfault drop-peer {coordinator}` on worker, inspect coordinator local API/health state for stale worker reading, then `netfault clear` and stop background coordinator"
+        ],
+        "file": "journeys/J06-fleet-health-stale.json",
+        "issues": [
+          "No coordinator started and no `remote-key` fingerprint exchange before `worker-live-heartbeat`",
+          "Unresolved `{pairing_token}` placeholder and missing `--node lan --bind --port --pin`",
+          "Step 3 runs `orbist --headless remote` (desktop API proxy), which does not print fleet health"
+        ]
+      },
+      "journey_id": "J06",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Update journeys/J06-fleet-health-stale.json to run `remote-key` exchange, start a background LAN coordinator issuing an offer, capture `<token>` from `offer {worker} <token>`, enroll the worker with `--pin`, and verify stale vs live status via coordinator state/API rather than `remote` proxy.",
+      "repro": "scripts/run-round --tier containers --only J06",
+      "root_cause": "crates/protocol/src/pairing.rs:35-41 (`PairingOffer::from_str`) and crates/headless/src/run.rs:145-146 fail when parsing literal `{pairing_token}` because scripts/run-round:656-667 never populates `pairing_token` and journeys/J06-fleet-health-stale.json never starts a coordinator or exchanges `remote-key` pins. Also note step 3 (`verify-stale-vs-live`) invokes `orbist --headless remote --state /tmp/orbist-j06-coord`, which starts a remote desktop proxy (crates/headless/src/run.rs:727) rather than querying fleet health.",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "J06 invokes `worker --join {pairing_token}` without starting a coordinator or extracting a real token",
+      "verify": "After fixing J06 and runner token capture, run `scripts/run-round --tier containers --only J06`.",
+      "what_was_tested": "J06 step `worker-live-heartbeat` on containers tier across rotations c1, c2, c3: running `orbist --headless worker --state /tmp/orbist-j06-worker --name {worker} --join {pairing_token} --once`."
+    },
+    {
+      "case": "N04",
+      "evidence": [
+        "round.json J07/start-coordinator-mcp (c1, c2, c3): passed (`orbist --headless mcp --help`)",
+        "round.json J07/delegate-to-remote-worker (c1/c3, c2/c1, c3/c2): exit 1, stderr: `malformed wire data: invalid pairing token`"
+      ],
+      "failure_class": "infra",
+      "fingerprint": "J07|delegate-to-remote-worker|hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "journey_fix": {
+        "corrected_steps": [
+          "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j07-coord` -> `<coord_fp>`",
+          "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j07-worker` -> `<worker_fp>`",
+          "3. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j07-coord --bind <coord_ip> --port 14701 --offer {worker}=worker --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+          "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j07-worker --bind <worker_ip> --port 14702 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and `enrolled`",
+          "5. On coordinator: verify `orbist --headless mcp --state /tmp/orbist-j07-coord --agent j07-task` over stdio (or `--help` smoke check) and stop background coordinator"
+        ],
+        "file": "journeys/J07-orchestrate-delegate.json",
+        "issues": [
+          "Step 1 only runs `mcp --help`; no coordinator is started and no `remote-key` fingerprints are exchanged",
+          "Unresolved `{pairing_token}` placeholder and missing `--node lan --bind --port --pin`",
+          "Step 3 repeats `--join {pairing_token}` which would fail single-use token enforcement even with a real token"
+        ]
+      },
+      "journey_id": "J07",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Update journeys/J07-orchestrate-delegate.json to exchange `remote-key` fingerprints, start a background LAN coordinator with `--offer`/`--pin`, extract `<token>` from `offer {worker} <token>`, enroll the worker once, then exercise MCP (`orbist --headless mcp --state /tmp/orbist-j07-coord --agent <task>`) and worker reconnect without reusing a spent single-use offer.",
+      "repro": "scripts/run-round --tier containers --only J07",
+      "root_cause": "crates/protocol/src/pairing.rs:35-41 (`PairingOffer::from_str`) and crates/headless/src/run.rs:145-146 fail to decode literal `{pairing_token}` because journeys/J07-orchestrate-delegate.json only ran `mcp --help` in step 1, never started a coordinator or exchanged `remote-key` pins, and scripts/run-round:656-667 never populates `{pairing_token}`. Step 3 (`interrupt-and-resume`) also attempts to reuse the same single-use `{pairing_token}`.",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "J07 invokes `worker --join {pairing_token}` without starting a coordinator or issuing a pairing offer",
+      "verify": "After fixing J07 and runner token capture, run `scripts/run-round --tier containers --only J07`.",
+      "what_was_tested": "J07 step `delegate-to-remote-worker` on containers tier across rotations c1, c2, c3 (after `start-coordinator-mcp` passed `mcp --help`): running `orbist --headless worker --state /tmp/orbist-j07-worker --name {worker} --join {pairing_token} --once`."
+    },
+    {
+      "case": "N05",
+      "evidence": [
+        "round.json J08/start-standby (c1/c2): exit 2, stderr: `error: invalid value 'c1={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}`",
+        "round.json J08/start-standby (c2/c3): exit 2, stderr: `error: invalid value 'c2={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}`",
+        "round.json J08/start-standby (c3/c1): exit 2, stderr: `error: invalid value 'c3={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}`"
+      ],
+      "failure_class": "infra",
+      "fingerprint": "J08|start-standby|hosts/exec failed (exit 2): error: invalid value '<host>={coordinator_addr}' for '--home <name=address>': bad address {coordinator_addr} for more information, try '--help'.",
+      "journey_fix": {
+        "corrected_steps": [
+          "1. Resolve container IPs (`<coord_ip>`, `<standby_ip>`, `<witness_ip>`) and run `orbist --headless remote-key --state /tmp/orbist-j08-{coord,standby,witness}` on each host -> `<coord_fp>`, `<standby_fp>`, `<witness_fp>`",
+          "2. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j08-coord --bind <coord_ip> --port 14801 --standby {standby}=<standby_ip>:14802 --witness {witness}=<witness_ip>:14803 --pin {standby}=<standby_fp> --pin {witness}=<witness_fp>`",
+          "3. On standby (background): `orbist --headless standby --node lan --name {standby} --state /tmp/orbist-j08-standby --bind <standby_ip> --port 14802 --home {coordinator}=<coord_ip>:14801 --peer {witness}=<witness_ip>:14803 --pin {coordinator}=<coord_fp> --pin {witness}=<witness_fp>`",
+          "4. On witness (background): `orbist --headless witness --node lan --name {witness} --state /tmp/orbist-j08-witness --bind <witness_ip> --port 14803 --home {coordinator}=<coord_ip>:14801 --peer {standby}=<standby_ip>:14802 --pin {coordinator}=<coord_fp> --pin {standby}=<standby_fp>`",
+          "5. Apply `netfault drop-peer {standby}` (and `{witness}`) on coordinator, verify standby promotion in standby logs/local API, heal partition, verify old coordinator is fenced, and stop all three background daemons"
+        ],
+        "file": "journeys/J08-coordinator-failover.json",
+        "issues": [
+          "`{coordinator_addr}`, `{standby_addr}`, `{witness_addr}` are never resolved by scripts/run-round",
+          "No `remote-key` exchange across coordinator, standby, and witness; missing mutual `--pin` flags required by crates/headless/src/run/keyed.rs:68-76",
+          "Coordinator is never started, and `standby`/`witness` are long-running daemons that must be backgrounded with distinct `--bind <ip> --port <P>`"
+        ]
+      },
+      "journey_id": "J08",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Populate host IP:port addresses in the runner context and update journeys/J08-coordinator-failover.json to exchange `remote-key` fingerprints across all three nodes and start coordinator, standby, and witness in background with `--node lan`, `--bind`, `--port`, `--home`/`--peer`/`--standby`/`--witness`, and mutual `--pin` flags.",
+      "repro": "scripts/run-round --tier containers --only J08",
+      "root_cause": "crates/headless/src/args.rs:142-145,244-256 (`Peer::from_str`) parses `--home <NAME=ADDRESS>` and `--peer <NAME=ADDRESS>` as `SocketAddr` (`IP:PORT`). scripts/run-round:656-667 never populates `{coordinator_addr}`, `{standby_addr}`, or `{witness_addr}` in `context`, so literal `{coordinator_addr}` fails clap argument parsing (exit 2). Additionally, journeys/J08-coordinator-failover.json never starts the coordinator, runs `standby`/`witness` in foreground (both are long-running servers), and omits `--node lan`, `--bind`, `--port`, and mutual `--pin` flags required by crates/headless/src/run/keyed.rs:68-76.",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "J08 passes unresolved `{coordinator_addr}`/`{witness_addr}`/`{standby_addr}` and omits coordinator startup and `--pin` flags",
+      "verify": "After adding address resolution and fixing J08, run `scripts/run-round --tier containers --only J08`.",
+      "what_was_tested": "J08 step `start-standby` on containers tier across rotations c1 (standby c2), c2 (standby c3), c3 (standby c1): running `orbist --headless standby --home {coordinator}={coordinator_addr} --peer {witness}={witness_addr}`."
+    },
+    {
+      "case": "N06",
+      "evidence": [
+        "round.json J09/checkpoint-active-work (c1/c3, c2/c1, c3/c2): exit 1, stderr: `malformed wire data: invalid pairing token`",
+        "journeys/J09-checkpoints-recovery.json:19-29 passes literal `{pairing_token}` without any preceding coordinator or standby setup"
+      ],
+      "failure_class": "infra",
+      "fingerprint": "J09|checkpoint-active-work|hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "journey_fix": {
+        "corrected_steps": [
+          "1. Run `orbist --headless remote-key --state /tmp/orbist-j09-{coord,standby,worker}` on coordinator, standby, and worker -> `<coord_fp>`, `<standby_fp>`, `<worker_fp>`",
+          "2. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j09-coord --bind <coord_ip> --port 14901 --standby {standby}=<standby_ip>:14902 --offer {worker}=worker --pin {standby}=<standby_fp> --pin {worker}=<worker_fp>` -> capture `<token>` from `offer {worker} <token>`",
+          "3. On standby (background): `orbist --headless standby --node lan --name {standby} --state /tmp/orbist-j09-standby --bind <standby_ip> --port 14902 --home {coordinator}=<coord_ip>:14901 --pin {coordinator}=<coord_fp>`",
+          "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j09-worker --bind <worker_ip> --port 14903 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and `enrolled`",
+          "5. Verify standby replicated state/checkpoints and stop background coordinator and standby"
+        ],
+        "file": "journeys/J09-checkpoints-recovery.json",
+        "issues": [
+          "No coordinator or standby started and no `remote-key` fingerprint exchange before `checkpoint-active-work`",
+          "Unresolved `{pairing_token}` placeholder and missing `--node lan --bind --port --pin`",
+          "Step 2 runs `orbist --headless remote` on uninitialized `/tmp/orbist-j09-standby`"
+        ]
+      },
+      "journey_id": "J09",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Update journeys/J09-checkpoints-recovery.json to exchange `remote-key` fingerprints, start background LAN coordinator and standby with mutual `--pin` and `--offer {worker}=worker`, extract `<token>` from coordinator stdout, enroll the worker with `--pin {coordinator}=<coord_fp> --join <token> --once`, and inspect standby checkpoint recovery state.",
+      "repro": "scripts/run-round --tier containers --only J09",
+      "root_cause": "crates/protocol/src/pairing.rs:35-41 (`PairingOffer::from_str`) and crates/headless/src/run.rs:145-146 reject literal `{pairing_token}` because scripts/run-round:656-667 never populates `pairing_token`, and journeys/J09-checkpoints-recovery.json never starts a coordinator or standby or exchanges `remote-key` pins. Step 2 (`simulate-worker-kill-and-recover`) also invokes `orbist --headless remote --state /tmp/orbist-j09-standby` (a desktop proxy command, crates/headless/src/run.rs:727) on an uninitialized standby state directory.",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "J09 invokes `worker --join {pairing_token}` without starting coordinator/standby or capturing a pairing token",
+      "verify": "After fixing J09 and runner token capture, run `scripts/run-round --tier containers --only J09`.",
+      "what_was_tested": "J09 step `checkpoint-active-work` on containers tier across rotations c1, c2, c3: running `orbist --headless worker --state /tmp/orbist-j09-worker --name {worker} --join {pairing_token} --once`."
+    },
+    {
+      "case": "I07",
+      "evidence": [
+        "round.json J10/revoke-device (c1, c2, c3): status `infra_error`, exit 1, stderr: `No such file or directory (os error 2)`",
+        "journeys/J10-revoke-rejoin.json:20-26 invokes `forget-desktop --state /tmp/orbist-j10-coord {revoked_fp}` as step 1 with no running coordinator"
+      ],
+      "failure_class": "infra",
+      "fingerprint": "J10|revoke-device|hosts/exec failed (exit 1): no such file or directory (os error 2)",
+      "journey_fix": {
+        "corrected_steps": [
+          "1. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j10-coord --bind <coord_ip> --port 15001 --remote-listen <coord_ip>:15002` (creates `/tmp/orbist-j10-coord/local.sock`)",
+          "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j10-revoked` -> capture `<worker_fp>`",
+          "3. On coordinator: `orbist --headless request-desktop --state /tmp/orbist-j10-coord <worker_fp> --role worker` and `orbist --headless allow-desktop --state /tmp/orbist-j10-coord <worker_fp> --role worker` -> capture `<join_link>`",
+          "4. On worker: `orbist --headless remote-join --state /tmp/orbist-j10-revoked <join_link>`",
+          "5. On coordinator (`revoke-device`): `orbist --headless forget-desktop --state /tmp/orbist-j10-coord <worker_fp>` -> expect exit 0",
+          "6. On worker (`verify-revoked-writes-rejected`): `orbist --headless remote --state /tmp/orbist-j10-revoked` -> expect exit 1",
+          "7. On coordinator: re-run `request-desktop` + `allow-desktop` -> capture `<fresh_join_link>`, then on worker: `orbist --headless remote-join --state /tmp/orbist-j10-rejoined <fresh_join_link>` -> expect exit 0; stop background coordinator"
+        ],
+        "file": "journeys/J10-revoke-rejoin.json",
+        "issues": [
+          "No running coordinator at `/tmp/orbist-j10-coord`, so `/tmp/orbist-j10-coord/local.sock` does not exist (`ENOENT`)",
+          "No device was paired prior to `forget-desktop`",
+          "`{revoked_fp}` and `{fresh_join_link}` are never resolved by scripts/run-round"
+        ]
+      },
+      "journey_id": "J10",
+      "kind": "bug",
+      "needs_decision": false,
+      "proposed_fix": "Update journeys/J10-revoke-rejoin.json to start a background coordinator with `--remote-listen`, generate a worker key via `remote-key`, pair it via `request-desktop` + `allow-desktop` + `remote-join`, then run `forget-desktop` with the real fingerprint, verify `remote` is rejected (exit 1), and rejoin with a fresh `request-desktop` + `allow-desktop` link.",
+      "repro": "scripts/run-round --tier containers --only J10",
+      "root_cause": "crates/headless/src/run.rs:718-720,732-739 and crates/headless/src/local/unix.rs:9-15 implement `forget-desktop --state <dir> <fingerprint>` by connecting to `<dir>/local.sock` of a running coordinator service. journeys/J10-revoke-rejoin.json never starts a coordinator at `/tmp/orbist-j10-coord` and never pairs a remote desktop first, so `/tmp/orbist-j10-coord/local.sock` does not exist (`os error 2`). Additionally, `{revoked_fp}` and `{fresh_join_link}` are never populated by scripts/run-round:656-667.",
+      "rotations": [
+        "c1",
+        "c2",
+        "c3"
+      ],
+      "source": "triage",
+      "title": "J10 runs `forget-desktop` against non-existent `/tmp/orbist-j10-coord/local.sock` without starting a coordinator or pairing a device",
+      "verify": "After fixing J10 and runner background/capture support, run `scripts/run-round --tier containers --only J10`.",
+      "what_was_tested": "J10 step `revoke-device` on containers tier across rotations c1, c2, c3: running `orbist --headless forget-desktop --state /tmp/orbist-j10-coord {revoked_fp}`."
+    },
+    {
+      "case": "N02",
+      "cases": [
+        "N02",
+        "N08"
+      ],
+      "evidence": [
+        "docs/product.md:146 (N02): 'After the user authorizes the target and chooses its profile, install, enroll and verify capabilities without manual configuration edits. From one coordinator with active work, start a headless worker with one command on another network and connect it without a VPN.'",
+        "docs/product.md:247 (N08): 'Install desktop or headless Orbist in one line on macOS, Linux, WSL and Windows.'",
+        "crates/headless/src/run/keyed.rs:65-67,102-106: coordinator aborts with `missing --pin for <name>` unless the user first ran `remote-key` on the worker and copied its 32-byte base64url fingerprint back to the coordinator.",
+        "crates/protocol/src/pairing.rs:25-29 & crates/headless/src/run.rs:746-749: coordinator prints an opaque URL-safe base64 JSON blob (`offer W <token>`) with no copy-pasteable `orbist --headless worker ...` command, and `worker --help` does not explain how to obtain the token or that `--pin` is needed."
+      ],
+      "failure_class": "product",
+      "fingerprint": "UX|N02-N08|manual-fingerprint-exchange-and-opaque-pairing-token",
+      "journey_id": "J02",
+      "kind": "ux",
+      "needs_decision": true,
+      "proposed_fix": "Preserve mutual cryptographic pinning while eliminating manual assembly friction: (1) print a ready-to-run copy-pasteable worker join command (including `--node lan`, `--pin`, and `--join`) alongside or in place of raw `offer <name> <token>`, (2) improve `missing --pin for <name>` error text to tell the user the exact `orbist --headless remote-key --state <dir>` command to run on the target machine, and (3) consider an interactive/guided enrollment command or short verification-phrase confirmation flow (as already prototyped in N02 personal cloud tests) so users do not hand-copy two 43-char fingerprints plus an opaque base64 blob.",
+      "repro": "Attempt to enroll a headless LAN worker from a coordinator using only `orbist --headless coordinator --help` and `orbist --headless worker --help`: (1) run `orbist --headless remote-key --state W` on worker and coordinator, (2) manually copy 43-char base64url fingerprints in both directions into `--pin NAME=FINGERPRINT`, (3) run `orbist --headless coordinator --node lan --name C --state S --port P --offer W=worker --pin W=<worker_fp>` and scrape stdout `offer W <opaque_base64_token>`, (4) run `orbist --headless worker --node lan --name W --state S2 --port P2 --pin C=<coord_fp> --join <token> --once`.",
+      "root_cause": "crates/headless/src/run/keyed.rs:60-71,102-106 and crates/headless/src/run.rs:742-751 \u2014 While mutual key pinning satisfies docs/product.md:99 ('bind the offer to the member's public key fingerprint and verify the home fingerprint on connection'), the CLI surfaces this as a raw 4-step manual ritual with opaque base64 tokens and zero guided command output, causing high friction for real users expecting N02's one-command worker join and N08's one-line headless onboarding.",
+      "source": "triage",
+      "title": "Headless LAN worker enrollment requires a 4-step manual fingerprint exchange and opaque base64 token instead of one-command pairing",
+      "verify": "Run a fresh new-user explorer test enrolling a LAN worker using only `--help` output and verify the user succeeds without trial-and-error.",
+      "what_was_tested": "Headless LAN coordinator-to-worker enrollment workflow (`remote-key` -> `coordinator --offer --pin` -> `worker --pin --join`) against N02/N08 product requirements."
+    },
+    {
+      "case": "UX",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6"
+      ],
+      "failure_class": "product",
+      "goal": "connect-three",
+      "journey_id": "EXPLORE-connect-three",
+      "kind": "ux",
+      "needs_decision": false,
+      "original_kind": "ux",
+      "proposed_fix": "Match expected user behavior: 'orbist --help' should document --headless and how to view headless subcommands, and public CLI references should match the installed binary name.",
+      "repro": "Run explorer goal 'connect-three' using public docs and CLI --help; see /tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl.",
+      "root_cause": "After installing with install.sh --headless, only ~/.local/bin/orbist is installed (no orbist-headless binary exists). Running 'orbist --help' prints only 'Usage: orbist [--snapshot <state> <output.png> <width> <height>]' with no mention of --headless or any fleet/coordinator subcommands.",
+      "severity": "high",
+      "source": "explorer",
+      "tags": [
+        "explorer"
+      ],
+      "title": "orbist --help omits --headless and installed binary name differs from CLI reference",
+      "verify": "Re-run explorer goal 'connect-three' and confirm friction no longer occurs.",
+      "what_was_tested": "New-user explorer goal 'connect-three' (status=pass, steps=14)."
+    },
+    {
+      "case": "UX",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L7"
+      ],
+      "failure_class": "product",
+      "goal": "connect-three",
+      "journey_id": "EXPLORE-connect-three",
+      "kind": "ux",
+      "needs_decision": false,
+      "original_kind": "ux",
+      "proposed_fix": "Match expected user behavior: Every subcommand and flag in 'orbist --headless --help' and subcommand help should include concise descriptions, valid values (e.g., for --offer NAME=ROLE), and default state paths.",
+      "repro": "Run explorer goal 'connect-three' using public docs and CLI --help; see /tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl.",
+      "root_cause": "'orbist --headless --help' lists 13 subcommands (coordinator, worker, standby, witness, remote, remote-key, remote-join, remote-leave, service-unit, mcp, request-desktop, allow-desktop, forget-desktop) with empty descriptions. Subcommand --help outputs for coordinator and worker also leave --offer <NAME=ROLE>, --join <PAIRING_TOKEN>, --state, --name, and --once completely undocumented (no valid ROLE values or naming requirements).",
+      "severity": "high",
+      "source": "explorer",
+      "tags": [
+        "explorer"
+      ],
+      "title": "All orbist --headless subcommands and most options have blank help descriptions",
+      "verify": "Re-run explorer goal 'connect-three' and confirm friction no longer occurs.",
+      "what_was_tested": "New-user explorer goal 'connect-three' (status=pass, steps=14)."
+    },
+    {
+      "case": "UX",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L14"
+      ],
+      "failure_class": "product",
+      "goal": "connect-three",
+      "journey_id": "EXPLORE-connect-three",
+      "kind": "ux",
+      "needs_decision": false,
+      "original_kind": "ux",
+      "proposed_fix": "Match expected user behavior: Provide a CLI inspection command (e.g., 'orbist --headless status' or 'devices') that queries the coordinator's local.sock and lists the coordinator and connected peers with roles and health, and produce actionable error messages instead of raw OS errors.",
+      "repro": "Run explorer goal 'connect-three' using public docs and CLI --help; see /tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl.",
+      "root_cause": "After enrolling c2 and c3 as workers, there is no status/devices/fleet subcommand under 'orbist --headless' to confirm from c1 that all three nodes are connected. Running 'orbist --headless remote --state ~/.local/state/orbist/coordinator' failed with an opaque 'No such file or directory (os error 2)'. Verification was only possible by reading the coordinator's raw stdout log ('listening 100.64.0.1:4100', 'session orbist-test-c2: ok', 'session orbist-test-c3: ok').",
+      "severity": "high",
+      "source": "explorer",
+      "tags": [
+        "explorer"
+      ],
+      "title": "No CLI command to inspect connected fleet members from a headless coordinator",
+      "verify": "Re-run explorer goal 'connect-three' and confirm friction no longer occurs.",
+      "what_was_tested": "New-user explorer goal 'connect-three' (status=pass, steps=14)."
+    },
+    {
+      "case": "UX",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L9",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L11",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L12"
+      ],
+      "failure_class": "product",
+      "goal": "connect-three",
+      "journey_id": "EXPLORE-connect-three",
+      "kind": "ux",
+      "needs_decision": false,
+      "original_kind": "docs",
+      "proposed_fix": "Match expected user behavior: Document the headless CLI pairing workflow in docs/headless.md, support creating pairing offers against a running coordinator without restarting it, print copyable join commands, and accept join tokens via stdin/file/env rather than exposing them in argv.",
+      "repro": "Run explorer goal 'connect-three' using public docs and CLI --help; see /tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl.",
+      "root_cause": "docs/headless.md only describes pairing through the desktop Devices UI and install.sh advises running 'orbist --headless' and 'Pair separately after startup.' However, there is no command to mint a pairing offer against an already-running coordinator; the user had to kill the bare daemon and restart it with 'orbist --headless coordinator --offer orbist-test-c2=worker --offer orbist-test-c3=worker'. The coordinator prints raw 'offer <name> <token>' lines rather than copyable join commands, and workers must pass the secret token via '--join <TOKEN>' on the command line (visible in ps aux).",
+      "severity": "high",
+      "source": "explorer",
+      "tags": [
+        "explorer",
+        "docs"
+      ],
+      "title": "Headless CLI pairing is undocumented, requires restarting coordinator with --offer, and passes secrets via argv",
+      "verify": "Re-run explorer goal 'connect-three' and confirm friction no longer occurs.",
+      "what_was_tested": "New-user explorer goal 'connect-three' (status=pass, steps=14)."
+    },
+    {
+      "case": "UX",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L6"
+      ],
+      "failure_class": "product",
+      "goal": "connect-three",
+      "journey_id": "EXPLORE-connect-three",
+      "kind": "ux",
+      "needs_decision": false,
+      "original_kind": "ux",
+      "proposed_fix": "Match expected user behavior: Log the role, listen address/port, and state directory on startup (like 'orbist --headless coordinator' does) and report the conflicting address/process on bind failure.",
+      "repro": "Run explorer goal 'connect-three' using public docs and CLI --help; see /tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl.",
+      "root_cause": "Running 'orbist --headless' (as instructed by install.sh) produced zero stdout/stderr while blocking in the foreground and listening on 100.64.0.1:4100. Running it a second time immediately exited with 'Address already in use (os error 98)' without naming the port or existing coordinator process.",
+      "severity": "medium",
+      "source": "explorer",
+      "tags": [
+        "explorer"
+      ],
+      "title": "Bare 'orbist --headless' blocks silently with no startup output and gives opaque bind error",
+      "verify": "Re-run explorer goal 'connect-three' and confirm friction no longer occurs.",
+      "what_was_tested": "New-user explorer goal 'connect-three' (status=pass, steps=14)."
+    },
+    {
+      "case": "UX",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L1",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L10"
+      ],
+      "failure_class": "product",
+      "goal": "connect-three",
+      "journey_id": "EXPLORE-connect-three",
+      "kind": "ux",
+      "needs_decision": false,
+      "original_kind": "docs",
+      "proposed_fix": "Match expected user behavior: Update docs/installation.md to document '--yes' for non-interactive headless installs and update docs/headless.md to show 'orbist --headless service-unit' and the resulting 'orbist.service' unit name.",
+      "repro": "Run explorer goal 'connect-three' using public docs and CLI --help; see /tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl.",
+      "root_cause": "docs/installation.md labels the installer 'Preview only' and omits '--yes' for non-interactive piped installs (only discoverable via install.sh --help). docs/headless.md instructs 'systemctl --user enable --now UNIT' without naming orbist.service or mentioning 'orbist --headless service-unit --platform linux ...'.",
+      "severity": "low",
+      "source": "explorer",
+      "tags": [
+        "explorer",
+        "docs"
+      ],
+      "title": "Installation and headless docs omit --yes, service-unit subcommand, and unit name",
+      "verify": "Re-run explorer goal 'connect-three' and confirm friction no longer occurs.",
+      "what_was_tested": "New-user explorer goal 'connect-three' (status=pass, steps=14)."
+    },
+    {
+      "case": "UX",
+      "evidence": [
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L2",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L3",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L4",
+        "/tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl#L5"
+      ],
+      "failure_class": "product",
+      "goal": "connect-three",
+      "journey_id": "EXPLORE-connect-three",
+      "kind": "ux",
+      "needs_decision": false,
+      "original_kind": "ux",
+      "proposed_fix": "Match expected user behavior: Display download/verification/extraction progress during installation so users know it is not stalled, and consider packaging a lighter headless binary when --headless is passed.",
+      "repro": "Run explorer goal 'connect-three' using public docs and CLI --help; see /tmp/mdt-fixture/rounds/20261215T122105Z/explore/connect-three/transcript.jsonl.",
+      "root_cause": "Running install.sh --headless --yes installed a 133.5 MB binary to ~/.local/bin/orbist and took 61-63 seconds per machine with no download or extraction progress output.",
+      "severity": "low",
+      "source": "explorer",
+      "tags": [
+        "explorer"
+      ],
+      "title": "Headless install downloads a 133 MB binary with ~61s silent wait per machine",
+      "verify": "Re-run explorer goal 'connect-three' and confirm friction no longer occurs.",
+      "what_was_tested": "New-user explorer goal 'connect-three' (status=pass, steps=14)."
+    }
+  ],
+  "journeys": [
+    {
+      "coordinator": "c1",
+      "id": "J01",
+      "spec_cases": [
+        "N08",
+        "N11",
+        "I01"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "install",
+          "elapsed_seconds": 28.83,
+          "failure_class": null,
+          "host": "c1",
+          "result": {
+            "host": "c1",
+            "installed": [
+              "/home/orbist-test/.local/bin/orbist"
+            ],
+            "manifest_url": "https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json",
+            "mode": "manifest",
+            "ok": true,
+            "stderr": "sudo: unable to resolve host dat: Name or service not known\n",
+            "stdout": "Orbist stable linux/x86_64 headless=false\nManifest: https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json\nInstall to: /home/orbist-test/.local/bin/orbist\nInstalled /home/orbist-test/.local/bin/orbist\nAdd /home/orbist-test/.local/bin to PATH to run orbist from your shell.\n"
+          },
+          "status": "pass",
+          "step_id": "install-coordinator"
+        },
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.9,
+          "failure_class": "product",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+          "status": "fail",
+          "stderr": "Usage: orbist [--snapshot <state> <output.png> <width> <height>]\n",
+          "stdout": "",
+          "step_id": "verify-installed-binary"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+      "tier": "containers",
+      "title": "One-line install and fresh-desktop onboarding"
+    },
+    {
+      "coordinator": "c1",
+      "id": "J02",
+      "spec_cases": [
+        "N02"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.82,
+          "failure_class": "product",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 1): missing --pin for c3",
+          "status": "fail",
+          "stderr": "missing --pin for c3\n",
+          "stdout": "",
+          "step_id": "start-coordinator-with-offer"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): missing --pin for c3",
+      "tier": "containers",
+      "title": "Headless enrollment and desktop pairing"
+    },
+    {
+      "coordinator": "c1",
+      "id": "J03",
+      "spec_cases": [
+        "N02"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.76,
+          "failure_class": "product",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "direct-lan-connect"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "LAN direct, blocked-direct relay fallback, and wrong-identity rejection"
+    },
+    {
+      "coordinator": "c1",
+      "id": "J04",
+      "spec_cases": [
+        "N03",
+        "I06"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 60.9,
+          "failure_class": "product",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+          "status": "fail",
+          "stderr": "Address already in use (os error 98)\n",
+          "stdout": "",
+          "step_id": "plant-canary-and-check-logs"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+      "tier": "containers",
+      "title": "Effective config per computer and vault/canary secret trace"
+    },
+    {
+      "coordinator": "c1",
+      "id": "J06",
+      "spec_cases": [
+        "N12"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.68,
+          "failure_class": "product",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "worker-live-heartbeat"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Multi-device fleet health and disconnected-worker stale vs live readings"
+    },
+    {
+      "coordinator": "c1",
+      "id": "J07",
+      "spec_cases": [
+        "I01",
+        "N04"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "command": "orbist --headless mcp --help",
+          "elapsed_seconds": 0.72,
+          "failure_class": null,
+          "host": "c1",
+          "reason": "ok",
+          "status": "pass",
+          "stderr": "",
+          "stdout": "Usage: orbist --headless mcp [OPTIONS] --agent <TASK>\n\nOptions:\n      --state <STATE>  \n      --agent <TASK>   \n  -h, --help           Print help\n",
+          "step_id": "start-coordinator-mcp"
+        },
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.7,
+          "failure_class": "product",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "delegate-to-remote-worker"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume"
+    },
+    {
+      "coordinator": "c1",
+      "id": "J08",
+      "spec_cases": [
+        "N05"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.79,
+          "failure_class": "product",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 2): error: invalid value 'c1={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+          "status": "fail",
+          "stderr": "error: invalid value 'c1={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.\n",
+          "stdout": "",
+          "step_id": "start-standby"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 2): error: invalid value 'c1={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+      "tier": "containers",
+      "title": "Coordinator failover with standby and independent witness"
+    },
+    {
+      "coordinator": "c1",
+      "id": "J09",
+      "spec_cases": [
+        "N06"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.66,
+          "failure_class": "product",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "checkpoint-active-work"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Checkpoints and effect recovery on host kill"
+    },
+    {
+      "coordinator": "c1",
+      "id": "J10",
+      "spec_cases": [
+        "I07",
+        "N10"
+      ],
+      "status": "infra_error",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 1.43,
+          "failure_class": "infra",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+          "status": "infra_error",
+          "stderr": "No such file or directory (os error 2)\n",
+          "stdout": "",
+          "step_id": "revoke-device"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+      "tier": "containers",
+      "title": "Revoke device, reject queued writes on reconnect, and rejoin"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J01",
+      "spec_cases": [
+        "N08",
+        "N11",
+        "I01"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "install",
+          "elapsed_seconds": 62.9,
+          "failure_class": null,
+          "host": "c2",
+          "result": {
+            "host": "c2",
+            "installed": [
+              "/home/orbist-test/.local/bin/orbist"
+            ],
+            "manifest_url": "https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json",
+            "mode": "manifest",
+            "ok": true,
+            "stderr": "sudo: unable to resolve host dat: Name or service not known\n",
+            "stdout": "Orbist stable linux/x86_64 headless=false\nManifest: https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json\nInstall to: /home/orbist-test/.local/bin/orbist\nInstalled /home/orbist-test/.local/bin/orbist\nAdd /home/orbist-test/.local/bin to PATH to run orbist from your shell.\n"
+          },
+          "status": "pass",
+          "step_id": "install-coordinator"
+        },
+        {
+          "action": "exec",
+          "elapsed_seconds": 1.19,
+          "failure_class": "product",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+          "status": "fail",
+          "stderr": "Usage: orbist [--snapshot <state> <output.png> <width> <height>]\n",
+          "stdout": "",
+          "step_id": "verify-installed-binary"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+      "tier": "containers",
+      "title": "One-line install and fresh-desktop onboarding"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J02",
+      "spec_cases": [
+        "N02"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.74,
+          "failure_class": "product",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 1): missing --pin for c1",
+          "status": "fail",
+          "stderr": "missing --pin for c1\n",
+          "stdout": "",
+          "step_id": "start-coordinator-with-offer"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): missing --pin for c1",
+      "tier": "containers",
+      "title": "Headless enrollment and desktop pairing"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J03",
+      "spec_cases": [
+        "N02"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.77,
+          "failure_class": "product",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "direct-lan-connect"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "LAN direct, blocked-direct relay fallback, and wrong-identity rejection"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J04",
+      "spec_cases": [
+        "N03",
+        "I06"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 60.96,
+          "failure_class": "product",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+          "status": "fail",
+          "stderr": "Address already in use (os error 98)\n",
+          "stdout": "",
+          "step_id": "plant-canary-and-check-logs"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+      "tier": "containers",
+      "title": "Effective config per computer and vault/canary secret trace"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J06",
+      "spec_cases": [
+        "N12"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 1.01,
+          "failure_class": "product",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "worker-live-heartbeat"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Multi-device fleet health and disconnected-worker stale vs live readings"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J07",
+      "spec_cases": [
+        "I01",
+        "N04"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "command": "orbist --headless mcp --help",
+          "elapsed_seconds": 0.73,
+          "failure_class": null,
+          "host": "c2",
+          "reason": "ok",
+          "status": "pass",
+          "stderr": "",
+          "stdout": "Usage: orbist --headless mcp [OPTIONS] --agent <TASK>\n\nOptions:\n      --state <STATE>  \n      --agent <TASK>   \n  -h, --help           Print help\n",
+          "step_id": "start-coordinator-mcp"
+        },
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.73,
+          "failure_class": "product",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "delegate-to-remote-worker"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J08",
+      "spec_cases": [
+        "N05"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.73,
+          "failure_class": "product",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 2): error: invalid value 'c2={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+          "status": "fail",
+          "stderr": "error: invalid value 'c2={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.\n",
+          "stdout": "",
+          "step_id": "start-standby"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 2): error: invalid value 'c2={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+      "tier": "containers",
+      "title": "Coordinator failover with standby and independent witness"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J09",
+      "spec_cases": [
+        "N06"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.74,
+          "failure_class": "product",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "checkpoint-active-work"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Checkpoints and effect recovery on host kill"
+    },
+    {
+      "coordinator": "c2",
+      "id": "J10",
+      "spec_cases": [
+        "I07",
+        "N10"
+      ],
+      "status": "infra_error",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 1.5,
+          "failure_class": "infra",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+          "status": "infra_error",
+          "stderr": "No such file or directory (os error 2)\n",
+          "stdout": "",
+          "step_id": "revoke-device"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+      "tier": "containers",
+      "title": "Revoke device, reject queued writes on reconnect, and rejoin"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J01",
+      "spec_cases": [
+        "N08",
+        "N11",
+        "I01"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "install",
+          "elapsed_seconds": 23.82,
+          "failure_class": null,
+          "host": "c3",
+          "result": {
+            "host": "c3",
+            "installed": [
+              "/home/orbist-test/.local/bin/orbist"
+            ],
+            "manifest_url": "https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json",
+            "mode": "manifest",
+            "ok": true,
+            "stderr": "sudo: unable to resolve host dat: Name or service not known\n",
+            "stdout": "Orbist stable linux/x86_64 headless=false\nManifest: https://datamonster-thinkbook.tailce7f83.ts.net:8443/orbist-test-release/update-manifest.json\nInstall to: /home/orbist-test/.local/bin/orbist\nInstalled /home/orbist-test/.local/bin/orbist\nAdd /home/orbist-test/.local/bin to PATH to run orbist from your shell.\n"
+          },
+          "status": "pass",
+          "step_id": "install-coordinator"
+        },
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.81,
+          "failure_class": "product",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+          "status": "fail",
+          "stderr": "Usage: orbist [--snapshot <state> <output.png> <width> <height>]\n",
+          "stdout": "",
+          "step_id": "verify-installed-binary"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): Usage: orbist [--snapshot <state> <output.png> <width> <height>]",
+      "tier": "containers",
+      "title": "One-line install and fresh-desktop onboarding"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J02",
+      "spec_cases": [
+        "N02"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.73,
+          "failure_class": "product",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 1): missing --pin for c2",
+          "status": "fail",
+          "stderr": "missing --pin for c2\n",
+          "stdout": "",
+          "step_id": "start-coordinator-with-offer"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): missing --pin for c2",
+      "tier": "containers",
+      "title": "Headless enrollment and desktop pairing"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J03",
+      "spec_cases": [
+        "N02"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 1.29,
+          "failure_class": "product",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "direct-lan-connect"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "LAN direct, blocked-direct relay fallback, and wrong-identity rejection"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J04",
+      "spec_cases": [
+        "N03",
+        "I06"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 61.57,
+          "failure_class": "product",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+          "status": "fail",
+          "stderr": "Address already in use (os error 98)\n",
+          "stdout": "",
+          "step_id": "plant-canary-and-check-logs"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): Address already in use (os error 98)",
+      "tier": "containers",
+      "title": "Effective config per computer and vault/canary secret trace"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J06",
+      "spec_cases": [
+        "N12"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.67,
+          "failure_class": "product",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "worker-live-heartbeat"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Multi-device fleet health and disconnected-worker stale vs live readings"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J07",
+      "spec_cases": [
+        "I01",
+        "N04"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "command": "orbist --headless mcp --help",
+          "elapsed_seconds": 1.22,
+          "failure_class": null,
+          "host": "c3",
+          "reason": "ok",
+          "status": "pass",
+          "stderr": "",
+          "stdout": "Usage: orbist --headless mcp [OPTIONS] --agent <TASK>\n\nOptions:\n      --state <STATE>  \n      --agent <TASK>   \n  -h, --help           Print help\n",
+          "step_id": "start-coordinator-mcp"
+        },
+        {
+          "action": "exec",
+          "elapsed_seconds": 1.65,
+          "failure_class": "product",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "delegate-to-remote-worker"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Orchestrate: ask, delegate to remote worker, interrupt, and resume"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J08",
+      "spec_cases": [
+        "N05"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.66,
+          "failure_class": "product",
+          "host": "c1",
+          "reason": "hosts/exec failed (exit 2): error: invalid value 'c3={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+          "status": "fail",
+          "stderr": "error: invalid value 'c3={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.\n",
+          "stdout": "",
+          "step_id": "start-standby"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 2): error: invalid value 'c3={coordinator_addr}' for '--home <NAME=ADDRESS>': bad address {coordinator_addr}\n\nFor more information, try '--help'.",
+      "tier": "containers",
+      "title": "Coordinator failover with standby and independent witness"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J09",
+      "spec_cases": [
+        "N06"
+      ],
+      "status": "fail",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 0.67,
+          "failure_class": "product",
+          "host": "c2",
+          "reason": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+          "status": "fail",
+          "stderr": "malformed wire data: invalid pairing token\n",
+          "stdout": "",
+          "step_id": "checkpoint-active-work"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): malformed wire data: invalid pairing token",
+      "tier": "containers",
+      "title": "Checkpoints and effect recovery on host kill"
+    },
+    {
+      "coordinator": "c3",
+      "id": "J10",
+      "spec_cases": [
+        "I07",
+        "N10"
+      ],
+      "status": "infra_error",
+      "steps": [
+        {
+          "action": "exec",
+          "elapsed_seconds": 1.37,
+          "failure_class": "infra",
+          "host": "c3",
+          "reason": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+          "status": "infra_error",
+          "stderr": "No such file or directory (os error 2)\n",
+          "stdout": "",
+          "step_id": "revoke-device"
+        }
+      ],
+      "summary": "hosts/exec failed (exit 1): No such file or directory (os error 2)",
+      "tier": "containers",
+      "title": "Revoke device, reject queued writes on reconnect, and rejoin"
+    }
+  ],
+  "overall_result": "fail",
+  "partial": true,
+  "pr_number": null,
+  "readiness": {
+    "missing_binaries": [],
+    "missing_cases": [],
+    "status": "ready"
+  },
+  "real_rotation": {
+    "coordinator": "tophost",
+    "standby": "thinkbook",
+    "topology": "b",
+    "witness": "dat-home",
+    "worker": "dat-home"
+  },
+  "round_id": "20261215T122105Z",
+  "seed": "20261215",
+  "sha": "08624842a4cc9d4b883c888673abe69cab1e74d0",
+  "source_dir": "/tmp/mdt-fixture/worktree",
+  "tier": "containers",
+  "worktree_created": true
+}

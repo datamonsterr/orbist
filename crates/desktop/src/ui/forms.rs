@@ -6,6 +6,7 @@ use crate::pages::{Intent, SettingsTab};
 use crate::sources::{ProjectChange, RuleDraft, sentence};
 
 pub struct Forms {
+    pub destination: Entity<InputState>,
     pub search: Entity<InputState>,
     pub what: Entity<InputState>,
     pub only_if: Entity<InputState>,
@@ -24,6 +25,7 @@ impl Forms {
             cx.new(|cx| InputState::new(window, cx).masked(masked).placeholder(hint))
         };
         Self {
+            destination: input(tr!("Destination ID"), false),
             search: input(tr!("Search automations"), false),
             what: input(tr!("What should happen"), false),
             only_if: input(tr!("Optional condition"), false),

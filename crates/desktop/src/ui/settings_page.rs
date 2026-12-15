@@ -721,10 +721,19 @@ fn general(shell: &Shell) -> Vec<AnyElement> {
 }
 
 fn heading_of(head: Head, cx: &mut Context<Shell>) -> gpui::Div {
+    let crumb = head.crumb;
     let back = head.back.map(|(name, intent)| {
-        boards::act(tr!("Back: {name}", name = name), intent, cx)
-            .justify_start()
-            .gap(px(6.0))
+        let line = boards::act(tr!("Back: {name}", name = name), intent, cx).justify_start();
+        if crumb {
+            return line
+                .gap(px(10.0))
+                .text_size(size_of(13.0))
+                .text_color(theme::accent())
+                .child(icon("chevron-left", 12.0, theme::accent()))
+                .child(name)
+                .child(keycap(Command::Dismiss.keycap()));
+        }
+        line.gap(px(6.0))
             .text_size(size_of(12.5))
             .text_color(theme::muted())
             .child(icon("back", 12.0, theme::quiet()))
@@ -781,10 +790,14 @@ pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEleme
             general(shell),
         ),
     });
+    let gap = match shell.pages.tab {
+        SettingsTab::PersonalCloud | SettingsTab::DeviceHealth(_) => 16.0,
+        _ => 28.0,
+    };
     let content = div()
         .flex()
         .flex_col()
-        .gap(px(28.0))
+        .gap(px(gap))
         .map(|content| {
             if narrow {
                 content.w_full().px(px(12.0))

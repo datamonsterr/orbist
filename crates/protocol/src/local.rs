@@ -1,4 +1,12 @@
+use crate::cloud::{
+    ApprovedPlan, ApprovedPrune, Change, CloudView, ConflictResolution, Decision, Destination,
+    DeviceApproval, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, InventoryEdit,
+    InventoryView, MaintenanceRequest, MovePlan, MoveStatus, PolicyChange, PowerChange, Preview,
+    RepoChoice, Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest,
+    SignInChoice, SyncConflicts, SyncState, UpgradeChoice,
+};
 use orbist_domain::projects::NavigationTarget;
+pub use orbist_system1::{Handle, HookEvent, HookResult, Overrides, Page, Scope, Snapshot};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -14,6 +22,51 @@ pub struct DesktopRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum LocalRequest {
+    CloudStatus(Id),
+    PlanCloud(Change<RouteChange>),
+    ApplyCloud(Change<ApprovedPlan>),
+    ResumeMove(Change<Id>),
+    RollbackMove(Change<Id>),
+    CleanupSource(Change<ApprovedPrune>),
+    UpgradeService(Change<UpgradeChoice>),
+    SignIn(Change<SignInChoice>),
+    ApproveDevice(Change<DeviceApproval>),
+    RevokeDevice(Change<Id>),
+    SetSync(Change<PolicyChange>),
+    RetrySync(Change<Destination>),
+    ResolveSync(Change<Resolution>),
+    SyncConflicts(Id),
+    ResolveConflicts(Change<ConflictResolution>),
+    PreviewRestore(Change<RestoreRequest>),
+    ConfirmRestore(Change<Id>),
+    ScanMachine(Change<ScanRequest>),
+    EditInventory(Change<InventoryEdit>),
+    ConfigureInventory(Change<RepoChoice>),
+    StartSetup(Change<SetupRequest>),
+    ResumeSetup(Change<Id>),
+    RollbackSetup(Change<Id>),
+    DeviceHealth(Id),
+    DeviceHistory(HistoryQuery),
+    SetPower(Change<PowerChange>),
+    Maintain(Change<MaintenanceRequest>),
+    QueueMobile(Change<Id>),
+    ReadSystem1 {
+        scope: Scope,
+    },
+    EditSystem1 {
+        scope: Scope,
+        revision: u64,
+        computer_revision: u64,
+        overrides: Overrides,
+    },
+    System1Hook {
+        event: HookEvent,
+    },
+    RequerySystem1 {
+        handle: Handle,
+        offset: u64,
+        limit: u32,
+    },
     Submit(Command),
     Select {
         target: NavigationTarget,
@@ -195,6 +248,24 @@ pub enum RuleEdit {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum LocalReply {
+    Cloud(Box<CloudView>),
+    CloudPlan(MovePlan),
+    Migration(MoveStatus),
+    Identity(IdentityView),
+    Sync(SyncState),
+    SyncConflicts(SyncConflicts),
+    RecoveryPreview(Preview),
+    Restored(u64),
+    Inventory(InventoryView),
+    Setup(SessionView),
+    Health(HealthView),
+    History(HistoryPage),
+    Maintenance(Decision),
+    Pending(Id),
+    System1(Snapshot),
+    System1Conflict(Snapshot),
+    System1Hook(HookResult),
+    System1Page(Page),
     Done,
     Accepted { task: String },
     View(Box<LocalView>),
@@ -206,6 +277,8 @@ pub enum LocalReply {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalView {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cloud: Option<Box<CloudView>>,
     pub selected: NavigationTarget,
     pub mates: Vec<MateView>,
     pub cards: Vec<CardView>,
@@ -329,4 +402,48 @@ pub struct LoginView {
     pub harness: String,
     pub system: bool,
     pub used_percent: Option<u8>,
+}
+
+impl LocalRequest {
+    #[must_use]
+    pub fn keyed(self, key: String) -> Self {
+        Self::Keyed {
+            key,
+            request: Box::new(self),
+        }
+    }
+    #[must_use]
+    pub fn is_cloud(&self) -> bool {
+        matches!(
+            self,
+            Self::CloudStatus(_)
+                | Self::PlanCloud(_)
+                | Self::ApplyCloud(_)
+                | Self::ResumeMove(_)
+                | Self::RollbackMove(_)
+                | Self::CleanupSource(_)
+                | Self::UpgradeService(_)
+                | Self::SignIn(_)
+                | Self::ApproveDevice(_)
+                | Self::RevokeDevice(_)
+                | Self::SetSync(_)
+                | Self::RetrySync(_)
+                | Self::ResolveSync(_)
+                | Self::SyncConflicts(_)
+                | Self::ResolveConflicts(_)
+                | Self::PreviewRestore(_)
+                | Self::ConfirmRestore(_)
+                | Self::ScanMachine(_)
+                | Self::EditInventory(_)
+                | Self::ConfigureInventory(_)
+                | Self::StartSetup(_)
+                | Self::ResumeSetup(_)
+                | Self::RollbackSetup(_)
+                | Self::DeviceHealth(_)
+                | Self::DeviceHistory(_)
+                | Self::SetPower(_)
+                | Self::Maintain(_)
+                | Self::QueueMobile(_)
+        )
+    }
 }

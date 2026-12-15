@@ -31,6 +31,7 @@ mod scope;
 mod scrub;
 mod settings;
 mod shared_state;
+pub mod spill;
 mod steering;
 mod switching;
 mod system;
@@ -72,8 +73,9 @@ pub use effects::{
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use explain::{
-    Decision, RouteJob, RouteOption, add_route_option, decide_route, keep_route_job,
-    record_route_usage, route_job, route_options, usage_report,
+    Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_with,
+    keep_route_candidates, keep_route_job, record_route_usage, route_candidates, route_job,
+    route_options, usage_report,
 };
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
@@ -84,15 +86,16 @@ pub use gate::{
 };
 pub use holds::{GrantError, grant_holds, record_done, require_grant, task_trail};
 pub use hooks::{Hook, HookError, bracket, post_failures};
-pub use judgment::{Judge, judge};
+pub use judgment::{Judge, judge, provider};
 pub use lease::{
     Lease, LeaseError, authorize_epoch, bar_device, begin_refresh, finish_refresh, import_login,
     lease, store_lease, transfer_lease,
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
-    Ask, Client, DriveError, NativeLaunch, Opening, Process, ToolServer, Turn, Wire, converse,
-    native_launch,
+    Ask, Client, DriveError, NativeLaunch, Opening, Process, SYSTEM1_SESSION_ENV, ToolServer, Turn,
+    Wire, claude_hooks_config, codex_hooks_config, converse, native_launch, opencode_bridge,
+    system1_context, write_opencode_bridge,
 };
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};
@@ -106,9 +109,9 @@ pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{
-    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
-    charges, mark_stale, record_usage, refresh_quota, report_quota, reset_allowance, set_price,
-    spend, spend_at, standing, take_reading, unresolved_usage,
+    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, admit_shared_run,
+    allowance, charges, mark_stale, record_system1, record_usage, refresh_quota, report_quota,
+    reset_allowance, set_price, spend, spend_at, standing, take_reading, unresolved_usage,
 };
 pub use recovery::{
     Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,
@@ -130,7 +133,7 @@ pub use scope::{
 pub use scrub::{Scrubbed, Scrubber};
 pub use settings::{
     Compatibility, Setting, SettingError, acknowledge_setting, compatibility, edit_setting,
-    pending_setting, record_applied, record_unsupported, resolve_setting, setting,
+    pending_setting, record_applied, record_unsupported, resolve_setting, setting, system1,
 };
 pub use shared_state::{share_state, shared_state};
 pub use steering::{AcpCall, Transcript, prompt_turn, steer_calls, steer_turn, transcript};
@@ -150,7 +153,10 @@ pub use updates::{
     release_version, roll_fleet, scheduled_check, select_channel, set_automatic, update_now,
     update_state, whats_new,
 };
-pub use usage::{Reporter, Usage};
+pub use usage::{
+    Operation, Reporter, Source, System1Receipt, System1Slice, System1Totals, Usage,
+    system1_breakdown, system1_receipts, system1_totals,
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("execution is not wired yet")]
@@ -159,4 +165,4 @@ pub struct Closed;
 pub fn dispatch(_order: &Order) -> Result<(), Closed> {
     Err(Closed)
 }
-pub use vault::{Keyring, Vault, VaultError};
+pub use vault::{ChildGrant, ChildOutput, DeviceVault, Keyring, LaunchError, Vault, VaultError};

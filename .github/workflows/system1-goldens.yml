@@ -1,0 +1,38 @@
+name: System 1 goldens
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'evals/system1/cases.json'
+      - 'evals/system1/questions.json'
+      - 'evals/system1/run.py'
+      - 'crates/system1/src/lib.rs'
+      - 'crates/system1/src/prompts/**'
+      - 'crates/engine/src/execution/judgment/provider.rs'
+      - 'crates/engine/src/execution/judgment/provider/transport.rs'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: system1-goldens
+  cancel-in-progress: true
+
+jobs:
+  evaluate:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 3
+    environment: system1-goldens
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check fixtures and scoring offline
+        run: python3 -B -m unittest discover -s evals/system1
+      - name: Replay on Jev and Clef Flash
+        env:
+          TYPESAFE_API_KEY: ${{ secrets.TYPESAFE_API_KEY }}
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: python3 -I evals/system1/run.py --live

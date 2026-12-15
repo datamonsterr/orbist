@@ -166,6 +166,14 @@ pub struct PhoneInvite {
 }
 
 pub trait DeviceSource {
+    fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView>;
+    fn cloud_request(
+        &self,
+        request: orbist_protocol::LocalRequest,
+    ) -> Result<orbist_protocol::LocalReply, String>;
+    fn cloud_details(&self) -> crate::cloud::Details {
+        crate::cloud::Details::default()
+    }
     fn devices(&self) -> DeviceBoard;
     fn set_preset(&self, preset: Workload);
     fn set_enrollment(&self, enrollment: Option<Enrollment>);
@@ -192,8 +200,51 @@ pub struct TaskRoute {
     pub reasoning: String,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DecisionTarget {
+    Clef,
+    Clairic,
+    Jev,
+    Gemini,
+    CheapestSlotted,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct System1Config {
+    pub chain: Vec<DecisionTarget>,
+    pub skills: bool,
+    pub compress: bool,
+    pub prune: bool,
+    pub terse: bool,
+    pub standalone: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct System1Snapshot {
+    pub machine: String,
+    pub project: Option<String>,
+    pub revision: u64,
+    pub applied_revision: u64,
+    pub effective: System1Config,
+    pub pending: Option<System1Config>,
+    pub hooks: Vec<String>,
+    pub outage: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct System1Usage {
+    pub hooks: Vec<String>,
+    pub before: u64,
+    pub after: u64,
+    pub input: Option<u64>,
+    pub output: Option<u64>,
+    pub usd_micros: Option<u64>,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ModelBoard {
+    pub system1: Option<System1Snapshot>,
     pub levels: Vec<Level>,
     pub decisions: String,
     pub decisions_uses: String,
@@ -232,6 +283,7 @@ pub const MODELS: [&str; 6] = [
 pub const IMAGE_MODELS: [&str; 2] = ["gpt-image-1", "gemini-3-pro-image"];
 
 pub trait ModelSource {
+    fn edit_system1(&self, _config: &System1Config) {}
     fn models(&self) -> ModelBoard;
     fn set_routing_mode(&self, mode: usize);
     fn set_model(&self, slot: ModelSlot, model: &str);
@@ -294,6 +346,7 @@ pub struct TaskSpend {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct UsageBoard {
+    pub savings: Vec<System1Usage>,
     pub days: u16,
     pub total: Amount,
     pub per_day: Amount,

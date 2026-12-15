@@ -1,0 +1,37 @@
+{
+  "kind": "bug",
+  "case": "N02",
+  "journey_id": "J02",
+  "failure_class": "infra",
+  "fingerprint": "J02|start-coordinator-with-offer|hosts/exec failed (exit 1): missing --pin for <host>",
+  "rotations": ["c1", "c2", "c3"],
+  "title": "J02 journey omits required `--pin`, `remote-key` exchange, and token capture for LAN coordinator offer",
+  "what_was_tested": "J02 step `start-coordinator-with-offer` on containers tier across rotations c1 (worker c3), c2 (worker c1), c3 (worker c2): starting headless LAN coordinator with `--offer {worker}=worker`.",
+  "repro": "scripts/run-round --tier containers --only J02",
+  "evidence": [
+    "round.json J02/start-coordinator-with-offer (c1): exit 1, stderr: `missing --pin for c3`",
+    "round.json J02/start-coordinator-with-offer (c2): exit 1, stderr: `missing --pin for c1`",
+    "round.json J02/start-coordinator-with-offer (c3): exit 1, stderr: `missing --pin for c2`"
+  ],
+  "root_cause": "crates/headless/src/run/keyed.rs:60-67,102-106 — `--node lan` coordinator intentionally requires `--pin <NAME=FINGERPRINT>` for every `--offer <NAME=ROLE>` (matching docs/product.md:99). journeys/J02-enrollment-pairing.json omits `remote-key` fingerprint exchange, omits `--pin {worker}=<worker_fp>` and `--bind`/`--port`, runs `coordinator` as a foreground `exec` that never exits, and references `{pairing_token}` which scripts/run-round:656-667 never populates.",
+  "proposed_fix": "Update journeys/J02-enrollment-pairing.json and runner support to exchange `remote-key` fingerprints, start the coordinator in background with `--pin` and explicit `--bind`/`--port`, parse `offer {worker} <token>` from coordinator stdout, and pass `--pin {coordinator}=<coord_fp> --join <token> --once` to worker.",
+  "journey_fix": {
+    "file": "journeys/J02-enrollment-pairing.json",
+    "issues": [
+      "Missing `remote-key --state <dir>` on coordinator and worker to obtain base64url fingerprints",
+      "Missing `--pin {worker}=<worker_fp>`, `--bind <coord_ip>`, and `--port <P1>` on `coordinator`",
+      "`coordinator` is a long-running server and must be backgrounded so stdout `offer {worker} <token>` can be captured while `worker` connects",
+      "`{pairing_token}` is never populated by scripts/run-round; worker also needs `--pin {coordinator}=<coord_fp>`, `--bind <worker_ip>`, `--port <P2>`"
+    ],
+    "corrected_steps": [
+      "1. On coordinator: `orbist --headless remote-key --state /tmp/orbist-j02-coord` -> capture `<coord_fp>`",
+      "2. On worker: `orbist --headless remote-key --state /tmp/orbist-j02-worker` -> capture `<worker_fp>`",
+      "3. On coordinator (background): `orbist --headless coordinator --node lan --name {coordinator} --state /tmp/orbist-j02-coord --bind <coord_ip> --port 14201 --offer {worker}=worker --pin {worker}=<worker_fp>` -> wait for stdout line `offer {worker} <token>` and extract `<token>`",
+      "4. On worker: `orbist --headless worker --node lan --name {worker} --state /tmp/orbist-j02-worker --bind <worker_ip> --port 14202 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 0 and stdout contains `enrolled`",
+      "5. On standby: `orbist --headless worker --node lan --name {standby} --state /tmp/orbist-j02-reuse --bind <standby_ip> --port 14203 --pin {coordinator}=<coord_fp> --join <token> --once` -> expect exit 1 (single-use offer rejected)",
+      "6. Stop background coordinator and clean up `/tmp/orbist-j02-*`"
+    ]
+  },
+  "verify": "After updating J02 and runner token/background support, run `scripts/run-round --tier containers --only J02`.",
+  "needs_decision": false
+}

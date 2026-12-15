@@ -13,7 +13,7 @@ use std::{
 use orbist_domain::tasks::TaskId;
 use orbist_engine::{
     desktop::{self, Ruled, RunState, Setup},
-    execution::{Ask, Client, Programs, ToolServer, Turn},
+    execution::{self, Ask, Client, Programs, ToolServer, Turn},
     work,
 };
 use orbist_fleet::{Coordinator, ReplicaError};
@@ -31,10 +31,16 @@ use crate::{
     view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
+pub mod cloud;
+
 pub(crate) enum Report {
     Session(String, String),
     Ask(String, Ask, Sender<bool>),
-    Done(String, Result<Turn, String>),
+    Done(
+        String,
+        Result<Turn, String>,
+        Option<Box<(execution::Operation, execution::System1Receipt)>>,
+    ),
 }
 
 struct Reporter {
@@ -62,6 +68,7 @@ type Waiter = Box<dyn FnOnce(bool)>;
 const STOPPED: &str = "stopped";
 const KEPT_KEYS: usize = 256;
 const CAPTURE_EVERY: Duration = Duration::from_secs(2);
+const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
 thread_local! {
@@ -80,12 +87,16 @@ pub(crate) struct Service {
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     waiting: HashMap<String, Vec<Waiter>>,
+    deliveries: crate::system1::Deliveries,
+    proxies: crate::proxy_service::Proxies,
     stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
     desktops: Option<Desktops>,
     captured: Instant,
+    swept: Instant,
     recovery: view::Recovery,
+    cloud: cloud::Runtime,
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -105,6 +116,7 @@ impl Service {
         programs: Programs,
         actions: ToolServer,
         batch: Batch,
+        cloud: cloud::Runtime,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
         let (reports, received) = mpsc::unbounded_channel();
         let setup = Setup {
@@ -118,7 +130,7 @@ impl Service {
             eprintln!("cannot carry the selected conversation over: {error}");
         }
         let mut recovery = view::Recovery::default();
-        let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery))?);
+        let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let service = Self {
             data,
             programs,
@@ -126,12 +138,16 @@ impl Service {
             batch,
             reports,
             waiting: HashMap::new(),
+            deliveries: crate::system1::Deliveries::default(),
+            proxies: crate::proxy_service::Proxies::default(),
             stops: HashMap::new(),
             views,
             door: None,
             desktops: None,
             captured: Instant::now(),
+            swept: Instant::now(),
             recovery,
+            cloud,
         };
         Ok((service, received))
     }
@@ -185,17 +201,30 @@ impl Service {
             };
             thread::spawn(move || {
                 let outcome = desktop::drive(&order, &reporter).map_err(|error| error.to_string());
-                drop(
-                    reporter
-                        .reports
-                        .send(Report::Done(reporter.task.clone(), outcome)),
-                );
+                drop(reporter.reports.send(Report::Done(
+                    reporter.task.clone(),
+                    outcome,
+                    order.delivery,
+                )));
             });
         }
         if self.captured.elapsed() >= CAPTURE_EVERY {
             self.capture(home);
         }
-        match view::read_with(home, Some(&mut self.recovery)) {
+        if self.swept.elapsed() >= SWEEP_EVERY {
+            self.swept = Instant::now();
+            crate::system1::sweep(&self.data);
+        }
+        if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
+            eprintln!("Inventory paused. {reason}");
+        }
+        self.cloud.advance(home);
+        self.cloud.auto_sync(home);
+        self.refresh(home);
+    }
+
+    fn refresh(&mut self, home: &mut Coordinator) {
+        match view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)) {
             Ok(latest) => {
                 self.views.send_if_modified(|held| {
                     let changed = *held != latest;
@@ -241,7 +270,15 @@ impl Service {
                     }
                 })
             }
-            Report::Done(task, outcome) => {
+            Report::Done(task, outcome, delivery) => {
+                if let (Ok(turn), Some(mut entry)) = (&outcome, delivery) {
+                    entry.0.session.clone_from(&turn.session);
+                    if execution::record_system1(&mut desktop::Journal(home), &entry.0, &entry.1)
+                        .is_err()
+                    {
+                        eprintln!("cannot record System 1 usage");
+                    }
+                }
                 let prefix = format!("{task}/");
                 self.waiting.retain(|id, _| !id.starts_with(&prefix));
                 self.stops.remove(&task);
@@ -254,13 +291,54 @@ impl Service {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn handle(
         &mut self,
         home: &mut Coordinator,
         request: LocalRequest,
         reply: oneshot::Sender<LocalReply>,
     ) {
+        self.handle_as(home, request, reply, &cloud::Caller::owner());
+    }
+
+    pub(crate) fn handle_as(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        reply: oneshot::Sender<LocalReply>,
+        caller: &cloud::Caller,
+    ) {
+        if request.is_cloud()
+            || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
+        {
+            self.batch.begin();
+            let mut answered = self.cloud.handle(home, &request, &self.data, caller);
+            let writes = self.batch.take();
+            if !matches!(answered, LocalReply::Refused { .. })
+                && !writes.is_empty()
+                && home.commit_with(None, &writes).is_err()
+            {
+                answered = refused(&"Cannot save cloud settings. Retry this operation");
+            }
+            if !matches!(answered, LocalReply::Refused { .. })
+                && matches!(&request, LocalRequest::Keyed { .. })
+            {
+                self.refresh(home);
+            }
+            reply.send(answered).ok();
+            return;
+        }
         let answered = match request {
+            LocalRequest::System1Hook { event } if event.harness == "mcp" => self
+                .proxies
+                .handle(home, &self.actions, &self.data, &event)
+                .unwrap_or_else(|| refused(&"MCP launch unavailable")),
+            LocalRequest::System1Hook { event } => self.deliveries.hook(home, &self.data, &event),
+            LocalRequest::RequerySystem1 {
+                handle,
+                offset,
+                limit,
+            } => crate::system1::requery(home, &self.data, &handle, offset, limit),
             LocalRequest::Tool {
                 agent,
                 name,
@@ -268,6 +346,9 @@ impl Service {
             } => match tools::offered(home, &agent) {
                 Ok(offered) if !offered.contains(&name) => {
                     refused(&format!("{name} is not offered to {agent}"))
+                }
+                Ok(_) if name == "system1_requery" => {
+                    crate::system1::tool(home, &self.data, &agent, arguments)
                 }
                 Ok(_) if name == tools::APPROVAL => {
                     return self.request(home, &agent, &arguments, reply);
@@ -320,11 +401,14 @@ impl Service {
     fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
         if matches!(
             request,
-            LocalRequest::DecideDesktop { .. }
+            LocalRequest::Keyed { .. }
+                | LocalRequest::DecideDesktop { .. }
+                | LocalRequest::System1Hook { .. }
+                | LocalRequest::RequerySystem1 { .. }
                 | LocalRequest::AllowDesktop { .. }
                 | LocalRequest::ForgetDesktop { .. }
         ) {
-            return refused(&"desktop access changes must be sent directly");
+            return refused(&"this request must be sent directly");
         }
         let key = format!("keyed/{key}");
         let mut applied: Vec<Record> = match home.records(Scope::Engine) {
@@ -427,7 +511,7 @@ impl Service {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
             LocalRequest::View | LocalRequest::Watch => {
-                view::read_with(home, Some(&mut self.recovery)).map_or_else(
+                view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)).map_or_else(
                     |error| refused(&error),
                     |view| LocalReply::View(Box::new(view)),
                 )
@@ -548,7 +632,11 @@ mod tests {
     use super::*;
     use crate::staged::Staged;
 
-    fn open(folder: &Path) -> (Coordinator, Service) {
+    pub(super) fn open(folder: &Path) -> (Coordinator, Service) {
+        open_with(folder, cloud::Runtime::default())
+    }
+
+    pub(super) fn open_with(folder: &Path, runtime: cloud::Runtime) -> (Coordinator, Service) {
         let identity = PeerIdentity {
             node_key: NodeKey("local".to_owned()),
             tailnet_id: TailnetId("local".to_owned()),
@@ -563,8 +651,15 @@ mod tests {
             arguments: Vec::new(),
         };
         let programs = Programs::none();
-        let (service, _) =
-            Service::start(&mut home, folder.to_owned(), programs, actions, batch).unwrap();
+        let (service, _) = Service::start(
+            &mut home,
+            folder.to_owned(),
+            programs,
+            actions,
+            batch,
+            runtime,
+        )
+        .unwrap();
         (home, service)
     }
 
@@ -575,7 +670,11 @@ mod tests {
         }
     }
 
-    fn call(home: &mut Coordinator, service: &mut Service, request: LocalRequest) -> LocalReply {
+    pub(super) fn call(
+        home: &mut Coordinator,
+        service: &mut Service,
+        request: LocalRequest,
+    ) -> LocalReply {
         let (reply, mut answered) = oneshot::channel();
         service.handle(home, request, reply);
         answered.try_recv().unwrap()
@@ -648,3 +747,6 @@ mod tests {
         assert!(kept(3) && kept(KEPT_KEYS + 2));
     }
 }
+
+#[cfg(test)]
+mod cloud_tests;

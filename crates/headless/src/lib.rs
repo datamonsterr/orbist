@@ -1,14 +1,21 @@
+pub mod access;
 mod args;
 mod local;
 mod loopback;
 mod mcp;
 mod phone;
+pub mod proxy;
+mod proxy_service;
 mod remote;
 mod run;
 mod service;
 mod settings;
 mod staged;
+mod standalone;
+pub use service::cloud::{Runtime as CloudRuntime, recovery::Unlocked as UnlockedRecovery};
+pub use standalone::dispatch;
 mod state;
+pub mod system1;
 #[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod tools;
@@ -40,7 +47,20 @@ pub fn joined_home(directory: &Path) -> bool {
 }
 
 pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
+    start_with_cloud(service_prefix, arguments, CloudRuntime::open)
+}
+
+pub type OpenCloud = fn(&Path) -> io::Result<CloudRuntime>;
+
+pub fn start_with_cloud(
+    service_prefix: &[&str],
+    arguments: impl IntoIterator<Item = OsString>,
+    open_cloud: OpenCloud,
+) -> ExitCode {
     let arguments: Vec<OsString> = arguments.into_iter().collect();
+    if let Some(code) = dispatch(&arguments, None) {
+        return code;
+    }
     let restart = update::Restart::new(service_prefix, &arguments);
     let cli = args::Cli::parse_from(arguments);
     let ran = tokio::runtime::Builder::new_multi_thread()
@@ -49,7 +69,7 @@ pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsStri
         .map_err(|error| error.to_string())
         .and_then(|runtime| {
             runtime
-                .block_on(run::run(cli, service_prefix, restart))
+                .block_on(run::run(cli, service_prefix, restart, open_cloud))
                 .map_err(|error| error.to_string())
         });
     match ran {

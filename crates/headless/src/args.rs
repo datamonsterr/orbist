@@ -99,6 +99,8 @@ pub(crate) struct UpdateArgs {
         default_value_t = 21600
     )]
     pub interval: u64,
+    #[arg(long = "installed-version", value_name = "VERSION", hide = true)]
+    pub installed: Option<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]

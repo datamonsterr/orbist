@@ -1,3 +1,8 @@
+use std::{
+    thread,
+    time::{Duration, Instant},
+};
+
 use orbist_fleet::{Caller, Durable, Follower, Reply, Request};
 use serde::{Deserialize, Serialize};
 
@@ -5,6 +10,15 @@ use super::{
     Attestation, Census, Peers, Proposal, ProposalRefusal, UpdateConsent, UpdateHost,
     accept_proposal, load,
 };
+
+const RETURN_POLL: Duration = Duration::from_millis(200);
+const RETURN_PATIENCE: Duration = Duration::from_secs(60);
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MemberStanding {
+    pub opted_in: bool,
+    pub restarting: bool,
+}
 
 #[derive(Serialize, Deserialize)]
 enum Ask {
@@ -18,19 +32,27 @@ enum Answer {
     Attested(Attestation),
 }
 
+#[must_use]
+pub fn is_proposal(body: &str) -> bool {
+    matches!(serde_json::from_str(body), Ok(Ask::Propose(_)))
+}
+
 pub fn answer_member(
     journal: &mut impl Durable,
     member: &str,
     caller: &Caller,
+    standing: MemberStanding,
     host: &mut impl UpdateHost,
     body: &str,
 ) -> Option<String> {
     let answer = match serde_json::from_str(body).ok()? {
         Ask::Propose(proposal) => {
-            let consent = if caller.from == caller.leader && proposal.coordinator == caller.from {
+            let consent = if caller.from != caller.leader || proposal.coordinator != caller.from {
+                UpdateConsent::UnknownCoordinator
+            } else if standing.opted_in {
                 UpdateConsent::Granted
             } else {
-                UpdateConsent::UnknownCoordinator
+                UpdateConsent::Declined
             };
             let seen = caller.generation;
             Answer::Proposed(
@@ -43,7 +65,7 @@ pub fn answer_member(
             Answer::Attested(Attestation {
                 version: installation.version,
                 channel: installation.channel,
-                fresh: true,
+                fresh: !standing.restarting,
                 authentic: true,
             })
         }
@@ -74,6 +96,20 @@ impl<F: Follower> FleetPeers<F> {
     fn answers(&self, name: &str) -> bool {
         self.member(name)
             .is_some_and(|member| member.call(Request::Status).is_some())
+    }
+
+    fn returned(&mut self, name: &str, version: &str) -> bool {
+        let deadline = Instant::now() + RETURN_PATIENCE;
+        while Instant::now() < deadline {
+            let back = self
+                .attest(name)
+                .is_some_and(|seen| seen.fresh && seen.version == version);
+            if back {
+                return true;
+            }
+            thread::sleep(RETURN_POLL);
+        }
+        false
     }
 
     fn ask(&self, name: &str, ask: &Ask) -> Option<Answer> {
@@ -116,8 +152,13 @@ impl<F: Follower> Peers for FleetPeers<F> {
     fn propose(&mut self, member: &str, proposal: &Proposal) -> Result<Census, ProposalRefusal> {
         let census = self.census(member);
         match self.ask(member, &Ask::Propose(proposal.clone())) {
-            Some(Answer::Proposed(outcome)) => outcome.map(|()| census),
-            _ => Err(ProposalRefusal::Incomplete),
+            Some(Answer::Proposed(outcome)) => outcome?,
+            _ => return Err(ProposalRefusal::Incomplete),
+        }
+        if self.returned(member, &proposal.version) {
+            Ok(census)
+        } else {
+            Err(ProposalRefusal::Incomplete)
         }
     }
 

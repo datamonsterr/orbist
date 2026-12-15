@@ -8,8 +8,8 @@ use std::{
 };
 
 use orbist_engine::execution::{
-    self, Drain, FleetPeers, InstallError, InstallStep, Installation, Peers, Proposal,
-    ProposalRefusal, ReleaseChannel, UpdateHost,
+    self, Drain, FleetPeers, InstallError, InstallStep, Installation, MemberStanding, Peers,
+    Proposal, ProposalRefusal, ReleaseChannel, UpdateHost,
 };
 use orbist_fleet::{Link, Relay, Remote, Replica, Topology};
 use orbist_net::{MemoryNetwork, MemoryTransport};
@@ -149,6 +149,10 @@ impl Fleet {
                     &mut *kept.lock().unwrap(),
                     name,
                     caller,
+                    MemberStanding {
+                        opted_in: true,
+                        restarting: false,
+                    },
                     &mut Machine,
                     body,
                 )

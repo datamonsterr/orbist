@@ -27,10 +27,11 @@ use crate::{
     mcp,
     service::Service,
     state::{self, StateError},
-    update::{self, Restart},
+    update::{self, Fleet, Restart, Updater},
 };
 
 const DEFAULT_PORT: u16 = 4100;
+const ROLLOUT_DEADLINE: Duration = Duration::from_secs(120);
 const OFFER_LIFETIME: Duration = Duration::from_secs(600);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -138,7 +139,7 @@ pub(crate) async fn run(
         Task::Work { .. } => ("worker", 0),
     };
     let directory = state::directory(node.state.clone(), role)?;
-    update::schedule(node.update.clone(), &directory, restart)?;
+    let updater = update::configure(node.update.clone(), &directory, restart)?;
     let programs = node
         .confine_programs
         .as_ref()
@@ -148,6 +149,7 @@ pub(crate) async fn run(
     let agents = Agents {
         programs,
         actions: actions(service_prefix, &directory)?,
+        updater,
     };
     let port = node.port.unwrap_or(default_port);
     match node.kind {
@@ -212,6 +214,9 @@ where
             witness,
         } => {
             if standbys.is_empty() && witness.is_none() {
+                if let Some(updater) = agents.updater.clone() {
+                    updater.schedule();
+                }
                 let store = Store::open(&directory.join("orbist.redb"))?;
                 let coordinator = restore(transport.as_ref(), store)?;
                 let home = Home {
@@ -227,6 +232,9 @@ where
         }
         Task::Follow { home, peers } => follow(transport, directory, agents, home, peers).await,
         Task::Work { offer, once } => {
+            if let Some(updater) = agents.updater.clone() {
+                updater.schedule();
+            }
             work(
                 transport.as_ref(),
                 directory,
@@ -429,6 +437,41 @@ async fn confirm_authority<T: Transport + 'static>(
     Ok(())
 }
 
+fn rollouts<T>(
+    updater: Arc<Updater>,
+    transport: &Arc<T>,
+    relay: &Relay,
+    replica: &Link,
+    others: &[Peer],
+) where
+    T: Transport + 'static,
+    T::Connection: 'static,
+{
+    let name = transport.local_identity().device_name.clone();
+    let (answering, asked) = (Arc::clone(&updater), name.clone());
+    replica.answer_members(move |caller, body| answering.answer(&asked, caller, body));
+    let (relay, transport, peers) = (relay.clone(), Arc::clone(transport), others.to_vec());
+    updater.schedule_fleet(Fleet {
+        link: replica.clone(),
+        name,
+        members: peers.iter().map(|peer| peer.name.clone()).collect(),
+        peers: Box::new(move || {
+            peers
+                .iter()
+                .map(|peer| {
+                    Remote::new(
+                        relay.clone(),
+                        Arc::clone(&transport),
+                        peer.name.clone(),
+                        peer.address,
+                        ROLLOUT_DEADLINE,
+                    )
+                })
+                .collect()
+        }),
+    });
+}
+
 async fn lead_or_follow<T>(
     transport: Arc<T>,
     directory: &Path,
@@ -449,6 +492,9 @@ where
     confirm_authority(&replica, remotes(&relay, &transport, &others)).await?;
     if replica.lock().authority().is_none() {
         println!("listening {}", transport.local_address());
+    }
+    if let Some(updater) = agents.updater.clone() {
+        rollouts(updater, &transport, &relay, &replica, &others);
     }
     let admits = admitted(&others);
     loop {
@@ -546,6 +592,7 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
 struct Agents {
     programs: Programs,
     actions: ToolServer,
+    updater: Option<Arc<Updater>>,
 }
 
 struct Home<'a> {

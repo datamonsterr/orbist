@@ -4,16 +4,20 @@ use std::{
     collections::BTreeSet,
     fs,
     io::{BufRead, BufReader},
-    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
+    net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
-        Mutex,
         atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, channel},
     },
     time::Duration,
 };
+
+#[path = "support/ports.rs"]
+mod ports;
+
+use ports::{EPHEMERAL_START, free_address};
 
 struct Running {
     child: Child,
@@ -115,29 +119,6 @@ fn a_worker_process_enrolls_with_a_coordinator_process() {
     assert!(!stolen.status.success());
     assert!(String::from_utf8_lossy(&stolen.stderr).contains("already used"));
     fs::remove_dir_all(&dir).ok();
-}
-
-const EPHEMERAL_START: u16 = 32768;
-
-const RESERVABLE_START: u16 = 20000;
-
-fn free_address() -> String {
-    static CLAIMS: Mutex<Vec<UdpSocket>> = Mutex::new(Vec::new());
-    let mut claims = CLAIMS.lock().unwrap();
-    let span = u32::from(EPHEMERAL_START - RESERVABLE_START);
-    let first = std::process::id().wrapping_mul(64);
-    for offset in 0..span {
-        let step = u16::try_from(first.wrapping_add(offset) % span).unwrap();
-        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, RESERVABLE_START + step));
-        let Ok(claim) = UdpSocket::bind(address) else {
-            continue;
-        };
-        if TcpStream::connect(address).is_err() {
-            claims.push(claim);
-            return address.to_string();
-        }
-    }
-    panic!("no free port below the ephemeral range");
 }
 
 fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String]) -> Running {

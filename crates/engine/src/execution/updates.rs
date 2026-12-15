@@ -19,7 +19,7 @@ pub use install::{
     InstallError, InstallStep, advance, cancel, recover, scheduled_check, update_now,
 };
 pub use manifest::{Artifact, Change, ReleaseChannel, ReleaseManifest, release_version};
-pub use members::{FleetPeers, answer_member};
+pub use members::{FleetPeers, MemberStanding, answer_member, is_proposal};
 pub use notice::{Upgrade, dismiss_whats_new, whats_new};
 pub use verify::Rejection;
 

@@ -84,6 +84,10 @@ impl<N: TailnetNode> TailscaleTransport<N> {
     pub fn new(node: N) -> Self {
         Self { node }
     }
+
+    pub fn node(&self) -> &N {
+        &self.node
+    }
 }
 
 impl<N: TailnetNode> Transport for TailscaleTransport<N> {

@@ -3,9 +3,13 @@ use std::{
     io::{self, BufRead, BufReader, Write},
     path::Path,
     process::{Child, ChildStdin, Command, Stdio},
-    sync::mpsc::{Receiver, RecvTimeoutError, channel},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, RecvTimeoutError, channel},
+    },
     thread,
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use secrecy::{ExposeSecret, SecretString};
@@ -664,11 +668,13 @@ fn response(wire: &mut impl Wire, id: &str) -> Result<Value, DriveError> {
 }
 
 const SILENCE: Duration = Duration::from_secs(600);
+const GLANCE: Duration = Duration::from_millis(200);
 
 pub struct Process {
     child: Child,
     input: ChildStdin,
     output: Receiver<Value>,
+    stop: Arc<AtomicBool>,
 }
 
 impl Process {
@@ -695,7 +701,12 @@ impl Process {
             child,
             input,
             output: received,
+            stop: Arc::default(),
         })
+    }
+
+    pub(crate) fn stop_on(&mut self, stop: Arc<AtomicBool>) {
+        self.stop = stop;
     }
 }
 
@@ -706,11 +717,18 @@ impl Wire for Process {
     }
 
     fn receive(&mut self) -> io::Result<Option<Value>> {
-        match self.output.recv_timeout(SILENCE) {
-            Ok(message) => Ok(Some(message)),
-            Err(RecvTimeoutError::Disconnected) => Ok(None),
-            Err(RecvTimeoutError::Timeout) => Err(io::Error::from(io::ErrorKind::TimedOut)),
+        let deadline = Instant::now() + SILENCE;
+        while Instant::now() < deadline {
+            if self.stop.load(Ordering::SeqCst) {
+                return Err(io::Error::other("stopped"));
+            }
+            match self.output.recv_timeout(GLANCE) {
+                Ok(message) => return Ok(Some(message)),
+                Err(RecvTimeoutError::Disconnected) => return Ok(None),
+                Err(RecvTimeoutError::Timeout) => {}
+            }
         }
+        Err(io::Error::from(io::ErrorKind::TimedOut))
     }
 }
 

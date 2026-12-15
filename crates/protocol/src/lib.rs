@@ -6,6 +6,7 @@ mod local;
 mod message;
 mod order;
 mod pairing;
+mod phone;
 mod steering;
 mod version;
 
@@ -24,6 +25,11 @@ pub use message::{
 };
 pub use order::{PROJECT_GRANTS, TaskOrder};
 pub use pairing::{HomePin, PairingOffer};
+pub use phone::{
+    PHONE_VERSION, PHONE_WINDOW, PhoneMove, PhoneProject, PhoneRefusal, PhoneReply, PhoneRequest,
+    PhoneSystem, PhoneTask, PhoneView, Photo, PushEnvironment, PushKind, PushPayload,
+    PushRegistration, PushService, RelayPost, WithdrawnCard,
+};
 pub use steering::{QUOTA_READER, STEERING, Steering};
 pub use version::{
     Access, Advertisement, HOME_MAJOR, Negotiated, ProtocolVersion, Role, VIEW_FLOOR, negotiate,

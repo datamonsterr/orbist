@@ -1,0 +1,531 @@
+use std::{
+    fs,
+    net::SocketAddr,
+    os::unix::fs::PermissionsExt as _,
+    path::PathBuf,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicU16, Ordering},
+    },
+    time::{Duration, Instant},
+};
+
+use base64::{Engine as _, engine::general_purpose::STANDARD};
+use orbist_domain::projects::NavigationTarget;
+use orbist_engine::execution::Programs;
+use orbist_protocol::{
+    CrewStatus, LocalReply, LocalRequest, PHONE_VERSION, PhoneRefusal, PhoneReply, PhoneRequest,
+    PhoneSystem, PhoneView, Photo, PushEnvironment, PushPayload, PushRegistration, PushService,
+    RelayPost,
+};
+use rustls::{
+    ClientConfig, DigitallySignedStruct, SignatureScheme,
+    client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
+    crypto::{aws_lc_rs, verify_tls13_signature},
+    pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName, UnixTime},
+    version::TLS13,
+};
+use tokio::net::TcpStream;
+use tokio_rustls::{TlsConnector, client::TlsStream};
+
+use super::{
+    push::{Relay, RelayPath, open},
+    tls,
+};
+use crate::{
+    local::{call, read_within, write},
+    testing::Embedded,
+};
+
+#[derive(Default)]
+struct Recording {
+    posts: Mutex<Vec<(RelayPath, RelayPost)>>,
+    status: AtomicU16,
+}
+
+impl Relay for Recording {
+    fn post(&self, path: RelayPath, post: &RelayPost) -> u16 {
+        self.posts.lock().unwrap().push((path, post.clone()));
+        match self.status.load(Ordering::SeqCst) {
+            0 => 204,
+            status => status,
+        }
+    }
+}
+
+struct Home {
+    folder: tempfile::TempDir,
+    _service: Embedded,
+    address: SocketAddr,
+    node: Arc<Mutex<Option<String>>>,
+    relay: Arc<Recording>,
+}
+
+impl Home {
+    fn start(agent: Option<&str>) -> Self {
+        let folder = tempfile::tempdir().unwrap();
+        let programs = agent.map_or_else(Programs::none, |body| {
+            let bin = folder.path().join("bin");
+            fs::create_dir_all(&bin).unwrap();
+            let program = bin.join("claude");
+            let script = format!("#!/bin/sh\n[ \"$1\" = --version ] && echo 9.9 && exit 0\n{body}");
+            fs::write(&program, script).unwrap();
+            fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).unwrap();
+            Programs::confined(bin.into_os_string(), folder.path())
+        });
+        let node = Arc::new(Mutex::new(None));
+        let seen = Arc::clone(&node);
+        let relay = Arc::new(Recording::default());
+        let (service, address) = Embedded::start_with_phone(
+            &folder.path().join("state"),
+            programs,
+            Arc::new(move |_| {
+                let node = seen.lock().unwrap().clone();
+                Box::pin(async move { node })
+            }),
+            Some(relay.clone()),
+        )
+        .unwrap();
+        Self {
+            folder,
+            _service: service,
+            address,
+            node,
+            relay,
+        }
+    }
+
+    fn state(&self) -> PathBuf {
+        self.folder.path().join("state")
+    }
+
+    async fn local(&self, request: LocalRequest) -> LocalReply {
+        call(&self.state(), &request).await.unwrap()
+    }
+
+    async fn link(&self) -> (String, String) {
+        let LocalReply::Output(output) = self.local(LocalRequest::InvitePhone).await else {
+            panic!("no link");
+        };
+        let link = output["link"].as_str().unwrap().to_owned();
+        assert!(link.starts_with("orbist://join?v=1&"), "{link}");
+        assert!(link.ends_with(&format!("&addr={}", self.address)), "{link}");
+        let part = |name: &str| {
+            link.split(['?', '&'])
+                .find_map(|part| part.strip_prefix(name))
+                .unwrap()
+                .to_owned()
+        };
+        (part("pin="), part("code="))
+    }
+
+    fn posts(&self) -> Vec<(RelayPath, RelayPost)> {
+        self.relay.posts.lock().unwrap().clone()
+    }
+}
+
+#[derive(Debug)]
+struct Pinned(String);
+
+impl ServerCertVerifier for Pinned {
+    fn verify_server_cert(
+        &self,
+        end_entity: &CertificateDer<'_>,
+        _intermediates: &[CertificateDer<'_>],
+        _server_name: &ServerName<'_>,
+        _ocsp: &[u8],
+        _now: UnixTime,
+    ) -> Result<ServerCertVerified, rustls::Error> {
+        if tls::pin(end_entity).ok().as_ref() == Some(&self.0) {
+            Ok(ServerCertVerified::assertion())
+        } else {
+            Err(rustls::Error::General("another pin".to_owned()))
+        }
+    }
+
+    fn verify_tls12_signature(
+        &self,
+        _message: &[u8],
+        _certificate: &CertificateDer<'_>,
+        _signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        Err(rustls::Error::General("TLS 1.3 only".to_owned()))
+    }
+
+    fn verify_tls13_signature(
+        &self,
+        message: &[u8],
+        certificate: &CertificateDer<'_>,
+        signature: &DigitallySignedStruct,
+    ) -> Result<HandshakeSignatureValid, rustls::Error> {
+        let algorithms = aws_lc_rs::default_provider().signature_verification_algorithms;
+        verify_tls13_signature(message, certificate, signature, &algorithms)
+    }
+
+    fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
+        aws_lc_rs::default_provider()
+            .signature_verification_algorithms
+            .supported_schemes()
+    }
+}
+
+struct Handset {
+    certificate: CertificateDer<'static>,
+    key: Vec<u8>,
+}
+
+struct Line(TlsStream<TcpStream>);
+
+impl Line {
+    async fn send(&mut self, request: &PhoneRequest) {
+        write(&mut self.0, request).await.unwrap();
+    }
+
+    async fn receive(&mut self) -> PhoneReply {
+        let answered = read_within(&mut self.0, 1 << 20);
+        tokio::time::timeout(Duration::from_secs(20), answered)
+            .await
+            .unwrap()
+            .unwrap()
+    }
+
+    async fn ask(&mut self, request: PhoneRequest) -> PhoneReply {
+        self.send(&request).await;
+        self.receive().await
+    }
+
+    async fn view(&mut self) -> PhoneView {
+        match self.ask(PhoneRequest::View { project: None }).await {
+            PhoneReply::View(view) => *view,
+            other => panic!("{other:?}"),
+        }
+    }
+
+    async fn until(&mut self, ready: impl Fn(&PhoneView) -> bool) -> PhoneView {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let view = self.view().await;
+            if ready(&view) {
+                return view;
+            }
+            assert!(Instant::now() < deadline, "{view:?}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
+}
+
+impl Handset {
+    fn new() -> Self {
+        let made = rcgen::generate_simple_self_signed(vec!["phone".to_owned()]).unwrap();
+        Self {
+            certificate: made.cert.der().clone(),
+            key: made.signing_key.serialize_der(),
+        }
+    }
+
+    async fn dial(&self, address: SocketAddr, pin: &str) -> std::io::Result<Line> {
+        let config = ClientConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
+            .with_protocol_versions(&[&TLS13])
+            .unwrap()
+            .dangerous()
+            .with_custom_certificate_verifier(Arc::new(Pinned(pin.to_owned())))
+            .with_client_auth_cert(
+                vec![self.certificate.clone()],
+                PrivateKeyDer::from(PrivatePkcs8KeyDer::from(self.key.clone())),
+            )
+            .unwrap();
+        let stream = TcpStream::connect(address).await?;
+        let name = ServerName::try_from("orbist.home").unwrap();
+        let stream = TlsConnector::from(Arc::new(config))
+            .connect(name, stream)
+            .await?;
+        Ok(Line(stream))
+    }
+
+    async fn greet(&self, home: &Home, pin: &str, first: PhoneRequest) -> (Line, PhoneReply) {
+        let mut line = self.dial(home.address, pin).await.unwrap();
+        let reply = line.ask(first).await;
+        (line, reply)
+    }
+
+    async fn joined(&self, home: &Home) -> Line {
+        let (pin, code) = home.link().await;
+        let (line, reply) = self.greet(home, &pin, join(&code)).await;
+        assert!(matches!(reply, PhoneReply::Welcome { .. }), "{reply:?}");
+        line
+    }
+}
+
+fn join(code: &str) -> PhoneRequest {
+    PhoneRequest::Join {
+        version: PHONE_VERSION,
+        code: code.to_owned(),
+        name: "Pocket".to_owned(),
+        system: PhoneSystem::Android,
+    }
+}
+
+const HELLO: PhoneRequest = PhoneRequest::Hello {
+    version: PHONE_VERSION,
+};
+
+fn refused_as(reply: &PhoneReply, expected: PhoneRefusal) {
+    assert!(
+        matches!(reply, PhoneReply::Refused { code, .. } if *code == expected),
+        "{reply:?}"
+    );
+}
+
+fn message(key: &str, text: &str, photos: Vec<Photo>) -> PhoneRequest {
+    PhoneRequest::Message {
+        key: key.to_owned(),
+        target: NavigationTarget::Global,
+        text: text.to_owned(),
+        photos,
+    }
+}
+
+fn status(view: &PhoneView, task: &str) -> Option<CrewStatus> {
+    view.tasks
+        .iter()
+        .find(|held| held.task == task)
+        .map(|held| held.status)
+}
+
+#[tokio::test]
+async fn a_phone_joins_once_and_only_over_pinned_trust() {
+    let home = Home::start(None);
+    let handset = Handset::new();
+    let (pin, code) = home.link().await;
+    *home.node.lock().unwrap() = Some("node-phone".to_owned());
+
+    let wrong = handset.dial(home.address, "not-the-pin").await;
+    assert!(wrong.is_err());
+    let (_, unknown) = handset.greet(&home, &pin, HELLO).await;
+    refused_as(&unknown, PhoneRefusal::Unpaired);
+    let old = PhoneRequest::Hello { version: 0 };
+    let (_, outdated) = handset.greet(&home, &pin, old).await;
+    refused_as(&outdated, PhoneRefusal::Update);
+    let (_, welcomed) = handset.greet(&home, &pin, join(&code)).await;
+    assert!(
+        matches!(welcomed, PhoneReply::Welcome { .. }),
+        "{welcomed:?}"
+    );
+    let (_, spent) = Handset::new().greet(&home, &pin, join(&code)).await;
+    refused_as(&spent, PhoneRefusal::Invite);
+    let (_, back) = handset.greet(&home, &pin, HELLO).await;
+    assert!(matches!(back, PhoneReply::Welcome { .. }), "{back:?}");
+
+    *home.node.lock().unwrap() = Some("node-impostor".to_owned());
+    let (_, moved) = handset.greet(&home, &pin, HELLO).await;
+    refused_as(&moved, PhoneRefusal::Unpaired);
+    *home.node.lock().unwrap() = None;
+    let (mut line, lan) = handset.greet(&home, &pin, HELLO).await;
+    assert!(matches!(lan, PhoneReply::Welcome { .. }), "{lan:?}");
+
+    let device = tls::pin(&handset.certificate).unwrap();
+    let removed = home.local(LocalRequest::RemovePhone { device }).await;
+    assert_eq!(removed, LocalReply::Done);
+    let gone = line.ask(PhoneRequest::View { project: None }).await;
+    refused_as(&gone, PhoneRefusal::Unpaired);
+}
+
+#[tokio::test]
+async fn phone_changes_apply_once_and_drive_the_run() {
+    let home = Home::start(Some("read line\nexec /bin/sleep 30\n"));
+    let handset = Handset::new();
+    let mut line = handset.joined(&home).await;
+    let (mut watching, _) = {
+        let (pin, _) = home.link().await;
+        handset.greet(&home, &pin, HELLO).await
+    };
+    watching.send(&PhoneRequest::Watch { project: None }).await;
+    assert!(matches!(watching.receive().await, PhoneReply::View(_)));
+
+    let photo = Photo {
+        data: STANDARD.encode([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]),
+    };
+    let sent = message("one", "publish the notes", vec![photo]);
+    let PhoneReply::Accepted { task } = line.ask(sent.clone()).await else {
+        panic!("not accepted");
+    };
+    assert_eq!(line.ask(sent).await, PhoneReply::Done);
+    let view = line
+        .until(|view| status(view, &task) == Some(CrewStatus::Working))
+        .await;
+    assert_eq!(view.tasks.len(), 1);
+    let pictures = fs::read_dir(home.state().join("phone/photos")).unwrap();
+    assert_eq!(pictures.count(), 1);
+    let pushed = watching.receive().await;
+    assert!(
+        matches!(&pushed, PhoneReply::View(view) if !view.tasks.is_empty()),
+        "{pushed:?}"
+    );
+    let not_a_picture = Photo {
+        data: STANDARD.encode(b"text"),
+    };
+    let refused = line.ask(message("two", "see", vec![not_a_picture])).await;
+    refused_as(&refused, PhoneRefusal::Request);
+
+    let steer = PhoneRequest::Steer {
+        key: "steer".to_owned(),
+        task: task.clone(),
+        message: "keep it short".to_owned(),
+    };
+    assert_eq!(line.ask(steer).await, PhoneReply::Done);
+    let go_on = |key: &str| PhoneRequest::Continue {
+        key: key.to_owned(),
+        task: task.clone(),
+    };
+    refused_as(&line.ask(go_on("early")).await, PhoneRefusal::Request);
+    let stop = |key: &str| PhoneRequest::Stop {
+        key: key.to_owned(),
+        task: task.clone(),
+    };
+    assert_eq!(line.ask(stop("stop")).await, PhoneReply::Done);
+    let stopped = line
+        .until(|view| status(view, &task) == Some(CrewStatus::Failed))
+        .await;
+    assert!(stopped.cards.iter().any(|card| card.task == task));
+    refused_as(&line.ask(stop("again")).await, PhoneRefusal::Request);
+    assert_eq!(line.ask(go_on("go")).await, PhoneReply::Done);
+    line.until(|view| status(view, &task) == Some(CrewStatus::Working))
+        .await;
+    assert_eq!(line.ask(stop("last")).await, PhoneReply::Done);
+    line.until(|view| status(view, &task) == Some(CrewStatus::Failed))
+        .await;
+    assert_eq!(line.ask(PhoneRequest::Leave).await, PhoneReply::Done);
+}
+
+fn registration(key: u8) -> PushRegistration {
+    PushRegistration {
+        service: PushService::Apns,
+        token: "0a1b2c".to_owned(),
+        environment: PushEnvironment::Production,
+        grant: "1900000000.signature".to_owned(),
+        key: base64::engine::general_purpose::URL_SAFE_NO_PAD.encode([key; 32]),
+        withdrawals: true,
+    }
+}
+
+async fn posted(home: &Home, count: usize) -> Vec<(RelayPath, RelayPost)> {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while home.posts().len() < count {
+        assert!(Instant::now() < deadline, "{} posts", home.posts().len());
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    home.posts()
+}
+
+async fn register(line: &mut Line, registration: PushRegistration) -> PhoneReply {
+    line.ask(PhoneRequest::Push {
+        registration: Some(registration),
+    })
+    .await
+}
+
+fn card_of(payload: &PushPayload) -> String {
+    match payload {
+        PushPayload::Card { card, .. } => card.clone(),
+        PushPayload::Withdraw { cards, .. } => cards[0].card.clone(),
+    }
+}
+
+async fn failed_task(line: &mut Line, key: &str) -> String {
+    let PhoneReply::Accepted { task } = line.ask(message(key, "check it", Vec::new())).await else {
+        panic!("not accepted");
+    };
+    line.until(|view| status(view, &task) == Some(CrewStatus::Failed))
+        .await;
+    task
+}
+
+#[tokio::test]
+async fn a_card_is_pushed_sealed_and_withdrawn_when_it_leaves() {
+    let home = Home::start(Some("read line\nexec /bin/sleep 30\n"));
+    let handset = Handset::new();
+    let mut line = handset.joined(&home).await;
+    let short = PushRegistration {
+        key: "short".to_owned(),
+        ..registration(7)
+    };
+    refused_as(&register(&mut line, short).await, PhoneRefusal::Request);
+    let kept = register(&mut line, registration(7)).await;
+    assert_eq!(kept, PhoneReply::PushKept { kept: true });
+
+    let PhoneReply::Accepted { task } = line.ask(message("m", "secret words", Vec::new())).await
+    else {
+        panic!("not accepted");
+    };
+    line.until(|view| status(view, &task) == Some(CrewStatus::Working))
+        .await;
+    let stop = PhoneRequest::Stop {
+        key: "s".to_owned(),
+        task: task.clone(),
+    };
+    assert_eq!(line.ask(stop).await, PhoneReply::Done);
+    let posts = posted(&home, 1).await;
+    let (path, post) = &posts[0];
+    assert_eq!(*path, RelayPath::Push);
+    assert_eq!(post.token, "0a1b2c");
+    assert!(!post.sealed.contains("stopped"));
+    assert!(open(&registration(8).key, &post.sealed).is_none());
+    let card = open(&registration(7).key, &post.sealed).unwrap();
+    assert_eq!(card_of(&card), task);
+
+    let go_on = PhoneRequest::Continue {
+        key: "g".to_owned(),
+        task: task.clone(),
+    };
+    assert_eq!(line.ask(go_on).await, PhoneReply::Done);
+    let posts = posted(&home, 2).await;
+    assert_eq!(posts[1].0, RelayPath::Withdraw);
+    let withdrawn = open(&registration(7).key, &posts[1].1.sealed).unwrap();
+    assert_eq!(card_of(&withdrawn), task);
+
+    home.relay.status.store(410, Ordering::SeqCst);
+    let stop = PhoneRequest::Stop {
+        key: "s2".to_owned(),
+        task: task.clone(),
+    };
+    line.until(|view| status(view, &task) == Some(CrewStatus::Working))
+        .await;
+    assert_eq!(line.ask(stop).await, PhoneReply::Done);
+    posted(&home, 3).await;
+    home.relay.status.store(0, Ordering::SeqCst);
+    let go_on = PhoneRequest::Continue {
+        key: "g2".to_owned(),
+        task: task.clone(),
+    };
+    line.until(|view| status(view, &task) == Some(CrewStatus::Failed))
+        .await;
+    assert_eq!(line.ask(go_on).await, PhoneReply::Done);
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(home.posts().len(), 3);
+}
+
+#[tokio::test]
+async fn late_pushes_from_two_computers_stay_with_the_computer_that_sealed_them() {
+    let (first, second) = (Home::start(None), Home::start(None));
+    let handset = Handset::new();
+    let mut to_first = handset.joined(&first).await;
+    let mut to_second = handset.joined(&second).await;
+    register(&mut to_first, registration(1)).await;
+    register(&mut to_second, registration(2)).await;
+
+    let here = failed_task(&mut to_first, "here").await;
+    let there = failed_task(&mut to_second, "there").await;
+    let late_first = posted(&first, 1).await.remove(0).1;
+    let late_second = posted(&second, 1).await.remove(0).1;
+
+    assert!(open(&registration(1).key, &late_second.sealed).is_none());
+    let opened = open(&registration(2).key, &late_second.sealed).unwrap();
+    assert_eq!(card_of(&opened), there);
+    let opened = open(&registration(1).key, &late_first.sealed).unwrap();
+    assert_eq!(card_of(&opened), here);
+    let stale = PhoneRequest::Stop {
+        key: "late".to_owned(),
+        task: here,
+    };
+    refused_as(&to_first.ask(stale).await, PhoneRefusal::Request);
+}

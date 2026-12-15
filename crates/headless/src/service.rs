@@ -1,10 +1,15 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
-    sync::mpsc::{Sender, channel},
+    path::{Path, PathBuf},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Sender, channel},
+    },
     thread,
 };
 
+use orbist_domain::tasks::TaskId;
 use orbist_engine::{
     desktop::{self, Ruled, RunState, Setup},
     execution::{Ask, Client, Programs, ToolServer, Turn},
@@ -17,6 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
+    phone::{self, Door},
     settings,
     staged::Batch,
     tools,
@@ -51,6 +57,7 @@ impl Client for Reporter {
 
 type Waiter = Box<dyn FnOnce(bool)>;
 
+const STOPPED: &str = "stopped";
 const KEPT_KEYS: usize = 256;
 
 #[cfg(test)]
@@ -70,7 +77,9 @@ pub(crate) struct Service {
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     waiting: HashMap<String, Vec<Waiter>>,
+    stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
+    door: Option<Door>,
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -110,9 +119,19 @@ impl Service {
             batch,
             reports,
             waiting: HashMap::new(),
+            stops: HashMap::new(),
             views,
+            door: None,
         };
         Ok((service, received))
+    }
+
+    pub(crate) fn open_door(&mut self, door: Door) {
+        self.door = Some(door);
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        &self.data
     }
 
     pub(crate) fn views(&self) -> watch::Receiver<LocalView> {
@@ -137,6 +156,7 @@ impl Service {
                 .arguments
                 .extend(["--agent".to_owned(), order.task.clone()]);
             order.serve_actions(&actions);
+            self.stops.insert(order.task.clone(), order.stop_switch());
             let reporter = Reporter {
                 task: order.task.clone(),
                 reports: self.reports.clone(),
@@ -182,6 +202,7 @@ impl Service {
             Report::Done(task, outcome) => {
                 let prefix = format!("{task}/");
                 self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                self.stops.remove(&task);
                 desktop::settle_run(home, self.setup(), &task, outcome)
             }
         };
@@ -316,6 +337,16 @@ impl Service {
             } => done(desktop::record_decision(home, &card, &update, &answer)),
             LocalRequest::Approve { approval, allow } => self.approve(home, &approval, allow),
             LocalRequest::Retry { task } => retry(home, &task),
+            LocalRequest::Stop { task } => self.stop(home, &task),
+            LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            LocalRequest::InvitePhone => match &self.door {
+                Some(door) => phone::invite(home, door).map_or_else(
+                    |error| refused(&error),
+                    |link| LocalReply::Output(json!({ "link": link })),
+                ),
+                None => refused(&"the phone listener is off"),
+            },
+            LocalRequest::RemovePhone { device } => done(phone::remove(home, &device)),
             LocalRequest::ChooseLogin { agent, mode } => {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
@@ -324,6 +355,35 @@ impl Service {
                 |view| LocalReply::View(Box::new(view)),
             ),
             request => settings::answer(home, request),
+        }
+    }
+
+    fn stop(&mut self, home: &mut Coordinator, task: &str) -> LocalReply {
+        let held = desktop::runs(home).map(|runs| {
+            runs.into_iter()
+                .find(|run| run.task == task)
+                .map(|run| run.state)
+        });
+        match held {
+            Ok(Some(RunState::Working)) => {
+                let prefix = format!("{task}/");
+                self.waiting.retain(|id, _| !id.starts_with(&prefix));
+                match self.stops.get(task) {
+                    Some(stop) => {
+                        stop.store(true, Ordering::SeqCst);
+                        LocalReply::Done
+                    }
+                    None => refused(&"nothing is running"),
+                }
+            }
+            Ok(Some(RunState::Waiting)) => done(desktop::settle_run(
+                home,
+                self.setup(),
+                task,
+                Err(STOPPED.to_owned()),
+            )),
+            Ok(_) => refused(&"nothing is running"),
+            Err(error) => refused(&error),
         }
     }
 
@@ -376,6 +436,15 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
         }
     });
     queued.map_or_else(|error| refused(&error), |()| LocalReply::Accepted { task })
+}
+
+fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {
+    let captain = home.identity().clone();
+    let task = TaskId(task.to_owned());
+    match work::generation(home, &task) {
+        Ok(generation) => done(work::steer(home, &captain, &task, generation, message)),
+        Err(error) => refused(&error),
+    }
 }
 
 fn retry(home: &mut Coordinator, task: &str) -> LocalReply {

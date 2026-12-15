@@ -3,6 +3,7 @@ pub mod desktop;
 pub mod diagnostics;
 pub mod execution;
 mod journal;
+pub mod setup;
 pub mod work;
 
 pub use context::{Context, Provider, reconstruct};

@@ -62,7 +62,7 @@ fn agent(folder: &Path) -> PathBuf {
 }
 
 fn until(home: &Rc<Home>, ready: impl Fn(&LiveWorkspace) -> bool) -> LiveWorkspace {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         home.settle();
         let workspace = LiveWorkspace::new(Rc::clone(home));

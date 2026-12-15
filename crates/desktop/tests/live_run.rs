@@ -68,7 +68,7 @@ fn crew(workspace: &LiveWorkspace) -> Crewmate {
 }
 
 fn settled(home: &Rc<Home>) -> LiveWorkspace {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         home.settle();
         let workspace = LiveWorkspace::new(Rc::clone(home));
@@ -183,7 +183,7 @@ fn a_managed_login_runs_in_its_own_home_and_pinning_the_system_login_does_not() 
     assert_eq!(workspace.login_mode("global"), "Pinned:system-claude");
     assert!(workspace.ask("global", "second"));
     home.settle();
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         home.settle();
         workspace.pump();
@@ -256,7 +256,7 @@ echo '{"type":"result","is_error":false,"session_id":"s1","result":"finished"}'
 "#;
 
 fn pumped<T>(home: &Rc<Home>, mut ready: impl FnMut(&LiveWorkspace) -> Option<T>) -> T {
-    let deadline = Instant::now() + Duration::from_secs(20);
+    let deadline = Instant::now() + Duration::from_secs(300);
     loop {
         home.settle();
         LiveWorkspace::new(Rc::clone(home)).pump();

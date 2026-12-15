@@ -13,7 +13,7 @@ use anyhow::Context as _;
 use super::link;
 pub use super::link::Found;
 
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 const POLL: Duration = Duration::from_millis(50);
 const TAILSCALE: &str = "/var/run/tailscale/tailscaled.sock";
 const LOOPBACK: &[&str] = &["--node", "loopback", "--tailnet", "local", "--port", "0"];

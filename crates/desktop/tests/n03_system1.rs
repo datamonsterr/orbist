@@ -15,7 +15,7 @@ fn edit_decisions(cx: &mut TestAppContext) {
             "System 1 & Decisions",
             "Computer · studio-mac",
             "Applied revision 4",
-            "CLI coverage · Claude, Codex, OpenCode",
+            "Enable System 1, off",
         ],
     );
     click(
@@ -63,7 +63,7 @@ fn edit_by_keyboard(cx: &mut TestAppContext) {
     assert_seen(
         cx,
         &[
-            "Hidden skill routing, off",
+            "Enable System 1, on",
             "Applied revision 4 · Pending revision 5",
         ],
     );
@@ -210,6 +210,7 @@ mod recorded {
 
     fn initial_snapshot() -> Snapshot {
         let effective = Config {
+            enabled: true,
             chain: vec![
                 Target::CloudflareClef,
                 Target::CloudflareClairic,
@@ -339,6 +340,15 @@ mod recorded {
                 "Decision & extraction chain: Cheapest slotted",
                 "Hidden skill routing, off",
                 "Standalone CLI hooks, off",
+            ],
+        );
+        click(cx, "Enable System 1, off");
+        assert_seen(
+            cx,
+            &[
+                "System 1 requires an available API token for a configured provider",
+                "Enable System 1, off",
+                "Applied revision 0",
             ],
         );
         click(cx, "Decision & extraction chain: Cheapest slotted");

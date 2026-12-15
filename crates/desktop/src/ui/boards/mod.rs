@@ -2,6 +2,7 @@ mod appearance;
 mod automation;
 pub(super) mod cloud;
 mod devices;
+mod fleet;
 mod integrations;
 mod intelligence;
 #[cfg(debug_assertions)]
@@ -51,7 +52,7 @@ pub fn view(
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> Option<(Head, Vec<AnyElement>)> {
-    match state.tab {
+    let (head, mut body) = match state.tab {
         SettingsTab::Appearance => Some(appearance::view(shell, cx)),
         SettingsTab::Intelligence
         | SettingsTab::Models
@@ -74,7 +75,18 @@ pub fn view(
         #[cfg(debug_assertions)]
         SettingsTab::Observe => observe::view(shell, state, cx),
         _ => None,
+    }?;
+    if let Some(error) = &state.settings_error {
+        let error = rust_i18n::t!(error.as_str()).into_owned();
+        body.insert(
+            0,
+            row(error.clone())
+                .text_color(theme::lava())
+                .child(error)
+                .into_any_element(),
+        );
     }
+    Some((head, body))
 }
 
 pub fn act(
@@ -86,6 +98,7 @@ pub fn act(
     let keyboard = matches!(
         &intent,
         Intent::System1(_)
+            | Intent::Fleet(_)
             | Intent::SavingsSource(_)
             | Intent::Cloud(_)
             | Intent::Open(

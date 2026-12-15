@@ -12,8 +12,8 @@ use gpui::{
     px, svg,
 };
 use orbist_protocol::cloud::{
-    Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer, PowerChange, Profile,
-    ProviderKind, Reason, Resource, SessionView, SignInChoice, Usage,
+    Capability, Category, CloudView, HealthView, HistoryPage, Id, Issuer, Profile, ProviderKind,
+    Reason, Resource, SessionView, SignInChoice, Usage,
 };
 
 fn provider(kind: ProviderKind) -> &'static str {
@@ -79,7 +79,7 @@ fn reason(why: Reason) -> String {
     }
     .to_owned()
 }
-fn time(seconds: u64) -> String {
+pub(super) fn time(seconds: u64) -> String {
     if seconds < 86400 {
         return format!("{:02}:{:02}", seconds / 3600, seconds / 60 % 60);
     }
@@ -848,16 +848,12 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
         &lede(device, details.workspace.as_deref(), session, sample),
     );
     let mut body = vec![];
-    let mut power = None;
     let mut rows = vec![];
     rows.extend(shell.pages.cloud.message.map(text));
     if let Some(reading) = sources
         .cloud()
         .and_then(|view| view.health.into_iter().find(|h| h.device == id))
     {
-        if reading.policy.device == id {
-            power = Some(reading.policy.clone());
-        }
         if reading.stale || reading.last_contact.is_none() {
             rows.extend(metrics(&reading, sample));
         } else {
@@ -868,9 +864,6 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
         rows.push(text(tr!("No health readings available")));
     }
     body.push(section(tr!("Health"), divided(rows)));
-    if let Some(policy) = power {
-        body.push(power_controls(&policy, name, cx));
-    }
     let mut rows = vec![];
     if let Some(history) = history {
         rows.extend(history_entries(history, cx));
@@ -958,50 +951,6 @@ fn metrics(reading: &HealthView, sample: Option<&Sample>) -> Vec<AnyElement> {
 
     rows
 }
-fn power_controls(policy: &PowerChange, computer: &str, cx: &mut Context<Shell>) -> AnyElement {
-    let controls = [
-        (
-            "bolt",
-            tr!("Smart wake"),
-            tr!("Wake {name} when eligible work needs it.", name = computer),
-            policy.wake,
-        ),
-        (
-            "power",
-            tr!("Smart sleep"),
-            tr!("Sleep only when idle and safe to disconnect.").to_owned(),
-            policy.sleep,
-        ),
-    ];
-    let toggles = controls
-        .into_iter()
-        .enumerate()
-        .map(|(index, (glyph, name, note, on))| {
-            let mut next = policy.clone();
-            if index == 0 {
-                next.wake = !on;
-            } else {
-                next.sleep = !on;
-            }
-            if next.start_hour == next.end_hour {
-                next.start_hour = 0;
-                next.end_hour = 24;
-            }
-            row(name)
-                .child(icon(glyph, 18.0, theme::muted()))
-                .child(titled(name, note))
-                .child(super::switch(
-                    name,
-                    on,
-                    Intent::Cloud(Action::Power(next)),
-                    cx,
-                ))
-                .into_any_element()
-        });
-
-    section(tr!("Power · off by default"), divided(toggles))
-}
-
 fn choice_row(glyph: &str, title: &str, note: String, value: String) -> AnyElement {
     tight(row(format!("{title} · {value}")))
         .child(icon(glyph, 18.0, theme::muted()))

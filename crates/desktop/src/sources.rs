@@ -67,7 +67,7 @@ pub struct ProjectSettings {
     pub working: u8,
     pub rigor: usize,
     pub cost_limit: usize,
-    pub runs_on: String,
+    pub id: u64,
     pub accounts: u8,
     pub remote: String,
     pub working_branch: String,
@@ -166,6 +166,8 @@ pub struct PhoneInvite {
 }
 
 pub trait DeviceSource {
+    fn fleet(&self) -> orbist_protocol::fleet::View;
+    fn fleet_action(&self, action: &orbist_protocol::fleet::Action) -> Result<(), String>;
     fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView>;
     fn cloud_request(
         &self,
@@ -212,6 +214,7 @@ pub enum DecisionTarget {
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)]
 pub struct System1Config {
+    pub enabled: bool,
     pub chain: Vec<DecisionTarget>,
     pub skills: bool,
     pub compress: bool,
@@ -283,7 +286,7 @@ pub const MODELS: [&str; 6] = [
 pub const IMAGE_MODELS: [&str; 2] = ["gpt-image-1", "gemini-3-pro-image"];
 
 pub trait ModelSource {
-    fn edit_system1(&self, _config: &System1Config) {}
+    fn edit_system1(&self, config: &System1Config) -> Result<(), String>;
     fn models(&self) -> ModelBoard;
     fn set_routing_mode(&self, mode: usize);
     fn set_model(&self, slot: ModelSlot, model: &str);
@@ -765,4 +768,28 @@ pub(crate) fn move_panel(panels: &mut Vec<PanelEntry>, name: &str, right: bool, 
     moved.right = right;
     moved.bottom = bottom;
     panels.push(moved);
+}
+
+pub(crate) fn worker_exclusions(worker: &orbist_protocol::fleet::Worker, now_ms: u64) -> Vec<&str> {
+    let mut reasons = Vec::new();
+    if let Some(reason) = &worker.reason {
+        reasons.push(reason.as_str());
+    }
+    if worker.observed_ms == 0
+        || worker.observed_ms > now_ms
+        || now_ms - worker.observed_ms > 15_000
+    {
+        reasons.push(tr!("Readings stale"));
+    }
+    if worker.mode == orbist_protocol::fleet::Participation::Paused {
+        reasons.push(tr!("Paused"));
+    }
+    if worker.free_slots == 0 {
+        reasons.push(tr!("No free slots"));
+    }
+    reasons
+}
+
+pub(crate) fn fleet_time() -> u64 {
+    jiff::Timestamp::now().as_millisecond().unsigned_abs()
 }

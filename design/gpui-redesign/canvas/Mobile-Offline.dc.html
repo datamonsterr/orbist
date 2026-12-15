@@ -16,7 +16,7 @@
   x-dc{display:block}
   helmet{display:none}
   body{margin:0;background:#05070d;color:#e9eef8;font:14px/1.45 "Space Grotesk",system-ui,sans-serif}
-  .board{width:1280px;min-height:1760px;padding:40px 44px;background:#05070d}
+  .board{width:1280px;min-height:2020px;padding:40px 44px;background:#05070d}
   .board-head{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:28px;border-bottom:1px solid rgba(150,180,255,.16);padding-bottom:14px;gap:24px}
   .board-head h1{margin:0;font:400 26px/1.2 "Space Grotesk",system-ui,sans-serif;letter-spacing:-.02em}
   .board-head p{margin:4px 0 0;color:#98a4bd;font-size:13px}
@@ -91,9 +91,9 @@
   .confirm-box{padding:10px;border-radius:10px;border:1px solid var(--danger);background:var(--danger-dim);display:flex;flex-direction:column;gap:8px;font-size:12px}
   .join-wrap{flex:1;padding:24px 20px;display:flex;flex-direction:column;justify-content:center;gap:16px}
   .join-title{margin:0;font:500 22px/1.2 "Space Grotesk",system-ui,sans-serif}
-  .spec-card{width:752px;padding:22px 24px;border-radius:20px;border:1px solid rgba(150,180,255,.22);background:#0a0e18;display:flex;flex-direction:column;gap:14px}
+  .spec-card{width:1144px;padding:22px 24px;border-radius:20px;border:1px solid rgba(150,180,255,.22);background:#0a0e18;display:flex;flex-direction:column;gap:14px}
   .spec-card h2{margin:0;font:500 17px "Space Grotesk",system-ui,sans-serif}
-  .spec-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .spec-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:12px}
   .spec-box{padding:12px 14px;border-radius:12px;border:1px solid rgba(150,180,255,.16);background:#0f1424;font-size:12.5px;line-height:1.45;color:#98a4bd}
   .spec-box strong{display:block;color:#e9eef8;margin-bottom:4px;font:600 13px "Space Grotesk",system-ui,sans-serif}
   .spec-box code{font:400 11.5px "JetBrains Mono",ui-monospace,monospace;color:#7fdcff}
@@ -105,7 +105,7 @@
   <header class="board-head">
     <div>
       <h1>Mobile — Offline Queue, Refusals &amp; Revoked</h1>
-      <p>Queue text only while keeping photos in the draft, untrusted/changed-identity state with Queue absent, auto-drain on reconnect, terminal refusal reasons without Retry, and purge to Join on revoke.</p>
+      <p>Queue text only while keeping photos in the draft, untrusted/changed-identity state with Queue absent, explicit non-advertising host state, auto-drain on reconnect, terminal refusal reasons without Retry, and purge to Join on revoke.</p>
     </div>
     <code>Text-only Queue · Untrusted State · Safe Refusal · Purge to Join</code>
   </header>
@@ -176,7 +176,7 @@
           </div>
 
           <div class="q-item warn">
-            <div class="q-status"><span>May have been sent · All projects</span><span>14:21</span></div>
+            <div class="q-status"><span>May have been sent · Moonrise</span><span>14:21</span></div>
             <div class="q-text">Summarize today’s workspace status</div>
             <div style="font-size:12px;color:var(--sec)">Connection dropped mid-send. Retry to check without sending twice.</div>
             <div class="confirm-box">
@@ -220,14 +220,21 @@
         <div class="scope-line danger"><span>● Northstar · Identity changed</span><span>Blocked</span></div>
         <div class="banner danger">
           <strong>Northstar’s identity changed</strong>
-          <span style="color:var(--sec)">Confirm Northstar in Settings → Devices on your computer before sending or queueing.</span>
+          <span style="color:var(--sec)">On your computer, choose Add a phone. Scan the QR code or paste the new link.</span>
         </div>
         <div class="stage">
           <div class="q-item danger">
             <div class="q-status"><span>Not sent · Moonrise</span><span>14:38</span></div>
             <div class="q-text">Run contrast check on light tokens</div>
-            <div style="font-size:12px;color:var(--sec)">Held because Northstar’s identity changed.</div>
-            <div class="q-actions"><span class="btn danger">Discard</span></div>
+            <div style="font-size:12px;color:var(--sec)">Held because Northstar’s identity changed. Never forwarded or retried, even on reconnect.</div>
+            <div class="q-actions">
+              <span class="btn">Copy to draft</span>
+              <span class="btn danger">Discard</span>
+            </div>
+          </div>
+          <div style="display:flex;flex-direction:column;gap:8px;margin-top:4px">
+            <span class="btn primary" style="width:100%">Scan QR code</span>
+            <span class="btn" style="width:100%">Paste invite link</span>
           </div>
         </div>
         <div class="composer-wrap">
@@ -236,7 +243,7 @@
             <span class="comp-icon disabled" aria-label="Photos unavailable"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
             <span class="comp-text" style="color:var(--muted)">Draft kept locally</span>
           </div>
-          <div class="hint">Sending and queueing are paused until Northstar is confirmed.</div>
+          <div class="hint">Sending and queueing are paused until you re-pair with Northstar.</div>
         </div>
       </section>
     </div>
@@ -253,7 +260,7 @@
           </div>
           <div>
             <h2 class="join-title">Pair with a computer</h2>
-            <p style="margin:6px 0 0;color:var(--sec);font-size:13.5px">Scan a one-use QR code in Settings → Devices on your computer to reconnect.</p>
+            <p style="margin:6px 0 0;color:var(--sec);font-size:13.5px">On your computer, choose Add a phone. Scan the QR code or paste the new link.</p>
           </div>
           <div style="display:flex;flex-direction:column;gap:10px">
             <span class="btn primary" style="width:100%">Scan QR code</span>
@@ -264,15 +271,57 @@
       </section>
     </div>
 
-    <!-- Frame 5: Protocol & Recovery Rules Reference Card -->
+    <!-- Frame 5: Non-advertising host (Queue absent) -->
     <div class="frame-col">
-      <span class="frame-label">5 · Queue, Drain &amp; Refusal Rules</span>
+      <span class="frame-label">5 · 360dp Light · Offline (Queue Not Advertised)</span>
+      <section class="phone light" aria-label="Offline host does not advertise queued asks">
+        <div class="statusbar"><span>14:35</span><span>Offline</span></div>
+        <div class="topbar">
+          <div class="circle-btn" aria-label="Filter projects">
+            <svg class="i" viewBox="0 0 24 24"><path d="M4 7h16M4 17h16"/><circle cx="9" cy="7" r="2.2" fill="var(--panel)"/><circle cx="15" cy="17" r="2.2" fill="var(--panel)"/></svg>
+          </div>
+          <div class="pill">
+            <div class="pill-tab active"><svg class="i" viewBox="0 0 24 24"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg></div>
+            <div class="pill-tab"><svg class="i" viewBox="0 0 24 24"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg></div>
+          </div>
+          <div class="spacer-44"></div>
+        </div>
+        <div class="scope-line"><span>● Northstar · Moonrise</span><span>Queue unavailable</span></div>
+        <div class="banner">
+          <strong>Northstar is out of reach</strong>
+          <span style="color:var(--sec)">This computer doesn’t support queued asks. Wait until Northstar reconnects to send.</span>
+        </div>
+        <div class="stage">
+          <div class="card">
+            <h2 class="card-title">Choose the font weight for task headers</h2>
+            <div class="choices">
+              <div class="choice">Regular 400</div>
+              <div class="choice">Medium 500</div>
+            </div>
+            <div class="hint" style="padding:0">You can answer when Northstar reconnects.</div>
+          </div>
+        </div>
+        <div class="composer-wrap">
+          <div class="composer">
+            <span class="comp-icon" aria-label="Open Conversation"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg></span>
+            <span class="comp-icon disabled" aria-label="Photos unavailable offline"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-text">Run contrast check on light tokens</span>
+          </div>
+          <div class="hint">This computer doesn’t support queued asks.</div>
+        </div>
+      </section>
+    </div>
+
+    <!-- Frame 6: Protocol & Recovery Rules Reference Card -->
+    <div class="frame-col">
+      <span class="frame-label">6 · Queue, Drain &amp; Refusal Rules</span>
       <section class="spec-card" aria-label="Offline queue and refusal rules">
-        <h2>Reconnect drain, refusal reasons &amp; N10 deferred gaps</h2>
+        <h2>Reconnect drain, refusal reasons &amp; planned step B capabilities</h2>
         <div class="spec-grid">
           <div class="spec-box">
             <strong>1 · Reconnect drain (trusted only)</strong>
-            When Northstar reconnects with the pinned identity, <code>queued_offline</code> asks drain automatically in FIFO order using their stored <code>(homeId, projectId | null, key)</code>.
+            When Northstar reconnects with the pinned identity, <code>queued_offline</code> asks drain in FIFO order using <code>(homeId, projectId | null, key)</code>. Held <code>home_changed</code> items never drain or retry.
           </div>
           <div class="spec-box">
             <strong>2 · Online Retry (ADR 0006)</strong>
@@ -280,11 +329,11 @@
           </div>
           <div class="spec-box">
             <strong>3 · Terminal refusal kinds (no Retry)</strong>
-            <code>expired</code> (Copy to draft / Discard) · <code>revoked</code> (Purge to Join) · <code>home_changed</code> (Discard, never forward) · <code>superseded</code> (Discard) · <code>invalid</code> (Copy to draft / Discard).
+            <code>expired</code> (Copy to draft / Discard) · <code>revoked</code> (Purge to Join) · <code>home_changed</code> (Copy to draft / Discard, never forward or retry) · <code>superseded</code> (Discard) · <code>invalid</code> (Copy to draft / Discard).
           </div>
           <div class="spec-box">
-            <strong>4 · Deferred N10 gaps (tracked in acceptance.md)</strong>
-            Offline decision-reply queueing and offline schedule-change queueing are explicitly deferred until N10 grant, expiry, revision, and receipt checks land on the live native path.
+            <strong>4 · Planned capabilities (step B) &amp; N10</strong>
+            <code>orbist-workspace-v1</code> and <code>orbist-keyed-asks-v1</code> are planned capabilities at step B; non-advertising hosts omit Queue with “This computer doesn’t support queued asks.” N10 decision/schedule queueing is tracked in <code>acceptance.md</code>.
           </div>
         </div>
       </section>
@@ -292,7 +341,7 @@
   </div>
 </main>
 </x-dc>
-<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":1860}}'>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":2080}}'>
 class Component extends DCLogic { renderVals() { return {}; } }
 </script>
 </body>

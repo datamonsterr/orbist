@@ -17,6 +17,7 @@ fn show_savings_strip(cx: &mut TestAppContext) {
     );
     click(cx, "Period: 7 days");
     assert_seen(cx, &["Estimated subscription savings · 1.6M tokens"]);
+    assert_seen(cx, &["Orbist + 1 CLI"]);
     click(cx, "Savings source: CLI hooks");
     assert_seen(
         cx,

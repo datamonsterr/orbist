@@ -212,6 +212,8 @@ fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyEle
     );
     let coverage = if hooks.is_empty() {
         tr!("Orbist only").to_owned()
+    } else if managed && hooks.len() == 1 {
+        tr!("Orbist + 1 CLI").to_owned()
     } else if managed {
         tr!("Orbist + {n} CLIs", n = hooks.len())
     } else {

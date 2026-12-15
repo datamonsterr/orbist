@@ -1,5 +1,6 @@
 mod merge;
 mod restore;
+mod retirement;
 use crate::execution::Scrubber;
 pub use merge::*;
 use orbist_cloud::{
@@ -7,6 +8,7 @@ use orbist_cloud::{
     Reason, Recipient, Resource, Store,
 };
 pub use restore::*;
+pub use retirement::*;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::Value;
 use std::collections::BTreeSet;

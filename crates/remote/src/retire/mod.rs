@@ -444,6 +444,31 @@ pub fn update_preview(r: &mut RetirementRecord, preview: RetirementPreview, now_
     r.updated_at_ms = now_ms;
 }
 
+pub fn wait_runs(r: &mut RetirementRecord, now_ms: u64) {
+    let runs = r.preview.active_runs;
+    let (status, update) = if runs == 0 {
+        (
+            StageStatus::Done,
+            StageUpdate::detail("No active runs remain."),
+        )
+    } else {
+        let deadline = *r.wait_deadline_ms.get_or_insert_with(|| {
+            now_ms.saturating_add(r.options.wait_timeout_secs.saturating_mul(1000))
+        });
+        let (status, reason) = if r.options.mode == RetirementMode::FailIfBusy {
+            (StageStatus::Failed, "active_runs_remaining")
+        } else if now_ms >= deadline {
+            (StageStatus::Failed, "wait_timeout")
+        } else {
+            (StageStatus::Waiting, "active_runs_remaining")
+        };
+        let detail =
+            format!("{runs} active runs remain. Admission stays paused. Retry after they finish.");
+        (status, StageUpdate::detail(detail).with_reason(reason))
+    };
+    set_stage(r, RetirementStage::WaitRuns, status, update, now_ms);
+}
+
 pub fn check_removal_ready(r: &RetirementRecord) -> Result<(), Refusal> {
     let blockers = r.preview.blockers();
     if blockers.is_empty() {
@@ -476,6 +501,9 @@ pub fn resume(
     }
     for s in &mut r.stages {
         if s.status == StageStatus::Failed {
+            if s.stage == RetirementStage::WaitRuns {
+                r.wait_deadline_ms = None;
+            }
             s.status = StageStatus::Pending;
         }
     }

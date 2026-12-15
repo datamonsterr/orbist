@@ -261,3 +261,34 @@ fn emergency_revocation_is_immediate_and_independent_of_blockers() {
     assert_eq!(receipt.reason, "lost laptop");
     assert_eq!(receipt.revoked_at_ms, 2);
 }
+
+#[test]
+fn wait_deadline_survives_polling_and_retry_never_interrupts_work() -> Result<(), Refusal> {
+    let options = RetirementOptions {
+        wait_timeout_secs: 1,
+        ..opts()
+    };
+    let mut record = new_record(
+        "worker",
+        None,
+        options,
+        RetirementPreview {
+            active_runs: 1,
+            ..RetirementPreview::default()
+        },
+        false,
+        10,
+    );
+    wait_runs(&mut record, 10);
+    assert_eq!(record.wait_deadline_ms, Some(1010));
+    wait_runs(&mut record, 1009);
+    assert_eq!(record.state, RetirementState::Waiting);
+    wait_runs(&mut record, 1010);
+    assert_eq!(record.state, RetirementState::Failed);
+    resume(&mut record, &options, 2000)?;
+    wait_runs(&mut record, 2000);
+    assert_eq!(record.wait_deadline_ms, Some(3000));
+    assert_eq!(record.state, RetirementState::Waiting);
+    assert!(check_removal_ready(&record).is_err());
+    Ok(())
+}

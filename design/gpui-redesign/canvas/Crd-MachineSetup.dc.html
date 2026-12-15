@@ -1,0 +1,88 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Add a computer — Machine setup</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#05070d}
+main{width:880px;height:760px;padding:44px 60px;color:#e9eef8;background:#05070d;font:14px 'Space Grotesk',sans-serif}
+h1{font-size:28px;font-weight:400;letter-spacing:-.01em;margin:0 0 6px}
+p{margin:0;color:#98a4bd;font-size:13px;line-height:1.5}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(150,180,255,.2);border-radius:8px;background:none;color:inherit;height:30px;padding:0 12px;font:500 12.5px 'Space Grotesk',sans-serif}
+kbd,code,time{font:400 11.5px 'JetBrains Mono',monospace;color:#98a4bd}
+kbd{font-size:10.5px;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+nav{display:flex;align-items:center;gap:10px;color:#7fdcff;font-size:13px;margin-bottom:24px}
+h2{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0;margin:28px 0 10px 4px}
+section{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}
+.row+.row{border-top:1px solid rgba(150,180,255,.1)}
+.row>div{flex:1}small{display:block;font-size:12px;color:#98a4bd;margin-top:2px}
+svg{fill:none;stroke:#98a4bd;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+main{padding-top:30px}
+footer,header{display:flex;align-items:center;gap:14px}
+footer{justify-content:end;padding:12px 0}
+.primary{height:34px;border-radius:10px;background:rgba(127,220,255,.10);border-color:#7fdcff}
+article{width:640px;margin:0 auto;border-radius:16px;background:#0f1424;border:1px solid rgba(150,180,255,.2);box-shadow:0 18px 48px rgba(0,0,0,.45)}
+header{padding:18px 22px;font-size:17px;font-weight:500}
+header div{flex:1}code{display:block;margin-top:4px}
+header svg{width:32px;height:32px;stroke:#7fdcff;padding:5px;border-radius:50%;border:1.5px solid #7fdcff;box-shadow:0 0 14px rgba(127,220,255,.35)}
+header span{background:rgba(127,220,255,.12);color:#7fdcff;border-radius:999px;padding:5px 11px;font-size:12px}
+article footer{padding:12px 22px;border-top:1px solid rgba(150,180,255,.12)}
+article p{padding:0 22px 16px;color:#e9eef8}
+figure{margin:0 22px 18px;display:flex;gap:6px;color:#98a4bd;font-size:12px}
+figure span{flex:1;border-top:3px solid #7a86a0;padding-top:7px}
+figure b{color:#7fdcff;font-weight:500;flex:1;border-top:3px dashed;padding-top:7px}
+figure span:last-child{border-top:3px dotted #5d6884}
+</style>
+</helmet>
+<main>
+<nav>‹ Settings / Devices <kbd>Esc</kbd></nav>
+<h1>Add a computer</h1>
+<p>Confirm the same pairing phrase on both computers. This invitation works once.</p>
+<h2>Moonrise</h2>
+<section>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3m-4 0h8"></path></svg>
+    <div>Lumen<small>Found over Tailscale · expires in 3 min</small></div>
+    <code>misty comet</code>
+  </div>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 5h7l2 2h9v13H3z"></path></svg>
+    <div>Template<small>Use Moonrise’s approved tools and settings.</small></div>
+    <button>Moonrise defaults ⌄</button>
+  </div>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 3v6q0 6-8 10-8-4-8-10V6zM8 12l3 3 5-6"></path></svg>
+    <div>Role<small>Run assigned work within its grants.</small></div>
+    <button>Worker ⌄</button>
+  </div>
+</section>
+<footer><button class="primary">Pair and set up <kbd>⏎</kbd></button></footer>
+<h2 style="margin:16px auto 10px;width:640px">After pairing · session card</h2>
+<article>
+  <header>
+    <svg viewBox="0 0 24 24" aria-label="Codex" role="img"><path d="M5 4.5h14A2.5 2.5 0 0 1 21.5 7v10a2.5 2.5 0 0 1-2.5 2.5H5A2.5 2.5 0 0 1 2.5 17V7A2.5 2.5 0 0 1 5 4.5zM7 9.5l3 2.5-3 2.5M12.5 15h4.5"></path></svg>
+    <div>Machine setup · Lumen<code>ENV-12 · First Mate → Environment agent</code></div>
+    <span>Attention</span>
+  </header>
+  <p>Sign in to Codex on Lumen to run assigned tasks there. Your login stays on Lumen. I’ll verify the setup automatically.</p>
+  <figure aria-label="Three steps done. Waiting for sign-in before verification.">
+    <span>✓ Pair</span><span>✓ Apply template</span><span>✓ Install tools</span><b>Sign in</b><span>Verify</span>
+  </figure>
+  <footer><button>View record</button><button class="primary">Show sign-in steps <kbd>⏎</kbd></button></footer>
+</article>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

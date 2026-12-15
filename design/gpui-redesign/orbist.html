@@ -202,10 +202,18 @@
   #phone .option { align-items: center; }
   .fleet-map { background: radial-gradient(ellipse at 50% 0, #132033 0, transparent 74%), var(--surface); }
   .fleet-map svg { width: 100%; height: auto; }
-  .map-keys { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 2px; margin-top: 4px; }
+  .map-keys { display: grid; gap: 2px; margin-top: 4px; }
   .map-node { display: grid; gap: 3px; min-width: 0; padding: 6px 3px; text-align: center; }
   .map-node[aria-pressed="true"] { color: var(--cyan); background: #7fdcff0a; border-color: #7fdcff35; }
   .map-node span { overflow-wrap: anywhere; }
+  #cloud .list-row { flex-wrap: wrap; padding: 12px; }
+  #cloud .grow { flex-basis: 150px; }
+  #cloud select { width: auto; }
+  #device-health .list-row { flex-wrap: wrap; padding: 12px; }
+  #device-health .grow { flex-basis: 155px; }
+  #device-health [role=switch] { appearance: none; width: 38px; height: 24px; border: 1px solid var(--edge); border-radius: 12px; cursor: pointer; }
+  #device-health [role=switch]::before { content: ""; display: block; width: 16px; height: 16px; margin: 3px; border-radius: 50%; background: var(--quiet); }
+  #device-health [role=switch]:checked::before { margin-left: 17px; background: var(--cyan); }
   .device-layout { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 1.45fr); gap: 12px; align-items: start; }
   .device-list .list-row { padding: 11px 12px; }
   .device-list .list-row[aria-pressed="true"] { background: #7fdcff0a; box-shadow: inset 2px 0 var(--cyan); }
@@ -525,6 +533,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           </div>
         </div>
       </section>
+      <section class="settings-section" id="cloud" aria-labelledby="cloud-title">
+        <header class="section-head row spread wrap"><h2 id="cloud-title">Personal cloud</h2><span class="mono quiet" id="cloud-status"></span></header>
+        <div class="panel" id="cloud-rows"></div>
+      </section>
       <section class="settings-section" id="fleet" aria-labelledby="fleet-title">
         <header class="section-head row spread wrap">
           <h2 id="fleet-title">Fleet topology</h2>
@@ -533,9 +545,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <div id="fleet-map" class="panel pad fleet-map"></div>
       </section>
       <section class="settings-section" aria-labelledby="device-title">
-        <header class="section-head row spread wrap"><h2 id="device-title">Computers</h2><span class="quiet small">Modes, trust and effective configuration</span></header>
+        <header class="section-head row spread wrap"><h2 id="device-title">Computers</h2><button class="button" id="add-computer" type="button"><svg class="i" aria-hidden="true"><use href="#i-plus"/></svg>Add computer</button></header>
         <div class="device-layout">
-          <div class="device-list panel" id="device-list"></div>
+          <div class="stack">
+            <div class="device-list panel" id="device-list"></div>
+            <button class="button" id="machine-session" data-action="setup" hidden></button>
+          </div>
           <div class="panel pad stack" id="device-detail"></div>
         </div>
       </section>
@@ -975,8 +990,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   document.querySelectorAll(".quota-switch").forEach(button => button.addEventListener("click", () => openAccounts(button.dataset.provider)));
   function openCards() {
-    const items = openCardKeys();
-    modal("Cards", items.length ? '<div class="list">' + items.map(taskRow).join("") + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });
+    const rows = setupRow() + openCardKeys().map(taskRow).join("");
+    modal("Cards", rows ? '<div class="list">' + rows + "</div>" : '<p class="muted">No decisions or results to review.</p>', { label: project().name, kind: "cards" });
   }
   function openCardKeys() {
     return orderedCrew().filter(key => ["waiting", "landed", "failed"].includes(task(key).state) && !(state.aside || []).includes(key));
@@ -1087,7 +1102,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <div class="comparison-line small"><span>Pair up front</span><span class="bar secondary"><span style="--fill:100%"></span></span><span class="mono">5 steps</span></div>
       </figure>
       <label class="option"><input type="radio" name="decision" value="0" checked><span><strong>Pair later</strong><br><span class="muted small">First task runs locally. Connect a worker from Devices when needed.</span></span><kbd>1</kbd></label>
-      <label class="option"><input type="radio" name="decision" value="1"><span><strong>Pair during first run</strong><br><span class="muted small">Remote capacity is available sooner. Setup also needs Tailscale and device consent.</span></span><kbd>2</kbd></label>
+      <label class="option"><input type="radio" name="decision" value="1"><span><strong>Pair during first run</strong><br><span class="muted small">Remote capacity is available sooner. Confirm the computer and choose its access first.</span></span><kbd>2</kbd></label>
       <div class="row spread wrap"><span class="quiet small">Antigravity · ORB-24</span><button class="button primary" type="submit">Confirm choice ${icon("check")}</button></div>
     </form>`, { label: "Decision · ORB-24", kind: "decision", wide: true });
   }
@@ -1124,7 +1139,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   const deviceInfo = id => {
     const item = devices[id];
     const preference = state.preferences[id] || {};
-    const [role, status] = fleet()[id] || (item.voteOnly ? ["Witness", scenario === "minority" ? "Unreachable" : "Voting"] : ["Worker", laptopAwake ? "Online" : "Asleep"]);
+    const [role, status] = fleet()[id] || (item.voteOnly ? ["Witness", scenario === "minority" ? "Unreachable" : "Voting"] : ["Worker", id !== "laptop" || laptopAwake ? "Online" : "Asleep"]);
     const offline = /Asleep|Offline|Isolated|Unreachable|fenced/i.test(status);
     const revision = id === "build" && state.revisionApplied ? 18 : item.revision;
     return { ...item, ...(preference.pending ? {} : preference), role, status, offline, revision };
@@ -1143,7 +1158,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       icon(mate.repos.length ? "branch" : mate.id === "global" ? "orbit" : "folder") +
       " <span>" + escape(mate.repos.length ? mate.repo + " / main" : mate.id === "global" ? "Global workspace" : mate.name + " · local folder") + "</span>";
     const coordinator = fleet().coordinator;
-    $("footer-device").textContent = coordinator ? devices[coordinator].name + " · Tailscale" : "Writes held";
+    $("footer-device").textContent = coordinator ? devices[coordinator].name + " · Connected" : "Writes held";
     $("footer-dot").className = "dot " + (coordinator ? "cyan" : "ember");
   }
   const sample = structuredClone(initial);
@@ -1189,6 +1204,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       $("phone-opt-in").checked = false;
     }
     renderPhone();
+    renderCloud();
   };
   $("phone-opt-in").onchange = renderPhone;
   $("phone-ask").onsubmit = event => {
@@ -1208,17 +1224,263 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("phone-result").focus();
   };
 
+  const cloud = state.cloud ??= { primary: "Local", history: [] };
+  const providers = ["Local", "Orbist Managed", "Cloudflare", "Docker"];
+  function openWelcome(managed = false) {
+    modal("Welcome to Orbist", `<div class="stack">
+      <p>Sign in to find your workspaces on another device and recover encrypted work with a trusted computer or recovery key.</p>
+      <p class="muted small">Start locally either way. Turn on encrypted sync later in Settings → Devices.</p>
+      <button class="button" id="github">Continue with GitHub</button>
+      <button class="button" id="google">Continue with Google</button>
+      <div class="row spread wrap"><span class="quiet small">Preview only · No real sign-in</span>
+        <button class="plain" data-action="close">Skip · Stay local <kbd>Esc</kbd></button></div>
+    </div>`, { label: "First run", focus: "github" });
+    for (const provider of ["GitHub", "Google"]) {
+      $(provider.toLowerCase()).onclick = () => {
+        cloud.account = provider;
+        recordCloud("Signed in with " + provider);
+        if (inSettings) {
+          renderCloud();
+          if (managed) {
+            returnFocus = $("primary");
+            $("primary").value = "Orbist Managed";
+            $("primary").dispatchEvent(new Event("change"));
+          } else focusAfterClose($("primary"));
+        } else overlay.close();
+      };
+    }
+    overlay.addEventListener("close", () => {
+      state.welcomed = true;
+      save();
+      if (!inSettings) $("composer").focus();
+    }, { once: true });
+  }
+  const eventTime = () => new Date().toTimeString().slice(0, 5);
+  function recordCloud(event) {
+    cloud.history.unshift([eventTime(), event]);
+    save();
+  }
+  const setting = (mark, title, hint, control) => `<div class="list-row">${icon(mark)}
+    <span class="grow"><strong>${title}</strong><br><span class="small quiet">${hint}</span></span>${control}</div>`;
+  function openHealth() {
+    const id = deviceId;
+    const item = deviceInfo(id);
+    const power = (state.power ??= {})[id] ??= { events: [] };
+    const [agents, builds] = modes[item.mode] || [];
+    const control = (key, hint) => setting(key === "wake" ? "pulse" : "orbit", "Smart " + key, hint,
+      `<input type="checkbox" role="switch" aria-label="Smart ${key}" id="smart-${key}"${power[key] ? " checked" : ""}>`);
+    const work = { studio: "ORB-22", build: "ORB-26" }[id];
+    modal(item.name, `<div class="stack" id="device-health">
+      <p class="muted">${item.role} · ${item.status}${item.offline ? " · Last contact 14:31 · Readings stale" : ""}</p>
+      <div class="panel">
+        ${item.voteOnly ? setting("shield", "Voting only", "No worker capacity or power controls.", "") :
+          setting("pulse", item.offline ? "Last known capacity" : "Capacity", item.mode + " · Plugged in",
+            `<span class="mono">${agents} agents · ${builds} builds</span>`) +
+          setting("server", "Memory", "8 GB free", '<span class="mono">8 / 16 GB used</span>') +
+          setting("check", "Configuration applied", item.revision < 18 ? "Revision 18 pending" : "Matches workspace template",
+            `<span class="mono">rev ${item.revision}</span>`)}
+      </div>
+      ${item.voteOnly ? "" : `<h3>Power · off by default</h3>
+        <div class="panel">
+          ${control("wake", "Wake " + item.name + " for eligible work within power limits and working hours.")}
+          ${control("sleep", "Checkpoint first. Sleep only when idle and safe to disconnect.")}
+        </div>`}
+      <h3>History</h3>
+      <div class="panel">
+        <div id="power-history" aria-live="polite"></div>
+        ${id !== "cedar" ? setting("history", item.offline ? "Last contact" : "Connected", item.name, '<time class="mono">14:31</time>') : ""}
+        ${work ? setting("task", escape(task(work).name), "14:29 · " + work, `<button class="button" data-task="${work}">Open task</button>`) : ""}
+        ${id === "cedar" ? setting("check", "Machine setup complete", escape(state.setup.completed || "14:25") + " · Environment agent",
+          '<button class="button" data-action="setup">Open session</button>') : ""}
+      </div>
+      <details><summary>Personal cloud · ${escape(cloud.primary)}</summary>
+        ${historyEntries(cloud.history.map(entry => Array.isArray(entry) ? entry : ["Earlier", entry]).concat([["14:00", "Studio opened locally"]]))}
+      </details>
+    </div>`, { label: "Devices / Health and history", wide: true });
+    const renderHistory = () => {
+      $("power-history").innerHTML = power.events.map(([time, event]) =>
+        setting("history", escape(event), "Changed in Devices", `<time class="mono">${escape(time)}</time>`)).join("");
+    };
+    renderHistory();
+    if (item.voteOnly) return;
+    for (const key of ["wake", "sleep"]) {
+      $("smart-" + key).onchange = event => {
+        power[key] = event.target.checked;
+        power.events.unshift([eventTime(), "Smart " + key + (power[key] ? " enabled" : " disabled")]);
+        save();
+        renderHistory();
+      };
+    }
+  }
+  function renderCloud() {
+    const local = cloud.primary === "Local";
+    $("cloud-status").textContent = local ? "Local only" : "End-to-end encrypted";
+    $("cloud-rows").innerHTML =
+      setting("pin", cloud.account ? "Mira · " + escape(cloud.account) : "Orbist account",
+        cloud.account ? `Studio workspace · ${state.projects.length - 1} projects` : "Optional for local work and self-hosting.",
+        cloud.account ? "" : '<button class="button" id="signin">Sign in</button>') +
+      setting("orbit", "Primary", local ? "Work stays on paired computers." : "Encrypted workspace sync · " + escape(cloud.primary),
+        `<select class="select" id="primary" aria-label="Primary provider">${options(providers, cloud.primary)}</select>`) +
+      (cloud.primary === "Orbist Managed" ? setting("devices", "Account limits", "One workspace holds many projects.",
+        `<span class="mono">1/3 workspaces · ${Object.keys(devices).length}/10 computers · ${phoneMode === "paired" ? 1 : 0}/2 phones</span>`) : "") +
+      setting("pulse", "Health and history", devices[deviceId].name + (deviceInfo(deviceId).offline ? " · Readings stale" : local ? " · Cloud sync off" : " · Synced · Checkpoint #1842"),
+        '<button class="button" id="health">View history</button>') +
+      (local ? "" : setting("settings", "Advanced overrides", "History · " + escape(cloud.historyProvider || "Follow primary"),
+        '<button class="button" id="overrides">Edit</button>') +
+        setting("shield", "Workspace recovery", "Sign-in alone cannot unlock a backup.",
+        '<button class="button" id="recover">Recover</button>'));
+    if ($("signin")) $("signin").onclick = () => openWelcome();
+    $("primary").onchange = event => {
+      const provider = event.target.value;
+      event.target.value = cloud.primary;
+      if (provider === "Orbist Managed" && !cloud.account) return openWelcome(true);
+      const destination = { "Orbist Managed": "Orbist Managed", Cloudflare: "Cloudflare · studio.example", Docker: "Docker · vault.example" }[provider];
+      modal("Use " + provider + "?", `<div class="stack">
+        <p>${destination ? "Sync encrypted project settings, conversations and checkpoints from Studio to " + destination + ". Credentials, build artifacts and caches stay local." : "Stop cloud sync for Studio. Previous backups stay with their provider."}</p>
+        <p class="muted small">${provider === "Orbist Managed" ? "Per account · 3 workspaces, 10 computers and 2 phones. " : ""}Overrides reset to the new primary.</p>
+        <div class="row spread wrap">${closeButton}<button class="button primary" id="apply-cloud">${destination ? "Enable encrypted sync" : "Use Local"} <kbd>Enter</kbd></button></div>
+      </div>`, { label: "Personal cloud · Simulation", focus: "apply-cloud" });
+      $("apply-cloud").onclick = () => {
+        cloud.primary = provider;
+        delete cloud.historyProvider;
+        finishCloud("Primary changed to " + provider, "primary");
+      };
+    };
+    $("health").onclick = openHealth;
+    if (local) return;
+    $("overrides").onclick = () => {
+      modal("Advanced overrides", `<div class="stack">
+        <div class="field"><label for="history-provider">Encrypted history</label>
+        <select id="history-provider">${options(["Follow primary", ...providers.filter(p => p !== cloud.primary && (cloud.account || p !== "Orbist Managed"))], cloud.historyProvider)}</select></div>
+        <p class="quiet">Only new history entries use this destination. Everything else stays on ${escape(cloud.primary)}.</p>
+        <div class="row spread">${closeButton}<button class="button primary" id="save-route">Apply</button></div>
+      </div>`, { label: "Personal cloud", focus: "history-provider" });
+      $("save-route").onclick = () => {
+        cloud.historyProvider = $("history-provider").value;
+        finishCloud("History · " + cloud.historyProvider, "overrides");
+      };
+    };
+    $("recover").onclick = () => {
+      modal("Recover Studio", `<div class="stack"><p>Unlock checkpoint #1842 on a replacement computer. Preview a separate copy without replacing current work.</p>
+        <p class="quiet small">Use a trusted device or a saved recovery key. No real keys needed.</p>
+        <button class="button" id="trusted">Simulate trusted device approval</button>
+        <button class="button" id="key-demo">Simulate recovery key</button></div>`, { label: "Encrypted backup" });
+      for (const method of ["trusted", "key-demo"]) $(method).onclick = () =>
+        finishCloud("Recovered #1842 with " + (method === "trusted" ? "a trusted device" : "a recovery key"), "recover");
+    };
+  }
+  function finishCloud(event, target) {
+    recordCloud(event);
+    renderCloud();
+    focusAfterClose($(target));
+    announce(event, true);
+  }
+
+  const steps = ["Verify identity", "Apply template", "Verify tools", "Ready"];
+  const setupStatus = () => state.setup.blocked ? "Permission needed" : steps[state.setup.step];
+  const setupRow = () => state.setup ? `<button class="list-row" data-action="setup">${icon("agent-codex")}
+    <span class="grow"><strong>Machine setup · Cedar</strong><br><span class="quiet small">Environment agent</span></span>
+    <span class="badge">${setupStatus()}</span></button>` : "";
+  function renderSession() {
+    $("add-computer").hidden = !!state.setup;
+    $("machine-session").hidden = !state.setup;
+    if (state.setup) $("machine-session").textContent = "Machine setup · " + setupStatus();
+    const cardStatus = overlay.querySelector('[data-action="setup"] .badge');
+    if (cardStatus) cardStatus.textContent = setupStatus();
+  }
+  $("add-computer").onclick = () => {
+    if (!fleet().coordinator) return announce("Restore a coordinator before pairing.", true);
+    modal("Add computer", `<div class="stack">
+      <p>Open Orbist on Cedar. Confirm the same one-use phrase on both computers.</p>
+      <div class="panel">${setting("laptop", "Cedar · Linux", "Nearby · Expires in 5 minutes", '<span class="mono">mist · dune</span>')}</div>
+      <div class="control-grid">
+        <div class="field"><label for="template">Setup template</label><select id="template"><option>Rust workspace</option><option>System build tools</option></select></div>
+        <div class="field"><label for="role">Access role</label><select id="role">${options(Object.keys(profiles), "Worker")}</select></div>
+      </div>
+      <p class="muted small" id="grant" aria-live="polite"></p>
+      <div class="row spread wrap">${closeButton}<button class="button primary" id="pair">Pair Cedar <kbd>Enter</kbd></button></div>
+    </div>`, { label: "Simulated pairing · Studio workspace", focus: "pair" });
+    $("role").onchange = () => $("grant").textContent = profiles[$("role").value];
+    $("role").onchange();
+    const expires = Date.now() + 300000;
+    $("pair").onclick = () => {
+      if (Date.now() >= expires) return $("grant").textContent = "Phrase expired. Cancel and reopen Add computer.";
+      state.setup = { template: $("template").value, role: $("role").value, step: 0 };
+      save();
+      renderSession();
+      returnFocus = $("machine-session");
+      openSetup();
+      resumeSetup();
+    };
+  };
+  function openSetup() {
+    const session = state.setup;
+    modal("Machine setup · Cedar", `<div class="stack">
+      <div class="row spread wrap">${icon("agent-codex")}<span class="grow">Environment agent</span><span class="badge" role="status" id="progress"></span></div>
+      <p class="mono quiet">${escape(session.template)} · ${escape(session.role)} · Linux</p>
+      <div class="panel" id="setup-track"></div>
+      <p class="muted small" id="setup-note"></p>
+      <div class="row spread wrap"><button class="plain" data-action="close">Close <kbd>Esc</kbd></button>
+        <button class="button primary" id="allow-install" hidden>Allow once <kbd>Enter</kbd></button></div>
+    </div>`, { label: "First Mate → Environment agent", kind: "setup" });
+    $("allow-install").onclick = () => {
+      session.blocked = false;
+      session.step++;
+      save();
+      $("overlay-title").focus();
+      resumeSetup();
+    };
+    updateSetup();
+  }
+  function updateSetup() {
+    renderSession();
+    if (overlayKind !== "setup") return;
+    const { step, blocked } = state.setup;
+    const held = !fleet().coordinator && step < 3;
+    $("progress").textContent = held ? "Waiting for coordinator" : setupStatus();
+    $("setup-track").innerHTML = steps.map((label, i) => `<div class="list-row">
+      ${icon(i < step || step === 3 ? "check" : "orbit")}<span class="grow">${label}</span>
+      <span class="mono quiet">${i < step || step === 3 ? "Done" : i > step ? "Queued" : blocked || held ? "Held" : "Working"}</span></div>`).join("");
+    $("setup-note").textContent = held ? "Restore a coordinator in Devices to resume this setup." :
+      blocked ? "Builds need a compiler. Only you can approve installing GCC system-wide on Cedar for this setup. Close to leave it on hold." :
+      step === 3 ? "Checks passed. Cedar can accept work within its role." : "Setup continues in the background. Reopen this session in Devices or Cards.";
+    $("allow-install").hidden = !blocked || held;
+    if (blocked && !held && document.activeElement === $("overlay-title")) $("allow-install").focus();
+  }
+  function resumeSetup() {
+    const session = state.setup;
+    updateSetup();
+    if (session.step === 3) {
+      devices.cedar = { name: "Cedar", mark: "laptop", address: "192.0.2.24", mode: "Balanced", trust: session.role, revision: 18 };
+      if (inSettings) renderDevices();
+      return;
+    }
+    clearTimeout(resumeSetup.timer);
+    if (session.blocked || !fleet().coordinator) return;
+    resumeSetup.timer = setTimeout(() => {
+      if (!fleet().coordinator) return;
+      if (session.step === 1 && session.template === "System build tools") session.blocked = true;
+      else session.step++;
+      if (session.step === 3) session.completed = eventTime();
+      save();
+      resumeSetup();
+    }, 1600);
+  }
+
+
   function renderDevices() {
+    renderCloud();
+    renderSession();
     renderPhone();
     const current = fleet();
     const deviceCards = Object.keys(devices);
-    const point = [82.5, 247.5, 412.5, 577.5];
+    const point = deviceCards.map((_, i) => (i + .5) * 660 / deviceCards.length);
     const active = deviceCards.indexOf(current.coordinator);
     const cx = point[Math.max(0, active)];
     $("fleet-status").className = "badge " + (active >= 0 ? "ok" : "warn");
-    $("fleet-status").textContent = (active >= 0 ? "Tailscale connected" : "Writes held") + " · " + current.votes;
+    $("fleet-status").textContent = (active >= 0 ? "Connected" : "Writes held") + " · " + current.votes;
     $("fleet-map").innerHTML = `<svg viewBox="0 0 660 96" fill="none" aria-hidden="true">
-      <path d="M${cx} 29v16M${point[0]} 62V45H${point[3]}v17M${point[1]} 45v17m165-17v17" stroke="#7fdcff68" stroke-width="1.2"/>
+      <path d="M${cx} 29v16M${point[0]} 62V45H${point.at(-1)}v17${point.slice(1,-1).map(x => `M${x} 45v17`).join("")}" stroke="#7fdcff68" stroke-width="1.2"/>
       <g stroke="#7fdcff30">
         <path d="M27 45h40m526 0h40" stroke-dasharray="3 5"/><circle cx="27" cy="45" r="2"/><circle cx="633" cy="45" r="2"/>
       </g>
@@ -1230,7 +1492,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         return `<rect x="${x - 19}" y="62" width="38" height="32" rx="8" fill="#0e1625" stroke="${color}" stroke-opacity=".6"${item.offline ? ' stroke-dasharray="3 3"' : ""}/>
         <use href="#i-${item.mark}" x="${x - 9}" y="69" width="18" height="18" stroke="${color}" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>`;
       }).join("")}
-    </svg><div class="map-keys">${deviceCards.map(id => {
+    </svg><div class="map-keys" style="grid-template-columns:repeat(${point.length}, minmax(0, 1fr))">${deviceCards.map(id => {
       const item = deviceInfo(id);
       return `<button class="plain map-node" type="button" data-device="${id}" aria-pressed="${id === deviceId}"><span>${item.name}</span><span class="mono quiet">${item.role}</span></button>`;
     }).join("")}</div>`;
@@ -1248,6 +1510,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const preference = state.preferences[deviceId];
     $("device-detail").innerHTML = `
       <header class="row spread wrap"><div><h3>${item.name}</h3><p class="mono quiet">${item.address} · Identity pinned</p></div><span class="badge ${item.offline ? "" : "ok"}">${item.status}</span></header>
+      <div><button class="button" data-action="health" type="button">Health and history</button></div>
       ${deviceId === "laptop" && !laptopAwake ? '<div><button class="button" id="wake-laptop" type="button">Simulate reconnect</button></div>' : ""}
       ${item.voteOnly ? '<p class="muted">Relay casts the independent quorum vote. It stores no task data and runs no worker jobs.</p>' : `
       <form class="stack" id="worker-form">
@@ -1280,7 +1543,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("review-worker").disabled = mode === wanted.mode && trust === wanted.trust;
   }
   function renderForecast() {
-    const eligible = ["studio", "build", "laptop"].map(deviceInfo).filter(item => fleet().coordinator && !item.offline);
+    const eligible = Object.keys(devices).map(deviceInfo).filter(item => fleet().coordinator && !item.voteOnly && !item.offline);
     const workers = eligible.reduce((sum, item) => sum + modes[item.mode][0], 0);
     const builds = eligible.reduce((sum, item) => sum + modes[item.mode][1], 0);
     $("worker-slots").textContent = workers ? workers + " total" : "0 available";
@@ -1390,7 +1653,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "unsent-retry": () => showService(""),
     "unsent-copy": () => navigator.clipboard?.writeText(unsentWords),
     "unsent-discard": () => showService(""),
-    close: () => overlay.close(),
+    close: () => overlay.close(), setup: openSetup, health: openHealth,
     add: openAdd, board: openBoard, history: openHistory, settings: openSettings,
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },
     switch: button => goToMate(button.dataset.id),
@@ -1462,6 +1725,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     if (field === "scenario") {
       if (phoneMode === "confirm") phoneMode = "sample";
       scenario = event.target.value;
+      if (state.setup && state.setup.step < 3) resumeSetup();
       reconcilePreferences();
       renderDevices();
       renderRecovery();
@@ -1632,6 +1896,8 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   window.addEventListener("blur", () => { matchCycle = null; });
   applyMotion();
   renderStage();
+  if (!state.welcomed) openWelcome();
+  if (state.setup) resumeSetup();
 })();
 </script>
 </body>

@@ -6,7 +6,7 @@ Native SwiftUI for iPhone and iPad (iOS 18+) and Kotlin/Compose for Android 10+ 
 Planning recommendation only, with no committed schedule. Establish the Linux/macOS core first, then integrate both phone clients, then address Windows as a separate desktop target.
 
 Start with a fresh workspace. Ask the global first mate or a project's first mate to plan and delegate to crewmates with their own tasks and working copies.
-Review results and decisions as cards. Add computers over Tailscale for more capacity and continued work when the laptop closes.
+Review results and decisions as cards. Add trusted computers over a direct connection or encrypted relay for more capacity and continued work when the laptop closes.
 
 When goals compete, prioritize execution quality, minimal interruption, a simple interface, subscription use, resource efficiency, then speed. Consent and configured limits always constrain the available choices.
 
@@ -54,6 +54,7 @@ Orbist lifts Infinitary's role restriction. Select Antigravity (`agy acp`) as th
 Exercise installed harnesses, subscriptions, keys and custom endpoints on supported hosts. Verify model lists, `Use on` account restrictions, quota reads and resets, usage and reporting.
 Compare task-kind and review routing, cheap decision models, user-selected account/model, budgets, estimates, spent-allowance holds, level and stage decisions, and Active/Preview/Upstream behavior.
 Each Active, Preview or Upstream route explains its model and account, skipped options, whether allowance is known, and why it waited.
+Verify [workspace sign-in](#n10) grants no harness or integration access. Share one provider account explicitly across two workspaces and verify both consume the same allowance under [N07](#n07).
 Test exhausted, unknown and stale allowance data and a disappearing model.
 
 <a id="i04"></a>
@@ -82,6 +83,7 @@ Verify managed policy strictest-wins, upstream harness limits, pre/post hooks, e
 Spend one-time approval once and require a fresh decision for changed scope, inputs or destination.
 A mismatched MCP command revision cannot create an Always allow grant.
 Reject disallowed actions before execution and redact credentials from logs, diagnostics, timelines, parity fixtures and cards.
+Inspect [vault injection](#n03), [sync exclusions](#n10) and [inventory commits](#n11) with a planted secret. Verify it reaches only the authorized subprocess.
 Recheck the approving device’s enrollment before sending queued diagnostics, including after restart. Verify diagnostics preview and sharing controls, disclosure for audit/usage/feedback destinations, and data sent to phone push and third-party providers against the baseline.
 
 <a id="i07"></a>
@@ -92,7 +94,8 @@ On each phone start with the local sample and verify that actions stay isolated 
 Use the [Unix companion](mobile.md#pair-with-a-computer) to exchange text with a human operator, answer questions, annotate notes and revoke a phone. Keep the composer, cards and annotations usable on narrow screens and in landscape. Offer generic new-card alerts only by opt-in while connected. Verify background push separately.
 The companion shares one conversation and board. The [coordinator phone host](adr/0007-phone-wire-and-trust.md) accepts the same native invitation and WebSocket protocol. Validate photo batches before saving any files and isolate replay keys by paired phone. With a production coordinator, switch between Global and two projects, send an ask, inspect tasks and cards and answer a decision in the intended conversation. Preserve selection and drafts across reconnect. A project filter alone cannot establish separate conversations.
 Bind each request to the paired identities and current grants. Reject changed identities, expired approvals and revoked clients, including queued writes on reconnect. Show unsupported actions as unavailable with a reason and never send an unsupported request. After failover verify the new authority, reconcile pending replies and resume the same task without repeating an approval or effect. See [mobile verification and gaps](mobile.md#verification).
-Test LAN, authorized SSH and built-in or system Tailscale paths, pairing, role changes, sign-in on the executing device, removal/rejoin, updates, task move, home move and standby takeover.
+Exercise [offline queues and device approval](#n10) on both mobile platforms.
+Test direct and relayed connections under [N02](#n02), authorized SSH and built-in or system Tailscale paths, pairing, role changes, delegated access and remote sign-in, removal/rejoin, updates, task move, home move and standby takeover.
 A device answers with its pinned identity before its address counts. For headless LAN and SSH enrollment, bind the offer to the member’s public key fingerprint and verify the home fingerprint on connection. SSH also requires the pinned host key.
 Add a phone shows a one-use link and QR with the time it has left, and Revoke ends it. A phone that found the computer nearby or was given its address still joins only with the link.
 Reopen a view mid-move and recover all six steps, including the receiving machine’s progress. With an older peer, fall back to stage and text without requesting unsupported progress fields.
@@ -138,10 +141,10 @@ Reduced motion and assistive labels convey all states without relying on motion 
 Use the design's typography, state cues, sizing and figures.
 
 <a id="n02"></a>
-### N02 · Transparent horizontal scale over Tailscale
+### N02 · Transparent horizontal scale without a required VPN
 
-Test both desktop discovery with explicit pairing and headless enrollment. After the user authorizes the target and chooses its profile, install, enroll and verify capabilities without manual configuration edits. From one coordinator with active work, start a headless worker with one command on another network and discover it in Orbist over Tailscale. Complete pairing with a single-use credential scoped to the intended device and role. Reject reuse and attempts outside its scope.
-Pair a second worker over the tailnet.
+Test both desktop discovery with explicit pairing and headless enrollment. After the user authorizes the target and chooses its profile, install, enroll and verify capabilities without manual configuration edits. From one coordinator with active work, start a headless worker with one command on another network and connect it without a VPN. Complete pairing with a single-use credential scoped to the intended device and role. Reject reuse and attempts outside its scope.
+Pair a second worker on the LAN. Prefer native direct peer-to-peer connections over LAN or private addresses, with optional Tailscale. Block direct connectivity and verify fallback to an authorized end-to-end encrypted relay. Restore the direct path without repeating work or pairing. With relay disabled, queue unreachable work and show why.
 Submit a batch through the same composer and observe concurrent work on eligible workers, bounded by each machine's declared capacity.
 Keep one durable identity for each task and execution attempt.
 On reconnect reconcile assignments and recover output by that identity.
@@ -175,18 +178,22 @@ Switch any first mate, interactive session or crewmate instantly in place from t
 Keep the conversation and draft open. Share only non-secret session state where supported. Share Codex `sessions/`, `archived_sessions/`, `AGENTS.md` and non-secret caches across `CODEX_HOME` directories. Carry Claude transcripts across configuration folders. For Antigravity or cross-provider moves, hand off a confirmed checkpoint under [N06](#n06).
 Default each multi-account provider, including Antigravity, to `spread` across the user's own accounts. Offer `one_active` per provider to limit execution to one active account at a time.
 
+Authenticate once. Delegate only the required scope and lifetime when supported, or execute remotely at the signed-in host. For a fresh headless login, complete the provider’s browser or device flow on a trusted screen. Verify the intended account and target before binding. Expiry or cancellation leaves no grant.
+Use the native vault or a selected external secret manager. Resolve references only for the authorized subprocess. Keep raw values out of model context, tool output, inherited environments of unrelated processes and synced configuration. Lock the vault and verify dependent work waits.
+
 Import existing local CLI sign-ins without copying live tokens between computers. Credentials remain with the authorized device or secret custodian.
-For portable OAuth accounts with rotating refresh tokens, allow at most one holder machine. Transfer the lease atomically only when idle, fence the old epoch and never duplicate live rotating tokens across machines.
+For portable OAuth accounts with rotating refresh tokens, allow at most one holder machine. Transfer the lease atomically only when idle, fence the old epoch and never clone tokens. If the provider cannot safely transfer custody, keep execution at the holder or require fresh authentication.
 Keep device-bound accounts (`system`, OS-keychain-only and enterprise-bound sign-ins) on their origin machine. Pull eligible work there.
 Prefer running near an existing sign-in. Show accounts once with their eligible machines. Test a portable account on a second authorized worker and a device-bound account that must stay on its original machine. Withhold a required grant and verify the task routes to an eligible machine or waits. Revoke a device and reject subsequent access, including after reconnect. Ignore delayed installation receipts from a removed worker and keep the pending revision visible.
-A remote peer receives credentials, environment values and authority scoped to the approved work. Run the same operation under Personal, Worker and Restricted profiles. Verify Personal can use authorized personal settings, Worker gets settings scoped to its assignment, and Restricted honors the narrower explicit grants.
-Provision a missing approved dependency automatically inside the isolated workspace. Withhold consent for a system-level change and verify it waits.
+Revoke a grant, rotate affected credentials and reject stale leases and offline writes on reconnect under [N10](#n10). A remote peer receives credentials, environment values and authority scoped to the approved work. Run the same operation under Personal, Worker and Restricted profiles. Verify Personal can use authorized personal settings, Worker gets settings scoped to its assignment, and Restricted honors the narrower explicit grants.
+Use [Environment onboarding](#n11) to provision a missing approved dependency automatically inside the isolated workspace. Withhold consent for a system-level change and verify it waits.
 When seeking a new grant to send data or change a trust boundary, show the target machine or service, exact operation and affected data, requested scope and consequence.
 Unavailability, denial, timeout, policy change or stale approval must leave the operation unexecuted and preserve queued work for recovery.
 
 <a id="n04"></a>
 ### N04 · Projects, context and autonomy
 
+Create several projects in one workspace and repeat a project name in another. Verify Global briefs, searches, dispatch and memory stay inside the selected workspace and respect project grants.
 A project defines a problem and a folder with zero or more repos. Add projects with zero, one and multiple repos. Work in the repo-free folder with Git features disabled, and verify Git actions in a multi-repo project target the selected repo.
 Enable spec maintenance by default. Honor an existing layout, allow opting out and keep the living spec and acceptance criteria in the designated repository or directly in a non-Git project folder. Trace a change from its intended outcome to acceptance criteria, verification evidence and an updated spec. Verify a spec edit lands at the configured location. Project instructions are shared in project files and private instructions stay private. When the spec and implementation disagree, inspect code and tests for current behavior and report the discrepancy.
 Resume a project after a restart and verify the first mate recalls relevant history automatically. A correction can change the current interaction. Repeat it and verify the first mate suggests a scoped, reversible preference and cites the corrections as evidence. Persist it only after explicit lasting instruction or approval. Revert it and verify the prior behavior returns. Dismiss a suggestion and suppress repeats until materially new evidence appears. Require explicit approval to promote a preference across projects. A preference never grants permissions.
@@ -198,14 +205,14 @@ Submit a simple fix within existing grants and verify it is completed, checked a
 
 Run standalone with one coordinator. For continuous operation, place the active coordinator and replicated standbys on always-on machines. Close the laptop while work runs and reconnect to the same task, conversation and progress.
 In a two-machine fleet, test planned handoff and manual recovery. Fence the old coordinator before the standby takes authority. If fencing cannot be established, keep promotion blocked.
-With three data-bearing voters or two data-bearing machines plus an independent witness, kill the coordinator and verify automatic failover in v1. A majority must authorize a new coordinator and fence the prior coordinator. Only a standby current through the acknowledged task state, requests and approvals may take authority. The witness is eligible to vote only. Additional workers contribute capacity without increasing the voter count.
+With three data-bearing voters or two data-bearing machines plus an independent witness, kill the coordinator and verify automatic failover in v1. A majority must authorize a new coordinator and fence the prior coordinator. Only a standby current through the acknowledged task state, requests and approvals may take authority. An independent Cloud witness may cast one vote only. Disconnect it and verify quorum rules still hold. It cannot lead, execute, store task replicas or count as a recoverable copy. Additional workers contribute capacity without increasing the voter count.
 Partition the fleet, test a stale standby, and return the old coordinator. A returning coordinator follows the successor, names it when refusing writes and replaces its uncommitted tail with the successor’s log. Verify a minority cannot take authority, promotion waits when no eligible standby exists, and stale authority cannot write or dispatch, even before an offline worker reconnects. At any moment there is at most one writer and recovery produces no duplicate effects.
 
 <a id="n06"></a>
 ### N06 · Checkpoints and effect recovery
 
 Orbist restarts automatically after a crash or system reboot and automatically resumes interrupted tasks from their latest safe checkpoints. Hold uncertain effects until reconciled. Active work continues when the desktop window closes.
-Run equivalent tasks with Git-first transfer for a repo and snapshot/delta transfer for a repo-free folder. Verify the standby can recover uncommitted edits from each. Exercise adaptive checkpointing at turn boundaries and before sleep. Capture the objective, acceptance criteria, completed steps, tool results, provider session reference, file deltas and artifact references without an extra model request. Skip unchanged data and rebuildable caches. On a different provider reconstruct from confirmed evidence when permitted, surface any gap and never claim an exact session resume when the provider cannot supply one. Under healthy links, measure elapsed time from code changes to a recoverable copy against a 10-second target. Show the last safe checkpoint time, capture lag and missed targets in the desktop task record. After a restart, identify the checkpoint used to resume the run.
+Run equivalent tasks with Git-first transfer for a repo and snapshot/delta transfer for a repo-free folder. Verify the authorized standby recovers uncommitted edits from each with Cloud backup off. Ordinary task moves and standby replication retain their existing grants. Separately opt in to Cloud backup of uncommitted work and verify restore. Exercise adaptive checkpointing at turn boundaries and before sleep. Capture the objective, acceptance criteria, completed steps, tool results, provider session reference, file deltas and artifact references without an extra model request. Skip unchanged data and rebuildable caches. On a different provider reconstruct from confirmed evidence when permitted, surface any gap and never claim an exact session resume when the provider cannot supply one. Under healthy links, measure elapsed time from code changes to a recoverable copy against a 10-second target. Show the last safe checkpoint time, capture lag and missed targets in the desktop task record. After a restart, identify the checkpoint used to resume the run.
 Persist intent before an external effect and its confirmed result afterward. Acknowledge requests and approvals only after durable recording sufficient to survive the promised failover. A witness vote cannot replace a missing copy of the data. Fail the coordinator after acknowledgement and verify the successor recovers the request, approval scope and consumption state without resubmission. Interrupt an external effect before its outcome is recorded and hold it while its outcome is uncertain. Clear the uncertainty warning when the service confirms absence, without invoking the effect. Reconcile the actual outcome before continuing and verify retries and failover produce no duplicate effect.
 
 <a id="n07"></a>
@@ -219,6 +226,7 @@ Record estimated subscription tokens saved alongside System 1 tokens and spend i
 On a mixed fleet, keep a memory-heavy build off a 4 GB server while allowing light work there. Prefer a capable plugged-in worker over a busy laptop on battery. Apply project priority overrides, preserve interactive capacity and prevent starvation. Reuse sessions and files where compatible with quality and authorization.
 Estimate remaining demand and quota resets before selecting a subscription. Prefer outcomes with fewer retries and less context reconstruction when quality is comparable. Require sufficient local samples before letting historical estimates influence placement. Feed local measurements and quota usage into routing. Verify they inform subsequent placement and forecasts, and warn before a predicted capacity or quota shortage. Show the affected work, expected reset time and available remedies. Rebalance silently when that prevents disruption. Verify the autonomous backlog runs only after opt-in and leaves a reserve for interactive work, even while the backlog is full.
 
+Apply [Managed service limits](#n09) separately from provider quotas. Count shared account usage and concurrency across workspaces once per run without exposing another workspace’s tasks. Verify [health controls](#n12) constrain placement.
 Track headroom per `(account, pool)` and window. Keep Antigravity's `gemini` and `claude` pools separate. Track 5-hour and weekly windows for Codex and Claude, saved Codex reset times, Claude extra usage and pushed rate-limit headers.
 
 Select accounts deterministically in `Auto` with zero model tokens. Require an enabled, signed-in account, matching `Use on` project scope, sufficient pool headroom, no manual cooldown, room under the account concurrency cap and an eligible computer under [N03](#n03).
@@ -237,6 +245,61 @@ Scan a mobile QR code and reach the correct verified store listing. Deliver the 
 Offer one-click updates and separately opt-in auto-updates. Reject downgrades across channels, drain crew safely, preserve in-flight work and verify coordinator and worker versions match before resuming placement. Keep interrupted workers excluded until they report a fresh matching version and channel after recovery.
 Exercise failed verification, interrupted restart and rollback. After a successful update, show one dismissible What's New notification with highlights and a link to the full notes.
 See the [release plan](release.md) for publication gates and outstanding journeys.
+
+<a id="n09"></a>
+### N09 · Cloud providers and migration
+
+Choose one primary per workspace in the app. Advanced settings can override individual capabilities. Show the effective provider, permissions, limits and status for each. Changing the relay alone must leave storage and voting unchanged. No web dashboard. Keep execution on existing computers, including SSH/VPS hosts. Defer all paid compute to v2, including AWS, GCP and Cloudflare.
+
+- **Local** starts embedded without sign-in. Pair peers and sync directly with Orbist services unreachable.
+- **Cloudflare** uses scoped authorization to provision Workers and D1 automatically, free tier first. Enable SQLite-backed Durable Objects or R2 only when selected and available. Refuse missing scopes or paid activation, identify affected capabilities and allow safe retry without duplicate resources.
+- **Docker** runs one lightweight container with SQLite on a persistent volume. Recreate the container and verify state survives. Both self-hosted options are open source and must work independently of Orbist-operated services.
+- **Orbist Managed** targets per account are 3 workspaces, 10 computers, 2 mobile devices, 100 MB encrypted storage and 1,000 webhooks per month. Count each device once across workspaces. Relay use is subject to fair use. Projects, local execution and provider account count are unlimited.
+
+At each limit, show consumption, reset where applicable and ways to free capacity or migrate. Refuse or defer only excess operations. Preserve existing access, local work and queued changes. Never silently delete data or start billing. Retry after capacity returns.
+
+Keep common Orbist services limited to optional SSO and discovery, encrypted relay and the official push gateway. Test provider capabilities separately. Deliver a duplicate webhook to the durable inbox while the coordinator sleeps and process it once on return. Verify fleet health freshness under [N12](#n12) and independent witness behavior under [N05](#n05).
+
+Auto-upgrade compatible self-hosted services unless pinned. Verify backup, health checks and rollback after an interrupted upgrade. Require confirmation for breaking changes. Keep app update preferences under [N08](#n08).
+
+Move a live workspace between providers and back to Local. Preflight capacity and capabilities, obtain consent for changed destinations, copy encrypted state and verify integrity. Pause writes, catch up and verify the final revision before fencing the old authority and enabling the new one. Preserve workspace, device, task and event identities, grants and pending outcomes.
+
+Interrupt before and after cutover. Reject stale writers and resume or roll back with all acknowledged changes under one authority. Block promotion if verification or fencing fails. Retain the source until the user explicitly approves cleanup.
+
+<a id="n10"></a>
+### N10 · Identity, sync and recovery
+
+At launch explain discovery, sync and recovery. Offer optional GitHub or Google SSO and Skip. After Skip, prompt again only when a requested feature needs sign-in. Sign in through GitHub and Google with the same email and verify distinct accounts with no automatic linking. Keep integration grants separate. On a new computer, SSO discovers encrypted workspaces only. Verify no content unlocks until a trusted device, including an opted-in phone, approves the new identity or the owner uses the recovery kit.
+
+Give each workspace an independent key. By default wrap each key for recovery with the account recovery key. Lose every trusted device and use the account recovery kit to restore both default workspaces. Explicitly isolate a third workspace with its own kit and verify account recovery leaves it locked until that kit is supplied. Isolate keys, membership, policies, history and memory per workspace. Explicitly share a provider account reference with limited grants under [N03](#n03).
+
+Use automatic end-to-end encrypted sync between authorized peers for preferences, tools, instructions, skills, MCP configuration, account references, projects, policies, history, checkpoints and usage. Require separate opt-ins for eligible secrets and Cloud backup of uncommitted work. Exclude raw edits from Cloud checkpoints unless backup is enabled. Keep browser cookies, machine capacity limits and caches local. Show synced categories, destinations, last revision, failures and configurable retention.
+
+Edit different fields offline and merge both on reconnect. Surface incompatible edits for resolution and hold dependent actions. Never broaden grants on conflict. Revoke a device, rotate affected keys and revalidate identity, authority, scope and revision before accepting queued changes. Reject stale writes.
+
+In privacy mode disable Orbist-operated services. Verify direct sync and explicitly authorized providers still work. In strict offline mode verify local work with no network traffic, including discovery, providers, push and diagnostics.
+
+On each mobile platform read cached history offline, queue an ask, a schedule change and a decision reply. Show pending status. Reconnect twice across failover and apply each valid action exactly once. Show refusals for expired or superseded decisions.
+
+Take all computers offline. From an authorized phone revoke a lost device, request wake of a supported host and opt into a generic alert when it returns. Show pending actions until delivered and explain unavailable wake paths. Apply revocations before replay on return. Verify one return alert, no further alerts to the revoked device and no acceptance of its queued writes.
+
+<a id="n11"></a>
+### N11 · Environment onboarding
+
+Ask First Mate to recreate a computer. Verify delegation to a dedicated Environment agent with setup skills and a persistent onboarding session. On macOS, Linux and Windows, consent to continuous incremental inventory, change a package and run a manual scan. Inspect, correct or forget machine memory covering environment variables, dotfiles, packages and resources. Stop collection and verify changes stay unobserved.
+
+Default to a synced local Git repository for sanitized configuration. Optionally select private GitHub or an existing agent-home or repository. Preserve its layout, conventions and unrelated edits. Batch sanitized changes into automatic commits. Require opt-in for push. Inspect history for secrets, including values embedded in dotfiles. Store references only.
+
+Apply a reusable template with layered project and machine overrides. Explain effective values and platform substitutions. On a clean headless host, bootstrap approved settings natively without a model. Recreate repositories, worktrees and checkpoints under [N06](#n06). Verify paths, versions, permissions and a project check before marking ready.
+
+Proceed within grants without upfront plan approval. Pause only affected steps for privilege, destructive changes or new trust. Interrupt setup, resume without repeating completed work and roll back failed changes without disturbing user edits. Introduce drift and verify continuous repair fixes safe approved changes and leaves ambiguous changes for review.
+
+<a id="n12"></a>
+### N12 · Fleet health and maintenance
+
+In desktop Devices, inspect current and historical health, last contact, resource pressure, optimization recommendations and maintenance outcomes per computer. Disconnect a worker and distinguish stale observations from live readings. Explain every automatic adjustment and honor overrides under [N07](#n07).
+
+Opt into smart wake and sleep on supported computers. Queue work inside and outside allowed hours, unplug a laptop and simulate thermal pressure. Verify power policy, concurrency reductions and deferred maintenance. Reclaim only safe unused caches. Preserve active builds and unrelated processes. Checkpoint before sleep and skip sleep when it would interrupt other work. Disable automation and verify no further power actions.
 
 <a id="r01"></a>
 ### R01 · Delivery and reuse

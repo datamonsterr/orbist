@@ -28,6 +28,10 @@
   {
    "id": "cards",
    "name": "Cards and notes"
+  },
+  {
+   "id": "v1",
+   "name": "Personal cloud and devices · v1"
   }
  ],
  "boards": {
@@ -445,6 +449,38 @@
    "h": 700,
    "title": "Orbist mark",
    "page": "overview"
+  },
+  "Stg-SignIn.dc.html": {
+   "x": 0,
+   "y": 0,
+   "w": 880,
+   "h": 760,
+   "title": "First launch — Optional sign-in",
+   "page": "v1"
+  },
+  "Set-PersonalCloud.dc.html": {
+   "x": 960,
+   "y": 0,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Personal cloud",
+   "page": "v1"
+  },
+  "Crd-MachineSetup.dc.html": {
+   "x": 0,
+   "y": 840,
+   "w": 880,
+   "h": 760,
+   "title": "Add a computer — Machine setup",
+   "page": "v1"
+  },
+  "Set-DeviceHealth.dc.html": {
+   "x": 960,
+   "y": 840,
+   "w": 880,
+   "h": 760,
+   "title": "Devices — Health and history",
+   "page": "v1"
   }
  },
  "order": [
@@ -494,7 +530,11 @@
   "Set-Devices-Invite.dc.html",
   "Set-Usage.dc.html",
   "Set-Observe.dc.html",
-  "Brand.dc.html"
+  "Brand.dc.html",
+  "Stg-SignIn.dc.html",
+  "Set-PersonalCloud.dc.html",
+  "Crd-MachineSetup.dc.html",
+  "Set-DeviceHealth.dc.html"
  ],
  "notes": {
   "title": {
@@ -536,6 +576,14 @@
    "kind": "title1",
    "maxW": 2960,
    "page": "stage"
+  },
+  "v1title": {
+   "x": 0,
+   "y": -300,
+   "text": "Personal cloud and devices · v1",
+   "kind": "title1",
+   "maxW": 1840,
+   "page": "v1"
   }
  },
  "designSystems": []

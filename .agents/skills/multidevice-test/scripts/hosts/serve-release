@@ -8,10 +8,11 @@ import gzip
 import hashlib
 import io
 import json
-import os
 from pathlib import Path
 import platform
 import shutil
+import socket
+import subprocess
 import sys
 import tarfile
 from typing import Any
@@ -120,22 +121,7 @@ def build_manifest(
     }
 
 
-def _stop_old_http_server() -> None:
-    pid_file = lib.state_dir() / "serve-http.pid"
-    if not pid_file.is_file():
-        return
-    try:
-        pid = int(pid_file.read_text(encoding="utf-8").strip())
-        os.kill(pid, 15)
-    except (ValueError, OSError):
-        pass
-    try:
-        pid_file.unlink()
-    except OSError:
-        pass
-
-
-def start_tailscale_serve(serve_dir: Path) -> str:
+def release_base_url() -> str:
     ts = lib.local_tailscale_info()
     dns = ts.get("dns_name")
     if not dns:
@@ -144,28 +130,62 @@ def start_tailscale_serve(serve_dir: Path) -> str:
             "Ensure tailscaled is running and logged in on thinkbook."
         )
 
-    _stop_old_http_server()
-
-    direct_res = lib.run_cmd(
-        [
-            "tailscale",
-            "serve",
-            "--bg",
-            f"--https={lib.SERVE_HTTPS_PORT}",
-            f"--set-path={lib.SERVE_PATH}",
-            str(serve_dir),
-        ],
-        timeout=20,
-    )
-    if direct_res["exit_code"] != 0:
-        error = direct_res["stderr"].strip() or direct_res["stdout"].strip()
-        if any(marker in error.lower() for marker in ("denied", "not permitted", "--operator")):
-            lib.fail_json(
-                "tailscale_serve_denied", extra={"fix": "sudo tailscale set --operator=$USER"}
-            )
-        lib.fail_json(error or "tailscale serve failed")
-
     return f"https://{dns}:{lib.SERVE_HTTPS_PORT}{lib.SERVE_PATH}"
+
+
+def start_tailscale_serve(serve_dir: Path, manifest_url: str) -> None:
+    lib.stop_release_server()
+    pid_file = lib.state_dir() / "serve-http.pid"
+    try:
+        with socket.socket() as sock:
+            sock.bind(("127.0.0.1", 0))
+            port = str(sock.getsockname()[1])
+        with (lib.state_dir() / "serve-http.log").open("ab") as log:
+            server = subprocess.Popen(
+                ["python3", "-m", "http.server", port, "--bind", "127.0.0.1",
+                 "--directory", str(serve_dir.resolve())],
+                stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+    except OSError as exc:
+        lib.fail_json(f"Cannot start release HTTP server: {exc}")
+
+    mounted = False
+    verified = False
+    try:
+        pid_file.write_text(f"{server.pid}\n")
+        result = lib.run_cmd(
+            ["tailscale", "serve", "--bg", f"--https={lib.SERVE_HTTPS_PORT}",
+             f"--set-path={lib.SERVE_PATH}", f"http://127.0.0.1:{port}"],
+            timeout=20,
+        )
+        if result["exit_code"]:
+            error = result["stderr"].strip() or result["stdout"].strip()
+            if any(marker in error.lower() for marker in ("denied", "not permitted", "--operator")):
+                lib.fail_json(
+                    "tailscale_serve_denied", extra={"fix": "sudo tailscale set --operator=$USER"}
+                )
+            lib.fail_json(error or "tailscale serve failed")
+
+        mounted = True
+        response = lib.run_cmd(
+            ["curl", "-fsS", "--retry", "3", "--retry-connrefused", manifest_url],
+            timeout=30,
+        )
+        if response["exit_code"]:
+            lib.fail_json(f"Manifest GET failed: {response['stderr'].strip()}")
+        if server.poll() is not None or response["stdout"] != (serve_dir / "update-manifest.json").read_text():
+            lib.fail_json("HTTPS response did not match the release manifest")
+        verified = True
+    except OSError as exc:
+        lib.fail_json(f"Cannot serve release: {exc}")
+    finally:
+        if not verified:
+            server.terminate()
+            server.wait()
+            pid_file.unlink(missing_ok=True)
+            if mounted:
+                lib.remove_release_mount()
 
 
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
@@ -247,7 +267,7 @@ def main(argv: list[str] | None = None) -> None:
     if args.no_serve or args.base_url:
         base_url = (args.base_url or f"file://{serve_dir}").rstrip("/")
     else:
-        base_url = start_tailscale_serve(serve_dir).rstrip("/")
+        base_url = release_base_url()
 
     manifest = build_manifest(
         version=args.version,
@@ -258,9 +278,13 @@ def main(argv: list[str] | None = None) -> None:
     manifest_path = serve_dir / "update-manifest.json"
     manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
 
+    manifest_url = f"{base_url}/update-manifest.json"
+    if not args.no_serve and not args.base_url:
+        start_tailscale_serve(serve_dir, manifest_url)
+
     payload: dict[str, Any] = {
         "ok": True,
-        "manifest_url": f"{base_url}/update-manifest.json",
+        "manifest_url": manifest_url,
         "install_script_url": f"{base_url}/install.sh" if (serve_dir / "install.sh").is_file() else None,
         "serve_dir": str(serve_dir),
         "version": args.version,

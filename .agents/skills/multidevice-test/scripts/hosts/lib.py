@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -509,6 +510,42 @@ def find_adb() -> str | None:
         if p.is_file() and os.access(p, os.X_OK):
             return str(p)
     return None
+
+
+def stop_release_server() -> None:
+    pid_file = state_dir() / "serve-http.pid"
+    try:
+        pid = int(pid_file.read_text())
+        # A stale pid file must never kill an unrelated process.
+        if 1 < pid <= 2**31 - 1:
+            args = Path(f"/proc/{pid}/cmdline").read_bytes().split(b"\0")
+            directory = os.fsencode((state_dir() / "release-serve").resolve())
+            if args[1:3] == [b"-m", b"http.server"] and directory in args:
+                os.kill(pid, signal.SIGTERM)
+    except (ValueError, FileNotFoundError, ProcessLookupError):
+        pass
+    pid_file.unlink(missing_ok=True)
+
+
+def remove_release_mount() -> bool:
+    status = run_cmd(["tailscale", "serve", "status", "--json"], timeout=10)
+    if status["exit_code"]:
+        return False
+    try:
+        web = json.loads(status["stdout"]).get("Web") or {}
+    except json.JSONDecodeError:
+        return False
+    for host, config in web.items():
+        if not host.endswith(f":{SERVE_HTTPS_PORT}"):
+            continue
+        handlers = config.get("Handlers") or {}
+        if SERVE_PATH in handlers or SERVE_PATH + "/" in handlers:
+            result = run_cmd(
+                ["tailscale", "serve", f"--https={SERVE_HTTPS_PORT}", f"--set-path={SERVE_PATH}", "off"],
+                timeout=15,
+            )
+            return result["exit_code"] == 0
+    return False
 
 
 def local_tailscale_info() -> dict[str, Any]:

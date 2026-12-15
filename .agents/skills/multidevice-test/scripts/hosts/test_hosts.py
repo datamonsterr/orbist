@@ -116,28 +116,108 @@ class TestArgParsing(unittest.TestCase):
 
 
 class TestServeRelease(unittest.TestCase):
-    def test_serve_failure_exits_without_starting_http_server(self) -> None:
-        mod = load_script_module("serve-release")
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.state = Path(tmp.name)
+        self.pid = self.state / "serve-http.pid"
+        self.mod = load_script_module("serve-release")
+        self.reset = load_script_module("reset")
+        self.enterContext(mock.patch.object(lib, "state_dir", return_value=self.state))
+        self.enterContext(mock.patch.object(lib, "local_tailscale_info", return_value={"dns_name": "host"}))
+        self.emit = self.enterContext(mock.patch.object(lib, "emit_json"))
+        self.run = self.enterContext(mock.patch.object(lib, "run_cmd"))
+        self.server = self.enterContext(mock.patch.object(subprocess, "Popen")).return_value
+        self.server.pid = 12345
+        self.server.poll.return_value = None
+        self.binary = self.state / "orbist"
+        self.binary.write_bytes(b"test")
+
+    def serve(self) -> None:
+        self.mod.main([str(self.state), "--binary", str(self.binary)])
+
+    def test_proxy_and_verify_manifest(self) -> None:
+        release = self.state / "release-serve"
+        url = "https://host:8443/orbist-test-release/update-manifest.json"
+
+        def command(argv, **kwargs):
+            if argv[0] == "curl":
+                self.assertEqual(argv[-1], url)
+                return {"exit_code": 0, "stdout": (release / "update-manifest.json").read_text()}
+            return {"exit_code": 0}
+
+        self.run.side_effect = command
+        self.serve()
+        argv = subprocess.Popen.call_args.args[0]
+        self.assertEqual(argv[:3], ["python3", "-m", "http.server"])
+        self.assertGreater(int(argv[3]), 0)
+        self.assertEqual(argv[4:], ["--bind", "127.0.0.1", "--directory", str(release)])
+        self.assertEqual([call.args[0][0] for call in self.run.call_args_list], ["tailscale", "curl"])
+        self.assertEqual(self.run.call_args_list[0].args[0], [
+            "tailscale", "serve", "--bg", "--https=8443", "--set-path=/orbist-test-release",
+            f"http://127.0.0.1:{argv[3]}",
+        ])
+        self.assertEqual(self.emit.call_args.args[0]["manifest_url"], url)
+        self.assertEqual(int(self.pid.read_text()), self.server.pid)
+        self.assertTrue((self.state / "serve-http.log").is_file())
+        self.server.terminate.assert_not_called()
+
+    def test_wrong_manifest_rolls_back(self) -> None:
+        self.run.side_effect = [{"exit_code": 0}, {"exit_code": 0, "stdout": "{}"}]
+        with mock.patch.object(lib, "remove_release_mount") as remove, self.assertRaises(SystemExit):
+            self.serve()
+        self.server.terminate.assert_called_once()
+        remove.assert_called_once()
+        self.assertFalse(self.pid.exists())
+        self.assertFalse(self.emit.call_args.args[0]["ok"])
+
+    def test_container_reset_scopes_cleanup(self) -> None:
+        web = {
+            "host:8443": {"Handlers": {"/orbist-test-release-other": {}}},
+            "host:443": {"Handlers": {"/orbist-test-release": {}}},
+        }
+        self.run.return_value = {"exit_code": 0, "stdout": json.dumps({"Web": web})}
+        self.pid.write_text(str(os.getpid()))
+        with mock.patch.object(os, "kill") as kill:
+            self.reset._cleanup_our_tailscale_serve()
+            kill.assert_not_called()
+        self.run.assert_called_once_with(["tailscale", "serve", "status", "--json"], timeout=10)
+        self.assertFalse(self.pid.exists())
+        web["host:8443"]["Handlers"]["/orbist-test-release"] = {}
+        self.run.return_value["stdout"] = json.dumps({"Web": web})
+        self.pid.write_text("12345")
+        directory = os.fsencode(self.state / "release-serve")
+        with (
+            mock.patch.object(self.reset, "reset_containers", return_value={"residue_free": True}),
+            mock.patch.object(Path, "read_bytes", return_value=b"python3\0-m\0http.server\0" + directory + b"\0"),
+            mock.patch.object(os, "kill") as kill,
+        ):
+            self.reset.main(["containers"])
+        kill.assert_called_once_with(12345, self.reset.signal.SIGTERM)
+        self.assertFalse(self.pid.exists())
+        self.run.assert_called_with(
+            ["tailscale", "serve", "--https=8443", "--set-path=/orbist-test-release", "off"], timeout=15
+        )
+
+    def test_serve_failure_stops_http_server(self) -> None:
         for error, expected in (
             ("Access denied: serve config denied", {
                 "error": "tailscale_serve_denied", "fix": "sudo tailscale set --operator=$USER"
             }),
             ("invalid path", {"error": "invalid path"}),
         ):
-            with (
-                self.subTest(error=error),
-                mock.patch.object(lib, "local_tailscale_info", return_value={"dns_name": "host"}),
-                mock.patch.object(mod, "_stop_old_http_server"),
-                mock.patch.object(lib, "run_cmd", return_value={"exit_code": 1, "stderr": error}) as run,
-                mock.patch.object(lib, "emit_json") as emit,
-                mock.patch.object(subprocess, "Popen") as spawn,
-                self.assertRaises(SystemExit) as caught,
-            ):
-                mod.start_tailscale_serve(Path("/release"))
-            self.assertNotEqual(caught.exception.code, 0)
-            emit.assert_called_once_with({"ok": False, **expected})
-            run.assert_called_once()
-            spawn.assert_not_called()
+            with self.subTest(error=error):
+                self.run.return_value = {"exit_code": 1, "stderr": error}
+                with self.assertRaises(SystemExit) as caught:
+                    self.serve()
+                self.assertNotEqual(caught.exception.code, 0)
+                self.emit.assert_called_once_with({"ok": False, **expected})
+                self.run.assert_called_once()
+                self.server.terminate.assert_called_once()
+                self.assertFalse(self.pid.exists())
+                self.emit.reset_mock()
+                self.run.reset_mock()
+                self.server.reset_mock()
 
 
 class TestNftRuleGeneration(unittest.TestCase):

@@ -151,35 +151,8 @@ def _kill_thinkbook_scoped_procs(home: Path) -> int:
 
 def _cleanup_our_tailscale_serve() -> dict[str, Any]:
     """Remove only the tailscale serve mount created by serve-release."""
-    removed = False
-    # Stop local fallback HTTP server if we started one
-    pid_file = lib.state_dir() / "serve-http.pid"
-    if pid_file.is_file():
-        try:
-            pid = int(pid_file.read_text(encoding="utf-8").strip())
-            os.kill(pid, signal.SIGTERM)
-        except (ValueError, OSError):
-            pass
-        try:
-            pid_file.unlink()
-        except OSError:
-            pass
-
-    # Check if our specific serve path is configured; never call `tailscale serve reset`.
-    status_res = lib.run_cmd(["tailscale", "serve", "status", "--json"], timeout=10)
-    if status_res["exit_code"] == 0 and lib.SERVE_PATH in status_res["stdout"]:
-        off_res = lib.run_cmd(
-            [
-                "tailscale",
-                "serve",
-                f"--https={lib.SERVE_HTTPS_PORT}",
-                f"--set-path={lib.SERVE_PATH}",
-                "off",
-            ],
-            timeout=15,
-        )
-        removed = off_res["exit_code"] == 0
-    return {"serve_removed": removed}
+    lib.stop_release_server()
+    return {"serve_removed": lib.remove_release_mount()}
 
 
 def reset_thinkbook() -> dict[str, Any]:
@@ -407,6 +380,8 @@ def main(argv: list[str] | None = None) -> None:
             if host not in (*lib.CONTAINERS, "tophost"):
                 lib.fail_json(f"Host '{host}' is not valid for containers tier")
             target = None if host == "tophost" else host
+        if target is None:
+            _cleanup_our_tailscale_serve()
         fp = reset_containers(target)
         lib.emit_json(
             {

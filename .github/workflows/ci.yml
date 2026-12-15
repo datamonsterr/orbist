@@ -103,3 +103,74 @@ jobs:
 
       - name: Check the release binary has no developer tools
         run: cargo --locked xtask release-boundary
+
+  platform-macos:
+    runs-on: macos-15
+    timeout-minutes: 45
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+
+      - name: Clippy
+        run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+
+  platform-windows:
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      CARGO_INCREMENTAL: '0'
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+            target
+          key: ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-${{ runner.arch }}-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+
+      - name: Clippy
+        run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
+
+      - name: Test
+        run: cargo test --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
+
+  model-sweep:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Search the fleet model to its extended bounds
+        run: cargo test --locked --release -p orbist-fleet --test model -- --ignored --nocapture

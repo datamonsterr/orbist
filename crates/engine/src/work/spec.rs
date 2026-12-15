@@ -92,6 +92,7 @@ fn read(path: &Path) -> io::Result<String> {
 fn stage(path: &Path, content: &str) -> io::Result<NamedTempFile> {
     let parent = path.parent().unwrap_or(Path::new("."));
     fs::create_dir_all(parent)?;
+    #[cfg_attr(not(unix), allow(unused_mut))]
     let mut builder = tempfile::Builder::new();
     #[cfg(unix)]
     builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666));
@@ -120,6 +121,7 @@ fn exchange(left: &Path, right: &Path) -> io::Result<bool> {
 }
 
 #[cfg(not(any(target_os = "linux", target_vendor = "apple")))]
+#[allow(clippy::unnecessary_wraps)]
 fn exchange(_left: &Path, _right: &Path) -> io::Result<bool> {
     Ok(false)
 }

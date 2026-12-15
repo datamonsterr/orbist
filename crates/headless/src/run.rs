@@ -30,10 +30,11 @@ use crate::{
     service::Service,
     staged::{Batch, Staged},
     state::{self, StateError},
-    update::{self, Restart},
+    update::{self, Fleet, Restart, Updater},
 };
 
 const DEFAULT_PORT: u16 = 4100;
+const ROLLOUT_DEADLINE: Duration = Duration::from_secs(120);
 const OFFER_LIFETIME: Duration = Duration::from_secs(600);
 const SESSION_TIMEOUT: Duration = Duration::from_secs(30);
 const HEARTBEAT_INTERVAL: Duration = Duration::from_secs(5);
@@ -141,7 +142,7 @@ pub(crate) async fn run(
         Task::Work { .. } => ("worker", 0),
     };
     let directory = state::directory(node.state.clone(), role)?;
-    update::schedule(node.update.clone(), &directory, restart)?;
+    let updater = update::configure(node.update.clone(), &directory, restart)?;
     let programs = node
         .confine_programs
         .as_ref()
@@ -225,6 +226,9 @@ where
             witness,
         } => {
             if standbys.is_empty() && witness.is_none() {
+                if let Some(updater) = agents.updater.clone() {
+                    updater.schedule();
+                }
                 let store = Store::open(&directory.join("orbist.redb"))?;
                 let (coordinator, batch) = restore(transport.as_ref(), store)?;
                 let home = Home {
@@ -241,6 +245,9 @@ where
         }
         Task::Follow { home, peers } => follow(transport, directory, agents, home, peers).await,
         Task::Work { offer, once } => {
+            if let Some(updater) = agents.updater.clone() {
+                updater.schedule();
+            }
             work(
                 transport.as_ref(),
                 directory,
@@ -338,11 +345,30 @@ fn appoint<T: Transport + 'static>(
     }
 }
 
+fn replicated(home: &Link, standbys: &[Peer], witness: Option<&Peer>) -> bool {
+    let replica = home.lock();
+    let topology = replica.topology();
+    !standbys.is_empty()
+        && standbys.iter().all(|standby| {
+            topology.data_voters.contains(&standby.name) && replica.holds(&standby.name)
+        })
+        && witness.is_none_or(|witness| topology.witness.as_ref() == Some(&witness.name))
+}
+
+fn announce(home: &Link, standbys: &[Peer], witness: Option<&Peer>) -> bool {
+    let ready = replicated(home, standbys, witness);
+    if ready {
+        println!("replicated");
+    }
+    ready
+}
+
 async fn beat<T: Transport + 'static>(
     replica: Link,
     mut peers: Vec<Remote<T>>,
     standbys: Vec<Peer>,
     witness: Option<Peer>,
+    mut announced: bool,
 ) {
     let mut watch = Watchdog::default();
     loop {
@@ -352,13 +378,14 @@ async fn beat<T: Transport + 'static>(
         let ticked = tokio::task::spawn_blocking(move || {
             appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
             let tick = watch.tick(&link, &mut peers, HEARTBEAT_INTERVAL);
-            (watch, peers, tick)
+            announced = announced || announce(&link, &standbys_now, witness_now.as_ref());
+            (watch, peers, tick, announced)
         })
         .await;
-        let Ok((kept, returned, tick)) = ticked else {
+        let Ok((kept, returned, tick, told)) = ticked else {
             return;
         };
-        (watch, peers) = (kept, returned);
+        (watch, peers, announced) = (kept, returned, told);
         match tick {
             Ok(Tick::Elected(generation)) => println!("leading generation {generation}"),
             Ok(_) => {}
@@ -386,8 +413,9 @@ where
     let link = replica.clone();
     let mut peers = remotes(&relay, &transport, &followers);
     let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
-    tokio::task::spawn_blocking(move || {
+    let announced = tokio::task::spawn_blocking(move || {
         appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
+        announce(&link, &standbys_now, witness_now.as_ref())
     })
     .await
     .map_err(io::Error::other)?;
@@ -396,6 +424,7 @@ where
         remotes(&relay, &transport, &followers),
         standbys.clone(),
         witness,
+        announced,
     ));
     let cluster = Cluster {
         relay,
@@ -421,7 +450,7 @@ where
     let replica = open_replica(transport.as_ref(), directory, &home.name)?;
     others.push(home);
     let peers = remotes(&relay, &transport, &others);
-    tokio::spawn(beat(replica.clone(), peers, Vec::new(), None));
+    tokio::spawn(beat(replica.clone(), peers, Vec::new(), None, false));
     let cluster = Cluster {
         relay,
         replica,
@@ -456,6 +485,41 @@ async fn confirm_authority<T: Transport + 'static>(
     Ok(())
 }
 
+fn rollouts<T>(
+    updater: Arc<Updater>,
+    transport: &Arc<T>,
+    relay: &Relay,
+    replica: &Link,
+    others: &[Peer],
+) where
+    T: Transport + 'static,
+    T::Connection: 'static,
+{
+    let name = transport.local_identity().device_name.clone();
+    let (answering, asked) = (Arc::clone(&updater), name.clone());
+    replica.answer_members(move |caller, body| answering.answer(&asked, caller, body));
+    let (relay, transport, peers) = (relay.clone(), Arc::clone(transport), others.to_vec());
+    updater.schedule_fleet(Fleet {
+        link: replica.clone(),
+        name,
+        members: peers.iter().map(|peer| peer.name.clone()).collect(),
+        peers: Box::new(move || {
+            peers
+                .iter()
+                .map(|peer| {
+                    Remote::new(
+                        relay.clone(),
+                        Arc::clone(&transport),
+                        peer.name.clone(),
+                        peer.address,
+                        ROLLOUT_DEADLINE,
+                    )
+                })
+                .collect()
+        }),
+    });
+}
+
 async fn lead_or_follow<T>(
     transport: Arc<T>,
     directory: &Path,
@@ -476,6 +540,9 @@ where
     confirm_authority(&replica, remotes(&relay, &transport, &others)).await?;
     if replica.lock().authority().is_none() {
         println!("listening {}", transport.local_address());
+    }
+    if let Some(updater) = agents.updater.clone() {
+        rollouts(updater, &transport, &relay, &replica, &others);
     }
     let admits = admitted(&others);
     loop {

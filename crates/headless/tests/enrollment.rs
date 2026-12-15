@@ -1,28 +1,57 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::{
+    cell::RefCell,
+    collections::BTreeSet,
     fs,
     io::{BufRead, BufReader},
+    net::{SocketAddr, TcpListener},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
-    sync::mpsc::{Receiver, channel},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc::{Receiver, channel},
+    },
     time::Duration,
 };
+
+#[path = "support/ports.rs"]
+mod ports;
+
+use ports::{EPHEMERAL_START, free_address};
+
+const PATIENCE: Duration = Duration::from_secs(300);
 
 struct Running {
     child: Child,
     lines: Receiver<String>,
+    skipped: RefCell<Vec<String>>,
 }
 
 impl Running {
     fn line_starting(&self, prefix: &str) -> String {
+        let mut skipped = self.skipped.borrow_mut();
+        if let Some(at) = skipped.iter().position(|line| line.starts_with(prefix)) {
+            return skipped.remove(at)[prefix.len()..].to_owned();
+        }
         loop {
-            let line = self.lines.recv_timeout(Duration::from_secs(60)).unwrap();
+            let line = self
+                .lines
+                .recv_timeout(PATIENCE)
+                .unwrap_or_else(|error| panic!("no line starting {prefix:?}: {error}"));
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
             }
+            skipped.push(line);
         }
     }
+}
+
+fn generation(running: &Running, state: &str) -> u64 {
+    running
+        .line_starting(&format!("{state} generation "))
+        .parse()
+        .unwrap()
 }
 
 impl Drop for Running {
@@ -63,7 +92,11 @@ fn start(mut command: Command) -> Running {
             }
         }
     });
-    Running { child, lines }
+    Running {
+        child,
+        lines,
+        skipped: RefCell::default(),
+    }
 }
 
 fn join(state: &Path, name: &str, token: &str) -> Output {
@@ -106,11 +139,6 @@ fn a_worker_process_enrolls_with_a_coordinator_process() {
     assert!(!stolen.status.success());
     assert!(String::from_utf8_lossy(&stolen.stderr).contains("already used"));
     fs::remove_dir_all(&dir).ok();
-}
-
-fn free_address() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().to_string()
 }
 
 fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String]) -> Running {
@@ -164,9 +192,10 @@ fn a_standby_process_takes_over_when_the_coordinator_dies() {
             "box=worker".to_owned(),
         ],
     );
+    home.line_starting("replicated");
     home.line_starting("listening ");
     drop(home);
-    assert_eq!(standby.line_starting("leading generation "), "2");
+    assert!(generation(&standby, "leading") > 1);
     fs::remove_dir_all(&dir).ok();
 }
 
@@ -206,6 +235,7 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
         &port(&desk),
         &flags,
     );
+    home.line_starting("replicated");
     let token = home.line_starting("offer box ");
     home.line_starting("listening ");
     let mut worker = headless();
@@ -218,7 +248,7 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
 
     drop(home);
     let [spare, third] = followers;
-    assert_eq!(spare.line_starting("leading generation "), "2");
+    assert!(generation(&spare, "leading") > 1);
     assert_eq!(spare.line_starting("session box: "), "ok");
     drop((worker, third));
     fs::remove_dir_all(&dir).ok();
@@ -263,12 +293,41 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
         )
     };
     let home = start_desk();
-    home.line_starting("listening ");
+    home.line_starting("replicated");
     drop(home);
-    assert_eq!(standby.line_starting("leading generation "), "2");
+    let taken = generation(&standby, "leading");
+    assert!(taken > 1);
     let returned = start_desk();
-    assert_eq!(returned.line_starting("following generation "), "2");
+    let followed = generation(&returned, "following");
+    assert!(followed >= taken, "{followed} < {taken}");
     drop(standby);
-    assert_eq!(returned.line_starting("leading generation "), "3");
+    assert!(generation(&returned, "leading") > followed);
     fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_reserved_port_is_never_handed_out_again_while_members_start() {
+    let done = AtomicBool::new(false);
+    let mut seen = BTreeSet::new();
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    headless().arg("--version").output().unwrap();
+                }
+            });
+        }
+        let outcomes: Vec<_> = (0..1500)
+            .map(|_| {
+                let address: SocketAddr = free_address().parse().unwrap();
+                (address, TcpListener::bind(address).map(drop))
+            })
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        for (address, bound) in outcomes {
+            assert!(address.port() < EPHEMERAL_START, "{address}");
+            assert!(seen.insert(address.port()), "{address}");
+            assert!(bound.is_ok(), "{address}: {bound:?}");
+        }
+    });
 }

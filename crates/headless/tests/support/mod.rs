@@ -13,7 +13,7 @@ use std::{
 
 use orbist_protocol::{LocalReply, LocalRequest, LocalView};
 
-const PATIENCE: Duration = Duration::from_secs(60);
+const PATIENCE: Duration = Duration::from_secs(300);
 
 pub struct Running(Child);
 

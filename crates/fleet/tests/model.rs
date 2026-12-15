@@ -400,27 +400,52 @@ impl Model for Cluster {
     }
 }
 
+#[derive(Clone, Copy)]
+struct Bounds {
+    exhaustive_depth: usize,
+    random_states: usize,
+    seeds: u64,
+}
+
+const GATE: Bounds = Bounds {
+    exhaustive_depth: EXHAUSTIVE_DEPTH,
+    random_states: RANDOM_STATES,
+    seeds: 1,
+};
+
+const EXTENDED: Bounds = Bounds {
+    exhaustive_depth: 9,
+    random_states: 500_000,
+    seeds: 4,
+};
+
 fn check(cluster: fn() -> Cluster, successor: bool) {
+    search(cluster, successor, GATE);
+}
+
+fn search(cluster: fn() -> Cluster, successor: bool, bounds: Bounds) {
     let exhaustive = cluster()
         .checker()
         .threads(1)
-        .target_max_depth(EXHAUSTIVE_DEPTH)
+        .target_max_depth(bounds.exhaustive_depth)
         .finish_when(HasDiscoveries::AnyFailures)
         .spawn_bfs()
         .join();
-    let random = cluster()
-        .checker()
-        .threads(1)
-        .target_max_depth(RANDOM_DEPTH)
-        .target_state_count(RANDOM_STATES)
-        .finish_when(HasDiscoveries::AnyFailures)
-        .spawn_simulation(7, UniformChooser)
-        .join();
+    println!("exhaustive states {}", exhaustive.unique_state_count());
+    let mut found = vec![("exhaustive", exhaustive.discoveries())];
+    for seed in 0..bounds.seeds {
+        let random = cluster()
+            .checker()
+            .threads(1)
+            .target_max_depth(RANDOM_DEPTH)
+            .target_state_count(bounds.random_states)
+            .finish_when(HasDiscoveries::AnyFailures)
+            .spawn_simulation(7 + seed, UniformChooser)
+            .join();
+        found.push(("random", random.discoveries()));
+    }
     let mut reached = false;
-    for (kind, discoveries) in [
-        ("exhaustive", exhaustive.discoveries()),
-        ("random", random.discoveries()),
-    ] {
+    for (kind, discoveries) in found {
         for (name, path) in discoveries {
             if name == SUCCESSOR {
                 reached = true;
@@ -435,52 +460,69 @@ fn check(cluster: fn() -> Cluster, successor: bool) {
     assert_eq!(reached, successor, "successor reachability");
 }
 
+fn three_data_voters() -> Cluster {
+    Cluster {
+        names: &["a", "b", "c"],
+        topology: topology(&["a", "b", "c"], None),
+        conflicting: false,
+    }
+}
+
+fn two_data_voters_and_a_witness() -> Cluster {
+    Cluster {
+        names: &["a", "b", "w"],
+        topology: topology(&["a", "b"], Some("w")),
+        conflicting: false,
+    }
+}
+
+fn two_machines() -> Cluster {
+    Cluster {
+        names: &["a", "b"],
+        topology: topology(&["a", "b"], None),
+        conflicting: false,
+    }
+}
+
+fn equal_generation_claimants() -> Cluster {
+    Cluster {
+        names: &["a", "b"],
+        topology: topology(&["a", "b"], None),
+        conflicting: true,
+    }
+}
+
 #[test]
 fn three_data_voters_keep_the_safety_properties() {
-    check(
-        || Cluster {
-            names: &["a", "b", "c"],
-            topology: topology(&["a", "b", "c"], None),
-            conflicting: false,
-        },
-        true,
-    );
+    check(three_data_voters, true);
 }
 
 #[test]
 fn two_data_voters_and_a_witness_keep_the_safety_properties() {
-    check(
-        || Cluster {
-            names: &["a", "b", "w"],
-            topology: topology(&["a", "b"], Some("w")),
-            conflicting: false,
-        },
-        true,
-    );
+    check(two_data_voters_and_a_witness, true);
 }
 
 #[test]
 fn two_machines_keep_the_safety_properties() {
-    check(
-        || Cluster {
-            names: &["a", "b"],
-            topology: topology(&["a", "b"], None),
-            conflicting: false,
-        },
-        true,
-    );
+    check(two_machines, true);
 }
 
 #[test]
 fn equal_generation_claimants_keep_the_safety_properties() {
-    check(
-        || Cluster {
-            names: &["a", "b"],
-            topology: topology(&["a", "b"], None),
-            conflicting: true,
-        },
-        true,
-    );
+    check(equal_generation_claimants, true);
+}
+
+#[test]
+#[ignore = "runs in its own CI job"]
+fn extended_bounds_keep_the_safety_properties() {
+    for shape in [
+        three_data_voters,
+        two_data_voters_and_a_witness,
+        two_machines,
+        equal_generation_claimants,
+    ] {
+        search(shape, true, EXTENDED);
+    }
 }
 
 fn step(cluster: &Cluster, world: &World, step: Step) -> World {

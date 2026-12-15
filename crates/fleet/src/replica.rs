@@ -116,6 +116,11 @@ impl Replica {
     }
 
     #[must_use]
+    pub fn holds(&self, peer: &str) -> bool {
+        self.node.holds(peer)
+    }
+
+    #[must_use]
     pub fn leader(&self) -> &str {
         self.node.leader()
     }

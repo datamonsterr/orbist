@@ -85,6 +85,7 @@ fn mark_executable(file: &File) -> io::Result<()> {
 }
 
 #[cfg(not(unix))]
+#[allow(clippy::unnecessary_wraps)]
 fn mark_executable(_file: &File) -> io::Result<()> {
     Ok(())
 }

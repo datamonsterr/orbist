@@ -164,6 +164,12 @@ pub struct UpdateState {
 }
 
 impl UpdateState {
+    pub fn needs_manual_recovery(journal: &impl Durable) -> Result<bool, ReplicaError> {
+        Ok(journal::scan::<Self>(journal, &key(""))?
+            .iter()
+            .any(|state| state.phase == Phase::Stranded))
+    }
+
     fn enter(&mut self, phase: Phase) {
         self.phase = phase;
         self.events.push(phase.name().to_owned());

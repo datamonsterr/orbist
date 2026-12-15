@@ -42,3 +42,29 @@ fn a_scheduled_automatic_update_replaces_the_program_and_restarts_it() {
     assert!(lines.iter().any(|line| line == "orbist 0.2.0"), "{lines:?}");
     assert_eq!(fs::read_to_string(&program).unwrap(), new);
 }
+
+#[test]
+fn manual_recovery_blocks_startup_without_a_feed() -> Result<(), Box<dyn std::error::Error>> {
+    use orbist_engine::execution::{Installation, Phase, register_install};
+    use orbist_store::{Change, Scope, Store};
+
+    let directory = tempfile::tempdir()?;
+    let mut journal = Store::open(&directory.path().join("updates.redb"))?;
+    register_install(&mut journal, "desk", Installation::default())?;
+    let mut state = journal
+        .records(Scope::Engine)?
+        .pop()
+        .ok_or("missing installation")?;
+    state.value["phase"] = serde_json::to_value(Phase::Stranded)?;
+    journal.apply(&[Change::Put(state)])?;
+    drop(journal);
+
+    let output = Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
+        .args(["coordinator", "--node", "loopback", "--name", "desk"])
+        .args(["--tailnet", "acme", "--port", "0", "--state"])
+        .arg(directory.path())
+        .output()?;
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("manual recovery"));
+    Ok(())
+}

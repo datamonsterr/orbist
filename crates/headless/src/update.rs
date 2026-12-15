@@ -14,8 +14,8 @@ use std::{
 
 use orbist_engine::execution::{
     FleetPeers, HostError, Installation, MemberStanding, Phase, ReleaseHost, UpdateError,
-    answer_member, check_updates, is_proposal, offer_release, recheck_fleet, recover_update,
-    register_install, roll_fleet, scheduled_check, set_automatic, update_state,
+    UpdateState, answer_member, check_updates, is_proposal, offer_release, recheck_fleet,
+    recover_update, register_install, roll_fleet, scheduled_check, set_automatic, update_state,
 };
 use orbist_fleet::{Caller, ControlState, Coordinator, Follower, Link, ReplicaError};
 use orbist_store::{Store, StoreError};
@@ -38,6 +38,8 @@ pub(crate) enum CheckError {
     Update(#[from] UpdateError),
     #[error(transparent)]
     Journal(#[from] orbist_fleet::ReplicaError),
+    #[error("update requires manual recovery before startup")]
+    ManualRecovery,
     #[error("the release manifest could not be fetched")]
     Unreachable,
     #[error("--update-manifest needs --update-key or ORBIST_UPDATE_KEY")]
@@ -322,6 +324,12 @@ pub(crate) fn configure(
     directory: &Path,
     restart: Restart,
 ) -> Result<Option<Arc<Updater>>, CheckError> {
+    let journal = directory.join("updates.redb");
+    if journal.try_exists().map_err(StoreError::from)?
+        && UpdateState::needs_manual_recovery(&Store::open(&journal)?)?
+    {
+        return Err(CheckError::ManualRecovery);
+    }
     let Some(manifest) = settings.manifest else {
         return Ok(None);
     };
@@ -332,7 +340,7 @@ pub(crate) fn configure(
         installed: settings
             .installed
             .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned()),
-        journal: directory.join("updates.redb"),
+        journal,
         program: env::current_exe().map_err(|_| CheckError::Unreachable)?,
         restart,
         interval: Duration::from_secs(settings.interval.max(1)),

@@ -23,7 +23,7 @@ pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use control::{ControlState, Controlled};
 pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};
 pub use election::{Tick, Watchdog};
-pub use wire::{Follower, Relay, Remote, Reply, Request, route, serve_replica};
+pub use wire::{Caller, Follower, Relay, Remote, Reply, Request, route, serve_replica};
 pub const CONSENT_GATE: &str = "consent-gate";
 pub use device::Device;
 pub use durable::{Durable, Replicated};

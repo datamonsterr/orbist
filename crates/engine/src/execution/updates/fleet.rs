@@ -1,4 +1,5 @@
 use orbist_fleet::Durable;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use super::{
@@ -6,7 +7,7 @@ use super::{
     manifest::release_version, offer_release, save, update_now, verify::verify,
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Proposal {
     pub manifest: String,
     pub version: String,
@@ -23,7 +24,7 @@ pub enum UpdateConsent {
     Declined,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Error, Serialize, Deserialize)]
 pub enum ProposalRefusal {
     #[error("unauthorized coordinator")]
     Coordinator,
@@ -41,7 +42,7 @@ pub enum ProposalRefusal {
     Incomplete,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attestation {
     pub version: String,
     pub channel: ReleaseChannel,

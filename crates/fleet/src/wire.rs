@@ -70,6 +70,7 @@ pub enum Request {
         moving: String,
         projects: Vec<String>,
     },
+    Member(String),
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -80,6 +81,14 @@ pub enum Reply {
     Fenced(Option<FenceReceipt>),
     Accepted(bool),
     Staged(Option<String>),
+    Member(Option<String>),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Caller {
+    pub from: String,
+    pub leader: String,
+    pub generation: u64,
 }
 
 pub trait Follower {
@@ -176,7 +185,12 @@ async fn converse(mut connection: impl Connection, replica: Link, admits: Admits
 }
 
 async fn answer(connection: &mut impl Connection, replica: Link, request: Request) {
-    let answered = tokio::task::spawn_blocking(move || replica.lock().answer(request).ok()).await;
+    let from = connection.peer().device_name.clone();
+    let answered = tokio::task::spawn_blocking(move || match request {
+        Request::Member(body) => Some(Reply::Member(replica.member(from, &body))),
+        request => replica.lock().answer(request).ok(),
+    })
+    .await;
     if let Ok(Some(reply)) = answered
         && let Ok(frame) = serde_json::to_vec(&reply)
     {

@@ -2,6 +2,7 @@ mod fleet;
 mod host;
 mod install;
 mod manifest;
+mod members;
 mod notice;
 mod verify;
 
@@ -18,6 +19,7 @@ pub use install::{
     InstallError, InstallStep, advance, cancel, recover, scheduled_check, update_now,
 };
 pub use manifest::{Artifact, Change, ReleaseChannel, ReleaseManifest, release_version};
+pub use members::{FleetPeers, answer_member};
 pub use notice::{Upgrade, dismiss_whats_new, whats_new};
 pub use verify::Rejection;
 

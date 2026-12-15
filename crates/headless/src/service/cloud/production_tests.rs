@@ -622,6 +622,8 @@ fn two_callers_do_not_share_operation_keys() {
 
 #[test]
 fn restart_in_the_middle_of_an_approval_keeps_the_challenge() {
+    use orbist_mobile::outbox::{Action, Status};
+
     let folder = tempfile::tempdir().unwrap();
     let mut runtime = Runtime::open(folder.path()).unwrap();
     let phone = Id::new(7).unwrap();
@@ -653,9 +655,17 @@ fn restart_in_the_middle_of_an_approval_keeps_the_challenge() {
             .lease(recipient, 1)
             .is_ok()
     );
+    service
+        .cloud
+        .phones
+        .get_mut(&phone)
+        .unwrap()
+        .queue("ask-1", Action::Ask("check".into()))
+        .unwrap();
     drop((home, service));
     let again = Runtime::open(folder.path()).unwrap();
     assert!(again.phones.contains_key(&phone));
+    assert_eq!(again.phones[&phone].status("ask-1"), Some(Status::Pending));
     assert_eq!(
         again.mobile_devices.get(&phone).map(String::as_str),
         Some("phone-1")

@@ -13,6 +13,7 @@ use orbist_protocol::{
 };
 
 pub(crate) const PRINCIPAL: &str = "local";
+pub(crate) const EARLIER_PRINCIPAL: &str = "captain";
 const GLOBAL_NAME: &str = "Global";
 
 const fn status(state: RunState) -> CrewStatus {

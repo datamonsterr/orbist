@@ -17,7 +17,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     settings, tools,
-    view::{self, PRINCIPAL},
+    view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
 pub(crate) enum Report {
@@ -81,6 +81,9 @@ impl Service {
         };
         if let Err(error) = desktop::recover_runs(home, setup) {
             eprintln!("cannot recover the runs: {error}");
+        }
+        if let Err(error) = adopt_selection(home) {
+            eprintln!("cannot carry the selected conversation over: {error}");
         }
         let (views, _) = watch::channel(view::read(home)?);
         let service = Self {
@@ -281,6 +284,19 @@ impl Service {
             )),
             None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
         }
+    }
+}
+
+fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {
+    let failed = |error: ReplicaError| error.to_string();
+    if work::selected(home, PRINCIPAL).map_err(failed)?.is_some() {
+        return Ok(());
+    }
+    match work::selected(home, EARLIER_PRINCIPAL).map_err(failed)? {
+        Some(target) => {
+            work::select(home, PRINCIPAL, target).map_err(|refusal| format!("{refusal:?}"))
+        }
+        None => Ok(()),
     }
 }
 

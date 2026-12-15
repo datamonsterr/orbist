@@ -17,6 +17,7 @@ impl Served {
         let folder = folder.join("home");
         let service = Embedded::start(&folder, programs).expect("a service");
         let home = Home::connect(&folder, &folder).expect("a home in a temporary folder");
+        home.settle();
         Self { home, service }
     }
 
@@ -24,7 +25,9 @@ impl Served {
         &self,
         job: impl FnOnce(&mut Coordinator) -> T + Send + 'static,
     ) -> T {
-        self.service.run(job).expect("the service answers")
+        let done = self.service.run(job).expect("the service answers");
+        self.home.settle();
+        done
     }
 }
 

@@ -234,6 +234,18 @@ pub struct Notice {
     pub text: String,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ServiceNotice {
+    pub text: String,
+    pub retry: bool,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Failure {
+    pub text: String,
+    pub draft: Option<(String, String)>,
+}
+
 pub trait Workspace {
     fn first_mates(&self) -> &[FirstMate];
     fn quotas(&self) -> &[Quota];
@@ -290,6 +302,16 @@ pub trait Workspace {
 
     fn activity(&self, _mate: &str) -> Vec<Event> {
         Vec::new()
+    }
+
+    fn service(&self) -> Option<ServiceNotice> {
+        None
+    }
+
+    fn retry_service(&self) {}
+
+    fn failure(&self) -> Option<Failure> {
+        None
     }
 
     fn pump(&self) -> bool {

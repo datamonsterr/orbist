@@ -43,6 +43,7 @@ fn project(folder: &Path, home: &Home, name: &str) -> String {
     let path = folder.join(name);
     fs::create_dir_all(&path).expect("a project folder");
     home.add_project(&path.to_string_lossy(), &format!("Build {name}"));
+    home.settle();
     let id = home.projects().len();
     format!("project/{id}")
 }
@@ -92,6 +93,7 @@ fn a_typed_ask_is_a_durable_task_in_its_project(cx: &mut TestAppContext) {
         activate(&shell, cx, &notes);
         type_into(cx, "index the field notes");
         press(cx, "enter");
+        first.settle();
         assert_eq!(shell.read_with(cx, Shell::composer_text), "");
         assert_eq!(
             asks(&first, NavigationTarget::Project(ProjectId(1))),
@@ -129,6 +131,7 @@ fn each_first_mate_keeps_its_own_draft_session_and_place(cx: &mut TestAppContext
     cx.run_until_parked();
     assert_eq!(active(&shell, cx), notes);
     assert_eq!(shell.read_with(cx, Shell::composer_text), "half a thought");
+    first.settle();
     let coordinator = first.coordinator();
     let references: std::collections::BTreeSet<String> = [
         NavigationTarget::Global,
@@ -170,6 +173,7 @@ fn a_notice_opens_its_card_and_the_answer_records_the_update_seen(cx: &mut TestA
     click(cx, "Your own answer");
     type_into(cx, "the old one");
     press(cx, "enter");
+    first.settle();
     let decisions = first.decisions();
     assert_eq!(decisions.len(), 1);
     assert_eq!(decisions[0].card, "t1");
@@ -249,17 +253,21 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
         .expect("a rule");
     });
     first.add_secret("DEPLOY_KEY", "sk-never-stored");
+    first.settle();
 
     let integration = first.integrations().remove(0);
     assert_eq!(integration.name, "github");
     assert!(!integration.checked);
     first.set_paused("github", true);
+    first.settle();
     first.set_action("github", "push", false);
+    first.settle();
     let integration = first.integrations().remove(0);
     assert!(integration.paused && !integration.actions[0].on);
 
     assert_eq!(first.runbooks()[0].name, "release");
     first.toggle_runbook("release");
+    first.settle();
     assert!(!first.runbooks()[0].on);
 
     assert_eq!(first.models().levels[0].preferred, "claude-sonnet-5-5");
@@ -269,6 +277,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     let rule = first.rules().remove(0);
     assert_eq!((rule.project.as_str(), rule.state()), ("notes", "Draft"));
     assert!(first.approve(0, &rule.declared()));
+    first.settle();
     assert_eq!(first.rules()[0].state(), "On");
 
     drop(first);
@@ -400,10 +409,12 @@ fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
         ]
     );
     first.approve_proposal(None);
+    first.settle();
     assert_eq!(first.proposal(), None);
     assert_eq!(first.runbooks()[0].name, "release");
     propose("rollback");
     first.dismiss_proposal();
+    first.settle();
     assert_eq!(first.proposal(), None);
     assert_eq!(first.runbooks().len(), 1);
 }
@@ -414,6 +425,7 @@ fn a_trace_lists_the_turns_the_engine_observed() {
     let first = home(folder.path());
     let notes = project(folder.path(), &first, "notes");
     assert!(LiveWorkspace::new(Rc::clone(&first)).ask(&notes, "index the field notes"));
+    first.settle();
     let task = work::tasks(
         &first.coordinator(),
         NavigationTarget::Project(ProjectId(1)),
@@ -583,10 +595,12 @@ fn the_meter_pins_a_login_or_leaves_the_choice_to_orbist(cx: &mut TestAppContext
     click(cx, "Claude quota 75% used");
     assert_seen(cx, &["Auto", "Use the system login"]);
     click(cx, "Use Claude · Claude-team");
+    first.settle();
     assert_eq!(workspace.login_mode("global"), "Pinned:Claude-team");
 
     click(cx, "Claude quota 75% used");
     click(cx, "Auto");
+    first.settle();
     assert_eq!(workspace.login_mode("global"), "Auto");
 }
 

@@ -5,7 +5,7 @@ use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
-use orbist_protocol::{AccountAction, LocalRequest, SettingsChange};
+use orbist_protocol::{AccountAction, LocalRequest, ProjectEdit, RuleEdit};
 use secrecy::SecretString;
 
 use super::Home;
@@ -121,7 +121,7 @@ impl Home {
     fn register(&self, folder: &str, goal: &str) -> anyhow::Result<()> {
         let path = expand(folder).canonicalize()?;
         anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display());
-        self.apply_latest(SettingsChange::AddProject {
+        self.send(&LocalRequest::AddProject {
             folder: path.to_string_lossy().into_owned(),
             goal: goal.to_owned(),
         })
@@ -132,23 +132,18 @@ impl Home {
         let Some(id) = self.listed_projects().get(index).map(|project| project.id) else {
             return Ok(());
         };
-        self.apply(SettingsChange::RemoveProject { id: id.0 })
+        self.send(&LocalRequest::RemoveProject { project: id.0 })
     }
 
-    fn edit_project(&self, index: usize, edit: impl FnOnce(&mut desktop::Settings)) {
-        let Some(mut saved) = self.listed_projects().into_iter().nth(index) else {
+    fn edit_project(&self, index: usize, edit: ProjectEdit) {
+        let Some(id) = self.listed_projects().get(index).map(|project| project.id) else {
             return;
         };
-        edit(&mut saved.settings);
-        report(
-            encoded(&saved.settings).and_then(|settings| {
-                self.apply(SettingsChange::SaveProject {
-                    id: saved.id.0,
-                    settings,
-                })
-            }),
-            "save the project",
-        );
+        let request = LocalRequest::EditProject {
+            project: id.0,
+            edit,
+        };
+        report(self.send(&request), "save the project");
     }
 
     pub(super) fn accounts(&self) -> Vec<desktop::Account> {
@@ -160,15 +155,15 @@ impl Home {
     }
 
     fn select(&self, name: &str, harness: Harness, model: &Model) {
-        let change = encoded(&harness).and_then(|harness| {
-            Ok(SettingsChange::SelectModel {
+        let request = encoded(&harness).and_then(|harness| {
+            Ok(LocalRequest::SelectModel {
                 slot: name.to_owned(),
                 harness,
                 model: encoded(model)?,
             })
         });
         report(
-            change.and_then(|change| self.apply(change)),
+            request.and_then(|request| self.send(&request)),
             "choose the model",
         );
     }
@@ -283,13 +278,12 @@ impl Home {
         report(desktop::rules(&self.coordinator()), "list the rules")
     }
 
-    fn edit_kept(&self, index: usize, edit: impl FnOnce(&mut desktop::Rule)) {
-        let Some(mut rule) = self.kept_rules().into_iter().nth(index) else {
+    fn edit_kept(&self, index: usize, edit: RuleEdit) {
+        let Some(rule) = self.kept_rules().get(index).map(|rule| rule.id) else {
             return;
         };
-        edit(&mut rule);
         report(
-            encoded(&rule).and_then(|rule| self.apply(SettingsChange::SaveRule { rule })),
+            self.send(&LocalRequest::EditRule { rule, edit }),
             "save the rule",
         );
     }
@@ -308,28 +302,26 @@ impl ProjectSource for Home {
     }
 
     fn set_delivery(&self, project: usize, delivery: usize) {
-        self.edit_project(project, |settings| settings.delivery = delivery);
+        self.edit_project(project, ProjectEdit::Delivery(delivery));
     }
 
     fn set_autonomy(&self, project: usize, autonomy: usize) {
-        self.edit_project(project, |settings| settings.autonomy = autonomy);
+        self.edit_project(project, ProjectEdit::Autonomy(autonomy));
     }
 
     fn change_project(&self, project: usize, change: &ProjectChange) {
         match change {
             ProjectChange::Rename(name) => {
-                self.edit_project(project, |settings| name.clone_into(&mut settings.name));
+                self.edit_project(project, ProjectEdit::Name(name.clone()));
             }
-            ProjectChange::Tag(tag) => self.edit_project(project, |settings| {
-                if !settings.tags.contains(tag) {
-                    settings.tags.push(tag.clone());
-                }
-            }),
+            ProjectChange::Tag(tag) => {
+                self.edit_project(project, ProjectEdit::Tag(tag.clone()));
+            }
             ProjectChange::Rigor(rigor) => {
-                self.edit_project(project, |settings| settings.rigor = *rigor);
+                self.edit_project(project, ProjectEdit::Rigor(*rigor));
             }
             ProjectChange::CostLimit(limit) => {
-                self.edit_project(project, |settings| settings.cost_limit = *limit);
+                self.edit_project(project, ProjectEdit::CostLimit(*limit));
             }
             ProjectChange::Remove => report(self.forget(project), "remove the project"),
         }
@@ -435,12 +427,11 @@ impl DeviceSource for Home {
     fn device_action(&self, name: &str, action: DeviceAction) {
         if action == DeviceAction::Remove {
             report(
-                self.api.done(&LocalRequest::Revoke {
+                self.send(&LocalRequest::Revoke {
                     node: name.to_owned(),
                 }),
                 "remove the computer",
             );
-            self.reload();
         }
     }
 
@@ -742,7 +733,7 @@ impl SecretSource for Home {
 
     fn end_access(&self, name: &str) {
         report(
-            self.api.done(&LocalRequest::RemoveSecret {
+            self.send(&LocalRequest::RemoveSecret {
                 name: name.to_owned(),
             }),
             "remove the secret",
@@ -754,7 +745,7 @@ impl SecretSource for Home {
             .borrow_mut()
             .hold(name, SecretString::from(value.to_owned()));
         report(
-            self.api.done(&LocalRequest::SaveSecret {
+            self.send(&LocalRequest::SaveSecret {
                 name: name.to_owned(),
                 use_note: "not in use".to_owned(),
             }),
@@ -800,7 +791,7 @@ impl IntegrationSource for Home {
 
     fn set_paused(&self, name: &str, paused: bool) {
         report(
-            self.api.done(&LocalRequest::EnableIntegration {
+            self.send(&LocalRequest::EnableIntegration {
                 name: name.to_owned(),
                 enabled: !paused,
             }),
@@ -811,7 +802,7 @@ impl IntegrationSource for Home {
     fn set_action(&self, name: &str, action: &str, on: bool) {
         if self.integration(name).is_some() {
             report(
-                self.api.done(&LocalRequest::EnableAction {
+                self.send(&LocalRequest::EnableAction {
                     name: name.to_owned(),
                     action: action.to_owned(),
                     enabled: on,
@@ -825,7 +816,7 @@ impl IntegrationSource for Home {
 
     fn remove_integration(&self, name: &str) {
         report(
-            self.api.done(&LocalRequest::RemoveIntegration {
+            self.send(&LocalRequest::RemoveIntegration {
                 name: name.to_owned(),
             }),
             "remove the integration",
@@ -906,7 +897,7 @@ impl IntelligenceSource for Home {
             AccountChange::FirstMate => AccountAction::FirstMate,
         };
         report(
-            self.api.done(&LocalRequest::ChangeAccount {
+            self.send(&LocalRequest::ChangeAccount {
                 identity: identity.to_owned(),
                 change,
             }),
@@ -934,7 +925,7 @@ impl RunbookSource for Home {
         let books = report(desktop::runbooks(&self.coordinator()), "list the runbooks");
         for book in books.into_iter().filter(|book| book.name == name) {
             report(
-                self.apply_latest(SettingsChange::EnableRunbook {
+                self.send(&LocalRequest::EnableRunbook {
                     project: book.project.0,
                     name: name.to_owned(),
                     enabled: !book.enabled,
@@ -962,7 +953,7 @@ impl RunbookSource for Home {
     fn approve_proposal(&self, wording: Option<&str>) {
         if let Some(proposed) = self.proposed() {
             report(
-                self.apply(SettingsChange::ApproveProposal {
+                self.send(&LocalRequest::ApproveProposal {
                     name: proposed.name,
                     wording: wording.map(str::to_owned),
                 }),
@@ -974,7 +965,7 @@ impl RunbookSource for Home {
     fn dismiss_proposal(&self) {
         if let Some(proposed) = self.proposed() {
             report(
-                self.apply(SettingsChange::DismissProposal {
+                self.send(&LocalRequest::DismissProposal {
                     name: proposed.name,
                 }),
                 "dismiss the proposal",
@@ -1022,47 +1013,43 @@ impl AutomationSource for Home {
             .get(rule)
             .is_some_and(|shown| shown.declared() == declared);
         if matches {
-            self.edit_kept(rule, |kept| kept.approved = Some(declared.to_owned()));
+            self.edit_kept(rule, RuleEdit::Approve(declared.to_owned()));
         }
         matches
     }
 
     fn edit_rule(&self, rule: usize, what: &str) {
-        self.edit_kept(rule, |kept| what.clone_into(&mut kept.what));
+        self.edit_kept(rule, RuleEdit::What(what.to_owned()));
     }
 
     fn save_rule(&self, rule: usize, draft: &RuleDraft) {
-        self.edit_kept(rule, |kept| {
-            kept.when.clone_from(&draft.when);
-            kept.what.clone_from(&draft.what);
-            kept.only_if.clone_from(&draft.only_if);
-            kept.minutes = draft.minutes;
-        });
+        let edit = RuleEdit::Draft {
+            when: draft.when.clone(),
+            what: draft.what.clone(),
+            only_if: draft.only_if.clone(),
+            minutes: draft.minutes,
+        };
+        self.edit_kept(rule, edit);
     }
 
     fn choose_rule(&self, rule: usize, choice: &RuleChoice) {
-        let projects = self.listed_projects();
-        self.edit_kept(rule, |kept| match choice {
-            RuleChoice::Frequency(frequency) => {
-                kept.when = match kept.when.split_once(" at ") {
-                    Some((_, time)) => format!("{frequency} at {time}"),
-                    None => frequency.clone(),
-                };
-            }
-            RuleChoice::Zone(zone) => zone.clone_into(&mut kept.zone),
-            RuleChoice::Project(name) => {
-                kept.project = projects
+        let edit = match choice {
+            RuleChoice::Frequency(frequency) => RuleEdit::Frequency(frequency.clone()),
+            RuleChoice::Zone(zone) => RuleEdit::Zone(zone.clone()),
+            RuleChoice::Project(name) => RuleEdit::Project(
+                self.listed_projects()
                     .iter()
                     .find(|known| known.settings.name == *name)
-                    .map(|known| known.id.0);
-            }
-        });
+                    .map(|known| known.id.0),
+            ),
+        };
+        self.edit_kept(rule, edit);
     }
 
     fn delete_rule(&self, rule: usize) {
         if let Some(kept) = self.kept_rules().get(rule) {
             report(
-                self.apply(SettingsChange::RemoveRule { id: kept.id }),
+                self.send(&LocalRequest::RemoveRule { rule: kept.id }),
                 "delete the rule",
             );
         }
@@ -1093,7 +1080,7 @@ impl AutomationSource for Home {
         let jobs = report(desktop::jobs(&self.coordinator()), "list the processes");
         for job in jobs.into_iter().filter(|job| job.identity.command == name) {
             report(
-                self.apply_latest(SettingsChange::RemoveJob {
+                self.send(&LocalRequest::RemoveJob {
                     scope: job.scope,
                     pid: job.pid,
                 }),

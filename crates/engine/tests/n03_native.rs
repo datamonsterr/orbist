@@ -128,16 +128,17 @@ fn drive_recorded_claude_turn() -> Result<(), DriveError> {
 
 #[test]
 fn launch_antigravity_with_private_file_storage() {
-    let launch = native_launch(Harness::Antigravity, Path::new("/roots/c"));
+    let root = Path::new("/roots/c");
+    let launch = native_launch(Harness::Antigravity, root);
     let launch = launch.as_ref();
     assert_eq!(launch.map(|launch| launch.program), Some("agy"));
     assert_eq!(
         launch.map(|launch| launch.arguments.clone()),
-        Some(
-            ["acp", "--gemini_dir", "/roots/c/.gemini"]
-                .map(str::to_owned)
-                .to_vec()
-        )
+        Some(vec![
+            "acp".to_owned(),
+            "--gemini_dir".to_owned(),
+            root.join(".gemini").display().to_string(),
+        ])
     );
     assert_eq!(
         launch.map(|launch| launch.environment.clone()),

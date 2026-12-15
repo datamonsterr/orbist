@@ -188,14 +188,14 @@ mod tests {
     #[test]
     fn a_service_that_cannot_start_says_why() {
         let folder = tempfile::tempdir().unwrap();
-        std::fs::create_dir(folder.path().join("orbist.redb")).unwrap();
+        std::fs::write(folder.path().join("orbist.redb"), b"invalid database").unwrap();
         let refused = Embedded::start(folder.path(), Programs::none())
             .err()
             .unwrap()
             .to_string();
         assert!(
             refused.starts_with("the embedded service did not start: ")
-                && refused.contains("regular file"),
+                && refused.contains("Not a redb database: magic number mismatch"),
             "{refused}"
         );
     }

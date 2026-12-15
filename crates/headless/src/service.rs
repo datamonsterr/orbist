@@ -1,13 +1,12 @@
 use std::{
     collections::HashMap,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
         mpsc::{Sender, channel},
     },
     thread,
-    time::{SystemTime, UNIX_EPOCH},
 };
 
 use orbist_domain::tasks::TaskId;
@@ -23,6 +22,7 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
+    phone::{self, Door},
     settings,
     staged::Batch,
     tools,
@@ -79,6 +79,7 @@ pub(crate) struct Service {
     waiting: HashMap<String, Vec<Waiter>>,
     stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
+    door: Option<Door>,
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -120,8 +121,17 @@ impl Service {
             waiting: HashMap::new(),
             stops: HashMap::new(),
             views,
+            door: None,
         };
         Ok((service, received))
+    }
+
+    pub(crate) fn open_door(&mut self, door: Door) {
+        self.door = Some(door);
+    }
+
+    pub(crate) fn directory(&self) -> &Path {
+        &self.data
     }
 
     pub(crate) fn views(&self) -> watch::Receiver<LocalView> {
@@ -329,6 +339,14 @@ impl Service {
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            LocalRequest::InvitePhone => match &self.door {
+                Some(door) => phone::invite(home, door).map_or_else(
+                    |error| refused(&error),
+                    |link| LocalReply::Output(json!({ "link": link })),
+                ),
+                None => refused(&"the phone listener is off"),
+            },
+            LocalRequest::RemovePhone { device } => done(phone::remove(home, &device)),
             LocalRequest::ChooseLogin { agent, mode } => {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
@@ -422,20 +440,11 @@ fn submit(home: &mut Coordinator, command: &Command) -> LocalReply {
 
 fn steer(home: &mut Coordinator, task: &str, message: &str) -> LocalReply {
     let captain = home.identity().clone();
-    let now = u64::try_from(
-        SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .unwrap_or_default()
-            .as_millis(),
-    )
-    .unwrap_or(u64::MAX);
-    done(work::steer(
-        home,
-        &captain,
-        &TaskId(task.to_owned()),
-        now,
-        message,
-    ))
+    let task = TaskId(task.to_owned());
+    match work::generation(home, &task) {
+        Ok(generation) => done(work::steer(home, &captain, &task, generation, message)),
+        Err(error) => refused(&error),
+    }
 }
 
 fn retry(home: &mut Coordinator, task: &str) -> LocalReply {

@@ -1,5 +1,6 @@
 use std::{
     env, io,
+    net::SocketAddr,
     path::Path,
     sync::Arc,
     time::{Duration, SystemTime, UNIX_EPOCH},
@@ -25,6 +26,7 @@ use crate::{
     local,
     loopback::LoopbackNode,
     mcp,
+    phone::{self, Whois},
     service::Service,
     staged::{Batch, Staged},
     state::{self, StateError},
@@ -149,6 +151,8 @@ pub(crate) async fn run(
     let agents = Agents {
         programs,
         actions: actions(service_prefix, &directory)?,
+        phone: node.phone_listen,
+        whois: None,
     };
     let port = node.port.unwrap_or(default_port);
     match node.kind {
@@ -206,6 +210,10 @@ where
     <TailscaleTransport<N> as Transport>::Connection: 'static,
 {
     let transport = Arc::new(transport);
+    let agents = Agents {
+        whois: Some(whois(Arc::clone(&transport))),
+        ..agents
+    };
     match task {
         Task::Coordinate {
             offers,
@@ -239,6 +247,16 @@ where
             .await
         }
     }
+}
+
+fn whois<N: TailnetNode + 'static>(transport: Arc<TailscaleTransport<N>>) -> Whois {
+    Arc::new(move |address| {
+        let transport = Arc::clone(&transport);
+        Box::pin(async move {
+            let found = transport.node().whois(address).await.ok();
+            found.map(|peer| peer.node_key.0)
+        })
+    })
 }
 
 fn restore<T: Transport>(
@@ -553,6 +571,8 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
 struct Agents {
     programs: Programs,
     actions: ToolServer,
+    phone: Option<SocketAddr>,
+    whois: Option<Whois>,
 }
 
 struct Home<'a> {
@@ -595,6 +615,16 @@ async fn coordinate<T: Transport>(
         batch,
     )?;
     let mut calls = local::listen(directory, service.views())?;
+    let mut phones = match agents.phone.zip(agents.whois) {
+        Some((address, whois)) => {
+            let views = service.views();
+            let started = phone::start(directory, address, views, whois, None).await?;
+            println!("phones {}", started.door.address);
+            service.open_door(started.door);
+            Some(started.jobs)
+        }
+        None => None,
+    };
     println!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
@@ -611,6 +641,10 @@ async fn coordinate<T: Transport>(
                     }
                     Err(error) => eprintln!("{error}"),
                 }
+            }
+            Some(job) = phone::next(&mut phones) => {
+                job(&mut coordinator, &mut service);
+                service.advance(&mut coordinator);
             }
             Some((request, reply)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {

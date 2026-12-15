@@ -71,6 +71,8 @@ pub(crate) struct NodeArgs {
     pub state: Option<PathBuf>,
     #[arg(long)]
     pub port: Option<u16>,
+    #[arg(long, value_name = "ADDRESS")]
+    pub phone_listen: Option<SocketAddr>,
     #[arg(long)]
     pub name: Option<String>,
     #[arg(long, required_if_eq("kind", "loopback"))]

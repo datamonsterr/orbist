@@ -20,7 +20,7 @@ const QUEUE: usize = 16;
 
 pub(crate) type Call = (LocalRequest, oneshot::Sender<LocalReply>);
 
-async fn write<T: serde::Serialize>(
+pub(crate) async fn write<T: serde::Serialize>(
     stream: &mut (impl AsyncWrite + Unpin),
     message: &T,
 ) -> io::Result<()> {
@@ -33,8 +33,15 @@ async fn write<T: serde::Serialize>(
 async fn read<T: serde::de::DeserializeOwned>(
     stream: &mut (impl AsyncRead + Unpin),
 ) -> io::Result<T> {
+    read_within(stream, LIMIT).await
+}
+
+pub(crate) async fn read_within<T: serde::de::DeserializeOwned>(
+    stream: &mut (impl AsyncRead + Unpin),
+    limit: usize,
+) -> io::Result<T> {
     let length = usize::try_from(stream.read_u32().await?).map_err(io::Error::other)?;
-    if length > LIMIT {
+    if length > limit {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
     let mut frame = vec![0; length];

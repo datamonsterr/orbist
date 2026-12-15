@@ -2,12 +2,13 @@ mod args;
 mod local;
 mod loopback;
 mod mcp;
+mod phone;
 mod run;
 mod service;
 mod settings;
 mod staged;
 mod state;
-#[cfg(feature = "testing")]
+#[cfg(any(test, feature = "testing"))]
 pub mod testing;
 mod tools;
 mod update;

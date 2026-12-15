@@ -307,7 +307,18 @@ pub async fn relay(
     delivered: impl FnMut(&Delivery<'_>) + Send,
 ) -> Result<i32> {
     let (program, arguments) = argv.split_first().context("missing MCP command")?;
-    let mut child = Command::new(program)
+    let mut command = Command::new(program);
+    command.env_clear();
+    for name in orbist_engine::execution::NativeLaunch::operational_env()
+        .iter()
+        .chain(orbist_engine::execution::NativeLaunch::system_home_env())
+        .chain(["PATH"].iter())
+    {
+        if let Some(value) = std::env::var_os(name) {
+            command.env(name, value);
+        }
+    }
+    let mut child = command
         .args(arguments)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())

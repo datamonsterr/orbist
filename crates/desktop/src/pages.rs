@@ -24,6 +24,9 @@ pub enum SettingsTab {
     Integrations,
     Secrets,
     Devices,
+    PersonalCloud,
+    DeviceHealth(usize),
+    MachineSetup(usize),
     Observe,
 }
 
@@ -31,6 +34,7 @@ impl SettingsTab {
     #[must_use]
     pub const fn group(self) -> Self {
         match self {
+            Self::PersonalCloud | Self::DeviceHealth(_) | Self::MachineSetup(_) => Self::Devices,
             Self::ProjectPage(_) => Self::Projects,
             Self::Models | Self::Routing | Self::Limits => Self::Intelligence,
             Self::AutomationRule(_) => Self::Automation,
@@ -55,6 +59,7 @@ pub enum Flag {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intent {
     Open(SettingsTab),
+    Cloud(crate::cloud::Action),
     Theme(usize),
     CardSize(usize),
     NextFont(usize),
@@ -145,6 +150,7 @@ pub enum Intent {
 #[derive(Clone, Debug)]
 pub struct PageState {
     pub tab: SettingsTab,
+    pub cloud: crate::cloud::State,
     pub period: u16,
     pub shown_command: Option<String>,
     pub shown_actions: Option<String>,
@@ -175,6 +181,7 @@ impl Default for PageState {
     fn default() -> Self {
         Self {
             tab: SettingsTab::General,
+            cloud: crate::cloud::State::default(),
             period: 30,
             shown_command: None,
             shown_actions: None,
@@ -366,7 +373,9 @@ fn toggle_menu(intent: &Intent, state: &mut PageState) {
 pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageState) -> Effect {
     toggle_menu(intent, state);
     match intent {
+        Intent::Cloud(action) => state.cloud.apply(action, sources),
         Intent::Open(tab) => {
+            state.cloud.open(*tab, sources);
             state.tab = *tab;
             state.rule = RuleView::default();
         }

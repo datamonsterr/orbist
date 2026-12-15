@@ -166,6 +166,14 @@ pub struct PhoneInvite {
 }
 
 pub trait DeviceSource {
+    fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView>;
+    fn cloud_request(
+        &self,
+        request: orbist_protocol::LocalRequest,
+    ) -> Result<orbist_protocol::LocalReply, String>;
+    fn cloud_details(&self) -> crate::cloud::Details {
+        crate::cloud::Details::default()
+    }
     fn devices(&self) -> DeviceBoard;
     fn set_preset(&self, preset: Workload);
     fn set_enrollment(&self, enrollment: Option<Enrollment>);

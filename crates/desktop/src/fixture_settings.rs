@@ -17,6 +17,8 @@ use crate::sources::{
 };
 
 pub struct FixtureSettings {
+    pub(crate) cloud: RefCell<orbist_protocol::cloud::CloudView>,
+    pub(crate) reference: bool,
     appearance: RefCell<Appearance>,
     voice: RefCell<Voice>,
     projects: RefCell<Vec<ProjectSettings>>,
@@ -564,6 +566,8 @@ impl Default for FixtureSettings {
                 )),
             ]),
             devices: RefCell::new(devices()),
+            cloud: RefCell::new(crate::fixture_cloud::sample()),
+            reference: false,
             models: RefCell::new(models()),
             intelligence: RefCell::new(intelligence()),
             secrets: RefCell::new(SecretBoard {
@@ -660,6 +664,18 @@ impl ProjectSource for FixtureSettings {
 }
 
 impl DeviceSource for FixtureSettings {
+    fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView> {
+        Some(self.cloud.borrow().clone())
+    }
+    fn cloud_request(
+        &self,
+        request: orbist_protocol::LocalRequest,
+    ) -> Result<orbist_protocol::LocalReply, String> {
+        crate::fixture_cloud::request(&mut self.cloud.borrow_mut(), request)
+    }
+    fn cloud_details(&self) -> crate::cloud::Details {
+        crate::fixture_cloud::details(self.reference)
+    }
     fn decide_desktop(&self, request: &orbist_protocol::DesktopRequest, _: bool) {
         self.devices
             .borrow_mut()

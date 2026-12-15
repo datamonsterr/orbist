@@ -227,19 +227,52 @@ pub fn discovery(
     line: &str,
 ) -> Option<String> {
     let mut sessions = crate::proxy_service::Proxies::default();
-    sessions.handle(home, actions, &launch)?;
+    sessions.handle(home, actions, std::path::Path::new("."), &launch)?;
     launch.event = "policy".into();
-    match sessions.handle(home, actions, &launch)? {
+    match sessions.handle(home, actions, std::path::Path::new("."), &launch)? {
         orbist_protocol::LocalReply::Done => Some(line.into()),
         orbist_protocol::LocalReply::Output(value) => {
             let policy = serde_json::from_value(value).ok()?;
             Some(
-                crate::proxy::reduce(line, &serde_json::from_str(line).ok()?, &policy)
+                crate::proxy::reduce(line, &serde_json::from_str(line).ok()?, &policy, "")
                     .unwrap_or_else(|| line.into()),
             )
         }
         _ => None,
     }
+}
+
+pub fn proxy(
+    home: &mut Coordinator,
+    actions: &orbist_engine::execution::ToolServer,
+    data: &std::path::Path,
+    mut launch: orbist_system1::HookEvent,
+    events: &[(&str, &str, serde_json::Value)],
+) -> Vec<Option<orbist_protocol::LocalReply>> {
+    let mut sessions = crate::proxy_service::Proxies::default();
+    let mut replies = Vec::new();
+    if sessions.handle(home, actions, data, &launch).is_none() {
+        return replies;
+    }
+    launch.event = "policy".into();
+    sessions.handle(home, actions, data, &launch);
+    for (event, operation, payload) in events {
+        launch.event = (*event).into();
+        launch.operation = (*operation).into();
+        launch.payload.clone_from(payload);
+        replies.push(sessions.handle(home, actions, data, &launch));
+    }
+    replies
+}
+
+pub fn requery(
+    home: &mut Coordinator,
+    data: &std::path::Path,
+    handle: &orbist_system1::Handle,
+    offset: u64,
+    limit: u32,
+) -> orbist_protocol::LocalReply {
+    crate::system1::requery(home, data, handle, offset, limit)
 }
 
 #[cfg(test)]

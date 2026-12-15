@@ -6189,6 +6189,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "base16ct",
  "base64 0.22.1",
  "clap",
  "flate2",

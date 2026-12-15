@@ -7,7 +7,7 @@ use std::{
 };
 
 use anyhow::{Context, Result, ensure};
-use orbist_system1::{PrunePolicy, Savings, Tool, prune, savings};
+use orbist_system1::{PrunePolicy, Tool, prune, relevance};
 use serde::Deserialize;
 use serde_json::{Value, value::RawValue};
 use tokio::{
@@ -47,11 +47,38 @@ fn parse(line: &str) -> Result<Value> {
     Ok(msg)
 }
 
+const CONTEXT: usize = 4096;
+
 #[derive(Default)]
 struct Session {
     lists: HashSet<String>,
+    calls: HashSet<String>,
     called: HashSet<String>,
+    context: String,
     disabled: bool,
+}
+
+enum Reply {
+    List {
+        id: String,
+        called: Vec<String>,
+        context: String,
+    },
+    Call {
+        id: String,
+    },
+}
+
+fn leaves(value: &Value, out: &mut String) {
+    match value {
+        Value::String(text) => {
+            out.push(' ');
+            out.push_str(text);
+        }
+        Value::Array(items) => items.iter().for_each(|v| leaves(v, out)),
+        Value::Object(map) => map.values().for_each(|v| leaves(v, out)),
+        _ => {}
+    }
 }
 
 impl Session {
@@ -65,6 +92,18 @@ impl Session {
                 let Some(name) = msg["params"]["name"].as_str() else {
                     return;
                 };
+                if !msg["id"].is_null() && self.calls.len() < 4096 {
+                    self.calls.insert(msg["id"].to_string());
+                }
+                let mut text = String::from(name);
+                leaves(&msg["params"]["arguments"], &mut text);
+                let room = CONTEXT.saturating_sub(self.context.len());
+                let end = (0..=room.min(text.len()))
+                    .rev()
+                    .find(|&i| text.is_char_boundary(i))
+                    .unwrap_or(0);
+                self.context.push(' ');
+                self.context.push_str(&text[..end]);
                 (&mut self.called, name.to_owned())
             }
             _ => return,
@@ -77,18 +116,23 @@ impl Session {
         }
     }
 
-    fn response(&mut self, msg: &Value) -> Option<(String, Vec<String>)> {
+    fn response(&mut self, msg: &Value) -> Option<Reply> {
         if msg["method"] == "notifications/tools/list_changed" {
             self.lists.clear();
         }
-        if msg.get("method").is_some() || self.lists.is_empty() {
+        if msg.get("method").is_some() {
             return None;
         }
         let id = msg["id"].to_string();
-        if !self.lists.remove(&id) || !msg["result"]["tools"].is_array() {
-            return None;
+        if self.lists.remove(&id) && msg["result"]["tools"].is_array() {
+            return Some(Reply::List {
+                id,
+                called: self.called.iter().cloned().collect(),
+                context: self.context.clone(),
+            });
         }
-        Some((id, self.called.iter().cloned().collect()))
+        (self.calls.remove(&id) && msg["result"]["content"].is_array())
+            .then_some(Reply::Call { id })
     }
 }
 
@@ -104,7 +148,12 @@ struct Definitions<'a> {
     tools: &'a RawValue,
 }
 
-pub(crate) fn reduce(line: &str, msg: &Value, policy: &PrunePolicy) -> Option<String> {
+pub(crate) fn reduce(
+    line: &str,
+    msg: &Value,
+    policy: &PrunePolicy,
+    context: &str,
+) -> Option<String> {
     let page: Page = serde_json::from_str(line).ok()?;
     let array = page.result.tools.get();
     let raw: Vec<&RawValue> = serde_json::from_str(array).ok()?;
@@ -113,10 +162,15 @@ pub(crate) fn reduce(line: &str, msg: &Value, policy: &PrunePolicy) -> Option<St
         .iter()
         .zip(&raw)
         .map(|(tool, bytes)| {
+            let name = tool["name"].as_str()?;
             Some(Tool {
-                name: tool["name"].as_str()?.to_owned(),
+                name: name.to_owned(),
                 schema_bytes: bytes.get().len().try_into().ok()?,
-                relevance: 0,
+                relevance: relevance(
+                    context,
+                    name,
+                    tool["description"].as_str().unwrap_or_default(),
+                ),
             })
         })
         .collect::<Option<Vec<_>>>()?;
@@ -160,11 +214,50 @@ async fn requests(mut stdin: ChildStdin, session: &Mutex<Session>) -> Result<()>
     Ok(())
 }
 
+pub struct Delivery<'a> {
+    pub id: &'a str,
+    pub original: &'a str,
+    pub called: &'a [String],
+    pub context: &'a str,
+}
+
+fn compact_call(
+    msg: &Value,
+    id: &str,
+    results: &mut impl FnMut(&str, &str) -> Option<String>,
+) -> Option<String> {
+    let result = msg["result"].as_object()?;
+    if result.get("isError").is_some_and(|e| e != false) || result.contains_key("structuredContent")
+    {
+        return None;
+    }
+    let mut out = msg.clone();
+    let mut changed = false;
+    for (index, item) in out["result"]["content"]
+        .as_array_mut()?
+        .iter_mut()
+        .enumerate()
+    {
+        if item["type"] != "text" {
+            continue;
+        }
+        let Some(text) = item["text"].as_str() else {
+            continue;
+        };
+        if let Some(reduced) = results(&format!("{id}/{index}"), text) {
+            item["text"] = Value::String(reduced);
+            changed = true;
+        }
+    }
+    changed.then(|| format!("{out}\n"))
+}
+
 async fn responses(
     stdout: ChildStdout,
     session: &Mutex<Session>,
     mut policy: impl FnMut() -> Option<PrunePolicy>,
-    mut delivered: impl FnMut(&str, Savings),
+    mut results: impl FnMut(&str, &str) -> Option<String>,
+    mut delivered: impl FnMut(&Delivery<'_>),
 ) -> Result<()> {
     let mut input = BufReader::new(stdout);
     let mut output = tokio::io::stdout();
@@ -174,25 +267,35 @@ async fn responses(
             return Ok(());
         }
         let msg = parse(&line)?;
-        let page = session.lock().await.response(&msg);
-        let replacement = page.and_then(|(id, called)| {
-            let mut p = policy()?;
-            p.called.extend(called);
-            Some((id, reduce(&line, &msg, &p)?))
-        });
-        let text = replacement
-            .as_ref()
-            .map_or(line.as_str(), |(_, out)| out.as_str());
+        let reply = session.lock().await.response(&msg);
+        let mut listed = None;
+        let mut replacement = None;
+        match reply {
+            Some(Reply::List {
+                id,
+                mut called,
+                context,
+            }) => {
+                if let Some(mut p) = policy() {
+                    called.extend(p.called.drain(..));
+                    p.called = called.clone();
+                    replacement = reduce(&line, &msg, &p, &context);
+                    listed = Some((id, called, context));
+                }
+            }
+            Some(Reply::Call { id }) => replacement = compact_call(&msg, &id, &mut results),
+            None => {}
+        }
+        let text = replacement.as_deref().unwrap_or(line.as_str());
         output.write_all(text.as_bytes()).await?;
         output.flush().await?;
-        if let Some((id, out)) = replacement {
-            delivered(
-                &id,
-                savings(
-                    line.trim_end_matches(['\r', '\n']),
-                    out.trim_end_matches(['\r', '\n']),
-                ),
-            );
+        if let (Some(_), Some((id, called, context))) = (replacement, listed) {
+            delivered(&Delivery {
+                id: &id,
+                original: line.trim_end_matches(['\r', '\n']),
+                called: &called,
+                context: &context,
+            });
         }
     }
 }
@@ -200,7 +303,8 @@ async fn responses(
 pub async fn relay(
     argv: &[OsString],
     policy: impl FnMut() -> Option<PrunePolicy> + Send,
-    delivered: impl FnMut(&str, Savings) + Send,
+    results: impl FnMut(&str, &str) -> Option<String> + Send,
+    delivered: impl FnMut(&Delivery<'_>) + Send,
 ) -> Result<i32> {
     let (program, arguments) = argv.split_first().context("missing MCP command")?;
     let mut child = Command::new(program)
@@ -214,7 +318,7 @@ pub async fn relay(
     let result: Result<_> = async {
         let stdin = child.stdin.take().context("missing child stdin")?;
         let stdout = child.stdout.take().context("missing child stdout")?;
-        let output = responses(stdout, &session, policy, delivered);
+        let output = responses(stdout, &session, policy, results, delivered);
         tokio::pin!(output);
         tokio::select! {
             sent = requests(stdin, &session) => {

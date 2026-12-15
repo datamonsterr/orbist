@@ -186,7 +186,7 @@ fn standalone(
     harness: &str,
     directory: &Path,
 ) -> Option<Bound> {
-    if !matches!(harness, "claude" | "codex" | "opencode")
+    if !matches!(harness, "claude" | "codex" | "opencode" | "mcp")
         || [session, operation]
             .iter()
             .any(|id| id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control))
@@ -398,6 +398,75 @@ fn replace(
     Some(HookResult::Replace(result))
 }
 
+pub(crate) fn compact_text(
+    home: &mut Coordinator,
+    data: &Path,
+    directory: &Path,
+    session: &str,
+    operation: &str,
+    text: &str,
+    base: &execution::Operation,
+) -> Option<String> {
+    let b = standalone(home, session, operation, "mcp", directory)?;
+    let config = &b.snapshot.effective;
+    if !config.compress || text.len() <= config.limits.output_bytes as usize {
+        return None;
+    }
+    let now = view::millis();
+    let key = spill::device_key(&DeviceVault::new(data), true).ok()?;
+    let root = data.join("system1-spills");
+    let mut store = Spills::new(
+        &root,
+        key,
+        b.owner.clone(),
+        now,
+        now.saturating_add(RETENTION),
+        QUOTA,
+    );
+    let original = Output {
+        stdout: text.as_bytes().to_vec(),
+        stderr: Vec::new(),
+        exit: None,
+    };
+    let event = HookEvent {
+        harness: "mcp".into(),
+        event: "result".into(),
+        session: session.into(),
+        operation: operation.into(),
+        cwd: directory.to_str()?.into(),
+        payload: Value::Null,
+    };
+    let spans = with_chain(home, &b.session(data, &event), |chain| {
+        chain.extraction(&original)
+    })
+    .flatten();
+    let (reduced, handle) = spill::compact(
+        &mut store,
+        &original,
+        config.limits.output_bytes,
+        spans.as_deref(),
+    );
+    handle?;
+    let delivered = format!(
+        "{}{}",
+        String::from_utf8(reduced.stdout).ok()?,
+        String::from_utf8(reduced.stderr).ok()?
+    );
+    let op = execution::Operation {
+        operation: operation.to_owned(),
+        timestamp: now,
+        revision: b.owner.revision,
+        ..base.clone()
+    };
+    let receipt = execution::System1Receipt::Delivery {
+        features: vec!["compress".into()],
+        estimator: "utf8-v1".into(),
+        savings: orbist_system1::savings(text, &delivered),
+    };
+    execution::record_system1(&mut Journal(home), &op, &receipt).ok()?;
+    Some(delivered)
+}
+
 pub(crate) fn delivery_key(event: &HookEvent, result: &HookResult) -> Option<String> {
     Some(orbist_engine::work::spec_digest(
         &serde_json::to_string(&(event, result)).ok()?,
@@ -508,10 +577,12 @@ fn read_page(
             .into_iter()
             .find(|p| p.id.0.to_string() == owner.project)?
             .folder;
-        ["claude", "opencode"].into_iter().find_map(|harness| {
-            standalone(home, &owner.session, &owner.operation, harness, &directory)
-                .filter(|b| b.owner == owner)
-        })
+        ["claude", "opencode", "mcp"]
+            .into_iter()
+            .find_map(|harness| {
+                standalone(home, &owner.session, &owner.operation, harness, &directory)
+                    .filter(|b| b.owner == owner)
+            })
     })?;
     if b.owner != owner || !b.snapshot.effective.compress {
         return None;

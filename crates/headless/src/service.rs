@@ -312,7 +312,7 @@ impl Service {
         let answered = match request {
             LocalRequest::System1Hook { event } if event.harness == "mcp" => self
                 .proxies
-                .handle(home, &self.actions, &event)
+                .handle(home, &self.actions, &self.data, &event)
                 .unwrap_or_else(|| refused(&"MCP launch unavailable")),
             LocalRequest::System1Hook { event } => self.deliveries.hook(home, &self.data, &event),
             LocalRequest::RequerySystem1 {

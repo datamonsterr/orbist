@@ -28,6 +28,17 @@ pub enum LocalRequest {
     Retry {
         task: String,
     },
+    Stop {
+        task: String,
+    },
+    Steer {
+        task: String,
+        message: String,
+    },
+    InvitePhone,
+    RemovePhone {
+        device: String,
+    },
     ChooseLogin {
         agent: String,
         mode: String,

@@ -1,5 +1,6 @@
 use std::{
     path::{Path, PathBuf},
+    sync::{Arc, atomic::AtomicBool},
     time::{SystemTime, UNIX_EPOCH},
 };
 
@@ -91,9 +92,15 @@ pub struct Order {
     resume: Option<String>,
     prompt: String,
     servers: Vec<Value>,
+    stop: Arc<AtomicBool>,
 }
 
 impl Order {
+    #[must_use]
+    pub fn stop_switch(&self) -> Arc<AtomicBool> {
+        Arc::clone(&self.stop)
+    }
+
     pub fn serve_actions(&mut self, server: &ToolServer) {
         self.launch.serve(self.harness, server);
         if self.harness == Harness::Antigravity {
@@ -390,11 +397,13 @@ fn prepare(
         } else {
             task.input
         },
+        stop: Arc::default(),
     }))
 }
 
 pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
     let mut process = Process::spawn(&order.launch, &order.programs, &order.directory)?;
+    process.stop_on(order.stop_switch());
     let opening = Opening {
         resume: order.resume.as_deref(),
         instructions: order.instructions.as_deref(),

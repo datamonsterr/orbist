@@ -9,48 +9,85 @@ description: >
 
 # Multi-Device Test Skill (`multidevice-test`)
 
-Run deterministic multi-device test rounds against one Orbist branch or PR,
-triage product and UX findings with agent judgment, file GitHub sub-issues,
-dispatch bounded fix agents, and rerun only failed journeys.
+Run multi-device test rounds + first-time-user exploratory sessions against one
+Orbist branch or PR, triage findings with SO subagents, file evidence-backed
+GitHub issues, dispatch bounded fix agents, and rerun failed journeys.
 
-## Division of Labor
+## Autopilot (Default Flow)
 
-| Step | Owner | Mechanism |
-| --- | --- | --- |
-| Preflight, build, reset, init, serve, install, journey execution, budgets, log collection | **Deterministic scripts** | `scripts/run-round`, `scripts/preflight`, `scripts/hosts/*` |
-| Failure triage, root-cause reading, fix proposal, spec ambiguity (`needs-decision`) | **Agent judgment** | `scripts/triage-prompt.md` + target source inspection |
-| Desktop UI/UX review against GPUI redesign | **Agent judgment** | `scripts/ux-review.md` + `design/gpui-redesign/design.md` |
-| GitHub parent/round/bug/ux sub-issues, dedupe, redaction, PR summary comment | **Deterministic scripts** | `scripts/report` |
-| Fix agent dispatch (SO, max 2 concurrent, stacked PR onto tested branch) | **Agent judgment** | SO (`spawn_agent`), excluding `needs-decision` |
-| Rerun failed journeys & learnings log update | **Script + Agent** | `scripts/run-round --rerun-failed <ROUND_DIR>`, `NOTES.md` |
+Contact the human **only** for: (a) missing required items in `scripts/doctor`,
+(b) `needs_human` journeys, and (c) `needs-decision` findings.
 
-## The Loop
+1. **Doctor (one-time auth/setup check)**:
+   ```bash
+   .agents/skills/multidevice-test/scripts/doctor
+   ```
+   Verifies `tophost` (`agent@dat-1`) sudo, `dat-home` sudo, Tailscale operator,
+   `TS_AUTHKEY`, `gh auth`, and optional `adb` / screenshot tools. If any required
+   item fails, print the checklist fixes once and stop.
 
-1. **Preflight & Run** — Execute one command:
+2. **Run Scripted Round**:
    ```bash
    .agents/skills/multidevice-test/scripts/run-round --pr <N>
-   # or --branch <B> [--tier containers|real|both] [--partial] [--only J01,J02] [--dry-run]
+   # or --branch <B> [--tier containers|real|both] [--partial] [--only J01,J01b] [--dry-run]
    ```
-   - `run-round` creates a worktree of the target in `state/worktrees/`, builds with `heavy cargo build --release`, and runs `scripts/preflight` (recursively discovering `--help` subcommands and parsing `docs/acceptance.md`).
-   - **Hard stop**: aborts unless multi-device cases (`I07, N02, N03, N05, N06, N08, N10, N11, N12`) are implemented, unless `--partial` is passed.
-   - **Reset → Init → Install**: calls `scripts/hosts/reset`, `hosts/init`, `hosts/serve-release`, `hosts/install` (or `--scp` for fast reruns). If any `hosts/*` script is absent, marks the step `blocked: tooling`.
-   - **Journeys**: runs container tier first (all 3 coordinator rotations, 45 min budget); runs real tier only after containers pass (rotates coordinator 1/round, 90 min budget; batches `needs_human` steps at the end with 30 min wait, reporting unanswered ones `blocked`). Counts distinct journey, step and normalized reason combinations toward the 15-bug cap. Stops rotations with `infra_error` if all journeys hit the same first-step failure.
-   - Outputs `state/rounds/<ts>/round.json` and `state/rounds/<ts>/report.md`.
+   - `hosts/init containers` starts cluster nodes (`c1..c3`) plus pristine stock
+     install containers (`s1` = `debian:12-slim`, `s2` = `ubuntu:22.04`, curl +
+     ca-certificates only) exercised by `J01b`.
+   - Outputs `state/rounds/<ts>/round.json` and `state/rounds/<ts>/evidence/`.
 
-2. **Observe & Triage (Agent Judgment)** — Review `finding_candidates` for an install compatibility issue when GLIBC prevents execution. For every `fail` journey in `round.json`, inspect `state/rounds/<ts>/evidence/` and the target worktree using `scripts/triage-prompt.md`. For `J12` screenshots/snapshots, run `scripts/ux-review.md` against `design/gpui-redesign/design.md`. Append structured findings (`kind`, `case`, `journey_id`, `title`, `what_was_tested`, `repro`, `evidence`, `root_cause`, `proposed_fix`, `verify`, `needs_decision`) to `round.json`.
-   Set `"failure_class": "product"` on a confirmed product finding to file it even when the journey is classified as infra.
+3. **Explorer + Triage in Parallel (SO `spawn_agent`)**:
+   - **Explorers** (one per goal, e.g. `connect-three`, `run-remote-task`,
+     `offline-visibility`, `revoke-rejoin`):
+     1. Prepare each user-only workspace (README + site docs + `--help`, zero source paths):
+        ```bash
+        .agents/skills/multidevice-test/scripts/explore --goal <GOAL> --round-dir state/rounds/<ts>
+        ```
+     2. Spawn a read-only/explorer SO subagent (`spawn_agent`, cheap/fast model)
+        with the prompt template in `scripts/explorer-prompt.md`. Every host
+        command goes through `bin/run-on` (records redacted `transcript.jsonl`)
+        and screenshots go through `bin/screenshot` (`hosts/screenshot`).
+   - **Triage** (one per unique failed fingerprint in `round.json`):
+     Spawn a read-only SO subagent (`spawn_agent`, cheap/fast model) with the
+     prompt template in `scripts/triage-prompt.md`, writing to
+     `state/rounds/<ts>/triage/<fp>.json`.
+   - **UX Review**: For `J12` + explorer screenshots, apply `scripts/ux-review.md`.
 
-3. **Report** — File parent issue (`Manual multi-device test`), round sub-issue, deduped bug/ux sub-issues, and one PR summary comment:
+4. **Merge & Report**:
    ```bash
+   .agents/skills/multidevice-test/scripts/merge-findings \
+     --round-json state/rounds/<ts>/round.json \
+     --auto-explore \
+     --triage state/rounds/<ts>/triage/<fp>.json
    .agents/skills/multidevice-test/scripts/report --round-json state/rounds/<ts>/round.json
    ```
-   Use `--dry-run` first to inspect redacted payloads. Never put raw secrets or canaries in issues.
+   Use `--dry-run` first when testing. Never put raw secrets or canaries in issues.
 
-4. **Fix Dispatch (Agent Judgment)** — For clear, actionable `bug` findings (never `needs-decision`), dispatch at most **2 concurrent SO fix agents** (one per bug), each targeting a stacked PR onto the tested PR's branch.
+5. **Fix Dispatch (SO `spawn_agent`, max 2 concurrent)**:
+   For clear `bug` findings with `failure_class == "product"` and
+   `needs_decision == false`, spawn at most **2 concurrent** implementer-class
+   SO subagents (leave harness on auto) using this prompt template:
+   ```text
+   Fix GitHub issue #<ISSUE_NUM> on a stacked branch based on `<TESTED_BRANCH>`.
+   Read the issue body for repro, evidence, root cause, proposed fix, and verify steps.
+   Keep the change minimal, add/update targeted unit tests, run `scripts/check` once
+   after final edits, and open a PR targeting `<TESTED_BRANCH>` with `Fixes #<ISSUE_NUM>`.
+   ```
 
-5. **Rerun Failed** — After fix PRs merge into the tested branch, rerun only failed journeys (using `--scp` for fast binary deployment):
+6. **Rerun Failed & Log Learnings**:
+   Once fix PRs merge into `<TESTED_BRANCH>`:
    ```bash
    .agents/skills/multidevice-test/scripts/run-round --pr <N> --rerun-failed state/rounds/<ts> --scp <BIN_DIR>
    ```
+   Append one concise dated entry to `.agents/skills/multidevice-test/NOTES.md`.
 
-6. **Update `NOTES.md`** — Append one concise round entry to `.agents/skills/multidevice-test/NOTES.md` recording host quirks, stale journeys flagged by `preflight`, and process improvements.
+## Script Reference
+
+| Script | Purpose |
+| --- | --- |
+| `scripts/doctor` | Read-only auth/setup readiness check (checklist + JSON) |
+| `scripts/run-round` | Worktree, build, preflight, host reset/init/install, journeys |
+| `scripts/explore` | Prepare user-only explorer workspace + `run-on`/`screenshot` shims |
+| `scripts/merge-findings` | Validate & merge explorer + triage outputs into `round.json` |
+| `scripts/report` | Publish evidence & file/dedupe GitHub round/bug/ux sub-issues |
+| `scripts/hosts/screenshot` | Capture PNG on `thinkbook` (grim/gnome-screenshot/import or `--snapshot`) or `phone` |

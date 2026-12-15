@@ -4,13 +4,30 @@
 from __future__ import annotations
 
 import argparse
+import importlib.util
+import json
+import os
 from pathlib import Path
 import re
 import shlex
 import sys
+from typing import Any
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+_HOSTS_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(_HOSTS_DIR))
 import lib  # noqa: E402
+
+
+def _load_redact_structure():
+    redaction_path = _HOSTS_DIR.parent / "lib" / "redaction.py"
+    spec = importlib.util.spec_from_file_location("mdt_redaction", str(redaction_path))
+    assert spec is not None and spec.loader is not None
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod.redact_structure
+
+
+redact_structure = _load_redact_structure()
 
 
 def build_exec_argv(host: str, cmd: list[str]) -> tuple[list[str], dict[str, str] | None]:
@@ -67,11 +84,49 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         default=lib.DEFAULT_CMD_TIMEOUT,
         help="Command timeout in seconds (default: 120)",
     )
+    parser.add_argument(
+        "--transcript",
+        type=Path,
+        default=None,
+        help="Optional JSONL transcript file to append redacted command input/output.",
+    )
+    parser.add_argument(
+        "--goal",
+        default=None,
+        help="Optional explorer goal tag recorded in transcript entries.",
+    )
     args = parser.parse_args(head)
     if not cmd:
         parser.error("Missing command. Usage: hosts/exec <host> [--timeout SEC] -- <cmd...>")
     args.cmd = cmd
     return args
+
+
+def append_transcript(
+    transcript_path: Path,
+    payload: dict[str, Any],
+    *,
+    goal: str | None = None,
+) -> None:
+    """Append a single redacted command execution record to a JSONL transcript."""
+    canaries = lib.collect_canaries()
+    entry: dict[str, Any] = {
+        "ts": lib.utc_now(),
+        "kind": "exec",
+        "host": payload.get("host"),
+        "cmd": payload.get("cmd", []),
+        "exit_code": payload.get("exit_code"),
+        "duration_ms": payload.get("duration_ms"),
+        "timed_out": payload.get("timed_out", False),
+        "stdout": payload.get("stdout", ""),
+        "stderr": payload.get("stderr", ""),
+    }
+    if goal:
+        entry["goal"] = goal
+    redacted_entry = redact_structure(entry, canaries)
+    transcript_path.parent.mkdir(parents=True, exist_ok=True)
+    with transcript_path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(redacted_entry, sort_keys=True) + "\n")
 
 
 def main(argv: list[str] | None = None) -> None:
@@ -102,6 +157,12 @@ def main(argv: list[str] | None = None) -> None:
         "cmd": args.cmd,
         **res,
     }
+    transcript = args.transcript
+    if transcript is None and os.environ.get("MDT_EXPLORE_TRANSCRIPT"):
+        transcript = Path(os.environ["MDT_EXPLORE_TRANSCRIPT"])
+    if transcript is not None:
+        goal = args.goal or os.environ.get("MDT_EXPLORE_GOAL") or None
+        append_transcript(transcript, payload, goal=goal)
     lib.emit_json(payload)
     if res["exit_code"] != 0:
         sys.exit(res["exit_code"])

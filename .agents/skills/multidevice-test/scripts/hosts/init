@@ -124,10 +124,50 @@ def init_containers() -> dict[str, Any]:
     if not dockerfile_path.is_file() or not entrypoint_path.is_file():
         lib.fail_json(f"Missing docker build context files in {lib.docker_dir()}")
 
+    stock_b64: dict[str, str] = {}
+    for node, spec in lib.STOCK_CONTAINER_SPECS.items():
+        stock_df = lib.docker_dir() / spec["dockerfile"]
+        if not stock_df.is_file():
+            lib.fail_json(f"Missing stock Dockerfile for {node}: {stock_df}")
+        stock_b64[node] = base64.b64encode(stock_df.read_bytes()).decode("ascii")
+
     df_b64 = base64.b64encode(dockerfile_path.read_bytes()).decode("ascii")
     ep_b64 = base64.b64encode(entrypoint_path.read_bytes()).decode("ascii")
     ts_authkey = lib.load_ts_authkey() or ""
     ts_b64 = base64.b64encode(ts_authkey.encode("utf-8")).decode("ascii")
+
+    stock_build_cmds: list[str] = []
+    stock_run_cmds: list[str] = []
+    for node, spec in lib.STOCK_CONTAINER_SPECS.items():
+        df_name = spec["dockerfile"]
+        image = spec["image"]
+        cname = f"{lib.CONTAINER_PREFIX}{node}"
+        stock_build_cmds.append(
+            f"printf '%s' '{stock_b64[node]}' | base64 -d > \"$CTX/{df_name}\"\n"
+            f"echo \"[tophost] Building stock image {image} ({spec['base_image']})...\" >&2\n"
+            f"docker build -q --label \"{lib.DOCKER_LABEL}\" -f \"$CTX/{df_name}\" -t \"{image}\" \"$CTX\" >&2"
+        )
+        stock_run_cmds.append(
+            f"if docker inspect \"{cname}\" >/dev/null 2>&1; then\n"
+            f"    STATE=\"$(docker inspect -f '{{{{.State.Running}}}}' \"{cname}\")\"\n"
+            f"    if [ \"$STATE\" != \"true\" ]; then\n"
+            f"        docker start \"{cname}\" >/dev/null\n"
+            f"    fi\n"
+            f"else\n"
+            f"    docker run -d \\\n"
+            f"        --name \"{cname}\" \\\n"
+            f"        --hostname \"{cname}\" \\\n"
+            f"        --add-host \"{cname}:127.0.1.1\" \\\n"
+            f"        --label \"{lib.DOCKER_LABEL}\" \\\n"
+            f"        --label \"orbist-test-node={node}\" \\\n"
+            f"        --label \"orbist-test-stock={spec['base_image']}\" \\\n"
+            f"        --network \"{lib.DOCKER_NETWORK}\" \\\n"
+            f"        \"{image}\" >/dev/null\n"
+            f"fi"
+        )
+    stock_build_block = "\n".join(stock_build_cmds)
+    stock_run_block = "\n".join(stock_run_cmds)
+    stock_specs_json = json.dumps(lib.STOCK_CONTAINER_SPECS)
 
     # Never log ts_b64 or ts_authkey.
     script = f"""
@@ -155,6 +195,9 @@ chmod 755 "$CTX/entrypoint.sh"
 
 echo "[tophost] Building image {lib.DOCKER_IMAGE}..." >&2
 docker build -q --label "{lib.DOCKER_LABEL}" -t "{lib.DOCKER_IMAGE}" "$CTX" >&2
+
+# 2b. Build pristine stock install images (s1=debian:12-slim, s2=ubuntu:22.04)
+{stock_build_block}
 
 # 3. Ensure network {lib.DOCKER_NETWORK} exists with label
 if ! docker network inspect "{lib.DOCKER_NETWORK}" >/dev/null 2>&1; then
@@ -207,10 +250,14 @@ if [ -n "$TS_KEY" ]; then
     sleep 3
 fi
 
+# 4b. Start stock containers s1 (debian:12-slim) and s2 (ubuntu:22.04)
+{stock_run_block}
+
 # 5. Collect container metadata as JSON
-python3 - "$TS_KEY" <<'PY'
+python3 - "$TS_KEY" '{stock_specs_json}' <<'PY'
 import json, subprocess, sys
 has_ts = bool(sys.argv[1])
+stock_specs = json.loads(sys.argv[2])
 hosts = []
 any_ts = False
 for node in ("c1", "c2", "c3"):
@@ -238,9 +285,30 @@ for node in ("c1", "c2", "c3"):
         "role_capable": ["coordinator", "standby", "worker", "witness"],
         "os": "linux/" + arch,
     }})
+
+stock_hosts = []
+for node, spec in stock_specs.items():
+    cname = "orbist-test-" + node
+    lan_ip = subprocess.check_output(
+        ["docker", "inspect", "-f", "{{{{range .NetworkSettings.Networks}}}}{{{{.IPAddress}}}}{{{{end}}}}", cname],
+        text=True,
+    ).strip()
+    arch = subprocess.check_output(["docker", "exec", cname, "uname", "-m"], text=True).strip()
+    stock_hosts.append({{
+        "name": node,
+        "container": cname,
+        "addr": lan_ip,
+        "lan_ip": lan_ip,
+        "base_image": spec["base_image"],
+        "image": spec["image"],
+        "role_capable": ["stock-install"],
+        "os": "linux/" + arch,
+    }})
+
 print(json.dumps({{
     "tailscale": ("connected" if any_ts else "attempted") if has_ts else "skipped",
     "hosts": hosts,
+    "stock_hosts": stock_hosts,
 }}))
 PY
 """
@@ -267,6 +335,7 @@ PY
         "image": lib.DOCKER_IMAGE,
         "tailscale": info["tailscale"],
         "hosts": info["hosts"],
+        "stock_hosts": info.get("stock_hosts", []),
     }
 
 

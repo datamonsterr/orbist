@@ -1,0 +1,301 @@
+"""Validation and merging of explorer and triage outputs into round.json."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+from typing import Any
+
+from .redaction import redact_structure
+
+VALID_EXPLORER_STATUSES: frozenset[str] = frozenset({"pass", "fail", "blocked"})
+VALID_FRICTION_KINDS: frozenset[str] = frozenset({"ux", "bug", "docs"})
+VALID_SEVERITIES: frozenset[str] = frozenset({"critical", "high", "medium", "low"})
+VALID_TRIAGE_KINDS: frozenset[str] = frozenset({"bug", "ux"})
+VALID_FAILURE_CLASSES: frozenset[str] = frozenset({"product", "infra"})
+
+_CASE_ID_RE = re.compile(r"\b([IN]\d{2})\b")
+
+
+class FindingsValidationError(ValueError):
+    """Raised when an explorer or triage output fails schema validation."""
+
+
+def _extract_case_id(explicit: Any, expected_text: str) -> str:
+    if isinstance(explicit, str) and explicit.strip():
+        return explicit.strip().upper()
+    match = _CASE_ID_RE.search(expected_text or "")
+    if match:
+        return match.group(1).upper()
+    return "UX"
+
+
+def validate_explorer_output(
+    data: dict[str, Any],
+    *,
+    source: str = "<explorer>",
+    default_goal: str | None = None,
+) -> dict[str, Any]:
+    """Validate an explorer `findings.json` object and return a normalized copy."""
+    if not isinstance(data, dict):
+        raise FindingsValidationError(f"{source}: explorer output must be a JSON object")
+
+    goal = str(data.get("goal") or default_goal or "").strip()
+    if not goal:
+        raise FindingsValidationError(f"{source}: missing non-empty 'goal'")
+
+    status = str(data.get("status", "")).strip().lower()
+    if status not in VALID_EXPLORER_STATUSES:
+        raise FindingsValidationError(
+            f"{source}: 'status' must be one of {sorted(VALID_EXPLORER_STATUSES)}, got '{status}'"
+        )
+
+    steps_taken = data.get("steps_taken")
+    if isinstance(steps_taken, bool) or not isinstance(steps_taken, int) or steps_taken < 0:
+        raise FindingsValidationError(f"{source}: 'steps_taken' must be a non-negative integer")
+
+    time_to_goal = data.get("time_to_goal_s")
+    if (
+        isinstance(time_to_goal, bool)
+        or not isinstance(time_to_goal, (int, float))
+        or time_to_goal < 0
+    ):
+        raise FindingsValidationError(f"{source}: 'time_to_goal_s' must be a non-negative number")
+
+    raw_friction = data.get("friction")
+    if not isinstance(raw_friction, list):
+        raise FindingsValidationError(f"{source}: 'friction' must be a list")
+
+    validated_friction: list[dict[str, Any]] = []
+    for idx, item in enumerate(raw_friction):
+        if not isinstance(item, dict):
+            raise FindingsValidationError(f"{source}: friction[{idx}] must be an object")
+        kind = str(item.get("kind", "")).strip().lower()
+        if kind not in VALID_FRICTION_KINDS:
+            raise FindingsValidationError(
+                f"{source}: friction[{idx}].kind must be one of {sorted(VALID_FRICTION_KINDS)}"
+            )
+        severity = str(item.get("severity", "")).strip().lower()
+        if severity not in VALID_SEVERITIES:
+            raise FindingsValidationError(
+                f"{source}: friction[{idx}].severity must be one of {sorted(VALID_SEVERITIES)}"
+            )
+        for req in ("title", "what_happened", "expected"):
+            if not isinstance(item.get(req), str) or not item[req].strip():
+                raise FindingsValidationError(
+                    f"{source}: friction[{idx}] missing non-empty '{req}'"
+                )
+        ev = item.get("evidence")
+        if ev is None:
+            ev = item.get("evidence_refs", [])
+        if isinstance(ev, str):
+            ev = [ev] if ev.strip() else []
+        if not isinstance(ev, list) or not all(isinstance(x, str) for x in ev):
+            raise FindingsValidationError(
+                f"{source}: friction[{idx}].evidence must be a list of strings"
+            )
+        fc = str(item.get("failure_class", "product")).strip().lower()
+        if fc not in VALID_FAILURE_CLASSES:
+            raise FindingsValidationError(
+                f"{source}: friction[{idx}].failure_class must be 'product' or 'infra'"
+            )
+        validated_friction.append(
+            {
+                "kind": kind,
+                "severity": severity,
+                "title": item["title"].strip(),
+                "what_happened": item["what_happened"].strip(),
+                "expected": item["expected"].strip(),
+                "case": _extract_case_id(item.get("case"), item["expected"]),
+                "evidence": [x.strip() for x in ev if x.strip()],
+                "failure_class": fc,
+            }
+        )
+
+    screenshots = data.get("screenshots", [])
+    if not isinstance(screenshots, list) or not all(isinstance(s, str) for s in screenshots):
+        raise FindingsValidationError(f"{source}: 'screenshots' must be a list of strings")
+
+    transcript = str(data.get("transcript") or f"explore/{goal}/transcript.jsonl").strip()
+    return {
+        "goal": goal,
+        "status": status,
+        "steps_taken": steps_taken,
+        "time_to_goal_s": time_to_goal,
+        "transcript": transcript,
+        "screenshots": screenshots,
+        "friction": validated_friction,
+    }
+
+
+def validate_triage_finding(
+    data: dict[str, Any],
+    *,
+    source: str = "<triage>",
+) -> dict[str, Any]:
+    """Validate a single triage finding dict and return a normalized copy."""
+    if not isinstance(data, dict):
+        raise FindingsValidationError(f"{source}: triage finding must be a JSON object")
+
+    kind = str(data.get("kind", "")).strip().lower()
+    if kind not in VALID_TRIAGE_KINDS:
+        raise FindingsValidationError(
+            f"{source}: 'kind' must be one of {sorted(VALID_TRIAGE_KINDS)}, got '{kind}'"
+        )
+
+    for req in (
+        "case",
+        "journey_id",
+        "title",
+        "what_was_tested",
+        "repro",
+        "root_cause",
+        "proposed_fix",
+        "verify",
+    ):
+        if not isinstance(data.get(req), str) or not data[req].strip():
+            raise FindingsValidationError(f"{source}: missing non-empty '{req}'")
+
+    ev = data.get("evidence")
+    if isinstance(ev, str):
+        ev = [ev] if ev.strip() else []
+    if not isinstance(ev, list) or not all(isinstance(x, str) for x in ev):
+        raise FindingsValidationError(f"{source}: 'evidence' must be a list of strings")
+
+    fc = str(data.get("failure_class", "product")).strip().lower()
+    if fc not in VALID_FAILURE_CLASSES:
+        raise FindingsValidationError(
+            f"{source}: 'failure_class' must be 'product' or 'infra', got '{fc}'"
+        )
+
+    needs_decision = data.get("needs_decision", False)
+    if not isinstance(needs_decision, bool):
+        raise FindingsValidationError(f"{source}: 'needs_decision' must be a boolean")
+
+    out = dict(data)
+    out["kind"] = kind
+    out["case"] = data["case"].strip().upper()
+    out["journey_id"] = data["journey_id"].strip()
+    out["title"] = data["title"].strip()
+    out["evidence"] = [x.strip() for x in ev if x.strip()]
+    out["failure_class"] = fc
+    out["needs_decision"] = needs_decision
+    out.setdefault("source", "triage")
+    return out
+
+
+def explorer_friction_to_findings(explorer_run: dict[str, Any]) -> list[dict[str, Any]]:
+    """Convert validated explorer friction items into round.json finding entries."""
+    goal = explorer_run["goal"]
+    transcript = explorer_run.get("transcript", "")
+    findings: list[dict[str, Any]] = []
+    for item in explorer_run.get("friction", []):
+        ev = list(item.get("evidence", []))
+        if transcript and not any(transcript in ref for ref in ev):
+            ev.append(f"transcript: {transcript}")
+        kind = "bug" if item["kind"] == "bug" else "ux"
+        tags = ["explorer"]
+        if item["kind"] == "docs":
+            tags.append("docs")
+        findings.append(
+            {
+                "source": "explorer",
+                "goal": goal,
+                "kind": kind,
+                "original_kind": item["kind"],
+                "severity": item["severity"],
+                "tags": tags,
+                "case": item["case"],
+                "journey_id": f"EXPLORE-{goal}",
+                "title": item["title"],
+                "what_was_tested": f"New-user explorer goal '{goal}' (status={explorer_run['status']}, steps={explorer_run['steps_taken']}).",
+                "repro": f"Run explorer goal '{goal}' using public docs and CLI --help; see {transcript}.",
+                "evidence": ev,
+                "root_cause": item["what_happened"],
+                "proposed_fix": f"Match expected user behavior: {item['expected']}",
+                "verify": f"Re-run explorer goal '{goal}' and confirm friction no longer occurs.",
+                "needs_decision": False,
+                "failure_class": item.get("failure_class", "product"),
+            }
+        )
+    return findings
+
+
+def _finding_dedupe_key(finding: dict[str, Any]) -> tuple[str, str, str]:
+    return (
+        str(finding.get("journey_id", "")).strip().upper(),
+        str(finding.get("case", "")).strip().upper(),
+        str(finding.get("title", "")).strip().lower(),
+    )
+
+
+def merge_into_round(
+    round_data: dict[str, Any],
+    *,
+    triage_findings: list[dict[str, Any]] = (),
+    explorer_runs: list[dict[str, Any]] = (),
+) -> tuple[dict[str, Any], dict[str, int]]:
+    """Merge validated triage findings and explorer runs into `round_data` (redacted)."""
+    canaries = [str(c) for c in round_data.get("canaries", []) if c]
+    merged = json.loads(json.dumps(round_data))
+
+    existing_runs: list[dict[str, Any]] = list(merged.get("explorer_runs", []))
+    runs_by_goal = {r.get("goal"): i for i, r in enumerate(existing_runs) if r.get("goal")}
+    explorer_added = 0
+    for run in explorer_runs:
+        redacted_run = redact_structure(run, canaries)
+        goal = redacted_run["goal"]
+        if goal in runs_by_goal:
+            existing_runs[runs_by_goal[goal]] = redacted_run
+        else:
+            runs_by_goal[goal] = len(existing_runs)
+            existing_runs.append(redacted_run)
+        explorer_added += 1
+    if existing_runs:
+        merged["explorer_runs"] = existing_runs
+
+    existing_findings: list[dict[str, Any]] = list(merged.get("findings", []))
+    seen_keys = {_finding_dedupe_key(f) for f in existing_findings}
+
+    incoming: list[dict[str, Any]] = list(triage_findings)
+    for run in explorer_runs:
+        incoming.extend(explorer_friction_to_findings(run))
+
+    findings_added = 0
+    findings_skipped = 0
+    for finding in incoming:
+        redacted_f = redact_structure(finding, canaries)
+        key = _finding_dedupe_key(redacted_f)
+        if key in seen_keys:
+            findings_skipped += 1
+            continue
+        seen_keys.add(key)
+        existing_findings.append(redacted_f)
+        findings_added += 1
+
+    merged["findings"] = existing_findings
+    stats = {
+        "explorer_runs_merged": explorer_added,
+        "findings_added": findings_added,
+        "findings_deduped": findings_skipped,
+        "total_findings": len(existing_findings),
+        "total_explorer_runs": len(existing_runs),
+    }
+    return merged, stats
+
+
+def load_triage_file(path: Path) -> list[dict[str, Any]]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    if isinstance(raw, list):
+        return [
+            validate_triage_finding(item, source=f"{path.name}[{i}]")
+            for i, item in enumerate(raw)
+        ]
+    return [validate_triage_finding(raw, source=path.name)]
+
+
+def load_explorer_file(path: Path) -> dict[str, Any]:
+    raw = json.loads(path.read_text(encoding="utf-8"))
+    default_goal = path.parent.name if path.parent.name != "explore" else None
+    return validate_explorer_output(raw, source=str(path), default_goal=default_goal)

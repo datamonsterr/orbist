@@ -6,6 +6,7 @@ mod support;
 use std::{thread, time::Duration};
 
 use orbist_domain::projects::NavigationTarget;
+use orbist_domain::tasks::AttemptId;
 use orbist_protocol::{
     Capture, CardKind, Command, CrewStatus, LocalReply, LocalRequest, RequestId,
 };
@@ -72,6 +73,12 @@ fn a_service_runs_an_ask_and_keeps_its_approval_across_a_restart() {
     assert_eq!(finished.mates[0].history, ["publish it"]);
     assert!(finished.logins.iter().any(|login| login.system));
     assert!(matches!(client.call(&approve), LocalReply::Refused { .. }));
+    drop((client, watcher, _home));
+    let store = orbist_store::Store::open(&state.join("orbist.redb")).unwrap();
+    let copy = orbist_fleet::Checkpoint::latest(&store, &AttemptId(task.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(copy.evidence.objective, "publish it");
 }
 
 #[test]

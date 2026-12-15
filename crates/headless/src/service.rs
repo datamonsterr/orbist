@@ -7,6 +7,7 @@ use std::{
         mpsc::{Sender, channel},
     },
     thread,
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use orbist_domain::tasks::TaskId;
@@ -59,6 +60,7 @@ type Waiter = Box<dyn FnOnce(bool)>;
 
 const STOPPED: &str = "stopped";
 const KEPT_KEYS: usize = 256;
+const CAPTURE_EVERY: Duration = Duration::from_secs(2);
 
 #[cfg(test)]
 thread_local! {
@@ -80,6 +82,7 @@ pub(crate) struct Service {
     stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
+    captured: Instant,
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -122,6 +125,7 @@ impl Service {
             stops: HashMap::new(),
             views,
             door: None,
+            captured: Instant::now(),
         };
         Ok((service, received))
     }
@@ -180,6 +184,26 @@ impl Service {
             }
             Err(error) => eprintln!("cannot read the view: {error}"),
         }
+        if self.captured.elapsed() >= CAPTURE_EVERY {
+            self.capture(home);
+        }
+    }
+
+    fn capture(&mut self, home: &mut Coordinator) {
+        self.captured = Instant::now();
+        let millis = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |since| {
+                u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+            });
+        match desktop::capture_runs(home, millis) {
+            Ok(failures) => {
+                for failure in failures {
+                    eprintln!("cannot keep a recoverable copy of {failure}");
+                }
+            }
+            Err(error) => eprintln!("cannot keep recoverable copies: {error}"),
+        }
     }
 
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
@@ -203,6 +227,7 @@ impl Service {
                 let prefix = format!("{task}/");
                 self.waiting.retain(|id, _| !id.starts_with(&prefix));
                 self.stops.remove(&task);
+                self.capture(home);
                 desktop::settle_run(home, self.setup(), &task, outcome)
             }
         };

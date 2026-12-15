@@ -1,0 +1,158 @@
+use orbist_domain::tasks::AttemptId;
+use orbist_fleet::{
+    Checkpoint, CheckpointError, Coordinator, Durable, RECOVERY_TARGET, ReplicaError, TurnEvidence,
+    Unsent, capture, unsent,
+};
+use serde::{Deserialize, Serialize};
+
+use super::{Journal, Run, RunState, host::task_of, records::turns, runs};
+use crate::{execution, journal};
+
+const LAGS: &str = "desktop/checkpoint-lag/";
+
+#[derive(Debug, thiserror::Error)]
+pub enum CaptureError {
+    #[error(transparent)]
+    Checkpoint(#[from] CheckpointError),
+    #[error(transparent)]
+    Journal(#[from] ReplicaError),
+}
+
+#[derive(Debug, Clone, Copy, Default, Serialize, Deserialize)]
+struct Lag {
+    last: Option<u64>,
+    worst: u64,
+    misses: u32,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RecoveryView {
+    pub task: String,
+    pub confirmed_at: Option<u64>,
+    pub completed: Vec<String>,
+    pub unsent: Vec<String>,
+    pub behind_ms: u64,
+    pub lag_ms: Option<u64>,
+    pub worst_ms: u64,
+    pub misses: u32,
+    pub provider_session: Option<String>,
+    pub held: Option<String>,
+    pub missing: Vec<String>,
+}
+
+impl RecoveryView {
+    #[must_use]
+    pub fn late(&self) -> bool {
+        self.behind_ms > target()
+    }
+}
+
+fn target() -> u64 {
+    u64::try_from(RECOVERY_TARGET.as_millis()).unwrap_or(u64::MAX)
+}
+
+fn attempt(run: &Run) -> AttemptId {
+    AttemptId(run.task.clone())
+}
+
+fn latest(home: &mut Coordinator, run: &Run) -> Result<Option<Checkpoint>, ReplicaError> {
+    Checkpoint::latest(&Journal(home), &attempt(run))
+}
+
+fn oldest_age(changes: &[Unsent], now: u64) -> u64 {
+    changes
+        .iter()
+        .map(|change| now.saturating_sub(change.changed_at))
+        .max()
+        .unwrap_or_default()
+}
+
+fn evidence(home: &mut Coordinator, run: &Run) -> Result<TurnEvidence, ReplicaError> {
+    let turns = turns(home, &run.task)?;
+    let objective = task_of(home, &run.task)?.map_or_else(String::new, |task| task.input);
+    let provider_session =
+        execution::agent_session(&Journal(home), &run.task)?.and_then(|held| held.confirmed);
+    Ok(TurnEvidence {
+        attempt: attempt(run),
+        objective,
+        acceptance: Vec::new(),
+        completed: turns.iter().map(|turn| turn.message.clone()).collect(),
+        tool_results: turns
+            .iter()
+            .flat_map(|turn| &turn.calls)
+            .map(|call| {
+                let ended = if call.failed { "failed" } else { "ran" };
+                format!("{} {ended}", call.tool)
+            })
+            .collect(),
+        provider_session,
+        artifacts: Vec::new(),
+    })
+}
+
+pub fn capture_run(home: &mut Coordinator, run: &Run, now: u64) -> Result<bool, CaptureError> {
+    let last = latest(home, run)?;
+    let changes = unsent(&run.directory, last.as_ref())?;
+    let evidence = evidence(home, run)?;
+    if changes.is_empty() && last.as_ref().is_some_and(|last| last.evidence == evidence) {
+        return Ok(false);
+    }
+    capture(&run.directory, evidence, &mut Journal(home), now)?;
+    if last.is_some() && !changes.is_empty() {
+        let key = format!("{LAGS}{}", run.task);
+        let mut lag: Lag = journal::read(&Journal(home), &key)?.unwrap_or_default();
+        let taken = oldest_age(&changes, now);
+        lag.last = Some(taken);
+        lag.worst = lag.worst.max(taken);
+        lag.misses += u32::from(taken > target());
+        Journal(home).record(&[journal::put(key, &lag)?])?;
+    }
+    Ok(true)
+}
+
+pub fn capture_runs(home: &mut Coordinator, now: u64) -> Result<Vec<String>, ReplicaError> {
+    let mut failures = Vec::new();
+    for run in runs(home)? {
+        if run.state == RunState::Working
+            && let Err(error) = capture_run(home, &run, now)
+        {
+            failures.push(format!("{}: {error}", run.task));
+        }
+    }
+    Ok(failures)
+}
+
+pub fn recovery_view(
+    home: &mut Coordinator,
+    run: &Run,
+    now: u64,
+) -> Result<RecoveryView, CaptureError> {
+    let last = latest(home, run)?;
+    let changes = unsent(&run.directory, last.as_ref())?;
+    let lag: Lag =
+        journal::read(&Journal(home), &format!("{LAGS}{}", run.task))?.unwrap_or_default();
+    let held = execution::held_reason(&Journal(home), &run.task)?;
+    let provider_session = last
+        .as_ref()
+        .and_then(|last| last.evidence.provider_session.clone());
+    let mut missing = Vec::new();
+    if last.is_none() {
+        missing.push("a confirmed copy".to_owned());
+    }
+    if provider_session.is_none() {
+        missing.push("a provider session".to_owned());
+    }
+    Ok(RecoveryView {
+        task: run.task.clone(),
+        confirmed_at: last.as_ref().map(|last| last.captured_at),
+        completed: last.map_or_else(Vec::new, |last| last.evidence.completed),
+        behind_ms: oldest_age(&changes, now),
+        unsent: changes.into_iter().map(|change| change.path).collect(),
+        lag_ms: lag.last,
+        worst_ms: lag.worst,
+        misses: lag.misses,
+        provider_session,
+        held,
+        missing,
+    })
+}

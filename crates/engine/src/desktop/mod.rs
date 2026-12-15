@@ -1,6 +1,7 @@
 mod activity;
 mod approvals;
 mod catalog;
+mod checkpoints;
 mod decisions;
 mod host;
 mod journal;
@@ -19,6 +20,7 @@ pub use catalog::{
     integrations, remove_integration, remove_rule, remove_secret, rules, runbooks, save_rule,
     save_secret, secrets, slots,
 };
+pub use checkpoints::{CaptureError, RecoveryView, capture_run, capture_runs, recovery_view};
 pub use decisions::{Decision, answer, decisions, record_decision};
 pub use host::{
     Order, Run, RunState, Setup, choose_login, drive, login_mode, note_session, prepare_runs,

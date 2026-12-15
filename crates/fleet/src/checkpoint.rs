@@ -3,7 +3,7 @@ use std::{
     fs, io,
     path::{Component, Path, PathBuf},
     process::Command,
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 
 use base64::{Engine, engine::general_purpose::STANDARD};
@@ -192,6 +192,91 @@ impl Upload {
     }
 }
 
+struct Listing {
+    base: Option<String>,
+    paths: Vec<String>,
+    deleted: Vec<String>,
+}
+
+fn listing(root: &Path) -> Result<Listing, CheckpointError> {
+    let head = root
+        .join(".git")
+        .exists()
+        .then(|| git_text(root, &["rev-parse", "--verify", "HEAD"]).ok())
+        .flatten();
+    Ok(if let Some(base) = head {
+        let (paths, deleted) = changed(root)?;
+        Listing {
+            base: Some(base),
+            paths,
+            deleted,
+        }
+    } else {
+        let mut paths = Vec::new();
+        walk(root, root, &mut paths)?;
+        Listing {
+            base: None,
+            paths,
+            deleted: Vec::new(),
+        }
+    })
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unsent {
+    pub path: String,
+    pub changed_at: u64,
+}
+
+fn modified(root: &Path, name: &str) -> u64 {
+    root.join(name)
+        .ancestors()
+        .find_map(|path| path.metadata().ok()?.modified().ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .and_then(|elapsed| u64::try_from(elapsed.as_millis()).ok())
+        .unwrap_or_default()
+}
+
+pub fn unsent(root: &Path, last: Option<&Checkpoint>) -> Result<Vec<Unsent>, CheckpointError> {
+    let Listing {
+        base,
+        paths,
+        deleted,
+    } = listing(root)?;
+    let mut names: BTreeSet<&String> = paths.iter().collect();
+    if let Some(last) = last {
+        names.extend(last.files.keys());
+        names.extend(deleted.iter().filter(|name| !last.deleted.contains(name)));
+    }
+    let mut changed = Vec::new();
+    for name in names {
+        let now = match fs::read(root.join(name)) {
+            Ok(content) => Some(hex(&Sha256::digest(&content))),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error.into()),
+        };
+        let kept = last.and_then(|last| last.files.get(name));
+        let removed = now.is_none() && deleted.contains(name);
+        if now.as_ref() != kept
+            || (removed && last.is_some_and(|last| !last.deleted.contains(name)))
+        {
+            changed.push(Unsent {
+                path: name.clone(),
+                changed_at: modified(root, name),
+            });
+        }
+    }
+    if let Some(last) = last
+        && last.base != base
+    {
+        changed.push(Unsent {
+            path: "HEAD".to_owned(),
+            changed_at: modified(root, ".git/HEAD"),
+        });
+    }
+    Ok(changed)
+}
+
 pub fn capture(
     root: &Path,
     evidence: TurnEvidence,
@@ -207,23 +292,17 @@ pub fn capture(
         changes: Vec::new(),
         transferred: Vec::new(),
     };
-    let head = root
-        .join(".git")
-        .exists()
-        .then(|| git_text(root, &["rev-parse", "--verify", "HEAD"]).ok())
-        .flatten();
-    let (base, paths, deleted) = if let Some(base) = head {
-        let key = bundle_key(&base);
+    let Listing {
+        base,
+        paths,
+        deleted,
+    } = listing(root)?;
+    if let Some(base) = &base {
+        let key = bundle_key(base);
         if !upload.present.contains(&key) {
             upload.add(&key, &git(root, &["bundle", "create", "-", "HEAD"])?)?;
         }
-        let (paths, deleted) = changed(root)?;
-        (Some(base), paths, deleted)
-    } else {
-        let mut paths = Vec::new();
-        walk(root, root, &mut paths)?;
-        (None, paths, Vec::new())
-    };
+    }
     let mut files = BTreeMap::new();
     for path in paths {
         let content = fs::read(root.join(&path))?;

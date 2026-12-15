@@ -1,13 +1,20 @@
 use std::cmp::Ordering;
 use std::collections::BTreeMap;
 
+use serde::{Deserialize, Serialize};
+
 use crate::{HoldReason, Task, Worker};
+
+#[must_use]
+pub fn busy(running: u32, heavy_slots: u32, pending: u32) -> u32 {
+    running.max(heavy_slots).saturating_add(pending)
+}
 
 pub const WINDOW_MS: u64 = 72 * 60 * 60 * 1000;
 pub const OFF_GAP_MS: u64 = 20 * 60 * 1000;
 pub const HEARTBEAT_MS: u64 = 5 * 60 * 1000;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum HostAvailability {
     AlwaysOn,
     Sleeps,
@@ -15,6 +22,7 @@ pub enum HostAvailability {
 }
 
 impl HostAvailability {
+    #[must_use]
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::AlwaysOn => "always_on",
@@ -32,7 +40,7 @@ impl HostAvailability {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AwakeLog {
     pub since_ms: u64,
     pub last_ms: u64,
@@ -40,6 +48,7 @@ pub struct AwakeLog {
 }
 
 impl AwakeLog {
+    #[must_use]
     pub const fn new(now_ms: u64) -> Self {
         Self {
             since_ms: now_ms,
@@ -61,6 +70,7 @@ impl AwakeLog {
         false
     }
 
+    #[must_use]
     pub fn classify(&self, now_ms: u64) -> HostAvailability {
         if let Some((_, end)) = self.last_off
             && now_ms.checked_sub(end).is_none_or(|ago| ago < WINDOW_MS)
@@ -77,12 +87,14 @@ impl AwakeLog {
         }
     }
 
+    #[must_use]
     pub fn class_at(&self, now_ms: u64) -> HostAvailability {
         let mut snapshot = self.clone();
         snapshot.observe(now_ms);
         snapshot.classify(now_ms)
     }
 
+    #[must_use]
     pub fn observation_at(&self, now_ms: u64) -> AvailabilityObservation {
         AvailabilityObservation {
             availability: self.class_at(now_ms),
@@ -91,13 +103,14 @@ impl AwakeLog {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AvailabilityObservation {
     pub availability: HostAvailability,
     pub observed_at_ms: u64,
 }
 
 impl AvailabilityObservation {
+    #[must_use]
     pub const fn new(availability: HostAvailability, observed_at_ms: u64) -> Self {
         Self {
             availability,
@@ -105,6 +118,7 @@ impl AvailabilityObservation {
         }
     }
 
+    #[must_use]
     pub const fn freshness(self, now_ms: u64, max_age_ms: u64) -> ObservationFreshness {
         match now_ms.checked_sub(self.observed_at_ms) {
             Some(age_ms) if age_ms <= max_age_ms => ObservationFreshness::Fresh { age_ms },
@@ -123,6 +137,7 @@ pub enum ObservationFreshness {
 }
 
 impl ObservationFreshness {
+    #[must_use]
     pub const fn is_fresh(self) -> bool {
         matches!(self, Self::Fresh { .. })
     }
@@ -144,6 +159,7 @@ pub struct ObservedWorker<'a> {
 }
 
 impl<'a> ObservedWorker<'a> {
+    #[must_use]
     pub const fn new(worker: Worker<'a>) -> Self {
         Self {
             worker,
@@ -152,6 +168,7 @@ impl<'a> ObservedWorker<'a> {
         }
     }
 
+    #[must_use]
     pub const fn freshness(&self, now_ms: u64, max_age_ms: u64) -> ObservationFreshness {
         match self.observation {
             Some(obs) => obs.freshness(now_ms, max_age_ms),
@@ -169,6 +186,7 @@ pub struct AvailabilityPolicy {
 }
 
 impl AvailabilityPolicy {
+    #[must_use]
     pub const fn new(now_ms: u64) -> Self {
         Self {
             now_ms,
@@ -178,6 +196,7 @@ impl AvailabilityPolicy {
         }
     }
 
+    #[must_use]
     pub const fn unrestricted(now_ms: u64) -> Self {
         Self {
             now_ms,
@@ -287,7 +306,7 @@ pub fn select_machine_with_availability<'id>(
     crate::select_machine(task, &top_tier).map_err(PlacementHold::Router)
 }
 
-fn check_observed_worker<'a>(
+pub fn check_observed_worker<'a>(
     task: &Task<'_>,
     observed: &ObservedWorker<'a>,
     policy: AvailabilityPolicy,

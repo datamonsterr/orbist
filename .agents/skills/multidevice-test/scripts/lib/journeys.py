@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import shlex
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,10 @@ VALID_STEP_ACTIONS: frozenset[str] = frozenset(
     {"exec", "netfault", "phone", "install", "collect_logs", "human"}
 )
 DISCOVER_PREFIX = "discover:"
+BASE_PORT = 14000
+PORTS_PER_JOURNEY = 10
+PORTS_PER_ROTATION = 200
+UNRESOLVED_PLACEHOLDER_RE = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}")
 
 
 class JourneyValidationError(ValueError):
@@ -93,6 +98,52 @@ def validate_journey(data: dict[str, Any], source: str = "<memory>") -> dict[str
                 raise JourneyValidationError(
                     f"{source}: step[{idx}] exec step requires non-empty 'command' list"
                 )
+        if "background" in step:
+            if not isinstance(step["background"], bool):
+                raise JourneyValidationError(
+                    f"{source}: step[{idx}] 'background' must be a boolean"
+                )
+            if step["background"] and step["action"] != "exec":
+                raise JourneyValidationError(
+                    f"{source}: step[{idx}] 'background' is only supported on exec steps"
+                )
+        if "ready_regex" in step:
+            if not isinstance(step["ready_regex"], str) or not step["ready_regex"].strip():
+                raise JourneyValidationError(
+                    f"{source}: step[{idx}] 'ready_regex' must be a non-empty string"
+                )
+            try:
+                re.compile(step["ready_regex"])
+            except re.error as exc:
+                raise JourneyValidationError(
+                    f"{source}: step[{idx}] invalid 'ready_regex': {exc}"
+                ) from exc
+        if "ready_timeout_seconds" in step:
+            if not isinstance(step["ready_timeout_seconds"], int) or step["ready_timeout_seconds"] <= 0:
+                raise JourneyValidationError(
+                    f"{source}: step[{idx}] 'ready_timeout_seconds' must be a positive integer"
+                )
+        if "capture" in step:
+            cap = step["capture"]
+            if not isinstance(cap, dict) or not cap:
+                raise JourneyValidationError(
+                    f"{source}: step[{idx}] 'capture' must be a non-empty object"
+                )
+            for cname, cpat in cap.items():
+                if not isinstance(cname, str) or not re.fullmatch(r"[a-zA-Z_][a-zA-Z0-9_]*", cname):
+                    raise JourneyValidationError(
+                        f"{source}: step[{idx}] invalid capture name '{cname}'"
+                    )
+                if not isinstance(cpat, str) or not cpat.strip():
+                    raise JourneyValidationError(
+                        f"{source}: step[{idx}] capture '{cname}' pattern must be a non-empty string"
+                    )
+                try:
+                    re.compile(cpat)
+                except re.error as exc:
+                    raise JourneyValidationError(
+                        f"{source}: step[{idx}] capture '{cname}' invalid regex: {exc}"
+                    ) from exc
 
     return data
 
@@ -225,3 +276,74 @@ def filter_journeys(
 def format_command_preview(argv: list[str]) -> str:
     """Format an argv list safely for dry-run and report display."""
     return " ".join(shlex.quote(arg) for arg in argv)
+
+
+def allocate_journey_ports(
+    journey_index: int,
+    rotation_index: int = 0,
+    *,
+    base_port: int = BASE_PORT,
+) -> dict[str, str]:
+    """Deterministically allocate a non-overlapping block of ports per journey & rotation."""
+    base = base_port + rotation_index * PORTS_PER_ROTATION + journey_index * PORTS_PER_JOURNEY
+    ports = {
+        "port_base": str(base),
+        "coordinator_port": str(base),
+        "worker_port": str(base + 1),
+        "standby_port": str(base + 2),
+        "witness_port": str(base + 3),
+        "remote_port": str(base + 4),
+        "extra_port": str(base + 5),
+    }
+    for offset in range(PORTS_PER_JOURNEY):
+        ports[f"port_{offset}"] = str(base + offset)
+    return ports
+
+
+def find_unresolved_placeholders(values: list[str] | str) -> list[str]:
+    """Return sorted unique unresolved `{name}` placeholders found in `values`."""
+    items = [values] if isinstance(values, str) else list(values)
+    found: set[str] = set()
+    for item in items:
+        for match in UNRESOLVED_PLACEHOLDER_RE.finditer(item):
+            found.add("{" + match.group(1) + "}")
+    return sorted(found)
+
+
+def extract_captures(
+    capture_spec: dict[str, str],
+    stdout: str,
+    context: dict[str, str] | None = None,
+) -> tuple[dict[str, str], list[str]]:
+    """Extract named values from `stdout` using regexes in `capture_spec`.
+
+    Returns `(captured_dict, error_messages)`.
+    """
+    captured: dict[str, str] = {}
+    errors: list[str] = []
+    ctx = context or {}
+    for name, raw_pattern in capture_spec.items():
+        pattern = raw_pattern
+        for key, val in ctx.items():
+            pattern = pattern.replace(f"{{{key}}}", val)
+        unresolved = find_unresolved_placeholders(pattern)
+        if unresolved:
+            errors.append(
+                f"capture '{name}' has unresolved placeholder(s): {', '.join(unresolved)}"
+            )
+            continue
+        match = re.search(pattern, stdout, re.MULTILINE)
+        if not match:
+            errors.append(f"capture '{name}' regex {pattern!r} did not match stdout")
+            continue
+        gd = match.groupdict()
+        if name in gd and gd[name] is not None:
+            val = gd[name]
+        elif gd:
+            val = next((v for v in gd.values() if v is not None), match.group(0))
+        elif match.lastindex:
+            val = match.group(1)
+        else:
+            val = match.group(0)
+        captured[name] = val.strip()
+    return captured, errors

@@ -164,7 +164,8 @@ class EvidenceTests(unittest.TestCase):
 
     def test_long_bodies_preserve_links(self):
         link = "[log](https://example.org/log)"
-        self.step.update(links=[link], output={"stdout_tail": "a" * 100000})
+        failing_step = self.data["journeys"][0]["steps"][1]
+        failing_step.update(links=[link], output={"stdout_tail": "a" * 100000})
         self.data["findings"][0]["evidence"] = ["x" * 100000]
         plan = reporting.build_report_plan(self.data, repo="a/b")
         for action in [plan["round_issue"], plan["findings"][0]]:
@@ -172,6 +173,30 @@ class EvidenceTests(unittest.TestCase):
             self.assertLessEqual(len(body), 65536)
             self.assertIn(link, body)
         self.assertIsNotNone(reporting.extract_fingerprint(body))
+
+    def test_bug_issue_only_includes_referenced_or_failing_steps_and_real_argv(self):
+        journey = self.data["journeys"][0]
+        journey["steps"][1]["input"] = {"argv": ["orbist", "--headless", "--version"], "host": "c1"}
+        finding = self.data["findings"][0]
+
+        # Default (no evidence_steps): only failing step is shown, not passing install step.
+        body_default, _ = reporting.build_finding_body(finding, [], [journey])
+        self.assertIn("verify-installed-binary", body_default)
+        self.assertNotIn("install-coordinator", body_default)
+        self.assertIn("orbist --headless --version", body_default)
+        self.assertNotIn("```sh\nexec\n```", body_default)
+
+        # Explicit evidence_steps: only the listed steps are shown.
+        finding_explicit = dict(finding, evidence_steps=["install-coordinator"])
+        body_explicit, _ = reporting.build_finding_body(finding_explicit, [], [journey])
+        self.assertIn("install-coordinator", body_explicit)
+        self.assertNotIn("verify-installed-binary", body_explicit)
+
+        # Missing argv on exec step never renders literal `exec`.
+        legacy_step = {"step_id": "legacy", "host": "c1", "action": "exec", "status": "fail"}
+        lines = "\n".join(reporting._step_input_lines(legacy_step, journey))
+        self.assertNotIn("```sh\nexec\n```", lines)
+        self.assertIn("(command not recorded)", lines)
 
     def test_publish_isolated_branch(self):
         remote = self.root / "bare"

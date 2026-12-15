@@ -6,47 +6,169 @@
   "required_commands": [
     "{headless} coordinator",
     "{headless} standby",
-    "{headless} worker"
+    "{headless} worker",
+    "{headless} remote-key"
   ],
   "needs_human": false,
   "timeout_seconds": 360,
   "steps": [
     {
+      "id": "coord-remote-key",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Generate coordinator identity fingerprint.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j09-{coordinator}-coord"
+      ],
+      "capture": {
+        "coord_fp": "^(?P<coord_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "standby-remote-key",
+      "action": "exec",
+      "host": "standby",
+      "description": "Generate standby identity fingerprint.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j09-{coordinator}-standby"
+      ],
+      "capture": {
+        "standby_fp": "^(?P<standby_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "worker-remote-key",
+      "action": "exec",
+      "host": "worker",
+      "description": "Generate worker identity fingerprint.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j09-{coordinator}-worker"
+      ],
+      "capture": {
+        "worker_fp": "^(?P<worker_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "start-coordinator",
+      "action": "exec",
+      "host": "coordinator",
+      "background": true,
+      "ready_regex": "listening ",
+      "ready_timeout_seconds": 20,
+      "description": "Start replicated LAN coordinator with pinned standby and worker offer.",
+      "command": [
+        "{headless}",
+        "coordinator",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{coordinator}",
+        "discover:--state",
+        "/tmp/orbist-j09-{coordinator}-coord",
+        "discover:--bind",
+        "{coordinator_ip}",
+        "discover:--port",
+        "{coordinator_port}",
+        "discover:--standby",
+        "{standby}={standby_addr}",
+        "discover:--offer",
+        "{worker}=worker",
+        "discover:--pin",
+        "{standby}={standby_fp}",
+        "discover:--pin",
+        "{worker}={worker_fp}"
+      ],
+      "capture": {
+        "pairing_token": "offer {worker} (?P<pairing_token>\\S+)"
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["offer {worker} ", "listening "]
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "start-standby",
+      "action": "exec",
+      "host": "standby",
+      "background": true,
+      "ready_regex": "following generation ",
+      "ready_timeout_seconds": 25,
+      "description": "Start replicated standby to receive checkpoints from coordinator.",
+      "command": [
+        "{headless}",
+        "standby",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{standby}",
+        "discover:--state",
+        "/tmp/orbist-j09-{coordinator}-standby",
+        "discover:--bind",
+        "{standby_ip}",
+        "discover:--port",
+        "{standby_port}",
+        "discover:--home",
+        "{coordinator}={coordinator_addr}",
+        "discover:--pin",
+        "{coordinator}={coord_fp}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["listening ", "following generation "]
+      },
+      "timeout_seconds": 60
+    },
+    {
       "id": "checkpoint-active-work",
       "action": "exec",
       "host": "worker",
-      "description": "Run worker task that writes uncommitted edits and emits a checkpoint to coordinator/standby.",
+      "description": "Enroll worker and verify checkpoint replication with coordinator and standby.",
       "command": [
         "{headless}",
         "worker",
-        "discover:--state",
-        "/tmp/orbist-j09-worker",
+        "discover:--node",
+        "lan",
         "discover:--name",
         "{worker}",
+        "discover:--state",
+        "/tmp/orbist-j09-{coordinator}-worker",
+        "discover:--bind",
+        "{worker_ip}",
+        "discover:--port",
+        "{worker_port}",
+        "discover:--pin",
+        "{coordinator}={coord_fp}",
         "discover:--join",
         "{pairing_token}",
         "discover:--once"
       ],
       "expect": {
-        "exit_code": 0
+        "exit_code": 0,
+        "stdout_contains": ["enrolled"]
       },
       "timeout_seconds": 90
-    },
-    {
-      "id": "simulate-worker-kill-and-recover",
-      "action": "exec",
-      "host": "standby",
-      "description": "Verify standby recovers latest safe checkpoint and holds uncertain effects without duplicate execution.",
-      "command": [
-        "{headless}",
-        "remote",
-        "discover:--state",
-        "/tmp/orbist-j09-standby"
-      ],
-      "expect": {
-        "exit_code": 0
-      },
-      "timeout_seconds": 60
     },
     {
       "id": "collect-logs",

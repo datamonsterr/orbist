@@ -70,8 +70,9 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
    ```text
    Fix GitHub issue #<ISSUE_NUM> on a stacked branch based on `<TESTED_BRANCH>`.
    Read the issue body for repro, evidence, root cause, proposed fix, and verify steps.
-   Keep the change minimal, add/update targeted unit tests, run `scripts/check` once
-   after final edits, and open a PR targeting `<TESTED_BRANCH>` with `Fixes #<ISSUE_NUM>`.
+   Keep the change minimal, add/update targeted unit tests, run only targeted tests
+   for changed files; the controller runs the full gate after merging, and open a PR
+   targeting `<TESTED_BRANCH>` with `Fixes #<ISSUE_NUM>`.
    ```
 
 6. **Rerun Failed & Log Learnings**:

@@ -5,13 +5,125 @@
   "tiers": ["containers", "real"],
   "required_commands": [
     "{headless} coordinator",
+    "{headless} remote-key",
+    "{headless} request-desktop",
+    "{headless} allow-desktop",
     "{headless} forget-desktop",
     "{headless} remote-join",
-    "{headless} remote-leave"
+    "{headless} remote"
   ],
   "needs_human": false,
   "timeout_seconds": 360,
   "steps": [
+    {
+      "id": "start-coordinator",
+      "action": "exec",
+      "host": "coordinator",
+      "background": true,
+      "ready_regex": "listening ",
+      "ready_timeout_seconds": 20,
+      "description": "Start LAN coordinator with remote listener so local.sock accepts desktop grants and revocations.",
+      "command": [
+        "{headless}",
+        "coordinator",
+        "discover:--node",
+        "lan",
+        "discover:--name",
+        "{coordinator}",
+        "discover:--state",
+        "/tmp/orbist-j10-{coordinator}-coord",
+        "discover:--bind",
+        "{coordinator_ip}",
+        "discover:--port",
+        "{coordinator_port}",
+        "discover:--remote-listen",
+        "{remote_listen_addr}"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["listening "]
+      },
+      "timeout_seconds": 45
+    },
+    {
+      "id": "worker-remote-key",
+      "action": "exec",
+      "host": "worker",
+      "description": "Generate initial worker desktop key fingerprint.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j10-{coordinator}-revoked"
+      ],
+      "capture": {
+        "revoked_fp": "^(?P<revoked_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "request-initial-desktop",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Create initial desktop pairing request for worker fingerprint.",
+      "command": [
+        "{headless}",
+        "request-desktop",
+        "discover:--state",
+        "/tmp/orbist-j10-{coordinator}-coord",
+        "{revoked_fp}",
+        "discover:--role",
+        "worker"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["link"]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "allow-initial-desktop",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Approve initial desktop pairing request and capture join link.",
+      "command": [
+        "{headless}",
+        "allow-desktop",
+        "discover:--state",
+        "/tmp/orbist-j10-{coordinator}-coord",
+        "{revoked_fp}",
+        "discover:--role",
+        "worker"
+      ],
+      "capture": {
+        "initial_join_link": "\"link\"\\s*:\\s*\"(?P<initial_join_link>[^\"]+)\""
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["orbist://"]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "join-initial-desktop",
+      "action": "exec",
+      "host": "worker",
+      "description": "Join worker with initial approved link before revocation.",
+      "command": [
+        "{headless}",
+        "remote-join",
+        "discover:--state",
+        "/tmp/orbist-j10-{coordinator}-revoked",
+        "{initial_join_link}"
+      ],
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 45
+    },
     {
       "id": "revoke-device",
       "action": "exec",
@@ -21,7 +133,7 @@
         "{headless}",
         "forget-desktop",
         "discover:--state",
-        "/tmp/orbist-j10-coord",
+        "/tmp/orbist-j10-{coordinator}-coord",
         "{revoked_fp}"
       ],
       "expect": {
@@ -33,17 +145,79 @@
       "id": "verify-revoked-writes-rejected",
       "action": "exec",
       "host": "worker",
-      "description": "Attempt to reconnect and replay queued writes from revoked device; assert rejection.",
+      "description": "Attempt to reconnect from revoked device; assert rejection.",
       "command": [
         "{headless}",
         "remote",
         "discover:--state",
-        "/tmp/orbist-j10-revoked"
+        "/tmp/orbist-j10-{coordinator}-revoked"
       ],
       "expect": {
         "exit_code": 1
       },
       "timeout_seconds": 45
+    },
+    {
+      "id": "rejoined-remote-key",
+      "action": "exec",
+      "host": "worker",
+      "description": "Generate fresh worker key fingerprint for rejoin.",
+      "command": [
+        "{headless}",
+        "remote-key",
+        "discover:--state",
+        "/tmp/orbist-j10-{coordinator}-rejoined"
+      ],
+      "capture": {
+        "rejoined_fp": "^(?P<rejoined_fp>[A-Za-z0-9_-]{32,})$"
+      },
+      "expect": {
+        "exit_code": 0
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "request-fresh-grant",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Request fresh desktop pairing grant after revocation.",
+      "command": [
+        "{headless}",
+        "request-desktop",
+        "discover:--state",
+        "/tmp/orbist-j10-{coordinator}-coord",
+        "{rejoined_fp}",
+        "discover:--role",
+        "worker"
+      ],
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["link"]
+      },
+      "timeout_seconds": 30
+    },
+    {
+      "id": "allow-fresh-grant",
+      "action": "exec",
+      "host": "coordinator",
+      "description": "Approve fresh desktop pairing grant and capture fresh join link.",
+      "command": [
+        "{headless}",
+        "allow-desktop",
+        "discover:--state",
+        "/tmp/orbist-j10-{coordinator}-coord",
+        "{rejoined_fp}",
+        "discover:--role",
+        "worker"
+      ],
+      "capture": {
+        "fresh_join_link": "\"link\"\\s*:\\s*\"(?P<fresh_join_link>[^\"]+)\""
+      },
+      "expect": {
+        "exit_code": 0,
+        "stdout_contains": ["orbist://"]
+      },
+      "timeout_seconds": 30
     },
     {
       "id": "rejoin-with-fresh-grant",
@@ -54,7 +228,7 @@
         "{headless}",
         "remote-join",
         "discover:--state",
-        "/tmp/orbist-j10-rejoined",
+        "/tmp/orbist-j10-{coordinator}-rejoined",
         "{fresh_join_link}"
       ],
       "expect": {

@@ -11,7 +11,10 @@ sys.path.insert(0, str(SKILL_DIR / "scripts"))
 
 from lib.journeys import (  # noqa: E402
     JourneyValidationError,
+    allocate_journey_ports,
+    extract_captures,
     filter_journeys,
+    find_unresolved_placeholders,
     load_journeys,
     resolve_journey,
     validate_journey,
@@ -102,6 +105,76 @@ class JourneyTests(unittest.TestCase):
         self.assertEqual([j["id"] for j in only], ["J01", "J08"])
         rerun = filter_journeys(journeys, rerun_failed_ids={"J03"})
         self.assertEqual([j["id"] for j in rerun], ["J03"])
+
+    def test_port_allocation_is_deterministic_and_disjoint(self) -> None:
+        seen: set[str] = set()
+        for rot in range(3):
+            for j_idx in range(12):
+                ports = allocate_journey_ports(j_idx, rot)
+                block = {ports[f"port_{k}"] for k in range(10)}
+                self.assertEqual(len(block), 10)
+                self.assertTrue(seen.isdisjoint(block))
+                seen.update(block)
+        self.assertEqual(allocate_journey_ports(2, 1), allocate_journey_ports(2, 1))
+
+    def test_capture_and_unresolved_placeholders(self) -> None:
+        captured, errors = extract_captures(
+            {
+                "token": r"offer {worker} (?P<token>\S+)",
+                "fp": r"^([A-Za-z0-9_-]{8,})$",
+            },
+            "abcdef123456\noffer c3 tok_xyz987\nlistening 172.18.0.2:14010\n",
+            {"worker": "c3"},
+        )
+        self.assertEqual(errors, [])
+        self.assertEqual(captured, {"token": "tok_xyz987", "fp": "abcdef123456"})
+        self.assertEqual(
+            find_unresolved_placeholders(["--join", "{pairing_token}", "--pin", "{coord}={fp}"]),
+            ["{coord}", "{fp}", "{pairing_token}"],
+        )
+
+    def test_background_and_capture_schema_validation(self) -> None:
+        with self.assertRaises(JourneyValidationError):
+            validate_journey(
+                {
+                    "id": "J97",
+                    "title": "Bad bg",
+                    "spec_cases": ["N02"],
+                    "tiers": ["containers"],
+                    "required_commands": [],
+                    "needs_human": False,
+                    "timeout_seconds": 30,
+                    "steps": [
+                        {
+                            "id": "s1",
+                            "action": "netfault",
+                            "description": "bad",
+                            "background": True,
+                        }
+                    ],
+                }
+            )
+        with self.assertRaises(JourneyValidationError):
+            validate_journey(
+                {
+                    "id": "J96",
+                    "title": "Bad regex",
+                    "spec_cases": ["N02"],
+                    "tiers": ["containers"],
+                    "required_commands": [],
+                    "needs_human": False,
+                    "timeout_seconds": 30,
+                    "steps": [
+                        {
+                            "id": "s1",
+                            "action": "exec",
+                            "description": "bad capture",
+                            "command": ["true"],
+                            "capture": {"tok": "[unclosed"},
+                        }
+                    ],
+                }
+            )
 
 
 if __name__ == "__main__":

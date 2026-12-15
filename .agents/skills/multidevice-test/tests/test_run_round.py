@@ -136,3 +136,92 @@ class RoundTests(unittest.TestCase):
             payload = json.loads(output.getvalue())
             self.assertEqual(payload["stderr"], f"first\n{error}")
             self.assertEqual(payload["stdout"], warning)
+
+    def test_unresolved_placeholder_fails_as_infra_without_exec(self):
+        root = Path(__file__).resolve().parents[1]
+        run_step = runpy.run_path(str(root / "scripts/run-round"))["_run_step"]
+        client = mock.Mock()
+        step = {
+            "id": "enroll-worker",
+            "action": "exec",
+            "host": "worker",
+            "command": ["{headless}", "worker", "--join", "{pairing_token}"],
+            "expect": {"exit_code": 0},
+        }
+        res = run_step(client, step, {"coordinator": "c1", "worker": "c3"}, {"journey_id": "J02"}, {})
+        self.assertEqual(res["status"], "infra_error")
+        self.assertEqual(res["failure_class"], "infra")
+        self.assertIn("{pairing_token}", res["reason"])
+        client.exec.assert_not_called()
+
+    def test_background_capture_and_teardown_and_expected_nonzero(self):
+        root = Path(__file__).resolve().parents[1]
+        runner = runpy.run_path(str(root / "scripts/run-round"))
+        run_step = runner["_run_step"]
+        teardown = runner["_teardown_background"]
+        HostCommandError = runner["HostCommandError"]
+
+        client = mock.Mock()
+        bg_procs = []
+        context = {
+            "journey_id": "J02",
+            "coordinator": "c1",
+            "worker": "c3",
+            "coordinator_ip": "172.18.0.2",
+            "coordinator_port": "14010",
+            "port_base": "14010",
+        }
+        rot = {"coordinator": "c1", "worker": "c3", "standby": "c2", "witness": "c3"}
+
+        # 1. Background coordinator step captures pairing_token and records real argv
+        client.exec.return_value = {
+            "exit_code": 0,
+            "stdout": "__MDT_BG_PID__=4242\noffer c3 tok_abc123\nlistening 172.18.0.2:14010\n",
+            "stderr": "",
+        }
+        bg_step = {
+            "id": "start-coord",
+            "action": "exec",
+            "host": "coordinator",
+            "background": True,
+            "ready_regex": "listening ",
+            "command": ["{headless}", "coordinator", "--bind", "{coordinator_ip}", "--port", "{coordinator_port}"],
+            "capture": {"pairing_token": r"offer {worker} (?P<pairing_token>\S+)"},
+            "expect": {"exit_code": 0, "stdout_contains": ["offer {worker} "]},
+        }
+        res_bg = run_step(client, bg_step, rot, context, {}, bg_procs=bg_procs)
+        self.assertEqual(res_bg["status"], "pass")
+        self.assertEqual(context["pairing_token"], "tok_abc123")
+        self.assertEqual(len(bg_procs), 1)
+        self.assertEqual(bg_procs[0]["pid"], 4242)
+        # Real argv is recorded in Input context, never the python3 launcher wrapper
+        self.assertEqual(
+            res_bg["input"]["argv"],
+            ["orbist", "--headless", "coordinator", "--bind", "172.18.0.2", "--port", "14010"],
+        )
+
+        # 2. Subsequent step substitutes captured {pairing_token} and accepts expected exit_code=1
+        client.exec.side_effect = HostCommandError(
+            "hosts/exec failed (exit 1): offer already used",
+            exit_code=1,
+            stderr="offer already used",
+            failure_class="product",
+        )
+        reuse_step = {
+            "id": "reject-reuse",
+            "action": "exec",
+            "host": "standby",
+            "command": ["{headless}", "worker", "--join", "{pairing_token}", "--once"],
+            "expect": {"exit_code": 1},
+        }
+        res_reuse = run_step(client, reuse_step, rot, context, {}, bg_procs=bg_procs)
+        self.assertEqual(res_reuse["status"], "pass")
+        self.assertIn("tok_abc123", res_reuse["input"]["argv"])
+
+        # 3. Teardown kills recorded background process
+        client.exec.side_effect = None
+        client.exec.return_value = {"exit_code": 0}
+        teardown(client, bg_procs)
+        kill_call = client.exec.call_args.args
+        self.assertEqual(kill_call[0], "c1")
+        self.assertIn("4242", kill_call[1][2])

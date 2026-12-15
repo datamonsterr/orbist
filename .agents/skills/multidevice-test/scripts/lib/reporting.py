@@ -85,11 +85,18 @@ def _body(lines, canaries):
 def _step_input_lines(step, journey, *, include_heading=True):
     inputs = step.get("input", {})
     output = step.get("output", step.get("result", step))
-    argv = inputs.get("argv") or step.get("command") or step.get("action", "unknown")
+    argv = inputs.get("argv") or step.get("command") or (
+        output.get("cmd") if isinstance(output, dict) else None
+    )
     if isinstance(argv, list):
         argv = shlex.join(argv)
-    if step.get("action") == "install" and not inputs and output.get("manifest_url"):
-        argv = f"hosts/install {step.get('host')} {output['manifest_url']}"
+    if not argv:
+        if step.get("action") == "install" and isinstance(output, dict) and output.get("manifest_url"):
+            argv = f"hosts/install {step.get('host')} {output['manifest_url']}"
+        elif step.get("action") == "exec":
+            argv = "(command not recorded)"
+        else:
+            argv = step.get("action", "unknown")
     host = inputs.get("host", step.get("host", "unknown"))
     context = [f"host={host}", f"coordinator={inputs.get('coordinator', journey.get('coordinator', '?'))}"]
     for key in ("os", "user", "cwd", "timestamp", "timeout_seconds", "rotation", "env_keys"):
@@ -267,6 +274,23 @@ def build_round_body(round_data, canaries, actions=()):
     return _body(lines, canaries)
 
 
+def _finding_steps(finding, journey):
+    """Select only the steps referenced by `finding` (default: the failing step)."""
+    steps = list(journey.get("steps", []))
+    if not steps:
+        return []
+    evidence_steps = finding.get("evidence_steps")
+    if isinstance(evidence_steps, list) and evidence_steps:
+        wanted = {str(s) for s in evidence_steps}
+        return [s for s in steps if s.get("step_id") in wanted]
+    if finding.get("step_id"):
+        matched = [s for s in steps if s.get("step_id") == finding["step_id"]]
+        if matched:
+            return matched
+    failed = [s for s in steps if s.get("status") not in ("pass", "passed")]
+    return failed if failed else steps[-1:]
+
+
 def build_finding_body(finding, canaries, matches=(), prefix=""):
     fp = compute_fingerprint(finding)
     evidence = finding.get("evidence", [])
@@ -291,9 +315,12 @@ def build_finding_body(finding, canaries, matches=(), prefix=""):
 
     has_input = False
     for j in matches:
+        selected_steps = _finding_steps(finding, j)
+        if not selected_steps:
+            continue
         lines.append(f"Tier {j.get('tier', '-')} · coordinator {j.get('coordinator', '-')}")
         has_input = True
-        for step in j.get("steps", []):
+        for step in selected_steps:
             lines.append(f"**{step.get('step_id', '?')}** · {step.get('status', '?')}")
             lines.extend(_step_input_lines(step, j, include_heading=False))
     if not has_input:
@@ -307,7 +334,7 @@ def build_finding_body(finding, canaries, matches=(), prefix=""):
     if evidence:
         lines.extend(["```text", str(evidence), "```"])
     for j in matches:
-        for step in j.get("steps", []):
+        for step in _finding_steps(finding, j):
             lines.append(f"**{step.get('step_id', '?')}** · {step.get('status', '?')}")
             lines.extend(_step_output_lines(step, include_heading=False))
     if finding.get("links"):

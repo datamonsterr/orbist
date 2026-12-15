@@ -1,11 +1,16 @@
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::{
+    collections::BTreeSet,
     fs,
     io::{BufRead, BufReader},
+    net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
-    sync::mpsc::{Receiver, channel},
+    sync::{
+        Mutex,
+        mpsc::{Receiver, channel},
+    },
     time::Duration,
 };
 
@@ -17,7 +22,10 @@ struct Running {
 impl Running {
     fn line_starting(&self, prefix: &str) -> String {
         loop {
-            let line = self.lines.recv_timeout(Duration::from_secs(60)).unwrap();
+            let line = self
+                .lines
+                .recv_timeout(Duration::from_secs(60))
+                .unwrap_or_else(|error| panic!("no line starting {prefix:?}: {error}"));
             if let Some(rest) = line.strip_prefix(prefix) {
                 return rest.to_owned();
             }
@@ -108,9 +116,27 @@ fn a_worker_process_enrolls_with_a_coordinator_process() {
     fs::remove_dir_all(&dir).ok();
 }
 
+const EPHEMERAL_START: u16 = 32768;
+
+const RESERVABLE_START: u16 = 20000;
+
 fn free_address() -> String {
-    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    listener.local_addr().unwrap().to_string()
+    static CLAIMS: Mutex<Vec<UdpSocket>> = Mutex::new(Vec::new());
+    let mut claims = CLAIMS.lock().unwrap();
+    let span = u32::from(EPHEMERAL_START - RESERVABLE_START);
+    let first = std::process::id().wrapping_mul(64);
+    for offset in 0..span {
+        let step = u16::try_from(first.wrapping_add(offset) % span).unwrap();
+        let address = SocketAddr::from((Ipv4Addr::LOCALHOST, RESERVABLE_START + step));
+        let Ok(claim) = UdpSocket::bind(address) else {
+            continue;
+        };
+        if TcpListener::bind(address).is_ok() {
+            claims.push(claim);
+            return address.to_string();
+        }
+    }
+    panic!("no free port below the ephemeral range");
 }
 
 fn member(command: &str, state: &Path, name: &str, port: &str, flags: &[String]) -> Running {
@@ -271,4 +297,15 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
     drop(standby);
     assert_eq!(returned.line_starting("leading generation "), "3");
     fs::remove_dir_all(&dir).ok();
+}
+
+#[test]
+fn a_reserved_port_is_never_handed_out_again_while_members_start() {
+    let mut seen = BTreeSet::new();
+    for _ in 0..500 {
+        let address: SocketAddr = free_address().parse().unwrap();
+        assert!(address.port() < EPHEMERAL_START, "{address}");
+        assert!(seen.insert(address.port()), "{address}");
+        TcpListener::bind(address).unwrap();
+    }
 }

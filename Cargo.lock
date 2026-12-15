@@ -6306,6 +6306,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "aws-lc-rs",
+ "base64 0.22.1",
  "orbist-cloud",
  "orbist-domain",
  "orbist-engine",
@@ -6318,6 +6319,8 @@ dependencies = [
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
+ "rcgen",
+ "rustls",
  "secrecy",
  "serde_json",
  "sha2 0.11.3",

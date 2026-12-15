@@ -636,14 +636,13 @@ fn crew(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> An
     .into_any_element()
 }
 
-fn runs(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> AnyElement {
-    let change = link(
-        tr!("Runs on: Change"),
-        tr!("Change"),
-        Intent::Ask(tr!("Choose where this project runs").to_owned()),
-        cx,
-    )
-    .into_any_element();
+fn runs(
+    index: usize,
+    settings: &ProjectSettings,
+    view: &orbist_protocol::fleet::View,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
+    let mut rows = super::fleet::placement(view, settings.id, cx);
     let manage = link(
         tr!("Accounts: Manage"),
         tr!("Manage"),
@@ -663,8 +662,7 @@ fn runs(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> An
         "Cost limit, {a0} chosen",
         a0 = COST_LIMITS.get(settings.cost_limit).copied().unwrap_or("")
     );
-    divided([
-        detail("monitor", tr!("Runs on"), &settings.runs_on, vec![change]),
+    rows.extend([
         detail(
             "user",
             tr!("Accounts"),
@@ -672,8 +670,8 @@ fn runs(index: usize, settings: &ProjectSettings, cx: &mut Context<Shell>) -> An
             vec![manage],
         ),
         setting("coin", tr!("Cost limit"), spoken, limit),
-    ])
-    .into_any_element()
+    ]);
+    divided(rows).into_any_element()
 }
 
 fn removal(index: usize, name: &str, cx: &mut Context<Shell>) -> AnyElement {
@@ -737,7 +735,10 @@ pub fn page(
         ));
     }
     body.push(section(tr!("Rigor"), rigor(index, &settings, cx)));
-    body.push(section(tr!("Runs on"), runs(index, &settings, cx)));
+    body.push(section(
+        tr!("Runs on"),
+        runs(index, &settings, &shell.sources().fleet(), cx),
+    ));
     body.push(section(
         tr!("How the crew works"),
         crew(index, &settings, cx),

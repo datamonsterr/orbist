@@ -114,7 +114,7 @@ impl Home {
             working: 0,
             rigor: settings.rigor,
             cost_limit: settings.cost_limit,
-            runs_on: self.computer.clone(),
+            id: saved.id.0,
             accounts: u8::try_from(self.accounts().len()).unwrap_or(u8::MAX),
             remote: String::new(),
             working_branch: String::new(),
@@ -431,6 +431,21 @@ impl Home {
 }
 
 impl DeviceSource for Home {
+    fn fleet(&self) -> orbist_protocol::fleet::View {
+        self.link
+            .mirror()
+            .view
+            .as_ref()
+            .map(|view| view.fleet.clone())
+            .unwrap_or_default()
+    }
+
+    fn fleet_action(&self, action: &orbist_protocol::fleet::Action) -> Result<(), String> {
+        self.link
+            .request(LocalRequest::Fleet(action.clone()))
+            .map(drop)
+    }
+
     fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView> {
         self.link.mirror().view.as_ref()?.cloud.as_deref().cloned()
     }
@@ -639,6 +654,7 @@ const fn system1_target(target: DecisionTarget) -> orbist_system1::Target {
 
 fn system1_config(config: &orbist_system1::Config) -> System1Config {
     System1Config {
+        enabled: config.enabled,
         chain: config.chain.iter().copied().map(decision_target).collect(),
         skills: config.skills,
         compress: config.compress,
@@ -719,19 +735,22 @@ impl Home {
 }
 
 impl ModelSource for Home {
-    fn edit_system1(&self, config: &System1Config) {
-        let Some(snapshot) = self.link.mirror().system1.clone() else {
-            return;
-        };
+    fn edit_system1(&self, config: &System1Config) -> Result<(), String> {
+        let snapshot = self
+            .link
+            .mirror()
+            .system1
+            .clone()
+            .ok_or_else(|| tr!("System 1 settings unavailable").to_owned())?;
         let mut overrides = snapshot.overrides;
-        let Ok(previous) = orbist_system1::resolve(&snapshot.effective, &overrides) else {
-            return;
-        };
+        let previous = orbist_system1::resolve(&snapshot.effective, &overrides)
+            .map_err(|_| tr!("System 1 settings unavailable").to_owned())?;
         let previous = system1_config(&previous);
         if config.chain != previous.chain {
             overrides.chain = Some(config.chain.iter().copied().map(system1_target).collect());
         }
         for (current, next, value) in [
+            (previous.enabled, config.enabled, &mut overrides.enabled),
             (previous.skills, config.skills, &mut overrides.skills),
             (previous.compress, config.compress, &mut overrides.compress),
             (previous.prune, config.prune, &mut overrides.prune),
@@ -746,15 +765,12 @@ impl ModelSource for Home {
                 *value = Some(next);
             }
         }
-        report(
-            self.link.edit_system1(LocalRequest::EditSystem1 {
-                scope: snapshot.scope,
-                revision: snapshot.revision,
-                computer_revision: snapshot.computer_revision,
-                overrides,
-            }),
-            "save the decision settings",
-        );
+        self.link.edit_system1(LocalRequest::EditSystem1 {
+            scope: snapshot.scope,
+            revision: snapshot.revision,
+            computer_revision: snapshot.computer_revision,
+            overrides,
+        })
     }
 
     fn models(&self) -> ModelBoard {

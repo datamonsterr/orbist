@@ -4,6 +4,7 @@ use gpui::{
     AnyElement, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
     Stateful, Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
+use orbist_protocol::fleet::{Action, View};
 use qrcodegen::{QrCode, QrCodeEcc};
 
 use super::super::common::{control, dot, icon, keycap, mono, size_of};
@@ -231,11 +232,22 @@ fn topology(devices: &[Device]) -> AnyElement {
         .into_any_element()
 }
 
-fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
+fn device_menu(device: &Device, fleet: &View, cx: &mut Context<Shell>) -> AnyElement {
     let name = device.name.clone();
     let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
     let act_on = |action| Intent::Device(name.clone(), action);
     let phone = device.phone;
+    let remove = if let Some(worker) = fleet.workers.iter().find(|w| !phone && w.id.0 == name) {
+        (
+            "trash",
+            tr!("Review removal"),
+            Intent::Fleet(Action::PreviewRetirement {
+                worker: worker.id.clone(),
+            }),
+        )
+    } else {
+        ("trash", tr!("Remove"), act_on(DeviceAction::Remove))
+    };
     floating(
         true,
         [
@@ -251,7 +263,7 @@ fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
                 tr!("Change address"),
                 ask(tr!("Change the address of")),
             ),
-            ("trash", tr!("Remove"), act_on(DeviceAction::Remove)),
+            remove,
         ]
         .into_iter()
         .filter(|(_, entry, _)| !phone || *entry == tr!("Remove"))
@@ -268,6 +280,7 @@ fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
 fn device_row(
     index: usize,
     device: &Device,
+    fleet: &View,
     state: &PageState,
     cx: &mut Context<Shell>,
 ) -> AnyElement {
@@ -333,19 +346,24 @@ fn device_row(
                     .size(px(28.0))
                     .child(icon("dots", 16.0, theme::muted())),
             )
-            .children(open.then(|| device_menu(device, cx))),
+            .children(open.then(|| device_menu(device, fleet, cx))),
     )
     .into_any_element()
 }
 
-fn yours(board: &DeviceBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+fn yours(
+    board: &DeviceBoard,
+    fleet: &View,
+    state: &PageState,
+    cx: &mut Context<Shell>,
+) -> AnyElement {
     let mut rows = vec![topology(&board.devices)];
     rows.extend(
         board
             .devices
             .iter()
             .enumerate()
-            .map(|(index, device)| device_row(index, device, state, cx)),
+            .map(|(index, device)| device_row(index, device, fleet, state, cx)),
     );
     divided(rows).into_any_element()
 }
@@ -750,7 +768,12 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     body.extend(banners(&board, cx));
     body.push(super::cloud::summary(shell, cx));
     body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
-    body.push(section(tr!("Your devices"), yours(&board, state, cx)));
+    let fleet = shell.sources().fleet();
+    body.push(section(
+        tr!("Your devices"),
+        yours(&board, &fleet, state, cx),
+    ));
+    body.extend(super::fleet::devices(&fleet, cx));
     body.push(adders(shell, board.invite.as_ref(), cx));
     body.extend(pairing(board.enrollment, cx));
     body.push(section(

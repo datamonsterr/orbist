@@ -7,6 +7,7 @@ use orbist_desktop::{fixture::FixtureWorkspace, pages::SettingsTab};
 fn show_local_fallback(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::every_state();
     if let Some(s) = workspace.settings_data.models.borrow_mut().system1.as_mut() {
+        s.effective.enabled = true;
         s.project = Some("orbist".into());
         s.outage = true;
     }
@@ -23,6 +24,7 @@ fn show_local_fallback(cx: &mut TestAppContext) {
 fn show_empty_chain(cx: &mut TestAppContext) {
     let workspace = FixtureWorkspace::every_state();
     if let Some(s) = workspace.settings_data.models.borrow_mut().system1.as_mut() {
+        s.effective.enabled = true;
         s.effective.chain.clear();
     }
     let (_, cx) = open_settings(cx, workspace, SettingsTab::Models);

@@ -6114,6 +6114,7 @@ dependencies = [
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
+ "orbist-trace",
  "qrcodegen",
  "resvg",
  "rust-i18n",
@@ -6155,6 +6156,7 @@ dependencies = [
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
+ "orbist-trace",
  "rcgen",
  "rustix",
  "rustls",
@@ -6181,6 +6183,7 @@ dependencies = [
  "orbist-net",
  "orbist-protocol",
  "orbist-store",
+ "orbist-trace",
  "serde",
  "serde_json",
  "sha2 0.11.3",
@@ -6215,6 +6218,7 @@ dependencies = [
  "orbist-protocol",
  "orbist-store",
  "orbist-system1",
+ "orbist-trace",
  "rcgen",
  "rmcp",
  "russh",
@@ -6359,8 +6363,22 @@ dependencies = [
 name = "orbist-system1"
 version = "0.1.0"
 dependencies = [
+ "orbist-trace",
  "serde",
  "serde_json",
+]
+
+[[package]]
+name = "orbist-trace"
+version = "0.1.0"
+dependencies = [
+ "base16ct",
+ "getrandom 0.4.4",
+ "regex",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
 ]
 
 [[package]]

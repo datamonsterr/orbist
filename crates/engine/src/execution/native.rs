@@ -980,10 +980,10 @@ fn drive_prompts(
             .get("sessionId")
             .is_none_or(|id| id == session.as_str());
         if message.get("method").is_some() {
-            if (current && replacement.is_none() && acp_permission(wire, opening.client, &message)?)
-                || refuse_request(wire, &message)?
-                || !current
-            {
+            if current && replacement.is_none() && acp_permission(wire, opening.client, &message)? {
+                continue;
+            }
+            if refuse_request(wire, &message)? || !current {
                 continue;
             }
             let update = &params["update"];

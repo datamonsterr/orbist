@@ -60,7 +60,7 @@ impl Scrubber {
                     } else {
                         self.walk(item)
                     };
-                    insert_apart(&mut clean, self.mask(key), value);
+                    insert_apart(&mut clean, &self.mask(key), value);
                 }
                 Value::Object(clean)
             }
@@ -191,8 +191,8 @@ fn is_secret_name(key: &str) -> bool {
         .any(|part| name.contains(part))
 }
 
-fn insert_apart(map: &mut Map<String, Value>, key: String, value: Value) {
-    let mut candidate = key.clone();
+fn insert_apart(map: &mut Map<String, Value>, key: &str, value: Value) {
+    let mut candidate = key.to_owned();
     let mut n = 2;
     while map.contains_key(&candidate) {
         candidate = format!("{key} {n}");

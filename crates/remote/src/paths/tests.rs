@@ -364,3 +364,197 @@ fn session_health_separates_freshness_from_connection_and_auth() {
     assert_eq!(slots_for_mesh_size(128), 8);
     assert_eq!(slots_for_mesh_size(1_000), MAX_DIAL_SLOTS);
 }
+
+#[test]
+fn restart_backoff_doubles_caps_and_resets_only_after_stable_run() {
+    let s = Duration::from_secs;
+    assert_eq!(next_restart(Duration::ZERO, s(2)), s(1));
+    assert_eq!(next_restart(s(1), s(2)), s(2));
+    assert_eq!(next_restart(s(16), s(2)), s(30));
+    assert_eq!(next_restart(s(30), s(2)), s(30));
+    assert_eq!(next_restart(s(30), s(59)), s(30));
+    assert_eq!(next_restart(s(30), s(60)), s(1));
+    assert_eq!(next_restart(s(30), s(61)), s(1));
+}
+
+#[test]
+fn flapping_route_hits_reopen_burst_cap() {
+    let mut reopens = Reopens::default();
+    let t0 = 10_000_u64;
+    assert_eq!(reopens.next(t0), Some(MS(250)));
+    assert_eq!(reopens.next(t0 + 300), Some(MS(500)));
+    assert_eq!(reopens.next(t0 + 900), Some(MS(1_000)));
+    assert_eq!(reopens.next(t0 + 2_000), Some(MS(2_000)));
+    assert_eq!(reopens.next(t0 + 4_100), Some(MS(4_000)));
+    assert_eq!(reopens.next(t0 + 8_200), Some(MS(4_000)));
+    assert_eq!(reopens.next(t0 + 12_300), Some(MS(4_000)));
+    assert_eq!(reopens.next(t0 + 16_400), Some(MS(4_000)));
+    assert_eq!(reopens.next(t0 + 20_500), None, "9th reopen in 60s window");
+
+    // Quiet gap resets wait back to REOPEN_FIRST.
+    let mut quiet = Reopens::default();
+    assert_eq!(quiet.next(t0), Some(MS(250)));
+    assert_eq!(quiet.next(t0 + 31_000), Some(MS(250)));
+
+    // Through PeerRetryOwner: rapid connect/disconnect flaps hit burst_capped=true.
+    let mut owner = PeerRetryOwner::new();
+    let mut now = 100_000_u64;
+    for i in 0..REOPEN_BURST {
+        owner.on_connected(now);
+        now += 1_000;
+        let decision = owner.on_disconnected(now, 0.5);
+        assert!(
+            !decision.burst_capped,
+            "flap {i} should not be burst-capped yet"
+        );
+        assert!(!decision.was_stable);
+    }
+    owner.on_connected(now);
+    now += 1_000;
+    let capped = owner.on_disconnected(now, 0.0);
+    assert!(capped.burst_capped);
+    assert!(!capped.was_stable);
+    assert!(capped.delay >= RESTART_RETRY_MAX / 2);
+}
+
+#[test]
+fn backoff_resets_only_after_stable_period() {
+    let mut owner = PeerRetryOwner::new();
+    let d0 = owner.on_dial_failure(1.0);
+    assert_eq!(d0.delay, MS(2_000));
+    let d1 = owner.on_dial_failure(1.0);
+    assert_eq!(d1.delay, MS(4_000));
+    assert_eq!(owner.failures(), 2);
+
+    // Connect and drop before STABLE_RUN (59s): backoff must NOT reset.
+    owner.on_connected(10_000);
+    assert_eq!(owner.failures(), 2);
+    let short_drop = owner.on_disconnected(10_000 + 59_000, 1.0);
+    assert!(!short_drop.was_stable);
+    assert_eq!(owner.failures(), 3);
+    assert_eq!(short_drop.delay, MS(8_000));
+
+    // Connect and stay up for STABLE_RUN (60s): backoff resets to established jitter.
+    owner.on_connected(100_000);
+    let stable_drop = owner.on_disconnected(100_000 + 60_000, 0.5);
+    assert!(stable_drop.was_stable);
+    assert!(!stable_drop.burst_capped);
+    assert_eq!(owner.failures(), 0);
+    assert_eq!(stable_drop.delay, established_reconnect_delay(0.5));
+    assert_eq!(owner.restart_wait(), RESTART_FIRST);
+}
+
+#[test]
+fn retry_owner_jitter_stays_within_bounds() {
+    for sample in [-1.0, f64::NAN, 0.0, 0.25, 0.5, 0.75, 1.0, 2.0] {
+        let mut owner = PeerRetryOwner::new();
+        for step in 0..12_u32 {
+            let decision = owner.on_dial_failure(sample);
+            let min_expected = retry_delay(f64::from(step), 0.0, false);
+            let max_expected = retry_delay(f64::from(step), 1.0, false);
+            assert!(
+                (min_expected..=max_expected).contains(&decision.delay),
+                "step {step} sample {sample}: {:?} not in {:?}..={:?}",
+                decision.delay,
+                min_expected,
+                max_expected
+            );
+            assert!(!decision.delay.is_zero());
+            assert!(decision.delay <= RETRY_MAX);
+        }
+    }
+}
+
+#[test]
+fn wake_with_healthy_probe_keeps_path_and_failed_probe_replaces_it() {
+    assert!(resets_retry_backoff(WakeReason::ApplicationActive));
+    assert!(resets_retry_backoff(WakeReason::SleepResume));
+    assert!(resets_retry_backoff(WakeReason::LongResume));
+    assert!(resets_retry_backoff(WakeReason::ClockJump));
+    assert!(resets_retry_backoff(WakeReason::NetworkChanged));
+    assert!(!resets_retry_backoff(WakeReason::ApplicationFocused));
+    assert!(!resets_retry_backoff(WakeReason::CredentialsChanged));
+    assert!(!reaches_retry_owner(WakeReason::ApplicationFocused));
+
+    let mut owner = PeerRetryOwner::new();
+    owner.on_connected(50_000);
+    assert_eq!(
+        owner.on_wake(WakeReason::ApplicationFocused, true),
+        WakeAction::Ignore
+    );
+
+    // Sleep/resume wake on active fast route probes first.
+    assert_eq!(
+        owner.on_wake(WakeReason::SleepResume, true),
+        WakeAction::ProbePath {
+            timeout: QUICK_CONNECTION_PROBE_TIMEOUT
+        }
+    );
+    assert!(owner.is_probing());
+    assert_eq!(owner.on_probe_result(70_000, true), ProbeAction::KeepPath);
+    assert!(owner.is_connected());
+    assert!(!owner.is_probing());
+
+    // Clock jump wake on remote route probes with remote timeout; failed probe replaces path.
+    assert_eq!(
+        owner.on_wake(WakeReason::ClockJump, false),
+        WakeAction::ProbePath {
+            timeout: CONNECTION_PROBE_TIMEOUT
+        }
+    );
+    assert_eq!(
+        owner.on_probe_result(75_000, false),
+        ProbeAction::ReplacePath
+    );
+    assert!(!owner.is_connected());
+    assert_eq!(owner.failures(), 0);
+
+    // While disconnected in backoff, a network change or sleep resume resets backoff immediately.
+    let _ = owner.on_dial_failure(0.5);
+    let _ = owner.on_dial_failure(0.5);
+    assert_eq!(owner.failures(), 2);
+    assert_eq!(
+        owner.on_wake(WakeReason::NetworkChanged, false),
+        WakeAction::RetryNow
+    );
+    assert_eq!(owner.failures(), 0);
+}
+
+#[test]
+fn backwards_clock_jump_does_not_panic_or_produce_zero_delay() {
+    assert_eq!(
+        detect_clock_jump(50_000, 40_000, Duration::from_secs(1), CLOCK_JUMP_THRESHOLD),
+        Some(WakeReason::ClockJump)
+    );
+    assert_eq!(
+        detect_clock_jump(50_000, 65_000, Duration::from_secs(1), CLOCK_JUMP_THRESHOLD),
+        Some(WakeReason::SleepResume)
+    );
+    assert_eq!(
+        detect_clock_jump(
+            50_000,
+            120_000,
+            Duration::from_secs(1),
+            CLOCK_JUMP_THRESHOLD
+        ),
+        Some(WakeReason::LongResume)
+    );
+    assert_eq!(
+        detect_clock_jump(50_000, 51_000, Duration::from_secs(1), CLOCK_JUMP_THRESHOLD),
+        None
+    );
+
+    let mut reopens = Reopens::default();
+    assert_eq!(reopens.next(100_000), Some(REOPEN_FIRST));
+    let backwards = reopens.next(50_000);
+    assert!(backwards.is_some_and(|d| d >= REOPEN_FIRST && !d.is_zero()));
+
+    let mut owner = PeerRetryOwner::new();
+    owner.on_connected(100_000);
+    // Clock jumps backwards by 60 seconds before disconnect: must not panic,
+    // must not count as stable, and must return a non-zero delay.
+    let decision = owner.on_disconnected(40_000, 0.0);
+    assert!(!decision.was_stable);
+    assert!(!decision.delay.is_zero());
+    assert!(decision.delay >= RESTART_FIRST);
+}

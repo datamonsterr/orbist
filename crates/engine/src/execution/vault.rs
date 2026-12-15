@@ -6,7 +6,10 @@ use std::{
 
 use super::{Scrubbed, Scrubber};
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use secrecy::{ExposeSecret, SecretString};
+use sha2::{Digest, Sha256};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const SERVICE: &str = "orbist";
 
@@ -58,23 +61,46 @@ impl Vault for Keyring {
     }
 }
 
+static KEYRING_DOWN: AtomicBool = AtomicBool::new(false);
+
 #[derive(Debug)]
 pub struct DeviceVault {
     keyring: Box<dyn Vault>,
+    down: &'static AtomicBool,
     folder: std::path::PathBuf,
+    scope: String,
 }
 
 impl DeviceVault {
     #[must_use]
     pub fn new(data: &Path) -> Self {
-        Self::with_keyring(data, Box::new(Keyring))
+        Self::with_keyring(data, Box::new(Keyring), &KEYRING_DOWN)
     }
 
-    fn with_keyring(data: &Path, keyring: Box<dyn Vault>) -> Self {
+    fn with_keyring(data: &Path, keyring: Box<dyn Vault>, down: &'static AtomicBool) -> Self {
+        let folder = data.join("vault");
+        let digest = Sha256::digest(folder.as_os_str().as_encoded_bytes());
+        let scope = URL_SAFE_NO_PAD.encode(&digest[..12]);
         Self {
             keyring,
-            folder: data.join("vault"),
+            down,
+            folder,
+            scope,
         }
+    }
+
+    fn entry(&self, name: &str) -> String {
+        format!("{name}.{}", self.scope)
+    }
+
+    fn keyring<T>(
+        &self,
+        call: impl FnOnce(&dyn Vault) -> Result<T, VaultError>,
+    ) -> Result<T, VaultError> {
+        if self.down.load(Ordering::Relaxed) {
+            return Err(VaultError("the system keyring is unavailable".into()));
+        }
+        call(self.keyring.as_ref()).inspect_err(|_| self.down.store(true, Ordering::Relaxed))
     }
 
     fn file(&self, name: &str) -> Result<std::path::PathBuf, VaultError> {
@@ -99,7 +125,10 @@ fn unavailable(error: &std::io::Error) -> VaultError {
 impl Vault for DeviceVault {
     fn store(&self, name: &str, secret: &SecretString) -> Result<(), VaultError> {
         let path = self.file(name)?;
-        if self.keyring.store(name, secret).is_ok() {
+        if self
+            .keyring(|keyring| keyring.store(&self.entry(name), secret))
+            .is_ok()
+        {
             return Ok(());
         }
         std::fs::create_dir_all(&self.folder).map_err(|e| unavailable(&e))?;
@@ -121,7 +150,7 @@ impl Vault for DeviceVault {
 
     fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
         let path = self.file(name)?;
-        let from_keyring = self.keyring.load(name);
+        let from_keyring = self.keyring(|keyring| keyring.load(&self.entry(name)));
         if matches!(from_keyring, Ok(Some(_))) {
             return from_keyring;
         }
@@ -135,7 +164,7 @@ impl Vault for DeviceVault {
 
     fn remove(&self, name: &str) -> Result<(), VaultError> {
         let path = self.file(name)?;
-        let from_keyring = self.keyring.remove(name);
+        let from_keyring = self.keyring(|keyring| keyring.remove(&self.entry(name)));
         match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => from_keyring,
@@ -232,7 +261,7 @@ mod tests {
     #[test]
     fn a_failing_keyring_reads_as_empty_and_secrets_fall_back_to_the_file() {
         let data = tempfile::tempdir().unwrap();
-        let vault = DeviceVault::with_keyring(data.path(), Box::new(Broken));
+        let vault = DeviceVault::with_keyring(data.path(), Box::new(Broken), fresh());
         assert!(vault.load("token").unwrap().is_none());
         vault.store("token", &SecretString::from("s3cret")).unwrap();
         assert_eq!(
@@ -241,5 +270,96 @@ mod tests {
         );
         vault.remove("token").unwrap();
         assert!(vault.load("token").unwrap().is_none());
+    }
+
+    #[derive(Debug, Default)]
+    struct Memory {
+        secrets: std::sync::Mutex<std::collections::BTreeMap<String, String>>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Vault for std::sync::Arc<Memory> {
+        fn store(&self, name: &str, secret: &SecretString) -> Result<(), VaultError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.secrets
+                .lock()
+                .unwrap()
+                .insert(name.to_owned(), secret.expose_secret().to_owned());
+            Ok(())
+        }
+
+        fn load(&self, name: &str) -> Result<Option<SecretString>, VaultError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Ok(self
+                .secrets
+                .lock()
+                .unwrap()
+                .get(name)
+                .map(|secret| SecretString::from(secret.clone())))
+        }
+
+        fn remove(&self, name: &str) -> Result<(), VaultError> {
+            self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            self.secrets.lock().unwrap().remove(name);
+            Ok(())
+        }
+    }
+
+    #[derive(Debug, Default)]
+    struct Counting(std::sync::atomic::AtomicUsize);
+
+    impl Vault for std::sync::Arc<Counting> {
+        fn store(&self, _: &str, _: &SecretString) -> Result<(), VaultError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(VaultError("no secret service".into()))
+        }
+
+        fn load(&self, _: &str) -> Result<Option<SecretString>, VaultError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(VaultError("no secret service".into()))
+        }
+
+        fn remove(&self, _: &str) -> Result<(), VaultError> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Err(VaultError("no secret service".into()))
+        }
+    }
+
+    fn fresh() -> &'static std::sync::atomic::AtomicBool {
+        Box::leak(Box::new(std::sync::atomic::AtomicBool::new(false)))
+    }
+
+    #[test]
+    fn two_data_folders_keep_separate_keyring_secrets() {
+        let keyring = std::sync::Arc::new(Memory::default());
+        let [first, second] = [tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap()];
+        let one = DeviceVault::with_keyring(first.path(), Box::new(keyring.clone()), fresh());
+        let two = DeviceVault::with_keyring(second.path(), Box::new(keyring.clone()), fresh());
+        one.store("device", &SecretString::from("one")).unwrap();
+        two.store("device", &SecretString::from("two")).unwrap();
+        assert_eq!(one.load("device").unwrap().unwrap().expose_secret(), "one");
+        assert_eq!(two.load("device").unwrap().unwrap().expose_secret(), "two");
+        assert_eq!(keyring.secrets.lock().unwrap().len(), 2);
+        assert!(!keyring.secrets.lock().unwrap().contains_key("device"));
+        one.remove("device").unwrap();
+        assert!(one.load("device").unwrap().is_none());
+        assert_eq!(two.load("device").unwrap().unwrap().expose_secret(), "two");
+    }
+
+    #[test]
+    fn a_keyring_failure_is_not_retried_in_the_same_process() {
+        let keyring = std::sync::Arc::new(Counting::default());
+        let data = tempfile::tempdir().unwrap();
+        let down = fresh();
+        let vault = DeviceVault::with_keyring(data.path(), Box::new(keyring.clone()), down);
+        vault.store("token", &SecretString::from("s3cret")).unwrap();
+        let again = DeviceVault::with_keyring(data.path(), Box::new(keyring.clone()), down);
+        assert_eq!(
+            again.load("token").unwrap().unwrap().expose_secret(),
+            "s3cret"
+        );
+        again.remove("token").unwrap();
+        assert!(again.load("token").unwrap().is_none());
+        assert_eq!(keyring.0.load(std::sync::atomic::Ordering::SeqCst), 1);
     }
 }

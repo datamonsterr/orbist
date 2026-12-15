@@ -15,7 +15,8 @@ use orbist_net::{
     TailscaleTransport, Transport,
 };
 use orbist_protocol::{
-    HomePin, NodeKey, PairingOffer, PeerIdentity, ProtocolError, TailnetId, Timestamp,
+    HomePin, LocalReply, LocalRequest, NodeKey, PairingOffer, PeerIdentity, ProtocolError,
+    TailnetId, Timestamp,
 };
 use orbist_store::{Store, StoreError};
 
@@ -518,6 +519,10 @@ async fn coordinate<T: Transport>(
                 }
             }
             Some((request, reply)) = calls.recv() => {
+                if request == LocalRequest::Shutdown {
+                    reply.send(LocalReply::Done).ok();
+                    return Ok(());
+                }
                 service.handle(&mut coordinator, request, reply);
                 continue;
             }

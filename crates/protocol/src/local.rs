@@ -42,6 +42,7 @@ pub enum LocalRequest {
     },
     View,
     Watch,
+    Shutdown,
     Records {
         scope: String,
     },

@@ -206,7 +206,11 @@
   #cloud .list-row { flex-wrap: wrap; padding: 12px; }
   #cloud .grow { flex-basis: 150px; }
   #cloud select { width: auto; }
-  #smart-power { min-width: 24px; min-height: 24px; cursor: pointer; }
+  #device-health .list-row { flex-wrap: wrap; padding: 12px; }
+  #device-health .grow { flex-basis: 155px; }
+  #device-health [role=switch] { appearance: none; width: 38px; height: 24px; border: 1px solid var(--edge); border-radius: 12px; cursor: pointer; }
+  #device-health [role=switch]::before { content: ""; display: block; width: 16px; height: 16px; margin: 3px; border-radius: 50%; background: var(--quiet); }
+  #device-health [role=switch]:checked::before { margin-left: 17px; background: var(--cyan); }
   .device-layout { display: grid; grid-template-columns: minmax(180px, 1fr) minmax(0, 1.45fr); gap: 12px; align-items: start; }
   .device-list .list-row { padding: 11px 12px; }
   .device-list .list-row[aria-pressed="true"] { background: #7fdcff0a; box-shadow: inset 2px 0 var(--cyan); }
@@ -1089,12 +1093,63 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if (!inSettings) $("composer").focus();
     }, { once: true });
   }
+  const eventTime = () => new Date().toTimeString().slice(0, 5);
   function recordCloud(event) {
-    cloud.history.unshift(event);
+    cloud.history.unshift([eventTime(), event]);
     save();
   }
   const setting = (mark, title, hint, control) => `<div class="list-row">${icon(mark)}
     <span class="grow"><strong>${title}</strong><br><span class="small quiet">${hint}</span></span>${control}</div>`;
+  function openHealth() {
+    const id = deviceId;
+    const item = deviceInfo(id);
+    const power = (state.power ??= {})[id] ??= { events: [] };
+    const [agents, builds] = modes[item.mode] || [];
+    const control = (key, hint) => setting(key === "wake" ? "pulse" : "orbit", "Smart " + key, hint,
+      `<input type="checkbox" role="switch" aria-label="Smart ${key}" id="smart-${key}"${power[key] ? " checked" : ""}>`);
+    const work = { studio: "ORB-22", build: "ORB-26" }[id];
+    modal(item.name, `<div class="stack" id="device-health">
+      <p class="muted">${item.role} · ${item.status}${item.offline ? " · Last contact 14:31 · Readings stale" : ""}</p>
+      <div class="panel">
+        ${item.voteOnly ? setting("shield", "Voting only", "No worker capacity or power controls.", "") :
+          setting("pulse", item.offline ? "Last known capacity" : "Capacity", item.mode + " · Plugged in",
+            `<span class="mono">${agents} agents · ${builds} builds</span>`) +
+          setting("server", "Memory", "8 GB free", '<span class="mono">8 / 16 GB used</span>') +
+          setting("check", "Configuration applied", item.revision < 18 ? "Revision 18 pending" : "Matches workspace template",
+            `<span class="mono">rev ${item.revision}</span>`)}
+      </div>
+      ${item.voteOnly ? "" : `<h3>Power · off by default</h3>
+        <div class="panel">
+          ${control("wake", "Wake " + item.name + " for eligible work within power limits and working hours.")}
+          ${control("sleep", "Checkpoint first. Sleep only when idle and safe to disconnect.")}
+        </div>`}
+      <h3>History</h3>
+      <div class="panel">
+        <div id="power-history" aria-live="polite"></div>
+        ${id !== "cedar" ? setting("history", item.offline ? "Last contact" : "Connected", item.name, '<time class="mono">14:31</time>') : ""}
+        ${work ? setting("task", escape(task(work).name), "14:29 · " + work, `<button class="button" data-task="${work}">Open task</button>`) : ""}
+        ${id === "cedar" ? setting("check", "Machine setup complete", escape(state.setup.completed || "14:25") + " · Environment agent",
+          '<button class="button" data-action="setup">Open session</button>') : ""}
+      </div>
+      <details><summary>Personal cloud · ${escape(cloud.primary)}</summary>
+        ${historyEntries(cloud.history.map(entry => Array.isArray(entry) ? entry : ["Earlier", entry]).concat([["14:00", "Studio opened locally"]]))}
+      </details>
+    </div>`, { label: "Devices / Health and history", wide: true });
+    const renderHistory = () => {
+      $("power-history").innerHTML = power.events.map(([time, event]) =>
+        setting("history", escape(event), "Changed in Devices", `<time class="mono">${escape(time)}</time>`)).join("");
+    };
+    renderHistory();
+    if (item.voteOnly) return;
+    for (const key of ["wake", "sleep"]) {
+      $("smart-" + key).onchange = event => {
+        power[key] = event.target.checked;
+        power.events.unshift([eventTime(), "Smart " + key + (power[key] ? " enabled" : " disabled")]);
+        save();
+        renderHistory();
+      };
+    }
+  }
   function renderCloud() {
     const local = cloud.primary === "Local";
     $("cloud-status").textContent = local ? "Local only" : "End-to-end encrypted";
@@ -1106,11 +1161,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         `<select class="select" id="primary" aria-label="Primary provider">${options(providers, cloud.primary)}</select>`) +
       (cloud.primary === "Orbist Managed" ? setting("devices", "Account limits", "One workspace holds many projects.",
         `<span class="mono">1/3 workspaces · ${Object.keys(devices).length}/10 computers · ${phoneMode === "paired" ? 1 : 0}/2 phones</span>`) : "") +
-      setting("pulse", "Health and history", local ? "Cloud sync off" : "Synced · Checkpoint #1842",
+      setting("pulse", "Health and history", devices[deviceId].name + (deviceInfo(deviceId).offline ? " · Readings stale" : local ? " · Cloud sync off" : " · Synced · Checkpoint #1842"),
         '<button class="button" id="health">View history</button>') +
-      setting("laptop", "Smart wake and sleep", "MacBook Air · Wake for eligible work on power. Sleep only when idle and checkpointed.",
-        `<input type="checkbox" role="switch" id="smart-power" aria-label="Smart wake and sleep on MacBook Air"${cloud.power ? " checked" : ""}>`) +
-      (local ? "" : setting("settings", "Advanced overrides", "Artifacts · " + escape(cloud.artifacts || "Follow primary"),
+      (local ? "" : setting("settings", "Advanced overrides", "History · " + escape(cloud.historyProvider || "Follow primary"),
         '<button class="button" id="overrides">Edit</button>') +
         setting("shield", "Workspace recovery", "Sign-in alone cannot unlock a backup.",
         '<button class="button" id="recover">Recover</button>'));
@@ -1121,36 +1174,28 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if (provider === "Orbist Managed" && !cloud.account) return openWelcome(true);
       const destination = { "Orbist Managed": "Orbist Managed", Cloudflare: "Cloudflare · studio.example", Docker: "Docker · vault.example" }[provider];
       modal("Use " + provider + "?", `<div class="stack">
-        <p>${destination ? "Sync encrypted project settings, conversations, checkpoints and artifacts from Studio to " + destination + ". Keep credentials on trusted computers." : "Stop cloud sync for Studio. Previous backups stay with their provider."}</p>
+        <p>${destination ? "Sync encrypted project settings, conversations and checkpoints from Studio to " + destination + ". Credentials, build artifacts and caches stay local." : "Stop cloud sync for Studio. Previous backups stay with their provider."}</p>
         <p class="muted small">${provider === "Orbist Managed" ? "Per account · 3 workspaces, 10 computers and 2 phones. " : ""}Overrides reset to the new primary.</p>
         <div class="row spread wrap">${closeButton}<button class="button primary" id="apply-cloud">${destination ? "Enable encrypted sync" : "Use Local"} <kbd>Enter</kbd></button></div>
       </div>`, { label: "Personal cloud · Simulation", focus: "apply-cloud" });
       $("apply-cloud").onclick = () => {
         cloud.primary = provider;
-        delete cloud.artifacts;
+        delete cloud.historyProvider;
         finishCloud("Primary changed to " + provider, "primary");
       };
     };
-    $("smart-power").onchange = event => {
-      cloud.power = event.target.checked;
-      recordCloud("Smart wake and sleep " + (cloud.power ? "enabled" : "disabled"));
-    };
-    $("health").onclick = () => modal("Health and history", `<div class="stack">
-      <div class="panel">${setting("pulse", escape(cloud.primary), local ? "No cloud transfers" : "Encrypted · #1842 verified", "")}
-      ${setting("server", fleet().title, fleet().votes, "")}</div>
-      ${historyEntries(cloud.history.map((event, i) => [i ? "Earlier" : "Latest", event]).concat([["Start", "Studio opened locally"]]))}
-    </div>`, { label: "Devices · Sample history" });
+    $("health").onclick = openHealth;
     if (local) return;
     $("overrides").onclick = () => {
       modal("Advanced overrides", `<div class="stack">
-        <div class="field"><label for="artifacts">Encrypted artifacts</label>
-        <select id="artifacts">${options(["Follow primary", ...providers.filter(p => p !== cloud.primary && (cloud.account || p !== "Orbist Managed"))], cloud.artifacts)}</select></div>
-        <p class="quiet">Only new artifacts use this destination. Everything else stays on ${escape(cloud.primary)}.</p>
+        <div class="field"><label for="history-provider">Encrypted history</label>
+        <select id="history-provider">${options(["Follow primary", ...providers.filter(p => p !== cloud.primary && (cloud.account || p !== "Orbist Managed"))], cloud.historyProvider)}</select></div>
+        <p class="quiet">Only new history entries use this destination. Everything else stays on ${escape(cloud.primary)}.</p>
         <div class="row spread">${closeButton}<button class="button primary" id="save-route">Apply</button></div>
-      </div>`, { label: "Personal cloud", focus: "artifacts" });
+      </div>`, { label: "Personal cloud", focus: "history-provider" });
       $("save-route").onclick = () => {
-        cloud.artifacts = $("artifacts").value;
-        finishCloud("Artifacts · " + cloud.artifacts, "overrides");
+        cloud.historyProvider = $("history-provider").value;
+        finishCloud("History · " + cloud.historyProvider, "overrides");
       };
     };
     $("recover").onclick = () => {
@@ -1254,6 +1299,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       if (!fleet().coordinator) return;
       if (session.step === 1 && session.template === "System build tools") session.blocked = true;
       else session.step++;
+      if (session.step === 3) session.completed = eventTime();
       save();
       resumeSetup();
     }, 1600);
@@ -1302,6 +1348,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const preference = state.preferences[deviceId];
     $("device-detail").innerHTML = `
       <header class="row spread wrap"><div><h3>${item.name}</h3><p class="mono quiet">${item.address} · Identity pinned</p></div><span class="badge ${item.offline ? "" : "ok"}">${item.status}</span></header>
+      <div><button class="button" data-action="health" type="button">Health and history</button></div>
       ${deviceId === "laptop" && !laptopAwake ? '<div><button class="button" id="wake-laptop" type="button">Simulate reconnect</button></div>' : ""}
       ${item.voteOnly ? '<p class="muted">Relay casts the independent quorum vote. It stores no task data and runs no worker jobs.</p>' : `
       <form class="stack" id="worker-form">
@@ -1368,7 +1415,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     focusAfterClose(compose ? $("composer") : $("tab-" + state.active));
   }
   const actions = {
-    close: () => overlay.close(), setup: openSetup,
+    close: () => overlay.close(), setup: openSetup, health: openHealth,
     add: openAdd, board: openBoard, history: openHistory, settings: openSettingsMenu,
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },
     switch: button => goToMate(button.dataset.id),

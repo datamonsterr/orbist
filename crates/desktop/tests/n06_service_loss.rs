@@ -1,0 +1,178 @@
+#![allow(clippy::expect_used)]
+#![cfg(unix)]
+
+mod common;
+
+use std::os::unix::net::UnixListener;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
+
+use gpui::{Entity, TestAppContext, VisualTestContext};
+use orbist_desktop::live::{Home, LiveWorkspace, service};
+use orbist_desktop::model::Workspace;
+use orbist_desktop::ui::Shell;
+
+const BROKEN: &[&str] = &["--node", "tailnet-that-is-down"];
+const STOPPED: &str = "The Orbist service stopped. Reconnecting…";
+
+#[derive(Clone, Default)]
+struct Services(Arc<Mutex<Vec<u32>>>);
+
+impl Services {
+    fn kill_latest(&self) {
+        let latest = self.0.lock().expect("pids").last().copied();
+        kill(latest.expect("a service"));
+    }
+
+    fn started(&self) -> usize {
+        self.0.lock().expect("pids").len()
+    }
+}
+
+struct Cleanup(Services);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        self.0
+            .0
+            .lock()
+            .expect("pids")
+            .iter()
+            .copied()
+            .for_each(kill);
+    }
+}
+
+fn kill(id: u32) {
+    Command::new("kill").arg(id.to_string()).status().ok();
+}
+
+fn start(data: &Path, services: &Services, first: &'static [&'static [&'static str]]) -> Rc<Home> {
+    let (folder, services) = (data.to_owned(), services.clone());
+    let mut nodes = Some(first);
+    Home::supervised(
+        data,
+        Box::new(move || {
+            let nodes = nodes
+                .take()
+                .map_or_else(|| service::nodes(false, false), <[&[&str]]>::to_vec);
+            let launched = service::launch(
+                Path::new(env!("CARGO_BIN_EXE_orbist")),
+                &["--headless", "coordinator"],
+                &folder,
+                &nodes,
+                &[],
+            )?;
+            services.0.lock().expect("pids").extend(launched.started);
+            Ok(service::Found {
+                directory: folder.clone(),
+                fallback: launched.fallback,
+            })
+        }),
+    )
+    .expect("a client")
+}
+
+fn window<'a>(
+    cx: &'a mut TestAppContext,
+    home: &Rc<Home>,
+) -> (Entity<Shell>, &'a mut VisualTestContext) {
+    let (shell, cx) = common::open_with(cx, Rc::new(LiveWorkspace::new(Rc::clone(home))));
+    common::press(cx, "enter");
+    (shell, cx)
+}
+
+fn until(
+    shell: &Entity<Shell>,
+    cx: &mut VisualTestContext,
+    ready: impl Fn(&mut VisualTestContext) -> bool,
+) {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+        cx.run_until_parked();
+        if ready(cx) {
+            return;
+        }
+        assert!(Instant::now() < deadline, "the window never got there");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+fn data(folder: &Path) -> PathBuf {
+    let data = folder.join("data");
+    std::fs::create_dir_all(&data).expect("a data folder");
+    data
+}
+
+#[gpui::test]
+fn a_service_that_does_not_answer_never_stalls_the_window(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let data = data(folder.path());
+    let _silent = UnixListener::bind(data.join("local.sock")).expect("a silent service");
+    let began = Instant::now();
+    let home = Home::connect(&data, &data).expect("a client");
+    let (shell, cx) = window(cx, &home);
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+    let workspace = LiveWorkspace::new(Rc::clone(&home));
+    assert!(!workspace.ask("global", "anything"));
+    workspace.save_draft("global", "half a thought");
+    workspace.sources().projects();
+    common::assert_seen(cx, &["Connecting to the Orbist service…"]);
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "{:?}",
+        began.elapsed()
+    );
+}
+
+#[gpui::test]
+fn a_killed_service_is_shown_as_gone_and_started_again(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let data = data(folder.path());
+    let services = Services::default();
+    let _cleanup = Cleanup(services.clone());
+    let home = start(&data, &services, &[]);
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while services.started() == 0 {
+        assert!(Instant::now() < deadline, "no service");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    home.settle();
+    let (shell, cx) = window(cx, &home);
+    services.kill_latest();
+    until(&shell, cx, |cx| common::seen(cx, STOPPED));
+    until(&shell, cx, |cx| !common::seen(cx, STOPPED));
+    assert_eq!(services.started(), 2);
+}
+
+#[gpui::test]
+fn a_tailnet_that_fails_is_told_and_can_be_retried(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let data = data(folder.path());
+    let services = Services::default();
+    let _cleanup = Cleanup(services.clone());
+    let home = start(
+        &data,
+        &services,
+        &[
+            BROKEN,
+            &["--node", "loopback", "--tailnet", "local", "--port", "0"],
+        ],
+    );
+    let (shell, cx) = window(cx, &home);
+    until(&shell, cx, |cx| common::seen(cx, "Retry"));
+    let told = LiveWorkspace::new(Rc::clone(&home))
+        .service()
+        .expect("a notice")
+        .text;
+    assert!(told.starts_with("Could not join your tailnet: "), "{told}");
+    assert!(told.contains("tailnet-that-is-down"), "{told}");
+    common::assert_seen(cx, &[&told]);
+    common::click(cx, "Retry");
+    until(&shell, cx, |cx| !common::seen(cx, "Retry"));
+    until(&shell, cx, |_| services.started() == 2);
+}

@@ -1,5 +1,6 @@
 use std::{
-    env, fs, io,
+    env, fs,
+    io::{self, Read as _, Seek as _, SeekFrom},
     os::unix::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
@@ -9,12 +10,19 @@ use std::{
 
 use anyhow::Context as _;
 
-use super::api;
+use super::link;
+pub use super::link::Found;
 
 const PATIENCE: Duration = Duration::from_secs(20);
 const POLL: Duration = Duration::from_millis(50);
 const TAILSCALE: &str = "/var/run/tailscale/tailscaled.sock";
 const LOOPBACK: &[&str] = &["--node", "loopback", "--tailnet", "local", "--port", "0"];
+const FALLBACK: &str = "fallback";
+
+pub struct Launched {
+    pub started: Option<u32>,
+    pub fallback: Option<String>,
+}
 
 fn installed_state() -> Option<PathBuf> {
     env::var_os("XDG_STATE_HOME")
@@ -38,12 +46,24 @@ pub fn adopt(folder: &Path) -> io::Result<()> {
 #[must_use]
 pub fn nodes(embedded: bool, tailscale: bool) -> Vec<&'static [&'static str]> {
     if embedded {
-        vec![&["--node", "embedded"]]
+        vec![&["--node", "embedded"], LOOPBACK]
     } else if tailscale {
         vec![&["--node", "system"], LOOPBACK]
     } else {
         vec![LOOPBACK]
     }
+}
+
+fn reason(log: &mut fs::File, from: u64) -> Option<String> {
+    let mut written = String::new();
+    log.seek(SeekFrom::Start(from)).ok()?;
+    log.read_to_string(&mut written).ok()?;
+    let mut lines = written.lines().filter(|line| !line.trim().is_empty());
+    lines
+        .clone()
+        .find(|line| line.to_lowercase().starts_with("error"))
+        .or_else(|| lines.next_back())
+        .map(str::to_owned)
 }
 
 fn spawn(
@@ -53,10 +73,12 @@ fn spawn(
     node: &[&str],
     extra: &[&str],
 ) -> anyhow::Result<u32> {
-    let log = fs::File::options()
+    let mut log = fs::File::options()
         .create(true)
+        .read(true)
         .append(true)
         .open(folder.join("service.log"))?;
+    let from = log.metadata()?.len();
     let mut child = Command::new(program)
         .args(prefix)
         .args(node)
@@ -65,19 +87,21 @@ fn spawn(
         .args(extra)
         .stdin(Stdio::null())
         .stdout(log.try_clone()?)
-        .stderr(log)
+        .stderr(log.try_clone()?)
         .process_group(0)
         .spawn()
         .with_context(|| format!("cannot start {}", program.display()))?;
     let deadline = Instant::now() + PATIENCE;
-    while !api::answers(folder) {
+    while !link::answers(folder) {
         if let Some(status) = child.try_wait()? {
-            anyhow::bail!(
-                "the service stopped with {status}; see {}",
-                folder.join("service.log").display()
-            );
+            let reason = reason(&mut log, from).unwrap_or_else(|| status.to_string());
+            anyhow::bail!("{reason}");
         }
-        anyhow::ensure!(Instant::now() < deadline, "the service did not answer");
+        if Instant::now() >= deadline {
+            child.kill().ok();
+            child.wait().ok();
+            anyhow::bail!("the service did not answer");
+        }
         thread::sleep(POLL);
     }
     let id = child.id();
@@ -91,44 +115,67 @@ pub fn launch(
     folder: &Path,
     nodes: &[&[&str]],
     extra: &[&str],
-) -> anyhow::Result<Option<u32>> {
+) -> anyhow::Result<Launched> {
     fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
-    if api::answers(folder) {
-        return Ok(None);
+    let marker = folder.join(FALLBACK);
+    if link::answers(folder) {
+        return Ok(Launched {
+            started: None,
+            fallback: fs::read_to_string(marker).ok(),
+        });
     }
     adopt(folder).context("cannot carry the saved data over")?;
-    let mut failure = None;
+    let mut failure: Option<anyhow::Error> = None;
     for node in nodes {
         match spawn(program, prefix, folder, node, extra) {
-            Ok(id) => return Ok(Some(id)),
+            Ok(id) => {
+                let fallback = failure.map(|error| format!("{error:#}"));
+                let kept = match &fallback {
+                    Some(reason) => fs::write(&marker, reason),
+                    None => fs::remove_file(&marker),
+                };
+                if let Err(error) = kept
+                    && error.kind() != io::ErrorKind::NotFound
+                {
+                    eprintln!("Cannot note how the service started: {error}");
+                }
+                return Ok(Launched {
+                    started: Some(id),
+                    fallback,
+                });
+            }
             Err(error) => {
                 eprintln!("Cannot start the service: {error:#}");
-                failure = Some(error);
+                failure.get_or_insert(error);
             }
         }
     }
     Err(failure.context("no way to start the service")?)
 }
 
-pub fn find_or_start(folder: &Path) -> anyhow::Result<PathBuf> {
-    if api::answers(folder) {
-        return Ok(folder.to_owned());
-    }
+pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
     let carried = folder.join("home.redb").exists() || folder.join("orbist.redb").exists();
-    if !carried
+    if !link::answers(folder)
+        && !carried
         && let Some(installed) = installed_state()
-        && api::answers(&installed)
+        && link::answers(&installed)
     {
-        return Ok(installed);
+        return Ok(Found {
+            directory: installed,
+            fallback: None,
+        });
     }
     let embedded = folder.join("tailscale.json").exists() || env::var_os("TS_AUTH_KEY").is_some();
     let program = env::current_exe().context("cannot find the Orbist program")?;
-    launch(
+    let launched = launch(
         &program,
         &["--headless", "coordinator"],
         folder,
         &nodes(embedded, Path::new(TAILSCALE).exists()),
         &[],
     )?;
-    Ok(folder.to_owned())
+    Ok(Found {
+        directory: folder.to_owned(),
+        fallback: launched.fallback,
+    })
 }

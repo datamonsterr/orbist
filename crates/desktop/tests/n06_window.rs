@@ -48,6 +48,7 @@ fn start(folder: &Path, programs: &Path) -> Option<Service> {
         &["--confine-programs", &programs],
     )
     .expect("a running service")
+    .started
     .map(Service)
 }
 
@@ -63,6 +64,7 @@ fn agent(folder: &Path) -> PathBuf {
 fn until(home: &Rc<Home>, ready: impl Fn(&LiveWorkspace) -> bool) -> LiveWorkspace {
     let deadline = Instant::now() + Duration::from_secs(20);
     loop {
+        home.settle();
         let workspace = LiveWorkspace::new(Rc::clone(home));
         if ready(&workspace) {
             return workspace;
@@ -80,6 +82,7 @@ fn work_continues_when_the_window_closes(cx: &mut TestAppContext) {
     assert!(start(&data, &bin).is_none());
 
     let home = Home::connect(&data, &data).expect("a client");
+    home.settle();
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish"));
     let asked = until(&home, |workspace| {
         workspace
@@ -122,7 +125,9 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
     {
         let earlier = Embedded::start(&data, Programs::none()).expect("a service");
         let home = Home::connect(&data, &data).expect("a client");
+        home.settle();
         home.add_project(&notes.to_string_lossy(), "Keep notes");
+        home.settle();
         earlier
             .run(|engine| work::select(engine, "captain", NavigationTarget::Project(ProjectId(1))))
             .expect("the service answers")
@@ -134,6 +139,7 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
     let _service = start(&data, &bin).expect("a new service");
     assert!(!old.exists());
     let home = Home::connect(&data, &data).expect("a client");
+    home.settle();
     assert_eq!(home.projects()[0].project.name, "notes");
     let resume = LiveWorkspace::new(Rc::clone(&home))
         .resume()
@@ -154,7 +160,8 @@ fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
 
 #[test]
 fn a_configured_tailnet_node_is_preferred_to_loopback() {
-    assert_eq!(service::nodes(true, true), [["--node", "embedded"]]);
+    assert_eq!(service::nodes(true, true)[0], ["--node", "embedded"]);
+    assert_eq!(service::nodes(true, true)[1][1], "loopback");
     assert_eq!(service::nodes(false, true)[0], ["--node", "system"]);
     assert_eq!(service::nodes(false, false)[0][1], "loopback");
 }

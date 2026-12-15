@@ -427,12 +427,11 @@ impl DeviceSource for Home {
     fn device_action(&self, name: &str, action: DeviceAction) {
         if action == DeviceAction::Remove {
             report(
-                self.api.done(&LocalRequest::Revoke {
+                self.send(&LocalRequest::Revoke {
                     node: name.to_owned(),
                 }),
                 "remove the computer",
             );
-            self.reload();
         }
     }
 
@@ -734,7 +733,7 @@ impl SecretSource for Home {
 
     fn end_access(&self, name: &str) {
         report(
-            self.api.done(&LocalRequest::RemoveSecret {
+            self.send(&LocalRequest::RemoveSecret {
                 name: name.to_owned(),
             }),
             "remove the secret",
@@ -746,7 +745,7 @@ impl SecretSource for Home {
             .borrow_mut()
             .hold(name, SecretString::from(value.to_owned()));
         report(
-            self.api.done(&LocalRequest::SaveSecret {
+            self.send(&LocalRequest::SaveSecret {
                 name: name.to_owned(),
                 use_note: "not in use".to_owned(),
             }),
@@ -792,7 +791,7 @@ impl IntegrationSource for Home {
 
     fn set_paused(&self, name: &str, paused: bool) {
         report(
-            self.api.done(&LocalRequest::EnableIntegration {
+            self.send(&LocalRequest::EnableIntegration {
                 name: name.to_owned(),
                 enabled: !paused,
             }),
@@ -803,7 +802,7 @@ impl IntegrationSource for Home {
     fn set_action(&self, name: &str, action: &str, on: bool) {
         if self.integration(name).is_some() {
             report(
-                self.api.done(&LocalRequest::EnableAction {
+                self.send(&LocalRequest::EnableAction {
                     name: name.to_owned(),
                     action: action.to_owned(),
                     enabled: on,
@@ -817,7 +816,7 @@ impl IntegrationSource for Home {
 
     fn remove_integration(&self, name: &str) {
         report(
-            self.api.done(&LocalRequest::RemoveIntegration {
+            self.send(&LocalRequest::RemoveIntegration {
                 name: name.to_owned(),
             }),
             "remove the integration",
@@ -898,7 +897,7 @@ impl IntelligenceSource for Home {
             AccountChange::FirstMate => AccountAction::FirstMate,
         };
         report(
-            self.api.done(&LocalRequest::ChangeAccount {
+            self.send(&LocalRequest::ChangeAccount {
                 identity: identity.to_owned(),
                 change,
             }),

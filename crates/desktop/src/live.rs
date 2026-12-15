@@ -11,27 +11,27 @@ use orbist_engine::desktop;
 use orbist_engine::execution::{Custodian, Harness};
 use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
-    Capture, CardKind, CardView, Command, CrewStatus, DecisionView, LocalReply, LocalRequest,
-    LocalView, MateView, NodeKey, PeerIdentity, RequestId, TailnetId,
+    Capture, CardKind, CardView, Command, CrewStatus, DecisionView, LocalRequest, LocalView,
+    MateView, NodeKey, PeerIdentity, RequestId, TailnetId,
 };
 use orbist_store::{Change, Record, Scope, Store};
 
 use crate::card::{Card, Chip, Hotkey, primary, secondary};
 use crate::cases::crew_card;
 use crate::model::{
-    CrewState, Crewmate, Event, FirstMate, Notice, PodSize, Provider, Quota, Resume, Speaker, Turn,
-    Workspace,
+    CrewState, Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume,
+    ServiceNotice, Speaker, Turn, Workspace,
 };
 use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
-mod api;
+mod link;
 mod prefs;
 mod runs;
 pub mod service;
 mod settings;
 
-use api::Api;
+use link::{Link, Records, State};
 use prefs::Prefs;
 
 const GLOBAL: &str = "global";
@@ -104,18 +104,18 @@ pub fn save_copy(folder: &Path, name: &str, into: &Path) -> Result<PathBuf, Stri
     }
 }
 
-fn restore(api: &Api) -> Result<Coordinator, ReplicaError> {
+fn restore(records: Records) -> Result<Coordinator, ReplicaError> {
     let identity = PeerIdentity {
         node_key: NodeKey("local".to_owned()),
         tailnet_id: TailnetId("local".to_owned()),
         device_name: "This computer".to_owned(),
     };
     let address = SocketAddr::from(([127, 0, 0, 1], 0));
-    Coordinator::restore(identity, address, api.clone())
+    Coordinator::restore(identity, address, records)
 }
 
 pub struct Home {
-    api: Api,
+    link: Link,
     coordinator: RefCell<Coordinator>,
     desktop: Store,
     prefs: RefCell<Prefs>,
@@ -126,15 +126,28 @@ pub struct Home {
 
 impl Home {
     pub fn open(folder: &Path) -> anyhow::Result<Rc<Self>> {
-        let served = service::find_or_start(folder)?;
-        Self::connect(folder, &served)
+        let data = folder.to_owned();
+        Self::supervised(folder, Box::new(move || service::find_or_start(&data)))
     }
 
     pub fn connect(folder: &Path, served: &Path) -> anyhow::Result<Rc<Self>> {
+        let directory = served.to_owned();
+        let home = Self::supervised(
+            folder,
+            Box::new(move || {
+                anyhow::ensure!(link::answers(&directory), "the service is not running");
+                Ok(service::Found {
+                    directory: directory.clone(),
+                    fallback: None,
+                })
+            }),
+        )?;
+        Ok(home)
+    }
+
+    pub fn supervised(folder: &Path, start: link::Start) -> anyhow::Result<Rc<Self>> {
         fs::create_dir_all(folder)
             .with_context(|| format!("cannot create {}", folder.display()))?;
-        let api = Api::new(served);
-        let coordinator = restore(&api).context("cannot read from the Orbist service")?;
         let desktop = Store::open(&folder.join("desktop.redb"))?;
         let prefs = desktop
             .records(Scope::Engine)?
@@ -144,9 +157,10 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
-        api.watch();
+        let link = Link::new(start);
+        let coordinator = restore(link.records())?;
         Ok(Rc::new(Self {
-            api,
+            link,
             coordinator: RefCell::new(coordinator),
             desktop,
             prefs: RefCell::new(prefs),
@@ -156,6 +170,11 @@ impl Home {
         }))
     }
 
+    pub fn settle(&self) {
+        self.link.settle();
+        self.reload();
+    }
+
     #[must_use]
     pub fn coordinator(&self) -> std::cell::RefMut<'_, Coordinator> {
         self.coordinator.borrow_mut()
@@ -163,18 +182,22 @@ impl Home {
 
     #[must_use]
     pub fn decisions(&self) -> Vec<DecisionView> {
-        self.api.view().map_or_else(Vec::new, |view| view.decisions)
+        self.link
+            .mirror()
+            .view
+            .as_ref()
+            .map_or_else(Vec::new, |view| view.decisions.clone())
     }
 
     fn reload(&self) {
-        match restore(&self.api) {
+        match restore(self.link.records()) {
             Ok(coordinator) => *self.coordinator.borrow_mut() = coordinator,
-            Err(error) => eprintln!("Cannot read from the Orbist service: {error}"),
+            Err(error) => eprintln!("Cannot read what the Orbist service holds: {error}"),
         }
     }
 
     fn send(&self, request: &LocalRequest) -> Result<(), String> {
-        self.api.done(request)
+        self.link.send(request.clone(), None)
     }
 
     fn change<T>(&self, edit: impl FnOnce(&mut Prefs) -> T) -> T {
@@ -209,13 +232,6 @@ const fn provider(harness: Harness) -> Provider {
     }
 }
 
-fn quiet(view: &LocalView) -> LocalView {
-    let mut view = view.clone();
-    view.selected = NavigationTarget::Global;
-    view.mates.iter_mut().for_each(|mate| mate.draft = None);
-    view
-}
-
 fn target(mate: &str) -> Option<NavigationTarget> {
     if mate == GLOBAL {
         return Some(NavigationTarget::Global);
@@ -232,13 +248,38 @@ pub struct LiveWorkspace {
     notices: Vec<(Notice, String, String)>,
     quotas: Vec<Quota>,
     shown: Option<LocalView>,
+    version: u64,
+    service: Option<ServiceNotice>,
 }
 
 impl LiveWorkspace {
     #[must_use]
     pub fn new(home: Rc<Home>) -> Self {
         home.reload();
-        let shown = home.api.view();
+        let (shown, version, service) = {
+            let mirror = home.link.mirror();
+            let service = match (mirror.state, &mirror.fallback) {
+                (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
+                (State::Lost, _) => Some((tr!("The Orbist service stopped. Reconnecting…"), None)),
+                (State::Connected, reason) => {
+                    reason.as_ref().map(|reason| ("", Some(reason.clone())))
+                }
+            };
+            let service = service.map(|(text, reason)| ServiceNotice {
+                retry: reason.is_some(),
+                text: reason.map_or_else(
+                    || text.to_owned(),
+                    |reason| {
+                        tr!(
+                            "Could not join your tailnet: {reason}. Running on this computer only.",
+                            reason = reason
+                        )
+                        .to_owned()
+                    },
+                ),
+            });
+            (mirror.view.clone(), mirror.version, service)
+        };
         let mut workspace = Self {
             home,
             first_mates: Vec::new(),
@@ -247,6 +288,8 @@ impl LiveWorkspace {
             notices: Vec::new(),
             quotas: Vec::new(),
             shown,
+            version,
+            service,
         };
         workspace.read();
         workspace
@@ -408,16 +451,13 @@ impl Workspace for LiveWorkspace {
     }
 
     fn resume(&self) -> Option<Resume> {
-        let view = self.shown.as_ref();
+        let view = self.shown.as_ref()?;
         let drafts = view
-            .map_or(&[][..], |view| &view.mates)
+            .mates
             .iter()
             .filter_map(|mate| Some((mate.id.clone(), mate.draft.clone()?)))
             .collect();
-        let active = view
-            .map_or(NavigationTarget::Global, |view| view.selected)
-            .conversation()
-            .0;
+        let active = view.selected.conversation().0;
         Some(Resume {
             active,
             recent: self.home.prefs.borrow().recent.clone(),
@@ -442,8 +482,9 @@ impl Workspace for LiveWorkspace {
             target,
             capture: Capture::Typed(text.to_owned()),
         };
-        match self.home.api.reply(&LocalRequest::Submit(command)) {
-            Ok(reply) => matches!(reply, LocalReply::Accepted { .. }),
+        let draft = Some((mate.to_owned(), text.to_owned()));
+        match self.home.link.send(LocalRequest::Submit(command), draft) {
+            Ok(()) => true,
             Err(error) => {
                 eprintln!("Cannot take the ask: {error}");
                 false
@@ -452,23 +493,23 @@ impl Workspace for LiveWorkspace {
     }
 
     fn save_draft(&self, mate: &str, text: &str) {
-        let Some(target) = target(mate) else {
+        let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {
             return;
         };
         let command = Command::SaveDraft {
             target,
             text: text.to_owned(),
         };
-        if let Err(error) = self.home.api.done(&LocalRequest::Submit(command)) {
+        if let Err(error) = self.home.send(&LocalRequest::Submit(command)) {
             eprintln!("Cannot keep the draft: {error}");
         }
     }
 
     fn viewing(&self, mate: &str, recent: &[String]) {
-        let Some(target) = target(mate) else {
+        let Some(target) = target(mate).filter(|_| self.shown.is_some()) else {
             return;
         };
-        if let Err(error) = self.home.api.done(&LocalRequest::Select { target }) {
+        if let Err(error) = self.home.send(&LocalRequest::Select { target }) {
             eprintln!("Cannot remember the view: {error}");
         }
         if self.home.prefs.borrow().recent != recent {
@@ -516,7 +557,7 @@ impl Workspace for LiveWorkspace {
                 answer: answer.to_owned(),
             }
         };
-        self.home.api.done(&request)
+        self.home.send(&request)
     }
 
     fn notices(&self) -> Vec<Notice> {
@@ -533,7 +574,7 @@ impl Workspace for LiveWorkspace {
             task: task.clone(),
             notice: notice.to_owned(),
         };
-        self.home.api.done(&request).ok()?;
+        self.home.send(&request).ok()?;
         Some((mate.clone(), task.clone()))
     }
 
@@ -555,10 +596,22 @@ impl Workspace for LiveWorkspace {
     }
 
     fn pump(&self) -> bool {
-        self.home.api.watched().is_some_and(|watched| {
-            self.shown
-                .as_ref()
-                .is_none_or(|shown| quiet(shown) != quiet(&watched))
+        self.home.link.mirror().version != self.version
+    }
+
+    fn service(&self) -> Option<ServiceNotice> {
+        self.service.clone()
+    }
+
+    fn retry_service(&self) {
+        self.home.link.retry();
+    }
+
+    fn failure(&self) -> Option<Failure> {
+        let failure = self.home.link.mirror().failures.pop()?;
+        Some(Failure {
+            text: tr!("The service refused: {error}", error = failure.error).to_owned(),
+            draft: failure.draft,
         })
     }
 
@@ -568,7 +621,7 @@ impl Workspace for LiveWorkspace {
     }
 
     fn choose_login(&self, mate: &str, mode: &str) -> Result<(), String> {
-        self.home.api.done(&LocalRequest::ChooseLogin {
+        self.home.send(&LocalRequest::ChooseLogin {
             agent: mate.to_owned(),
             mode: mode.to_owned(),
         })

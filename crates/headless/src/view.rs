@@ -74,6 +74,7 @@ pub(crate) fn read_with(
         finished: work::finished_tasks(home)?,
     };
     let mut view = LocalView {
+        fleet: orbist_protocol::fleet::View::default(),
         cloud: cloud.and_then(|c| c.read(home).ok()).map(Box::new),
         selected: work::selected(home, PRINCIPAL)?.unwrap_or(NavigationTarget::Global),
         mates: Vec::new(),

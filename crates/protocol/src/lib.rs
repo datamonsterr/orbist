@@ -3,6 +3,7 @@ mod command;
 pub mod contract;
 mod control;
 mod error;
+pub mod fleet;
 mod identity;
 pub mod local;
 mod message;

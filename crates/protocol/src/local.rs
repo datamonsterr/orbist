@@ -22,6 +22,7 @@ pub struct DesktopRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum LocalRequest {
+    Fleet(crate::fleet::Action),
     CloudStatus(Id),
     PlanCloud(Change<RouteChange>),
     ApplyCloud(Change<ApprovedPlan>),
@@ -277,6 +278,8 @@ pub enum LocalReply {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct LocalView {
+    #[serde(default)]
+    pub fleet: crate::fleet::View,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub cloud: Option<Box<CloudView>>,
     pub selected: NavigationTarget,

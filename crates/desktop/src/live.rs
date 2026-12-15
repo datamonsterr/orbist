@@ -176,6 +176,10 @@ impl Home {
         }))
     }
 
+    pub fn set_system1_scope(&self, scope: orbist_system1::Scope) {
+        self.link.set_system1_scope(scope);
+    }
+
     pub fn settle(&self) {
         self.link.settle();
         self.reload();

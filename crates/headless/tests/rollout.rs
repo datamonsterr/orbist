@@ -253,3 +253,54 @@ fn a_member_that_did_not_opt_in_refuses_the_rollout() {
     standby.line_starting("restarted 0.2.0");
     assert!(!witness.updated());
 }
+
+fn crew(automatic: bool) -> (tempfile::TempDir, Published, Node, Node) {
+    let root = tempfile::tempdir().unwrap();
+    let release = publish(RELEASE, false, false);
+    let [desk, bench] = [free_address(), free_address()];
+    let home = node(
+        root.path(),
+        "coordinator",
+        "desk",
+        &desk,
+        &release,
+        &[
+            "--offer".to_owned(),
+            "box=worker".to_owned(),
+            "--update-automatic".to_owned(),
+            "--update-interval".to_owned(),
+            "1".to_owned(),
+        ],
+    );
+    let token = home
+        .line_starting("offer box ")
+        .trim_start_matches("offer box ")
+        .to_owned();
+    let mut flags = vec!["--join".to_owned(), token];
+    if automatic {
+        flags.push("--update-automatic".to_owned());
+    } else {
+        flags.extend(["--update-interval".to_owned(), "3600".to_owned()]);
+    }
+    let worker = node(root.path(), "worker", "box", &bench, &release, &flags);
+    (root, release, home, worker)
+}
+
+#[test]
+fn a_rollout_brings_an_opted_in_worker_to_the_coordinator_version() {
+    let (_root, _release, home, worker) = crew(true);
+    home.line_starting("restarted 0.2.0");
+    home.line_starting("worker box matches 0.2.0");
+    assert!(worker.updated());
+}
+
+#[test]
+fn a_worker_that_did_not_opt_in_is_named_for_manual_upgrade() {
+    let (_root, _release, home, worker) = crew(false);
+    home.line_starting("restarted 0.2.0");
+    assert_eq!(
+        home.line_starting("worker box: "),
+        "updates are not automatic on this computer, manual upgrade"
+    );
+    assert!(!worker.updated());
+}

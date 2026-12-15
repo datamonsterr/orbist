@@ -28,3 +28,8 @@ exceptions = [
 
 [licenses.private]
 ignore = true
+
+[advisories]
+ignore = [
+    { id = "RUSTSEC-2026-0620", reason = "curve25519-dalek 4.1.3 reaches its AVX-512 backend only on a nightly compiler; this workspace pins stable. crypto_box 0.9.1 requires ^4 and uses x-only X25519, which the advisory lists as unaffected. Remove once crypto_box moves off 4.x." },
+]

@@ -2,7 +2,8 @@ use std::collections::HashMap;
 
 use crate::model::{Resume, Workspace};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Overlay {
     Cards,
     Search,
@@ -10,7 +11,8 @@ pub enum Overlay {
     TaskDetail(String),
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Stage {
     #[default]
     Orbit,
@@ -21,7 +23,8 @@ pub enum Stage {
     Record(String),
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub enum Panel {
     Activity,
     Tasks,

@@ -113,7 +113,9 @@ pub fn open_plan(
             reviews: Vec::new(),
             started: None,
         },
-    )
+    )?;
+    orbist_trace::event!("plan.opened", "plan": name);
+    Ok(())
 }
 
 pub fn revise_plan(
@@ -132,7 +134,9 @@ pub fn revise_plan(
         .take()
         .filter(|step| plan.state(step) == Some(StepState::Ready));
     crew.present()?;
-    save(home, name, &crew)
+    save(home, name, &crew)?;
+    orbist_trace::event!("plan.revised", "plan": name);
+    Ok(())
 }
 
 pub fn plan(home: &Coordinator, name: &str) -> Result<Plan, CrewError> {
@@ -195,5 +199,15 @@ pub fn resolve_step(
     settle(&mut crew.plan, step, outcome)?;
     crew.started = crew.started.take().filter(|held| held != step);
     crew.present()?;
-    save(home, name, &crew)
+    save(home, name, &crew)?;
+    orbist_trace::event!(
+        "plan.step_resolved",
+        "plan": name,
+        "step": step.0,
+        "outcome": match outcome {
+            Outcome::Succeeded => "succeeded",
+            Outcome::Failed => "failed",
+        },
+    );
+    Ok(())
 }

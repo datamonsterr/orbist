@@ -20,6 +20,7 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui-component = "0.13"
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "wayland", "x11"] }
 orbist-domain = { path = "../domain" }
+orbist-trace = { path = "../trace" }
 orbist-engine = { path = "../engine" }
 orbist-headless = { path = "../headless" }
 orbist-fleet = { path = "../fleet" }
@@ -30,6 +31,7 @@ orbist-system1 = { path = "../system1" }
 orbist-cloud = { path = "../cloud" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+strum_macros = "0.28"
 image = { version = "0.25", default-features = false, features = ["png"] }
 qrcodegen = "1.8"
 rust-i18n = "4"

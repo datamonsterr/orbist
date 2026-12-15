@@ -12,6 +12,7 @@ permissions:
   contents: read
 
 env:
+  CHECK_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
   CARGO_INCREMENTAL: '0'
   CARGO_PROFILE_DEV_DEBUG: '0'
   CARGO_PROFILE_TEST_DEBUG: '0'
@@ -35,8 +36,6 @@ jobs:
 
       - name: Determine heavy job scope
         id: scope
-        env:
-          CHECK_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
         run: |
           run_heavy=true
           if [[ -n $CHECK_BASE && ! $CHECK_BASE =~ ^0+$ ]] &&
@@ -59,6 +58,7 @@ jobs:
       - name: Run cheap xtask gates
         run: |
           cargo --locked xtask no-comments
+          cargo --locked xtask trace-coverage
           cargo --locked xtask scenarios --require-all
           cargo --locked xtask verdicts
 
@@ -94,8 +94,6 @@ jobs:
         run: cargo test --locked -p orbist-sim --test n02_enrollment -- --test-threads=1
 
       - name: Check workspace
-        env:
-          CHECK_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
         run: scripts/check
 
   licenses:

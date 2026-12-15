@@ -1,3 +1,4 @@
+use std::ffi::OsString;
 use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -48,9 +49,12 @@ fn tray() -> anyhow::Result<TrayIcon> {
     Ok(builder.build()?)
 }
 
+const USAGE: &str = "Usage: orbist [--debug] [--headless [ARGS...]] | --version | --snapshot <state> <output.png> <width> <height> | --help";
+
 fn run_window(home: Rc<Home>) {
     gpui_platform::application().with_assets(Assets).run(|cx| {
         if let Err(error) = load_fonts(cx) {
+            orbist_trace::event!("desktop.fonts_failed", "error": format!("{error:#}"));
             eprintln!("Cannot load the embedded fonts: {error}");
         }
         ui::init(cx);
@@ -77,22 +81,37 @@ fn run_window(home: Rc<Home>) {
             cx.new(|cx| Root::new(shell, window, cx))
         });
         match tray() {
-            Ok(tray) => cx.set_global(Tray { _icon: tray }),
-            Err(error) => eprintln!("Cannot show the tray icon: {error:#}"),
+            Ok(tray) => {
+                orbist_trace::event!("desktop.tray_ready");
+                cx.set_global(Tray { _icon: tray });
+            }
+            Err(error) => {
+                orbist_trace::event!("desktop.tray_failed", "error": format!("{error:#}"));
+                eprintln!("Cannot show the tray icon: {error:#}");
+            }
         }
-        cx.spawn(async move |cx| {
-            if let Err(error) = opened.await {
+        cx.spawn(async move |cx| match opened.await {
+            Ok(_) => orbist_trace::event!("desktop.window_opened"),
+            Err(error) => {
+                orbist_trace::event!("desktop.window_failed", "error": error.to_string());
                 eprintln!("Cannot open the window: {error}");
                 cx.update(|cx| cx.quit());
             }
         })
         .detach();
-        cx.on_window_closed(|cx, _| cx.quit()).detach();
+        cx.on_window_closed(|cx, _| {
+            orbist_trace::event!("desktop.window_closed");
+            cx.quit();
+        })
+        .detach();
         cx.activate(true);
     });
 }
 
-fn target_running_window(rest: &mut Vec<std::ffi::OsString>) {
+fn target_running_window(rest: &mut Vec<OsString>) {
+    orbist_trace::skip!(
+        "Routing happens before debug startup and may include a private state path"
+    );
     if !rest.iter().any(|argument| argument == "--state")
         && let Ok(folder) = live::data_dir()
         && live::answers(&folder)
@@ -101,31 +120,19 @@ fn target_running_window(rest: &mut Vec<std::ffi::OsString>) {
     }
 }
 
-fn headless() -> Option<ExitCode> {
-    let mut arguments = std::env::args_os().skip(1);
-    if arguments.next()? != "--headless" {
-        return None;
-    }
-    let mut rest: Vec<_> = arguments.collect();
-    if rest.is_empty() {
-        rest.push("coordinator".into());
-    }
-    if rest[0] == "request-desktop" || rest[0] == "allow-desktop" || rest[0] == "forget-desktop" {
-        target_running_window(&mut rest);
-    }
-    let program = std::iter::once("orbist --headless".into());
-    Some(orbist_headless::start(&["--headless"], program.chain(rest)))
-}
-
 fn main() -> ExitCode {
-    if let Some(code) = orbist_headless::dispatch(
-        &std::env::args_os().collect::<Vec<_>>(),
-        live::data_dir().ok(),
-    ) {
+    let mut raw: Vec<OsString> = std::env::args_os().collect();
+    if let Some(code) = orbist_headless::dispatch(&raw, live::data_dir().ok()) {
         return code;
     }
-    if let Some(ran) = headless() {
-        return ran;
+    if let Some(index) = orbist_headless::headless_command(&mut raw) {
+        if ["request-desktop", "allow-desktop", "forget-desktop"]
+            .iter()
+            .any(|name| raw[index] == *name)
+        {
+            target_running_window(&mut raw);
+        }
+        return orbist_headless::start(&["--headless"], raw);
     }
     let arguments: Vec<String> = std::env::args().skip(1).collect();
     match arguments
@@ -138,22 +145,41 @@ fn main() -> ExitCode {
             println!("orbist {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        [] => match live::data_dir().and_then(|folder| Home::open(&folder)) {
-            Ok(home) => {
-                run_window(home);
-                ExitCode::SUCCESS
+        ["--help" | "-h"] => {
+            println!("{USAGE}");
+            ExitCode::SUCCESS
+        }
+        [] | ["--debug"] => {
+            let debug = arguments.len() == 1;
+            let _trace = if debug {
+                match orbist_trace::start("desktop") {
+                    Ok(guard) => Some(guard),
+                    Err(error) => {
+                        eprintln!("Cannot start debug trace: {error}");
+                        return ExitCode::FAILURE;
+                    }
+                }
+            } else {
+                None
+            };
+            orbist_trace::event!("desktop.starting");
+            match live::data_dir().and_then(|folder| Home::open(&folder)) {
+                Ok(home) => {
+                    run_window(home);
+                    orbist_trace::event!("desktop.exited");
+                    ExitCode::SUCCESS
+                }
+                Err(error) => {
+                    orbist_trace::event!("desktop.start_failed", "error": format!("{error:#}"));
+                    eprintln!("Cannot open the Orbist home: {error:#}");
+                    ExitCode::FAILURE
+                }
             }
-            Err(error) => {
-                eprintln!("Cannot open the Orbist home: {error:#}");
-                ExitCode::FAILURE
-            }
-        },
+        }
         #[cfg(feature = "snapshot")]
         ["--snapshot", state, output, width, height] => snapshot(state, output, width, height),
         _ => {
-            eprintln!(
-                "Usage: orbist [--version | --snapshot <state> <output.png> <width> <height>]"
-            );
+            eprintln!("{USAGE}");
             ExitCode::FAILURE
         }
     }

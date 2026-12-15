@@ -19,8 +19,9 @@ pub struct DesktopRequest {
     pub role: Role,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, strum_macros::IntoStaticStr)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
+#[strum(serialize_all = "snake_case")]
 pub enum LocalRequest {
     CloudStatus(Id),
     PlanCloud(Change<RouteChange>),

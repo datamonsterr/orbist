@@ -1,3 +1,5 @@
+mod trace;
+
 use std::{
     io::{self, Read, Write},
     path::{Path, PathBuf},
@@ -67,7 +69,8 @@ pub struct Found {
 
 pub type Start = Box<dyn FnMut() -> anyhow::Result<Found> + Send>;
 
-#[derive(Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub(super) enum State {
     #[default]
     Connecting,
@@ -98,6 +101,16 @@ pub(super) struct Mirror {
     pub version: u64,
     pub invite: Option<(String, u64)>,
     minutes: Option<u64>,
+}
+
+impl Mirror {
+    fn transition(&mut self, state: State) {
+        if self.state != state {
+            orbist_trace::event!("desktop.connection_changed", "from": self.state.as_ref(),
+                "state": state.as_ref(), "remote": self.remote, "fallback": self.fallback.is_some());
+            self.state = state;
+        }
+    }
 }
 
 fn held(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
@@ -197,11 +210,13 @@ struct Worker {
     outbox: Arc<Mutex<Outbox>>,
     tries: u32,
     socket: Option<PathBuf>,
+    trace: Option<trace::Subscription>,
     wait: Duration,
 }
 
 impl Worker {
     fn run(mut self) {
+        orbist_trace::event!("desktop.link_started");
         let mut pause = Duration::ZERO;
         loop {
             match self.jobs.recv_timeout(pause) {
@@ -212,7 +227,7 @@ impl Worker {
                         .as_ref()
                         .is_some_and(|socket| socket.parent() != Some(&own))
                     {
-                        self.socket = None;
+                        self.disconnect();
                     }
                     self.restart();
                 }
@@ -227,6 +242,7 @@ impl Worker {
                     continue;
                 }
                 Ok(Job::Stop(done)) => {
+                    self.trace = None;
                     done.send(()).ok();
                     return;
                 }
@@ -235,7 +251,10 @@ impl Worker {
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.trace = None;
+                    return;
+                }
             }
             pause = self.step();
         }
@@ -265,10 +284,11 @@ impl Worker {
                 Ok(reply)
             }
             Err(error) => {
-                self.socket = None;
+                orbist_trace::event!("desktop.request_failed", "error": error.kind().to_string());
+                self.disconnect();
                 let mut mirror = held(&self.mirror);
                 if mirror.state != State::Lost {
-                    mirror.state = State::Lost;
+                    mirror.transition(State::Lost);
                     mirror.version += 1;
                 }
                 Err(error.to_string())
@@ -323,7 +343,15 @@ impl Worker {
         }
     }
 
+    fn disconnect(&mut self) {
+        orbist_trace::skip!("Dropping the subscription records trace.link.detached");
+        self.trace = None;
+        self.socket = None;
+    }
+
     fn restart(&mut self) {
+        orbist_trace::event!("desktop.service_restarting");
+        self.trace = None;
         if let Some(socket) = self.socket.take() {
             stop(&socket);
         }
@@ -340,6 +368,7 @@ impl Worker {
                 Ok(found) => {
                     let socket = found.directory.join(SOCKET);
                     self.watch(socket.clone());
+                    self.trace = trace::attach(&socket);
                     self.socket = Some(socket);
                     let mut mirror = held(&self.mirror);
                     mirror.fallback = found.fallback;
@@ -348,6 +377,7 @@ impl Worker {
                     mirror.version += 1;
                 }
                 Err(error) => {
+                    orbist_trace::event!("desktop.connect_failed", "retry_ms": self.wait.as_millis());
                     eprintln!("Cannot reach the Orbist service: {error:#}");
                     let mut mirror = held(&self.mirror);
                     mirror.refused = Some(format!("{error:#}"));
@@ -363,11 +393,13 @@ impl Worker {
                 TICK
             }
             Err(error) => {
+                orbist_trace::event!("desktop.sync_failed", "error": error.kind().to_string(),
+                    "retry_ms": self.wait.as_millis());
                 eprintln!("Lost the Orbist service: {error}");
-                self.socket = None;
+                self.disconnect();
                 let mut mirror = held(&self.mirror);
                 if mirror.state != State::Lost {
-                    mirror.state = State::Lost;
+                    mirror.transition(State::Lost);
                     mirror.version += 1;
                 }
                 drop(mirror);
@@ -383,6 +415,9 @@ impl Worker {
     }
 
     fn sync(&self) -> io::Result<()> {
+        orbist_trace::skip!(
+            "Initial snapshot and subsequent transitions already cover view changes"
+        );
         let Some(socket) = &self.socket else {
             return Err(io::ErrorKind::NotConnected.into());
         };
@@ -438,7 +473,10 @@ impl Worker {
             mirror.minutes = minutes;
             mirror.version += 1;
         }
-        mirror.state = State::Connected;
+        if mirror.state != State::Connected && orbist_trace::enabled() {
+            trace::snapshot(&view);
+        }
+        mirror.transition(State::Connected);
         mirror.view = Some(*view);
         mirror.records = records;
         mirror.system1 = system1;
@@ -496,6 +534,7 @@ pub(super) struct Link {
 
 impl Link {
     pub(super) fn new(start: Start, unsent: PathBuf) -> Self {
+        orbist_trace::skip!("Worker::run records startup after the thread starts");
         let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
         let mirror = Arc::new(Mutex::new(Mirror {
             wanted: vec![Scope::Engine],
@@ -510,6 +549,7 @@ impl Link {
             outbox: Arc::clone(&outbox),
             tries: 0,
             socket: None,
+            trace: None,
             wait: FIRST_WAIT,
         };
         thread::spawn(move || worker.run());

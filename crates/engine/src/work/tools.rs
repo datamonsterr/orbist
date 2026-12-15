@@ -134,9 +134,19 @@ pub fn run_command(
         .ok_or(Refusal::OutOfScope)?;
     let mut record = command_record(home, &task)?;
     if let Some(stop) = record.stopped {
+        orbist_trace::event!(
+            "tool.command_stopped",
+            "task": task.0,
+            "reason": format!("{stop:?}"),
+        );
         return Err(stop.into());
     }
     if !record.granted {
+        orbist_trace::event!(
+            "tool.command_stopped",
+            "task": task.0,
+            "reason": "Ungranted",
+        );
         return Err(Stop::Ungranted.into());
     }
     let digest = Sha256::digest(command.as_bytes()).to_vec();
@@ -148,6 +158,11 @@ pub fn run_command(
     if !replay && failed >= record.limit {
         record.stopped = Some(Stop::Repeated);
         store(home, &task, &record)?;
+        orbist_trace::event!(
+            "tool.command_stopped",
+            "task": task.0,
+            "reason": "Repeated",
+        );
         return Err(Stop::Repeated.into());
     }
     let recorded = perform(journal, home, request, || {
@@ -166,5 +181,11 @@ pub fn run_command(
         record.outputs.push(ran.output.clone());
         store(home, &task, &record)?;
     }
+    orbist_trace::event!(
+        "tool.command",
+        "task": task.0,
+        "replay": replay,
+        "succeeded": ran.succeeded,
+    );
     Ok(ran)
 }

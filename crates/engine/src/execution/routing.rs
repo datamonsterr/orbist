@@ -814,7 +814,8 @@ fn eligible<'a>(
         match place(launch.task, launch.needs, launch.portable, &only, None) {
             Ok(placement) => {
                 let hour = u8::try_from(launch.now / 3600 % 24).unwrap_or_default();
-                let worker = worker(journal, station, &held, hour)?;
+                let mut worker = worker(journal, station, &held, hour)?;
+                crate::health::placement(journal, &station.peer.node_key, launch.now, &mut worker)?;
                 found.workers.insert(id, worker);
                 found.placed.insert(id, (station, placement.borrowed));
             }

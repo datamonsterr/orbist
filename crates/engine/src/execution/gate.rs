@@ -404,5 +404,8 @@ pub fn redeem<'a>(
         standing(journal, request.effect, &cleared.scope, cleared.now)?;
     }
     let now = Timestamp(cleared.now);
+    if request.operation.task != task {
+        return Err(CustodyError::Scope.into());
+    }
     Ok(custodian.redeem(home, request.peer, handle, task, now)?)
 }

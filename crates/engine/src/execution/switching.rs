@@ -47,6 +47,9 @@ pub fn keep_session(
 }
 
 fn usable(journal: &impl Durable, account: &str) -> Result<Option<Login>, ReplicaError> {
+    if super::lease(journal, account)?.is_some_and(|held| held.holder.is_empty()) {
+        return Ok(None);
+    }
     Ok(match withdrawn(journal, account)? {
         Some(_) => None,
         None => login(journal, account)?,

@@ -1,6 +1,7 @@
 #[cfg(test)]
 mod fixtures;
 mod listen;
+mod nearby;
 pub(crate) mod push;
 #[cfg(test)]
 mod tests;
@@ -60,6 +61,7 @@ pub(crate) struct Door {
     pub address: SocketAddr,
     pub advertised: Vec<SocketAddr>,
     pub pin: String,
+    pub announced: Option<nearby::Announcement>,
 }
 
 const PORT: u16 = 47_624;
@@ -69,6 +71,7 @@ pub(crate) struct Gate {
     pub tailnet: IpAddr,
     pub whois: Whois,
     pub relay: Option<Posting>,
+    pub announce: bool,
 }
 
 fn outbound() -> Option<IpAddr> {
@@ -110,11 +113,17 @@ impl Gate {
             self.relay.clone(),
         )
         .await?;
-        let door = Door {
+        let mut door = Door {
             advertised: advertised(started.address, self.tailnet),
             address: started.address,
             pin: started.pin,
+            announced: None,
         };
+        if self.announce {
+            door.announced = nearby::Announcement::new(&door)
+                .map_err(|error| eprintln!("phone: cannot announce nearby: {error}"))
+                .ok();
+        }
         println!("phones {}", door.address);
         service.open_door(door);
         Ok(started.jobs)

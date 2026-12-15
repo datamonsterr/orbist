@@ -11,6 +11,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent};
 use orbist_domain::projects::NavigationTarget;
 use orbist_engine::execution::Programs;
 use orbist_protocol::{
@@ -29,6 +30,7 @@ use tokio::net::TcpStream;
 use tokio_rustls::{TlsConnector, client::TlsStream};
 
 use super::{
+    nearby::{HINT, SERVICE},
     push::{Relay, RelayPath, open},
     tls,
 };
@@ -315,6 +317,46 @@ async fn the_listener_opens_for_the_first_invite_and_a_revoked_invite_cannot_joi
     assert_eq!(revoked, LocalReply::Done);
     let mut guest = Handset::new().dial(address, part("pin=")).await.unwrap();
     refused_as(&guest.ask(join(part("code="))).await, PhoneRefusal::Invite);
+}
+
+async fn found_nearby(hint: String) -> SocketAddr {
+    tokio::task::spawn_blocking(move || {
+        let browser = ServiceDaemon::new().unwrap();
+        browser.enable_interface(IfKind::LoopbackV4).unwrap();
+        let found = browser.browse(SERVICE).unwrap();
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            let event = found
+                .recv_timeout(until.saturating_duration_since(Instant::now()))
+                .expect("an announcement");
+            if let ServiceEvent::ServiceResolved(service) = event
+                && service.get_property_val_str("id") == Some(&hint)
+                && let Some(ip) = service.get_addresses_v4().into_iter().next()
+            {
+                browser.shutdown().unwrap();
+                return SocketAddr::from((ip, service.get_port()));
+            }
+        }
+    })
+    .await
+    .unwrap()
+}
+
+#[tokio::test]
+async fn a_phone_finds_the_computer_nearby_or_by_address_and_still_needs_the_link() {
+    let home = Home::start(None);
+    let (pin, code) = home.link().await;
+
+    let nearby = found_nearby(pin[..HINT].to_owned()).await;
+    assert_eq!(nearby, home.address);
+    let typed: SocketAddr = nearby.to_string().parse().unwrap();
+    assert!(Handset::new().dial(typed, "not-the-pin").await.is_err());
+    let mut phone = Handset::new().dial(typed, &pin).await.unwrap();
+    let welcomed = phone.ask(join(&code)).await;
+    assert!(
+        matches!(welcomed, PhoneReply::Welcome { .. }),
+        "{welcomed:?}"
+    );
 }
 
 #[tokio::test]

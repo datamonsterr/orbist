@@ -31,6 +31,7 @@ impl Default for Phones {
                 tailnet: Ipv4Addr::LOCALHOST.into(),
                 whois: Arc::new(|_| Box::pin(async { None })),
                 relay: None,
+                announce: false,
             },
         }
     }
@@ -110,6 +111,7 @@ impl Embedded {
         };
         phones.gate.whois = whois;
         phones.gate.relay = relay;
+        phones.gate.announce = true;
         let (service, door) = Self::launch(directory, programs, phones)?;
         let door = door.ok_or_else(|| io::Error::other("no phone listener"))?;
         Ok((service, door))

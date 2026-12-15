@@ -25,7 +25,9 @@ The same pinned TLS runs on a tailnet and on a LAN, so each app has one transpor
 
 `InvitePhone` on the local socket returns `orbist://join?v=1&pin=…&code=…&addr=…`. A QR code and a pasted link carry that same text. The code is 16 random bytes, stored hashed, used once and dead after ten minutes. A wrong pin ends the connection before the phone sends the code.
 
-An address found nearby or typed by hand is only a place to try. It never supplies a pin, so joining still needs the link. Nearby announcements and joining by address are not built.
+An address found nearby or typed by hand is only a place to try. It never supplies a pin, so joining still needs the link.
+
+While the phone listener is open the computer announces `_orbist-phone._tcp.local.` over mDNS with `v` and `id`, the first 16 characters of its pin. `id` only lets a phone tell which announcement belongs to its link; the phone still checks the whole pin. The announcement carries no computer name, account or code. The listener opens at the first invite and stays open while a phone is paired. Revoke ends every unused invite.
 
 `RemovePhone` or the phone's `leave` forgets it. An open connection is refused at its next request.
 

@@ -620,6 +620,7 @@ async fn coordinate<T: Transport>(
         tailnet: transport.local_address().ip(),
         whois,
         relay: None,
+        announce: true,
     });
     let mut phones = match &gate {
         Some(gate) if agents.phone.is_some() || phone::wanted(&coordinator) => {

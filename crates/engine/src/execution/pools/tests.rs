@@ -1,0 +1,135 @@
+use super::*;
+use orbist_store::Store;
+
+type Result = std::result::Result<(), Box<dyn std::error::Error>>;
+
+#[test]
+fn require_future_reset_and_strict_hold() {
+    let mut held = Assignment {
+        account: Some("a".into()),
+        mode: "Pinned:a".into(),
+        cut_off: true,
+        held: true,
+        ..Assignment::default()
+    };
+    for reset in [None, Some(9), Some(10)] {
+        assert_eq!(recovery(&held, reset, 10, 10), None);
+    }
+    assert_eq!(recovery(&held, Some(11), 10, 10), Some(Decision::Arm(11)));
+    assert_eq!(recovery(&held, Some(11), 10, 11), Some(Decision::Fire));
+    for mode in ["Pinned:b", "Auto", "Pinned:a:failover"] {
+        held.mode = mode.into();
+        assert_eq!(recovery(&held, Some(11), 10, 10), None);
+    }
+}
+
+fn hold(store: &mut Store) -> Result {
+    record_window(
+        store,
+        "a",
+        "pool",
+        Window {
+            name: "daily".into(),
+            remaining: 80,
+            resets_at: 60,
+        },
+        0,
+    )?;
+    select_account(store, "task", "pool", "Pinned:a")?;
+    cut_off(store, "task", 10)?;
+    next_turn(store, "task", "checkpoint")?;
+    Ok(())
+}
+
+#[test]
+fn late_sample_cannot_release_before_reset_and_restart_cannot_repeat_it() -> Result {
+    let dir = tempfile::tempdir()?;
+    let path = dir.path().join("pool.redb");
+    {
+        let mut store = Store::open(&path)?;
+        hold(&mut store)?;
+        record_window(
+            &mut store,
+            "a",
+            "pool",
+            Window {
+                name: "daily".into(),
+                remaining: 90,
+                resets_at: 120,
+            },
+            59,
+        )?;
+        resume_pools(&mut store, 59)?;
+        assert_eq!(held_assignments(&store)?, ["task"]);
+        assert_eq!(pool_account(&store, "a")?.pools["pool"][0].remaining, 0);
+    }
+    {
+        let mut store = Store::open(&path)?;
+        resume_pools(&mut store, 60)?;
+        assert!(held_assignments(&store)?.is_empty());
+        assert_eq!(
+            assignment(&store, "task")?.ok_or("missing")?.turns,
+            ["a:checkpoint"]
+        );
+    }
+    let mut store = Store::open(&path)?;
+    resume_pools(&mut store, 61)?;
+    assert_eq!(
+        assignment(&store, "task")?.ok_or("missing")?.turns,
+        ["a:checkpoint"]
+    );
+    Ok(())
+}
+
+#[test]
+fn expire_after_a_day_overdue() -> Result {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("pool.redb"))?;
+    hold(&mut store)?;
+    resume_pools(&mut store, 60 + 86_400)?;
+    let held = assignment(&store, "task")?.ok_or("missing")?;
+    assert!(held.held && held.resume.is_none() && held.turns.is_empty());
+    Ok(())
+}
+
+#[test]
+fn respect_stop_and_account_barriers_at_reset() -> Result {
+    for stop in [true, false] {
+        let dir = tempfile::tempdir()?;
+        let mut store = Store::open(&dir.path().join("pool.redb"))?;
+        hold(&mut store)?;
+        if stop {
+            crate::execution::request_stop(&mut store, "task")?;
+        } else {
+            set_account_metric(&mut store, "a", "enabled", "false")?;
+        }
+        resume_pools(&mut store, 60)?;
+        let held = assignment(&store, "task")?.ok_or("missing")?;
+        assert!(held.held && held.resume.is_none() && held.turns.is_empty());
+    }
+    Ok(())
+}
+
+#[test]
+fn switching_accounts_cancels_the_old_arm() -> Result {
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("pool.redb"))?;
+    hold(&mut store)?;
+    record_window(
+        &mut store,
+        "b",
+        "pool",
+        Window {
+            name: "daily".into(),
+            remaining: 50,
+            resets_at: 90,
+        },
+        20,
+    )?;
+    select_account(&mut store, "task", "pool", "Pinned:b")?;
+    resume_pools(&mut store, 60)?;
+    let held = assignment(&store, "task")?.ok_or("missing")?;
+    assert_eq!(held.account.as_deref(), Some("b"));
+    assert!(!held.held && held.resume.is_none() && held.turns.is_empty());
+    Ok(())
+}

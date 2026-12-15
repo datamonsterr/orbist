@@ -103,7 +103,8 @@ pub use pi::{pi_launch, prepare_pi_home};
 pub use placement::{Machine, Need, Placed, Unplaced, place};
 pub use pools::{
     Assignment, PoolAccount, Window, assignment, cut_off, held_assignments, next_turn,
-    pool_account, record_pushed_limit, record_window, select_account, set_account_metric,
+    pool_account, record_pushed_limit, record_window, resume_pools, select_account,
+    set_account_metric,
 };
 pub use profile::{Profile, payload};
 pub use programs::Programs;

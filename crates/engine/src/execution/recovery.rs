@@ -117,10 +117,13 @@ pub fn record_start(journal: &mut impl Durable, cause: &str) -> Result<(), Repli
 
 pub fn interrupted(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaError> {
     let start = service_starts(journal)?.len() - 1;
+    // A service restart must not bypass a pool hold or spend its recovery budget.
+    let held = super::held_assignments(journal)?;
     Ok(attempts(journal)?
         .into_iter()
         .filter(|known| {
             !known.finished
+                && !held.contains(&known.task)
                 && known.resumed_in < start
                 && may_auto_recover(known.recovery_state, known.consecutive_recoveries)
         })

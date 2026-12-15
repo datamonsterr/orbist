@@ -152,6 +152,9 @@ jobs:
           ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
         run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
 
+      - name: Exercise native installers
+        run: cargo test --locked -p xtask --test n08_installers
+
       - name: Clippy
         run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
 
@@ -189,6 +192,13 @@ jobs:
           ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
           ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
         run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
+
+      - name: Exercise native installers
+        run: cargo test --locked -p xtask --test n08_installers
+
+      - name: Exercise the shell installer in WSL
+        if: github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
+        run: wsl.exe --exec python3 -B scripts/install_test.py
 
       - name: Clippy
         run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings

@@ -1690,8 +1690,23 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <p class="small">Active work · ${active.map(([key]) => key).join(", ") || "None"} · ${active.length} account leases · ${item.role}</p>
       <p class="small muted">No pending reports, unique edits or schedules in the last confirmed copy.</p>
       ${blocker ? `<p class="ember">${blocker}</p>` : ""}
-      <div class="row wrap">${closeButton}<button id="retire" class="button primary"${item.draining && blocker ? " disabled" : ""}>${item.draining ? "Remove computer" : "Drain new work"}</button></div>
+      <div class="row wrap">${closeButton}${item.draining ? '<button id="abort-retire" class="button">Abort retirement</button>' : ""}<button id="emergency-revoke" class="button">Emergency revoke</button><button id="retire" class="button primary"${item.draining && blocker ? " disabled" : ""}>${item.draining ? "Remove computer" : "Drain new work"}</button></div>
     </div>`, { label: "Retirement preview" });
+    if ($("abort-retire")) $("abort-retire").onclick = () => {
+      state.retirement ||= {};
+      delete state.retirement[id];
+      save();
+      renderDevices();
+      focusAfterClose($("device-list").querySelector("[aria-pressed=true]"));
+    };
+    $("emergency-revoke").onclick = () => {
+      state.retirement ||= {};
+      state.retirement[id] = "retired";
+      deviceId = "build";
+      save();
+      renderDevices();
+      focusAfterClose($("device-list").querySelector("[aria-pressed=true]"));
+    };
     $("retire").onclick = () => {
       state.retirement ||= {};
       state.retirement[id] = item.draining ? "retired" : "draining";

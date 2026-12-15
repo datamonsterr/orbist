@@ -15,7 +15,7 @@ mod tests;
 
 pub const MAX_HANDOFF_PACK_BYTES: usize = 32 * 1024 * 1024;
 pub const HANDOFF_CHUNK_BYTES: usize = 512 * 1024;
-pub const HANDOFF_STAGING_TTL: Duration = Duration::from_secs(15 * 60);
+pub const HANDOFF_STAGING_TTL: Duration = Duration::from_mins(15);
 pub const MAX_TRANSCRIPT_LINES: usize = 1000;
 pub const MAX_TRANSCRIPT_BYTES: usize = 512 * 1024;
 pub const MAX_DESTINATION_HAVES: usize = 32;

@@ -385,7 +385,11 @@ pub(super) fn capture_snapshot(
 
     let mut transaction = format!("start\nverify HEAD {head}\n");
     for (ref_name, oid) in &refs {
-        transaction.push_str(&format!("create {ref_name} {oid}\n"));
+        transaction.push_str("create ");
+        transaction.push_str(ref_name);
+        transaction.push(' ');
+        transaction.push_str(oid);
+        transaction.push('\n');
     }
     transaction.push_str("prepare\ncommit\n");
 

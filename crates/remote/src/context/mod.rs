@@ -331,7 +331,7 @@ fn sort_json_keys(value: &Value, depth: usize) -> Value {
     match value {
         Value::Object(map) => {
             let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+            entries.sort_by_key(|(left, _)| *left);
             let mut out = Map::with_capacity(entries.len());
             for (key, val) in entries {
                 out.insert(key.clone(), sort_json_keys(val, depth + 1));
@@ -358,7 +358,7 @@ fn sanitize_unknown_value(
         Value::Object(map) => {
             budget.charge_node(2)?;
             let mut entries: Vec<(&String, &Value)> = map.iter().collect();
-            entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+            entries.sort_by_key(|(left, _)| *left);
             let mut out = Map::with_capacity(entries.len());
             for (key, val) in entries {
                 if REF_KEYWORDS.contains(&key.as_str()) && val.is_string() {
@@ -400,7 +400,7 @@ fn sanitize_schema_node(
     };
     budget.charge_node(2)?;
     let mut entries: Vec<(&String, &Value)> = obj.iter().collect();
-    entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+    entries.sort_by_key(|(left, _)| *left);
     let mut out = Map::with_capacity(entries.len());
     for (key, val) in entries {
         if key == "$schema" {
@@ -427,7 +427,7 @@ fn sanitize_schema_node(
                 if let Some(map) = val.as_object() {
                     budget.charge_node(2)?;
                     let mut props: Vec<(&String, &Value)> = map.iter().collect();
-                    props.sort_by(|(left, _), (right, _)| left.cmp(right));
+                    props.sort_by_key(|(left, _)| *left);
                     let mut cleaned_map = Map::with_capacity(props.len());
                     for (prop_name, child) in props {
                         budget.charge_key(prop_name)?;

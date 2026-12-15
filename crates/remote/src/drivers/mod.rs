@@ -46,9 +46,8 @@ pub struct RuntimeStamp {
     stamped_at: String,
 }
 
-fn trim_non_empty(value: Option<String>) -> Option<String> {
+fn trim_non_empty(value: Option<&str>) -> Option<String> {
     value
-        .as_deref()
         .map(str::trim)
         .filter(|s| !s.is_empty())
         .map(str::to_owned)
@@ -63,19 +62,19 @@ impl RuntimeStamp {
         native_session_ref: Option<String>,
         stamped_at: String,
     ) -> Self {
-        applied.cli_version = trim_non_empty(applied.cli_version);
-        applied.display_name = trim_non_empty(applied.display_name);
-        applied.machine_label = trim_non_empty(applied.machine_label);
+        applied.cli_version = trim_non_empty(applied.cli_version.as_deref());
+        applied.display_name = trim_non_empty(applied.display_name.as_deref());
+        applied.machine_label = trim_non_empty(applied.machine_label.as_deref());
         applied.workspace = applied.workspace.and_then(|mut workspace| {
-            workspace.repo = trim_non_empty(workspace.repo);
-            workspace.branch = trim_non_empty(workspace.branch);
-            workspace.worktree_path = trim_non_empty(workspace.worktree_path);
+            workspace.repo = trim_non_empty(workspace.repo.as_deref());
+            workspace.branch = trim_non_empty(workspace.branch.as_deref());
+            workspace.worktree_path = trim_non_empty(workspace.worktree_path.as_deref());
             (workspace.repo.is_some()
                 || workspace.branch.is_some()
                 || workspace.worktree_path.is_some())
             .then_some(workspace)
         });
-        let native_session_ref = trim_non_empty(native_session_ref);
+        let native_session_ref = native_session_ref.and_then(|value| trim_non_empty(Some(&value)));
         let auth_label = account.map(str::trim).filter(|s| !s.is_empty()).map(|id| {
             let hash = digest(&SHA256, id.as_bytes());
             let [a, b, c, d, ..] = *hash.as_ref() else {

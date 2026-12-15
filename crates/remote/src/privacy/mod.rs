@@ -10,6 +10,7 @@ pub struct ToolRedaction {
 }
 
 impl ToolRedaction {
+    #[must_use]
     pub fn new(bearer_token: &str, home: Option<&Path>) -> Self {
         let mut home_paths = Vec::new();
         if let Some(home) = home {
@@ -24,6 +25,7 @@ impl ToolRedaction {
         Self::from_paths(bearer_token, &home_paths)
     }
 
+    #[must_use]
     pub fn from_paths(bearer_token: &str, home_paths: &[String]) -> Self {
         let mut needles: Vec<(String, &'static str)> = Vec::new();
         if !bearer_token.is_empty() {
@@ -36,6 +38,7 @@ impl ToolRedaction {
         Self { needles }
     }
 
+    #[must_use]
     pub fn with_extra_secrets<'a>(mut self, secrets: impl IntoIterator<Item = &'a str>) -> Self {
         for secret in secrets {
             if !secret.is_empty() {
@@ -51,6 +54,7 @@ impl ToolRedaction {
         needles.dedup_by(|a, b| a.0 == b.0);
     }
 
+    #[must_use]
     pub fn replace_all(&self, text: &str) -> String {
         if self.needles.is_empty() || text.is_empty() {
             return text.to_owned();
@@ -71,6 +75,7 @@ impl ToolRedaction {
         out
     }
 
+    #[must_use]
     pub fn scrub_text(&self, text: &str) -> String {
         let exact = self.replace_all(text);
         let mut out = String::with_capacity(exact.len());
@@ -157,7 +162,7 @@ impl ToolRedaction {
                             continue;
                         }
                     }
-                    insert_apart(map, clean, v);
+                    insert_apart(map, &clean, v);
                 }
             }
             _ => {}
@@ -190,9 +195,9 @@ fn is_secret_name(key: &str) -> bool {
         .any(|part| name.contains(part))
 }
 
-fn insert_apart(map: &mut Map<String, Value>, key: String, value: Value) {
+fn insert_apart(map: &mut Map<String, Value>, key: &str, value: Value) {
     let mut n = 2;
-    let mut candidate = key.clone();
+    let mut candidate = key.to_owned();
     while map.contains_key(&candidate) {
         candidate = format!("{key} {n}");
         n += 1;

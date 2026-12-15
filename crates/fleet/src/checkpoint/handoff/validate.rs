@@ -222,7 +222,11 @@ fn read_blobs(
     cwd: &Path,
     links: &[(String, String)],
 ) -> Result<Vec<Vec<u8>>, HandoffError> {
-    let stdin: String = links.iter().map(|(_, oid)| format!("{oid}\n")).collect();
+    let mut stdin = String::new();
+    for (_, oid) in links {
+        stdin.push_str(oid);
+        stdin.push('\n');
+    }
     let out = git.run(
         cwd,
         &["cat-file", "--batch"],

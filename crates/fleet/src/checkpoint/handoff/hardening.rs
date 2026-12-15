@@ -255,32 +255,26 @@ fn read_stream_bounded<R: Read>(mut reader: R, limit: Option<usize>) -> (Vec<u8>
     }
 }
 
+#[cfg(windows)]
 fn hooks_path() -> Result<(String, Keep), HandoffError> {
-    #[cfg(windows)]
-    {
-        let id = orbist_remote::handoff::generate_handoff_id()?;
-        let dir = env::temp_dir().join(format!("orbist-handoff-hooks-{id}"));
-        fs::create_dir(&dir).map_err(|e| {
+    let id = orbist_remote::handoff::generate_handoff_id()?;
+    let dir = env::temp_dir().join(format!("orbist-handoff-hooks-{id}"));
+    fs::create_dir(&dir).map_err(|e| {
+        HandoffError::new(
+            HandoffRefusal::Failed,
+            format!("Cannot create empty hooks folder: {e}"),
+        )
+    })?;
+    let path = dir
+        .to_str()
+        .ok_or_else(|| {
             HandoffError::new(
-                HandoffRefusal::Failed,
-                format!("Cannot create empty hooks folder: {e}"),
+                HandoffRefusal::InvalidHandoff,
+                "Non-UTF-8 temporary folder.",
             )
-        })?;
-        let path = dir
-            .to_str()
-            .ok_or_else(|| {
-                HandoffError::new(
-                    HandoffRefusal::InvalidHandoff,
-                    "Non-UTF-8 temporary folder.",
-                )
-            })?
-            .to_owned();
-        Ok((path, Some(Arc::new(EmptyHooks(dir)))))
-    }
-    #[cfg(not(windows))]
-    {
-        Ok(("/dev/null".to_owned(), None))
-    }
+        })?
+        .to_owned();
+    Ok((path, Some(Arc::new(EmptyHooks(dir)))))
 }
 
 fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
@@ -290,7 +284,10 @@ fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
 }
 
 pub fn harden(cwd: &Path, extra_env: &[(String, String)]) -> Result<Hardened, HandoffError> {
+    #[cfg(windows)]
     let (hooks, keep) = hooks_path()?;
+    #[cfg(not(windows))]
+    let (hooks, keep): (String, Keep) = ("/dev/null".to_owned(), None);
     let mut config = vec![("core.hooksPath".to_owned(), hooks)];
     config.extend(pairs(&HARDENED_CONFIG));
     let quiet = pairs(&NON_INTERACTIVE_ENV);
@@ -484,15 +481,13 @@ pub fn refuse_includes_inside(
         };
         let value = match value.strip_prefix("~/") {
             Some(rest) => env::var_os("HOME")
-                .map(|h| PathBuf::from(h).join(rest))
-                .unwrap_or_else(|| PathBuf::from(value)),
+                .map_or_else(|| PathBuf::from(value), |h| PathBuf::from(h).join(rest)),
             None => PathBuf::from(value),
         };
         let config_dir = cwd
             .join(file)
             .parent()
-            .map(Path::to_path_buf)
-            .unwrap_or_default();
+            .map_or_else(PathBuf::new, Path::to_path_buf);
         let included = resolve_existing(&config_dir.join(value));
         if included.starts_with(&target) {
             return Err(HandoffError::new(

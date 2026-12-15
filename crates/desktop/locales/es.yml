@@ -355,3 +355,5 @@ _version: 1
 "Approve a Git project and provider on the worker.": "Aprueba un proyecto Git y un proveedor en el equipo de trabajo."
 "All worker slots are reserved.": "Todas las plazas del equipo están reservadas."
 "Review removal": "Revisar eliminación"
+"Abort retirement": "Cancelar retirada"
+"Emergency revoke": "Revocación de emergencia"

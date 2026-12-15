@@ -222,32 +222,82 @@ fn shared_fixture_matches_ios_and_android_copy() {
     assert_eq!(RUST_FIXTURE, IOS_FIXTURE);
 }
 
+fn verify_pairing_envelopes(
+    p: &Ed25519ProofVector,
+    identity: &PeerIdentity,
+    proof: IdentityProof,
+) -> Result<(), Box<dyn Error>> {
+    let home_addr: SocketAddr = p.home_address.parse()?;
+    let offer = PairingOffer {
+        offer_id: [p.offer_id_byte; 32],
+        secret: [p.offer_secret_byte; 32],
+        device_name: p.device_name.clone(),
+        role: p.role,
+        expires_at: Timestamp(p.expires_at),
+        home: HomePin {
+            identity: identity.clone(),
+            address: home_addr,
+        },
+    };
+    let token = offer.to_token()?;
+    assert_eq!(PairingOffer::from_str(&token)?, offer);
+    assert!(PairingOffer::from_str("not-a-valid-token!!!").is_err());
+
+    let hello = Envelope::new(Message::Hello {
+        role: p.role,
+        advertisement: Advertisement::new(ProtocolVersion::CURRENT, &["frame-parts"]),
+        proof: proof.clone(),
+    });
+    assert_eq!(Envelope::decode(&hello.encode()?)?, hello);
+
+    let accept = Envelope::new(Message::PairingAccept(PairingAccept {
+        offer_id: offer.offer_id,
+        secret: offer.secret,
+        role: p.role,
+        advertisement: Advertisement::new(ProtocolVersion::CURRENT, &["frame-parts"]),
+        proof,
+    }));
+    assert_eq!(Envelope::decode(&accept.encode()?)?, accept);
+
+    for reason in [
+        Refusal::InvalidProof,
+        Refusal::ForeignTailnet,
+        Refusal::Revoked,
+        Refusal::NotEnrolled,
+        Refusal::CredentialExpired,
+        Refusal::CredentialReused,
+    ] {
+        let refused = Envelope::new(Message::Refused { reason });
+        assert_eq!(Envelope::decode(&refused.encode()?)?, refused);
+    }
+    Ok(())
+}
+
 #[test]
 fn pinned_identity_proofs_offers_and_refusals() -> Result<(), Box<dyn Error>> {
     let vectors = load_vectors()?;
     let id_vec = &vectors.pinned_identity;
     let expected_pin = decode_pin_32(&id_vec.expected_pin)?;
-    let wrong_pin = decode_pin_32(&id_vec.wrong_pin)?;
-    assert_ne!(expected_pin, wrong_pin);
+    assert_eq!(expected_pin.len(), 32);
+    assert_eq!(id_vec.wrong_pin.len(), 43);
+    assert_ne!(id_vec.expected_pin, id_vec.wrong_pin);
 
     for link in &id_vec.valid_join_links {
         assert!(link.link.starts_with("orbist://join?"));
-        let pin_bytes = decode_pin_32(&link.expected_pin)?;
-        let code_bytes = decode_pin_32(&link.expected_code)?;
-        assert_eq!(pin_bytes.len(), 32);
-        assert_eq!(code_bytes.len(), 32);
-        assert!(!link.expected_addresses.is_empty());
+        assert_eq!(decode_pin_32(&link.expected_pin)?.len(), 32);
+        assert_eq!(decode_pin_32(&link.expected_code)?.len(), 32);
+        assert_ne!(link.expected_addresses, [] as [String; 0]);
         assert_eq!(link.expected_addresses.len(), link.expected_routes.len());
     }
-    assert!(!id_vec.refused_join_links.is_empty());
+    assert_ne!(id_vec.refused_join_links.len(), 0);
     for refused in &id_vec.refused_join_links {
-        assert!(!refused.link.is_empty());
+        assert_ne!(refused.link, "");
         assert!(matches!(
             refused.error_kind.as_str(),
             "damaged" | "unsupported"
         ));
     }
-    assert!(!id_vec.refused_addresses.is_empty());
+    assert_ne!(id_vec.refused_addresses, [] as [String; 0]);
 
     let p = &id_vec.ed25519_proof;
     let key = DeviceKey::from_secret(&[p.secret_byte; 32]);
@@ -304,53 +354,52 @@ fn pinned_identity_proofs_offers_and_refusals() -> Result<(), Box<dyn Error>> {
     };
     assert!(!wrong_key_proof.verifies(&transcript));
 
-    let home_addr: SocketAddr = p.home_address.parse()?;
-    let offer = PairingOffer {
-        offer_id: [p.offer_id_byte; 32],
-        secret: [p.offer_secret_byte; 32],
-        device_name: p.device_name.clone(),
-        role: p.role,
-        expires_at: Timestamp(p.expires_at),
-        home: HomePin {
-            identity: identity.clone(),
-            address: home_addr,
-        },
-    };
-    let token = offer.to_token()?;
-    assert_eq!(PairingOffer::from_str(&token)?, offer);
-    assert!(PairingOffer::from_str("not-a-valid-token!!!").is_err());
+    verify_pairing_envelopes(p, &identity, proof)
+}
 
-    let hello = Envelope::new(Message::Hello {
-        role: p.role,
-        advertisement: Advertisement::new(ProtocolVersion::CURRENT, &["frame-parts"]),
-        proof: proof.clone(),
-    });
-    let encoded_hello = hello.encode()?;
-    assert_eq!(Envelope::decode(&encoded_hello)?, hello);
-
-    let accept = Envelope::new(Message::PairingAccept(PairingAccept {
-        offer_id: offer.offer_id,
-        secret: offer.secret,
-        role: p.role,
-        advertisement: Advertisement::new(ProtocolVersion::CURRENT, &["frame-parts"]),
-        proof,
-    }));
-    let encoded_accept = accept.encode()?;
-    assert_eq!(Envelope::decode(&encoded_accept)?, accept);
-
-    for reason in [
-        Refusal::InvalidProof,
-        Refusal::ForeignTailnet,
-        Refusal::Revoked,
-        Refusal::NotEnrolled,
-        Refusal::CredentialExpired,
-        Refusal::CredentialReused,
-    ] {
-        let refused = Envelope::new(Message::Refused { reason });
-        let wire = refused.encode()?;
-        assert_eq!(Envelope::decode(&wire)?, refused);
+fn verify_protocol_window(win: &ProtocolWindowVectors) -> Result<(), Box<dyn Error>> {
+    assert_eq!(win.view_floor, VIEW_FLOOR);
+    assert_eq!(win.home_major, HOME_MAJOR);
+    let local = Advertisement::new(ProtocolVersion::CURRENT, &["frame-parts", "work"]);
+    for &major in &win.accepted_view_majors {
+        let remote = Advertisement::new(ProtocolVersion { major, minor: 0 }, &["frame-parts"]);
+        let negotiated = negotiate(&local, &remote, Role::Phone)?;
+        assert_eq!(negotiated.version.major, major);
+        assert!(negotiated.allows("frame-parts"));
     }
-
+    for &major in &win.refused_view_majors {
+        let wire = format!(r#"{{"major":{major},"minor":0,"message":{{"type":"idle"}}}}"#);
+        assert_eq!(
+            Envelope::decode(wire.as_bytes()),
+            Err(ProtocolError::MajorOutOfWindow {
+                offered: major,
+                floor: VIEW_FLOOR,
+                ceiling: HOME_MAJOR,
+            })
+        );
+        assert_eq!(
+            authorize(
+                ProtocolVersion { major, minor: 0 },
+                Reach::Views,
+                Effect::Change,
+                "inf:task:interrupt",
+                &[json!("t-1")]
+            ),
+            Err(if major < HOME_MAJOR {
+                Denial::Peer
+            } else {
+                Denial::Home
+            })
+        );
+    }
+    for &major in &win.accepted_worker_majors {
+        let remote = Advertisement::new(ProtocolVersion { major, minor: 0 }, &["work"]);
+        assert!(negotiate(&local, &remote, Role::Worker).is_ok());
+    }
+    for &major in &win.refused_worker_majors {
+        let remote = Advertisement::new(ProtocolVersion { major, minor: 0 }, &["work"]);
+        assert!(negotiate(&local, &remote, Role::Worker).is_err());
+    }
     Ok(())
 }
 
@@ -378,11 +427,11 @@ fn framing_contract_parts_and_protocol_window() -> Result<(), Box<dyn Error>> {
             if let Some(channel) = &case.channel {
                 assert!(known_push(channel), "{}", case.name);
             }
-        } else if case.kind == "invoke" {
-            if let Some(channel) = &case.channel {
-                let classified = classify(channel);
-                assert!(classified.is_some(), "{}", case.name);
-            }
+        } else if case.kind == "invoke"
+            && let Some(channel) = &case.channel
+        {
+            let classified = classify(channel);
+            assert!(classified.is_some(), "{}", case.name);
         }
     }
 
@@ -433,51 +482,7 @@ fn framing_contract_parts_and_protocol_window() -> Result<(), Box<dyn Error>> {
         assert_eq!(case.text.len() > case.limit, case.over_limit);
     }
 
-    let win = &framing.protocol_window;
-    assert_eq!(win.view_floor, VIEW_FLOOR);
-    assert_eq!(win.home_major, HOME_MAJOR);
-    let local = Advertisement::new(ProtocolVersion::CURRENT, &["frame-parts", "work"]);
-    for &major in &win.accepted_view_majors {
-        let remote = Advertisement::new(ProtocolVersion { major, minor: 0 }, &["frame-parts"]);
-        let negotiated = negotiate(&local, &remote, Role::Phone)?;
-        assert_eq!(negotiated.version.major, major);
-        assert!(negotiated.allows("frame-parts"));
-    }
-    for &major in &win.refused_view_majors {
-        let wire = format!(r#"{{"major":{major},"minor":0,"message":{{"type":"idle"}}}}"#);
-        assert_eq!(
-            Envelope::decode(wire.as_bytes()),
-            Err(ProtocolError::MajorOutOfWindow {
-                offered: major,
-                floor: VIEW_FLOOR,
-                ceiling: HOME_MAJOR,
-            })
-        );
-        assert_eq!(
-            authorize(
-                ProtocolVersion { major, minor: 0 },
-                Reach::Views,
-                Effect::Change,
-                "inf:task:interrupt",
-                &[json!("t-1")]
-            ),
-            Err(if major < HOME_MAJOR {
-                Denial::Peer
-            } else {
-                Denial::Home
-            })
-        );
-    }
-    for &major in &win.accepted_worker_majors {
-        let remote = Advertisement::new(ProtocolVersion { major, minor: 0 }, &["work"]);
-        assert!(negotiate(&local, &remote, Role::Worker).is_ok());
-    }
-    for &major in &win.refused_worker_majors {
-        let remote = Advertisement::new(ProtocolVersion { major, minor: 0 }, &["work"]);
-        assert!(negotiate(&local, &remote, Role::Worker).is_err());
-    }
-
-    Ok(())
+    verify_protocol_window(&framing.protocol_window)
 }
 
 #[test]

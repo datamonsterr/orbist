@@ -400,31 +400,28 @@ pub fn record_token_usage(
     if ledger.charges.iter().any(|known| known == id) {
         return Ok(false);
     }
-    match (confirmed, event.tokens) {
-        (true, Some(counts)) => {
-            let total = counts.total_tokens();
-            if !charge_once(&mut ledger, id, total, at) {
-                return Ok(false);
-            }
-            ledger.token_breakdowns.insert(id.to_owned(), counts);
-            if let Some(reported_pico) = event.reported_cost_pico {
-                ledger.stamps.insert(
-                    id.to_owned(),
-                    Stamp {
-                        at,
-                        money: Some(reported_pico / PICO_PER_MICRO),
-                    },
-                );
-            }
+    if let (true, Some(counts)) = (confirmed, event.tokens) {
+        let total = counts.total_tokens();
+        if !charge_once(&mut ledger, id, total, at) {
+            return Ok(false);
+        }
+        ledger.token_breakdowns.insert(id.to_owned(), counts);
+        if let Some(reported_pico) = event.reported_cost_pico {
+            ledger.stamps.insert(
+                id.to_owned(),
+                Stamp {
+                    at,
+                    money: Some(reported_pico / PICO_PER_MICRO),
+                },
+            );
+        }
+        store(journal, account, &ledger)?;
+        Ok(true)
+    } else {
+        if ledger.unresolved.insert(id.to_owned()) {
             store(journal, account, &ledger)?;
-            Ok(true)
         }
-        _ => {
-            if ledger.unresolved.insert(id.to_owned()) {
-                store(journal, account, &ledger)?;
-            }
-            Ok(false)
-        }
+        Ok(false)
     }
 }
 
@@ -568,7 +565,7 @@ pub fn record_system1(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::execution::effects::{ExternalService, invoke};
+    use crate::execution::effects::{Admission, ExternalService, commit_intent, invoke};
     use orbist_domain::recovery::EffectOutcome;
     use orbist_remote::usage::CodexUsage;
     use orbist_store::Store;
@@ -581,7 +578,7 @@ mod tests {
         }
 
         fn reconcile(&mut self, _effect: &str) -> (EffectOutcome, Option<String>) {
-            (EffectOutcome::Confirmed, Some("ok".to_owned()))
+            (EffectOutcome::ConfirmedSuccess, Some("ok".to_owned()))
         }
     }
 
@@ -593,8 +590,13 @@ mod tests {
         {
             let mut journal = Store::open(&path)?;
             reset_allowance(&mut journal, "pro", 10_000)?;
-            invoke(&mut journal, &mut Confirmed, "eff-reported", "turn")?;
-            invoke(&mut journal, &mut Confirmed, "eff-estimated", "turn")?;
+            for effect_id in ["eff-reported", "eff-estimated"] {
+                if let Admission::Invoke(committed) =
+                    commit_intent(&mut journal, effect_id, "turn", &[])?
+                {
+                    invoke(&mut journal, &mut Confirmed, committed)?;
+                }
+            }
 
             let reported_counts = TokenCounts::from(CodexUsage {
                 input_tokens: 1000,

@@ -3,30 +3,30 @@ use super::*;
 #[test]
 fn codex_cache_writes_and_reasoning_are_subsets() {
     let mut counts = TokenCounts::from(CodexUsage {
-        input_tokens: 100367,
+        input_tokens: 100_367,
         cached_input_tokens: 0,
-        cache_write_input_tokens: 100363,
+        cache_write_input_tokens: 100_363,
         output_tokens: 366,
         reasoning_output_tokens: 210,
-        total_tokens: Some(100733),
+        total_tokens: Some(100_733),
     });
     assert_eq!(counts.input_tokens, 4);
     assert_eq!(counts.output_tokens, 156);
     counts.add_assign(
         &CodexUsage {
-            input_tokens: 104858,
-            cached_input_tokens: 100363,
+            input_tokens: 104_858,
+            cached_input_tokens: 100_363,
             cache_write_input_tokens: 4493,
             output_tokens: 3224,
             reasoning_output_tokens: 699,
-            total_tokens: Some(108082),
+            total_tokens: Some(108_082),
         }
         .into(),
     );
     assert_eq!(counts.input_tokens, 6);
-    assert_eq!(counts.cache_read_tokens, 100363);
-    assert_eq!(counts.cache_write_tokens, 104856);
-    assert_eq!(counts.total_tokens(), 208815);
+    assert_eq!(counts.cache_read_tokens, 100_363);
+    assert_eq!(counts.cache_write_tokens, 104_856);
+    assert_eq!(counts.total_tokens(), 208_815);
 }
 
 #[test]

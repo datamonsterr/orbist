@@ -55,7 +55,7 @@ fn remote_task_preparation_failure_and_retried_success_both_reach_the_origin()
         assert_eq!(inbox.reports().len(), 1);
         assert_eq!(inbox.reports()[0].status, status);
         assert!(worker.settle(&report, Delivery::Received, 260));
-        assert!(worker.pending().is_empty());
+        assert_eq!(worker.pending().len(), 0);
     }
     Ok(())
 }

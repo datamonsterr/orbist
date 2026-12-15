@@ -242,9 +242,9 @@ mod tests {
         let second = card("a2", "t2", CardKind::Approval, "Second");
 
         projection.begin_replay();
-        assert!(projection.changed(1, first.clone()).is_empty());
-        assert!(projection.changed(2, second.clone()).is_empty());
-        assert!(projection.removed("t1".to_owned(), 3).is_empty());
+        assert_eq!(projection.changed(1, first.clone()).len(), 0);
+        assert_eq!(projection.changed(2, second.clone()).len(), 0);
+        assert_eq!(projection.removed("t1".to_owned(), 3).len(), 0);
         let committed = projection.caught_up(SourceCursor {
             epoch: "e1".to_owned(),
             seq: 3,
@@ -267,14 +267,15 @@ mod tests {
 
         projection.reset("e2".to_owned());
         projection.disconnected();
-        assert!(projection.changed(1, first).is_empty());
-        assert!(
+        assert_eq!(projection.changed(1, first).len(), 0);
+        assert_eq!(
             projection
                 .caught_up(SourceCursor {
                     epoch: "e2".to_owned(),
                     seq: 1,
                 })
-                .is_empty()
+                .len(),
+            0
         );
         assert_eq!(projection.cards(), vec![(1, second)]);
         Ok(())

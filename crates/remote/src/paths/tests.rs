@@ -42,14 +42,14 @@ fn established_reconnect_delay_spreads_across_bounded_jitter() {
     assert_eq!(established_reconnect_delay(-1.0), ESTABLISHED_RECONNECT_MIN);
     assert_eq!(established_reconnect_delay(2.0), ESTABLISHED_RECONNECT_MAX);
     let spread: Vec<Duration> = (0..30)
-        .map(|i| established_reconnect_delay(i as f64 / 29.0))
+        .map(|i| established_reconnect_delay(f64::from(i) / 29.0))
         .collect();
     assert!(
         spread
             .iter()
             .all(|d| (ESTABLISHED_RECONNECT_MIN..=ESTABLISHED_RECONNECT_MAX).contains(d))
     );
-    assert!(spread[29] - spread[0] >= MS(1500));
+    assert!(spread[29].saturating_sub(spread[0]) >= MS(1500));
 }
 use serde::Deserialize;
 
@@ -311,8 +311,14 @@ fn a_refused_commit_drops_the_candidate_and_keeps_the_relay() {
 
 #[test]
 fn relay_free_stays_relay_free_even_with_fallback() {
-    assert!(plan_candidates(&["ws://127.0.0.1:55".into()], &[], &relays()).is_empty());
-    assert!(plan_candidates(&[], &["https://bad@host".into()], &relays()).is_empty());
+    assert_eq!(
+        plan_candidates(&["ws://127.0.0.1:55".into()], &[], &relays()).len(),
+        0
+    );
+    assert_eq!(
+        plan_candidates(&[], &["https://bad@host".into()], &relays()).len(),
+        0
+    );
 }
 
 #[test]

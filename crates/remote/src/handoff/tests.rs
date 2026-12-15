@@ -87,7 +87,7 @@ fn manifest_for(pack: &[u8]) -> HandoffManifest {
         source_branch: Some("main".into()),
         pack_bytes: pack.len() as u64,
         pack_sha256: sha256_hex(pack),
-        chunk_bytes: HANDOFF_CHUNK_BYTES as u32,
+        chunk_bytes: u32::try_from(HANDOFF_CHUNK_BYTES).unwrap_or(u32::MAX),
         chunk_sha256: pack.chunks(HANDOFF_CHUNK_BYTES).map(sha256_hex).collect(),
         transcript: TranscriptSlice::default(),
     }
@@ -98,7 +98,7 @@ fn chunk_of(manifest: &HandoffManifest, pack: &[u8], index: usize) -> HandoffChu
     let bytes = pack[start..(start + HANDOFF_CHUNK_BYTES).min(pack.len())].to_vec();
     HandoffChunk {
         handoff_id: manifest.handoff_id.clone(),
-        index: index as u32,
+        index: u32::try_from(index).unwrap_or(u32::MAX),
         sha256: sha256_hex(&bytes),
         bytes,
     }

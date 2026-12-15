@@ -753,6 +753,24 @@ fn preview_move(
     Some(())
 }
 
+fn preview_retirement_proposal(
+    view: &mut fleet::View,
+    worker: &orbist_protocol::NodeKey,
+) -> Option<()> {
+    let name = view.workers.iter().find(|w| w.id == *worker)?.name.clone();
+    view.proposals.retain(|p| p.id != worker.0);
+    view.proposals.push(fleet::Proposal {
+        id: worker.0.clone(),
+        title: name,
+        detail: tr!("No active tasks").into(),
+        blocked: false,
+        action: FleetAction::Retire {
+            worker: worker.clone(),
+        },
+    });
+    Some(())
+}
+
 impl DeviceSource for FixtureSettings {
     fn fleet(&self) -> fleet::View {
         self.fleet.borrow().clone()
@@ -804,7 +822,7 @@ impl DeviceSource for FixtureSettings {
                     .iter_mut()
                     .find(|a| a.id == *attempt && a.active)
                     .ok_or_else(refused)?;
-                source.state = tr!("Stop requested").to_owned();
+                tr!("Stop requested").clone_into(&mut source.state);
                 source.active = false;
                 source.movable = false;
                 view.proposals.retain(|p| {
@@ -816,23 +834,15 @@ impl DeviceSource for FixtureSettings {
                 preview_move(&mut view, attempt, worker).ok_or_else(refused)?;
             }
             FleetAction::PreviewRetirement { worker } => {
-                let name = view
-                    .workers
-                    .iter()
-                    .find(|w| w.id == *worker)
-                    .ok_or_else(refused)?
-                    .name
-                    .clone();
+                preview_retirement_proposal(&mut view, worker).ok_or_else(refused)?;
+            }
+            FleetAction::AbortRetirement { worker } => {
                 view.proposals.retain(|p| p.id != worker.0);
-                view.proposals.push(fleet::Proposal {
-                    id: worker.0.clone(),
-                    title: name,
-                    detail: tr!("No active tasks").into(),
-                    blocked: false,
-                    action: FleetAction::Retire {
-                        worker: worker.clone(),
-                    },
-                });
+            }
+            FleetAction::EmergencyRevoke { worker, .. } => {
+                view.proposals.retain(|p| p.id != worker.0);
+                view.workers.retain(|w| w.id != *worker);
+                self.device_action(&worker.0, DeviceAction::Remove);
             }
             FleetAction::Cancel { id } | FleetAction::ReviewHost { id, allow: false } => {
                 view.proposals.retain(|p| p.id != *id);

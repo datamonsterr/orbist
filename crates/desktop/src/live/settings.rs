@@ -436,8 +436,7 @@ impl DeviceSource for Home {
             .mirror()
             .view
             .as_ref()
-            .map(|view| view.fleet.clone())
-            .unwrap_or_default()
+            .map_or_default(|view| view.fleet.clone())
     }
 
     fn fleet_action(&self, action: &orbist_protocol::fleet::Action) -> Result<(), String> {
@@ -1018,6 +1017,44 @@ impl Home {
     }
 }
 
+fn token_parts(
+    records: &impl orbist_fleet::Durable,
+    account: &str,
+    spends: &[desktop::Spend],
+) -> [(String, u8); 4] {
+    let mut counts = execution::TokenCounts::default();
+    for spend in spends.iter().filter(|spend| spend.account == account) {
+        if let Ok(Some(part)) = execution::token_breakdown(records, account, &spend.charge) {
+            counts.add_assign(&part);
+        }
+    }
+    if counts.is_zero()
+        && let Ok(totals) = execution::account_token_totals(records, account)
+    {
+        counts = totals;
+    }
+    let total = counts.total_tokens();
+    if total == 0 {
+        return std::array::from_fn(|_| (String::new(), 0));
+    }
+    let output = counts.output_tokens.saturating_add(counts.reasoning_tokens);
+    [
+        (
+            counts.input_tokens.to_string(),
+            share(counts.input_tokens, total),
+        ),
+        (output.to_string(), share(output, total)),
+        (
+            counts.cache_read_tokens.to_string(),
+            share(counts.cache_read_tokens, total),
+        ),
+        (
+            counts.cache_write_tokens.to_string(),
+            share(counts.cache_write_tokens, total),
+        ),
+    ]
+}
+
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         let providers = self.accounts();
@@ -1062,6 +1099,7 @@ impl UsageSource for Home {
         let accounts = by(&|spend| spend.account.clone());
         let most = accounts.first().map_or(0, |(_, cost)| *cost);
         let charged = by(&|spend| spend.charge.clone()).len();
+        let records = self.link.records();
         UsageBoard {
             savings,
             days,
@@ -1078,13 +1116,16 @@ impl UsageSource for Home {
                 .collect(),
             models: accounts
                 .into_iter()
-                .map(|(account, cost)| ModelSpend {
-                    provider: provider(&account),
-                    amount: Used::of(spends.iter().filter(|spend| spend.account == account))
-                        .amount(),
-                    model: account,
-                    share: share(cost, most),
-                    parts: std::array::from_fn(|_| (String::new(), 0)),
+                .map(|(account, cost)| {
+                    let parts = token_parts(&records, &account, &spends);
+                    ModelSpend {
+                        provider: provider(&account),
+                        amount: Used::of(spends.iter().filter(|spend| spend.account == account))
+                            .amount(),
+                        model: account,
+                        share: share(cost, most),
+                        parts,
+                    }
                 })
                 .collect(),
             recent: spends
@@ -1520,20 +1561,32 @@ impl ObserveSource for Home {
 
     fn traces(&self) -> Vec<Trace> {
         let traced = report(desktop::traces(&mut self.coordinator()), "read the traces");
+        let records = self.link.records();
         traced
             .into_iter()
             .map(|trace| {
                 let turns = self.turns(&trace.task.id.0);
                 let routed = trace.routed;
+                let stamp = execution::attempt_stamp(&records, &trace.task.id.0)
+                    .ok()
+                    .flatten();
                 Trace {
                     key: trace.task.id.0,
-                    provider: routed
+                    provider: stamp
                         .as_ref()
-                        .and_then(|routed| routed.account.clone())
+                        .map(|s| s.applied().driver.clone())
+                        .or_else(|| routed.as_ref().and_then(|routed| routed.account.clone()))
                         .unwrap_or_default(),
-                    model: routed
-                        .and_then(|routed| routed.model)
-                        .map_or_else(String::new, |model| model.name),
+                    model: stamp
+                        .as_ref()
+                        .filter(|s| !s.applied().model.is_empty())
+                        .map(|s| s.applied().model.clone())
+                        .or_else(|| {
+                            routed
+                                .and_then(|routed| routed.model)
+                                .map(|model| model.name)
+                        })
+                        .unwrap_or_default(),
                     duration: String::new(),
                     input: trace.task.input,
                     output: trace.evidence.join("\n"),

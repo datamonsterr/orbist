@@ -26,8 +26,8 @@ fn cards_are_renumbered_and_caught_up_by_range() -> Result<(), ring::error::Unsp
     live(&mut p, &[("a", 10), ("b", 11), ("c", 12)]);
     assert_eq!(p.seq(), 3);
     let g = *p.generation();
-    assert!(p.changed("a".into(), 9, "old").is_empty());
-    assert!(p.changed("a".into(), 10, "t").is_empty());
+    assert_eq!(p.changed("a".into(), 9, "old").len(), 0);
+    assert_eq!(p.changed("a".into(), 10, "t").len(), 0);
     assert_eq!(ids(&p.changed("b".into(), 20, "b2")), ["+b@4"]);
     assert_eq!(ids(&p.removed(String::from("a"), 21)), ["-a@5"]);
     assert_eq!(
@@ -54,9 +54,9 @@ fn a_machine_that_changed_epoch_replays_and_only_the_differences_go_out()
     live(&mut p, &[("a", 10), ("b", 11), ("c", 12)]);
     let g = *p.generation();
     p.reset(String::from("remote-2"));
-    assert!(p.changed("a".into(), 1, "t").is_empty());
-    assert!(p.changed("b".into(), 2, "b changed").is_empty());
-    assert!(p.changed("d".into(), 3, "t").is_empty());
+    assert_eq!(p.changed("a".into(), 1, "t").len(), 0);
+    assert_eq!(p.changed("b".into(), 2, "b changed").len(), 0);
+    assert_eq!(p.changed("d".into(), 3, "t").len(), 0);
     let out = p.caught_up(String::from("remote-2"), 3);
     assert_eq!(ids(&out), ["-c@4", "+b@5", "+d@6"]);
     assert_eq!(
@@ -64,7 +64,7 @@ fn a_machine_that_changed_epoch_replays_and_only_the_differences_go_out()
         Ok(vec!["-c@4".into(), "+b@5".into(), "+d@6".into()])
     );
     assert_eq!(p.resume_from(), Some((String::from("remote-2"), 3)));
-    assert!(p.changed("a".into(), 1, "t").is_empty());
+    assert_eq!(p.changed("a".into(), 1, "t").len(), 0);
     assert_eq!(ids(&p.changed("a".into(), 4, "a2")), ["+a@7"]);
     Ok(())
 }
@@ -117,7 +117,7 @@ fn a_replay_cut_short_is_dropped_and_the_next_link_replays_in_full()
     for (id, seq) in [("a", 1), ("b", 2), ("c", 3)] {
         p.changed(id.into(), seq, "t");
     }
-    assert!(p.caught_up(String::from("remote-2"), 3).is_empty());
+    assert_eq!(p.caught_up(String::from("remote-2"), 3).len(), 0);
     assert_eq!(p.cards().len(), 3);
     assert_eq!(p.catch_up(&g, 3), Ok(vec![]));
     Ok(())
@@ -130,13 +130,13 @@ fn after_an_epoch_mismatch_every_frame_is_ignored_until_a_new_replay()
     live(&mut p, &[("a", 10)]);
     p.reset(String::from("remote-2"));
     p.changed("b".into(), 1, "t");
-    assert!(p.caught_up(String::from("remote-3"), 1).is_empty());
+    assert_eq!(p.caught_up(String::from("remote-3"), 1).len(), 0);
     assert!(p.needs_replay());
     assert!(
         p.changed("c".into(), 20, "t").is_empty(),
         "past the high-water mark, still ignored"
     );
-    assert!(p.caught_up(String::from("remote-3"), 20).is_empty());
+    assert_eq!(p.caught_up(String::from("remote-3"), 20).len(), 0);
     assert_eq!(p.resume_from(), None);
     assert_eq!(p.cards().len(), 1);
     p.begin_replay();
@@ -171,8 +171,8 @@ fn a_card_overtaken_by_another_threads_newer_card_still_applies_and_resume_does_
     assert_eq!(ids(&p.changed("b".into(), 10, "b2")), ["+b@3"]);
     assert_eq!(ids(&p.changed("a".into(), 9, "a2")), ["+a@4"]);
     assert_eq!(p.resume_from(), Some((String::from("remote-1"), 6)));
-    assert!(p.changed("a".into(), 9, "a2").is_empty());
-    assert!(p.changed("b".into(), 10, "b2").is_empty());
+    assert_eq!(p.changed("a".into(), 9, "a2").len(), 0);
+    assert_eq!(p.changed("b".into(), 10, "b2").len(), 0);
     Ok(())
 }
 
@@ -193,7 +193,7 @@ fn a_late_card_of_a_thread_the_replay_no_longer_has_stays_out()
     q.reset(String::from("e"));
     q.changed("y".into(), 10, "t");
     q.caught_up(String::from("e"), 11);
-    assert!(q.changed("x".into(), 5, "t").is_empty());
+    assert_eq!(q.changed("x".into(), 5, "t").len(), 0);
     assert_eq!(q.cards().len(), 1);
     assert_eq!(ids(&q.changed("x".into(), 12, "t")).len(), 1);
     Ok(())
@@ -215,8 +215,8 @@ fn a_same_seq_republish_replaces_the_held_card() -> Result<(), ring::error::Unsp
         "an older seq is still refused"
     );
     p.begin_replay();
-    assert!(p.changed("a".into(), 10, "staged").is_empty());
-    assert!(p.changed("a".into(), 10, "staged again").is_empty());
+    assert_eq!(p.changed("a".into(), 10, "staged").len(), 0);
+    assert_eq!(p.changed("a".into(), 10, "staged again").len(), 0);
     let out = p.caught_up(String::from("remote-1"), 10);
     assert_eq!(ids(&out), ["+a@3"]);
     assert_eq!(p.cards()["a"], "staged again");
@@ -230,7 +230,7 @@ fn dropped_removals_still_refuse_stale_cards() -> Result<(), ring::error::Unspec
         p.removed(format!("x{i}"), 2);
     }
     assert_eq!(p.fences.last.len(), MAX_REMOVALS);
-    assert!(p.changed("x0".into(), 1, "old").is_empty());
+    assert_eq!(p.changed("x0".into(), 1, "old").len(), 0);
     assert_eq!(ids(&p.changed("x0".into(), 3, "new")), ["+x0@1"]);
     Ok(())
 }

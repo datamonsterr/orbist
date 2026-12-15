@@ -105,6 +105,10 @@ pub fn restrict_project(
     })
 }
 
+pub fn project_enabled(home: &Coordinator, project: ProjectId) -> Result<bool, ReplicaError> {
+    Ok(load(home, project)?.blocked.is_none())
+}
+
 pub fn retarget_project(home: &mut Coordinator, project: ProjectId) -> Result<(), Refusal> {
     change_project(home, project, |record| record.revision += 1)
 }

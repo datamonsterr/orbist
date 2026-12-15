@@ -1211,3 +1211,5 @@ _version: 1
 "Approve a Git project and provider on the worker.": "Approve a Git project and provider on the worker."
 "All worker slots are reserved.": "All worker slots are reserved."
 "Review removal": "Review removal"
+"Abort retirement": "Abort retirement"
+"Emergency revoke": "Emergency revoke"

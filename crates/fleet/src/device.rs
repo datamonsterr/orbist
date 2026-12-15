@@ -266,29 +266,7 @@ impl Device {
             Message::Challenge { nonce } => nonce,
             other => return Err(SessionError::from_reply(other)),
         };
-        let proof = self.key.prove(&Transcript {
-            nonce: &nonce,
-            identity: transport.local_identity(),
-            role: self.role,
-        })?;
-        let mut advertisement = self.advertisement();
-        if poll.is_none() || !self.role.runs_work() {
-            advertisement.capabilities.remove(EXECUTION);
-        }
-        let greeting = match &self.credential {
-            Some((offer_id, secret)) => Message::PairingAccept(PairingAccept {
-                offer_id: *offer_id,
-                secret: *secret,
-                role: self.role,
-                advertisement,
-                proof,
-            }),
-            None => Message::Hello {
-                role: self.role,
-                advertisement,
-                proof,
-            },
-        };
+        let greeting = self.greeting(transport.local_identity(), &nonce, poll)?;
         self.send(&mut connection, greeting).await?;
         let (steps, discovery, execution) = match self.receive(&mut connection).await? {
             Message::Welcome {
@@ -365,26 +343,69 @@ impl Device {
         if let Some(poll) =
             poll.filter(|_| execution && self.role.runs_work() && self.control.is_none())
         {
-            let mut authenticated = poll.clone();
-            authenticated.generation = self.generation;
-            self.send(&mut connection, Message::WorkPoll(Box::new(authenticated)))
-                .await?;
-            return match self.receive(&mut connection).await? {
-                Message::WorkBatch(batch) if batch.generation != self.generation => {
-                    Err(SessionError::Refused(Refusal::StaleGeneration))
-                }
-                Message::WorkBatch(batch)
-                    if batch.order.as_ref().is_some_and(|order| {
-                        order.worker != transport.local_identity().node_key
-                    }) =>
-                {
-                    Err(SessionError::Refused(Refusal::OutOfScope))
-                }
-                Message::WorkBatch(batch) => Ok(Some(*batch)),
-                other => Err(SessionError::from_reply(other)),
-            };
+            return self
+                .exchange_work_poll(&mut connection, transport.local_identity(), poll)
+                .await;
         }
         Ok(None)
+    }
+
+    fn greeting(
+        &self,
+        local: &orbist_protocol::PeerIdentity,
+        nonce: &[u8; 32],
+        poll: Option<&Poll>,
+    ) -> Result<Message, SessionError> {
+        let proof = self.key.prove(&Transcript {
+            nonce,
+            identity: local,
+            role: self.role,
+        })?;
+        let mut advertisement = self.advertisement();
+        if poll.is_none() || !self.role.runs_work() {
+            advertisement.capabilities.remove(EXECUTION);
+        }
+        Ok(match &self.credential {
+            Some((offer_id, secret)) => Message::PairingAccept(PairingAccept {
+                offer_id: *offer_id,
+                secret: *secret,
+                role: self.role,
+                advertisement,
+                proof,
+            }),
+            None => Message::Hello {
+                role: self.role,
+                advertisement,
+                proof,
+            },
+        })
+    }
+
+    async fn exchange_work_poll<C: Connection>(
+        &mut self,
+        connection: &mut C,
+        local: &orbist_protocol::PeerIdentity,
+        poll: &Poll,
+    ) -> Result<Option<Batch>, SessionError> {
+        let mut authenticated = poll.clone();
+        authenticated.generation = self.generation;
+        self.send(connection, Message::WorkPoll(Box::new(authenticated)))
+            .await?;
+        match self.receive(connection).await? {
+            Message::WorkBatch(batch) if batch.generation != self.generation => {
+                Err(SessionError::Refused(Refusal::StaleGeneration))
+            }
+            Message::WorkBatch(batch)
+                if batch
+                    .order
+                    .as_ref()
+                    .is_some_and(|order| order.worker != local.node_key) =>
+            {
+                Err(SessionError::Refused(Refusal::OutOfScope))
+            }
+            Message::WorkBatch(batch) => Ok(Some(*batch)),
+            other => Err(SessionError::from_reply(other)),
+        }
     }
 
     fn heartbeat(&mut self) -> Message {

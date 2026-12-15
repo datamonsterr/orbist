@@ -87,13 +87,15 @@ jobs:
                 libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
               export PATH="/rust/bin:$PATH"
               cargo build --release --locked -p orbist-desktop --target-dir /tmp/build
+              cargo build --release --locked -p orbist-headless --target-dir /tmp/build
               /tmp/build/release/orbist --version
-              cp /tmp/build/release/orbist /out/
+              /tmp/build/release/orbist-headless --headless --help
+              cp /tmp/build/release/{orbist,orbist-headless} /out/
             '
       - run: cargo test --locked -p xtask --test n08_installers
         env:
           ORBIST_INSTALLER_MIRROR: ${{ vars.ORBIST_INSTALLER_MIRROR }}
-      - if: matrix.os != 'windows'
+      - if: matrix.os == 'macos'
         run: cargo build --release --locked -p orbist-headless
       - run: cargo build --release --locked -p orbist-desktop
         if: matrix.os != 'linux'
@@ -148,11 +150,14 @@ jobs:
           name: binary-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/
           if-no-files-found: error
-      - name: Smoke test Linux archive
+      - name: Smoke test Linux archives
         if: matrix.os == 'linux'
         run: |
           tar -xzf "dist/orbist-$VERSION-linux-$TARGET_ARCH.tar.gz" -C "$RUNNER_TEMP" orbist
+          mkdir "$RUNNER_TEMP/headless"
+          tar -xzf "dist/orbist-$VERSION-linux-$TARGET_ARCH-headless.tar.gz" -C "$RUNNER_TEMP/headless" orbist
           for image in debian:12 ubuntu:22.04; do
+            docker run --rm -v "$RUNNER_TEMP/headless/orbist:/orbist:ro" "$image" /orbist --headless --help
             docker run --rm -v "$RUNNER_TEMP/orbist:/orbist:ro" "$image" sh -ec '
               apt-get update
               apt-get install -y --no-install-recommends libxkbcommon-x11-0

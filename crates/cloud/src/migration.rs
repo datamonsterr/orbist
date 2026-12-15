@@ -76,6 +76,10 @@ struct State {
     staging: Option<(MovePlan, Vec<Chunk>)>,
     activated: Option<MovePlan>,
     retired: Vec<Id>,
+    #[serde(default)]
+    verified: Vec<Id>,
+    #[serde(default)]
+    pins: Vec<Id>,
 }
 fn head(log: &[Chunk]) -> Head {
     let mut h = Sha256::new();
@@ -186,6 +190,8 @@ impl Store {
                 staging: None,
                 activated: None,
                 retired: vec![],
+                verified: vec![],
+                pins: vec![],
             },
         )?;
         tx.commit()?;
@@ -263,7 +269,7 @@ impl Store {
         self.load()?
             .log
             .into_iter()
-            .find(|c| c.operation == id)
+            .find(|c| c.operation == id && !c.sealed.is_empty())
             .map(|c| c.sealed)
             .ok_or(Reason::Unavailable)
     }
@@ -362,6 +368,7 @@ impl Store {
                 } else {
                     t.epoch = p.epoch.checked_add(1).ok_or(Reason::Stale)?;
                     t.log = t.staging.take().ok_or(Reason::Corrupt)?.1;
+                    t.verified.clone_from(&s.verified);
                     t.log.append(&mut s.buffer);
                     t.writable = true;
                     t.activated = Some(*p);
@@ -420,5 +427,77 @@ impl Store {
             j.phase = Phase::Cleaned;
             Ok(())
         })
+    }
+}
+
+pub struct ReadPin<'a>(&'a Store, Id);
+impl Drop for ReadPin<'_> {
+    fn drop(&mut self) {
+        let _release = self.0.edit(|s| {
+            let i = s
+                .pins
+                .iter()
+                .position(|id| *id == self.1)
+                .ok_or(Reason::Stale)?;
+            s.pins.swap_remove(i);
+            Ok(())
+        });
+    }
+}
+impl Store {
+    pub fn confirm_copy(&self, id: Id, bytes: &[u8]) -> Result<(), Reason> {
+        check(bytes)?;
+        self.edit(|s| {
+            if !s.can_move() {
+                return Err(Reason::Locked);
+            }
+            if !s
+                .log
+                .iter()
+                .any(|chunk| chunk.operation == id && chunk.sealed == bytes)
+            {
+                return Err(Reason::Corrupt);
+            }
+            if !s.verified.contains(&id) {
+                s.verified.push(id)
+            }
+            Ok(())
+        })
+    }
+    pub fn pin_copy(&self, id: Id) -> Result<ReadPin<'_>, Reason> {
+        self.edit(|s| {
+            if !s.verified.contains(&id) || !s.can_move() {
+                return Err(Reason::Stale);
+            }
+            s.pins.push(id);
+            Ok(())
+        })?;
+        Ok(ReadPin(self, id))
+    }
+    pub fn retain_verified(&self, keep: usize) -> Result<usize, Reason> {
+        let mut removed = 0;
+        self.edit(|s| {
+            if !s.can_move() {
+                return Err(Reason::Locked);
+            }
+            let mut remaining = keep.max(1);
+            for chunk in s.log.iter_mut().rev() {
+                if !s.verified.contains(&chunk.operation) {
+                    continue;
+                }
+                if remaining > 0 {
+                    remaining -= 1;
+                    continue;
+                }
+                if s.pins.contains(&chunk.operation) {
+                    continue;
+                }
+                chunk.sealed.clear();
+                s.verified.retain(|id| *id != chunk.operation);
+                removed += 1;
+            }
+            Ok(())
+        })?;
+        Ok(removed)
     }
 }

@@ -67,7 +67,7 @@ pub enum Binding {
     R2,
     SqliteObject,
 }
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Category {
     Preferences,
     Tools,

@@ -147,7 +147,7 @@ fn revocation_precedes_replay_and_suppresses_alerts_across_rejoin() -> Result<()
         Some(Status::Refused(Refusal::WakeUnavailable))
     );
     assert_eq!(home.return_alerts("desk"), ["captain"]);
-    assert!(home.return_alerts("desk").is_empty());
+    assert_eq!(home.return_alerts("desk"), Vec::<String>::new());
     assert!(home.enroll("lost", Grants::default()).is_err());
     home.enroll("replacement", Grants::default())?;
     assert!(

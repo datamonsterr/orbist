@@ -5,6 +5,7 @@ use ring::{
 };
 use serde::{Deserialize, Serialize};
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
@@ -13,6 +14,9 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Action {
     Ask(String),
+    Revoke(String),
+    Wake(String),
+    NotifyOnReturn(String),
     Schedule {
         id: String,
         revision: u64,
@@ -160,25 +164,27 @@ impl Outbox {
     }
 }
 
-use std::collections::BTreeMap;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Refusal {
     Expired,
     Superseded,
     Unauthorized,
     Changed,
+    WakeUnavailable,
 }
 
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub struct Grants {
     pub read_only: bool,
+    pub manage_devices: bool,
+    pub approve_role: Option<String>,
 }
 
 impl Action {
     fn valid(&self) -> bool {
         let text = |s: &str| !s.trim().is_empty() && s.len() <= 16384;
         match self {
+            Self::Revoke(id) | Self::Wake(id) | Self::NotifyOnReturn(id) => valid_id(id),
             Self::Ask(message) => text(message),
             Self::Schedule { id, value, .. } => valid_id(id) && text(value),
             Self::Decision { id, reply, .. } => valid_id(id) && text(reply),
@@ -191,6 +197,10 @@ pub struct Authority {
     workspace: String,
     epoch: u64,
     members: BTreeMap<String, Grants>,
+    revoked: BTreeSet<String>,
+    wake: BTreeSet<String>,
+    alerts: BTreeMap<String, BTreeSet<String>>,
+    challenges: BTreeMap<String, Challenge>,
     decisions: BTreeMap<String, (u64, u64)>,
     schedules: BTreeMap<String, (u64, String)>,
     receipts: Vec<(String, Entry)>,
@@ -203,6 +213,10 @@ impl Authority {
             workspace: workspace.into(),
             epoch,
             members: BTreeMap::new(),
+            revoked: BTreeSet::new(),
+            wake: BTreeSet::new(),
+            alerts: BTreeMap::new(),
+            challenges: BTreeMap::new(),
             decisions: BTreeMap::new(),
             schedules: BTreeMap::new(),
             receipts: Vec::new(),
@@ -217,7 +231,9 @@ impl Authority {
 
     pub fn enroll(&mut self, device: &str, grants: Grants) -> Result<()> {
         ensure!(
-            valid_id(device) && !self.members.contains_key(device),
+            valid_id(device)
+                && !self.members.contains_key(device)
+                && !self.revoked.contains(device),
             "invalid enrollment"
         );
         self.members.insert(device.into(), grants);
@@ -279,12 +295,18 @@ impl Authority {
             );
             let mut data = phone.data.clone();
             data.epoch = epoch;
-            for entry in &mut data.actions {
-                if entry.status == Status::Pending {
-                    next.receive(&phone.device, entry, now);
+            updates.push(data);
+        }
+        for revoking in [true, false] {
+            for (phone, data) in phones.iter().zip(&mut updates) {
+                for entry in &mut data.actions {
+                    if entry.status == Status::Pending
+                        && matches!(entry.action, Action::Revoke(_)) == revoking
+                    {
+                        next.receive(&phone.device, entry, now);
+                    }
                 }
             }
-            updates.push(data);
         }
         persist(&next)?;
         *self = next;
@@ -311,16 +333,36 @@ impl Authority {
             };
             return;
         }
-        entry.status = match self.apply(&entry.action, now) {
+        entry.status = match self.apply(device, &entry.action, now) {
             Ok(()) => Status::Applied,
             Err(reason) => Status::Refused(reason),
         };
         self.receipts.push((device.into(), entry.clone()));
     }
 
-    fn apply(&mut self, action: &Action, now: u64) -> Result<(), Refusal> {
+    fn apply(&mut self, device: &str, action: &Action, now: u64) -> Result<(), Refusal> {
         match action {
             Action::Ask(_) => (),
+            Action::Revoke(target) => {
+                if !self.members[device].manage_devices || !self.members.contains_key(target) {
+                    return Err(Refusal::Unauthorized);
+                }
+                self.revoke(target);
+            }
+            Action::Wake(host) => {
+                if !self.members[device].manage_devices {
+                    return Err(Refusal::Unauthorized);
+                }
+                if !self.wake.contains(host) {
+                    return Err(Refusal::WakeUnavailable);
+                }
+            }
+            Action::NotifyOnReturn(host) => {
+                self.alerts
+                    .entry(host.clone())
+                    .or_default()
+                    .insert(device.into());
+            }
             Action::Schedule {
                 id,
                 revision,
@@ -344,6 +386,89 @@ impl Authority {
                 *expires = 0;
             }
         }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Challenge {
+    nonce: String,
+    pub public_key: String,
+    pub workspace: String,
+    pub target: String,
+    pub role: String,
+    pub expires: u64,
+}
+
+impl Authority {
+    pub fn revoke(&mut self, device: &str) {
+        self.members.remove(device);
+        self.revoked.insert(device.into());
+        for subscribers in self.alerts.values_mut() {
+            subscribers.remove(device);
+        }
+    }
+
+    pub fn set_wake_supported(&mut self, host: &str, supported: bool) -> Result<()> {
+        ensure!(valid_id(host), "invalid host");
+        if supported {
+            self.wake.insert(host.into());
+        } else {
+            self.wake.remove(host);
+        }
+        Ok(())
+    }
+
+    pub fn return_alerts(&mut self, host: &str) -> Vec<String> {
+        self.alerts
+            .remove(host)
+            .unwrap_or_default()
+            .into_iter()
+            .collect()
+    }
+
+    pub fn challenge(
+        &mut self,
+        public_key: &str,
+        role: &str,
+        target: &str,
+        expires: u64,
+    ) -> Result<Challenge> {
+        ensure!(
+            valid_id(public_key) && valid_id(role) && valid_id(target),
+            "invalid device challenge"
+        );
+        let request = Challenge {
+            nonce: crate::companion::token()?,
+            public_key: public_key.into(),
+            workspace: self.workspace.clone(),
+            target: target.into(),
+            role: role.into(),
+            expires,
+        };
+        self.challenges
+            .insert(request.nonce.clone(), request.clone());
+        Ok(request)
+    }
+
+    pub fn approve(
+        &mut self,
+        device: &str,
+        request: &Challenge,
+        confirmed: bool,
+        now: u64,
+    ) -> Result<()> {
+        let grants = self.members.get(device).context("unknown device")?;
+        ensure!(
+            confirmed && !grants.read_only && grants.approve_role.as_ref() == Some(&request.role),
+            "device approval unavailable"
+        );
+        ensure!(
+            self.challenges.get(&request.nonce) == Some(request),
+            "changed or spent challenge"
+        );
+        ensure!(now < request.expires, "expired challenge");
+        self.challenges.remove(&request.nonce);
         Ok(())
     }
 }

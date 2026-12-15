@@ -56,7 +56,7 @@ pub struct Host {
     addr: SocketAddr,
 }
 
-fn token() -> Result<String> {
+pub(crate) fn token() -> Result<String> {
     let mut bytes = [0; 32];
     SystemRandom::new()
         .fill(&mut bytes)

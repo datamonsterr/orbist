@@ -352,10 +352,12 @@ impl Worker {
     }
 
     /// Checks for sleep or a clock jump. While connected the service socket is probed first
-    /// and kept if it answers; while waiting out a backoff the wake ends the wait.
+    /// and kept if it answers; while waiting out a backoff the wake ends the wait unless the
+    /// sliding reopen window is capped.
     fn on_tick(&mut self) -> Option<Duration> {
         let reason = self.clock.wake()?;
-        match self.retry.on_wake(reason, true) {
+        let now = self.clock.mono_ms();
+        match self.retry.on_wake(reason, true, now) {
             WakeAction::Ignore => None,
             WakeAction::RetryNow => Some(Duration::ZERO),
             WakeAction::ProbePath { timeout } => {
@@ -754,7 +756,7 @@ mod tests {
         sync::atomic::{AtomicU64, Ordering},
     };
 
-    use orbist_remote::paths::retry_delay;
+    use orbist_remote::paths::{REOPEN_BURST, retry_delay};
 
     use super::*;
 
@@ -901,6 +903,56 @@ mod tests {
         assert!(!wait.is_zero(), "the reopen budget still applies");
         assert!(worker.socket.is_none());
         assert_eq!(held(&worker.mirror).state, State::Lost);
+        Ok(())
+    }
+
+    #[test]
+    fn a_flapping_service_stays_capped_on_wake_and_never_exceeds_thirty_seconds()
+    -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let mut worker = worker(missing(directory.path()), directory.path())?;
+        let skew = skewed(&mut worker);
+        worker.jitter = || 1.0;
+
+        for step in 0..REOPEN_BURST {
+            let wait = worker.step();
+            assert!(
+                wait <= LONGEST_WAIT,
+                "flap {step} wait {wait:?} exceeded {LONGEST_WAIT:?}"
+            );
+            assert!(worker.socket.is_none());
+            assert_eq!(held(&worker.mirror).state, State::Lost);
+        }
+
+        // Next flap hits the burst cap; desktop still caps the wait at 30 s.
+        let capped_wait = worker.step();
+        assert_eq!(capped_wait, LONGEST_WAIT);
+        let failures = worker.retry.failures();
+        assert_eq!(failures, u32::try_from(REOPEN_BURST)? + 1);
+
+        // A sleep-resume or backward clock-jump wake during the capped burst is ignored
+        // and does not reset the failure count.
+        skew.store(120_000, Ordering::SeqCst);
+        assert_eq!(
+            worker.on_tick(),
+            None,
+            "wake during capped burst must not skip the wait"
+        );
+        assert_eq!(worker.retry.failures(), failures);
+
+        skew.store(120_000 - 30_000, Ordering::SeqCst);
+        assert_eq!(
+            worker.on_tick(),
+            None,
+            "clock jump during capped burst must not skip the wait"
+        );
+        assert_eq!(worker.retry.failures(), failures);
+
+        // Even with zero jitter and high failure count, the wait never exceeds 30 s.
+        worker.jitter = || 0.0;
+        let next_wait = worker.step();
+        assert!(next_wait <= LONGEST_WAIT);
+        assert_eq!(next_wait, LONGEST_WAIT);
         Ok(())
     }
 }

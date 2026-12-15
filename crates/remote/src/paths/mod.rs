@@ -12,8 +12,8 @@ mod retry;
 mod tests;
 
 pub use retry::{
-    CLOCK_JUMP_THRESHOLD, PeerRetryOwner, ProbeAction, ProbeOutcome, RetryDecision, WakeAction,
-    WakeReason, detect_clock_jump, jitter_sample,
+    CLOCK_JUMP_THRESHOLD, PeerRetryOwner, ProbeAction, ProbeOutcome, REOPEN_BURST, RetryDecision,
+    WakeAction, WakeReason, detect_clock_jump, jitter_sample,
 };
 
 const RETRY_BASE: Duration = Duration::from_millis(1_000);

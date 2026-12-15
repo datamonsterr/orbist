@@ -56,11 +56,8 @@ pub struct Reopens {
 }
 
 impl Reopens {
-    /// Returns the wait before the next reopen at `now_ms`, or `None` once [`REOPEN_BURST`]
-    /// reopens have already occurred inside [`REOPEN_WINDOW`].
-    pub fn next(&mut self, now_ms: u64) -> Option<Duration> {
+    fn prune(&mut self, now_ms: u64) {
         let window_ms = u64::try_from(REOPEN_WINDOW.as_millis()).unwrap_or(u64::MAX);
-        let quiet_ms = u64::try_from(REOPEN_QUIET.as_millis()).unwrap_or(u64::MAX);
         while self
             .recent_ms
             .front()
@@ -68,7 +65,20 @@ impl Reopens {
         {
             self.recent_ms.pop_front();
         }
-        if self.recent_ms.len() >= REOPEN_BURST {
+    }
+
+    /// Prunes expired reopen entries at `now_ms` and reports whether the sliding
+    /// [`REOPEN_WINDOW`] still has budget, without spending another reopen.
+    pub fn has_budget(&mut self, now_ms: u64) -> bool {
+        self.prune(now_ms);
+        self.recent_ms.len() < REOPEN_BURST
+    }
+
+    /// Returns the wait before the next reopen at `now_ms`, or `None` once [`REOPEN_BURST`]
+    /// reopens have already occurred inside [`REOPEN_WINDOW`].
+    pub fn next(&mut self, now_ms: u64) -> Option<Duration> {
+        let quiet_ms = u64::try_from(REOPEN_QUIET.as_millis()).unwrap_or(u64::MAX);
+        if !self.has_budget(now_ms) {
             return None;
         }
         self.recent_ms.push_back(now_ms);
@@ -335,11 +345,12 @@ impl PeerRetryOwner {
         }
     }
 
-    /// Handles a wake or clock-jump event.
+    /// Handles a wake or clock-jump event at monotonic `now_ms`.
     ///
     /// While connected, requests probing the active path before replacing it.
-    /// While disconnected, resets retry backoff when `resets_retry_backoff(reason)` is true.
-    pub fn on_wake(&mut self, reason: WakeReason, fast_route: bool) -> WakeAction {
+    /// While disconnected, resets retry backoff and retries immediately when
+    /// `resets_retry_backoff(reason)` is true and the sliding reopen window still has budget.
+    pub fn on_wake(&mut self, reason: WakeReason, fast_route: bool, now_ms: u64) -> WakeAction {
         if !reaches_retry_owner(reason) {
             return WakeAction::Ignore;
         }
@@ -350,7 +361,7 @@ impl PeerRetryOwner {
             }
             return WakeAction::Ignore;
         }
-        if resets_retry_backoff(reason) {
+        if resets_retry_backoff(reason) && self.reopens.has_budget(now_ms) {
             self.failures = 0;
             return WakeAction::RetryNow;
         }
@@ -360,8 +371,8 @@ impl PeerRetryOwner {
     /// Resolves a pending wake probe at monotonic `now_ms`.
     ///
     /// Keeps the current path unless the probe proved it dead. An inconclusive probe keeps
-    /// the path. A replacement resets the backoff ladder but spends the same reopen budget
-    /// as a disconnect, so a flapping route cannot bypass the burst cap through probes.
+    /// the path. A dead probe goes through [`Self::on_disconnected`], so failures climb the
+    /// same ladder, only stable connections reset backoff, and the reopen burst cap holds.
     pub fn on_probe_result(
         &mut self,
         now_ms: u64,
@@ -372,8 +383,6 @@ impl PeerRetryOwner {
         if outcome != ProbeOutcome::Dead {
             return ProbeAction::KeepPath;
         }
-        self.connected_at_ms = None;
-        self.failures = 0;
-        ProbeAction::ReplacePath(self.reopen(now_ms, Duration::ZERO, random))
+        ProbeAction::ReplacePath(self.on_disconnected(now_ms, random))
     }
 }

@@ -25,13 +25,14 @@ use orbist_protocol::{
 use orbist_remote::paths::{
     AuthState, CLOCK_JUMP_THRESHOLD, ConnectionState, Cursor, DIRECT_UPGRADE_INTERVAL,
     PeerRetryOwner, ProbeAction, ProbeOutcome, RetryDecision, SessionHealth, UPGRADE_JITTER,
-    WakeAction, WakeReason, detect_clock_jump, jitter_sample, order_direct_addresses,
+    UPGRADE_TIMEOUT, WakeAction, WakeReason, detect_clock_jump, jitter_sample,
+    order_direct_addresses,
 };
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{
     sync::{Mutex as AsyncMutex, mpsc, oneshot, watch},
-    task::JoinHandle,
+    task::{JoinHandle, JoinSet},
 };
 
 use crate::{
@@ -47,6 +48,8 @@ const SCHEME: &str = "orbist://home?v=1&";
 const RETRY: Duration = Duration::from_secs(1);
 const WAKE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_CHECK_INTERVAL: Duration = Duration::from_secs(1);
+// Leave time for a missed tick even on a 1.5 s long-resume probe.
+const WATCH_HEARTBEAT: Duration = Duration::from_millis(500);
 const FRAMES_IN_FLIGHT: usize = 4;
 const MAX_DEDUP_ENTRIES: usize = 256;
 
@@ -666,13 +669,24 @@ async fn serve(
             continue;
         }
         if request == LocalRequest::Watch {
+            let mut changed = true;
             while role_of(&roles, &fingerprint).is_some() {
-                let mut snapshot = views.borrow_and_update().clone();
-                snapshot.cloud = None;
-                let view = LocalReply::View(Box::new(snapshot));
-                if send(&mut connection, &view).await.is_err() || views.changed().await.is_err() {
+                let reply = if changed {
+                    let mut snapshot = views.borrow_and_update().clone();
+                    snapshot.cloud = None;
+                    LocalReply::View(Box::new(snapshot))
+                } else {
+                    // Older readers already ignore non-view replies on a watch.
+                    LocalReply::Done
+                };
+                if send(&mut connection, &reply).await.is_err() {
                     break;
                 }
+                changed = match tokio::time::timeout(WATCH_HEARTBEAT, views.changed()).await {
+                    Ok(Ok(())) => true,
+                    Ok(Err(_)) => break,
+                    Err(_) => false,
+                };
             }
             return;
         }
@@ -768,6 +782,9 @@ pub(crate) struct RemoteClient {
     target: RwLock<RouteTarget>,
     racer: RouteRacer,
     line: AsyncMutex<Option<LiveConnection>>,
+    line_reset: watch::Sender<()>,
+    command_timeout: Duration,
+    upgrade_timeout: Duration,
     health: watch::Sender<SessionHealth>,
     held: Mutex<VecDeque<LocalRequest>>,
     held_path: Option<PathBuf>,
@@ -813,6 +830,9 @@ impl RemoteClient {
             target: RwLock::new(target),
             racer: RouteRacer::new(config, DialGate::default()),
             line: AsyncMutex::new(None),
+            line_reset: watch::Sender::new(()),
+            command_timeout: config.open_timeout,
+            upgrade_timeout: config.upgrade_timeout.min(UPGRADE_TIMEOUT),
             health,
             held: Mutex::new(VecDeque::new()),
             held_path: None,
@@ -931,35 +951,49 @@ impl RemoteClient {
         }
     }
 
+    async fn reset_line(&self) {
+        // Interrupt an in-flight exchange before taking its lock.
+        self.line_reset.send_replace(());
+        *self.line.lock().await = None;
+    }
+
     pub(crate) async fn ask(&self, request: LocalRequest) -> Result<LocalReply, NetError> {
         let prepared = self.wrap_idempotent(request);
-        let mut guard = self.line.lock().await;
+        let mut reset = self.line_reset.subscribe();
         for attempt in 0..2 {
-            let live = match guard.as_mut() {
+            let mut guard = self.line.lock().await;
+            // A cancelled or timed-out exchange may have consumed only part of a frame.
+            // Return the connection to the cache only on a complete reply.
+            let mut live = match guard.take() {
                 Some(live) => live,
-                None => guard.insert(self.dial().await?),
+                None => tokio::select! {
+                    _ = reset.changed() => continue,
+                    result = self.dial() => result?,
+                },
             };
             let exchange = async {
-                send(&mut live.connection, &prepared)
-                    .await
-                    .map_err(NetError::Io)?;
+                send(&mut live.connection, &prepared).await?;
                 receive::<LocalReply>(&mut live.connection)
                     .await
                     .map_err(NetError::Io)
-            }
-            .await;
-            match exchange {
+            };
+            let result = tokio::select! {
+                _ = reset.changed() => Err(NetError::Closed),
+                reply = tokio::time::timeout(self.command_timeout, exchange) => {
+                    reply.unwrap_or(Err(NetError::TimedOut))
+                }
+            };
+            match result {
                 Ok(reply) => {
                     self.mark_connected(&live.route);
+                    *guard = Some(live);
                     return Ok(reply);
                 }
-                Err(error) => {
-                    *guard = None;
-                    if attempt == 1 {
-                        self.mark_failed(&error, false);
-                        return Err(error);
-                    }
+                Err(error) if attempt == 1 => {
+                    self.mark_failed(&error, false);
+                    return Err(error);
                 }
+                Err(_) => {}
             }
         }
         Err(NetError::Closed)
@@ -1008,6 +1042,7 @@ impl RemoteClient {
     }
 
     pub(crate) async fn try_upgrade_command_line(&self) -> Option<ActiveRoute> {
+        let reset = self.line_reset.subscribe();
         let current = {
             let guard = self.line.lock().await;
             guard.as_ref()?.route.clone()
@@ -1021,9 +1056,29 @@ impl RemoteClient {
             .probe_upgrade(&self.transport, &self.home, &current, &target)
             .await?;
         let route = upgraded.route.clone();
-        *self.line.lock().await = Some(upgraded);
+        let mut guard = self.line.lock().await;
+        if reset.has_changed().ok()? {
+            return None;
+        }
+        *guard = Some(upgraded);
         self.mark_connected(&route);
         Some(route)
+    }
+
+    async fn watch_upgrade(
+        &self,
+        current: ActiveRoute,
+        after: Duration,
+    ) -> Option<(LiveConnection, LocalView)> {
+        tokio::time::sleep(after).await;
+        let target = self.current_target();
+        let candidate = self
+            .racer
+            .probe_upgrade(&self.transport, &self.home, &current, &target)
+            .await?;
+        tokio::time::timeout(self.upgrade_timeout, initial_view(candidate))
+            .await
+            .ok()?
     }
 
     pub(crate) async fn subscribe(self: &Arc<Self>) -> Result<RemoteSubscription, NetError> {
@@ -1042,6 +1097,7 @@ impl RemoteClient {
             route,
             frames,
             reader,
+            heartbeat_seen: false,
             last_view,
             cursor,
         })
@@ -1099,6 +1155,7 @@ pub(crate) struct RemoteSubscription {
     /// Held so the reader task is aborted when the subscription goes away.
     #[allow(dead_code)]
     reader: Reading,
+    heartbeat_seen: bool,
     last_view: Option<LocalView>,
     cursor: Cursor,
 }
@@ -1112,23 +1169,28 @@ impl RemoteSubscription {
         self.cursor
     }
 
+    fn record_view(&mut self, view: LocalView) -> Option<LocalView> {
+        if self.last_view.as_ref() == Some(&view) {
+            return None;
+        }
+        self.cursor.seq += 1;
+        self.last_view = Some(view.clone());
+        self.client.record_cursor(self.cursor, &view);
+        self.client.health.send_modify(|state| {
+            state.last_contact_ms = Some(now_ms());
+            state.stale = false;
+            state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
+        });
+        Some(view)
+    }
+
     /// Records one message from the home. Returns the view when it changed what was shown.
     fn absorb(&mut self, reply: LocalReply) -> Result<Option<LocalView>, NetError> {
         match reply {
-            LocalReply::View(view) => {
-                let view = *view;
-                if self.last_view.as_ref() == Some(&view) {
-                    return Ok(None);
-                }
-                self.cursor.seq += 1;
-                self.last_view = Some(view.clone());
-                self.client.record_cursor(self.cursor, &view);
-                self.client.health.send_modify(|state| {
-                    state.last_contact_ms = Some(now_ms());
-                    state.stale = false;
-                    state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
-                });
-                Ok(Some(view))
+            LocalReply::View(view) => Ok(self.record_view(*view)),
+            LocalReply::Done => {
+                self.heartbeat_seen = true;
+                Ok(None)
             }
             LocalReply::Refused { reason } => Err(NetError::Relay(reason)),
             _ => Ok(None),
@@ -1150,20 +1212,41 @@ impl RemoteSubscription {
         }
     }
 
-    /// Proof of life for the path this subscription itself is using, within `timeout`.
-    ///
-    /// The watch stream only flows from the home, so the evidence is what arrives on it:
-    /// any message is [`ProbeOutcome::Alive`]; a closed or failed stream is
-    /// [`ProbeOutcome::Dead`]; silence until the deadline proves nothing either way and is
-    /// [`ProbeOutcome::Inconclusive`], so the caller keeps the path. Views that arrive
-    /// meanwhile are pushed to `delivered`. The command connection is never involved.
-    pub(crate) async fn probe(
-        &mut self,
-        timeout: Duration,
-        delivered: &mut Vec<LocalView>,
-    ) -> ProbeOutcome {
-        let deadline = tokio::time::sleep(timeout);
-        tokio::pin!(deadline);
+    /// Switch only after the candidate has replied on its authenticated watch.
+    fn adopt(&mut self, candidate: LiveConnection, view: LocalView) -> Option<LocalView> {
+        (self.route, self.frames, self.reader) = Reading::start(candidate);
+        self.heartbeat_seen = false;
+        self.client.mark_connected(&self.route);
+        self.record_view(view)
+    }
+
+    /// An older home sends views only on change. If it stays quiet, start a watch on
+    /// the same pinned route. Keep that stream on success so a half-open old socket
+    /// cannot strand the subscription even when a new connection works.
+    async fn probe(&mut self, timeout: Duration, delivered: &mut Vec<LocalView>) -> ProbeOutcome {
+        let client = Arc::clone(&self.client);
+        let route = self.route.clone();
+        let fallback = async {
+            tokio::time::sleep((timeout / 2).min(WATCH_HEARTBEAT * 2)).await;
+            let mut target = client.current_target();
+            target
+                .direct_addresses
+                .retain(|addr| route.is_direct() && *addr == route.address);
+            target.ssh = target.ssh.filter(|(addr, _)| {
+                !route.is_direct() && !route.is_relayed() && *addr == route.address
+            });
+            target
+                .relays
+                .retain(|relay| route.is_relayed() && relay.address == route.address);
+            let mut live = client
+                .racer
+                .connect(&client.transport, &client.home, &target)
+                .await
+                .ok()?;
+            // A secondary relay is the only candidate in this restricted race.
+            live.route = route;
+            initial_view(live).await
+        };
         tokio::select! {
             frame = self.frames.recv() => match frame {
                 Some(Ok(reply)) => match self.absorb(reply) {
@@ -1175,69 +1258,25 @@ impl RemoteSubscription {
                 },
                 Some(Err(_)) | None => ProbeOutcome::Dead,
             },
-            () = &mut deadline => ProbeOutcome::Inconclusive,
+            result = fallback, if !self.heartbeat_seen => {
+                let Some((live, view)) = result else {
+                    return ProbeOutcome::Dead;
+                };
+                delivered.extend(self.adopt(live, view));
+                ProbeOutcome::Alive
+            }
+            () = tokio::time::sleep(timeout) => ProbeOutcome::Dead,
         }
     }
+}
 
-    pub(crate) async fn upgrade_while_delivering(
-        &mut self,
-        delivered: &mut Vec<LocalView>,
-    ) -> Option<ActiveRoute> {
-        if self.route.is_direct() {
-            return None;
-        }
-        let target = self.client.current_target();
-        let current = self.route.clone();
-        let client = Arc::clone(&self.client);
-        let probe = async {
-            let mut candidate = client
-                .racer
-                .probe_upgrade(&client.transport, &client.home, &current, &target)
-                .await?;
-            if send(&mut candidate.connection, &LocalRequest::Watch)
-                .await
-                .is_err()
-            {
-                return None;
-            }
-            match receive::<LocalReply>(&mut candidate.connection).await {
-                Ok(LocalReply::View(view)) => Some((candidate, *view)),
-                _ => None,
-            }
-        };
-        tokio::pin!(probe);
-        let mut live_open = true;
-        loop {
-            tokio::select! {
-                result = &mut probe => {
-                    let (candidate, initial_view) = result?;
-                    let (route, frames, reader) = Reading::start(candidate);
-                    self.route = route.clone();
-                    self.frames = frames;
-                    self.reader = reader;
-                    self.client.mark_connected(&route);
-                    if self.last_view.as_ref() != Some(&initial_view) {
-                        self.cursor.seq += 1;
-                        self.last_view = Some(initial_view.clone());
-                        self.client.record_cursor(self.cursor, &initial_view);
-                        self.client.health.send_modify(|state| {
-                            state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
-                        });
-                        delivered.push(initial_view);
-                    }
-                    return Some(route);
-                }
-                incoming = self.frames.recv(), if live_open => {
-                    match incoming {
-                        Some(Ok(reply)) => match self.absorb(reply) {
-                            Ok(view) => delivered.extend(view),
-                            Err(_) => live_open = false,
-                        },
-                        Some(Err(_)) | None => live_open = false,
-                    }
-                }
-            }
-        }
+async fn initial_view(mut candidate: LiveConnection) -> Option<(LiveConnection, LocalView)> {
+    send(&mut candidate.connection, &LocalRequest::Watch)
+        .await
+        .ok()?;
+    match receive::<LocalReply>(&mut candidate.connection).await {
+        Ok(LocalReply::View(view)) => Some((candidate, *view)),
+        _ => None,
     }
 }
 
@@ -1247,6 +1286,7 @@ impl RemoteSubscription {
 struct WatchTiming {
     wake_check: Duration,
     config_check: Duration,
+    upgrade_interval: fn() -> Duration,
     wall_ms: Arc<dyn Fn() -> u64 + Send + Sync>,
 }
 
@@ -1255,6 +1295,10 @@ impl Default for WatchTiming {
         Self {
             wake_check: WAKE_CHECK_INTERVAL,
             config_check: CONFIG_CHECK_INTERVAL,
+            upgrade_interval: || {
+                DIRECT_UPGRADE_INTERVAL
+                    + Duration::from_secs_f64(UPGRADE_JITTER.as_secs_f64() * jitter_sample())
+            },
             wall_ms: Arc::new(now_ms),
         }
     }
@@ -1353,12 +1397,7 @@ impl WatchLoop {
             let wait = match self.watching.subscribe().await {
                 Ok(subscription) => {
                     self.owner.on_connected(self.mono_ms());
-                    if let Some(replace) = self.hold(subscription).await {
-                        replace.delay
-                    } else {
-                        let now = self.mono_ms();
-                        self.owner.on_disconnected(now, jitter_sample()).delay
-                    }
+                    self.hold(subscription).await.delay
                 }
                 Err(error) => {
                     eprintln!("remote: {error}");
@@ -1369,77 +1408,85 @@ impl WatchLoop {
         }
     }
 
-    /// Holds a live subscription until it is lost (`None`) or a wake probe proves the path
-    /// dead (`Some`, with the delay that honours the reopen burst cap).
-    async fn hold(&mut self, mut subscription: RemoteSubscription) -> Option<RetryDecision> {
+    /// Keep reading the current watch while a command flush or upgrade is in flight.
+    async fn hold(&mut self, mut subscription: RemoteSubscription) -> RetryDecision {
+        let mut commands = JoinSet::new();
         if self.watching.held_count() > 0 {
-            self.watching.flush_held().await.ok();
+            let client = Arc::clone(&self.watching);
+            commands.spawn(async move {
+                client.flush_held().await.ok();
+            });
         }
-        let upgrade_jitter =
-            Duration::from_secs_f64(UPGRADE_JITTER.as_secs_f64() * jitter_sample());
-        let mut next_upgrade =
-            tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL + upgrade_jitter;
         let mut next_wake_check = tokio::time::Instant::now() + self.timing.wake_check;
         loop {
-            let relayed = subscription.active_route().is_relayed();
-            tokio::select! {
-                incoming = subscription.next_view() => {
-                    match incoming {
+            let route = subscription.active_route().clone();
+            let upgrade = self
+                .watching
+                .watch_upgrade(route.clone(), (self.timing.upgrade_interval)());
+            tokio::pin!(upgrade);
+            loop {
+                tokio::select! {
+                    incoming = subscription.next_view() => match incoming {
                         Ok(view) => {
                             self.views.send_replace(view);
                         }
                         Err(error) => {
+                            commands.shutdown().await;
                             let cursor = subscription.confirmed_cursor();
-                            eprintln!(
-                                "remote: {error} (cursor {}:{})",
-                                cursor.epoch, cursor.seq
-                            );
-                            return None;
+                            eprintln!("remote: {error} (cursor {}:{})", cursor.epoch, cursor.seq);
+                            self.watching.mark_failed(&error, false);
+                            return self.owner.on_disconnected(self.mono_ms(), jitter_sample());
                         }
+                    },
+                    candidate = &mut upgrade, if route.is_relayed() => {
+                        if let Some((live, initial)) = candidate {
+                            if let Some(view) = subscription.adopt(live, initial) {
+                                self.views.send_replace(view);
+                            }
+                            let client = Arc::clone(&self.watching);
+                            commands.spawn(async move {
+                                client.try_upgrade_command_line().await;
+                            });
+                        }
+                        break;
                     }
-                }
-                () = tokio::time::sleep_until(next_upgrade), if relayed => {
-                    let upgrade_jitter = Duration::from_secs_f64(
-                        UPGRADE_JITTER.as_secs_f64() * jitter_sample(),
-                    );
-                    next_upgrade = tokio::time::Instant::now()
-                        + DIRECT_UPGRADE_INTERVAL
-                        + upgrade_jitter;
-                    let mut caught = Vec::new();
-                    if subscription.upgrade_while_delivering(&mut caught).await.is_some() {
-                        self.watching.try_upgrade_command_line().await;
-                    }
-                    for view in caught {
-                        self.views.send_replace(view);
-                    }
-                }
-                () = tokio::time::sleep_until(next_wake_check) => {
-                    next_wake_check = tokio::time::Instant::now() + self.timing.wake_check;
-                    let Some(reason) = self.clock.check() else {
-                        continue;
-                    };
-                    let direct = subscription.active_route().is_direct();
-                    let WakeAction::ProbePath { timeout } = self.owner.on_wake(reason, direct)
-                    else {
-                        continue;
-                    };
-                    let mut caught = Vec::new();
-                    let outcome = subscription.probe(timeout, &mut caught).await;
-                    for view in caught {
-                        self.views.send_replace(view);
-                    }
-                    let now = self.mono_ms();
-                    if let ProbeAction::ReplacePath(replace) =
-                        self.owner.on_probe_result(now, outcome, jitter_sample())
-                    {
-                        return Some(replace);
+                    () = tokio::time::sleep_until(next_wake_check) => {
+                        next_wake_check = tokio::time::Instant::now() + self.timing.wake_check;
+                        let Some(reason) = self.clock.check() else {
+                            continue;
+                        };
+                        self.watching.reset_line().await;
+                        let WakeAction::ProbePath { timeout } =
+                            self.owner.on_wake(reason, route.is_direct(), self.mono_ms())
+                        else {
+                            continue;
+                        };
+                        let mut caught = Vec::new();
+                        let outcome = subscription.probe(timeout, &mut caught).await;
+                        for view in caught {
+                            self.views.send_replace(view);
+                        }
+                        if let ProbeAction::ReplacePath(replace) =
+                            self.owner.on_probe_result(self.mono_ms(), outcome, jitter_sample())
+                        {
+                            commands.shutdown().await;
+                            self.watching.mark_failed(&NetError::Closed, false);
+                            return replace;
+                        }
+                        // A candidate started before sleep is no longer evidence of a live upgrade.
+                        break;
                     }
                 }
             }
         }
     }
 
-    /// Sleeps out the backoff, but a wake or a route change ends it early.
+    async fn retry_on_wake(&mut self, reason: WakeReason) -> bool {
+        self.watching.reset_line().await;
+        self.owner.on_wake(reason, false, self.mono_ms()) == WakeAction::RetryNow
+    }
+
+    /// A wake or route change can end the backoff only within the reopen budget.
     async fn wait_to_retry(&mut self, wait: Duration) {
         let start = tokio::time::Instant::now();
         let deadline = start + wait;
@@ -1451,7 +1498,7 @@ impl WatchLoop {
                 () = tokio::time::sleep_until(next_wake_check) => {
                     next_wake_check = tokio::time::Instant::now() + self.timing.wake_check;
                     if let Some(reason) = self.clock.check()
-                        && self.owner.on_wake(reason, false) == WakeAction::RetryNow
+                        && self.retry_on_wake(reason).await
                     {
                         return;
                     }
@@ -1459,8 +1506,7 @@ impl WatchLoop {
                 () = tokio::time::sleep_until(next_config_check) => {
                     next_config_check =
                         tokio::time::Instant::now() + self.timing.config_check;
-                    if self.reload_routes() {
-                        self.owner.on_wake(WakeReason::NetworkChanged, false);
+                    if self.reload_routes() && self.retry_on_wake(WakeReason::NetworkChanged).await {
                         return;
                     }
                 }
@@ -1487,9 +1533,6 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     else {
         return Err(io::Error::other("the home sent no view"));
     };
-    if remote.held_count() > 0 {
-        remote.flush_held().await.ok();
-    }
     let (views, latest) = watch::channel(*view);
     let mut calls = local::listen(directory, latest)?.1;
     spawn_watch_loop(Arc::clone(&remote), directory.to_path_buf(), views);
@@ -1535,7 +1578,7 @@ mod tests {
     use orbist_domain::projects::NavigationTarget;
     use orbist_net::{RelayServer, RelayTap, RouteRacer};
     use orbist_protocol::{MachineView, fleet::View as FleetView};
-    use orbist_remote::paths::RouteClass;
+    use orbist_remote::paths::{REOPEN_BURST, RouteClass, retry_delay};
     use std::sync::atomic::AtomicUsize;
 
     fn test_view(marker: &str) -> LocalView {
@@ -1651,7 +1694,34 @@ mod tests {
         })
     }
 
-    async fn setup_relay_harness() -> Result<RelayTestHarness, Box<dyn std::error::Error>> {
+    type HomeLine = orbist_net::FramedConnection<Stream>;
+    type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
+
+    async fn setup_relay_harness() -> TestResult<RelayTestHarness> {
+        setup_harness(None).await
+    }
+
+    /// Take over the home end after authentication to simulate a peer that goes
+    /// silent without closing TCP, or an old peer that sends no heartbeats.
+    async fn scripted_home() -> TestResult<(RelayTestHarness, mpsc::UnboundedReceiver<HomeLine>)> {
+        let (tx, rx) = mpsc::unbounded_channel();
+        Ok((setup_harness(Some(tx)).await?, rx))
+    }
+
+    async fn next_request(
+        incoming: &mut mpsc::UnboundedReceiver<HomeLine>,
+    ) -> TestResult<(HomeLine, LocalRequest)> {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            let mut line = incoming.recv().await.ok_or("no incoming connection")?;
+            let request = receive(&mut line).await?;
+            Ok((line, request))
+        })
+        .await?
+    }
+
+    async fn setup_harness(
+        scripted: Option<mpsc::UnboundedSender<HomeLine>>,
+    ) -> TestResult<RelayTestHarness> {
         let home_key = DeviceKey::generate()?;
         let client_key = DeviceKey::generate()?;
         let home_pin = home_key.fingerprint()?;
@@ -1713,6 +1783,10 @@ mod tests {
         let direct_accept = tokio::spawn(async move {
             while let Ok(conn) = home_transport.accept().await {
                 accepted.fetch_add(1, Ordering::SeqCst);
+                if let Some(tx) = &scripted {
+                    tx.send(conn).ok();
+                    continue;
+                }
                 tokio::spawn(serve(
                     conn,
                     Arc::clone(&served_roles),
@@ -1804,6 +1878,7 @@ mod tests {
         WatchTiming {
             wake_check: Duration::from_millis(2),
             config_check: Duration::from_millis(20),
+            upgrade_interval: || DIRECT_UPGRADE_INTERVAL,
             wall_ms: skewed_clock(skew_ms),
         }
     }
@@ -1893,10 +1968,13 @@ mod tests {
         assert_eq!(delivered.len(), 1);
 
         assert_eq!(
-            sub.probe(Duration::from_millis(100), &mut delivered).await,
-            ProbeOutcome::Inconclusive,
-            "silence proves nothing, so the path is kept"
+            sub.probe(Duration::from_secs(3), &mut delivered).await,
+            ProbeOutcome::Alive,
+            "a heartbeat proves an idle path is alive"
         );
+        assert!(sub.heartbeat_seen);
+        assert_eq!(delivered.len(), 1);
+        assert_eq!(harness.connections.load(Ordering::SeqCst), 1);
         harness
             .views_tx
             .send_modify(|view| *view = big_view("after-quiet"));
@@ -1928,6 +2006,387 @@ mod tests {
             sub.probe(Duration::from_secs(5), &mut delivered).await,
             ProbeOutcome::Dead
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn half_open_watch_times_out_after_sleep_and_health_leaves_connected() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let client = direct_client(&home);
+        let mut sub = client.subscribe().await?;
+        let (mut line, request) = next_request(&mut incoming).await?;
+        assert_eq!(request, LocalRequest::Watch);
+        send(&mut line, &LocalReply::View(Box::new(test_view("live")))).await?;
+        sub.next_view().await?;
+        send(&mut line, &LocalReply::Done).await?;
+        assert_eq!(
+            sub.probe(Duration::from_secs(2), &mut Vec::new()).await,
+            ProbeOutcome::Alive
+        );
+        assert!(sub.heartbeat_seen);
+
+        // Keep the authenticated socket open but deliver no more traffic, even a FIN.
+        let skew = Arc::new(AtomicU64::new(0));
+        let (views, _) = watch::channel(test_view("live"));
+        let mut watching = WatchLoop::new(
+            Arc::clone(&client),
+            PathBuf::new(),
+            views,
+            quick_timing(&skew),
+        );
+        watching.owner.on_connected(0);
+        skew.store(7_200_000, Ordering::SeqCst);
+        let wait = tokio::time::timeout(Duration::from_secs(4), watching.hold(sub)).await?;
+        assert!(!wait.delay.is_zero());
+        assert_eq!(watching.owner.failures(), 1);
+        let health = client.health();
+        assert_eq!(health.borrow().connection, ConnectionState::Reconnecting);
+        assert!(health.borrow().active_route.is_none());
+        assert_eq!(home.connections.load(Ordering::SeqCst), 1);
+        drop(line);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn older_home_without_heartbeats_resumes_on_the_same_route() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let client = direct_client(&home);
+        let mut sub = client.subscribe().await?;
+        let route = sub.active_route().clone();
+        let (mut quiet, request) = next_request(&mut incoming).await?;
+        assert_eq!(request, LocalRequest::Watch);
+        let view = LocalReply::View(Box::new(test_view("before")));
+        send(&mut quiet, &view).await?;
+        sub.next_view().await?;
+        let before = sub.confirmed_cursor();
+
+        let mut delivered = Vec::new();
+        let (outcome, fresh) =
+            tokio::join!(sub.probe(Duration::from_secs(3), &mut delivered), async {
+                let (mut fresh, request) = next_request(&mut incoming).await?;
+                assert_eq!(request, LocalRequest::Watch);
+                send(&mut fresh, &view).await?;
+                TestResult::Ok(fresh)
+            });
+        let mut fresh = fresh?;
+        assert_eq!(outcome, ProbeOutcome::Alive);
+        assert_eq!(sub.active_route(), &route);
+        assert_eq!(sub.confirmed_cursor(), before);
+        assert!(delivered.is_empty());
+        send(&mut fresh, &LocalReply::View(Box::new(test_view("after")))).await?;
+        let next = tokio::time::timeout(Duration::from_secs(2), sub.next_view()).await??;
+        assert_eq!(view_marker(&next), Some("after"));
+        assert_eq!(sub.confirmed_cursor().seq, before.seq + 1);
+        assert!(client.active_route().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn command_timeouts_discard_both_lines_and_reuse_the_prepared_key() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let mut client = direct_client(&home);
+        Arc::get_mut(&mut client)
+            .ok_or("unexpected shared client")?
+            .command_timeout = Duration::from_millis(100);
+        let request = LocalRequest::AddProject {
+            folder: "/tmp/commands".into(),
+            goal: "once".into(),
+        };
+        let (result, requests) = tokio::join!(client.ask(request), async {
+            let (_first, original) = next_request(&mut incoming).await?;
+            let (mut second, retry) = next_request(&mut incoming).await?;
+            assert!(matches!(original, LocalRequest::Keyed { .. }));
+            assert_eq!(original, retry);
+            // The client must close the second socket on timeout.
+            assert!(
+                tokio::time::timeout(Duration::from_secs(2), second.receive())
+                    .await?
+                    .is_err()
+            );
+            TestResult::Ok(())
+        });
+        requests?;
+        assert!(matches!(result, Err(NetError::TimedOut)));
+        assert!(client.active_route().await.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wake_interrupts_a_stalled_flush_without_losing_the_held_key() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let directory = tempfile::tempdir()?;
+        let saved = held_path(directory.path());
+        let client = Arc::new(
+            RemoteClient::connect_with(
+                Arc::clone(&home.client_transport),
+                home.home_identity.clone(),
+                RouteTarget::new(vec![]).with_relays(vec![home.relay_endpoint.clone()], false),
+                fast_race(),
+            )
+            .with_held_store(saved.clone()),
+        );
+        let request = LocalRequest::AddProject {
+            folder: "/tmp/held".into(),
+            goal: "queued".into(),
+        };
+        assert_eq!(client.ask_or_hold(request).await?, None);
+        let original = load_held(&saved)
+            .pop_front()
+            .ok_or("command not persisted")?;
+        assert!(matches!(original, LocalRequest::Keyed { .. }));
+        client.update_target(RouteTarget::new(vec![home.direct_addr]));
+        let skew = Arc::new(AtomicU64::new(0));
+        let (views, mut seen) = watch::channel(test_view("start"));
+        let watching = WatchLoop::new(
+            Arc::clone(&client),
+            directory.path().into(),
+            views,
+            quick_timing(&skew),
+        );
+        let task = tokio::spawn(watching.run());
+        let (mut watch, request) = next_request(&mut incoming).await?;
+        assert_eq!(request, LocalRequest::Watch);
+        let (stalled, queued) = next_request(&mut incoming).await?;
+        assert_eq!(queued, original);
+        send(
+            &mut watch,
+            &LocalReply::View(Box::new(test_view("during-flush"))),
+        )
+        .await?;
+        tokio::time::timeout(
+            Duration::from_secs(1),
+            marker_seen(&mut seen, "during-flush"),
+        )
+        .await??;
+
+        skew.store(120_000, Ordering::SeqCst);
+        let (mut fresh, resent) =
+            tokio::time::timeout(Duration::from_secs(2), next_request(&mut incoming)).await??;
+        assert_eq!(resent, original);
+        assert_eq!(load_held(&saved).front(), Some(&original));
+        send(&mut fresh, &LocalReply::Done).await?;
+        send(
+            &mut watch,
+            &LocalReply::View(Box::new(test_view("after-wake"))),
+        )
+        .await?;
+        marker_seen(&mut seen, "after-wake").await?;
+        tokio::time::timeout(Duration::from_secs(2), async {
+            while client.held_count() != 0 {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
+        assert!(load_held(&saved).is_empty());
+        task.abort();
+        drop(stalled);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wake_finds_a_revoked_home_and_climbs_the_existing_ladder() -> TestResult {
+        let home = setup_relay_harness().await?;
+        let client = direct_client(&home);
+        let mut sub = client.subscribe().await?;
+        let (views, _) = watch::channel(sub.next_view().await?);
+        let skew = Arc::new(AtomicU64::new(0));
+        let mut watching = WatchLoop::new(
+            Arc::clone(&client),
+            PathBuf::new(),
+            views,
+            quick_timing(&skew),
+        );
+        for _ in 0..3 {
+            watching.owner.on_dial_failure(0.0);
+        }
+        watching.owner.on_connected(0);
+        let mut wake = client.line_reset.subscribe();
+        skew.store(120_000, Ordering::SeqCst);
+        let (decision, revoked) = tokio::join!(
+            tokio::time::timeout(Duration::from_secs(4), watching.hold(sub)),
+            async {
+                tokio::time::timeout(Duration::from_secs(2), wake.changed()).await??;
+                home.roles
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clear();
+                home.views_tx.send_replace(test_view("revoked"));
+                TestResult::Ok(())
+            }
+        );
+        revoked?;
+        assert!(decision?.delay >= retry_delay(3.0, 0.0, false));
+        assert_eq!(watching.owner.failures(), 4);
+        assert_eq!(
+            client.health().borrow().connection,
+            ConnectionState::Reconnecting
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn disconnect_marks_health_reconnecting_before_waiting() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let client = direct_client(&home);
+        let sub = client.subscribe().await?;
+        let (line, request) = next_request(&mut incoming).await?;
+        assert_eq!(request, LocalRequest::Watch);
+        drop(line);
+        let (views, _) = watch::channel(test_view("start"));
+        let mut watching = WatchLoop::new(
+            Arc::clone(&client),
+            PathBuf::new(),
+            views,
+            WatchTiming::default(),
+        );
+        watching.owner.on_connected(0);
+        let wait = tokio::time::timeout(Duration::from_secs(2), watching.hold(sub)).await?;
+        assert!(!wait.delay.is_zero());
+        assert_eq!(
+            client.health().borrow().connection,
+            ConnectionState::Reconnecting
+        );
+        assert!(client.health().borrow().failure_reason.is_some());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wake_and_route_edit_cannot_end_the_burst_pause() -> TestResult {
+        let home = setup_relay_harness().await?;
+        let client = direct_client(&home);
+        client.ask(LocalRequest::View).await?;
+        let directory = tempfile::tempdir()?;
+        write_routes(directory.path(), vec![unreachable_address()?])?;
+        let (views, _) = watch::channel(test_view("start"));
+        let skew = Arc::new(AtomicU64::new(0));
+        let mut watching = WatchLoop::new(
+            Arc::clone(&client),
+            directory.path().into(),
+            views,
+            quick_timing(&skew),
+        );
+        watching.reload_routes();
+        let mut wait = Duration::ZERO;
+        for i in 0..=REOPEN_BURST {
+            watching.owner.on_connected(0);
+            let decision = watching.owner.on_disconnected(0, 0.0);
+            assert_eq!(decision.burst_capped, i == REOPEN_BURST);
+            wait = decision.delay;
+        }
+        let failures = watching.owner.failures();
+        write_routes(directory.path(), vec![home.direct_addr])?;
+        skew.store(7_200_000, Ordering::SeqCst);
+        assert!(
+            tokio::time::timeout(Duration::from_millis(150), watching.wait_to_retry(wait))
+                .await
+                .is_err()
+        );
+        assert_eq!(
+            client.current_target().direct_addresses,
+            vec![home.direct_addr]
+        );
+        assert!(client.active_route().await.is_none());
+        assert_eq!(watching.owner.failures(), failures);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn stalled_upgrade_first_view_times_out_and_leaves_relay_live() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let client = Arc::new(RemoteClient::connect_with(
+            Arc::clone(&home.client_transport),
+            home.home_identity.clone(),
+            RouteTarget::new(vec![]).with_relays(vec![home.relay_endpoint.clone()], true),
+            RaceConfig {
+                upgrade_timeout: Duration::from_millis(500),
+                ..fast_race()
+            },
+        ));
+        let mut sub = client.subscribe().await?;
+        sub.next_view().await?;
+        assert!(sub.active_route().is_relayed());
+        client.update_target(RouteTarget::new(vec![home.direct_addr]));
+        let (candidate, stalled) = tokio::join!(
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                client.watch_upgrade(sub.route.clone(), Duration::ZERO)
+            ),
+            async {
+                let (mut line, request) = next_request(&mut incoming).await?;
+                assert_eq!(request, LocalRequest::Watch);
+                assert!(
+                    tokio::time::timeout(Duration::from_secs(2), line.receive())
+                        .await?
+                        .is_err()
+                );
+                TestResult::Ok(())
+            }
+        );
+        stalled?;
+        assert!(candidate?.is_none());
+        home.views_tx.send_replace(test_view("still-on-relay"));
+        let next = tokio::time::timeout(Duration::from_secs(2), sub.next_view()).await??;
+        assert_eq!(view_marker(&next), Some("still-on-relay"));
+        assert!(sub.active_route().is_relayed());
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn wake_during_upgrade_discards_the_candidate_and_keeps_delivering() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let client = Arc::new(RemoteClient::connect_with(
+            Arc::clone(&home.client_transport),
+            home.home_identity.clone(),
+            RouteTarget::new(vec![]).with_relays(vec![home.relay_endpoint.clone()], true),
+            RaceConfig {
+                upgrade_timeout: UPGRADE_TIMEOUT,
+                ..fast_race()
+            },
+        ));
+        client.ask(LocalRequest::View).await?;
+        let sub = client.subscribe().await?;
+        let skew = Arc::new(AtomicU64::new(0));
+        let mut timing = quick_timing(&skew);
+        timing.upgrade_interval = || Duration::from_millis(30);
+        let (views, mut seen) = watch::channel(test_view("start"));
+        let mut watching = WatchLoop::new(Arc::clone(&client), PathBuf::new(), views, timing);
+        watching.owner.on_connected(0);
+        client.update_target(
+            RouteTarget::new(vec![home.direct_addr])
+                .with_relays(vec![home.relay_endpoint.clone()], true),
+        );
+        let task = tokio::spawn(async move { watching.hold(sub).await });
+        let (mut candidate, request) = next_request(&mut incoming).await?;
+        assert_eq!(request, LocalRequest::Watch);
+        home.views_tx.send_replace(test_view("during-upgrade"));
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            marker_seen(&mut seen, "during-upgrade"),
+        )
+        .await??;
+        skew.store(120_000, Ordering::SeqCst);
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), candidate.receive())
+                .await?
+                .is_err()
+        );
+        assert!(client.active_route().await.is_none());
+        home.views_tx.send_replace(test_view("after-probe"));
+        tokio::time::timeout(
+            Duration::from_secs(2),
+            marker_seen(&mut seen, "after-probe"),
+        )
+        .await??;
+        assert_eq!(
+            client
+                .health()
+                .borrow()
+                .active_route
+                .as_ref()
+                .map(|r| r.class),
+            Some(RouteClass::PrimaryRelay)
+        );
+        task.abort();
         Ok(())
     }
 
@@ -2094,8 +2553,11 @@ mod tests {
             *v = test_view("during-upgrade-v2");
         });
         let mut during = Vec::new();
-        let upgraded = sub.upgrade_while_delivering(&mut during).await;
-        assert_eq!(upgraded.map(|r| r.class), Some(RouteClass::DirectLan));
+        let (live, initial) = client
+            .watch_upgrade(sub.route.clone(), Duration::ZERO)
+            .await
+            .ok_or("upgrade failed")?;
+        during.extend(sub.adopt(live, initial));
         assert_eq!(sub.active_route().class, RouteClass::DirectLan);
         assert_eq!(
             during

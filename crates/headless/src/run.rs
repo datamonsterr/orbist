@@ -45,7 +45,8 @@ const REPLICATION_DEADLINE: Duration = Duration::from_secs(5);
 const ELECTION_POLL: Duration = Duration::from_millis(200);
 const PIN_TIMEOUT: Duration = Duration::from_secs(2);
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, thiserror::Error, strum_macros::IntoStaticStr)]
+#[strum(serialize_all = "snake_case")]
 pub(crate) enum RunError {
     #[error(transparent)]
     State(#[from] StateError),
@@ -162,6 +163,9 @@ async fn start_node(
         Task::Follow { .. } => ("replica", DEFAULT_PORT),
         Task::Work { .. } => ("worker", 0),
     };
+    orbist_trace::event!("node.start", "role": role, "transport": node.kind.as_ref(),
+        "updates": node.update.manifest.is_some(), "phone": node.phone_listen.is_some(),
+        "remote": node.remote_listen.is_some());
     let directory = state::directory(node.state.clone(), role)?;
     let updater = update::configure(node.update.clone(), &directory, restart)?;
     let programs = node

@@ -357,6 +357,7 @@ fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaE
         "account": failed.account,
         "provider": failed.provider,
         "stage": if failed.started == 0 { "prepare" } else { "drive" },
+        "stopped": reason == "stopped",
         "reason": (failed.started == 0).then_some(&failed.detail),
         "duration_s": (failed.started > 0).then(|| ended.saturating_sub(failed.started)),
     );
@@ -638,7 +639,8 @@ pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
                 DriveError::Io(error) => error.kind().to_string(),
                 other => other.to_string(),
             },
-            "stopped": order.stop.load(Ordering::SeqCst),
+            "stop_requested": order.stop.load(Ordering::SeqCst),
+            "stopped": matches!(error, DriveError::Io(error) if error.to_string() == "stopped"),
             "elapsed_ms": elapsed_ms,
         ),
     }

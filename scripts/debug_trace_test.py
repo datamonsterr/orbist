@@ -63,6 +63,22 @@ class DebugTraceTest(unittest.TestCase):
         self.assertNotIn("session.interrupted [ERROR", res.stdout)
         self.assertIn("summary: rows=5/5 duration=1.600s slowest=+1.400s@3(conn.refused) findings=time_gaps=1,errors=2,warnings=1,interrupts=1", res.stdout)
 
+    def test_waiting_and_explicit_stops_are_separate_from_driver_errors(self):
+        path = self.trace_dir / f"{TRACE_A}.jsonl"
+        path.write_text("\n".join([
+            row(TRACE_A, 1, 0, "gate.refused", {"reason": "missing_approval"}),
+            row(TRACE_A, 2, 1, "driver.error", {"stopped": True, "error": "other"}),
+            row(TRACE_A, 3, 2, "run.failed", {"stopped": True}),
+            row(TRACE_A, 4, 3, "driver.error", {"stop_requested": True, "error": "broken pipe"}),
+            row(TRACE_A, 5, 4, "gate.refused", {"reason": "expired"}),
+        ]) + "\n", encoding="utf-8")
+        records = [json.loads(line) for line in self.run_cli("--jsonl", TRACE_A).stdout.splitlines()]
+        self.assertEqual(records[0]["tags"], ["WAITING"])
+        self.assertEqual(records[1]["tags"], ["INTERRUPT"])
+        self.assertEqual(records[-1]["first_error_seq"], 4)
+        self.assertEqual(records[-1]["errors"], 2)
+        self.assertEqual(records[-1]["interrupts"], 2)
+
     def test_jsonl_is_valid_json_and_tracks_gaps(self):
         (self.trace_dir / f"{TRACE_A}.jsonl").write_text(
             "\n".join([

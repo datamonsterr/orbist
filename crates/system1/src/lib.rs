@@ -387,6 +387,12 @@ pub fn decide(
             let context = provider.attempt_context();
             orbist_trace::event!("system1.attempt",
                 "session": context.session, "provider": target, "model": context.model,
+                "decision": match question {
+                    Question::Choose { .. } => "choose",
+                    Question::Skills { .. } => "skills",
+                    Question::Extract { .. } => "extract",
+                },
+                "usage": attempt.usage,
                 "slot": context.slot, "attempt": index + 1, "fallback": index > 0,
                 "success": attempt.result.is_ok(), "failure": attempt.result.as_ref().err(),
                 "remaining_ms": budget);
@@ -574,6 +580,7 @@ fn traces_validated_fallback_without_question_or_answer() {
     assert_eq!(attempts[1]["session"], "fallback-session");
     assert_eq!(attempts[1]["model"], "test-model");
     assert_eq!(attempts[1]["slot"], "test-slot");
+    assert_eq!(attempts[1]["decision"], "choose");
     assert_eq!(attempts[1]["fallback"], true);
     assert_eq!(attempts[1]["success"], true);
 }

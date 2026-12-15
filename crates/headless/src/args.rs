@@ -208,7 +208,8 @@ pub(crate) struct UpdateArgs {
     pub installed: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub(crate) enum NodeKind {
     System,
     Embedded,

@@ -94,6 +94,7 @@ fn spawn(
     let deadline = Instant::now() + PATIENCE;
     while !link::answers(folder) {
         if let Some(status) = child.try_wait()? {
+            orbist_trace::event!("service.exited", "pid": child.id(), "exit_code": status.code());
             let reason = reason(&mut log, from).unwrap_or_else(|| status.to_string());
             anyhow::bail!("{reason}");
         }
@@ -160,7 +161,7 @@ pub fn launch(
                 orbist_trace::event!(
                     "service.start_failed",
                     "node": node_label(node),
-                    "error": format!("{error:#}")
+                    "error": error.downcast_ref::<io::Error>().map(|e| e.kind().to_string())
                 );
                 eprintln!("Cannot start the service: {error:#}");
                 failure.get_or_insert(error);

@@ -117,6 +117,31 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn dropped_service_replies_close_their_request() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let mut events = orbist_trace::subscribe();
+        let (calls, mut received) = tokio::sync::mpsc::channel(1);
+        let (reply, answered) = tokio::sync::oneshot::channel();
+        let request = LocalRequest::Stop {
+            task: "dropped-call".into(),
+        };
+        let call = (request, reply, local::Caller::owner());
+        let (result, ()) = tokio::join!(local::dispatch(&calls, call, answered), async {
+            drop(received.recv().await);
+        });
+        assert!(result.is_none());
+        let mut rows = std::iter::from_fn(|| events.try_recv().ok());
+        let start = rows
+            .find(|row| row["fields"]["task"] == "dropped-call")
+            .ok_or("missing stop request")?;
+        let id = &start["fields"]["request_id"];
+        assert!(rows.any(|row| row["event"] == "service.reply"
+            && row["fields"]["request_id"] == *id
+            && row["fields"]["outcome"] == "interrupted"));
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn handshake_rejects_bad_magic_and_streams_events()
     -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;

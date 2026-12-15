@@ -144,6 +144,22 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         "task": if let Some(Reply::Accepted { task }) = reply { Some(task) } else { None });
 }
 
+pub(super) fn cloud(
+    before: Option<&orbist_protocol::cloud::CloudView>,
+    after: &orbist_protocol::cloud::CloudView,
+) {
+    if before.is_none_or(|view| view.sync != after.sync) {
+        let sync = &after.sync;
+        event!("cloud.sync", "provider": sync.destination.kind, "pending": sync.pending,
+            "stalled": sync.stalled, "retry_at": sync.retry_at, "last": sync.last);
+    }
+    if before.and_then(|view| view.migration.as_ref()) != after.migration.as_ref() {
+        event!("cloud.migration", "phase": after.migration.as_ref().map(|m| m.phase),
+            "from": after.migration.as_ref().map(|m| m.from.kind),
+            "to": after.migration.as_ref().map(|m| m.to.kind));
+    }
+}
+
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used)]

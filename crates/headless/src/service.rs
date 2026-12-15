@@ -229,6 +229,7 @@ impl Service {
             crate::system1::sweep(&self.data);
         }
         if let Err(reason) = self.cloud.poll_inventory(home, &self.data) {
+            orbist_trace::event!("inventory.paused");
             eprintln!("Inventory paused. {reason}");
         }
         self.cloud.advance(home);
@@ -241,11 +242,20 @@ impl Service {
             Ok(latest) => {
                 self.views.send_if_modified(|held| {
                     let changed = *held != latest;
+                    if changed
+                        && orbist_trace::enabled()
+                        && let Some(cloud) = &latest.cloud
+                    {
+                        trace::cloud(held.cloud.as_deref(), cloud);
+                    }
                     *held = latest;
                     changed
                 });
             }
-            Err(error) => eprintln!("cannot read the view: {error}"),
+            Err(error) => {
+                orbist_trace::event!("service.view_error");
+                eprintln!("cannot read the view: {error}");
+            }
         }
     }
 

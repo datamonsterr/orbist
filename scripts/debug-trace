@@ -116,6 +116,10 @@ def open_trace(path: Path):
 
 
 def classify(event: str, fields: dict[str, Any]) -> list[str]:
+    if event == "gate.refused" and fields.get("reason") == "missing_approval":
+        return ["WAITING"]
+    if event in ("driver.error", "run.failed") and fields.get("stopped") is True:
+        return ["INTERRUPT"]
     tokens = set(TOKEN_RE.findall(event.lower()))
     for key in ("outcome", "status", "state", "level", "severity"):
         if isinstance(fields.get(key), str):
@@ -124,11 +128,11 @@ def classify(event: str, fields: dict[str, Any]) -> list[str]:
         tokens.add("stop")
     if fields.get("stopped") or fields.get("interrupted"):
         tokens.add("interrupted")
-    if fields.get("panicking") or fields.get("success") is False or fields.get("ok") is False:
+    if fields.get("panicking") or any(fields.get(k) is False for k in ("success", "succeeded", "ok")):
         tokens.add("error")
     if any(fields.get(key) for key in ("error", "err", "exception", "panic")):
         tokens.add("error")
-    if any(fields.get(key) for key in ("warn", "warning", "fallback", "stale")):
+    if fields.get("allowed") is False or any(fields.get(k) for k in ("warn", "warning", "fallback", "stale", "stalled")):
         tokens.add("warn")
     tags = []
     if tokens & ERROR_TOKS:

@@ -99,19 +99,19 @@ pub fn start_with_cloud(
     let ran = tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
-        .map_err(|error| error.to_string())
+        .map_err(|error| ("runtime", error.to_string()))
         .and_then(|runtime| {
             runtime
                 .block_on(run::run(cli, service_prefix, restart, open_cloud))
-                .map_err(|error| error.to_string())
+                .map_err(|error| ((&error).into(), error.to_string()))
         });
     match ran {
         Ok(()) => {
             orbist_trace::event!("headless.finished", "command": mode);
             ExitCode::SUCCESS
         }
-        Err(error) => {
-            orbist_trace::event!("headless.failed", "command": mode, "error": &error);
+        Err((category, error)) => {
+            orbist_trace::event!("headless.failed", "command": mode, "error": category);
             eprintln!("{error}");
             ExitCode::FAILURE
         }

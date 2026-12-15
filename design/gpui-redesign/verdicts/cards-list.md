@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 83
 Majors: 0
-Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
+Desktop tree: `f253b97a41b73a735054718503fe45de7bf49518`
 
 1. List rows (Stg-Stack list): icon tile, title, mono key and age, first row highlighted; ORB-25 carries a lava attention triangle, ORB-22 a neutral document tile, so the cue reads without colour. Fewer rows than the board is sample data. Severity: none.
 2. Header: List / Stack / Conversation switch with keycaps, Put every card aside with Ctrl+Alt+X, Esc. Matches the board. Severity: none.

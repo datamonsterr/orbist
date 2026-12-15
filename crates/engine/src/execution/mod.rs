@@ -64,7 +64,8 @@ pub use disclosure::{
     Surfaces, Withheld, deliver, prepare, preview, submit,
 };
 pub use drivers::{
-    DiscoveryError, Installed, discover, discovered, discoveries, driver_command, driver_name,
+    AttemptStampRequest, DiscoveryError, Installed, attempt_stamp, capture_attempt_stamp,
+    record_attempt_stamp, discover, discovered, discoveries, driver_command, driver_name,
     native_offer, record_discovery, record_reported, reports,
 };
 pub use effects::{
@@ -111,7 +112,8 @@ pub(crate) use quota::Stamp;
 pub use quota::{
     Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, admit_shared_run,
     allowance, charges, mark_stale, record_system1, record_usage, refresh_quota, report_quota,
-    reset_allowance, set_price, spend, spend_at, standing, take_reading, unresolved_usage,
+    account_token_totals, record_token_usage, reset_allowance, set_price, spend, spend_at,
+    standing, take_reading, token_breakdown, unresolved_usage,
 };
 pub use recovery::{
     Interrupted, attempts, dispatch_recovery, finish_attempt, interrupted, interrupted_point,

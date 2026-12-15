@@ -24,6 +24,7 @@ pub use checkpoint::{
 pub use consensus::witness::CloudWitness;
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
 pub use control::{ControlState, Controlled, WorkerVersion};
+pub use coordinator::enrollment;
 pub use coordinator::{
     Assignment, Coordinator, CoordinatorError, Execution, Liveness, MemberStatus, Session,
 };

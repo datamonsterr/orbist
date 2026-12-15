@@ -22,6 +22,7 @@ use crate::{
 use orbist_protocol::workload::{Event, Order};
 
 mod dispatch;
+pub mod enrollment;
 
 use dispatch::WorkerProfile;
 

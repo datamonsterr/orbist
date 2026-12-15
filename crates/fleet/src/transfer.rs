@@ -79,7 +79,7 @@ impl Move {
             return denied();
         }
         let bytes = STANDARD.decode(base64).map_err(|_| Refusal::OutOfScope)?;
-        if bytes.len() != len || format!("{:x}", Sha256::digest(&bytes)) != *expected {
+        if bytes.len() != len || crate::checkpoint::hex(&Sha256::digest(&bytes)) != *expected {
             return denied();
         }
         Ok(())

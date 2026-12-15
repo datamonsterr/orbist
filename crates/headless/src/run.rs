@@ -19,7 +19,7 @@ use orbist_net::{
 };
 use orbist_protocol::{
     DeviceControl, HomePin, LocalReply, LocalRequest, NodeKey, PairingOffer, PeerIdentity,
-    ProtocolError, TailnetId, Timestamp,
+    ProtocolError, TailnetId, Timestamp, workload,
 };
 use orbist_store::{Store, StoreError};
 
@@ -33,7 +33,9 @@ use crate::{
     service::Service,
     staged::{Batch, Staged},
     state::{self, StateError},
+    transfer,
     update::{self, Fleet, Restart, Updater, Workers},
+    worker::Worker,
 };
 
 const DEFAULT_PORT: u16 = 4100;
@@ -950,9 +952,47 @@ async fn work<T: Transport>(
     let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
     device.accept_offer(offer);
     device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
+    let root = directory.join("worker");
+    let mut worker = if device.role().runs_work() {
+        let node = transport.local_identity().node_key.clone();
+        let worker = Worker::open(&root, &agents.programs, &node)?;
+        transfer::cleanup(&root)?;
+        Some(worker)
+    } else {
+        None
+    };
+    let mut reply: Option<workload::Transfer> = None;
     let mut enrolled = false;
     loop {
-        match device.sync(transport).await {
+        let synced = match worker.as_mut() {
+            Some(worker) => {
+                let mut poll = worker.poll(&mut device, now().0)?;
+                poll.transfer = reply.take();
+                let sent = poll.transfer.clone();
+                match device.sync_work(transport, Some(&poll)).await {
+                    Ok(batch) => {
+                        if let Some(batch) = batch {
+                            if let Some(request) = batch.transfer.as_ref() {
+                                reply = transfer::handle(
+                                    &root,
+                                    request,
+                                    |attempt| worker.workspace(attempt),
+                                    |profile| worker.repository(profile),
+                                );
+                            }
+                            worker.receive(&mut device, batch)?;
+                        }
+                        Ok(())
+                    }
+                    Err(error) => {
+                        reply = sent;
+                        Err(error)
+                    }
+                }
+            }
+            None => device.sync(transport).await,
+        };
+        match synced {
             Ok(()) => {
                 if !enrolled {
                     println!("enrolled");

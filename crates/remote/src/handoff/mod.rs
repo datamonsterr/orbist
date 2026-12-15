@@ -129,7 +129,9 @@ pub fn generate_handoff_id() -> Result<String, HandoffError> {
         if matches!(idx, 4 | 6 | 8 | 10) {
             out.push('-');
         }
-        drop(write!(out, "{byte:02x}"));
+        write!(out, "{byte:02x}").map_err(|_| {
+            HandoffError::new(HandoffRefusal::Failed, "Cannot generate handoff id.")
+        })?;
     }
     Ok(out)
 }

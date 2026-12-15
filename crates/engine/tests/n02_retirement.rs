@@ -376,7 +376,7 @@ async fn emergency_revocation_is_immediate_for_lost_device_despite_blockers() ->
 
     let owner = PrivateKey::generate();
     let lost_device_key = PrivateKey::generate();
-    let mut custody = Custody::new(Id(7), owner.public());
+    let mut custody = Custody::new(Id::new(7)?, owner.public());
     custody.authorize(lost_device_key.public())?;
     revoke_cloud_device(&mut custody, lost_device_key.public())?;
     Ok(())

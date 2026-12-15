@@ -431,17 +431,15 @@ impl Worker {
         can_retry: bool,
     ) -> io::Result<()> {
         let scrubbed = scrub_text(reason);
-        drop(
-            device
-                .finish_order(
-                    attempt,
-                    digest,
-                    AttemptState::Failed {
-                        reason: scrubbed.clone(),
-                    },
-                )
-                .map_err(io::Error::other)?,
-        );
+        device
+            .finish_order(
+                attempt,
+                digest,
+                AttemptState::Failed {
+                    reason: scrubbed.clone(),
+                },
+            )
+            .map_err(io::Error::other)?;
         if let Some(entry) = self.runs.get_mut(attempt) {
             entry.lifecycle = Lifecycle::Finished;
             drop(
@@ -484,7 +482,9 @@ impl Worker {
                 Lifecycle::Running => {
                     let (attempt_state, status, summary) = if stop_requested {
                         (
-                            AttemptState::Cancelled,
+                            AttemptState::Failed {
+                                reason: "stopped before worker restart".to_owned(),
+                            },
                             Status::Cancelled,
                             "stopped before worker restart".to_owned(),
                         )
@@ -498,11 +498,9 @@ impl Worker {
                             reason,
                         )
                     };
-                    drop(
-                        device
-                            .finish_order(&attempt, digest, attempt_state)
-                            .map_err(io::Error::other)?,
-                    );
+                    device
+                        .finish_order(&attempt, digest, attempt_state)
+                        .map_err(io::Error::other)?;
                     if let Some(entry) = self.runs.get_mut(&attempt) {
                         entry.lifecycle = Lifecycle::Finished;
                         drop(entry.control.record(status, summary));
@@ -555,11 +553,9 @@ impl Worker {
         };
         let stopped = cancelled || stop_held || device.withdrawal_requested(attempt);
         let (attempt_state, status, summary, tokens) = classify_outcome(stopped, outcome);
-        drop(
-            device
-                .finish_order(attempt, digest, attempt_state)
-                .map_err(io::Error::other)?,
-        );
+        device
+            .finish_order(attempt, digest, attempt_state)
+            .map_err(io::Error::other)?;
         if let Some(entry) = self.runs.get_mut(attempt) {
             entry.tokens = tokens;
             entry.lifecycle = Lifecycle::Finished;
@@ -665,7 +661,9 @@ fn classify_outcome(
 ) -> (AttemptState, Status, String, u64) {
     if stopped {
         return (
-            AttemptState::Cancelled,
+            AttemptState::Failed {
+                reason: "stopped by request".to_owned(),
+            },
             Status::Cancelled,
             "stopped by request".to_owned(),
             0,

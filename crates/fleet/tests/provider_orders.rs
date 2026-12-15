@@ -362,11 +362,11 @@ async fn dispatch_refuses_role_capability_stale_profile_capacity_and_mutation() 
     let worker_key = worker_net.local_identity().node_key.clone();
     let viewer_key = viewer_net.local_identity().node_key.clone();
     let mut worker = Device::new(DeviceKey::generate()?, Role::Worker);
-    let mut viewer = Device::new(DeviceKey::generate()?, Role::Viewer);
+    let mut viewer = Device::new(DeviceKey::generate()?, Role::Phone);
     let mut coord = Coordinator::new(home.local_identity().clone(), home.local_address());
 
     worker.accept_offer(coord.issue_offer("worker", Role::Worker, LATER)?);
-    viewer.accept_offer(coord.issue_offer("viewer", Role::Viewer, LATER)?);
+    viewer.accept_offer(coord.issue_offer("viewer", Role::Phone, LATER)?);
 
     let viewer_poll = poll_with(vec![profile(&["read"])], 1, 100, None);
     let viewer_batch = sync_work(

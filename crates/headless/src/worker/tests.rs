@@ -514,7 +514,7 @@ async fn cancellation_stops_running_attempt_without_affecting_newer_attempt() ->
     )?;
     let cancelled = wait_for_event(&mut worker, &mut device, 1100)?;
     assert_eq!(cancelled.report.status, Status::Cancelled);
-    assert_eq!(device.attempt(&first), Some(&AttemptState::Cancelled));
+    assert!(matches!(device.attempt(&first), Some(AttemptState::Failed { .. })));
     ack(&mut worker, &mut device, &first, 2)?;
 
     let second = attempt("ORB-52", "2");

@@ -6,7 +6,7 @@ use crate::{journal, work};
 
 const AUTHOR: &str = "desktop/identity";
 const PROPOSALS: &str = "desktop/proposal/";
-const TURNS: &str = "desktop/turn/";
+pub(super) const TURNS: &str = "desktop/turn/";
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Author {

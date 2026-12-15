@@ -20,7 +20,7 @@ use crate::{
     journal, work,
 };
 
-const RUNS: &str = "desktop/run/";
+pub(super) const RUNS: &str = "desktop/run/";
 const MAX_RUNS: usize = 4;
 const CONTINUE: &str =
     "Continue the task where you stopped. Do not repeat work that is already done.";
@@ -51,7 +51,7 @@ pub struct Run {
 }
 
 impl Run {
-    fn waiting(task: &str) -> Self {
+    pub(super) fn waiting(task: &str) -> Self {
         Self {
             task: task.to_owned(),
             state: RunState::Waiting,
@@ -150,7 +150,7 @@ fn now() -> u64 {
         .map_or(0, |since| since.as_secs())
 }
 
-fn save(home: &mut Coordinator, run: &Run) -> Result<(), ReplicaError> {
+pub(super) fn save(home: &mut Coordinator, run: &Run) -> Result<(), ReplicaError> {
     let change = journal::put(format!("{RUNS}{}", run.task), run)?;
     commit(home, &[change])
 }

@@ -14,6 +14,8 @@ pub(super) struct Pending {
     pub key: String,
     pub request: LocalRequest,
     pub draft: Option<(String, String)>,
+    #[serde(default)]
+    pub failed: bool,
 }
 
 impl Pending {
@@ -24,6 +26,22 @@ impl Pending {
                 key: self.key.clone(),
                 request: Box::new(request.clone()),
             },
+        }
+    }
+}
+
+impl Pending {
+    pub(super) fn words(&self) -> String {
+        if let Some((_, text)) = &self.draft {
+            return text.clone();
+        }
+        match &self.request {
+            LocalRequest::Submit(Command::SaveDraft { text, .. }) => text.clone(),
+            LocalRequest::Answer { answer, .. } | LocalRequest::Decide { answer, .. } => {
+                answer.clone()
+            }
+            LocalRequest::AddProject { goal, .. } => goal.clone(),
+            request => serde_json::to_string(request).unwrap_or_default(),
         }
     }
 }
@@ -76,12 +94,26 @@ impl Outbox {
             key: format!("{now}-{}", self.queued),
             request,
             draft,
+            failed: false,
         });
         self.save();
     }
 
     pub(super) fn first(&self) -> Option<Pending> {
-        self.pending.first().cloned()
+        self.pending.iter().find(|pending| !pending.failed).cloned()
+    }
+
+    pub(super) fn failed(&self) -> Option<Pending> {
+        self.pending.iter().find(|pending| pending.failed).cloned()
+    }
+
+    pub(super) fn mark(&mut self, key: &str, failed: bool) {
+        for pending in &mut self.pending {
+            if pending.key == key {
+                pending.failed = failed;
+            }
+        }
+        self.save();
     }
 
     pub(super) fn remove(&mut self, key: &str) {

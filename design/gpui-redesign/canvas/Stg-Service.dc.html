@@ -176,9 +176,9 @@ body{margin:0;background:#05070d}*{box-sizing:border-box}
       <span style="display: flex; align-items: center; gap: 6px" aria-label="{{q.label}}"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="#98a4bd" stroke-width="1.8" stroke-linecap="round" aria-hidden="true"><path d="{{q.d}}"></path></svg><span style="width: 40px; height: 3px; border-radius: 2px; background: #161c30; display: block; overflow: hidden"><span style="display: block; height: 3px; width: {{q.pct}}; background: {{q.col}}"></span></span></span>
     </sc-for>
   </div>
-  <div role="alert" style="position: absolute; right: 72px; bottom: 44px; z-index: 6; display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 12px; border: 1px solid rgba(150,180,255,.2); background: #0f1424; color: #ffa257; font-size: 12.5px">
+  <div role="alert" style="position: absolute; right: 72px; bottom: 44px; z-index: 6; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 12px; border: 1px solid rgba(150,180,255,.2); background: #0f1424; color: #ffa257; font-size: 12.5px">
     <span>Could not join your tailnet: tailscale is logged out. Running on this computer only.</span>
-    <button style="align-self: flex-start; border: 0; padding: 0; background: none; color: #ffa257; font: 400 12.5px 'Space Grotesk', sans-serif; cursor: pointer">Retry</button>
+    <button style="align-self: flex-start; border: 0; padding: 0; background: none; color: #ffa257; font: 400 12.5px 'Space Grotesk', sans-serif; cursor: pointer">Retry <span class="kc">Alt+R</span></button>
   </div>
 </div>
 </x-dc>

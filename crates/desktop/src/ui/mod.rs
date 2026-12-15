@@ -51,6 +51,7 @@ actions!(
         SwitchFirstMate,
         PreviousCrew,
         NextCrew,
+        RetryService,
         Open,
         Dismiss,
         PreviousItem,
@@ -79,6 +80,7 @@ pub enum Motion {
 
 const ROOT: &str = "Orbist";
 const IN_INPUT: &str = "Orbist > Input";
+pub(crate) const RETRY_KEY: &str = "alt-r";
 
 fn spelled(keystroke: &Keystroke) -> String {
     let modifiers = keystroke.modifiers;
@@ -133,6 +135,7 @@ fn bindings(keymap: &Keymap) -> Vec<KeyBinding> {
             KeyBinding::new("alt-1", ListView, Some(context)),
             KeyBinding::new("alt-2", StackView, Some(context)),
             KeyBinding::new("alt-3", ConversationView, Some(context)),
+            KeyBinding::new(RETRY_KEY, RetryService, Some(context)),
         ]);
     }
     bindings.extend([
@@ -594,15 +597,19 @@ impl Shell {
             self.session.set_draft(text.clone());
             self.composer
                 .update(cx, |composer, cx| composer.set_value(text, window, cx));
+            if let Some(key) = failure.kept {
+                self.workspace.discard(&key);
+            }
         }
         self.set_notice(Some(failure.text), cx);
     }
 
     pub fn retry_service(&mut self, cx: &mut Context<Self>) {
-        let pauses = self
-            .workspace
-            .service()
-            .is_some_and(|service| !service.pauses.is_empty());
+        let Some(service) = self.workspace.service().filter(|service| service.retry) else {
+            self.resend(cx);
+            return;
+        };
+        let pauses = !service.pauses.is_empty();
         if pauses && !self.pages.confirming_retry {
             self.pages.confirming_retry = true;
         } else {
@@ -610,6 +617,26 @@ impl Shell {
             self.workspace.retry_service();
         }
         cx.notify();
+    }
+
+    pub fn resend(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            self.workspace.resend(&unsent.key);
+            cx.notify();
+        }
+    }
+
+    pub fn copy_unsent(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(unsent.words));
+        }
+    }
+
+    pub fn discard_unsent(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            self.workspace.discard(&unsent.key);
+            cx.notify();
+        }
     }
 
     pub fn keep_running(&mut self, cx: &mut Context<Self>) {
@@ -1451,6 +1478,7 @@ impl Render for Shell {
             .bg(theme::void())
             .text_color(theme::text())
             .font_family(theme::sans())
+            .on_action(cx.listener(|shell, _: &RetryService, _, cx| shell.retry_service(cx)))
             .on_action(cx.listener(|shell, _: &OpenSearch, window, cx| {
                 shell.open_overlay(Overlay::Search, window, cx);
             }))

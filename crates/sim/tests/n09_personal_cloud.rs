@@ -48,10 +48,13 @@ fn race_last_slot() -> Test {
 #[test]
 fn fair_use() {
     let mut plan = Plan::free();
-    plan.allowed.remove(&Capability::Relay);
+    plan.relay_remaining = Some(0);
     let mut managed = Service::new(dest(ProviderKind::OrbistManaged, 1));
     assert!(managed.provision(&plan, &mut Fake).is_ok());
-    assert!(managed.offer(Capability::Relay).status.is_err());
+    assert_eq!(
+        managed.offer(Capability::Relay).status,
+        Err(Reason::FairUse)
+    );
     assert!(managed.offer(Capability::Sync).status.is_ok());
     assert!(Service::default().health().is_ok());
 }
@@ -83,7 +86,7 @@ fn durable_inbox() -> Test {
     drop(ledger);
     let ledger = Ledger::open(&path)?;
     assert!(!ledger.receive(&notice, &[4; 32], month)?);
-    assert!(ledger.pending()?.is_empty());
+    assert_eq!(ledger.pending()?, vec![]);
     assert_eq!(
         ledger.finish(id(4), id(5), b"changed"),
         Err(Reason::Conflict)
@@ -140,6 +143,21 @@ fn pair() -> Result<Pair, Box<dyn std::error::Error>> {
     Pair::new(ProviderKind::Local, ProviderKind::Docker)
 }
 
+struct Concurrent<'a>(&'a Store);
+impl Transfer for Concurrent<'_> {
+    fn send(&mut self, _: &mut Vec<Chunk>) -> Result<(), Reason> {
+        self.0.write(1, id(2), b"pending approval")
+    }
+}
+struct LostReply;
+impl Transfer for LostReply {
+    fn send(&mut self, _: &mut Vec<Chunk>) -> Result<(), Reason> {
+        Ok(())
+    }
+    fn activated(&mut self) -> Result<(), Reason> {
+        Err(Reason::Offline)
+    }
+}
 #[test]
 fn migrate_live() -> Test {
     for from in ProviderKind::ALL {
@@ -148,8 +166,8 @@ fn migrate_live() -> Test {
                 continue;
             }
             let p = Pair::new(from, to)?;
-            p.through(Phase::Copying)?;
-            p.source.write(1, id(2), b"pending approval")?;
+            assert_eq!(p.advance(&mut Concurrent(&p.source))?, Phase::Copying);
+            assert_eq!(p.target.head()?.revision, 1);
             let path = p.dir.path().join("a");
             drop(p.source);
             let p = Pair {
@@ -249,7 +267,7 @@ fn uncertain_cutover() -> Test {
     assert!(p.source.abort(&p.target, &p.plan).is_err());
     assert!(p.source.write(1, id(3), b"old").is_err());
     assert!(p.target.write(2, id(3), b"early").is_err());
-    p.advance(&mut Direct)?;
+    assert_eq!(p.advance(&mut LostReply), Err(Reason::Offline));
     drop((p.source, p.target));
     let a = Store::open(&p.dir.path().join("a"), p.plan.from, id(1))?;
     let b = Store::open(&p.dir.path().join("b"), p.plan.to, id(1))?;

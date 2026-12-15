@@ -15,6 +15,7 @@ pub struct MovePlan {
 }
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
 pub enum Phase {
+    Preflight,
     Copying,
     Paused,
     Verified,
@@ -35,6 +36,9 @@ pub struct Head {
 }
 pub trait Transfer {
     fn send(&mut self, chunks: &mut Vec<Chunk>) -> Result<(), Reason>;
+    fn activated(&mut self) -> Result<(), Reason> {
+        Ok(())
+    }
     fn fence(&mut self) -> Result<(), Reason> {
         Ok(())
     }
@@ -81,7 +85,7 @@ fn head(log: &[Chunk]) -> Head {
     let mut h = Sha256::new();
     for c in log {
         h.update(c.operation.0.to_be_bytes());
-        h.update(c.sealed.len().to_be_bytes());
+        h.update((c.sealed.len() as u64).to_be_bytes());
         h.update(&c.sealed);
     }
     Head {
@@ -147,7 +151,7 @@ impl State {
         }
         self.journal = Some(Move {
             plan: *p,
-            phase: Phase::Copying,
+            phase: Phase::Preflight,
             proof: head(&self.log),
         });
         Ok(())
@@ -323,17 +327,38 @@ impl Store {
         if bytes > access.capacity {
             return Err(Reason::Full(Resource::Storage));
         }
-        let starting = s.journal.as_ref().is_none_or(|j| j.plan != *p);
-        if starting {
+        if s.journal.as_ref().is_none_or(|j| j.plan != *p) {
             s.begin(p)?;
         }
         let journal = s.journal.as_mut().ok_or(Reason::Stale)?;
         let phase = match journal.phase {
-            Phase::Copying if !starting => {
+            Phase::Preflight => {
+                let proof = head(&s.log);
+                Self::save(&source_tx, &s)?;
+                source_tx.commit()?;
+                let mut copy = s.log;
+                transfer.send(&mut copy)?;
+                if head(&copy) != proof {
+                    return Err(Reason::Corrupt);
+                }
+                t.staging = Some((*p, copy));
+                Self::save(&target_tx, &t)?;
+                target_tx.commit()?;
+                self.edit(|state| {
+                    let j = state.journal.as_mut().ok_or(Reason::Stale)?;
+                    if j.plan != *p || j.phase != Phase::Preflight {
+                        return Err(Reason::Stale);
+                    }
+                    j.phase = Phase::Copying;
+                    Ok(())
+                })?;
+                return Ok(Phase::Copying);
+            }
+            Phase::Copying => {
                 s.writable = false;
                 Phase::Paused
             }
-            Phase::Copying | Phase::Paused => {
+            Phase::Paused => {
                 let mut copy = s.log.clone();
                 transfer.send(&mut copy)?;
                 journal.proof = head(&s.log);
@@ -341,11 +366,7 @@ impl Store {
                     return Err(Reason::Corrupt);
                 }
                 t.staging = Some((*p, copy));
-                if starting {
-                    Phase::Copying
-                } else {
-                    Phase::Verified
-                }
+                Phase::Verified
             }
             Phase::Verified | Phase::Fenced => {
                 let (plan, copy) = t.staging.as_ref().ok_or(Reason::Corrupt)?;
@@ -376,6 +397,9 @@ impl Store {
         journal.phase = phase;
         Self::save(&target_tx, &t)?;
         target_tx.commit()?;
+        if phase == Phase::Active {
+            transfer.activated()?;
+        }
         Self::save(&source_tx, &s)?;
         source_tx.commit()?;
         Ok(phase)
@@ -383,7 +407,11 @@ impl Store {
     pub fn abort(&self, target: &Self, p: &MovePlan) -> Result<(), Reason> {
         self.edit(|s| {
             let j = s.journal.as_mut().ok_or(Reason::Stale)?;
-            if j.plan != *p || !matches!(j.phase, Phase::Copying | Phase::Paused | Phase::Verified)
+            if j.plan != *p
+                || !matches!(
+                    j.phase,
+                    Phase::Preflight | Phase::Copying | Phase::Paused | Phase::Verified
+                )
             {
                 return Err(Reason::Locked);
             }

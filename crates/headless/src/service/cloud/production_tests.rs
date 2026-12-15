@@ -4,6 +4,7 @@ use orbist_cloud::{PrivateKey, Reason as Why};
 use orbist_engine::personal_cloud::{Confirmed, Recovery};
 use orbist_protocol::LocalRequest;
 use orbist_protocol::cloud::{Change, DeviceApproval, Resource, SignInChoice};
+use serde_json::{Value, json};
 use std::fs;
 
 fn current(service: &crate::service::Service) -> CloudView {
@@ -722,4 +723,211 @@ fn revoking_a_writer_rotates_the_signer_and_keeps_the_pin() {
     assert_eq!(keys.pin(), pin);
     assert!(keys.can_sign());
     assert_eq!(pin.revision(&keys.seal(2, 1, b"two").unwrap()).unwrap(), 2);
+}
+
+struct Peer {
+    keys: cloud::Custody,
+    sync: orbist_engine::personal_cloud::Sync,
+}
+
+impl Peer {
+    fn join(runtime: &mut Runtime) -> Self {
+        let device = PrivateKey::generate();
+        let owner = &mut runtime.sync.as_mut().unwrap().1;
+        owner.authorize_writer(device.public()).unwrap();
+        let mut keys =
+            cloud::Custody::from_vault(owner.pin(), &owner.reader_record().unwrap()).unwrap();
+        keys.accept_signer(&device, &owner.signer_grant(device.public()).unwrap())
+            .unwrap();
+        Self {
+            sync: orbist_engine::personal_cloud::Sync::new(
+                Destination::default(),
+                keys.pin().workspace,
+            ),
+            keys,
+        }
+    }
+
+    fn publish(
+        &mut self,
+        runtime: &Runtime,
+        operation: u64,
+        source: &[(Category, Value)],
+        now: u64,
+    ) {
+        let (service, store) = &runtime.providers[0];
+        let (id, bytes) = store.latest_copy().unwrap().unwrap();
+        if self.keys.pin().revision(&bytes).unwrap() > self.sync.base() {
+            self.sync.observe(&self.keys, (id, &bytes), now).unwrap();
+        }
+        let scrub = orbist_engine::execution::Scrubber::new([]).unwrap();
+        self.sync
+            .stage(&self.keys, Id::new(operation).unwrap(), source, &scrub)
+            .unwrap();
+        self.sync.retry(&self.keys, service, store, now).unwrap();
+    }
+}
+
+fn open_copy(runtime: &Runtime, revision: u64) -> Vec<(Category, Value)> {
+    let (_, keys, _) = runtime.sync.as_ref().unwrap();
+    let (_, bytes) = runtime.providers[0].1.latest_copy().unwrap().unwrap();
+    let proof = runtime.vault.as_ref().unwrap().device().unwrap();
+    serde_json::from_slice(&keys.pin().open(&proof, revision, &bytes).unwrap()).unwrap()
+}
+
+#[test]
+fn two_devices_edit_offline_then_the_stock_sync_merges_and_resolves() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let mut peer = Peer::join(&mut runtime);
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let retry = |service: &crate::service::Service, key: &str| {
+        LocalRequest::RetrySync(Change::new(&current(service), Destination::default()))
+            .keyed(key.into())
+    };
+    let set = |service: &crate::service::Service, retention: u32, key: &str| {
+        let mut policy = current(service).sync.policy;
+        policy.retention = retention;
+        LocalRequest::SetSync(Change::new(&current(service), policy)).keyed(key.into())
+    };
+    let first = retry(&service, "one");
+    let Reply::Sync(state) = call(&mut home, &mut service, first) else {
+        panic!()
+    };
+    assert!(matches!(state.last, Some((1, _))));
+
+    let policy = |scope: &str| {
+        (
+            Category::Policies,
+            json!({"name":"sync-retention","scope":scope,"enabled":true}),
+        )
+    };
+    let preferences = |theme: &str| {
+        (
+            Category::Preferences,
+            json!({"name":"personal-cloud","enabled":true,"theme":theme}),
+        )
+    };
+    let request = set(&service, 5, "offline-a");
+    assert!(matches!(
+        call(&mut home, &mut service, request),
+        Reply::Sync(_)
+    ));
+    peer.publish(
+        &service.cloud,
+        700,
+        &[preferences("dark"), policy("10")],
+        100,
+    );
+    let merged = retry(&service, "two");
+    let Reply::Sync(state) = call(&mut home, &mut service, merged) else {
+        panic!()
+    };
+    assert_eq!((state.pending, state.stalled), (0, None));
+    assert!(matches!(state.last, Some((3, _))));
+    let landed = open_copy(&service.cloud, 3);
+    let value = |category| {
+        landed
+            .iter()
+            .find(|(c, _)| *c == category)
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert_eq!(value(Category::Preferences)["theme"], "dark");
+    assert_eq!(value(Category::Policies)["scope"], "5");
+
+    let request = set(&service, 7, "offline-b");
+    assert!(matches!(
+        call(&mut home, &mut service, request),
+        Reply::Sync(_)
+    ));
+    peer.publish(
+        &service.cloud,
+        701,
+        &[preferences("dark"), policy("3")],
+        200,
+    );
+    let held = retry(&service, "three");
+    let Reply::Sync(state) = call(&mut home, &mut service, held) else {
+        panic!()
+    };
+    assert_eq!((state.pending, state.stalled), (1, Some(Why::Conflict)));
+    assert!(matches!(state.last, Some((3, _))));
+
+    let Reply::SyncConflicts(view) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::SyncConflicts(Id::default()),
+    ) else {
+        panic!()
+    };
+    assert_eq!(view.version, VERSION);
+    assert_eq!(view.remote, Some(4));
+    assert_eq!(view.conflicts.len(), 1);
+    assert_eq!(view.conflicts[0].field, "scope");
+    assert_eq!(view.conflicts[0].ours, Some(json!("7")));
+    assert_eq!(view.conflicts[0].theirs, Some(json!("3")));
+
+    let choose = |service: &crate::service::Service, side, field: &str, key: &str| {
+        LocalRequest::ResolveConflicts(Change::new(
+            &current(service),
+            orbist_protocol::cloud::ConflictResolution {
+                choices: vec![orbist_protocol::cloud::ConflictChoice {
+                    category: Category::Policies,
+                    field: field.into(),
+                    side,
+                }],
+            },
+        ))
+        .keyed(key.into())
+    };
+    let wrong = choose(
+        &service,
+        orbist_protocol::cloud::Side::Ours,
+        "other",
+        "wrong",
+    );
+    assert!(matches!(
+        call(&mut home, &mut service, wrong),
+        Reply::Refused { .. }
+    ));
+    let theirs = choose(
+        &service,
+        orbist_protocol::cloud::Side::Theirs,
+        "scope",
+        "resolve",
+    );
+    let Reply::Sync(state) = call(&mut home, &mut service, theirs) else {
+        panic!()
+    };
+    assert_eq!((state.pending, state.stalled), (0, None));
+    assert!(matches!(state.last, Some((5, _))));
+    let landed = open_copy(&service.cloud, 5);
+    assert_eq!(
+        landed
+            .iter()
+            .find(|(c, _)| *c == Category::Policies)
+            .unwrap()
+            .1["scope"],
+        "3"
+    );
+    let Reply::SyncConflicts(done) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::SyncConflicts(Id::default()),
+    ) else {
+        panic!()
+    };
+    assert_eq!(done.conflicts, []);
+    let ours = choose(
+        &service,
+        orbist_protocol::cloud::Side::Ours,
+        "scope",
+        "again",
+    );
+    assert!(matches!(
+        call(&mut home, &mut service, ours),
+        Reply::Refused { .. }
+    ));
 }

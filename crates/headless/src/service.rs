@@ -291,6 +291,7 @@ impl Service {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn handle(
         &mut self,
         home: &mut Coordinator,

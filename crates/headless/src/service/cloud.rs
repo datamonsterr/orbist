@@ -68,7 +68,9 @@ pub(crate) fn permits(role: Role, request: &Request) -> bool {
         Request::CloudStatus(_)
         | Request::PlanCloud(_)
         | Request::RetrySync(_)
-        | Request::ResolveSync(_) => role.access() == Access::Work,
+        | Request::ResolveSync(_)
+        | Request::SyncConflicts(_)
+        | Request::ResolveConflicts(_) => role.access() == Access::Work,
         _ => false,
     }
 }
@@ -358,6 +360,10 @@ impl Runtime {
                     .ok_or("Unlock a verified copy first")?
                     .preview(&view, checked(&view, change)?);
             }
+            Request::SyncConflicts(workspace) if *workspace == view.workspace => {
+                return self.sync_conflicts(&view);
+            }
+            Request::SyncConflicts(_) => return Err("Workspace unavailable"),
             Request::DeviceHealth(id) => return device(&view, *id).cloned().map(Reply::Health),
             Request::DeviceHistory(query) => return history(home, &view, query),
             _ => {}
@@ -480,6 +486,10 @@ impl Runtime {
                     return Err("Review grants separately before resolving this conflict");
                 }
                 self.configure(view, &Request::SetSync(Change::new(view, policy.clone())))
+            }
+            Request::ResolveConflicts(change) => {
+                let resolution = checked(view, change)?;
+                self.resolve_conflicts(view, resolution)
             }
             Request::ConfirmRestore(change) => self
                 .recovery

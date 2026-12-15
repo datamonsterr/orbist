@@ -2,8 +2,8 @@ use crate::cloud::{
     ApprovedPlan, ApprovedPrune, Change, CloudView, Decision, Destination, DeviceApproval,
     HealthView, HistoryPage, HistoryQuery, Id, IdentityView, InventoryEdit, InventoryView,
     MaintenanceRequest, MovePlan, MoveStatus, PolicyChange, PowerChange, Preview, RepoChoice,
-    Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest, SignInChoice,
-    SyncState, UpgradeChoice,
+    ConflictResolution, Resolution, RestoreRequest, RouteChange, ScanRequest, SessionView, SetupRequest, SignInChoice,
+    SyncConflicts, SyncState, UpgradeChoice,
 };
 use orbist_domain::projects::NavigationTarget;
 pub use orbist_system1::{Handle, HookEvent, HookResult, Overrides, Page, Scope, Snapshot};
@@ -35,6 +35,8 @@ pub enum LocalRequest {
     SetSync(Change<PolicyChange>),
     RetrySync(Change<Destination>),
     ResolveSync(Change<Resolution>),
+    SyncConflicts(Id),
+    ResolveConflicts(Change<ConflictResolution>),
     PreviewRestore(Change<RestoreRequest>),
     ConfirmRestore(Change<Id>),
     ScanMachine(Change<ScanRequest>),
@@ -251,6 +253,7 @@ pub enum LocalReply {
     Migration(MoveStatus),
     Identity(IdentityView),
     Sync(SyncState),
+    SyncConflicts(SyncConflicts),
     RecoveryPreview(Preview),
     Restored(u64),
     Inventory(InventoryView),
@@ -426,6 +429,8 @@ impl LocalRequest {
                 | Self::SetSync(_)
                 | Self::RetrySync(_)
                 | Self::ResolveSync(_)
+                | Self::SyncConflicts(_)
+                | Self::ResolveConflicts(_)
                 | Self::PreviewRestore(_)
                 | Self::ConfirmRestore(_)
                 | Self::ScanMachine(_)

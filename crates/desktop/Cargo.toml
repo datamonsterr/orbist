@@ -33,6 +33,7 @@ resvg = { version = "0.49", default-features = false }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [dev-dependencies]
+orbist-headless = { path = "../headless", features = ["testing"] }
 tempfile = "3"
 gpui = { package = "gpui-pre", version = "=0.3.16", features = ["test-support"] }
 

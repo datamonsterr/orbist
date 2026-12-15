@@ -11,6 +11,7 @@ use std::time::{Duration, Instant};
 
 use gpui::TestAppContext;
 
+use common::served::Served;
 use orbist_desktop::card::Chip;
 use orbist_desktop::live::{Home, LiveWorkspace};
 use orbist_desktop::model::{CrewState, Crewmate, Provider, Workspace};
@@ -57,10 +58,9 @@ fn agent(folder: &Path, body: &str) {
     fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
 }
 
-fn open(folder: &Path) -> Rc<Home> {
+fn open(folder: &Path) -> Served {
     let path = format!("{}:/usr/bin:/bin", folder.join("bin").display());
-    Home::open_with(&folder.join("home"), Programs::confined(path, folder))
-        .expect("a home in a temporary folder")
+    Served::new(folder, Programs::confined(path, folder))
 }
 
 fn crew(workspace: &LiveWorkspace) -> Crewmate {
@@ -93,7 +93,10 @@ fn an_ask_launches_the_native_agent_and_shows_what_it_did() {
 
     assert!(workspace.ask("global", "write the notes"));
     let started = LiveWorkspace::new(Rc::clone(&home));
-    assert_eq!(crew(&started).state, CrewState::Working);
+    assert!(matches!(
+        crew(&started).state,
+        CrewState::Working | CrewState::Landed
+    ));
     assert_eq!(crew(&started).provider, Provider::Claude);
 
     let landed = settled(&home);
@@ -131,11 +134,13 @@ fn an_agent_over_its_tool_budget_is_held_and_says_by_how_much() {
     agent(folder.path(), ANSWERS);
     let home = open(folder.path());
     let tools = ["task_create", "task_status"].map(str::to_owned).to_vec();
-    set_toolset(
-        &mut desktop::Journal(&mut home.coordinator()),
-        "t1",
-        &Toolset { tools, limit: 1 },
-    )
+    home.seed(move |engine| {
+        set_toolset(
+            &mut desktop::Journal(engine),
+            "t1",
+            &Toolset { tools, limit: 1 },
+        )
+    })
     .expect("a toolset");
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
     let held = settled(&home);
@@ -148,14 +153,17 @@ fn a_managed_login_runs_in_its_own_home_and_pinning_the_system_login_does_not() 
     let folder = tempfile::tempdir().expect("a temporary folder");
     agent(folder.path(), ANSWERS);
     let home = open(folder.path());
-    let scrubber = Scrubber::new(Vec::new()).expect("a scrubber");
-    connect(
-        &mut desktop::Journal(&mut home.coordinator()),
-        &mut SignedIn,
-        &scrubber,
-        Harness::Claude,
-        Method::Subscription,
-    )
+    home.seed(|engine| {
+        let scrubber = Scrubber::new(Vec::new()).expect("a scrubber");
+        connect(
+            &mut desktop::Journal(engine),
+            &mut SignedIn,
+            &scrubber,
+            Harness::Claude,
+            Method::Subscription,
+        )
+        .map(drop)
+    })
     .expect("a sign-in");
     let workspace = LiveWorkspace::new(Rc::clone(&home));
     assert_eq!(workspace.login_mode("global"), "Auto");

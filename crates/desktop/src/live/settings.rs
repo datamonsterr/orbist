@@ -1,10 +1,11 @@
 use std::path::PathBuf;
 
-use orbist_domain::projects::{NavigationTarget, ProjectId};
-use orbist_engine::desktop::{self, AccountChange as EngineAccountChange};
+use orbist_domain::projects::NavigationTarget;
+use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
+use orbist_protocol::{AccountAction, LocalRequest, SettingsChange};
 use secrecy::SecretString;
 
 use super::Home;
@@ -29,6 +30,10 @@ fn report<T: Default, E: std::fmt::Display>(outcome: Result<T, E>, doing: &str) 
         eprintln!("Cannot {doing}: {error}");
         T::default()
     })
+}
+
+fn encoded<T: serde::Serialize>(value: &T) -> Result<serde_json::Value, String> {
+    serde_json::to_value(value).map_err(|error| error.to_string())
 }
 
 impl AppearanceSource for Home {
@@ -116,26 +121,18 @@ impl Home {
     fn register(&self, folder: &str, goal: &str) -> anyhow::Result<()> {
         let path = expand(folder).canonicalize()?;
         anyhow::ensure!(path.is_dir(), "{} is not a folder", path.display());
-        let repositories: Vec<PathBuf> = path
-            .join(".git")
-            .exists()
-            .then(|| path.clone())
-            .into_iter()
-            .collect();
-        let mut home = self.coordinator();
-        let id = work::register(&mut home, &path, &repositories)?;
-        work::finish_setup(&mut home, id)?;
-        work::create_project(&mut home, id, goal).map_err(|refusal| anyhow::anyhow!("{refusal:?}"))
+        self.apply_latest(SettingsChange::AddProject {
+            folder: path.to_string_lossy().into_owned(),
+            goal: goal.to_owned(),
+        })
+        .map_err(anyhow::Error::msg)
     }
 
-    fn forget(&self, index: usize) -> anyhow::Result<()> {
+    fn forget(&self, index: usize) -> Result<(), String> {
         let Some(id) = self.listed_projects().get(index).map(|project| project.id) else {
             return Ok(());
         };
-        let mut home = self.coordinator();
-        let shown = work::removal_scope(&home, id)?;
-        work::remove_project(&mut home, id, &shown)?;
-        Ok(())
+        self.apply(SettingsChange::RemoveProject { id: id.0 })
     }
 
     fn edit_project(&self, index: usize, edit: impl FnOnce(&mut desktop::Settings)) {
@@ -144,7 +141,12 @@ impl Home {
         };
         edit(&mut saved.settings);
         report(
-            desktop::save_project(&mut self.coordinator(), saved.id, &saved.settings),
+            encoded(&saved.settings).and_then(|settings| {
+                self.apply(SettingsChange::SaveProject {
+                    id: saved.id.0,
+                    settings,
+                })
+            }),
             "save the project",
         );
     }
@@ -158,9 +160,15 @@ impl Home {
     }
 
     fn select(&self, name: &str, harness: Harness, model: &Model) {
-        let mut home = self.coordinator();
+        let change = encoded(&harness).and_then(|harness| {
+            Ok(SettingsChange::SelectModel {
+                slot: name.to_owned(),
+                harness,
+                model: encoded(model)?,
+            })
+        });
         report(
-            execution::select_model(&mut desktop::Journal(&mut home), name, harness, model),
+            change.and_then(|change| self.apply(change)),
             "choose the model",
         );
     }
@@ -280,9 +288,10 @@ impl Home {
             return;
         };
         edit(&mut rule);
-        if let Err(error) = desktop::save_rule(&mut self.coordinator(), &rule) {
-            eprintln!("Cannot save the rule: {error}");
-        }
+        report(
+            encoded(&rule).and_then(|rule| self.apply(SettingsChange::SaveRule { rule })),
+            "save the rule",
+        );
     }
 }
 
@@ -425,10 +434,13 @@ impl DeviceSource for Home {
 
     fn device_action(&self, name: &str, action: DeviceAction) {
         if action == DeviceAction::Remove {
-            let node = orbist_protocol::NodeKey(name.to_owned());
-            if let Err(refusal) = self.coordinator().revoke(&node) {
-                eprintln!("Cannot remove the computer: {refusal:?}");
-            }
+            report(
+                self.api.done(&LocalRequest::Revoke {
+                    node: name.to_owned(),
+                }),
+                "remove the computer",
+            );
+            self.reload();
         }
     }
 
@@ -730,7 +742,9 @@ impl SecretSource for Home {
 
     fn end_access(&self, name: &str) {
         report(
-            desktop::remove_secret(&mut self.coordinator(), name),
+            self.api.done(&LocalRequest::RemoveSecret {
+                name: name.to_owned(),
+            }),
             "remove the secret",
         );
     }
@@ -739,13 +753,11 @@ impl SecretSource for Home {
         self.custodian
             .borrow_mut()
             .hold(name, SecretString::from(value.to_owned()));
-        let reference = desktop::Secret {
-            name: name.to_owned(),
-            use_note: "not in use".to_owned(),
-            protected: true,
-        };
         report(
-            desktop::save_secret(&mut self.coordinator(), &reference),
+            self.api.done(&LocalRequest::SaveSecret {
+                name: name.to_owned(),
+                use_note: "not in use".to_owned(),
+            }),
             "keep the secret",
         );
     }
@@ -788,7 +800,10 @@ impl IntegrationSource for Home {
 
     fn set_paused(&self, name: &str, paused: bool) {
         report(
-            work::enable_integration(&mut self.coordinator(), name, !paused),
+            self.api.done(&LocalRequest::EnableIntegration {
+                name: name.to_owned(),
+                enabled: !paused,
+            }),
             "pause the integration",
         );
     }
@@ -796,7 +811,11 @@ impl IntegrationSource for Home {
     fn set_action(&self, name: &str, action: &str, on: bool) {
         if self.integration(name).is_some() {
             report(
-                work::enable_action(&mut self.coordinator(), name, action, on),
+                self.api.done(&LocalRequest::EnableAction {
+                    name: name.to_owned(),
+                    action: action.to_owned(),
+                    enabled: on,
+                }),
                 "change the action",
             );
         }
@@ -806,7 +825,9 @@ impl IntegrationSource for Home {
 
     fn remove_integration(&self, name: &str) {
         report(
-            desktop::remove_integration(&mut self.coordinator(), name),
+            self.api.done(&LocalRequest::RemoveIntegration {
+                name: name.to_owned(),
+            }),
             "remove the integration",
         );
     }
@@ -879,13 +900,16 @@ impl IntelligenceSource for Home {
     fn change_account(&self, id: &str, change: AccountChange) {
         let identity = id.split_once(" · ").map_or(id, |(_, identity)| identity);
         let change = match change {
-            AccountChange::Activate => EngineAccountChange::Activate,
-            AccountChange::Pause => EngineAccountChange::Pause,
-            AccountChange::Disconnect => EngineAccountChange::Disconnect,
-            AccountChange::FirstMate => EngineAccountChange::FirstMate,
+            AccountChange::Activate => AccountAction::Activate,
+            AccountChange::Pause => AccountAction::Pause,
+            AccountChange::Disconnect => AccountAction::Disconnect,
+            AccountChange::FirstMate => AccountAction::FirstMate,
         };
         report(
-            desktop::change_account(&mut self.coordinator(), identity, change),
+            self.api.done(&LocalRequest::ChangeAccount {
+                identity: identity.to_owned(),
+                change,
+            }),
             "change the account",
         );
     }
@@ -910,12 +934,11 @@ impl RunbookSource for Home {
         let books = report(desktop::runbooks(&self.coordinator()), "list the runbooks");
         for book in books.into_iter().filter(|book| book.name == name) {
             report(
-                work::enable_runbook(
-                    &mut self.coordinator(),
-                    ProjectId(book.project.0),
-                    name,
-                    !book.enabled,
-                ),
+                self.apply_latest(SettingsChange::EnableRunbook {
+                    project: book.project.0,
+                    name: name.to_owned(),
+                    enabled: !book.enabled,
+                }),
                 "change the runbook",
             );
         }
@@ -939,7 +962,10 @@ impl RunbookSource for Home {
     fn approve_proposal(&self, wording: Option<&str>) {
         if let Some(proposed) = self.proposed() {
             report(
-                desktop::approve_proposal(&mut self.coordinator(), &proposed.name, wording),
+                self.apply(SettingsChange::ApproveProposal {
+                    name: proposed.name,
+                    wording: wording.map(str::to_owned),
+                }),
                 "approve the runbook",
             );
         }
@@ -948,7 +974,9 @@ impl RunbookSource for Home {
     fn dismiss_proposal(&self) {
         if let Some(proposed) = self.proposed() {
             report(
-                desktop::dismiss_proposal(&mut self.coordinator(), &proposed.name),
+                self.apply(SettingsChange::DismissProposal {
+                    name: proposed.name,
+                }),
                 "dismiss the proposal",
             );
         }
@@ -1034,7 +1062,7 @@ impl AutomationSource for Home {
     fn delete_rule(&self, rule: usize) {
         if let Some(kept) = self.kept_rules().get(rule) {
             report(
-                desktop::remove_rule(&mut self.coordinator(), kept.id),
+                self.apply(SettingsChange::RemoveRule { id: kept.id }),
                 "delete the rule",
             );
         }
@@ -1065,7 +1093,10 @@ impl AutomationSource for Home {
         let jobs = report(desktop::jobs(&self.coordinator()), "list the processes");
         for job in jobs.into_iter().filter(|job| job.identity.command == name) {
             report(
-                desktop::remove_job(&mut self.coordinator(), &job.scope, job.pid),
+                self.apply_latest(SettingsChange::RemoveJob {
+                    scope: job.scope,
+                    pid: job.pid,
+                }),
                 "remove the process",
             );
         }

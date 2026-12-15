@@ -1,4 +1,5 @@
 #![allow(clippy::expect_used)]
+#![cfg(unix)]
 
 mod common;
 
@@ -8,6 +9,7 @@ use std::path::Path;
 use std::rc::Rc;
 use std::time::Duration;
 
+use common::served::Served;
 use common::{assert_seen, click, open_with, press, type_into};
 use gpui::{Entity, TestAppContext, VisualTestContext};
 use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
@@ -26,8 +28,8 @@ use orbist_engine::execution::{
 use orbist_engine::{desktop, work};
 use secrecy::SecretString;
 
-fn home(folder: &Path) -> Rc<Home> {
-    Home::open_with(&folder.join("home"), Programs::none()).expect("a home in a temporary folder")
+fn home(folder: &Path) -> Served {
+    Served::new(folder, Programs::none())
 }
 
 fn window<'a>(
@@ -76,7 +78,7 @@ fn first_run_needs_no_import_and_no_git(cx: &mut TestAppContext) {
     assert!(shell.read_with(cx, |shell, _| shell.session().in_first_run()));
     press(cx, "enter");
     assert!(!shell.read_with(cx, |shell, _| shell.session().in_first_run()));
-    assert!(!LiveWorkspace::new(first).needs_first_run());
+    assert!(!LiveWorkspace::new(Rc::clone(&first)).needs_first_run());
 }
 
 #[gpui::test]
@@ -156,7 +158,9 @@ fn a_notice_opens_its_card_and_the_answer_records_the_update_seen(cx: &mut TestA
     let notes = project(folder.path(), &first, "notes");
     let workspace = LiveWorkspace::new(Rc::clone(&first));
     assert!(workspace.ask(&notes, "pair the phone"));
-    work::block(&mut first.coordinator(), "t1", "Which phone?").expect("a question");
+    first
+        .seed(|engine| work::block(engine, "t1", "Which phone?"))
+        .expect("a question");
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
     assert_eq!(active(&shell, cx), "global");
@@ -210,17 +214,16 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());
     project(folder.path(), &first, "notes");
-    {
-        let mut engine = first.coordinator();
+    first.seed(|engine| {
         let github = work::Integration {
             name: "github".into(),
             external: true,
             actions: vec!["push".into()],
         };
-        work::configure_integration(&mut engine, &github).expect("an integration");
-        work::save_runbook(&mut engine, ProjectId(1), "release", "tag, then publish")
+        work::configure_integration(engine, &github).expect("an integration");
+        work::save_runbook(engine, ProjectId(1), "release", "tag, then publish")
             .expect("a runbook");
-        let journal = &mut desktop::Journal(&mut engine);
+        let journal = &mut desktop::Journal(engine);
         let model = Model {
             name: "claude-sonnet-5-5".into(),
             reasoning: Some("high".into()),
@@ -230,7 +233,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
         select_model(journal, "Deep", Harness::Claude, &model).expect("a slot");
         spend(journal, "work account", "t1", 1200).expect("a charge");
         desktop::save_rule(
-            &mut engine,
+            engine,
             &desktop::Rule {
                 id: 0,
                 name: "Standup".into(),
@@ -244,7 +247,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
             },
         )
         .expect("a rule");
-    }
+    });
     first.add_secret("DEPLOY_KEY", "sk-never-stored");
 
     let integration = first.integrations().remove(0);
@@ -272,7 +275,7 @@ fn settings_pages_show_what_the_engine_holds(cx: &mut TestAppContext) {
     let reopened = home(folder.path());
     assert_eq!(reopened.rules()[0].state(), "On");
     assert_eq!(reopened.secrets().secrets.len(), 1);
-    let stored = fs::read(folder.path().join("home/home.redb")).expect("a stored home");
+    let stored = fs::read(folder.path().join("home/orbist.redb")).expect("a stored home");
     assert!(
         !stored
             .windows(b"sk-never-stored".len())
@@ -321,7 +324,9 @@ fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppC
         });
     });
 
-    work::block(&mut first.coordinator(), "t1", "Which key?").expect("a question");
+    first
+        .seed(|engine| work::block(engine, "t1", "Which key?"))
+        .expect("a question");
     for _ in 0..3 {
         cx.executor().advance_clock(Duration::from_secs(2));
         cx.run_until_parked();
@@ -345,14 +350,17 @@ fn a_new_question_is_announced_once_and_a_click_opens_its_card(cx: &mut TestAppC
 fn the_commit_identity_comes_from_the_engine() {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());
-    desktop::save_identity(
-        &mut first.coordinator(),
-        &desktop::Author {
-            name: "octo-example".into(),
-            email: "octo@example.com".into(),
-        },
-    )
-    .expect("an identity");
+    first
+        .seed(|engine| {
+            desktop::save_identity(
+                engine,
+                &desktop::Author {
+                    name: "octo-example".into(),
+                    email: "octo@example.com".into(),
+                },
+            )
+        })
+        .expect("an identity");
     let who = first.identity();
     assert_eq!(
         (who.name.as_str(), who.email.as_str()),
@@ -366,15 +374,14 @@ fn a_runbook_proposal_is_shown_and_approved_or_dismissed() {
     let first = home(folder.path());
     project(folder.path(), &first, "notes");
     let propose = |name: &str| {
-        desktop::propose_runbook(
-            &mut first.coordinator(),
-            &desktop::Proposal {
-                project: ProjectId(1),
-                name: name.into(),
-                steps: "tag, then publish".into(),
-            },
-        )
-        .expect("a proposal");
+        let proposal = desktop::Proposal {
+            project: ProjectId(1),
+            name: name.into(),
+            steps: "tag, then publish".into(),
+        };
+        first
+            .seed(move |engine| desktop::propose_runbook(engine, &proposal))
+            .expect("a proposal");
     };
     assert_eq!(first.proposal(), None);
     propose("release");
@@ -415,15 +422,8 @@ fn a_trace_lists_the_turns_the_engine_observed() {
     .remove(0)
     .id
     .0;
-    {
-        let mut engine = first.coordinator();
-        spend(
-            &mut desktop::Journal(&mut engine),
-            "work account",
-            &task,
-            400,
-        )
-        .expect("a charge");
+    first.seed(move |engine| {
+        spend(&mut desktop::Journal(engine), "work account", &task, 400).expect("a charge");
         for (message, tokens) in [("reading the notes", 100), ("writing the index", 300)] {
             let turn = desktop::Turn {
                 message: message.into(),
@@ -434,9 +434,9 @@ fn a_trace_lists_the_turns_the_engine_observed() {
                     failed: tokens == 300,
                 }],
             };
-            desktop::record_turn(&mut engine, &task, &turn).expect("a turn");
+            desktop::record_turn(engine, &task, &turn).expect("a turn");
         }
-    }
+    });
     let trace = first.traces().remove(0);
     let turns: Vec<_> = trace
         .turns
@@ -470,9 +470,8 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
     )
     .expect("a time");
     let today = now / day * day;
-    {
-        let mut engine = first.coordinator();
-        let journal = &mut desktop::Journal(&mut engine);
+    first.seed(move |engine| {
+        let journal = &mut desktop::Journal(engine);
         set_price(journal, "work account", 4_000_000).expect("a price");
         for (charge, amount, at) in [
             ("t1", 500_000, today),
@@ -481,7 +480,7 @@ fn usage_is_dated_priced_and_limited_to_the_period() {
         ] {
             spend_at(journal, "work account", charge, amount, at).expect("a charge");
         }
-    }
+    });
     let board = first.usage(7, 0);
     assert_eq!(
         (board.total.tokens.as_str(), board.total.cost.as_str()),
@@ -516,16 +515,17 @@ impl Host for Installed {
 }
 
 #[cfg(unix)]
-fn signed_in(first: &Home, harnesses: &[Harness]) {
+fn signed_in(first: &Served, harnesses: &[Harness]) {
+    let harnesses = harnesses.to_vec();
+    first.seed(move |engine| {
     let scrubber = Scrubber::new([SecretString::from("unused-secret".to_owned())]).expect("one");
-    let mut engine = first.coordinator();
-    let journal = &mut desktop::Journal(&mut engine);
+    let journal = &mut desktop::Journal(engine);
     for harness in harnesses {
         connect(
             journal,
             &mut Installed,
             &scrubber,
-            *harness,
+            harness,
             Method::Subscription,
         )
         .expect("a sign-in");
@@ -551,6 +551,7 @@ fn signed_in(first: &Home, harnesses: &[Harness]) {
         u64::try_from(now).expect("a time"),
     )
     .expect("a reading");
+    });
 }
 
 #[cfg(unix)]

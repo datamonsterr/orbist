@@ -1,4 +1,7 @@
-#![allow(dead_code)]
+#![allow(dead_code, clippy::expect_used)]
+
+#[cfg(unix)]
+pub mod served;
 
 use std::rc::Rc;
 

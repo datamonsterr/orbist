@@ -1,0 +1,150 @@
+#![allow(clippy::expect_used)]
+#![cfg(unix)]
+
+mod common;
+
+use std::fs;
+use std::os::unix::fs::PermissionsExt;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::rc::Rc;
+use std::time::{Duration, Instant};
+
+use gpui::TestAppContext;
+use orbist_desktop::card::Chip;
+use orbist_desktop::live::{Home, LiveWorkspace, service};
+use orbist_desktop::model::{CrewState, Workspace};
+use orbist_desktop::sources::ProjectSource;
+use orbist_engine::execution::Programs;
+use orbist_headless::testing::Embedded;
+
+const ASKS: &str = r#"#!/bin/sh
+[ "$1" = --version ] && echo 9.9 && exit 0
+read line
+echo '{"type":"system","subtype":"init","session_id":"s1"}'
+echo '{"type":"control_request","request_id":"r1","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"cargo publish"}}}'
+read answer
+while [ ! -f "${0%/*}/finish" ]; do /bin/sleep 0.05; done
+echo '{"type":"result","is_error":false,"session_id":"s1","result":"published"}'
+"#;
+
+struct Service(u32);
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        Command::new("kill").arg(self.0.to_string()).status().ok();
+    }
+}
+
+fn start(folder: &Path, programs: &Path) -> Option<Service> {
+    let programs = programs.to_string_lossy();
+    service::launch(
+        Path::new(env!("CARGO_BIN_EXE_orbist")),
+        &["--headless", "coordinator"],
+        folder,
+        &service::nodes(false, false),
+        &["--confine-programs", &programs],
+    )
+    .expect("a running service")
+    .map(Service)
+}
+
+fn agent(folder: &Path) -> PathBuf {
+    let bin = folder.join("bin");
+    fs::create_dir_all(&bin).expect("a bin folder");
+    let program = bin.join("claude");
+    fs::write(&program, ASKS).expect("a fake agent");
+    fs::set_permissions(&program, fs::Permissions::from_mode(0o755)).expect("executable");
+    bin
+}
+
+fn until(home: &Rc<Home>, ready: impl Fn(&LiveWorkspace) -> bool) -> LiveWorkspace {
+    let deadline = Instant::now() + Duration::from_secs(20);
+    loop {
+        let workspace = LiveWorkspace::new(Rc::clone(home));
+        if ready(&workspace) {
+            return workspace;
+        }
+        assert!(Instant::now() < deadline, "the run never got there");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[gpui::test]
+fn work_continues_when_the_window_closes(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let (data, bin) = (folder.path().join("data"), agent(folder.path()));
+    let _service = start(&data, &bin).expect("a new service");
+    assert!(start(&data, &bin).is_none());
+
+    let home = Home::connect(&data, &data).expect("a client");
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish"));
+    let asked = until(&home, |workspace| {
+        workspace
+            .deck("global")
+            .iter()
+            .any(|card| card.chip == Chip::RequiredAction)
+    });
+    let card = asked.deck("global").remove(0);
+    assert_eq!(card.lead, "Bash: cargo publish");
+    asked
+        .decide(&card, "Allow once", false)
+        .expect("the answer is taken");
+    drop(asked);
+    drop(home);
+
+    fs::write(bin.join("finish"), "").expect("the agent may finish");
+    let home = Home::connect(&data, &data).expect("a second client");
+    let settled = until(&home, |workspace| {
+        workspace.first_mates()[0].crew[0].state == CrewState::Landed
+    });
+    assert_eq!(settled.first_mates()[0].crew[0].note, "published");
+    assert!(
+        settled
+            .deck("global")
+            .iter()
+            .all(|card| card.chip != Chip::RequiredAction)
+    );
+    let (_shell, cx) = common::open_with(cx, Rc::new(settled));
+    common::press(cx, "enter");
+    common::press(cx, &common::primary_key("j"));
+    common::assert_seen(cx, &["Note, publish"]);
+}
+
+#[test]
+fn saved_data_carries_over_to_the_service_and_is_never_overwritten() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let (data, bin) = (folder.path().join("data"), agent(folder.path()));
+    let notes = folder.path().join("notes");
+    fs::create_dir_all(&notes).expect("a project folder");
+    {
+        let _earlier = Embedded::start(&data, Programs::none()).expect("a service");
+        let home = Home::connect(&data, &data).expect("a client");
+        home.add_project(&notes.to_string_lossy(), "Keep notes");
+    }
+    let (old, new) = (data.join("home.redb"), data.join("orbist.redb"));
+    fs::rename(&new, &old).expect("data as the earlier desktop kept it");
+
+    let _service = start(&data, &bin).expect("a new service");
+    assert!(!old.exists());
+    let home = Home::connect(&data, &data).expect("a client");
+    assert_eq!(home.projects()[0].project.name, "notes");
+
+    let kept = folder.path().join("kept");
+    fs::create_dir_all(&kept).expect("a folder");
+    fs::write(kept.join("home.redb"), "old").expect("old data");
+    fs::write(kept.join("orbist.redb"), "new").expect("new data");
+    service::adopt(&kept).expect("nothing to carry");
+    assert_eq!(fs::read(kept.join("home.redb")).expect("old data"), b"old");
+    assert_eq!(
+        fs::read(kept.join("orbist.redb")).expect("new data"),
+        b"new"
+    );
+}
+
+#[test]
+fn a_configured_tailnet_node_is_preferred_to_loopback() {
+    assert_eq!(service::nodes(true, true), [["--node", "embedded"]]);
+    assert_eq!(service::nodes(false, true)[0], ["--node", "system"]);
+    assert_eq!(service::nodes(false, false)[0][1], "loopback");
+}

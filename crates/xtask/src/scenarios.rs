@@ -3,6 +3,7 @@ use std::ffi::OsStr;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
+use std::process::Command;
 
 use syn::{Attribute, Expr, Lit, Meta};
 
@@ -69,9 +70,11 @@ pub(super) fn check(root: &Path, require_all: bool, no_pending: bool) -> Result<
                     complete = false;
                 }
                 Ok(status) => {
-                    if !references.insert(row.test.to_owned()) {
-                        eprintln!("{location}: duplicate test reference {}", row.test);
-                        complete = false;
+                    for reference in row.test.split(',').map(str::trim) {
+                        if !references.insert(reference.to_owned()) {
+                            eprintln!("{location}: duplicate test reference {reference}");
+                            complete = false;
+                        }
                     }
                     match status {
                         Status::Active if row.layer == "tailnet" => counts.gated += 1,
@@ -215,7 +218,7 @@ fn test_reference(cell: &str) -> Option<(&str, &str)> {
     let name = name.trim().trim_matches('`');
     let name = name.strip_prefix("fn ").unwrap_or(name);
     let name = name.strip_suffix("()").unwrap_or(name);
-    (Path::new(path).extension() == Some(OsStr::new("rs")) && !name.is_empty())
+    (matches!(Path::new(path).extension()?.to_str()?, "rs" | "py") && !name.is_empty())
         .then_some((path, name))
 }
 
@@ -271,11 +274,47 @@ fn verify_test(
     row: &Row<'_>,
     cache: &mut BTreeMap<PathBuf, Tests>,
 ) -> Result<Status, String> {
-    let (file, name) = test_reference(row.test).ok_or_else(|| {
-        format!(
-            "missing test reference in {:?} (expected path.rs::test_name)",
-            row.test
-        )
+    let mut status = Status::Active;
+    for reference in row.test.split(',').map(str::trim) {
+        let current = verify_reference(root, document, row, reference, cache)?;
+        if matches!(current, Status::Ignored(_)) {
+            status = current;
+        }
+    }
+    Ok(status)
+}
+
+fn python_tests(path: &Path) -> Result<Tests, String> {
+    let inspect = r"import ast, pathlib, sys
+tree = ast.parse(pathlib.Path(sys.argv[1]).read_bytes())
+for case in tree.body:
+    if isinstance(case, ast.ClassDef):
+        for item in case.body:
+            if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)) and item.name.startswith('test'):
+                print(item.name)";
+    let result = Command::new("python3")
+        .args(["-I", "-c", inspect])
+        .arg(path)
+        .output()
+        .map_err(|error| format!("Cannot inspect Python tests: {error}"))?;
+    if !result.status.success() {
+        return Err(format!("Cannot parse {}", path.display()));
+    }
+    Ok(String::from_utf8_lossy(&result.stdout)
+        .lines()
+        .map(|name| (name.to_owned(), Status::Active))
+        .collect())
+}
+
+fn verify_reference(
+    root: &Path,
+    document: &Path,
+    row: &Row<'_>,
+    reference: &str,
+    cache: &mut BTreeMap<PathBuf, Tests>,
+) -> Result<Status, String> {
+    let (file, name) = test_reference(reference).ok_or_else(|| {
+        format!("missing test reference in {reference:?} (expected path.rs::test_name)")
     })?;
     let path = document
         .with_file_name(file)
@@ -285,14 +324,20 @@ fn verify_test(
     if !path.starts_with(root) {
         return Err(format!("test file escapes the repository: {file}"));
     }
-    if row.required() && path.parent() != Some(root.join("crates/sim/tests").as_path()) {
+    if row.required()
+        && (path.parent() != Some(root.join("crates/sim/tests").as_path())
+            || path.extension() != Some(OsStr::new("rs")))
+    {
         return Err(format!("scenario outside crates/sim/tests: {file}"));
     }
     let tests = match cache.entry(path) {
         std::collections::btree_map::Entry::Occupied(entry) => entry.into_mut(),
         std::collections::btree_map::Entry::Vacant(entry) => {
-            let parsed = parse_tests(&read_text(entry.key())?)
-                .map_err(|error| format!("{file}: {error}"))?;
+            let parsed = if entry.key().extension() == Some(OsStr::new("py")) {
+                python_tests(entry.key())?
+            } else {
+                parse_tests(&read_text(entry.key())?).map_err(|error| format!("{file}: {error}"))?
+            };
             entry.insert(parsed)
         }
     };

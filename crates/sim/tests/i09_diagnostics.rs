@@ -74,7 +74,6 @@ async fn deny_corpus_scope_reuse() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I09-E14"]
 async fn revoked_phone_cannot_flush_queued_export() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("phone", Role::Phone), ("sink", Role::Worker)]).await?;
     sim.act("phone", Action::Approve("diagnostics", "once"))?;

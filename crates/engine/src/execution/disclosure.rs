@@ -1,7 +1,10 @@
 use std::collections::BTreeMap;
 
+use orbist_fleet::Coordinator;
+use orbist_protocol::PeerIdentity;
 use serde_json::{Map, Value};
 
+use super::routing::identified;
 use super::scrub::{Scrubbed, Scrubber};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -152,7 +155,45 @@ pub struct Preview {
     report: Report,
 }
 
+pub struct QueuedPreview {
+    preview: Preview,
+    owner: PeerIdentity,
+}
+
+impl QueuedPreview {
+    pub fn release(
+        self,
+        home: &Coordinator,
+        sender: &PeerIdentity,
+        settings: &Settings,
+        outbound: &mut impl Outbound,
+    ) -> Result<(), Withheld> {
+        if (sender != home.identity() && sender != &self.owner)
+            || identified(home, &self.owner).is_err()
+        {
+            return Err(Withheld::Revoked);
+        }
+        send(self.preview.report, settings, outbound)
+    }
+}
+
 impl Preview {
+    pub fn approve(
+        self,
+        home: &Coordinator,
+        owner: PeerIdentity,
+        id: u64,
+    ) -> Result<QueuedPreview, Withheld> {
+        if id != self.id {
+            return Err(Withheld::Unanswered);
+        }
+        identified(home, &owner).map_err(|_| Withheld::Revoked)?;
+        Ok(QueuedPreview {
+            preview: self,
+            owner,
+        })
+    }
+
     #[must_use]
     pub fn id(&self) -> u64 {
         self.id

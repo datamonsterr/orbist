@@ -59,8 +59,8 @@ pub use comparison::{Candidate, Comparison, Gap, Journey, RecordingError, compar
 pub use custody::{Custodian, CustodyError, Disclosure, Handle};
 pub use debug::{DEBUG_VIEW, authorize_debug, identify_debug_viewer};
 pub use disclosure::{
-    Answer, Channel, Outbound, Preview, PreviewStore, Report, Settings, Surface, Surfaces,
-    Withheld, deliver, prepare, preview, submit,
+    Answer, Channel, Outbound, Preview, PreviewStore, QueuedPreview, Report, Settings, Surface,
+    Surfaces, Withheld, deliver, prepare, preview, submit,
 };
 pub use drivers::{
     DiscoveryError, Installed, discover, discovered, discoveries, driver_command, driver_name,

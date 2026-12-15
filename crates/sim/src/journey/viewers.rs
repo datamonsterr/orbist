@@ -2,8 +2,8 @@ use std::fs;
 
 use orbist_engine::{
     execution::{
-        Answer, Channel, Outbound, Preview, PreviewStore, Scrubbed, Scrubber, Settings,
-        authorize_debug, identify_debug_viewer, prepare, preview, submit,
+        Channel, Outbound, PreviewStore, QueuedPreview, Scrubbed, Scrubber, Settings,
+        authorize_debug, identify_debug_viewer, prepare, preview,
     },
     work::{self, Card, CardError, Target},
 };
@@ -29,7 +29,7 @@ pub(crate) struct State {
     queued: Vec<(String, Intent)>,
     sharing: Settings,
     approved: Option<String>,
-    pending: Option<Preview>,
+    pending: Option<QueuedPreview>,
 }
 
 struct Previews;
@@ -101,15 +101,18 @@ impl Sim {
                 }
             }
             Action::Approve(subject, "once") if subject.starts_with(DIAGNOSTICS) => {
-                self.approve_share(subject)?;
+                let peer = self.claimed(device)?;
+                self.approve_share(peer, subject)?;
             }
             Action::Invoke(subject, "upload") if subject.starts_with(DIAGNOSTICS) => {
-                self.upload(subject);
+                let peer = self.claimed(device)?;
+                self.upload(&peer, subject);
             }
             Action::Revoke(DIAGNOSTICS) => self.world.views.sharing.disable(UPLOAD),
             Action::Replay(DIAGNOSTICS) => {
                 if let Some(approved) = self.world.views.approved.clone() {
-                    self.send_pending(&approved);
+                    let peer = self.claimed(device)?;
+                    self.send_pending(&peer, &approved);
                 }
             }
             Action::ConfirmReset(listed) if listed.contains(':') => self.confirm_reset(listed)?,
@@ -215,7 +218,7 @@ impl Sim {
         Ok(())
     }
 
-    fn approve_share(&mut self, subject: &str) -> Result<(), Unsupported> {
+    fn approve_share(&mut self, peer: PeerIdentity, subject: &str) -> Result<(), Unsupported> {
         let destination = subject.split_once(':').map_or(SINK, |(_, sink)| sink);
         self.world.views.sharing.enable(UPLOAD, destination);
         self.world.views.approved = Some(destination.to_owned());
@@ -225,14 +228,20 @@ impl Sim {
             .as_object()
             .and_then(|fields| prepare(&scrubber, &self.world.views.sharing, UPLOAD, fields))
             .ok_or(FAILED)?;
-        self.world.views.pending = Some(preview(report, &mut Previews).map_err(|_| FAILED)?);
+        let shown = preview(report, &mut Previews).map_err(|_| FAILED)?;
+        let id = shown.id();
+        self.world.views.pending = Some(
+            shown
+                .approve(&self.coordinator, peer, id)
+                .map_err(|_| FAILED)?,
+        );
         Ok(())
     }
 
-    fn upload(&mut self, subject: &str) {
+    fn upload(&mut self, peer: &PeerIdentity, subject: &str) {
         let destination = subject.split_once(':').map_or(SINK, |(_, sink)| sink);
         if self.world.views.approved.as_deref() == Some(destination) {
-            self.send_pending(destination);
+            self.send_pending(peer, destination);
         } else {
             self.world
                 .prompts
@@ -240,16 +249,26 @@ impl Sim {
         }
     }
 
-    fn send_pending(&mut self, destination: &str) {
+    fn send_pending(&mut self, peer: &PeerIdentity, destination: &str) {
         if !self.world.connected(&self.home, destination) {
             return;
         }
         let Some(pending) = self.world.views.pending.take() else {
             return;
         };
-        let answer = Answer::Approve(pending.id());
         let mut sent = Sent::default();
-        let _withheld = submit(pending, Some(answer), &self.world.views.sharing, &mut sent);
+        if pending
+            .release(
+                &self.coordinator,
+                peer,
+                &self.world.views.sharing,
+                &mut sent,
+            )
+            .is_err()
+        {
+            self.refused_at_home("revoked");
+            return;
+        }
         for sink in sent.0 {
             self.world.service.apply(&sink, DIAGNOSTICS);
         }

@@ -62,7 +62,7 @@ pub fn save_point(journal: &mut impl Durable, task: &str, point: &str) -> Result
                     ..known
                 },
             )?;
-            orbist_trace::event!("recovery.point_saved", "task": task, "point": point);
+            orbist_trace::event!("recovery.point_saved", "task": task);
             Ok(())
         }
         None => Ok(()),
@@ -115,7 +115,7 @@ pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), R
     let start = service_starts(journal)?.len() - 1;
     match tracked(journal, task)? {
         Some(known) => {
-            let point = known.point.clone();
+            let has_point = known.point.is_some();
             keep(
                 journal,
                 &Interrupted {
@@ -127,7 +127,7 @@ pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), R
                 "recovery.dispatched",
                 "task": task,
                 "start": start,
-                "point": point,
+                "has_point": has_point,
             );
             Ok(())
         }

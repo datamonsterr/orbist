@@ -301,13 +301,13 @@ pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Res
     };
     let prior = prior.ok_or(Refusal::OutOfScope)?;
     check_destination(home, worker)?;
-    home.supersede(&prior, worker, next.clone(), &[])?;
+    home.supersede(&prior, worker, next, &[])?;
     orbist_trace::event!(
         "task.delegated",
         "task": task.0,
         "worker": worker.0,
         "kind": "move",
-        "attempt": next.attempt_id.0,
+        "attempt": latest + 1,
     );
     Ok(())
 }

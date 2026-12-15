@@ -12,10 +12,9 @@ use tokio::{
 
 use super::{Call, write};
 
-pub(super) const HANDSHAKE_SENTINEL: u32 = u32::MAX;
-pub(super) const HANDSHAKE_MAGIC: &[u8; 16] = b"orbist-trace-v1\0";
-pub(super) const HANDSHAKE_ACK: &[u8; 16] = b"orbist-trace-ok\0";
-pub(super) const FRAME_LIMIT: usize = 256 << 10;
+pub(super) use orbist_trace::HANDSHAKE_SENTINEL;
+use orbist_trace::{HANDSHAKE_ACK, HANDSHAKE_MAGIC};
+
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn loss(reason: &str, dropped: Option<u64>) -> Value {
@@ -32,15 +31,8 @@ fn loss(reason: &str, dropped: Option<u64>) -> Value {
 }
 
 async fn send(stream: &mut (impl AsyncWrite + Unpin), frame: &Value) -> io::Result<()> {
-    let fallback;
-    let payload = if serde_json::to_vec(frame).is_ok_and(|bytes| bytes.len() > FRAME_LIMIT) {
-        fallback = loss("frame_limit", None);
-        &fallback
-    } else {
-        frame
-    };
     timeout(IO_TIMEOUT, async {
-        write(stream, payload).await?;
+        write(stream, frame).await?;
         stream.flush().await
     })
     .await
@@ -105,8 +97,8 @@ mod tests {
         time::timeout,
     };
 
-    use super::{FRAME_LIMIT, HANDSHAKE_ACK, HANDSHAKE_MAGIC, HANDSHAKE_SENTINEL};
     use crate::local;
+    use orbist_trace::{FRAME_LIMIT, HANDSHAKE_ACK, HANDSHAKE_MAGIC, HANDSHAKE_SENTINEL};
 
     async fn read_until(
         stream: &mut (impl tokio::io::AsyncRead + Unpin),
@@ -125,8 +117,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn handshake_streams_ping_and_rejects_bad_magic() -> Result<(), Box<dyn std::error::Error>>
-    {
+    async fn handshake_rejects_bad_magic_streams_events_and_reports_lag()
+    -> Result<(), Box<dyn std::error::Error>> {
         let dir = tempfile::tempdir()?;
         let (_sender, _calls) = local::listen(dir.path(), None)?;
 
@@ -159,19 +151,6 @@ mod tests {
                 .await
                 .is_err()
         );
-        Ok(())
-    }
-
-    #[tokio::test]
-    async fn broadcast_lag_emits_trace_loss() -> Result<(), Box<dyn std::error::Error>> {
-        let dir = tempfile::tempdir()?;
-        let (_sender, _calls) = local::listen(dir.path(), None)?;
-        let mut stream = local::platform::connect(dir.path()).await?;
-        stream.write_u32(HANDSHAKE_SENTINEL).await?;
-        stream.write_all(HANDSHAKE_MAGIC).await?;
-        let mut ack = [0u8; HANDSHAKE_ACK.len()];
-        timeout(Duration::from_secs(2), stream.read_exact(&mut ack)).await??;
-        assert_eq!(ack, *HANDSHAKE_ACK);
         for index in 0..200u32 {
             orbist_trace::event!("local.trace.burst", "index": index);
         }

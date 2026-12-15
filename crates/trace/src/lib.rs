@@ -17,6 +17,11 @@ use serde::Serialize;
 pub use serde_json::{Value, json};
 use tokio::sync::broadcast;
 
+pub const HANDSHAKE_SENTINEL: u32 = u32::MAX;
+pub const HANDSHAKE_MAGIC: &[u8; 16] = b"orbist-trace-v1\0";
+pub const HANDSHAKE_ACK: &[u8; 16] = b"orbist-trace-ok\0";
+pub const FRAME_LIMIT: usize = 256 << 10;
+
 static TRACE: Mutex<Option<Trace>> = Mutex::new(None);
 static ENABLED: AtomicBool = AtomicBool::new(false);
 const LIMIT: u64 = 32 * 1024 * 1024;
@@ -31,7 +36,11 @@ pub fn enabled() -> bool {
 macro_rules! event {
     ($name:expr $(, $($fields:tt)*)?) => {{
         if $crate::enabled() {
-            $crate::record($name, $crate::json!({ $($($fields)*)? }));
+            $crate::record($name, $crate::json!({
+                "site": concat!(file!(), ":", line!()),
+                "thread": format!("{:?}", std::thread::current().id()),
+                $($($fields)*)?
+            }));
         }
     }};
 }
@@ -158,6 +167,7 @@ fn open(mode: &'static str, dir: &Path) -> io::Result<Guard> {
             "mode": privacy::text(mode), "pid": std::process::id(),
             "os": env::consts::OS, "arch": env::consts::ARCH,
             "version": env!("CARGO_PKG_VERSION"),
+            "parallelism": std::thread::available_parallelism().ok(),
         }),
     )?;
     drop(writeln!(

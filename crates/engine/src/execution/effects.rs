@@ -137,11 +137,11 @@ pub fn invoke(
 ) -> Result<String, EffectError> {
     let Committed { id, record } = committed;
     let Some(result) = service.invoke(&id, &record.operation) else {
-        orbist_trace::event!("effect.invoked", "effect": id, "succeeded": false);
+        orbist_trace::event!("effect.invoked", "effect": id, "success": false);
         return Err(EffectError::Held);
     };
     confirm(journal, &id, record, result.clone())?;
-    orbist_trace::event!("effect.invoked", "effect": id, "succeeded": true);
+    orbist_trace::event!("effect.invoked", "effect": id, "success": true);
     Ok(result)
 }
 

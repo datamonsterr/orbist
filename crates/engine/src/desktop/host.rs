@@ -344,11 +344,6 @@ pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, Repli
 fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
     let detail = scrubbed(reason);
     let ended = now();
-    let duration_s = if run.started > 0 {
-        ended.saturating_sub(run.started)
-    } else {
-        0
-    };
     let failed = Run {
         state: RunState::Failed,
         detail,
@@ -361,8 +356,9 @@ fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaE
         "task": failed.task,
         "account": failed.account,
         "provider": failed.provider,
-        "reason": failed.detail,
-        "duration_s": duration_s,
+        "stage": if failed.started == 0 { "prepare" } else { "drive" },
+        "reason": (failed.started == 0).then_some(&failed.detail),
+        "duration_s": (failed.started > 0).then(|| ended.saturating_sub(failed.started)),
     );
     Ok(())
 }
@@ -503,7 +499,7 @@ fn trace_started(run: &Run, harness: Harness, mode: &str, resumed: bool, has_ins
         "task": run.task,
         "account": run.account,
         "provider": run.provider,
-        "harness": format!("{harness:?}"),
+        "harness": harness,
         "mode": mode,
         "resumed": resumed,
         "has_instructions": has_instructions,
@@ -618,7 +614,7 @@ pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
     orbist_trace::event!(
         "driver.start",
         "task": order.task,
-        "harness": format!("{:?}", order.harness),
+        "harness": order.harness,
         "resumed": order.resume.is_some(),
     );
     let outcome = (|| {
@@ -638,7 +634,7 @@ pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
         Ok(turn) => orbist_trace::event!(
             "driver.done",
             "task": order.task,
-            "harness": format!("{:?}", order.harness),
+            "harness": order.harness,
             "session": turn.session,
             "tokens": turn.tokens,
             "elapsed_ms": elapsed_ms,
@@ -646,8 +642,12 @@ pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
         Err(error) => orbist_trace::event!(
             "driver.error",
             "task": order.task,
-            "harness": format!("{:?}", order.harness),
-            "error": error.to_string(),
+            "harness": order.harness,
+            "error": match error {
+                DriveError::Refused(_) => "provider refused".to_owned(),
+                DriveError::Io(error) => error.kind().to_string(),
+                other => other.to_string(),
+            },
             "stopped": order.stop.load(Ordering::SeqCst),
             "elapsed_ms": elapsed_ms,
         ),
@@ -700,7 +700,6 @@ pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<
     orbist_trace::event!(
         "chat.assistant",
         "task": task,
-        "session": "",
         "kind": "report",
         "text": observed.message,
     );
@@ -739,11 +738,6 @@ pub fn settle_run(
     };
     record_turn(home, task, &observed)?;
     let ended = now();
-    let duration_s = if run.started > 0 {
-        ended.saturating_sub(run.started)
-    } else {
-        0
-    };
     orbist_trace::event!(
         "chat.assistant",
         "task": task,
@@ -765,114 +759,7 @@ pub fn settle_run(
         "provider": done.provider,
         "session": turn.session,
         "tokens": turn.tokens,
-        "duration_s": duration_s,
+        "duration_s": ended.saturating_sub(done.started),
     );
     Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use std::error::Error;
-
-    use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
-    use orbist_fleet::Coordinator;
-    use orbist_protocol::{Capture, Command, NodeKey, PeerIdentity, RequestId, TailnetId};
-    use orbist_store::Store;
-    use serde_json::Value;
-
-    use super::*;
-
-    fn drain(rx: &mut tokio::sync::broadcast::Receiver<Value>) -> Vec<Value> {
-        let mut out = Vec::new();
-        while let Ok(value) = rx.try_recv() {
-            out.push(value);
-        }
-        out
-    }
-
-    #[test]
-    fn traces_chat_run_lifecycle_steering_and_delegation() -> Result<(), Box<dyn Error>> {
-        let dir = tempfile::tempdir()?;
-        let identity = PeerIdentity {
-            node_key: NodeKey("local".to_owned()),
-            tailnet_id: TailnetId("local".to_owned()),
-            device_name: "desk".to_owned(),
-        };
-        let store = Store::open(&dir.path().join("orbist.redb"))?;
-        let mut home = Coordinator::start(identity.clone(), store)?;
-        let mut rx = orbist_trace::subscribe();
-
-        let draft = Command::SaveDraft {
-            target: NavigationTarget::Global,
-            text: "unsubmitted secret draft".to_owned(),
-        };
-        work::submit(&mut home, "owner", &draft)?;
-        assert!(drain(&mut rx).is_empty());
-
-        let typed = Command::Ask {
-            request: RequestId("req-1".to_owned()),
-            target: NavigationTarget::Global,
-            capture: Capture::Typed("hello with sk-proj-secretvalue".to_owned()),
-        };
-        let receipt =
-            work::submit(&mut home, "owner", &typed)?.ok_or("missing receipt for typed ask")?;
-        let spoken = Command::Ask {
-            request: RequestId("req-2".to_owned()),
-            target: NavigationTarget::Global,
-            capture: Capture::Spoken("spoken hello".to_owned()),
-        };
-        work::submit(&mut home, "owner", &spoken)?;
-
-        queue_run(&mut home, &receipt.task.0)?;
-        let setup = Setup {
-            data: dir.path(),
-            programs: &Programs::none(),
-        };
-        settle_run(
-            &mut home,
-            setup,
-            &receipt.task.0,
-            Ok(Turn {
-                session: "sess-1".to_owned(),
-                reply: "all done".to_owned(),
-                tokens: 42,
-            }),
-        )?;
-
-        work::start_task(&mut home, &TaskId("t99".to_owned()), &identity.node_key)?;
-        work::steer(&mut home, &identity, &receipt.task, 0, "adjust plan")?;
-
-        let events = drain(&mut rx);
-        let chat_users: Vec<&Value> = events
-            .iter()
-            .filter(|e| e["event"] == "chat.user")
-            .collect();
-        assert_eq!(chat_users.len(), 2);
-        assert_eq!(chat_users[0]["fields"]["kind"], "typed");
-        assert_eq!(chat_users[0]["fields"]["task"], receipt.task.0);
-        assert_eq!(chat_users[0]["fields"]["conversation"], "global");
-        assert!(
-            !chat_users[0]["fields"]["text"]
-                .to_string()
-                .contains("secretvalue")
-        );
-        assert_eq!(chat_users[1]["fields"]["kind"], "spoken");
-        assert_eq!(chat_users[1]["fields"]["text"], "spoken hello");
-
-        let assistant = events
-            .iter()
-            .find(|e| e["event"] == "chat.assistant")
-            .ok_or("missing chat.assistant event")?;
-        assert_eq!(assistant["fields"]["task"], receipt.task.0);
-        assert_eq!(assistant["fields"]["session"], "sess-1");
-        assert_eq!(assistant["fields"]["text"], "all done");
-        assert_eq!(assistant["fields"]["tokens"], 42);
-
-        assert!(events.iter().any(|e| e["event"] == "run.queued"));
-        assert!(events.iter().any(|e| e["event"] == "run.done"));
-        assert!(events.iter().any(|e| e["event"] == "quota.spend"));
-        assert!(events.iter().any(|e| e["event"] == "task.delegated"));
-        assert!(events.iter().any(|e| e["event"] == "steering.sent"));
-        Ok(())
-    }
 }

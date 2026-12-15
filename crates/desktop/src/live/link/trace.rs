@@ -13,10 +13,7 @@ use std::{
 
 use serde_json::{Map, Value};
 
-const HANDSHAKE_SENTINEL: u32 = u32::MAX;
-const HANDSHAKE_MAGIC: &[u8; 16] = b"orbist-trace-v1\0";
-const HANDSHAKE_ACK: &[u8; 16] = b"orbist-trace-ok\0";
-const FRAME_LIMIT: usize = 256 << 10;
+use orbist_trace::{FRAME_LIMIT, HANDSHAKE_ACK, HANDSHAKE_MAGIC, HANDSHAKE_SENTINEL};
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(2);
 
 pub(super) struct Subscription {
@@ -55,37 +52,31 @@ pub(super) fn attach(socket: &Path) -> Option<Subscription> {
     if !orbist_trace::enabled() {
         return None;
     }
-    let stream = match handshake(socket) {
-        Ok(stream) => stream,
+    match connect(socket) {
+        Ok(link) => {
+            orbist_trace::event!("trace.link.attached");
+            Some(link)
+        }
         Err(error) => {
             orbist_trace::event!("trace.link.unsupported", "reason": error.to_string());
-            return None;
-        }
-    };
-    let control = match stream.try_clone() {
-        Ok(control) => control,
-        Err(error) => {
-            orbist_trace::event!("trace.link.disconnected", "reason": error.to_string());
-            return None;
-        }
-    };
-    let stop = Arc::new(AtomicBool::new(false));
-    let reader_stop = Arc::clone(&stop);
-    orbist_trace::event!("trace.link.attached");
-    match thread::Builder::new()
-        .name("orbist-trace-link".to_owned())
-        .spawn(move || read_loop(stream, reader_stop))
-    {
-        Ok(reader) => Some(Subscription {
-            stop,
-            stream: control,
-            reader: Some(reader),
-        }),
-        Err(error) => {
-            orbist_trace::event!("trace.link.disconnected", "reason": error.to_string());
             None
         }
     }
+}
+
+fn connect(socket: &Path) -> io::Result<Subscription> {
+    let stream = handshake(socket)?;
+    let control = stream.try_clone()?;
+    let stop = Arc::new(AtomicBool::new(false));
+    let reader_stop = Arc::clone(&stop);
+    let reader = thread::Builder::new()
+        .name("orbist-trace-link".to_owned())
+        .spawn(move || read_loop(stream, reader_stop))?;
+    Ok(Subscription {
+        stop,
+        stream: control,
+        reader: Some(reader),
+    })
 }
 
 fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
@@ -145,7 +136,10 @@ fn read_loop(mut stream: UnixStream, stop: Arc<AtomicBool>) {
             Err(error) => break error.to_string(),
         }
     };
-    orbist_trace::event!("trace.link.disconnected", "reason": reason);
+    drop(stream.shutdown(Shutdown::Both));
+    if !stop.load(Ordering::Acquire) {
+        orbist_trace::event!("trace.link.disconnected", "reason": reason);
+    }
 }
 
 #[cfg(test)]

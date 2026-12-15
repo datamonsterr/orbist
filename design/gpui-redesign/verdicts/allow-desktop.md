@@ -1,14 +1,13 @@
 # allow-desktop
 
 Verdict: pass
-Score: 88
+Score: 90
 Majors: 0
-Desktop tree: `c0b30f84094f8c1d06e226fe1b3c3b8a2a1d366e`
+Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
 
-Judged mainly against design.md Settings > Devices and the allow-desktop paragraph (fingerprint, Allow Alt+A, Refuse Alt+F in lava), and against sibling settings-devices. The board is worker-drawn.
+Judged against Set-AllowDesktop and design.md (fingerprint and requested role; Alt+A allows, Alt+F refuses in lava).
 
-1. "Desktops asking to connect" card, top of page: label in small caps, card with title "Desktop requesting Worker access" in Space Grotesk and the fingerprint in JetBrains Mono, so the role and fingerprint are both readable. Allow carries an Alt+A keycap, Refuse is lava with an Alt+F keycap, matching design.md. Severity: none.
-2. Same card: the board stacks title, fingerprint, Allow and Refuse in a centred column; the capture lays them out as a row with the actions right-aligned. This matches the row pattern of the update and first-mate cards in settings-devices and is the better fit; difference only. Severity: minor.
-3. Role is only inside the title ("Worker access"); there is no separate role label as the design text implies ("fingerprint and requested role"). Readable, so minor. Severity: minor.
-4. Page below the card matches settings-devices (tab column, Devices as the single accent tab, banners, topology, rows, connections, Tailscale). The frame ends at the STANDBY label because the page grew past 1700px; frame effect. Severity: minor.
-5. Tokens, hairlines, sentence case and no emoji are correct; both actions are readable without colour (labels and keycaps). Severity: none.
+1. "Desktops asking to connect" card: title in Space Grotesk, fingerprint in JetBrains Mono, Allow with Alt+A keycap, Refuse in lava with Alt+F keycap. Readable without colour. Severity: none.
+2. Card lays out title, fingerprint and actions as a row; the board stacks them centred. Consistent with the other cards on the page. Severity: minor.
+3. Role appears only inside the title ("Worker access"), no separate role label. Severity: minor.
+4. Rest of the page matches settings-devices including Personal cloud row, Health links and topology; the frame ends at the Tailscale heading because the page grew past 1700px. Severity: minor.

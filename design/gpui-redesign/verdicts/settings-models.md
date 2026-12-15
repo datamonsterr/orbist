@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 89
 Majors: 0
-Desktop tree: `c0b30f84094f8c1d06e226fe1b3c3b8a2a1d366e`
+Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
 
 Previous verdict re-checked: items 1-6 still present, all minor; none fixed or regressed. The state now also renders the unified System 1 & Decisions section (see settings-models-system1).
 

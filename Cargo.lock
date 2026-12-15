@@ -6300,6 +6300,7 @@ dependencies = [
  "getrandom 0.4.4",
  "orbist-cloud",
  "orbist-domain",
+ "orbist-remote",
  "orbist-system1",
  "serde",
  "serde_json",

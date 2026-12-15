@@ -19,12 +19,24 @@ use crate::{
     persisted::{self, Member, OfferRecord},
 };
 
+use orbist_protocol::workload::{Event, Order};
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Execution {
+    pub order: Order,
+    pub events: Vec<Event>,
+    pub stop_requested: bool,
+    pub parent_notified: bool,
+}
+
 const MOVED: &str = "moved";
 
 const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(15);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Assignment {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub execution: Option<Box<Execution>>,
     pub node: NodeKey,
     pub state: AttemptState,
     pub progress: Option<Progress>,
@@ -240,6 +252,7 @@ impl Coordinator {
                 self.drivers.insert(session.peer.node_key.clone(), reported);
                 Ok(self.next_for(session))
             }
+            Message::WorkPoll(_) | Message::WorkBatch(_) => Err(Refusal::OutOfScope),
             Message::ProgressReport { .. }
             | Message::Control(_)
             | Message::Challenge { .. }
@@ -410,6 +423,7 @@ impl Coordinator {
             None => Ok(vec![(
                 attempt,
                 Assignment {
+                    execution: None,
                     node: node.clone(),
                     state: AttemptState::Pending,
                     progress: None,
@@ -659,7 +673,9 @@ impl Coordinator {
         let stopped: Vec<AttemptRef> = self
             .unfinished(node)
             .filter(|(attempt, assignment)| {
-                assignment.state == AttemptState::Running && !heartbeat.running.contains(attempt)
+                assignment.execution.is_none()
+                    && assignment.state == AttemptState::Running
+                    && !heartbeat.running.contains(attempt)
             })
             .map(|(attempt, _)| attempt.clone())
             .collect();
@@ -807,7 +823,9 @@ impl Coordinator {
             .unfinished(&session.peer.node_key)
             .filter(|_| matched)
             .find(|(attempt, assignment)| {
-                assignment.state == AttemptState::Pending && !session.offered.contains(attempt)
+                assignment.execution.is_none()
+                    && assignment.state == AttemptState::Pending
+                    && !session.offered.contains(attempt)
             })
             .map(|(attempt, _)| attempt.clone());
         match pending {

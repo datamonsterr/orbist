@@ -11,6 +11,7 @@ mod pairing;
 mod phone;
 mod steering;
 mod version;
+pub mod workload;
 
 pub use command::{Capture, Command, Order, RequestId};
 pub use control::{ControlOrder, DEVICE_CONTROL, DeviceControl};

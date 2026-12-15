@@ -760,13 +760,8 @@ async fn coordinate<T: Transport>(
     offers: Vec<Offer>,
     replica: Option<Replicating<'_>>,
 ) -> Result<(), RunError> {
-    let Home {
-        mut coordinator,
-        batch,
-        directory,
-        agents,
-        mut standbys,
-    } = home;
+    let (mut coordinator, mut standbys) = (home.coordinator, home.standbys);
+    let (directory, agents) = (home.directory, home.agents);
     let mut pins = Vec::new();
     pin(transport, &mut standbys, &mut pins).await;
     coordinator.set_standbys(pins.clone());
@@ -776,7 +771,7 @@ async fn coordinate<T: Transport>(
         directory.to_owned(),
         agents.programs,
         agents.actions,
-        batch,
+        home.batch,
         (agents.open_cloud)(directory)?,
     )?;
     let (callers, mut calls) = local::listen(directory, service.views())?;
@@ -805,6 +800,7 @@ async fn coordinate<T: Transport>(
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
     let mut workers = Workers::default();
     loop {
+        let mut heartbeat = false;
         tokio::select! {
             accepted = &mut accepting => {
                 accepting.set(transport.accept());
@@ -842,6 +838,7 @@ async fn coordinate<T: Transport>(
             }
             Some(report) = reports.recv() => service.take(&mut coordinator, report),
             _ = beat.tick() => {
+                heartbeat = true;
                 if let Some(updater) = &agents.updater
                     && let Err(error) = updater.lead_workers(&mut coordinator, &mut workers)
                 {
@@ -857,6 +854,9 @@ async fn coordinate<T: Transport>(
             return Ok(());
         }
         service.advance(&mut coordinator);
+        if heartbeat {
+            beat.reset();
+        }
     }
 }
 

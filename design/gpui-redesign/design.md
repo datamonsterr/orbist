@@ -248,3 +248,13 @@ Each `.dc.html` file is one board in the canvas's Design Component format; `canv
 The files render inside the canvas editor, which serves the `support.js` they load; the canvas link above shows the original import. The new boards are static studies. Settings studies show the 760 px content column inside the existing Devices view.
 
 Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the English wording; `tests/i02_locales.rs` fails on view text that bypasses it.
+
+## Mobile (iOS & Android)
+
+Use the [interactive Mobile reference](mobile.html) alongside `canvas/Mobile-*.dc.html` (the `Mobile` page in `canvas.json`) and [I07](../../docs/product.md#i07) / [N10](../../docs/product.md#n10).
+
+- **Layout & chrome.** Keep the compact `Filter` circle + `Home / Tasks / Activity` pill (`44pt`/`48dp` targets). Show scope (`<home> · <project or All projects>`) and last contact directly beneath the pill without adding a dashboard or new navigation. Preserve native dark and light `PhoneTheme` palettes, 1px hairlines, one cyan accent, Space Grotesk, and JetBrains Mono. Wrap cleanly at 360dp, narrow landscape (`640×360` with software keyboard up), and large text (`1.35×`).
+- **Routes & Conversation reachability.** Open `PhoneConversationSheet` (`Everything | Cards`) from the last-turn strip **and** from a persistent Conversation entry on Home even when no prior turn exists (`lastTurn == nil`). In `Everything`, support searching loaded history with a `44pt` clear control, match count, empty state, and `Load earlier` paging.
+- **Cards as decision inbox.** In `Cards`, group `Needs your answer` first and `Answered & other` below, scoped to the active project filter. Tapping a card jumps to it on Home; never offer bulk approve.
+- **Drafts, offline & trust states.** Keep separate unsent drafts (text + photos) in memory per `(homeId, projectId | all)`. Offline queueing applies **only** to a previously trusted coordinator via an explicit opt-in toggle for **text asks only** (never approvals or photos). Show pending, uncertain-delivery, and refused items in Conversation with `Retry` and `Discard` (inline confirmation before discarding). When revoked or read-only, lock mutating controls with the reason and **never silently retarget** another home.
+- **Task record.** Show current state pill + latest update. Offer `Steer`, `Stop`, and `Continue` when supported; render unsupported actions as disabled with the exact reason in place.

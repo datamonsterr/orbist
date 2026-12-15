@@ -1,0 +1,803 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="dark light">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; font-src data:; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Orbist · Mobile interactive reference</title>
+<style>
+  :root {
+    --font: "Space Grotesk", system-ui, -apple-system, sans-serif;
+    --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+    --bg: #05070d; --panel: #0a0e18; --surface: #0f1424; --raised: #161c30;
+    --ink: #e9eef8; --sec: #98a4bd; --muted: #7a86a0;
+    --line: rgba(150, 180, 255, .2); --line-s: rgba(150, 180, 255, .3);
+    --accent: #7fdcff; --accent-dim: rgba(127, 220, 255, .14); --on-accent: #05070d;
+    --warn: #ffa257; --warn-dim: rgba(255, 162, 87, .14);
+    --danger: #ff6b52; --danger-dim: rgba(255, 107, 82, .14);
+    --captain: #b99aff;
+    --scale: 1;
+  }
+  [data-theme="light"] {
+    --bg: #eef1f7; --panel: #f7f9fc; --surface: #ffffff; --raised: #e7ecf5;
+    --ink: #151b2b; --sec: #4d5a75; --muted: #6c7891;
+    --line: rgba(30, 50, 90, .18); --line-s: rgba(30, 50, 90, .28);
+    --accent: #0e8fd0; --accent-dim: rgba(14, 143, 208, .12); --on-accent: #ffffff;
+    --warn: #d97a1f; --warn-dim: rgba(217, 122, 31, .12);
+    --danger: #cf4a2e; --danger-dim: rgba(207, 74, 46, .12);
+    --captain: #7254c9;
+  }
+  *, *::before, *::after { box-sizing: border-box; }
+  [hidden] { display: none !important; }
+  body {
+    margin: 0; min-height: 100vh; min-height: 100dvh;
+    background: #030509; color: #e9eef8; font: 14px/1.45 var(--font);
+    display: flex; flex-direction: column; align-items: center; padding: 14px 12px 24px; gap: 14px;
+  }
+  button, input { color: inherit; font: inherit; }
+  button { cursor: pointer; background: none; border: 0; padding: 0; }
+  button:disabled { cursor: default; opacity: .48; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+  /* Preview controls outside the phone */
+  .sim-bar {
+    width: min(100%, 760px); display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+    padding: 8px 12px; border-radius: 12px; border: 1px solid rgba(150, 180, 255, .2);
+    background: #0a0e18; font-size: 12px; color: #98a4bd;
+  }
+  .sim-bar a { color: #7fdcff; text-decoration: none; font-weight: 500; min-height: 36px; display: inline-flex; align-items: center; padding: 0 6px; }
+  .sim-bar a:hover { text-decoration: underline; }
+  .sim-group { display: inline-flex; border: 1px solid rgba(150, 180, 255, .2); border-radius: 8px; padding: 2px; gap: 2px; }
+  .sim-btn { min-height: 32px; padding: 0 9px; border-radius: 6px; font: 500 12px var(--font); color: #98a4bd; }
+  .sim-btn[aria-pressed="true"] { background: #161c30; color: #7fdcff; }
+
+  /* Phone viewport */
+  .phone-frame {
+    width: 360px; max-width: 100%; height: 760px; max-height: calc(100dvh - 88px);
+    background: var(--bg); color: var(--ink);
+    border: 1px solid var(--line-s); border-radius: 30px; overflow: hidden;
+    display: flex; flex-direction: column; position: relative;
+    font-size: calc(14px * var(--scale));
+    box-shadow: 0 24px 48px -24px rgba(0, 0, 0, .65);
+  }
+  .phone-frame.landscape { width: 640px; height: 360px; border-radius: 24px; }
+  .phone-frame.large { --scale: 1.28; }
+  @media (max-width: 420px) {
+    body { padding: 0; gap: 0; height: 100dvh; overflow: hidden; background: var(--bg); }
+    .sim-bar { border-radius: 0; border-inline: 0; border-top: 0; width: 100%; }
+    .phone-frame { width: 100%; flex: 1; min-height: 0; height: auto; max-height: none; border-radius: 0; border: 0; }
+  }
+
+  .i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; flex: 0 0 auto; }
+  .mono { font-family: var(--mono); font-size: calc(11.5px * var(--scale)); }
+  .muted { color: var(--muted); }
+  .sec { color: var(--sec); }
+
+  /* Compact top bar matching sample.png */
+  .topbar { padding: 10px 14px 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto; }
+  .circle-btn {
+    width: 44px; height: 44px; border-radius: 50%; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); display: inline-flex; align-items: center; justify-content: center; flex: 0 0 auto;
+  }
+  .circle-btn.active { border-color: var(--accent); color: var(--accent); background: var(--accent-dim); }
+  .pill {
+    height: 44px; padding: 3px; border-radius: 999px; border: 1px solid var(--line);
+    background: var(--panel); display: inline-flex; align-items: center; gap: 2px;
+  }
+  .pill-tab {
+    min-width: 48px; height: 38px; border-radius: 999px; display: inline-flex;
+    align-items: center; justify-content: center; color: var(--sec);
+  }
+  .pill-tab[aria-selected="true"] { background: var(--accent); color: var(--on-accent); }
+  .spacer-44 { width: 44px; height: 44px; flex: 0 0 auto; }
+
+  .scope-line {
+    padding: 0 16px 6px; display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    font: 400 calc(11.5px * var(--scale))/1.3 var(--mono); color: var(--sec); flex: 0 0 auto;
+  }
+  .scope-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); margin-right: 6px; vertical-align: middle; }
+  .scope-line.offline { color: var(--warn); }
+  .scope-line.offline .scope-dot { background: var(--warn); }
+  .scope-line.revoked { color: var(--danger); }
+  .scope-line.revoked .scope-dot { background: var(--danger); }
+
+  .main-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 6px 14px 10px; display: flex; flex-direction: column; gap: 10px; }
+
+  .banner {
+    padding: 10px 12px; border-radius: 12px; border: 1px solid var(--warn);
+    background: var(--warn-dim); display: flex; flex-direction: column; gap: 4px;
+    font-size: calc(12.5px * var(--scale));
+  }
+  .banner.danger { border-color: var(--danger); background: var(--danger-dim); }
+  .banner strong { font-weight: 600; color: var(--ink); }
+
+  .card {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 16px;
+    padding: 14px; display: flex; flex-direction: column; gap: 10px;
+  }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
+  .card-title { margin: 0; font-size: calc(16px * var(--scale)); font-weight: 600; line-height: 1.25; }
+  .min-btn { min-width: 44px; min-height: 44px; margin: -10px -10px 0 0; display: inline-flex; align-items: center; justify-content: center; color: var(--sec); }
+  .chip-btn {
+    min-height: 36px; padding: 4px 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font-size: calc(12.5px * var(--scale)); font-weight: 500; width: fit-content;
+  }
+  .choices { display: flex; flex-direction: column; gap: 8px; align-items: flex-end; }
+  .choice {
+    min-height: 44px; padding: 8px 14px; border-radius: 10px; border: 1px solid var(--line);
+    background: var(--panel); color: var(--ink); font-size: calc(13.5px * var(--scale)); font-weight: 500;
+    text-align: left; max-width: 100%;
+  }
+  .choice.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .inline-reply {
+    min-height: 44px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel);
+    padding: 4px 4px 4px 14px; display: flex; align-items: center; gap: 8px;
+  }
+  .inline-reply input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: calc(13px * var(--scale)); }
+  .pager { display: flex; align-items: center; justify-content: center; gap: 8px; font: 400 11.5px var(--mono); color: var(--sec); }
+  .pager-btn { min-width: 44px; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; border-radius: 8px; }
+  .badge { padding: 2px 7px; border-radius: 6px; background: var(--accent-dim); color: var(--accent); font: 500 10.5px var(--mono); }
+
+  .conv-reach {
+    min-height: 44px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--panel); display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    text-align: left; width: 100%; font-size: calc(12.5px * var(--scale)); color: var(--sec);
+  }
+  .conv-reach strong { color: var(--ink); font-weight: 500; display: block; }
+
+  .opt-in {
+    min-height: 48px; padding: 8px 12px; border-radius: 12px; border: 1px solid var(--line);
+    background: var(--panel); display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .switch {
+    width: 42px; height: 26px; border-radius: 999px; background: var(--raised); border: 1px solid var(--line);
+    padding: 3px; display: inline-flex; align-items: center; justify-content: flex-start; flex: 0 0 auto;
+  }
+  .switch[aria-checked="true"] { background: var(--accent); border-color: var(--accent); justify-content: flex-end; }
+  .switch::after { content: ""; width: 18px; height: 18px; border-radius: 50%; background: var(--ink); }
+  .switch[aria-checked="true"]::after { background: var(--on-accent); }
+
+  /* Composer */
+  .composer-wrap { padding: 6px 14px 12px; display: flex; flex-direction: column; gap: 6px; background: var(--bg); border-top: 1px solid var(--line); flex: 0 0 auto; }
+  .photo-chips { display: flex; gap: 6px; flex-wrap: wrap; }
+  .photo-chip {
+    min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--line);
+    background: var(--surface); display: inline-flex; align-items: center; gap: 6px; font: 400 11.5px var(--mono);
+  }
+  .composer {
+    min-height: 48px; border-radius: 24px; border: 1px solid var(--line-s); background: var(--surface);
+    padding: 3px 5px; display: flex; align-items: center; gap: 4px;
+  }
+  .comp-btn { width: 44px; height: 44px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; color: var(--sec); flex: 0 0 auto; }
+  .comp-input { flex: 1; min-width: 0; border: 0; background: none; outline: none; font-size: calc(13.5px * var(--scale)); padding: 6px 4px; }
+  .send-circle { width: 36px; height: 36px; border-radius: 50%; background: var(--raised); color: var(--sec); display: inline-flex; align-items: center; justify-content: center; }
+  .send-circle.ready { background: var(--accent); color: var(--on-accent); }
+  .send-circle.warn { background: var(--warn); color: #05070d; }
+
+  /* Tasks & Activity */
+  .sec-lbl { font: 500 10.5px var(--mono); letter-spacing: .09em; text-transform: uppercase; color: var(--muted); margin-top: 4px; }
+  .row-list { border: 1px solid var(--line); border-radius: 14px; background: var(--surface); overflow: hidden; }
+  .row-btn {
+    width: 100%; min-height: 52px; padding: 10px 14px; display: flex; align-items: center;
+    justify-content: space-between; gap: 10px; text-align: left;
+  }
+  .row-btn + .row-btn { border-top: 1px solid var(--line); }
+  .row-btn strong { display: block; font-weight: 500; font-size: calc(14px * var(--scale)); }
+  .row-btn small { display: block; font: 400 11.5px var(--mono); color: var(--muted); margin-top: 2px; }
+  .state-pill { padding: 3px 9px; border-radius: 999px; font: 500 11.5px var(--font); display: inline-flex; align-items: center; gap: 5px; background: var(--raised); color: var(--sec); }
+  .state-pill.accent { background: var(--accent-dim); color: var(--accent); }
+  .state-pill.warn { background: var(--warn-dim); color: var(--warn); }
+
+  /* Sheets (Filter, Conversation, Task Record) */
+  .scrim { position: absolute; inset: 0; background: rgba(5, 7, 13, .55); display: flex; flex-direction: column; justify-content: flex-end; z-index: 10; }
+  .sheet {
+    background: var(--panel); border-top: 1px solid var(--line-s); border-radius: 20px 20px 0 0;
+    max-height: 92%; display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sheet.full { height: 100%; max-height: 100%; border-radius: 0; border-top: 0; }
+  .grab { width: 36px; height: 4px; border-radius: 2px; background: var(--line-s); margin: 8px auto 2px; flex: 0 0 auto; }
+  .sheet-head { padding: 4px 16px 8px; display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto; }
+  .sheet-head h2 { margin: 0; font-size: calc(17px * var(--scale)); font-weight: 600; }
+  .done-btn { min-height: 44px; padding: 0 10px; display: inline-flex; align-items: center; color: var(--accent); font-weight: 500; }
+  .seg { margin: 0 16px 10px; padding: 3px; border-radius: 10px; border: 1px solid var(--line); background: var(--bg); display: grid; grid-template-columns: 1fr 1fr; gap: 3px; flex: 0 0 auto; }
+  .seg-btn { min-height: 38px; border-radius: 8px; font-weight: 500; color: var(--sec); }
+  .seg-btn[aria-selected="true"] { background: var(--raised); color: var(--ink); border: 1px solid var(--line); }
+
+  .search-wrap { padding: 0 16px 10px; border-bottom: 1px solid var(--line); display: flex; flex-direction: column; gap: 6px; flex: 0 0 auto; }
+  .search-box { min-height: 44px; padding: 0 4px 0 12px; border-radius: 10px; border: 1px solid var(--line-s); background: var(--surface); display: flex; align-items: center; gap: 8px; }
+  .search-box input { flex: 1; min-width: 0; border: 0; background: none; outline: none; }
+  .clear-btn { width: 44px; height: 44px; display: inline-flex; align-items: center; justify-content: center; color: var(--sec); font-size: 18px; }
+  .sheet-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 18px; display: flex; flex-direction: column; gap: 12px; }
+
+  .bubble-row { display: flex; justify-content: flex-end; }
+  .bubble { max-width: 86%; padding: 8px 12px; border-radius: 14px 14px 5px 14px; background: rgba(150, 180, 255, .14); }
+  [data-theme="light"] .bubble { background: rgba(30, 50, 90, .09); }
+  .mate-row { display: flex; gap: 8px; align-items: flex-start; }
+  .mate-dot { width: 16px; height: 16px; border-radius: 50%; border: 1.5px solid var(--accent); margin-top: 3px; flex: 0 0 auto; display: grid; place-items: center; }
+  .mate-dot::after { content: ""; width: 5px; height: 5px; border-radius: 50%; background: var(--accent); }
+  .btn { min-height: 44px; padding: 0 14px; border-radius: 10px; border: 1px solid var(--line); background: var(--surface); font-weight: 500; display: inline-flex; align-items: center; justify-content: center; }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+  .btn.danger { border-color: var(--danger); color: var(--danger); background: var(--danger-dim); }
+  .q-item { padding: 12px; border-radius: 14px; border: 1px solid var(--warn); background: var(--surface); display: flex; flex-direction: column; gap: 8px; }
+  .q-item.danger { border-color: var(--danger); }
+  .tabs { display: flex; gap: 16px; border-bottom: 1px solid var(--line); overflow-x: auto; flex: 0 0 auto; }
+  .tab { min-height: 44px; display: inline-flex; align-items: center; font-weight: 500; color: var(--sec); border-bottom: 2px solid transparent; white-space: nowrap; }
+  .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); }
+
+  /* Landscape adjustments */
+  .phone-frame.landscape .main-scroll { flex-direction: row; flex-wrap: wrap; align-items: flex-start; }
+  .phone-frame.landscape .card { flex: 1 1 280px; }
+</style>
+</head>
+<body>
+
+<div class="sim-bar" role="region" aria-label="Prototype controls">
+  <a href="orbist.html">← Desktop reference</a>
+  <div class="sim-group" role="group" aria-label="Theme">
+    <button class="sim-btn" id="theme-dark" aria-pressed="true" type="button">Dark</button>
+    <button class="sim-btn" id="theme-light" aria-pressed="false" type="button">Light</button>
+  </div>
+  <div class="sim-group" role="group" aria-label="Viewport">
+    <button class="sim-btn" id="vp-portrait" aria-pressed="true" type="button">360dp</button>
+    <button class="sim-btn" id="vp-landscape" aria-pressed="false" type="button">640×360</button>
+    <button class="sim-btn" id="vp-large" aria-pressed="false" type="button">Large text</button>
+  </div>
+  <div class="sim-group" role="group" aria-label="Connection state">
+    <button class="sim-btn" id="conn-online" aria-pressed="true" type="button">Connected</button>
+    <button class="sim-btn" id="conn-offline" aria-pressed="false" type="button">Offline (trusted)</button>
+    <button class="sim-btn" id="conn-revoked" aria-pressed="false" type="button">Revoked</button>
+  </div>
+</div>
+
+<main class="phone-frame" id="phone" aria-label="Orbist Mobile Prototype">
+  <header class="topbar">
+    <button class="circle-btn" id="open-filter" type="button" aria-label="Filter projects">
+      <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M7 12h10M10 17h4"/></svg>
+    </button>
+    <nav class="pill" role="tablist" aria-label="Workspace">
+      <button class="pill-tab" role="tab" id="tab-home" aria-selected="true" aria-label="Home" type="button">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>
+      </button>
+      <button class="pill-tab" role="tab" id="tab-tasks" aria-selected="false" aria-label="Tasks" type="button">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6l1 1 2-2M4 12l1 1 2-2M4 18l1 1 2-2"/></svg>
+      </button>
+      <button class="pill-tab" role="tab" id="tab-activity" aria-selected="false" aria-label="Activity" type="button">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h4l3-7 4 14 3-7h6"/></svg>
+      </button>
+    </nav>
+    <div class="spacer-44" aria-hidden="true"></div>
+  </header>
+
+  <div class="scope-line" id="scope-line">
+    <span id="scope-label"><span class="scope-dot"></span>Northstar · All projects</span>
+    <span id="contact-label">Connected 14:32</span>
+  </div>
+
+  <!-- HOME -->
+  <section class="main-scroll" id="view-home" aria-label="Home"></section>
+  <!-- TASKS -->
+  <section class="main-scroll" id="view-tasks" aria-label="Tasks" hidden></section>
+  <!-- ACTIVITY -->
+  <section class="main-scroll" id="view-activity" aria-label="Activity" hidden></section>
+
+  <!-- COMPOSER -->
+  <footer class="composer-wrap" id="composer-wrap">
+    <div class="photo-chips" id="photo-chips" hidden></div>
+    <form class="composer" id="composer-form">
+      <button class="comp-btn" id="attach-photo" type="button" aria-label="Attach photo">
+        <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg>
+      </button>
+      <input class="comp-input" id="composer-input" type="text" autocomplete="off" placeholder="Give your first mate a task" aria-label="Message first mate">
+      <button class="comp-btn" id="composer-send" type="submit" aria-label="Send message">
+        <span class="send-circle" id="send-circle">↑</span>
+      </button>
+    </form>
+  </footer>
+
+  <!-- FILTER SHEET -->
+  <div class="scrim" id="filter-scrim" hidden>
+    <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="filter-title">
+      <div class="grab" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <h2 id="filter-title">Filter</h2>
+        <button class="done-btn" id="close-filter" type="button">Done</button>
+      </div>
+      <div class="sheet-scroll" id="filter-body"></div>
+    </div>
+  </div>
+
+  <!-- CONVERSATION SHEET -->
+  <div class="scrim" id="conv-scrim" hidden>
+    <div class="sheet full" role="dialog" aria-modal="true" aria-labelledby="conv-title">
+      <div class="grab" aria-hidden="true"></div>
+      <div class="sheet-head">
+        <h2 id="conv-title">Conversation</h2>
+        <button class="done-btn" id="close-conv" type="button">Done</button>
+      </div>
+      <div class="seg" role="tablist" aria-label="Conversation view">
+        <button class="seg-btn" id="seg-everything" role="tab" aria-selected="true" type="button">Everything</button>
+        <button class="seg-btn" id="seg-cards" role="tab" aria-selected="false" type="button">Cards</button>
+      </div>
+      <div class="search-wrap" id="conv-search-wrap">
+        <div class="search-box">
+          <svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+          <input id="conv-search" type="search" placeholder="Search loaded history" aria-label="Search loaded history">
+          <button class="clear-btn" id="clear-search" type="button" aria-label="Clear search" hidden>×</button>
+        </div>
+        <div class="mono muted" style="display:flex;justify-content:space-between">
+          <span id="search-count"></span>
+          <span id="search-scope"></span>
+        </div>
+      </div>
+      <div class="sheet-scroll" id="conv-body"></div>
+    </div>
+  </div>
+
+  <!-- TASK RECORD SHEET -->
+  <div class="scrim" id="record-scrim" hidden>
+    <div class="sheet full" role="dialog" aria-modal="true" aria-labelledby="record-title">
+      <div class="sheet-head" style="border-bottom:1px solid var(--line);padding-top:8px">
+        <button class="done-btn" id="close-record" type="button" style="padding-left:0">‹ Tasks</button>
+        <span class="mono muted" id="record-project"></span>
+      </div>
+      <div class="sheet-scroll" id="record-body"></div>
+      <div class="composer-wrap" id="record-foot"></div>
+    </div>
+  </div>
+</main>
+
+<script>
+(() => {
+  const $ = id => document.getElementById(id);
+
+  const state = {
+    theme: "dark",
+    vp: "portrait",
+    conn: "online", // online | offline | revoked
+    tab: "home",    // home | tasks | activity
+    homeId: "northstar",
+    projectId: null, // null = All projects
+    cardIndex: 0,
+    offlineOptIn: true,
+    convMode: "everything",
+    convSearch: "",
+    loadedPages: 1,
+    openTaskId: null,
+    recordTab: "info",
+    confirmDiscardId: null,
+    // Separate unsent drafts across (homeId, projectId) including photos in memory
+    drafts: {
+      "northstar:moonrise": { text: "Check header contrast in light mode", photos: ["IMG_0412.jpg"] }
+    },
+    homes: [
+      { id: "northstar", name: "Northstar", lastContact: "14:32", offlineAt: "14:18", v: 16 },
+      { id: "beacon", name: "Beacon", lastContact: "13:05", offlineAt: "13:05", v: 15 }
+    ],
+    projects: [
+      { id: "moonrise", name: "Moonrise", home: "northstar", waiting: 2, working: 1, idle: 2 },
+      { id: "starchart", name: "Star chart", home: "northstar", waiting: 0, working: 1, idle: 2 }
+    ],
+    cards: [
+      {
+        id: "c1", key: "ORB-24", project: "moonrise", home: "northstar", kind: "decision",
+        title: "Pick the photo for the garden club’s home page",
+        body: "The crew made the home page with two photos. Which one should lead it?",
+        choices: ["Use the vegetable beds", "Use the sunflowers"], chosen: null, time: "14:28"
+      },
+      {
+        id: "c2", key: "ORB-27", project: "moonrise", home: "northstar", kind: "attention",
+        title: "Approve SSH host key for worker Lumen",
+        body: "SHA256:9xK4m2... Verify the fingerprint on Northstar before approving.",
+        choices: ["Decline", "Approve host key"], chosen: null, time: "14:30"
+      },
+      {
+        id: "c3", key: "SC-12", project: "starchart", home: "northstar", kind: "note",
+        title: "Exported 14 of 18 constellation paths",
+        body: "Paused cleanly at checkpoint 2.",
+        choices: ["Acknowledge"], chosen: "Apply", time: "11:40"
+      }
+    ],
+    rounds: [
+      { id: "r1", home: "northstar", project: "moonrise", page: 1, time: "14:12", you: "Use the sunflowers for the header", mate: "Updated the garden club hero to lead with sunflowers and queued the contrast check." },
+      { id: "r2", home: "northstar", project: "moonrise", page: 1, time: "14:28", cardId: "c1", you: "Show me both photos side by side", mate: "Added both options to ORB-24." },
+      { id: "r0", home: "northstar", project: "moonrise", page: 2, time: "Yesterday", you: "Keep hairlines at 1px across dark and light", mate: "Locked 1px hairlines in PhoneTheme." }
+    ],
+    pending: [
+      { id: "q1", home: "northstar", project: "moonrise", status: "queued", time: "14:35", text: "Run contrast check on light tokens", note: "Waiting for Northstar to reconnect." },
+      { id: "q2", home: "northstar", project: null, status: "uncertain", time: "14:21", text: "Pause Star chart nightly build", note: "Connection dropped mid-send. Check history before retrying." },
+      { id: "q3", home: "northstar", project: "moonrise", status: "refused", time: "14:19", text: "Add backup target to Moonrise", note: "Refused: stale lease. Re-pair or discard." }
+    ],
+    tasks: [
+      { id: "t1", key: "ORB-24", home: "northstar", project: "moonrise", state: "working", agent: "Claude", title: "Garden club hero photo & contrast pass", update: "Finished light-theme contrast check on PhoneTheme; waiting for your sunflower pick.", checkpoint: "Step 3 of 4", steerSupported: true, stopSupported: true, continueSupported: false },
+      { id: "t2", key: "ORB-27", home: "northstar", project: "moonrise", state: "asking", agent: "Codex", title: "Approve SSH host key for worker Lumen", update: "Waiting for host key fingerprint confirmation.", checkpoint: "Step 1 of 3", steerSupported: true, stopSupported: true, continueSupported: false },
+      { id: "t3", key: "SC-12", home: "northstar", project: "starchart", state: "stopped", agent: "Codex", title: "Export constellation SVG labels", update: "Paused after generating 14 of 18 constellation paths.", checkpoint: "Checkpoint 2", steerSupported: false, steerReason: "Home v15 does not support mid-turn steering.", stopSupported: false, continueSupported: true }
+    ]
+  };
+
+  const draftKey = () => `${state.homeId}:${state.projectId || "all"}`;
+  const getDraft = () => state.drafts[draftKey()] || { text: "", photos: [] };
+  const setDraft = (patch) => {
+    const cur = getDraft();
+    state.drafts[draftKey()] = { ...cur, ...patch };
+  };
+
+  const scopedCards = () => state.cards.filter(c => c.home === state.homeId && (!state.projectId || c.project === state.projectId));
+  const waitingCards = () => scopedCards().filter(c => !c.chosen);
+  const scopedRounds = () => state.rounds.filter(r => r.home === state.homeId && r.page <= state.loadedPages && (!state.projectId || r.project === state.projectId));
+
+  function render() {
+    const phone = $("phone");
+    phone.dataset.theme = state.theme;
+    phone.classList.toggle("landscape", state.vp === "landscape");
+    phone.classList.toggle("large", state.vp === "large");
+
+    const home = state.homes.find(h => h.id === state.homeId);
+    const proj = state.projects.find(p => p.id === state.projectId);
+    $("open-filter").classList.toggle("active", !!state.projectId);
+    $("scope-label").innerHTML = `<span class="scope-dot"></span>${home.name} · ${proj ? proj.name : "All projects"}${state.conn === "revoked" ? " · Revoked" : ""}`;
+    $("contact-label").textContent = state.conn === "online" ? `Connected ${home.lastContact}` : `Last contact ${home.offlineAt}`;
+    $("scope-line").className = `scope-line ${state.conn === "online" ? "" : state.conn}`;
+
+    ["home", "tasks", "activity"].forEach(t => {
+      $(`tab-${t}`).setAttribute("aria-selected", String(state.tab === t));
+      $(`view-${t}`).hidden = state.tab !== t;
+    });
+
+    renderHome();
+    renderTasks();
+    renderActivity();
+    renderComposer();
+  }
+
+  function renderHome() {
+    const el = $("view-home");
+    const waiting = waitingCards();
+    if (state.cardIndex >= waiting.length) state.cardIndex = 0;
+    const card = waiting[state.cardIndex];
+    const rounds = scopedRounds();
+
+    let html = "";
+    if (state.conn === "offline") {
+      html += `<div class="banner"><strong>${state.homes.find(h=>h.id===state.homeId).name} is out of reach</strong><span class="sec">Cached history is readable. Decisions and photos stay disabled until reconnect.</span></div>`;
+    } else if (state.conn === "revoked") {
+      html += `<div class="banner danger"><strong>Access revoked · Read-only</strong><span class="sec">This phone’s grant was revoked. Cached history stays readable. Orbist will not retarget another home.</span></div>`;
+    }
+
+    if (card) {
+      html += `<article class="card" aria-label="Decision card">
+        <div class="card-head">
+          <h2 class="card-title">${card.title}</h2>
+          <button class="min-btn" type="button" data-action="minimize" aria-label="Put card aside">—</button>
+        </div>
+        <button class="chip-btn" type="button" data-open-task="${card.key}">Point at · ${card.key}</button>
+        <p class="sec" style="margin:0">${card.body}</p>
+        <div class="choices">
+          ${card.choices.map((ch, i) => `<button class="choice ${i === card.choices.length - 1 ? "primary" : ""}" type="button" data-choose="${card.id}:${i}" ${state.conn !== "online" ? "disabled" : ""}>${ch}</button>`).join("")}
+        </div>
+        ${state.conn === "offline" ? `<div class="mono muted">Unavailable offline: decisions never queue.</div>` : ""}
+      </article>
+      <div class="pager">
+        <button class="pager-btn" type="button" data-page="-1" aria-label="Previous card">‹</button>
+        <span>${state.cardIndex + 1} of ${waiting.length}</span>
+        <button class="pager-btn" type="button" data-page="1" aria-label="Next card">›</button>
+        <span class="badge">${waiting.length} NEW</span>
+      </div>`;
+    } else {
+      html += `<div class="card"><h2 class="card-title">All caught up</h2><p class="sec" style="margin:0">No cards waiting in ${state.projectId ? state.projects.find(p=>p.id===state.projectId).name : "this scope"}.</p></div>`;
+    }
+
+    // Reachable Conversation even without prior turn!
+    const last = rounds[0];
+    html += `<button class="conv-reach" id="open-conv-btn" type="button">
+      <span><strong>Conversation</strong>${last ? `Last turn · ${last.time}: ${last.you}` : "No turns in this scope yet · Search & Cards"}</span>
+      <span style="color:var(--accent);font-weight:500">Open ›</span>
+    </button>`;
+
+    if (state.conn === "offline") {
+      html += `<div class="opt-in">
+        <div><strong style="display:block">Queue text asks while offline</strong><span class="sec" style="font-size:12px">Previously trusted ${state.homes.find(h=>h.id===state.homeId).name} only</span></div>
+        <button class="switch" id="toggle-offline-optin" type="button" role="switch" aria-checked="${state.offlineOptIn}" aria-label="Queue text asks while offline"></button>
+      </div>`;
+    }
+
+    el.innerHTML = html;
+    el.querySelectorAll("[data-choose]").forEach(b => b.onclick = () => {
+      const [cid, idx] = b.dataset.choose.split(":");
+      const c = state.cards.find(x => x.id === cid);
+      if (c) c.chosen = c.choices[Number(idx)];
+      render();
+    });
+    el.querySelectorAll("[data-page]").forEach(b => b.onclick = () => {
+      if (!waiting.length) return;
+      state.cardIndex = (state.cardIndex + Number(b.dataset.page) + waiting.length) % waiting.length;
+      render();
+    });
+    el.querySelectorAll("[data-open-task]").forEach(b => b.onclick = () => {
+      const t = state.tasks.find(x => x.key === b.dataset.openTask);
+      if (t) openRecord(t.id);
+    });
+    $("open-conv-btn").onclick = () => openConv("everything");
+    const sw = $("toggle-offline-optin");
+    if (sw) sw.onclick = () => { state.offlineOptIn = !state.offlineOptIn; render(); };
+  }
+
+  function renderComposer() {
+    const draft = getDraft();
+    const input = $("composer-input");
+    if (input.value !== draft.text) input.value = draft.text;
+    const locked = state.conn === "revoked" || (state.conn === "offline" && !state.offlineOptIn);
+    input.disabled = locked;
+    input.placeholder = state.conn === "revoked" ? "Composer locked · device revoked"
+      : (state.conn === "offline" && !state.offlineOptIn) ? "Offline · enable queue above to send text"
+      : state.conn === "offline" ? "Queue a text ask for reconnect…"
+      : "Give your first mate a task";
+    $("attach-photo").disabled = state.conn !== "online";
+    const sendReady = !locked && (draft.text.trim().length > 0 || (state.conn === "online" && draft.photos.length > 0));
+    $("composer-send").disabled = !sendReady;
+    const circle = $("send-circle");
+    circle.className = `send-circle ${sendReady ? (state.conn === "offline" ? "warn" : "ready") : ""}`;
+
+    const chips = $("photo-chips");
+    chips.hidden = draft.photos.length === 0;
+    chips.innerHTML = draft.photos.map((p, i) => `<button class="photo-chip" type="button" data-rm-photo="${i}" aria-label="Remove ${p}">${p} ×</button>`).join("");
+    chips.querySelectorAll("[data-rm-photo]").forEach(b => b.onclick = () => {
+      const next = [...draft.photos];
+      next.splice(Number(b.dataset.rmPhoto), 1);
+      setDraft({ photos: next });
+      renderComposer();
+    });
+  }
+
+  function renderTasks() {
+    const el = $("view-tasks");
+    const list = state.tasks.filter(t => t.home === state.homeId && (!state.projectId || t.project === state.projectId));
+    el.innerHTML = `<div class="sec-lbl">Tasks · ${list.length}</div>
+      <div class="row-list">${list.map(t => `<button class="row-btn" type="button" data-task="${t.id}">
+        <div><strong>${t.title}</strong><small>${t.key} · ${t.agent} · ${t.checkpoint}</small></div>
+        <span class="state-pill ${t.state === "asking" ? "accent" : t.state === "working" ? "warn" : ""}">${t.state}</span>
+      </button>`).join("")}</div>`;
+    el.querySelectorAll("[data-task]").forEach(b => b.onclick = () => openRecord(b.dataset.task));
+  }
+
+  function renderActivity() {
+    const el = $("view-activity");
+    el.innerHTML = `<div class="sec-lbl">Recent activity</div>
+      <div class="row-list">
+        <div class="row-btn"><div><strong>Contrast audit passed</strong><small>ORB-24 · Moonrise</small></div><span class="mono muted">14:31</span></div>
+        <div class="row-btn"><div><strong style="color:var(--captain)">You chose: Apply</strong><small>SC-12 · Star chart</small></div><span class="mono muted">11:40</span></div>
+      </div>`;
+  }
+
+  function openFilter() {
+    const body = $("filter-body");
+    const projRows = [
+      { id: null, name: "All projects", meta: "2 waiting · 2 working · 4 idle" },
+      ...state.projects.filter(p => p.home === state.homeId).map(p => ({ id: p.id, name: p.name, meta: `${p.waiting} waiting · ${p.working} working · ${p.idle} idle` }))
+    ];
+    body.innerHTML = `<div class="sec-lbl">Project</div>
+      <div class="row-list">${projRows.map(r => {
+        const d = state.drafts[`${state.homeId}:${r.id || "all"}`];
+        const hasDraft = d && (d.text || d.photos.length);
+        return `<button class="row-btn" type="button" data-pick-proj="${r.id || ""}">
+          <div><strong>${r.name}</strong><small>${r.meta}${hasDraft ? " · draft saved" : ""}</small></div>
+          ${state.projectId === r.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
+        </button>`;
+      }).join("")}</div>
+      <div class="sec-lbl">Paired home</div>
+      <div class="row-list">${state.homes.map(h => `<button class="row-btn" type="button" data-pick-home="${h.id}">
+        <div><strong>${h.name}</strong><small>Last contact ${h.lastContact} · separate draft memory</small></div>
+        ${state.homeId === h.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
+      </button>`).join("")}</div>`;
+    body.querySelectorAll("[data-pick-proj]").forEach(b => b.onclick = () => {
+      state.projectId = b.dataset.pickProj || null;
+      $("filter-scrim").hidden = true;
+      render();
+    });
+    body.querySelectorAll("[data-pick-home]").forEach(b => b.onclick = () => {
+      state.homeId = b.dataset.pickHome;
+      state.projectId = null;
+      $("filter-scrim").hidden = true;
+      render();
+    });
+    $("filter-scrim").hidden = false;
+  }
+
+  function openConv(mode) {
+    state.convMode = mode;
+    $("conv-scrim").hidden = false;
+    renderConv();
+  }
+
+  function renderConv() {
+    $("seg-everything").setAttribute("aria-selected", String(state.convMode === "everything"));
+    $("seg-cards").setAttribute("aria-selected", String(state.convMode === "cards"));
+    $("conv-search-wrap").hidden = state.convMode !== "everything";
+    const body = $("conv-body");
+    const scopeName = state.projectId ? state.projects.find(p => p.id === state.projectId).name : "All projects";
+
+    if (state.convMode === "cards") {
+      const waiting = waitingCards();
+      const answered = scopedCards().filter(c => c.chosen);
+      body.innerHTML = `<div class="sec" style="font-size:12px">Scoped to <strong>${scopeName}</strong>. Decisions open individually on Home. No bulk approve.</div>
+        <div class="sec-lbl">Needs your answer · ${waiting.length}</div>
+        ${waiting.map(c => `<button class="row-btn" style="border:1px solid var(--line);border-radius:12px;background:var(--surface)" type="button" data-jump="${c.id}">
+          <div><strong>${c.title}</strong><small>${c.key} · Jump to card ›</small></div>
+          <span class="state-pill accent">${c.kind}</span>
+        </button>`).join("") || `<div class="muted">No decisions waiting.</div>`}
+        <div class="sec-lbl">Answered &amp; other · ${answered.length}</div>
+        ${answered.map(c => `<div class="row-btn" style="border:1px solid var(--line);border-radius:12px;background:var(--surface)">
+          <div><strong>${c.title}</strong><small>${c.key} · You chose: ${c.chosen}</small></div>
+          <span class="state-pill">Done</span>
+        </div>`).join("")}`;
+      body.querySelectorAll("[data-jump]").forEach(b => b.onclick = () => {
+        const idx = waiting.findIndex(c => c.id === b.dataset.jump);
+        if (idx >= 0) state.cardIndex = idx;
+        $("conv-scrim").hidden = true;
+        state.tab = "home";
+        render();
+      });
+      return;
+    }
+
+    const q = state.convSearch.trim().toLowerCase();
+    $("clear-search").hidden = !q;
+    const allLoaded = scopedRounds();
+    const matched = q ? allLoaded.filter(r => r.you.toLowerCase().includes(q) || r.mate.toLowerCase().includes(q)) : allLoaded;
+    $("search-count").textContent = q ? `${matched.length} match${matched.length === 1 ? "" : "es"} in ${allLoaded.length} loaded` : `${allLoaded.length} loaded`;
+    $("search-scope").textContent = scopeName;
+
+    let html = "";
+    if (state.loadedPages < 2) {
+      html += `<button class="btn" id="load-earlier" type="button">Load earlier</button>`;
+    }
+    if (!matched.length) {
+      html += `<div style="text-align:center;padding:24px 8px"><strong>No matches in loaded history</strong><p class="sec">Try loading earlier rounds or clearing search.</p></div>`;
+    } else {
+      html += matched.slice().reverse().map(r => `<div class="mono muted" style="text-align:center">${r.time}</div>
+        <div class="bubble-row"><div class="bubble">${r.you}</div></div>
+        <div class="mate-row"><span class="mate-dot"></span><span>${r.mate}</span></div>`).join("");
+    }
+
+    const pend = state.pending.filter(p => p.home === state.homeId && (!state.projectId || p.project === state.projectId));
+    if (pend.length) {
+      html += `<div class="sec-lbl">Pending &amp; failed asks · ${pend.length}</div>`;
+      html += pend.map(p => `<div class="q-item ${p.status === "refused" ? "danger" : ""}">
+        <div class="mono" style="display:flex;justify-content:space-between;color:${p.status === "refused" ? "var(--danger)" : "var(--warn)"}">
+          <span>${p.status.toUpperCase()}</span><span>${p.time}</span>
+        </div>
+        <div>${p.text}</div>
+        <div class="sec" style="font-size:12px">${p.note}</div>
+        ${state.confirmDiscardId === p.id ? `<div style="display:flex;gap:8px;justify-content:flex-end;align-items:center">
+          <span style="font-size:12px;margin-right:auto">Discard this ask?</span>
+          <button class="btn" type="button" data-keep>Keep</button>
+          <button class="btn danger" type="button" data-confirm-discard="${p.id}">Discard</button>
+        </div>` : `<div style="display:flex;gap:8px;justify-content:flex-end">
+          <button class="btn" type="button" data-retry="${p.id}" ${state.conn !== "online" ? "disabled" : ""}>Retry</button>
+          <button class="btn danger" type="button" data-ask-discard="${p.id}">Discard</button>
+        </div>`}
+      </div>`).join("");
+    }
+    body.innerHTML = html;
+
+    const le = $("load-earlier");
+    if (le) le.onclick = () => { state.loadedPages = 2; renderConv(); };
+    body.querySelectorAll("[data-ask-discard]").forEach(b => b.onclick = () => { state.confirmDiscardId = b.dataset.askDiscard; renderConv(); });
+    body.querySelectorAll("[data-keep]").forEach(b => b.onclick = () => { state.confirmDiscardId = null; renderConv(); });
+    body.querySelectorAll("[data-confirm-discard]").forEach(b => b.onclick = () => {
+      state.pending = state.pending.filter(x => x.id !== b.dataset.confirmDiscard);
+      state.confirmDiscardId = null;
+      renderConv();
+    });
+    body.querySelectorAll("[data-retry]").forEach(b => b.onclick = () => {
+      const item = state.pending.find(x => x.id === b.dataset.retry);
+      if (!item) return;
+      state.rounds.unshift({ id: `r-${Date.now()}`, home: state.homeId, project: item.project || "moonrise", page: 1, time: "Now", you: item.text, mate: "Received after reconnect." });
+      state.pending = state.pending.filter(x => x.id !== item.id);
+      renderConv();
+      renderHome();
+    });
+  }
+
+  function openRecord(id) {
+    state.openTaskId = id;
+    $("record-scrim").hidden = false;
+    renderRecord();
+  }
+
+  function renderRecord() {
+    const t = state.tasks.find(x => x.id === state.openTaskId);
+    if (!t) return;
+    $("record-project").textContent = state.projects.find(p => p.id === t.project).name;
+    $("record-body").innerHTML = `
+      <div style="display:flex;gap:8px;align-items:center">
+        <span class="state-pill ${t.state === "asking" ? "accent" : t.state === "working" ? "warn" : ""}">${t.state}</span>
+        <span class="mono muted">${t.key} · ${t.agent}</span>
+      </div>
+      <h2 style="margin:0;font-size:19px">${t.title}</h2>
+      <div class="tabs" role="tablist">
+        ${["info", "timeline", "cards", "crewmate"].map(tb => `<button class="tab" role="tab" aria-selected="${state.recordTab === tb}" data-rtab="${tb}" type="button">${tb[0].toUpperCase() + tb.slice(1)}</button>`).join("")}
+      </div>
+      <div class="card">
+        <span class="mono muted">LATEST UPDATE</span>
+        <div>${t.update}</div>
+      </div>
+      ${!t.steerSupported ? `<div class="banner"><strong>Unsupported on this peer</strong><span>${t.steerReason}</span></div>` : ""}
+    `;
+    $("record-body").querySelectorAll("[data-rtab]").forEach(b => b.onclick = () => { state.recordTab = b.dataset.rtab; renderRecord(); });
+
+    const offlineOrRevoked = state.conn !== "online";
+    $("record-foot").innerHTML = `<div style="display:flex;gap:8px;justify-content:space-between;flex-wrap:wrap">
+      ${t.stopSupported ? `<button class="btn danger" id="rec-stop" type="button" ${offlineOrRevoked ? "disabled" : ""}>Stop</button>` : ""}
+      ${t.continueSupported ? `<button class="btn primary" id="rec-cont" type="button" ${offlineOrRevoked ? "disabled" : ""}>Continue</button>` : ""}
+      <button class="btn" id="rec-steer" type="button" ${(!t.steerSupported || offlineOrRevoked) ? "disabled" : ""}>Steer</button>
+    </div>
+    ${offlineOrRevoked ? `<div class="mono muted">Task actions disabled while ${state.conn}.</div>` : (!t.steerSupported ? `<div class="mono muted">${t.steerReason}</div>` : "")}`;
+
+    const stopBtn = $("rec-stop");
+    if (stopBtn) stopBtn.onclick = () => { t.state = "stopped"; t.stopSupported = false; t.continueSupported = true; renderRecord(); renderTasks(); };
+    const contBtn = $("rec-cont");
+    if (contBtn) contBtn.onclick = () => { t.state = "working"; t.stopSupported = true; t.continueSupported = false; renderRecord(); renderTasks(); };
+  }
+
+  // Event wiring
+  $("theme-dark").onclick = () => { state.theme = "dark"; $("theme-dark").setAttribute("aria-pressed", "true"); $("theme-light").setAttribute("aria-pressed", "false"); render(); };
+  $("theme-light").onclick = () => { state.theme = "light"; $("theme-light").setAttribute("aria-pressed", "true"); $("theme-dark").setAttribute("aria-pressed", "false"); render(); };
+  [["portrait", "vp-portrait"], ["landscape", "vp-landscape"], ["large", "vp-large"]].forEach(([v, id]) => {
+    $(id).onclick = () => {
+      state.vp = v;
+      ["vp-portrait", "vp-landscape", "vp-large"].forEach(x => $(x).setAttribute("aria-pressed", String(x === id)));
+      render();
+    };
+  });
+  [["online", "conn-online"], ["offline", "conn-offline"], ["revoked", "conn-revoked"]].forEach(([c, id]) => {
+    $(id).onclick = () => {
+      state.conn = c;
+      ["conn-online", "conn-offline", "conn-revoked"].forEach(x => $(x).setAttribute("aria-pressed", String(x === id)));
+      render();
+    };
+  });
+
+  ["home", "tasks", "activity"].forEach(t => $(`tab-${t}`).onclick = () => { state.tab = t; render(); });
+  $("open-filter").onclick = openFilter;
+  $("close-filter").onclick = () => { $("filter-scrim").hidden = true; };
+  $("close-conv").onclick = () => { $("conv-scrim").hidden = true; };
+  $("close-record").onclick = () => { $("record-scrim").hidden = true; };
+  $("seg-everything").onclick = () => { state.convMode = "everything"; renderConv(); };
+  $("seg-cards").onclick = () => { state.convMode = "cards"; renderConv(); };
+  $("conv-search").oninput = e => { state.convSearch = e.target.value; renderConv(); };
+  $("clear-search").onclick = () => { state.convSearch = ""; $("conv-search").value = ""; renderConv(); };
+
+  $("composer-input").oninput = e => { setDraft({ text: e.target.value }); renderComposer(); };
+  $("attach-photo").onclick = () => {
+    const d = getDraft();
+    setDraft({ photos: [...d.photos, `IMG_0${413 + d.photos.length}.jpg`] });
+    renderComposer();
+  };
+  $("composer-form").onsubmit = e => {
+    e.preventDefault();
+    const d = getDraft();
+    const text = d.text.trim();
+    if (!text && !d.photos.length) return;
+    if (state.conn === "offline" && state.offlineOptIn && text) {
+      state.pending.unshift({ id: `q-${Date.now()}`, home: state.homeId, project: state.projectId, status: "queued", time: "Now", text, note: "Queued offline · waiting for reconnect." });
+    } else if (state.conn === "online") {
+      state.rounds.unshift({ id: `r-${Date.now()}`, home: state.homeId, project: state.projectId || "moonrise", page: 1, time: "Now", you: text || "(photo)", mate: "Working on that now." });
+    }
+    setDraft({ text: "", photos: [] });
+    render();
+  };
+
+  document.addEventListener("keydown", e => {
+    if (e.key === "Escape") {
+      $("filter-scrim").hidden = true;
+      $("conv-scrim").hidden = true;
+      $("record-scrim").hidden = true;
+    }
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>

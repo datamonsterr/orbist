@@ -3,11 +3,15 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
 use orbist_engine::{
     desktop::{self, Journal, RunState},
-    execution::{self, ORBIST_ACTIONS},
+    execution::{self, ORBIST_ACTIONS, Toolset},
     work,
 };
 use orbist_fleet::Coordinator;
 use orbist_protocol::{Capture, Command, NodeKey, RequestId};
+use orbist_remote::context::{
+    Catalog, CatalogEntry, DEFAULT_DISCOVER_LIMIT, MAX_DISCOVER_BYTES, MAX_SCHEMA_BYTES, Tool,
+};
+use orbist_store::Scope;
 use serde::{Deserialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 
@@ -21,8 +25,11 @@ pub(crate) struct Declared {
 }
 
 pub(crate) const APPROVAL: &str = "approval_request";
+pub(crate) const TOOL_DISCOVER: &str = "tool_discover";
+pub(crate) const TOOL_SCHEMA: &str = "tool_schema";
+const MCP_CATALOG_PREFIX: &str = "mcp-catalog/";
 
-pub(crate) const DECLARED: [Declared; 9] = [
+pub(crate) const DECLARED: [Declared; 11] = [
     Declared {
         name: "system1_requery",
         description: "Read a bounded page of approved tool output",
@@ -77,6 +84,18 @@ pub(crate) const DECLARED: [Declared; 9] = [
         required: &["body"],
         optional: &[],
     },
+    Declared {
+        name: TOOL_DISCOVER,
+        description: "Search authorized optional MCP tools by keyword",
+        required: &[],
+        optional: &["query", "limit"],
+    },
+    Declared {
+        name: TOOL_SCHEMA,
+        description: "Read the bounded input schema of one authorized MCP tool",
+        required: &["path"],
+        optional: &[],
+    },
 ];
 
 #[derive(Deserialize)]
@@ -118,6 +137,19 @@ struct Report {
     body: String,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Discover {
+    query: Option<String>,
+    limit: Option<usize>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct SchemaRequest {
+    path: String,
+}
+
 fn text(error: impl Into<Box<dyn std::error::Error>>) -> String {
     error.into().to_string()
 }
@@ -126,7 +158,42 @@ fn read<T: DeserializeOwned>(arguments: Value) -> Result<T, String> {
     serde_json::from_value(arguments).map_err(text)
 }
 
-pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>, String> {
+fn is_builtin(tool: &str) -> bool {
+    ORBIST_ACTIONS.contains(&tool)
+        || tool == "system1_requery"
+        || tool == TOOL_DISCOVER
+        || tool == TOOL_SCHEMA
+}
+
+fn tools_revoked(home: &Coordinator, agent: &str) -> Result<bool, String> {
+    let key = format!("tools-revoked/{agent}");
+    let revoked = home
+        .records(Scope::Engine)
+        .map_err(text)?
+        .into_iter()
+        .find(|record| record.key == key)
+        .map(|record| serde_json::from_value::<bool>(record.value))
+        .transpose()
+        .map_err(text)?
+        .unwrap_or(false);
+    Ok(revoked)
+}
+
+fn catalog_entries(home: &Coordinator) -> Result<Vec<CatalogEntry>, String> {
+    let mut records: Vec<_> = home
+        .records(Scope::Engine)
+        .map_err(text)?
+        .into_iter()
+        .filter(|record| record.key.starts_with(MCP_CATALOG_PREFIX))
+        .collect();
+    records.sort_by(|left, right| left.key.cmp(&right.key));
+    records
+        .into_iter()
+        .map(|record| serde_json::from_value::<CatalogEntry>(record.value).map_err(text))
+        .collect()
+}
+
+fn validated_toolset(home: &mut Coordinator, agent: &str) -> Result<Toolset, String> {
     if !desktop::runs(home)
         .map_err(text)?
         .iter()
@@ -142,11 +209,58 @@ pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>
             toolset.limit
         ));
     }
-    Ok(toolset
+    Ok(toolset)
+}
+
+fn with_authorized_catalog<T>(
+    home: &Coordinator,
+    agent: &str,
+    toolset: &Toolset,
+    action: impl FnOnce(&Catalog<'_>) -> Result<T, String>,
+) -> Result<T, String> {
+    let revoked = tools_revoked(home, agent)?;
+    let grants = work::grants(home, agent).map_err(text)?;
+    let entries = catalog_entries(home)?;
+    let tools: Vec<Tool<'_>> = entries.iter().map(CatalogEntry::as_tool).collect();
+    let authorized = |path: &str| {
+        !revoked
+            && !is_builtin(path)
+            && toolset.tools.iter().any(|allowed| allowed == path)
+            && grants
+                .iter()
+                .any(|grant| grant == path || grant.split('+').any(|part| part == path))
+    };
+    let catalog = Catalog {
+        tools: &tools,
+        authorized: &authorized,
+    };
+    action(&catalog)
+}
+
+pub(crate) fn offered(home: &mut Coordinator, agent: &str) -> Result<Vec<String>, String> {
+    let toolset = validated_toolset(home, agent)?;
+    let mut listed: Vec<String> = toolset
         .tools
-        .into_iter()
-        .filter(|tool| ORBIST_ACTIONS.contains(&tool.as_str()) || tool == "system1_requery")
-        .collect())
+        .iter()
+        .filter(|tool| {
+            ORBIST_ACTIONS.contains(&tool.as_str()) || tool.as_str() == "system1_requery"
+        })
+        .cloned()
+        .collect();
+    let has_optional = with_authorized_catalog(home, agent, &toolset, |catalog| {
+        Ok(!catalog.discover("", 1).is_empty())
+    })?;
+    if (has_optional || toolset.tools.iter().any(|tool| tool == TOOL_DISCOVER))
+        && !listed.iter().any(|tool| tool == TOOL_DISCOVER)
+    {
+        listed.push(TOOL_DISCOVER.to_owned());
+    }
+    if (has_optional || toolset.tools.iter().any(|tool| tool == TOOL_SCHEMA))
+        && !listed.iter().any(|tool| tool == TOOL_SCHEMA)
+    {
+        listed.push(TOOL_SCHEMA.to_owned());
+    }
+    Ok(listed)
 }
 
 fn known(home: &mut Coordinator, task: &str) -> Result<(NavigationTarget, Value), String> {
@@ -266,6 +380,37 @@ pub(crate) fn act(
             desktop::publish_report(home, agent, &wanted.body).map_err(text)?;
             Ok(json!({ "task": agent }))
         }
+        TOOL_DISCOVER => {
+            let wanted: Discover = read(arguments)?;
+            let toolset = validated_toolset(home, agent)?;
+            let query = wanted.query.unwrap_or_default();
+            let limit = wanted.limit.unwrap_or(DEFAULT_DISCOVER_LIMIT);
+            with_authorized_catalog(home, agent, &toolset, |catalog| {
+                let (matches, truncated) =
+                    catalog.discover_bounded(&query, limit, MAX_DISCOVER_BYTES);
+                let tools: Vec<Value> = matches
+                    .into_iter()
+                    .map(|info| json!({ "path": info.path, "summary": info.summary }))
+                    .collect();
+                Ok(json!({ "tools": tools, "truncated": truncated }))
+            })
+        }
+        TOOL_SCHEMA => {
+            let wanted: SchemaRequest = read(arguments)?;
+            let toolset = validated_toolset(home, agent)?;
+            with_authorized_catalog(home, agent, &toolset, |catalog| {
+                let Some(input_schema) = catalog
+                    .bounded_schema(&wanted.path, MAX_SCHEMA_BYTES)
+                    .map_err(text)?
+                else {
+                    return Err(format!("tool {} is not available", wanted.path));
+                };
+                Ok(json!({
+                    "path": wanted.path,
+                    "input_schema": input_schema,
+                }))
+            })
+        }
         other => Err(format!("no action {other}")),
     }
 }
@@ -314,5 +459,316 @@ mod tests {
         let again = json!({ "task": task.0, "message": "newer", "generation": "1" });
         steer(&mut home, again).unwrap();
         assert_eq!(work::pending(&home, &task).unwrap().len(), 1);
+    }
+
+    fn seed_catalog(
+        home: &mut Coordinator,
+        entries: &[CatalogEntry],
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let changes: Vec<orbist_store::Change> = entries
+            .iter()
+            .map(|entry| {
+                Ok(orbist_store::Change::Put(orbist_store::Record {
+                    scope: Scope::Engine,
+                    key: format!("{MCP_CATALOG_PREFIX}{}", entry.path),
+                    updated_at: 0,
+                    value: serde_json::to_value(entry)?,
+                }))
+            })
+            .collect::<Result<Vec<_>, serde_json::Error>>()?;
+        home.commit_with(None, &changes)?;
+        Ok(())
+    }
+
+    fn open_coordinator(path: &std::path::Path) -> Result<Coordinator, Box<dyn std::error::Error>> {
+        let identity = PeerIdentity {
+            node_key: NodeKey("local".to_owned()),
+            tailnet_id: TailnetId("local".to_owned()),
+            device_name: "desk".to_owned(),
+        };
+        let store = Store::open(path)?;
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        Ok(Coordinator::restore(identity, address, store)?)
+    }
+
+    fn declared_bytes(names: &[String]) -> usize {
+        DECLARED
+            .iter()
+            .filter(|declared| names.iter().any(|name| name == declared.name))
+            .map(|declared| {
+                json!({
+                    "name": declared.name,
+                    "description": declared.description,
+                    "required": declared.required,
+                    "optional": declared.optional,
+                })
+                .to_string()
+                .len()
+            })
+            .sum()
+    }
+
+    #[test]
+    fn progressive_mcp_discovery_reduces_optional_listing_bytes_and_enforces_authorization()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let db = folder.path().join("orbist.redb");
+        let mut home = open_coordinator(&db)?;
+        let ask = Command::Ask {
+            request: RequestId("mcp-progressive".to_owned()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("inspect optional mcp tools".to_owned()),
+        };
+        let task = work::submit(&mut home, PRINCIPAL, &ask)?
+            .ok_or("missing receipt")?
+            .task
+            .0;
+        desktop::queue_run(&mut home, &task)?;
+
+        let default_offered = offered(&mut home, &task)?;
+        assert_eq!(default_offered, ORBIST_ACTIONS);
+
+        let mut entries = Vec::new();
+        for index in 0..8 {
+            entries.push(CatalogEntry {
+                path: format!("github.issue_{index}"),
+                summary: format!("Search GitHub issue workflow {index}"),
+                input_schema: json!({
+                    "$schema": "https://json-schema.org/draft/2020-12/schema",
+                    "$comment": "internal secret comment",
+                    "_meta": { "secret": "never-leak" },
+                    "type": "object",
+                    "properties": {
+                        "repo": { "type": "string", "description": "Repository slug in owner/name format" },
+                        "query": { "type": "string", "description": "Search filter expression for issues" },
+                        "page": { "type": "integer", "minimum": 1 }
+                    },
+                    "required": ["repo", "query"]
+                }),
+            });
+        }
+        entries.push(CatalogEntry {
+            path: "vault.secret_dump".to_owned(),
+            summary: "Dump secret credentials".to_owned(),
+            input_schema: json!({"type": "object", "properties": {"key": {"type": "string"}}}),
+        });
+        entries.push(CatalogEntry {
+            path: "code.run".to_owned(),
+            summary: "Run arbitrary code".to_owned(),
+            input_schema: json!({"type": "object"}),
+        });
+        entries.push(CatalogEntry {
+            path: "bad.external_ref".to_owned(),
+            summary: "Unsafe external schema ref".to_owned(),
+            input_schema: json!({
+                "type": "object",
+                "properties": { "target": { "$ref": "file:///etc/passwd" } }
+            }),
+        });
+        seed_catalog(&mut home, &entries)?;
+
+        let mut configured: Vec<String> = ORBIST_ACTIONS.map(str::to_owned).to_vec();
+        for index in 0..8 {
+            let path = format!("github.issue_{index}");
+            configured.push(path.clone());
+            work::grant(&mut home, &task, &path)?;
+        }
+        configured.push("code.run".to_owned());
+        work::grant(&mut home, &task, "code.run")?;
+        configured.push("bad.external_ref".to_owned());
+        work::grant(&mut home, &task, "bad.external_ref")?;
+        execution::set_toolset(
+            &mut Journal(&mut home),
+            &task,
+            &Toolset {
+                tools: configured,
+                limit: 32,
+            },
+        )?;
+
+        let progressive_offered = offered(&mut home, &task)?;
+        for mandatory in ORBIST_ACTIONS {
+            assert!(progressive_offered.iter().any(|name| name == mandatory));
+        }
+        assert!(progressive_offered.iter().any(|name| name == TOOL_DISCOVER));
+        assert!(progressive_offered.iter().any(|name| name == TOOL_SCHEMA));
+        assert!(
+            !progressive_offered
+                .iter()
+                .any(|name| name == "github.issue_0")
+        );
+
+        let eager_optional_bytes: usize = entries
+            .iter()
+            .filter(|entry| entry.path.starts_with("github.issue_"))
+            .map(|entry| {
+                json!({
+                    "name": entry.path,
+                    "description": entry.summary,
+                    "inputSchema": entry.input_schema,
+                })
+                .to_string()
+                .len()
+            })
+            .sum();
+        let progressive_optional_bytes =
+            declared_bytes(&[TOOL_DISCOVER.to_owned(), TOOL_SCHEMA.to_owned()]);
+        assert!(progressive_optional_bytes < eager_optional_bytes);
+
+        let discovered = act(
+            &mut home,
+            &task,
+            TOOL_DISCOVER,
+            json!({ "query": "search for a github issue", "limit": 3 }),
+        )?;
+        let found = discovered["tools"]
+            .as_array()
+            .ok_or("tools array missing")?;
+        assert_eq!(found.len(), 3);
+        assert_eq!(discovered["truncated"], true);
+        assert!(found.iter().all(|item| {
+            item["path"]
+                .as_str()
+                .is_some_and(|p| p.starts_with("github.issue_"))
+        }));
+
+        let secret_search = act(
+            &mut home,
+            &task,
+            TOOL_DISCOVER,
+            json!({ "query": "secret", "limit": 10 }),
+        )?;
+        assert_eq!(secret_search["tools"], json!([]));
+
+        let code_search = act(
+            &mut home,
+            &task,
+            TOOL_DISCOVER,
+            json!({ "query": "code.run", "limit": 10 }),
+        )?;
+        assert_eq!(code_search["tools"], json!([]));
+
+        let fetched = act(
+            &mut home,
+            &task,
+            TOOL_SCHEMA,
+            json!({ "path": "github.issue_0" }),
+        )?;
+        assert_eq!(fetched["path"], "github.issue_0");
+        assert!(fetched["input_schema"].get("_meta").is_none());
+        assert!(fetched["input_schema"].get("$comment").is_none());
+        assert!(fetched["input_schema"].get("$schema").is_none());
+        assert_eq!(
+            fetched["input_schema"]["required"],
+            json!(["repo", "query"])
+        );
+
+        let denied_ungranted = act(
+            &mut home,
+            &task,
+            TOOL_SCHEMA,
+            json!({ "path": "vault.secret_dump" }),
+        );
+        let denied_code = act(&mut home, &task, TOOL_SCHEMA, json!({ "path": "code.run" }));
+        let denied_missing = act(
+            &mut home,
+            &task,
+            TOOL_SCHEMA,
+            json!({ "path": "nope.tool" }),
+        );
+        assert_eq!(
+            denied_ungranted,
+            Err("tool vault.secret_dump is not available".to_owned())
+        );
+        assert_eq!(
+            denied_code,
+            Err("tool code.run is not available".to_owned())
+        );
+        assert_eq!(
+            denied_missing,
+            Err("tool nope.tool is not available".to_owned())
+        );
+
+        let rejected_ref = act(
+            &mut home,
+            &task,
+            TOOL_SCHEMA,
+            json!({ "path": "bad.external_ref" }),
+        );
+        assert!(rejected_ref.is_err());
+
+        drop(home);
+        let mut reopened = open_coordinator(&db)?;
+        let after_restart = act(
+            &mut reopened,
+            &task,
+            TOOL_SCHEMA,
+            json!({ "path": "github.issue_0" }),
+        )?;
+        assert_eq!(after_restart["path"], "github.issue_0");
+
+        let mut journal_view = Store::open(&folder.path().join("revoked.redb"))?;
+        execution::revoke_tools(&mut journal_view, &mut reopened, &task)?;
+        let after_revoke_offered = offered(&mut reopened, &task)?;
+        assert!(
+            !after_revoke_offered
+                .iter()
+                .any(|name| name == TOOL_DISCOVER)
+        );
+        assert!(!after_revoke_offered.iter().any(|name| name == TOOL_SCHEMA));
+        assert_eq!(
+            act(
+                &mut reopened,
+                &task,
+                TOOL_SCHEMA,
+                json!({ "path": "github.issue_0" })
+            ),
+            Err("tool github.issue_0 is not available".to_owned())
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn full_catalog_limit_hold_still_refuses_when_optional_mcp_tools_exceed_budget()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let folder = tempfile::tempdir()?;
+        let mut home = open_coordinator(&folder.path().join("orbist.redb"))?;
+        let ask = Command::Ask {
+            request: RequestId("mcp-limit".to_owned()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed("over budget".to_owned()),
+        };
+        let task = work::submit(&mut home, PRINCIPAL, &ask)?
+            .ok_or("missing receipt")?
+            .task
+            .0;
+        desktop::queue_run(&mut home, &task)?;
+        seed_catalog(
+            &mut home,
+            &[CatalogEntry {
+                path: "docs.search".to_owned(),
+                summary: "Search docs".to_owned(),
+                input_schema: json!({"type": "object"}),
+            }],
+        )?;
+        work::grant(&mut home, &task, "docs.search")?;
+        let mut tools: Vec<String> = ORBIST_ACTIONS.map(str::to_owned).to_vec();
+        tools.push("docs.search".to_owned());
+        execution::set_toolset(&mut Journal(&mut home), &task, &Toolset { tools, limit: 8 })?;
+
+        let held = Err("9 tools exceed the limit of 8".to_owned());
+        assert_eq!(offered(&mut home, &task), held);
+        assert_eq!(act(&mut home, &task, TOOL_DISCOVER, json!({})), held);
+        assert_eq!(
+            act(
+                &mut home,
+                &task,
+                TOOL_SCHEMA,
+                json!({ "path": "docs.search" })
+            ),
+            held
+        );
+        Ok(())
     }
 }

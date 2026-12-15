@@ -282,8 +282,9 @@
 <body>
 
 <div class="sim-bar" id="sim-bar" role="region" aria-label="Prototype controls">
-  <div class="sim-group" role="group" aria-label="Software keyboard">
+  <div class="sim-group" role="group" aria-label="Software keyboard and text size">
     <button class="sim-btn" id="kb-toggle" aria-pressed="false" type="button">Keyboard</button>
+    <button class="sim-btn" id="vp-large" aria-pressed="false" type="button">Large text</button>
     <button class="sim-btn" id="sim-collapse-btn" aria-expanded="false" type="button">Controls</button>
   </div>
   <a class="sim-collapsible" href="orbist.html">← Desktop reference</a>
@@ -294,7 +295,6 @@
   <div class="sim-group sim-collapsible" role="group" aria-label="Viewport">
     <button class="sim-btn" id="vp-portrait" aria-pressed="true" type="button">360dp</button>
     <button class="sim-btn" id="vp-landscape" aria-pressed="false" type="button">640×360</button>
-    <button class="sim-btn" id="vp-large" aria-pressed="false" type="button">Large text</button>
   </div>
   <div class="sim-group sim-collapsible" role="group" aria-label="Connection state">
     <button class="sim-btn" id="conn-online" aria-pressed="true" type="button">Connected</button>
@@ -456,7 +456,7 @@
   const REFUSAL_REASONS = {
     expired_grant: "Grant expired before delivery. Copy to draft or discard.",
     revoked: "Phone access was revoked. Copy to draft or discard.",
-    home_changed: "Coordinator identity changed; entry was never forwarded.",
+    home_changed: "The computer’s identity changed. This ask won’t be sent again.",
     superseded: "Superseded by a newer decision or state on Northstar.",
     invalid: "Request was invalid for this coordinator."
   };
@@ -588,6 +588,7 @@
   const state = {
     theme: "dark",
     vp: isLandscapeViewport() ? "landscape" : "portrait",
+    largeText: false,
     conn: "online", // online | offline | untrusted | revoked
     paired: true,
     kbOpen: false,
@@ -737,9 +738,10 @@
   }
 
   function syncSimButtons() {
-    [["portrait", "vp-portrait"], ["landscape", "vp-landscape"], ["large", "vp-large"]].forEach(([v, id]) => {
+    [["portrait", "vp-portrait"], ["landscape", "vp-landscape"]].forEach(([v, id]) => {
       $(id).setAttribute("aria-pressed", String(state.vp === v));
     });
+    $("vp-large").setAttribute("aria-pressed", String(state.largeText));
     [["online", "conn-online"], ["offline", "conn-offline"], ["untrusted", "conn-untrusted"], ["revoked", "conn-revoked"]].forEach(([c, id]) => {
       $(id).setAttribute("aria-pressed", String(state.conn === c));
     });
@@ -751,7 +753,7 @@
     const phone = $("phone");
     phone.dataset.theme = state.theme;
     phone.classList.toggle("landscape", state.vp === "landscape");
-    phone.classList.toggle("large", state.vp === "large");
+    phone.classList.toggle("large", state.largeText);
     phone.classList.toggle("kb-up", state.kbOpen);
     $("soft-kb").hidden = !state.kbOpen;
 
@@ -977,7 +979,7 @@
       }).join("")}</div>
       <div class="sec-lbl">Paired home</div>
       <div class="row-list">${state.homes.map(h => `<button class="row-btn" type="button" data-pick-home="${esc(h.id)}">
-        <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · ${hasChange(h, "orbist-keyed-asks-v1") ? "Tasks &amp; queued asks (planned step B)" : "Live connection only (queued asks unsupported)"}</small></div>
+        <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · ${hasChange(h, "orbist-keyed-asks-v1") ? "Tasks &amp; queued asks" : "Live connection only (queued asks unsupported)"}</small></div>
         ${state.homeId === h.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
       </button>`).join("")}</div>`;
     body.querySelectorAll("[data-pick-proj]").forEach(b => b.onclick = () => {
@@ -1203,23 +1205,24 @@
     });
 
     const unavailable = state.conn !== "online";
+    const actionUnavailable = unavailable || !workspaceCaps;
     const foot = $("record-foot");
     if (state.recordTab === "crewmate") {
-      const steerDisabled = !t.steerSupported || unavailable || !workspaceCaps;
+      const steerDisabled = !t.steerSupported || actionUnavailable;
       foot.innerHTML = `
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px">
           <span class="sec" style="font-size:12.5px">${t.state === "working" ? "Crewmate is working" : "Crewmate is stopped"}</span>
-          ${t.stopSupported ? `<button class="btn danger" id="rec-stop" type="button" ${unavailable ? "disabled" : ""}>Stop</button>` : ""}
+          ${t.stopSupported ? `<button class="btn danger" id="rec-stop" type="button" ${actionUnavailable ? "disabled" : ""}>Stop</button>` : ""}
         </div>
         <form class="composer" id="steer-form">
           <input class="comp-input" id="steer-input" type="text" placeholder="${!steerDisabled ? "Steer crewmate (text only)…" : "Steer unavailable"}" aria-label="Steer crewmate" ${steerDisabled ? "disabled" : ""}>
           <button class="comp-btn" id="rec-steer" type="submit" aria-label="Steer" ${steerDisabled ? "disabled" : ""}><span class="send-circle ${steerDisabled ? "" : "ready"}">↑</span></button>
         </form>
-        ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : (!workspaceCaps ? `<div class="mono muted">This computer doesn’t support phone steer (planned capability, step B).</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`))}
+        ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : (!workspaceCaps ? `<div class="mono muted">This computer doesn’t support phone steer.</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`))}
       `;
       const stopBtn = $("rec-stop");
       if (stopBtn) stopBtn.onclick = () => {
-        if (unavailable) return;
+        if (actionUnavailable) return;
         t.state = "stopped";
         t.stopSupported = false;
         t.steerSupported = false;
@@ -1243,13 +1246,13 @@
     } else {
       foot.innerHTML = `<div style="display:flex;gap:8px;justify-content:space-between;align-items:center;flex-wrap:wrap">
         <button class="btn" id="rec-drop-disabled" type="button" disabled aria-describedby="drop-reason">Drop task</button>
-        ${t.continueSupported ? `<button class="btn primary" id="rec-cont" type="button" ${unavailable ? "disabled" : ""}>Continue</button>` : ""}
+        ${t.continueSupported ? `<button class="btn primary" id="rec-cont" type="button" ${actionUnavailable ? "disabled" : ""}>Continue</button>` : ""}
       </div>
-      <div class="mono muted" id="drop-reason">Drop task unavailable · this computer supports Steer, Stop, and Continue.</div>
+      <div class="mono muted" id="drop-reason">Drop task unavailable · ${workspaceCaps ? "this computer supports Steer, Stop, and Continue." : "this computer doesn’t support phone task actions."}</div>
       ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : ""}`;
       const contBtn = $("rec-cont");
       if (contBtn) contBtn.onclick = () => {
-        if (unavailable) return;
+        if (actionUnavailable) return;
         t.state = "working";
         t.stopSupported = true;
         t.steerSupported = true;
@@ -1263,12 +1266,16 @@
 
   $("theme-dark").onclick = () => { state.theme = "dark"; $("theme-dark").setAttribute("aria-pressed", "true"); $("theme-light").setAttribute("aria-pressed", "false"); render(); };
   $("theme-light").onclick = () => { state.theme = "light"; $("theme-light").setAttribute("aria-pressed", "true"); $("theme-dark").setAttribute("aria-pressed", "false"); render(); };
-  [["portrait", "vp-portrait"], ["landscape", "vp-landscape"], ["large", "vp-large"]].forEach(([v, id]) => {
+  [["portrait", "vp-portrait"], ["landscape", "vp-landscape"]].forEach(([v, id]) => {
     $(id).onclick = () => {
       state.vp = v;
       render();
     };
   });
+  $("vp-large").onclick = () => {
+    state.largeText = !state.largeText;
+    render();
+  };
   [["online", "conn-online"], ["offline", "conn-offline"], ["untrusted", "conn-untrusted"], ["revoked", "conn-revoked"]].forEach(([c, id]) => {
     $(id).onclick = () => {
       if (c === "revoked") {
@@ -1396,8 +1403,11 @@
   });
 
   window.addEventListener("resize", () => {
-    if (isLandscapeViewport() && state.vp === "portrait") {
+    if (isLandscapeViewport() && state.vp !== "landscape") {
       state.vp = "landscape";
+      render();
+    } else if (!isLandscapeViewport() && window.innerWidth <= 420 && state.vp !== "portrait") {
+      state.vp = "portrait";
       render();
     }
   });

@@ -207,3 +207,40 @@ mod tests {
         );
     }
 }
+
+pub fn prompt_hook(
+    home: &mut Coordinator,
+    data: &Path,
+    harness: &str,
+    input: &[u8],
+) -> Option<serde_json::Value> {
+    let event = crate::standalone::decode(harness, "UserPromptSubmit", input)?;
+    let orbist_protocol::LocalReply::System1Hook(result) =
+        crate::system1::Deliveries::default().hook(home, data, &event)
+    else {
+        return None;
+    };
+    crate::standalone::encode(&event, result)
+}
+
+pub fn discovery(
+    home: &mut Coordinator,
+    actions: &orbist_engine::execution::ToolServer,
+    mut launch: orbist_system1::HookEvent,
+    line: &str,
+) -> Option<String> {
+    let mut sessions = crate::proxy_service::Proxies::default();
+    sessions.handle(home, actions, &launch)?;
+    launch.event = "policy".into();
+    match sessions.handle(home, actions, &launch)? {
+        orbist_protocol::LocalReply::Done => Some(line.into()),
+        orbist_protocol::LocalReply::Output(value) => {
+            let policy = serde_json::from_value(value).ok()?;
+            Some(
+                crate::proxy::reduce(line, &serde_json::from_str(line).ok()?, &policy)
+                    .unwrap_or_else(|| line.into()),
+            )
+        }
+        _ => None,
+    }
+}

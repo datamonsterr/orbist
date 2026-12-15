@@ -1,7 +1,8 @@
 mod restore;
 use crate::execution::Scrubber;
 use orbist_cloud::{
-    Capability, Category, Custody, Destination, Id, Provider, Reason, Recipient, Resource, Store,
+    Capability, Category, Custody, Destination, Id, Provider, ProviderKind, Reason, Recipient,
+    Resource, Store,
 };
 pub use restore::*;
 use secrecy::{ExposeSecret, SecretString};
@@ -33,8 +34,31 @@ pub struct Wrapped {
     consent: SecretConsent,
     bytes: Vec<u8>,
 }
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub enum NetworkMode {
+    #[default]
+    Online,
+    Privacy,
+    Offline,
+}
+
+impl NetworkMode {
+    pub fn send<T>(
+        self,
+        endpoint: ProviderKind,
+        send: impl FnOnce() -> Result<T, Reason>,
+    ) -> Result<T, Reason> {
+        match (self, endpoint) {
+            (Self::Offline, _) => Err(Reason::Offline),
+            (Self::Privacy, ProviderKind::OrbistManaged) => Err(Reason::Denied),
+            _ => send(),
+        }
+    }
+}
+
 #[derive(Default, Debug)]
 pub struct SyncPolicy {
+    pub network: NetworkMode,
     pub excluded: BTreeSet<Category>,
     pub edits: Option<(Id, Destination)>,
     pub secret: Option<SecretConsent>,
@@ -222,6 +246,39 @@ impl Sync {
             &p.sealed,
         )
     }
+    pub fn send_peer(
+        &self,
+        keys: &Custody,
+        expected: Recipient,
+        observed: Recipient,
+        direct: bool,
+        relay: Option<&dyn Provider>,
+        send: impl FnOnce(Option<Destination>, &[u8]) -> Result<(), Reason>,
+    ) -> Result<(), Reason> {
+        let pending = self.pending.as_ref().ok_or(Reason::Invalid)?;
+        if expected != observed
+            || keys.pin().workspace != self.workspace
+            || pending.categories.iter().any(|c| !self.allowed(*c))
+        {
+            return Err(Reason::Denied);
+        }
+        let revision = self.last.map_or(1, |x| x.0 + 1);
+        keys.lease(expected, revision)?;
+        keys.verify_pending(revision, &pending.sealed)?;
+        if direct {
+            return self
+                .policy
+                .network
+                .send(ProviderKind::Local, || send(None, &pending.sealed));
+        }
+        let relay = relay.ok_or(Reason::Offline)?;
+        let destination = relay.destination();
+        self.policy.network.send(destination.kind, || {
+            relay.offer(Capability::Relay).status?;
+            send(Some(destination), &pending.sealed)
+        })
+    }
+
     pub fn retry(
         &mut self,
         keys: &Custody,
@@ -230,7 +287,12 @@ impl Sync {
         now: u64,
     ) -> Result<(), Reason> {
         let revision = self.last.map_or(1, |x| x.0 + 1);
-        let result = self.publish(keys, provider, store, revision);
+        let publish = || self.publish(keys, provider, store, revision);
+        let result = if self.destination.kind == ProviderKind::Local {
+            publish()
+        } else {
+            self.policy.network.send(self.destination.kind, publish)
+        };
         self.stalled = result.err();
         result?;
         self.last = Some((revision, now));

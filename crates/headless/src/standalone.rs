@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 const MAX_FRAME: u64 = 1 << 20;
 
-fn decode(harness: &str, event: &str, input: &[u8]) -> Option<HookEvent> {
+pub(crate) fn decode(harness: &str, event: &str, input: &[u8]) -> Option<HookEvent> {
     let raw: Value = serde_json::from_slice(input).ok()?;
     let object = raw.as_object()?;
     if object
@@ -93,7 +93,7 @@ fn decode(harness: &str, event: &str, input: &[u8]) -> Option<HookEvent> {
     })
 }
 
-fn encode(event: &HookEvent, result: HookResult) -> Option<Value> {
+pub(crate) fn encode(event: &HookEvent, result: HookResult) -> Option<Value> {
     let output = match (event.harness.as_str(), event.event.as_str(), result) {
         ("claude" | "codex", "UserPromptSubmit", HookResult::Append(text)) if !text.is_empty() => {
             json!({"hookEventName":event.event,"additionalContext":text})

@@ -198,6 +198,11 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
         }
         let out = std::str::from_utf8(&original.stdout).ok()?;
         let err = std::str::from_utf8(&original.stderr).ok()?;
+        let mut remaining = (config.limits.prompt_bytes as usize).checked_sub(
+            serde_json::to_vec(&Question::Extract { blocks: vec![] })
+                .ok()?
+                .len(),
+        )?;
         let blocks = out
             .lines()
             .chain(err.lines())
@@ -206,7 +211,12 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
                 let tag = crate::execution::spill::status(line)?;
                 Some((u32::try_from(i).ok()?, tag.to_owned()))
             })
-            .take(config.limits.prompt_bytes as usize / 4)
+            .enumerate()
+            .map_while(|(i, block)| {
+                let size = serde_json::to_vec(&block).ok()?.len() + usize::from(i > 0);
+                remaining = remaining.checked_sub(size)?;
+                Some(block)
+            })
             .collect();
         match self.run(&Question::Extract { blocks })? {
             Answer::Spans(spans) => Some(spans),

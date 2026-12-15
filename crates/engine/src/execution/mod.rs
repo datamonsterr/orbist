@@ -108,8 +108,8 @@ pub use programs::Programs;
 pub use provision::{Dependency, ProvisionError, provision, provisioned};
 pub(crate) use quota::Stamp;
 pub use quota::{
-    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, allowance,
-    charges, mark_stale, record_system1, record_usage, refresh_quota, report_quota,
+    Allowance, CommandReader, QuotaError, QuotaReader, Reading, Sample, Standing, admit_shared_run,
+    allowance, charges, mark_stale, record_system1, record_usage, refresh_quota, report_quota,
     reset_allowance, set_price, spend, spend_at, standing, take_reading, unresolved_usage,
 };
 pub use recovery::{

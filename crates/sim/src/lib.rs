@@ -314,6 +314,14 @@ impl Sim {
         }
     }
 
+    pub fn coordinator(&mut self) -> &mut Coordinator {
+        &mut self.coordinator
+    }
+
+    pub fn capabilities(&self, name: &str) -> Result<std::collections::BTreeSet<String>, SimError> {
+        Ok(self.coordinator.capabilities(&self.known_key(name)?))
+    }
+
     pub fn assign(&mut self, name: &str, attempt: &AttemptRef) -> Result<(), SimError> {
         let key = self.known_key(name)?;
         Ok(self.coordinator.assign(&key, attempt.clone())?)

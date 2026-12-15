@@ -186,3 +186,45 @@ pub fn supports_claude_output(version: &str) -> bool {
         .and_then(crate::execution::release_version)
         .is_some_and(|v| (v.major, v.minor, v.patch) >= (2, 1, 121))
 }
+
+pub fn install(
+    journal: &mut impl Durable,
+    peer: &orbist_protocol::PeerIdentity,
+    scope: &Scope,
+    wanted: &Applied,
+) -> Result<bool, Error> {
+    if wanted.name != name(scope)
+        || !belongs_to(&wanted.name, &peer.node_key.0)
+        || wanted.revision == 0
+    {
+        return Err(Error::Invalid);
+    }
+    decode(Some(&wanted.value))?;
+    let mut local = scope.clone();
+    let (Scope::Computer { machine } | Scope::Project { machine, .. }) = &mut local;
+    machine.clone_from(&peer.device_name);
+    let key = name(&local);
+    let mut current = setting(journal, &key)?;
+    if current.revision > wanted.revision || !current.conflicts.is_empty() {
+        return Err(Error::Invalid);
+    }
+    if current.revision == wanted.revision {
+        return if current
+            .applied
+            .as_ref()
+            .is_some_and(|a| a.revision == wanted.revision && a.value == wanted.value)
+        {
+            Ok(false)
+        } else {
+            Err(Error::Invalid)
+        };
+    }
+    current.revision = wanted.revision;
+    current.value = Some(wanted.value.clone());
+    current.applied = Some(Applied {
+        name: key.clone(),
+        ..wanted.clone()
+    });
+    save(journal, &key, &current)?;
+    Ok(true)
+}

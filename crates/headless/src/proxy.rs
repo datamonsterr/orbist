@@ -104,7 +104,7 @@ struct Definitions<'a> {
     tools: &'a RawValue,
 }
 
-fn reduce(line: &str, msg: &Value, policy: &PrunePolicy) -> Option<String> {
+pub(crate) fn reduce(line: &str, msg: &Value, policy: &PrunePolicy) -> Option<String> {
     let page: Page = serde_json::from_str(line).ok()?;
     let array = page.result.tools.get();
     let raw: Vec<&RawValue> = serde_json::from_str(array).ok()?;

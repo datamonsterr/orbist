@@ -104,7 +104,7 @@ impl History {
         }
         (p.agents > 0 || p.builds > 0).then_some(Reason::Busy)
     }
-    pub(crate) fn constrain(&self, worker: &mut Worker<'_>) {
+    pub fn constrain(&self, worker: &mut Worker<'_>) {
         worker.admission.paused |= self.drained;
         if let Some(limit) = self.ceiling {
             worker.agent_slots.capacity = worker.agent_slots.capacity.min(limit);

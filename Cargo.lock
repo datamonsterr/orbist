@@ -6298,14 +6298,20 @@ dependencies = [
 name = "orbist-sim"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
+ "aws-lc-rs",
  "orbist-cloud",
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",
+ "orbist-headless",
+ "orbist-mobile",
  "orbist-net",
  "orbist-policy",
  "orbist-protocol",
+ "orbist-routing",
  "orbist-store",
+ "orbist-system1",
  "secrecy",
  "serde_json",
  "sha2 0.11.3",

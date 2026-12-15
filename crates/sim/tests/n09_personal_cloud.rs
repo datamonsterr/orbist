@@ -318,3 +318,112 @@ fn retain_source() -> Test {
     }
     Ok(())
 }
+
+#[path = "support/cloud.rs"]
+mod cloud;
+use orbist_engine::{
+    execution::Scrubber,
+    personal_cloud::{NetworkMode, Sync},
+};
+use orbist_protocol::Role;
+use orbist_sim::Sim;
+
+async fn independent(kind: ProviderKind) -> Test {
+    let dir = tempfile::tempdir()?;
+    let mut fleet = Sim::new("home", "work");
+    let mut profile = Profile::default();
+    assert!(
+        profile
+            .sign_in(SignIn::Skip, &cloud::Identity, "orbist", 0)?
+            .is_none()
+    );
+    assert!(!profile.prompt(false));
+    let dest = dest(kind, 1);
+    let mut service = Service::new(dest);
+    let mut log = cloud::PlatformLog::default();
+    let mut plan = Plan::free();
+    if kind != ProviderKind::Local {
+        plan.allowed.remove(&Capability::Relay);
+    }
+    service.provision(&plan, &mut log)?;
+    assert!(log.0.iter().all(|(d, _)| *d == dest));
+    let routes = Routes {
+        primary: dest,
+        ..Routes::default()
+    };
+    assert!(
+        routes
+            .resolve(Capability::Relay, &[&service])
+            .status
+            .is_err()
+    );
+    if kind == ProviderKind::Local {
+        assert!(log.0.is_empty());
+        assert_eq!(
+            routes.resolve(Capability::Witness, &[&service]).status,
+            Err(Reason::Unsupported)
+        );
+    }
+    let worker = PrivateKey::generate();
+    let mut keys = Custody::new(id(1), PrivateKey::generate().public());
+    fleet.add("peer", Role::Worker, "work")?;
+    fleet.pair("peer").await?;
+    keys.authorize(worker.public())?;
+    let mut sync = Sync::new(dest, id(1));
+    sync.policy.network = NetworkMode::Privacy;
+    sync.stage(
+        &keys,
+        id(2),
+        &[(
+            Category::Projects,
+            serde_json::json!({"name":"private project"}),
+        )],
+        &Scrubber::new([])?,
+    )?;
+    let mut direct = Vec::new();
+    sync.send_peer(
+        &keys,
+        worker.public(),
+        worker.public(),
+        true,
+        None,
+        |route, bytes| {
+            assert_eq!(route, None);
+            direct.extend_from_slice(bytes);
+            Ok(())
+        },
+    )?;
+    let mut peer = HighWater::open(&dir.path().join("peer"))?;
+    let data = peer.accept(keys.pin(), &worker, &direct)?;
+    assert_eq!(
+        serde_json::from_slice::<serde_json::Value>(&data)?[0][1]["name"],
+        "private project"
+    );
+    let store = Store::create(&dir.path().join("primary"), dest, id(1))?;
+    sync.retry(&keys, &service, &store, 1)?;
+    assert_eq!(store.read(id(2))?, direct);
+    if kind != ProviderKind::Local {
+        routes.resolve(Capability::Inbox, &[&service]).status?;
+        let inbox = Ledger::open(&dir.path().join("inbox"))?;
+        let notice = Delivery::sign(id(1), id(2), &direct, [4; 32])?;
+        let month = Month::new(2026, 12)?;
+        assert_eq!(inbox.receive(&notice, &[3; 32], month), Err(Reason::Denied));
+        assert!(inbox.receive(&notice, &[4; 32], month)?);
+        assert!(!inbox.receive(&notice, &[4; 32], month)?);
+        assert_eq!(inbox.pending()?, [(id(1), id(2), direct)]);
+    }
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn local_first() -> Test {
+    independent(ProviderKind::Local).await
+}
+
+#[tokio::test(start_paused = true)]
+async fn independent_hosts() -> Test {
+    for kind in ProviderKind::SELF_HOSTED {
+        independent(kind).await?;
+    }
+    Ok(())
+}

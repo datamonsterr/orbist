@@ -50,7 +50,17 @@ fn race_last_slot() -> Test {
 }
 
 #[test]
-fn fair_use() {
+fn fair_use() -> Test {
+    let dir = tempfile::tempdir()?;
+    let local = Local::open(dir.path(), id(1))?;
+    let ctx = |operation| Context {
+        workspace: id(1),
+        operation: id(operation),
+        authority: 1,
+        expected: 0,
+        grant: id(77),
+        deadline: 1_000,
+    };
     let mut plan = Plan::free();
     plan.relay_remaining = Some(0);
     let mut managed = Service::new(dest(ProviderKind::OrbistManaged, 1));
@@ -61,6 +71,25 @@ fn fair_use() {
     );
     assert!(managed.offer(Capability::Sync).status.is_ok());
     assert!(Service::default().health().is_ok());
+
+    let before = SealedChunk::new(b"sealed before the limit".to_vec())?;
+    local.put(&ctx(10), &before)?;
+    assert_eq!(local.get(&ctx(1), before.digest())?, before);
+    let after = SealedChunk::new(b"sealed while relay is exhausted".to_vec())?;
+    assert_eq!(local.put(&ctx(11), &after)?, after.digest());
+    assert_eq!(local.get(&ctx(1), after.digest())?, after);
+
+    for kind in [ProviderKind::Cloudflare, ProviderKind::Docker] {
+        let mut added = Service::new(dest(kind, 2));
+        assert!(added.provision(&Plan::free(), &mut Fake).is_ok());
+        assert!(added.offer(Capability::Relay).status.is_ok());
+        assert!(added.offer(Capability::Sync).status.is_ok());
+    }
+    assert_eq!(
+        managed.offer(Capability::Relay).status,
+        Err(Reason::FairUse)
+    );
+    Ok(())
 }
 
 struct Fake;

@@ -1,5 +1,5 @@
 use super::{
-    CloudView, Id, Reply, Request, Result, Runtime, checked, put,
+    CloudView, Id, Reply, Request, Resource, Result, Runtime, checked, put,
     vault::{Member, random_id},
 };
 use orbist_cloud::Recipient;
@@ -106,7 +106,18 @@ impl Runtime {
                     return Err(UNAUTHORIZED);
                 }
                 let challenge = challenge.clone();
-                self.admit(&mut next, approval.device, &challenge)?;
+                let resource = if challenge.role == WRITER {
+                    Resource::Computers
+                } else {
+                    Resource::Phones
+                };
+                let fresh = self.counted(view) && self.reserve(resource, approval.device, view)?;
+                if let Err(refusal) = self.admit(&mut next, approval.device, &challenge) {
+                    if fresh {
+                        self.release(resource, approval.device, view.workspace);
+                    }
+                    return Err(refusal);
+                }
             }
             Request::RevokeDevice(change) => {
                 let id = *checked(view, change)?;
@@ -129,6 +140,8 @@ impl Runtime {
                 self.phones.remove(&id);
                 self.mobile_devices.remove(&id);
                 self.members.retain(|m| m.id != id);
+                self.release(Resource::Phones, id, view.workspace);
+                self.release(Resource::Computers, id, view.workspace);
                 if let Some(vault) = &self.vault {
                     vault
                         .save_members(&self.members)

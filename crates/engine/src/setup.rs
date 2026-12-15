@@ -1,6 +1,7 @@
 mod drift;
 mod provision;
 mod session;
+mod system;
 mod template;
 mod verify;
 
@@ -18,6 +19,7 @@ pub use session::{
     OwnedWrite, RollbackOutcome, RollbackReport, SessionProgress, SessionState, SetupGrants,
     SetupSession, SetupStep, StepReceipt, StepRecord, StepStatus,
 };
+pub use system::SystemPackages;
 pub use template::{
     BindingPolicy, LayerSource, LayerSpec, OverriddenLayer, PlatformSubstitution,
     ResolvedPermission, ResolvedPlan, ResolvedSetting, ResolvedTool, ToolSpec, resolve_template,

@@ -6,6 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use orbist_engine::inventory::host::{Host, Linux, MacOs, Windows};
 use orbist_engine::setup::{
     BindingPolicy, ConsentKind, DriftEntry, DriftOutcome, DriftPolicy, HoldReason,
     HostPackageManager, LayerSource, LayerSpec, ManagedKind, PermissionExpectation,
@@ -15,6 +16,10 @@ use orbist_engine::setup::{
 };
 use orbist_policy::Permission;
 use tempfile::TempDir;
+
+#[path = "support/recorded.rs"]
+mod recorded;
+use recorded::Recorded;
 
 const FMT_TOOL: &[u8] = b"#!/bin/sh\necho fmt-1.2.0\n";
 const LINT_TOOL: &[u8] = b"#!/bin/sh\necho lint-2.0.0\n";
@@ -563,9 +568,9 @@ use std::process::Command;
 
 use orbist_engine::inventory::{
     CommitOutcome, ConsentId, DeviceId, GitInventory, InventoryChange, InventoryError,
-    InventoryMemory, ItemId, MachineScanner, Platform, PushOptIn, RawChange, RawPackage,
-    RawResources, RemoteDestination, RemoteKind, SanitizedValue, ScanConsent, ScanMode, Scope,
-    SimulatedAdapter, VaultCatalog,
+    InventoryMemory, ItemId, MachineAdapter, MachineScanner, Platform, PushOptIn, RawChange,
+    RawPackage, RawResources, RemoteDestination, RemoteKind, SanitizedValue, ScanConsent, ScanMode,
+    Scope, SimulatedAdapter, VaultCatalog,
 };
 use secrecy::SecretString;
 
@@ -638,16 +643,38 @@ fn fixture_adapter(platform: Platform) -> SimulatedAdapter {
 
 #[test]
 fn scan_consent() -> Test {
-    for platform in [Platform::MacOs, Platform::Linux, Platform::Windows] {
-        let mut adapter = fixture_adapter(platform);
+    type Build = fn(&Recorded) -> Box<dyn MachineAdapter + '_>;
+    let platforms: [(Platform, Recorded, Build, &str); 3] = [
+        (
+            Platform::MacOs,
+            Recorded::macos(),
+            |s| Box::new(Host::new(MacOs, s)),
+            "system_profiler",
+        ),
+        (
+            Platform::Linux,
+            Recorded::linux(),
+            |s| Box::new(Host::new(Linux, s)),
+            "/var/lib/dpkg/status",
+        ),
+        (
+            Platform::Windows,
+            Recorded::windows(),
+            |s| Box::new(Host::new(Windows, s)),
+            "reg query",
+        ),
+    ];
+    for (platform, source, build, probe) in &platforms {
+        let mut adapter = build(source);
+        assert_eq!(adapter.platform(), *platform);
         let device = DeviceId::new(format!("dev-{platform:?}").to_lowercase())?;
         let mut scanner = MachineScanner::new(device.clone(), VaultCatalog::default());
 
         assert_eq!(
-            scanner.scan_once(&mut adapter),
+            scanner.scan_once(&mut *adapter),
             Err(InventoryError::ConsentRequired)
         );
-        assert_eq!(adapter.total_reads(), 0);
+        assert_eq!(source.reads(), 0);
         assert!(!scanner.is_watching());
 
         let mut partial_scopes = BTreeSet::new();
@@ -658,12 +685,13 @@ fn scan_consent() -> Test {
             ScanMode::Once,
             partial_scopes,
         ));
-        let manual_partial = scanner.scan_once(&mut adapter)?;
-        assert_eq!(adapter.variable_reads(), 0);
-        assert_eq!(adapter.dotfile_reads(), 0);
-        assert_eq!(adapter.resource_reads(), 0);
-        assert_eq!(adapter.package_reads(), 1);
+        let manual_partial = scanner.scan_once(&mut *adapter)?;
         assert!(!manual_partial.upserted.is_empty());
+        assert!(source.touched(probe));
+        assert!(!source.touched("/proc/meminfo"));
+        assert!(!source.touched("SPHardwareDataType"));
+        assert!(!source.touched("powershell"));
+        assert!(!source.touched("run df"));
 
         let all_scopes = Scope::ALL.into_iter().collect::<BTreeSet<_>>();
         scanner.set_consent(ScanConsent::new(
@@ -672,24 +700,33 @@ fn scan_consent() -> Test {
             ScanMode::Continuous,
             all_scopes.clone(),
         ));
-        let baseline = scanner.start_continuous(&mut adapter)?;
+        let baseline = scanner.start_continuous(&mut *adapter)?;
         assert!(scanner.is_watching());
 
         let mut continuous_memory = InventoryMemory::new(device.clone());
         continuous_memory.apply_delta(&baseline)?;
 
-        let manager = match platform {
-            Platform::MacOs => "homebrew",
-            Platform::Linux => "apt",
-            Platform::Windows => "winget",
-        };
-        adapter.set_package(RawPackage {
-            manager: manager.to_owned(),
-            name: "ripgrep".to_owned(),
-            version: "14.1.1".to_owned(),
-        });
+        match platform {
+            Platform::Linux => {
+                let mut status = recorded::fixture("linux/dpkg-status");
+                status.push_str("Package: ripgrep\nStatus: install ok installed\nVersion: 14.1.1\n\n");
+                source.replace_file("/var/lib/dpkg/status", status);
+            }
+            Platform::MacOs => source.replace_command(
+                "system_profiler SPApplicationsDataType",
+                recorded::fixture("macos/applications.json").replace(
+                    "\"Helper\"",
+                    "\"Ripgrep\", \"version\" : \"14.1.1\" }, { \"_name\" : \"Helper\"",
+                ),
+            ),
+            Platform::Windows => source.replace_command(
+                "reg /s",
+                recorded::fixture("windows/uninstall.txt")
+                    + "HKEY_LOCAL_MACHINE\\Software\\Uninstall\\Rg\n    DisplayName    REG_SZ    Ripgrep\n    DisplayVersion    REG_SZ    14.1.1\n",
+            ),
+        }
         let incremental = scanner
-            .poll_incremental(&mut adapter)?
+            .poll_incremental(&mut *adapter)?
             .ok_or("expected incremental delta after package update")?;
         continuous_memory.apply_delta(&incremental)?;
 
@@ -700,7 +737,7 @@ fn scan_consent() -> Test {
             ScanMode::Once,
             all_scopes,
         ));
-        let manual_full = manual_scanner.scan_once(&mut adapter)?;
+        let manual_full = manual_scanner.scan_once(&mut *adapter)?;
         let mut manual_memory = InventoryMemory::new(device);
         manual_memory.apply_delta(&manual_full)?;
 
@@ -717,6 +754,11 @@ fn scan_consent() -> Test {
             .map(|(k, v)| (k, v.value))
             .collect();
         assert_eq!(continuous_values, manual_values);
+        assert!(
+            manual_values
+                .values()
+                .any(|v| format!("{v:?}").contains("14.1.1"))
+        );
     }
     Ok(())
 }

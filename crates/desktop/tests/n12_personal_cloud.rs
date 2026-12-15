@@ -25,9 +25,9 @@ fn inspect_health(cx: &mut TestAppContext) {
                     "Agents · 1 / 3",
                     "Builds · 0 / 1",
                     "Readings stale",
-                    "Power · Battery",
+                    "Power · 63% battery",
                     "Connection · Offline",
-                    "Recommendation · Reconnect before dispatch",
+                    "Recommendation · Stale",
                     "Open session",
                 ],
             );
@@ -42,7 +42,7 @@ fn inspect_health(cx: &mut TestAppContext) {
                 &[
                     &format!("Configuration applied · {template} · rev {revision}"),
                     "Memory · 8 GB free · 8 / 16 GB used",
-                    "Available · Balanced · plugged in · 1 / 3 agents · 0 / 1 builds",
+                    "Available · No adjustment recommended · external power · 1 / 3 agents · 0 / 1 builds",
                     "Open session",
                 ],
             );

@@ -550,3 +550,21 @@ fn guard_dependency_changes() {
     assert!(xtask(root, &["no-comments"], false).contains("Rust comment"));
     assert!(xtask(root, &["scenarios", "--no-pending"], false).contains("invalid ignore"));
 }
+
+#[test]
+fn reject_duplicate_row_ids() {
+    let dir = fixture();
+    let root = dir.path();
+    write(root, TEST, "#[test] fn recover() {}");
+    write(root, "a.rs", "#[test] fn first() {}");
+    write(root, "docs/edge-cases/r02.md", TABLE);
+    xtask(root, &["scenarios", "--require-all"], true);
+    write(
+        root,
+        "docs/edge-cases/other.md",
+        "| ID | Layer | Test |\n| --- | --- | --- |\n| R02-E04 | integration | `a.rs::first` |\n",
+    );
+    assert!(
+        xtask(root, &["scenarios", "--require-all"], false).contains(": duplicate row R02-E04")
+    );
+}

@@ -497,3 +497,113 @@ fn resolve_only_reviewed_sync_policy() {
     };
     assert_eq!(sync.policy, policy);
 }
+
+struct Sensors;
+
+impl orbist_engine::inventory::host::HostSource for Sensors {
+    fn file(&self, path: &str) -> Option<String> {
+        match path {
+            "/proc/meminfo" => Some("MemTotal: 16000000 kB\nMemAvailable: 8192000 kB\n".into()),
+            "/sys/class/power_supply/BAT0/capacity" => Some("80\n".into()),
+            "/sys/class/thermal/thermal_zone0/temp" => Some("41000\n".into()),
+            _ => None,
+        }
+    }
+
+    fn command(&self, program: &str, _: &[&str]) -> Result<String, String> {
+        match program {
+            "date" => Ok("10\n".into()),
+            "vm_stat" => Ok(
+                "Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free: 100000.\nPages inactive: 100000.\n"
+                    .into(),
+            ),
+            "pmset" => Ok("InternalBattery-0 80%; charging\n".into()),
+            "powershell" => Ok("8388608\r\n80\r\n".into()),
+            other => Err(format!("{other} unavailable")),
+        }
+    }
+}
+
+fn sensed(folder: &std::path::Path) -> (orbist_fleet::Coordinator, crate::service::Service) {
+    let runtime = crate::service::cloud::Runtime {
+        host: Some(std::sync::Arc::new(Sensors)),
+        ..crate::service::cloud::Runtime::default()
+    };
+    crate::service::tests::open_with(folder, runtime)
+}
+
+#[test]
+fn health_is_sampled_from_the_host_and_reclaim_removes_only_owned_caches() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = sensed(folder.path());
+    let LocalReply::Health(health) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::DeviceHealth(Id::default()),
+    ) else {
+        panic!()
+    };
+    assert!(health.last_contact.is_some());
+    assert!(health.free_memory.is_some_and(|mib| mib > 0));
+    assert_eq!(health.recommendation, "No adjustment recommended");
+    assert!(!health.stale);
+
+    let cache = folder.path().join("cache");
+    for (name, owned) in [("7", true), ("8", false)] {
+        let dir = cache.join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join("blob"), vec![1u8; 2048]).unwrap();
+        std::fs::write(dir.join(".rebuildable"), b"").unwrap();
+        if owned {
+            std::fs::write(dir.join(".orbist-cache"), b"").unwrap();
+        }
+    }
+    let reclaim = |service: &mut crate::service::Service, home: &mut _, slot: u64, key: &str| {
+        let view = service.views().borrow().cloud.clone().unwrap();
+        let request = MaintenanceRequest {
+            device: Id::default(),
+            action: Action::Reclaim(Id::new(slot).unwrap()),
+        };
+        let LocalReply::Maintenance(decision) = call(
+            home,
+            service,
+            LocalRequest::Maintain(Change::new(&view, request)).keyed(key.into()),
+        ) else {
+            panic!()
+        };
+        decision
+    };
+    let owned = reclaim(&mut service, &mut home, 7, "reclaim-owned");
+    assert!(owned.applied, "{owned:?}");
+    assert!(owned.reclaimed >= 2048);
+    assert!(!cache.join("7").exists());
+    let foreign = reclaim(&mut service, &mut home, 8, "reclaim-foreign");
+    assert!(!foreign.applied);
+    assert_eq!(foreign.reclaimed, 0);
+    assert!(cache.join("8/blob").exists());
+}
+
+#[test]
+fn power_actions_stay_disabled_until_the_user_consents() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = sensed(folder.path());
+    call(
+        &mut home,
+        &mut service,
+        LocalRequest::DeviceHealth(Id::default()),
+    );
+    let view = service.views().borrow().cloud.clone().unwrap();
+    let request = MaintenanceRequest {
+        device: Id::default(),
+        action: Action::Sleep,
+    };
+    let LocalReply::Maintenance(decision) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::Maintain(Change::new(&view, request)).keyed("sleep".into()),
+    ) else {
+        panic!()
+    };
+    assert!(!decision.applied);
+    assert_eq!(decision.reason, "Deferred(Unsupported)");
+}

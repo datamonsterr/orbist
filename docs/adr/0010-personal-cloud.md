@@ -92,6 +92,35 @@ Settings → Devices → Personal cloud shows one primary per workspace, Local b
 - Open-source Cloudflare and Docker deployments operate independently of Orbist. Check scopes and free availability first. Reconcile named resources against recorded IDs on retry. Provision Workers and D1 automatically. Bind SQLite-backed Durable Objects and R2 only when selected and available without paid activation. Docker runs one lightweight container using SQLite on a named persistent volume. Verify volume identity on recreate. Default to compatible automatic service upgrades unless pinned. Quiesce writes, verify a restorable backup, upgrade, probe schema and read/write health, then reopen. On interruption restore both previous version and data before serving. Confirm breaking changes separately from app preferences.
 - Shared Orbist services are optional SSO and discovery, encrypted relay and official push. Authenticate incoming webhooks at the chosen inbox, seal payloads for the workspace and acknowledge only durable insertion. On return journal outcome and delivery key together. Reconcile uncertain effects before replay.
 
+### Provider adapters and live verification
+
+Every provider implements the same `Provider` trait: `inspect`, `head`, `put`, `get`, `publish`, `transition`, `receipt` and `prune`, each taking a `Context`. `Local` wraps the embedded store. `OrbistManaged`, the Cloudflare Worker and the Docker container speak one HTTP protocol, so the client is shared:
+
+| Call | Request |
+| --- | --- |
+| offers | `GET /v1/offers` |
+| head | `GET /v1/workspaces/{workspace}/head` |
+| chunk | `PUT` or `GET /v1/workspaces/{workspace}/chunks/{hex}` |
+| publish | `POST /v1/workspaces/{workspace}/publish` with `{revision, chunks, sealed}` |
+| transition | `POST /v1/workspaces/{workspace}/transition` with `{step, proof}` |
+| receipt | `GET /v1/workspaces/{workspace}/receipts/{operation}` |
+| prune | `POST /v1/workspaces/{workspace}/prune` with `{keep, consent}` |
+
+The context travels in `x-orbist-operation`, `x-orbist-epoch`, `x-orbist-expected`, `x-orbist-grant` and `x-orbist-deadline`. Only `https://` and loopback `http://` endpoints are accepted.
+
+Cloudflare provisioning uses the REST API with an account ID and API token read from the vault, never from code: a D1 database, an optional R2 bucket, the Worker script with its bindings and the `workers.dev` subdomain. R2 error 10042 is reported as a paid-plan requirement. Docker provisioning uses the Engine API on the local Unix socket: a named volume labeled with the instance, one container with SQLite on that volume and an image pull on first use. The Managed client enforces storage limits before it sends a write. GitHub and Google sign-in use the authorization-code flow with PKCE over the workspace HTTP stack (`ureq`); no new HTTP or OAuth crate was added.
+
+Automated tests use local mock HTTP, HTTPS and Unix-socket servers and assert exact requests. Live checks are skipped unless explicitly enabled:
+
+| Variable | Meaning |
+| --- | --- |
+| `ORBIST_LIVE_CLOUD` | Directory of vault files `cloudflare-account` and `cloudflare-token`, enables the Cloudflare and Google checks in `crates/cloud/tests/live_adapters.rs` |
+| `ORBIST_LIVE_DOCKER_SOCKET` | Path of a Docker Engine socket, enables the Docker ping check |
+
+The Docker adapter needs an image that serves the wire protocol on port 8787 with a `/data` volume. Publishing that image is not automated here.
+
+Managed limits are counted in the account ledger. Pairing a computer or phone reserves a slot before the device is admitted, removal releases it, and publishing reserves the copy size before any byte is sent and settles it afterwards. Local primaries leave the ledger untouched.
+
 ### Moving the primary
 
 ```rust
@@ -180,6 +209,10 @@ pub fn decide(sample: &Sample, policy: &MaintenancePolicy, activity: &Activity, 
 Keep bounded per-computer sample and outcome history including last contact, recommendations, override, reason, action, reclaimed bytes and session link. Order by authenticated boot and sequence. Mark disconnected or expired readings stale by local receipt time. A cached provider response cannot refresh contact. Require a fresh host check for consequential actions. Derive effective admission from slots, physical headroom, battery, thermal pressure, reservations and user ceilings. Explain reductions, respect overrides within safety limits, defer maintenance under load and never terminate existing work.
 
 Smart wake and sleep default off independently. Check support, opt-in, allowed local hours and current work again at execution. Wake for eligible queued work once. Before sleeping confirm checkpoint durability, safe disconnection and system-wide idle including unrelated processes. Abort on unknown activity or a race. Disable cancels pending actions. Reclaim only owned unused rebuildable cache entries after rechecking containment and exclusive lease. Skip symlinks, active builds and unrelated files. Record partial outcomes.
+
+Production inventory and health read the host through `HostSource`: Linux reads the dpkg, apk or rpm database and `/proc`, macOS runs `system_profiler` and `vm_stat`, and Windows queries the uninstall registry keys and PowerShell. Reads happen only inside a consented scan. A consented host package manager runs `apt-get`, `apk`, `dnf`, `brew` or `winget` for approved steps only, refuses names that could be read as options and confirms the installed version afterwards. Readiness compares installed versions with the approved step versions.
+
+Health samples come from the same sources and enter the per-computer history through `Device::receive`. A computer that leaves the fleet is marked with `Device::disconnect`. Sleep and wake run through `PowerEffects`, whose OS adapter refuses without the stored opt-in. Cache reclaim removes only directories that carry the ownership and rebuildable markers, sit inside the cache root and are not building or linked.
 
 ### Local API
 

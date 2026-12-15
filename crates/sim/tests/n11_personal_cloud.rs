@@ -186,34 +186,103 @@ fn correct_memory() -> anyhow::Result<()> {
     Ok(())
 }
 
+fn git(dir: &Path, args: &[&str]) -> anyhow::Result<String> {
+    let output = std::process::Command::new("git")
+        .current_dir(dir)
+        .args([
+            "-c",
+            "user.name=Orbist",
+            "-c",
+            "user.email=orbist@example.invalid",
+        ])
+        .args([
+            "-c",
+            "commit.gpgsign=false",
+            "-c",
+            "init.defaultBranch=main",
+        ])
+        .args(args)
+        .env("GIT_CONFIG_GLOBAL", "/dev/null")
+        .env("GIT_CONFIG_NOSYSTEM", "1")
+        .output()?;
+    anyhow::ensure!(
+        output.status.success(),
+        "git {args:?}: {}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    Ok(String::from_utf8(output.stdout)?.trim().to_owned())
+}
+
 #[test]
 fn native_bootstrap() -> anyhow::Result<()> {
     let source = tempfile::tempdir()?;
     let target = tempfile::tempdir()?;
-    let paths = [
-        "repo/HEAD",
-        "worktrees/feature/HEAD",
-        "worktrees/feature/edit",
-    ];
+    let repo = source.path().join("repo");
+    let feature = source.path().join("worktrees/feature");
+    fs::create_dir_all(&repo)?;
+    git(&repo, &["init", "-q"])?;
+    fs::write(repo.join("README"), "orbist")?;
+    fs::create_dir(repo.join("src"))?;
+    fs::write(repo.join("src/lib.txt"), "main")?;
+    git(&repo, &["add", "."])?;
+    git(&repo, &["commit", "-qm", "main"])?;
+    fs::create_dir_all(feature.parent().unwrap_or(Path::new(".")))?;
+    git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "feature",
+            feature.to_str().unwrap_or_default(),
+        ],
+    )?;
+    fs::write(feature.join("feature.txt"), "feature")?;
+    git(&feature, &["add", "."])?;
+    git(&feature, &["commit", "-qm", "feature"])?;
+    fs::write(feature.join("edit"), "checkpoint")?;
+
+    let worktrees = git(&repo, &["worktree", "list", "--porcelain"])?;
+    assert_eq!(worktrees.matches("worktree ").count(), 2);
+    assert!(worktrees.contains("branch refs/heads/feature"));
+    let main_head = git(&repo, &["rev-parse", "HEAD"])?;
+    let feature_head = git(&feature, &["rev-parse", "HEAD"])?;
+    assert_ne!(main_head, feature_head);
+    fs::write(repo.join("HEAD-id"), &main_head)?;
+    fs::write(feature.join("HEAD-id"), &feature_head)?;
+
+    let mut paths = Vec::new();
+    for (root, prefix) in [(&repo, "repo"), (&feature, "worktrees/feature")] {
+        let tracked = git(root, &["ls-files"])?;
+        for name in tracked.lines().chain(["HEAD-id"]) {
+            paths.push(format!("{prefix}/{name}"));
+        }
+    }
+    paths.push("worktrees/feature/edit".into());
     let mut steps = vec![tool()];
-    for (path, content) in paths.into_iter().zip(["main", "feature", "checkpoint"]) {
-        let src = source.path().join(path);
-        fs::create_dir_all(src.parent().unwrap_or(Path::new(".")))?;
-        fs::write(&src, content)?;
-        steps.push(file(path, &fs::read(src)?));
+    for path in &paths {
+        steps.push(file(path, &fs::read(source.path().join(path))?));
     }
     let mut session = SetupSession::new("native", TargetOs::Linux, target.path(), steps);
     let mut host = Packages::default();
     session.apply_all(&SetupGrants::local_only(), &mut host)?;
     assert_eq!(host.0, vec![]);
-    assert!(!verify(&mut session, &paths, false));
-    assert!(verify(&mut session, &paths, true));
-    for path in paths {
+    let refs: Vec<&str> = paths.iter().map(String::as_str).collect();
+    assert!(!verify(&mut session, &refs, false));
+    assert!(verify(&mut session, &refs, true));
+    for path in &paths {
         assert_eq!(
             fs::read(target.path().join(path))?,
             fs::read(source.path().join(path))?
         );
     }
+    assert!(paths.contains(&"worktrees/feature/feature.txt".to_owned()));
+    assert!(!paths.contains(&"repo/feature.txt".to_owned()));
+    assert_eq!(
+        fs::read_to_string(target.path().join("worktrees/feature/HEAD-id"))?,
+        git(&feature, &["rev-parse", "HEAD"])?
+    );
     Ok(())
 }
 

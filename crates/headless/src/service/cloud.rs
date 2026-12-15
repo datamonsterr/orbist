@@ -6,9 +6,9 @@ use orbist_protocol::{
     cloud::{
         Action, ApprovedPlan, ApprovedPrune, Capability, Category, Change, CloudView, Decision,
         Destination, Effective, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, Issuer,
-        MovePlan, MoveStatus, Phase, PolicyChange, PowerChange, Preview, ProviderKind, RepoChoice,
-        Resource, RestoreRequest, RouteChange, ScanMode, SessionView, SignInChoice, SyncState,
-        UpgradeChoice, Usage, VERSION,
+        MovePlan, MoveStatus, Phase, PolicyChange, Preview, ProviderKind, RepoChoice, Resource,
+        RestoreRequest, RouteChange, ScanMode, SessionView, SignInChoice, SyncState, UpgradeChoice,
+        Usage, VERSION,
     },
 };
 use orbist_store::{Change as Write, Record, Scope};
@@ -19,6 +19,9 @@ pub(crate) const PREFIX: &str = "personal-cloud/";
 const STATE: &str = "personal-cloud/state";
 type Result<T> = std::result::Result<T, &'static str>;
 
+mod account;
+#[cfg(test)]
+mod account_tests;
 mod inventory;
 mod machine;
 mod mobile;
@@ -35,6 +38,9 @@ use std::path::{Path, PathBuf};
 
 #[derive(Default)]
 pub struct Runtime {
+    pub host: Option<
+        std::sync::Arc<dyn orbist_engine::inventory::host::HostSource + Send + std::marker::Sync>,
+    >,
     pub setup_grants: BTreeMap<Id, orbist_engine::setup::SetupGrants>,
     pub conflicts: BTreeMap<Id, (u64, BTreeMap<Id, PolicyChange>)>,
     pub upgrade: Option<(Destination, Id, Box<dyn cloud::UpgradeHost + Send>)>,
@@ -47,6 +53,7 @@ pub struct Runtime {
     pub mobile_devices: BTreeMap<Id, String>,
     pub recovery: Option<recovery::Unlocked>,
     pub providers: Vec<(cloud::Service, cloud::Store)>,
+    pub ledger: Option<cloud::Ledger>,
     pub login: Option<Box<dyn cloud::OidcClient + Send>>,
     pub sync: Option<(Sync, cloud::Custody, PathBuf)>,
     pub vault: Option<vault::Vault>,
@@ -131,13 +138,14 @@ fn effective(runtime: &Runtime, routes: &RouteChange) -> Vec<Effective> {
             let fallback = cloud::Service::new(destination);
             let service = runtime.provider(destination).map_or(&fallback, |p| &p.0);
             let offer = service.offer(kind);
+            let held = runtime.managed_limits(destination);
             Effective {
                 capability,
                 destination,
                 inherited: route.is_none(),
                 scopes: offer.scopes,
-                limits: offer
-                    .limits
+                limits: held
+                    .unwrap_or(offer.limits)
                     .into_iter()
                     .map(|l| Usage {
                         resource: l.resource,
@@ -304,8 +312,17 @@ impl Runtime {
                 view.sync.retry_at = state.retry_at;
             }
         }
-        machine::refresh(home, &mut view)?;
+        machine::refresh(home, &mut view, self.host().as_ref())?;
         Ok(view)
+    }
+
+    pub(super) fn host(
+        &self,
+    ) -> std::sync::Arc<dyn orbist_engine::inventory::host::HostSource + Send + std::marker::Sync>
+    {
+        self.host
+            .clone()
+            .unwrap_or_else(|| std::sync::Arc::new(orbist_engine::inventory::host::System))
     }
 
     pub(super) fn handle(

@@ -1,10 +1,13 @@
 use super::{CloudView, Reply, Result, Runtime, recovery::Unlocked};
 use orbist_cloud::{
-    Custody, Destination, HighWater, Id, Pin, PrivateKey, Provider, Reason, Recipient, Service,
-    Store,
+    Custody, Destination, HighWater, Id, Ledger, Pin, PrivateKey, Provider, Reason, Recipient,
+    Service, Store,
 };
 use orbist_engine::{
     execution::Scrubber,
+    inventory::{
+        DeviceId, HostMachine, MachineAdapter, MachineScanner, VaultCatalog, home_directory,
+    },
     personal_cloud::{Choice, Confirmed, Side as MergeSide, Sync, SyncPolicy},
 };
 use orbist_mobile::outbox::{Authority, Challenge, Grants, Outbox};
@@ -278,10 +281,12 @@ impl Runtime {
         let mut runtime = Self {
             challenges,
             providers: vec![(Service::default(), source)],
+            ledger: Some(Ledger::open(&vault.path("managed.ledger")).map_err(custody_error)?),
             mobile: Some((authority, epoch)),
             sync: Some((sync, keys, state)),
             ..Self::default()
         };
+        runtime.inventory = host_inventory();
         runtime.reopen_phones(&vault)?;
         runtime.vault = Some(vault);
         runtime.unlock_latest().map_err(custody_error)?;
@@ -444,7 +449,17 @@ impl Runtime {
                 return Ok(Reply::Sync(view.sync.clone()));
             }
         }
-        let result = sync.retry(keys, provider, store, now);
+        let ledger = self.ledger.as_ref();
+        let reserved = sync.pending_bytes().map_or(Ok(None), |bytes| {
+            super::account::reserve_copy(ledger, view, bytes)
+        });
+        let result = match reserved {
+            Ok(_) => sync.retry(keys, provider, store, now),
+            Err(_) => Err(Reason::Full(orbist_cloud::Resource::Storage)),
+        };
+        if let Ok(reserved) = reserved {
+            super::account::settle_copy(ledger, store, reserved, result.is_ok());
+        }
         self.settle_sync(view, result)
     }
 
@@ -563,4 +578,13 @@ impl Runtime {
             eprintln!("Sync paused. {reason}");
         }
     }
+}
+
+fn host_inventory() -> Option<(MachineScanner, Box<dyn MachineAdapter + Send>)> {
+    let home = home_directory()?;
+    let device = DeviceId::new("local").ok()?;
+    Some((
+        MachineScanner::new(device, VaultCatalog::default()),
+        Box::new(HostMachine::current(home)),
+    ))
 }

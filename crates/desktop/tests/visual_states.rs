@@ -49,7 +49,7 @@ fn device_health_links_back_to_setup_and_work(cx: &mut TestAppContext) {
         cx,
         &[
             "Back: Settings / Devices",
-            "Available · Balanced · plugged in · 1 / 3 agents · 0 / 1 builds",
+            "Available · No adjustment recommended · external power · 1 / 3 agents · 0 / 1 builds",
             "Memory · 8 GB free · 8 / 16 GB used",
             "Configuration applied · Matches the workspace template. · rev 12",
             "14:29 · Build finished · Moonrise / Star chart",

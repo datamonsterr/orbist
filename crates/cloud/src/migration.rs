@@ -1,4 +1,4 @@
-use crate::{Destination, Id, Reason, Resource, check};
+use crate::{Destination, Id, Reason, Resource, Transition, check, digest};
 use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -659,5 +659,134 @@ impl Store {
             return Err(Reason::Corrupt);
         }
         Ok(())
+    }
+}
+
+impl Store {
+    pub fn publish_at(
+        &self,
+        destination: Destination,
+        workspace: Id,
+        authority: u64,
+        expected: u64,
+        operation: Id,
+        sealed: &[u8],
+    ) -> Result<u64, Reason> {
+        let mut revision = 0;
+        self.edit(|s| {
+            if s.workspace != workspace
+                || s.destination != destination
+                || !s.writable
+                || s.epoch != authority
+                || !s.can_move()
+            {
+                return Err(Reason::Stale);
+            }
+            let retry = s.verified.last() == Some(&operation);
+            if !retry && s.verified.len() as u64 != expected {
+                return Err(Reason::Stale);
+            }
+            s.bind(operation, authority, sealed)?;
+            s.append(operation, sealed, false)?;
+            if !retry {
+                if s.verified.contains(&operation) {
+                    return Err(Reason::Stale);
+                }
+                s.verified.push(operation);
+            }
+            revision = s.verified.len() as u64;
+            Ok(())
+        })?;
+        Ok(revision)
+    }
+    pub fn copies(&self) -> Result<(u64, Option<Vec<u8>>), Reason> {
+        let state = self.load()?;
+        let count = state.verified.len() as u64;
+        let latest = state.verified.last().and_then(|id| {
+            state
+                .log
+                .iter()
+                .find(|c| c.operation == *id && !c.sealed.is_empty())
+                .map(|c| c.sealed.clone())
+        });
+        Ok((count, latest))
+    }
+    pub fn chunk(&self, wanted: &[u8; 32]) -> Result<Vec<u8>, Reason> {
+        self.load()?
+            .log
+            .into_iter()
+            .find(|c| !c.sealed.is_empty() && digest(&c.sealed) == *wanted)
+            .map(|c| c.sealed)
+            .ok_or(Reason::Unavailable)
+    }
+    pub fn stored_bytes(&self) -> Result<u64, Reason> {
+        Ok(self.load()?.log.iter().map(|c| c.sealed.len() as u64).sum())
+    }
+    pub fn step(
+        &self,
+        workspace: Id,
+        authority: u64,
+        operation: Id,
+        step: &Transition,
+    ) -> Result<WriteReceipt, Reason> {
+        let mut receipt = None;
+        self.edit(|s| {
+            if s.workspace != workspace {
+                return Err(Reason::Stale);
+            }
+            if let Some(prior) = s.receipts.iter().find(|r| r.operation == operation) {
+                if prior.digest != step.input() {
+                    return Err(Reason::Conflict);
+                }
+                receipt = Some(*prior);
+                return Ok(());
+            }
+            if s.epoch != authority {
+                return Err(Reason::Stale);
+            }
+            let latest = s
+                .verified
+                .last()
+                .and_then(|id| s.log.iter().find(|c| c.operation == *id))
+                .map_or([0; 32], |c| digest(&c.sealed));
+            let proven = step.proof().is_none_or(|p| p == latest);
+            match step {
+                Transition::Freeze if s.writable => s.writable = false,
+                Transition::Fence if !s.writable => {
+                    s.epoch = authority.checked_add(1).ok_or(Reason::Stale)?;
+                }
+                Transition::Activate(_) | Transition::Resume(_) if !s.writable && proven => {
+                    s.writable = true;
+                }
+                Transition::Freeze | Transition::Fence => return Err(Reason::Locked),
+                _ if !proven => return Err(Reason::Corrupt),
+                _ => return Err(Reason::Locked),
+            }
+            s.bind(operation, authority, &step.preimage())?;
+            receipt = s
+                .receipts
+                .iter()
+                .find(|r| r.operation == operation)
+                .copied();
+            Ok(())
+        })?;
+        receipt.ok_or(Reason::Corrupt)
+    }
+}
+
+impl Store {
+    pub fn verified_copies(&self) -> Result<Vec<Vec<u8>>, Reason> {
+        let state = self.load()?;
+        Ok(state
+            .verified
+            .iter()
+            .filter_map(|id| {
+                state
+                    .log
+                    .iter()
+                    .find(|c| c.operation == *id && !c.sealed.is_empty())
+                    .map(|c| c.sealed.clone())
+            })
+            .collect())
     }
 }

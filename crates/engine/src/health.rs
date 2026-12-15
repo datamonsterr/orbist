@@ -5,6 +5,8 @@ use orbist_routing::{Pressure, Worker};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
+pub mod host;
+
 pub const HISTORY_LIMIT: usize = 64;
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize)]
@@ -456,4 +458,68 @@ pub fn usage(
     let provider = crate::execution::standing(db, account, now_ms)
         .map_err(|_| orbist_cloud::Reason::Unavailable)?;
     Ok(Usage { service, provider })
+}
+
+pub(crate) fn remote_sample(
+    telemetry: &crate::execution::Telemetry,
+    capacity: &crate::execution::Capacity,
+    observed: u64,
+) -> Option<Sample> {
+    let ram = *capacity.caps.get(&crate::execution::Gauge::Ram)?;
+    Some(Sample {
+        boot: 0,
+        sequence: observed,
+        observed,
+        revision: 0,
+        session: None,
+        pressure: Pressure {
+            free_mib: ram.saturating_sub(telemetry.used.ram_mib),
+            agent_limit: capacity.agents,
+            build_limit: capacity.builds,
+            agents: 0,
+            builds: 0,
+            battery_percent: telemetry.battery_percent,
+            min_battery: capacity.min_battery_percent,
+            celsius: telemetry.celsius,
+            max_celsius: capacity.max_celsius,
+        },
+    })
+}
+
+#[must_use]
+pub fn project(
+    device: orbist_protocol::cloud::Id,
+    history: &History,
+) -> orbist_protocol::cloud::HealthView {
+    let (start_hour, end_hour) = history.power.hours.unwrap_or_default();
+    let mut host = orbist_protocol::cloud::HealthView {
+        device,
+        last_contact: history.last_contact(),
+        stale: history.stale,
+        power: "Unknown".into(),
+        recommendation: history.recommendation().map_or_else(
+            || "No adjustment recommended".to_owned(),
+            |reason| format!("{reason:?}"),
+        ),
+        policy: orbist_protocol::cloud::PowerChange {
+            device,
+            wake: history.power.wake,
+            sleep: history.power.sleep,
+            start_hour,
+            end_hour,
+        },
+        ..orbist_protocol::cloud::HealthView::default()
+    };
+    if let Some(last) = history.samples.last() {
+        let p = last.sample.pressure;
+        host.free_memory = Some(p.free_mib);
+        host.power = p.battery_percent.map_or_else(
+            || "External power".to_owned(),
+            |pct| format!("{pct}% battery"),
+        );
+        let limit = history.ceiling.unwrap_or(u32::MAX);
+        host.agent_slots = p.agent_limit.min(limit).saturating_sub(p.agents);
+        host.build_slots = p.build_limit.min(limit).saturating_sub(p.builds);
+    }
+    host
 }

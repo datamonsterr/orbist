@@ -35,6 +35,14 @@ impl Resource {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Month(u32);
 impl Month {
+    #[must_use]
+    pub fn raw(self) -> u32 {
+        self.0
+    }
+    #[must_use]
+    pub fn from_raw(raw: u32) -> Self {
+        Self(raw)
+    }
     pub fn new(year: u16, month: u8) -> Result<Self, Reason> {
         if !(1..=12).contains(&month) {
             return Err(Reason::Invalid);
@@ -48,7 +56,7 @@ pub enum Action {
     Prune,
     Wait,
 }
-#[derive(Clone)]
+#[derive(Clone, Debug)]
 pub struct Usage {
     pub resource: Resource,
     pub used: u64,
@@ -132,6 +140,13 @@ impl Ledger {
         }
         Ok(tx.commit()?)
     }
+    pub fn holds(&self, resource: Resource, device: Id, workspace: Id) -> Result<bool, Reason> {
+        Ok(self.0.query_row(
+            "SELECT count(*) FROM membership WHERE resource=? AND device=? AND workspace=?",
+            params![resource as u8, device.0, workspace.0],
+            |r| r.get::<_, u64>(0),
+        )? > 0)
+    }
     pub fn release(&self, resource: Resource, device: Id, workspace: Id) -> Result<(), Reason> {
         self.0.execute(
             "DELETE FROM membership WHERE resource=? AND device=? AND workspace=?",
@@ -160,6 +175,18 @@ impl Ledger {
             return Err(full);
         }
         tx.execute("INSERT INTO copies VALUES(?,?)", [id.0, size])?;
+        Ok(tx.commit()?)
+    }
+    pub fn retain(&self, keep: &[Id]) -> Result<(), Reason> {
+        let tx = self.lock()?;
+        let mut statement = tx.prepare("SELECT id FROM copies")?;
+        let ids = statement
+            .query_map([], |r| r.get::<_, u64>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        drop(statement);
+        for id in ids.into_iter().filter(|id| keep.iter().all(|k| k.0 != *id)) {
+            tx.execute("DELETE FROM copies WHERE id=?", [id])?;
+        }
         Ok(tx.commit()?)
     }
     pub fn prune(&self, id: Id) -> Result<(), Reason> {

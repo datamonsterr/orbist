@@ -1,0 +1,7 @@
+{
+  "SPApplicationsDataType" : [
+    { "_name" : "Safari", "arch_kind" : "arch_arm_i64", "path" : "/Applications/Safari.app", "version" : "17.4.1" },
+    { "_name" : "Xcode", "arch_kind" : "arch_arm_i64", "path" : "/Applications/Xcode.app", "version" : "15.3" },
+    { "_name" : "Helper", "path" : "/Applications/Helper.app" }
+  ]
+}

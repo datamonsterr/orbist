@@ -47,11 +47,16 @@ pub(super) fn check(root: &Path, require_all: bool, no_pending: bool) -> Result<
     let mut complete = true;
     let mut tests = BTreeMap::new();
     let mut references = BTreeSet::new();
+    let mut ids = BTreeSet::new();
     let mut optional_missing = 0;
     for document in files_with_extension(&root.join("docs/edge-cases"), "md")? {
         let source = read_text(&document)?;
         for row in test_cells(&source) {
             let location = format!("{}:{}", relative_path(root, &document).display(), row.line);
+            if !row.id.is_empty() && !ids.insert(row.id.to_owned()) {
+                eprintln!("{location}: duplicate row {}", row.id);
+                complete = false;
+            }
             if no_pending && row.pending {
                 eprintln!("{location}: {} pending", row.id);
                 complete = false;

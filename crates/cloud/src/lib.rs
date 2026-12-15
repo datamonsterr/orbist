@@ -1,10 +1,27 @@
+mod cloudflare;
+mod docker;
+mod http;
 mod ledger;
+mod local;
+mod managed;
 mod migration;
+mod oidc;
 mod provider;
+mod remote;
+mod secrets;
+mod wire;
+pub use cloudflare::*;
+pub use docker::*;
+pub use http::*;
 pub use ledger::*;
+pub use local::*;
+pub use managed::*;
 pub use migration::*;
+pub use oidc::*;
 pub use provider::*;
+pub use secrets::*;
 use serde::{Deserialize, Serialize};
+pub use wire::*;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, thiserror::Error, serde::Serialize, serde::Deserialize,
@@ -38,6 +55,10 @@ impl From<rusqlite::Error> for Reason {
 #[serde(try_from = "u64")]
 pub struct Id(u64);
 impl Id {
+    #[must_use]
+    pub fn get(self) -> u64 {
+        self.0
+    }
     pub fn new(n: u64) -> Result<Self, Reason> {
         if n == 0 || n > i64::MAX as u64 {
             return Err(Reason::Invalid);

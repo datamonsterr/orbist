@@ -158,12 +158,7 @@ fn each_first_mate_keeps_its_own_draft_session_and_place(cx: &mut TestAppContext
 fn a_notice_opens_its_card_and_the_answer_records_the_update_seen(cx: &mut TestAppContext) {
     let folder = tempfile::tempdir().expect("a temporary folder");
     let first = home(folder.path());
-    let notes = project(folder.path(), &first, "notes");
-    let workspace = LiveWorkspace::new(Rc::clone(&first));
-    assert!(workspace.ask(&notes, "pair the phone"));
-    first
-        .seed(|engine| work::block(engine, "t1", "Which phone?"))
-        .expect("a question");
+    let notes = question(folder.path(), &first);
     let (shell, cx) = window(cx, &first);
     press(cx, "enter");
     assert_eq!(active(&shell, cx), "global");
@@ -635,4 +630,137 @@ fn a_phone_invite_shows_a_link_until_it_is_revoked() {
     first.revoke_invites();
     first.settle();
     assert_eq!(first.devices().invite, None);
+}
+
+fn tick(shell: &Entity<Shell>, cx: &mut VisualTestContext, home: &Home) {
+    home.settle();
+    cx.update(|window, cx| shell.update(cx, |shell, cx| shell.tick(window, cx)));
+    cx.run_until_parked();
+}
+
+fn question(folder: &Path, home: &Served) -> String {
+    let notes = project(folder, home, "notes");
+    assert!(LiveWorkspace::new(Rc::clone(home)).ask(&notes, "pair the phone"));
+    home.seed(|engine| work::block(engine, "t1", "Which phone?"))
+        .expect("a question");
+    notes
+}
+
+fn replace_question(home: &Served) {
+    home.seed(|engine| {
+        desktop::answer(engine, "t1", "Which phone?", "office").expect("another view answered");
+        work::block(engine, "t1", "Which account?").expect("a follow-up");
+    });
+}
+
+fn assert_follow_up_waits(home: &Home) {
+    let engine = home.coordinator();
+    assert_eq!(
+        desktop::decisions(&engine).expect("decisions"),
+        [desktop::Decision {
+            card: "t1".into(),
+            update: "Which phone?".into(),
+            answer: "office".into(),
+        }]
+    );
+    assert_eq!(
+        work::resumed(&engine, "t1").expect("resumes"),
+        ["Which phone?"]
+    );
+    assert_eq!(
+        work::blocked(&engine, "t1").expect("pending"),
+        ["Which account?"]
+    );
+}
+
+fn send_old_reply(cx: &mut TestAppContext, refresh: bool) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    question(folder.path(), &first);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    click(cx, "t1: Which phone?");
+    click(cx, "Your own answer");
+    type_into(cx, "personal");
+    replace_question(&first);
+    if refresh {
+        tick(&shell, cx, &first);
+        assert_seen(cx, &["Which account?"]);
+    }
+    press(cx, "enter");
+    tick(&shell, cx, &first);
+    assert_follow_up_waits(&first);
+    if !refresh {
+        assert_eq!(
+            shell.read_with(cx, |shell, _| shell.notice().map(str::to_owned)),
+            Some("The service refused: answered".to_owned())
+        );
+    }
+}
+
+#[gpui::test]
+fn stale_reply_cannot_overwrite_the_winner(cx: &mut TestAppContext) {
+    send_old_reply(cx, false);
+}
+
+#[gpui::test]
+#[ignore = "pending I02-E18"]
+fn refresh_cannot_retarget_a_typed_reply(cx: &mut TestAppContext) {
+    send_old_reply(cx, true);
+}
+
+#[gpui::test]
+fn a_project_draft_survives_service_loss_in_the_open_window(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    let notes = project(folder.path(), &first, "notes");
+    let client = Rc::clone(&first);
+    let (shell, cx) = window(cx, &client);
+    press(cx, "enter");
+    type_into(cx, "global draft");
+    activate(&shell, cx, &notes);
+    type_into(cx, "index");
+    client.settle();
+    drop(first);
+    tick(&shell, cx, &client);
+    let stopped = "The Orbist service stopped. Reconnecting…";
+    assert_seen(cx, &[stopped]);
+    type_into(cx, " notes");
+    press(cx, "enter");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "index notes");
+
+    let _service =
+        orbist_headless::testing::Embedded::start(&folder.path().join("home"), Programs::none())
+            .expect("restart the same home");
+    tick(&shell, cx, &client);
+    assert!(!common::seen(cx, stopped));
+    assert_eq!(active(&shell, cx), notes);
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "index notes");
+    let target = NavigationTarget::Project(ProjectId(1));
+    assert!(asks(&client, target).is_empty());
+    press(cx, "enter");
+    client.settle();
+    assert_eq!(asks(&client, target), ["index notes"]);
+    assert!(asks(&client, NavigationTarget::Global).is_empty());
+    activate(&shell, cx, "global");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "global draft");
+}
+
+#[gpui::test]
+#[ignore = "pending N01-E23"]
+fn a_delayed_click_does_not_open_a_replacement_question(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+    question(folder.path(), &first);
+    let (shell, cx) = window(cx, &first);
+    press(cx, "enter");
+    type_into(cx, "global draft");
+    replace_question(&first);
+    click(cx, "t1: Which phone?");
+    tick(&shell, cx, &first);
+    assert_follow_up_waits(&first);
+    assert!(!common::seen(cx, "Which account?"));
+    assert_eq!(active(&shell, cx), "global");
+    assert_eq!(shell.read_with(cx, Shell::composer_text), "global draft");
+    assert_eq!(common::overlay(&shell, cx), None);
 }

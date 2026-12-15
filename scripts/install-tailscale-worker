@@ -59,7 +59,9 @@ address=$(ts status --json | jq -ser 'select(length == 1) | .[0] |
 useradd -m -U -d /home/coder -s /bin/bash coder || die "Inspect coder account and home."
 [[ $(id -u coder) =~ ^[1-9][0-9]*$ && $(id -Gn coder) == coder ]] || die "Inspect coder privileges."
 if command -v sudo >/dev/null; then
-    if rights=$(sudo -n -l -U coder 2>&1) || [[ $rights != *"is not allowed to run sudo on "* ]]; then
+    rc=0
+    rights=$(sudo -n -l -U coder 2>&1) || rc=$?
+    if (( rc > 1 )) || [[ ! $rights =~ ^"User coder is not allowed to run sudo on "[[:alnum:]_.-]+\.$ ]]; then
         die "Cannot confirm coder lacks sudo privileges. Inspect sudoers."
     fi
 fi

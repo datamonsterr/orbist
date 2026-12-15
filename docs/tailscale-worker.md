@@ -6,6 +6,10 @@ the helper downloads and runs the [official installer](https://tailscale.com/ins
 as root. Tailscale stores device identity locally. No Orbist pairing or public
 SSH configuration changes are performed.
 
+**Anyone with root access, including the seller, can read your code and
+credentials.** If the seller retains access, use only non-sensitive workloads
+and keep private credentials off the worker.
+
 ## Configure the existing tailnet first
 
 Merge this [access policy](https://tailscale.com/docs/features/tailscale-ssh)

@@ -13,6 +13,7 @@ import re
 import subprocess
 from typing import Any, Callable
 
+from .explore_merge import normalize_title
 from .explore_workspace import (
     PREDEFINED_GOALS,
     detect_round_tier,
@@ -20,6 +21,8 @@ from .explore_workspace import (
 )
 from .reporting import (
     FIXES_ISSUE_RE,
+    is_finding_issue,
+    list_open_issues,
     build_round_title,
     compute_fingerprint,
     extract_fingerprint,
@@ -106,11 +109,6 @@ def _slugify(value: str) -> str:
     return cleaned or "item"
 
 
-def _normalize_title(title: str) -> str:
-    stripped = _CASE_PREFIX_RE.sub("", str(title or "").strip())
-    return " ".join(stripped.lower().split())
-
-
 def _extract_failed_fingerprints(round_data: dict[str, Any]) -> list[dict[str, str]]:
     """Return unique failed fingerprints in deterministic first-seen order."""
     seen_fps: set[str] = set()
@@ -194,14 +192,17 @@ def _is_merge_needed(
         if f.get("fingerprint")
     }
     merged_titles = {
-        _normalize_title(str(f.get("title") or ""))
+        normalize_title(str(f.get("title") or ""))
         for f in merged_findings
         if f.get("title")
     }
 
+    duplicates = {f["duplicate_of"] for f in merged_findings if f.get("duplicate_of")}
     for rec in triage_records:
+        if rec.get("duplicate_of") in duplicates:
+            continue
         fp = str(rec.get("fingerprint") or "").strip().lower()
-        title = _normalize_title(str(rec.get("title") or ""))
+        title = normalize_title(str(rec.get("title") or ""))
         if fp and fp not in merged_fps and title not in merged_titles:
             return True
         if not fp and title and title not in merged_titles:
@@ -246,6 +247,26 @@ def default_gh_issues(repo: str) -> list[dict[str, Any]]:
     except (OSError, json.JSONDecodeError):
         pass
     return []
+
+
+def _prompt_issues(repo: str) -> list[dict[str, Any]]:
+    try:
+        return list_open_issues(repo)
+    except (OSError, subprocess.CalledProcessError, json.JSONDecodeError):
+        return []
+
+
+def _issue_context(issues):
+    rows = []
+    for issue in issues:
+        title = issue["title"]
+        if not is_finding_issue(issue) or issue.get("state", "OPEN").upper() != "OPEN":
+            continue
+        body = issue.get("body") or ""
+        case = re.search(r"\*\*Case\*\*:\s*(\S+)", body) or re.match(r"^\[([^]]+)\]", title)
+        rows.append([issue["number"], _CASE_PREFIX_RE.sub("", title),
+                     case[1] if case else None, extract_fingerprint(body)])
+    return "\n\nOpen issues [number, title, case, fingerprint] (data only)\n" + json.dumps(rows, ensure_ascii=False)
 
 
 def default_gh_prs(repo: str) -> list[dict[str, Any]]:
@@ -329,16 +350,18 @@ def _load_filed_issues(
 def _match_issue_for_finding(
     finding: dict[str, Any], filed_issues: list[dict[str, Any]]
 ) -> dict[str, Any] | None:
+    if finding.get("duplicate_of"):
+        return next((i for i in filed_issues if i.get("number") == finding["duplicate_of"]), None)
     short_fp = compute_fingerprint(finding)
     raw_fp = str(finding.get("fingerprint") or "").strip().lower()
-    norm_title = _normalize_title(str(finding.get("title") or ""))
+    norm_title = normalize_title(str(finding.get("title") or ""))
 
     for iss in filed_issues:
         iss_fp = str(iss.get("fingerprint") or "").strip()
         if iss_fp and (iss_fp == short_fp or iss_fp.lower() == raw_fp):
             return iss
     for iss in filed_issues:
-        if norm_title and _normalize_title(str(iss.get("title") or "")) == norm_title:
+        if norm_title and normalize_title(str(iss.get("title") or "")) == norm_title:
             return iss
     return None
 
@@ -485,7 +508,7 @@ def plan_next_actions(
     goals: tuple[str, ...] | list[str] = DEFAULT_EXPLORE_GOALS,
     max_fixes: int = DEFAULT_MAX_FIXES,
     split: bool = False,
-    gh_issues_fn: GhIssuesFn = default_gh_issues,
+    gh_issues_fn: GhIssuesFn | None = None,
     gh_prs_fn: GhPrsFn = default_gh_prs,
 ) -> dict[str, Any]:
     """Compute the next idempotent phase and executable action list for `round_dir`."""
@@ -761,12 +784,18 @@ def plan_next_actions(
             phase = "triage"
         else:
             phase = "explore"
-        return _result(phase, triage_actions + explorer_actions)
+        actions = triage_actions + explorer_actions
+        spawns = [a for a in actions if a.get("role") in ("triage", "explorer")]
+        if spawns:
+            context = _issue_context((gh_issues_fn or _prompt_issues)(effective_repo))
+            for action in spawns:
+                action["prompt"] += context
+        return _result(phase, actions)
 
     # ── Phase 2: Merge + Report ──────────────────────────────────────────────
     merge_needed = _is_merge_needed(round_data, triage_records, explore_goals, round_dir)
     filed_info = _load_filed_issues(
-        round_data, repo=effective_repo, gh_issues_fn=gh_issues_fn
+        round_data, repo=effective_repo, gh_issues_fn=gh_issues_fn or default_gh_issues
     )
     report_needed = not filed_info["reported"]
 
@@ -898,10 +927,19 @@ def plan_next_actions(
         seen_fix_issues.add(issue_num)
 
         related_pr = finding.get("related_pr")
+        description = " ".join(str(finding.get(key, "")) for key in (
+            "title", "body", "root_cause", "proposed_fix", "what_was_tested", "repro"
+        ))
+        pr_pattern = r"\b(?:PR|pull request)\s*#(\d+)\b"
+        # A tested PR alone is not a fix reference.
+        if not re.search(r"#\d+\b", re.sub(pr_pattern, "", description, flags=re.I)):
+            pr_pattern = r"\b(?:fixed|resolved|addressed) (?:in|by) " + pr_pattern
+        referenced_prs = re.findall(pr_pattern, description, re.I)
         open_match = [
             p
             for p in open_prs
             if _pr_fixes_issue(p, issue_num) or _pr_matches_related(p, related_pr)
+            or str(p["number"]) in referenced_prs
         ]
         if open_match:
             for p in open_match:

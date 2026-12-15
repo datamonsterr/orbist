@@ -22,6 +22,25 @@ class FindingsValidationError(ValueError):
     """Raised when an explorer or triage output fails schema validation."""
 
 
+def normalize_title(title: str) -> str:
+    title = re.sub(r"^\s*\[[^]]+\]\s*", "", title).lower()
+    words = re.findall(r"[^\W_]+", title)
+    return " ".join(w for w in words if w not in {"a", "an", "the", "of", "to", "in", "for", "on", "is"})
+
+
+def _finding_title(item, source):
+    if "duplicate_of" in item:
+        number = item["duplicate_of"]
+        if type(number) is not int or number <= 0:
+            raise FindingsValidationError(f"{source}: duplicate_of must be a positive issue number")
+        if not item.get("title"):
+            return f"Duplicate of #{number}"
+    title = item.get("title")
+    if not isinstance(title, str) or not title.strip():
+        raise FindingsValidationError(f"{source}: missing non-empty 'title'")
+    return title.strip()
+
+
 def _extract_case_id(explicit: Any, expected_text: str) -> str:
     if isinstance(explicit, str) and explicit.strip():
         return explicit.strip().upper()
@@ -81,20 +100,21 @@ def validate_explorer_output(
             raise FindingsValidationError(
                 f"{source}: friction[{idx}].severity must be one of {sorted(VALID_SEVERITIES)}"
             )
-        for req in ("title", "what_happened", "expected"):
+        for req in ("what_happened", "expected"):
             if not isinstance(item.get(req), str) or not item[req].strip():
                 raise FindingsValidationError(
                     f"{source}: friction[{idx}] missing non-empty '{req}'"
                 )
-        ev = item.get("evidence")
-        if ev is None:
-            ev = item.get("evidence_refs", [])
-        if isinstance(ev, str):
-            ev = [ev] if ev.strip() else []
-        if not isinstance(ev, list) or not all(isinstance(x, str) for x in ev):
-            raise FindingsValidationError(
-                f"{source}: friction[{idx}].evidence must be a list of strings"
-            )
+        ev = []
+        for field in ("evidence", "evidence_refs"):
+            refs = item.get(field, [])
+            if isinstance(refs, str):
+                refs = [refs]
+            if not isinstance(refs, list) or not all(isinstance(x, str) for x in refs):
+                raise FindingsValidationError(
+                    f"{source}: friction[{idx}].{field} must be a list of strings"
+                )
+            ev.extend(refs)
         fc = str(item.get("failure_class", "product")).strip().lower()
         if fc not in VALID_FAILURE_CLASSES:
             raise FindingsValidationError(
@@ -104,7 +124,8 @@ def validate_explorer_output(
             {
                 "kind": kind,
                 "severity": severity,
-                "title": item["title"].strip(),
+                "title": _finding_title(item, source),
+                **({"duplicate_of": item["duplicate_of"]} if "duplicate_of" in item else {}),
                 "what_happened": item["what_happened"].strip(),
                 "expected": item["expected"].strip(),
                 "case": _extract_case_id(item.get("case"), item["expected"]),
@@ -153,7 +174,6 @@ def validate_triage_finding(
     for req in (
         "case",
         "journey_id",
-        "title",
         "what_was_tested",
         "repro",
         "root_cause",
@@ -183,7 +203,7 @@ def validate_triage_finding(
     out["kind"] = kind
     out["case"] = data["case"].strip().upper()
     out["journey_id"] = data["journey_id"].strip()
-    out["title"] = data["title"].strip()
+    out["title"] = _finding_title(data, source)
     out["evidence"] = [x.strip() for x in ev if x.strip()]
     out["failure_class"] = fc
     out["needs_decision"] = needs_decision
@@ -215,6 +235,7 @@ def explorer_friction_to_findings(explorer_run: dict[str, Any]) -> list[dict[str
                 "case": item["case"],
                 "journey_id": f"EXPLORE-{goal}",
                 "title": item["title"],
+                **({"duplicate_of": item["duplicate_of"]} if "duplicate_of" in item else {}),
                 "what_was_tested": f"New-user explorer goal '{goal}' (status={explorer_run['status']}, steps={explorer_run['steps_taken']}).",
                 "repro": f"Run explorer goal '{goal}' using public docs and CLI --help; see {transcript}.",
                 "evidence": ev,
@@ -228,12 +249,20 @@ def explorer_friction_to_findings(explorer_run: dict[str, Any]) -> list[dict[str
     return findings
 
 
-def _finding_dedupe_key(finding: dict[str, Any]) -> tuple[str, str, str]:
-    return (
-        str(finding.get("journey_id", "")).strip().upper(),
-        str(finding.get("case", "")).strip().upper(),
-        str(finding.get("title", "")).strip().lower(),
-    )
+def _merge_finding(target, finding):
+    for key in ("evidence", "evidence_refs", "artifacts", "goals"):
+        values = []
+        for entry in (target, finding):
+            refs = entry.get(key, [])
+            values.extend([refs] if isinstance(refs, str) else refs)
+            if key == "goals" and entry.get("goal"):
+                values.append(entry["goal"])
+        if values:
+            target[key] = list(dict.fromkeys(values))
+    if finding.get("duplicate_of"):
+        target["duplicate_of"] = finding["duplicate_of"]
+    if finding.get("needs_decision"):
+        target["needs_decision"] = True
 
 
 def merge_into_round(
@@ -261,31 +290,37 @@ def merge_into_round(
     if existing_runs:
         merged["explorer_runs"] = existing_runs
 
-    existing_findings: list[dict[str, Any]] = list(merged.get("findings", []))
-    seen_keys = {_finding_dedupe_key(f) for f in existing_findings}
-
-    incoming: list[dict[str, Any]] = list(triage_findings)
+    existing = merged.get("findings", [])
+    incoming = list(triage_findings)
     for run in explorer_runs:
         incoming.extend(explorer_friction_to_findings(run))
 
-    findings_added = 0
-    findings_skipped = 0
-    for finding in incoming:
-        redacted_f = redact_structure(finding, canaries)
-        key = _finding_dedupe_key(redacted_f)
-        if key in seen_keys:
-            findings_skipped += 1
-            continue
-        seen_keys.add(key)
-        existing_findings.append(redacted_f)
-        findings_added += 1
+    findings = existing + redact_structure(incoming, canaries)
+    # Resolve title aliases before grouping so a late duplicate connects earlier goals.
+    aliases = {}
+    for finding in findings:
+        title = normalize_title(finding.get("title", ""))
+        if title and finding.get("duplicate_of"):
+            if aliases.setdefault(title, finding["duplicate_of"]) != finding["duplicate_of"]:
+                raise FindingsValidationError(f"Conflicting duplicate_of values for {title!r}")
 
-    merged["findings"] = existing_findings
+    groups = {}
+    added = 0
+    for index, finding in enumerate(findings):
+        title = normalize_title(finding.get("title", ""))
+        key = aliases.get(title) or finding.get("duplicate_of") or title or ("untitled", index)
+        if key in groups:
+            _merge_finding(groups[key], finding)
+        else:
+            groups[key] = finding
+            added += index >= len(existing)
+
+    merged["findings"] = list(groups.values())
     stats = {
         "explorer_runs_merged": explorer_added,
-        "findings_added": findings_added,
-        "findings_deduped": findings_skipped,
-        "total_findings": len(existing_findings),
+        "findings_added": added,
+        "findings_deduped": len(findings) - len(groups),
+        "total_findings": len(groups),
         "total_explorer_runs": len(existing_runs),
     }
     return merged, stats

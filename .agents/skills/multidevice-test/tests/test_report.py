@@ -453,8 +453,6 @@ class ReportTests(unittest.TestCase):
                         "body": "body\n<!-- multidevice-test-fingerprint: J01|verify|err -->",
                     }
                 ]
-            if "issues?state=open" in endpoint:
-                return []
             if endpoint.endswith("/issues/21") and method == "PATCH":
                 patched_payloads.append(payload)
                 return {"number": 21}
@@ -468,6 +466,7 @@ class ReportTests(unittest.TestCase):
 
         with (
             mock.patch("lib.reporting._gh_api", side_effect=fake_gh_api),
+            mock.patch("lib.reporting.list_open_issues", return_value=[]),
             mock.patch("lib.reporting.detect_open_pr", return_value=7),
             mock.patch("lib.reporting.find_fix_prs", return_value=["#19 — fix glibc"]),
         ):

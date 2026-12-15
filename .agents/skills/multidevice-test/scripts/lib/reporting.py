@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from difflib import SequenceMatcher
 import hashlib
 import html
 import shlex
@@ -11,6 +12,7 @@ import subprocess
 from typing import Any
 
 from .budgets import FAILURE_INFRA, FAILURE_PRODUCT, normalize_reason
+from .explore_merge import normalize_title
 from .redaction import redact_structure, redact_text
 
 PARENT_ISSUE_TITLE = "Manual multi-device test"
@@ -180,10 +182,13 @@ def _match_friction_ref(goal_id: str, friction_item: dict[str, Any], actions: An
     for action in actions:
         a_goal = action.get("goal")
         a_jid = action.get("journey_id")
-        if a_goal != goal_id and a_jid != f"EXPLORE-{goal_id}" and a_jid != goal_id:
+        if (goal_id not in action.get("goals", []) and a_goal != goal_id
+                and a_jid not in (goal_id, f"EXPLORE-{goal_id}")):
             continue
         raw_title = str(action.get("raw_title") or _strip_case_prefix(str(action.get("title", "")))).strip().lower()
-        if raw_title == target:
+        if normalize_title(raw_title) == normalize_title(target) or (
+            friction_item.get("duplicate_of") and action.get("issue_ref") == f"#{friction_item['duplicate_of']}"
+        ):
             ref = action.get("issue_ref")
             if ref:
                 return str(ref)
@@ -464,6 +469,7 @@ def build_round_body(round_data, canaries, actions=()):
                 for a in actions
                 if (
                     a.get("goal") == goal["goal"]
+                    or goal["goal"] in a.get("goals", [])
                     or a.get("journey_id") in (goal["goal"], f"EXPLORE-{goal['goal']}")
                 )
                 and a.get("issue_ref")
@@ -514,6 +520,9 @@ def build_round_body(round_data, canaries, actions=()):
             "- **Explorer**: "
             + " · ".join(f"{key} {count}" for key, count in explorer_counts.items())
         )
+    refs = dict.fromkeys(a["issue_ref"] for a in actions if (a.get("issue_ref") or "").startswith("#"))
+    if refs:
+        lines.append("- **Issues**: " + ", ".join(refs))
     if round_data.get("budget_stop_reason"):
         lines.append(f"- **Budget stop**: {round_data['budget_stop_reason']}")
 
@@ -777,6 +786,34 @@ def _is_infra(result: dict[str, Any]) -> bool:
     return result.get("failure_class") == FAILURE_INFRA or result.get("status") == "infra_error"
 
 
+def is_finding_issue(issue):
+    title = issue.get("title", "")
+    return title != PARENT_ISSUE_TITLE and not title.startswith("Round ")
+
+
+def _match_issue(finding, title, issues):
+    number = finding.get("duplicate_of")
+    if number is not None:
+        if type(number) is not int or number <= 0:
+            raise ValueError("duplicate_of must be a positive issue number")
+        return {"number": number}
+    fp = compute_fingerprint(finding)
+    target = normalize_title(title)
+    best = None
+    threshold = 0.85
+    for issue in issues:
+        if not is_finding_issue(issue):
+            continue
+        if extract_fingerprint(issue.get("body", "")) == fp:
+            return issue
+        candidate = normalize_title(issue.get("title", ""))
+        if target and candidate:
+            ratio = SequenceMatcher(None, target, candidate).ratio()
+            if ratio >= threshold:
+                best, threshold = issue, ratio
+    return best
+
+
 def build_report_plan(
     round_data: dict[str, Any],
     *,
@@ -786,7 +823,7 @@ def build_report_plan(
     """Build the complete GitHub API action plan (pure, deterministic, redacted).
 
     `existing_open_issues` is a list of `{number, id, title, body}` dicts used
-    to detect an existing parent issue and deduplicate findings by fingerprint.
+    to find the parent and match findings by issue number, fingerprint or title.
     """
     existing = existing_open_issues or []
     canaries = [str(c) for c in round_data.get("canaries", []) if c]
@@ -796,12 +833,6 @@ def build_report_plan(
         (iss for iss in existing if iss.get("title") == PARENT_ISSUE_TITLE),
         None,
     )
-    existing_by_fp: dict[str, dict[str, Any]] = {}
-    for iss in existing:
-        fp = extract_fingerprint(iss.get("body", ""))
-        if fp:
-            existing_by_fp[fp] = iss
-
     required_labels: set[str] = {"multidevice-test"}
     if partial:
         required_labels.add("partial")
@@ -827,8 +858,8 @@ def build_report_plan(
             canaries,
         )
 
-        if fp in existing_by_fp:
-            matched = existing_by_fp[fp]
+        matched = _match_issue(finding, title, existing)
+        if matched:
             comment_body, _ = build_finding_body(finding, canaries, matches, f"Still reproduces in {round_title}.\n")
             finding_plans.append(
                 {
@@ -864,6 +895,7 @@ def build_report_plan(
         finding_plans[-1].update(
             journey_id=finding.get("journey_id"),
             goal=finding.get("goal"),
+            goals=finding.get("goals", []),
             tier=finding.get("tier"),
             raw_title=finding.get("title"),
         )
@@ -972,17 +1004,30 @@ def _gh_api(
 
 def list_open_issues(repo: str) -> list[dict[str, Any]]:
     """List open issues with label `multidevice-test` plus the parent issue."""
-    issues = _gh_api(f"repos/{repo}/issues?state=open&per_page=100")
-    return [
-        {
-            "number": iss["number"],
-            "id": iss["id"],
-            "title": iss.get("title", ""),
-            "body": iss.get("body", "") or "",
-        }
-        for iss in issues
-        if isinstance(iss, dict) and "pull_request" not in iss
-    ]
+    proc = subprocess.run(
+        ["gh", "issue", "list", "--repo", repo, "--label", "multidevice-test",
+         "--state", "open", "--json", "number,title,body,parent", "--limit", "1000"],
+        capture_output=True, text=True, check=True,
+    )
+    issues = json.loads(proc.stdout)
+    # Findings are children of round trackers, themselves children of the parent.
+    parents = {i["number"]: i.get("parent") or {} for i in issues}
+    for parent in list(parents.values()):
+        if parent.get("title", "").startswith("Round ") and parent["number"] not in parents:
+            # A closed round can still have open findings.
+            result = subprocess.run(
+                ["gh", "issue", "view", str(parent["number"]), "--repo", repo, "--json", "parent"],
+                capture_output=True, text=True, check=True,
+            )
+            parents[parent["number"]] = json.loads(result.stdout).get("parent") or {}
+
+    scoped = []
+    for issue in issues:
+        parent = parents[issue["number"]]
+        grandparent = parents.get(parent.get("number"), {})
+        if PARENT_ISSUE_TITLE in (issue["title"], parent.get("title"), grandparent.get("title")):
+            scoped.append(issue)
+    return scoped
 
 
 def detect_open_pr(branch: str | None, repo: str | None = None) -> int | None:
@@ -1115,16 +1160,6 @@ def _match_existing_sub_issues(
     canaries: list[str],
 ) -> list[dict[str, Any]]:
     """Map non-infra findings in `round_data` to existing GitHub sub-issues without creating any."""
-    by_fp: dict[str, dict[str, Any]] = {}
-    by_title: dict[str, dict[str, Any]] = {}
-    for iss in existing_issues:
-        fp = extract_fingerprint(iss.get("body", ""))
-        if fp:
-            by_fp[fp] = iss
-        t = str(iss.get("title", "")).strip()
-        if t:
-            by_title[t] = iss
-
     actions: list[dict[str, Any]] = []
     seen_nums: set[int] = set()
     for finding in round_data.get("findings", []):
@@ -1135,7 +1170,7 @@ def _match_existing_sub_issues(
             f"[{finding.get('case', 'CASE')}] {finding.get('title', 'Untitled finding')}",
             canaries,
         )
-        matched = by_fp.get(fp) or by_title.get(title)
+        matched = _match_issue(finding, title, existing_issues)
         if not matched:
             continue
         num = int(matched["number"])
@@ -1153,6 +1188,7 @@ def _match_existing_sub_issues(
                 "issue_number": num,
                 "journey_id": finding.get("journey_id"),
                 "goal": finding.get("goal"),
+                "goals": finding.get("goals", []),
                 "tier": finding.get("tier"),
             }
         )
@@ -1245,6 +1281,10 @@ def execute_report_plan(
             work_data["pr_number"] = detected
 
     existing = list_open_issues(repo)
+    open_numbers = {i["number"] for i in existing if is_finding_issue(i)}
+    for finding in work_data.get("findings", []):
+        if "duplicate_of" in finding and finding["duplicate_of"] not in open_numbers:
+            raise ValueError(f"Not an open multidevice-test finding: #{finding['duplicate_of']}")
     plan = build_report_plan(work_data, repo=repo, existing_open_issues=existing)
     canaries = [str(c) for c in work_data.get("canaries", []) if c]
 

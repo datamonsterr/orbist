@@ -2,7 +2,7 @@ use std::{
     cell::RefCell,
     collections::BTreeMap,
     env, fs,
-    io::{self, Cursor, Read},
+    io::{self, Cursor, Read, Write},
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
@@ -136,12 +136,26 @@ impl ReleaseHost {
 
     fn stage(&self, archive: &[u8]) -> io::Result<()> {
         let staged = self.staged();
-        fs::write(&staged, unpack(archive)?)?;
+        let parent = staged
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut pending = tempfile::NamedTempFile::new_in(parent)?;
+        pending.write_all(&unpack(archive)?)?;
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            fs::set_permissions(&staged, fs::Permissions::from_mode(0o755))?;
+            let mode = match fs::metadata(&self.program) {
+                Ok(current) => 0o700 | (current.permissions().mode() & 0o055),
+                Err(error) if error.kind() == io::ErrorKind::NotFound => 0o755,
+                Err(error) => return Err(error),
+            };
+            pending
+                .as_file()
+                .set_permissions(fs::Permissions::from_mode(mode))?;
         }
+        pending.as_file().sync_all()?;
+        pending.persist(staged)?;
         Ok(())
     }
 

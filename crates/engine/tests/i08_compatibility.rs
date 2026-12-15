@@ -1,3 +1,8 @@
+#[cfg(unix)]
+#[allow(clippy::unwrap_used, clippy::panic)]
+#[path = "support/release.rs"]
+mod release;
+
 use orbist_engine::execution::{
     Drain, InstallError, InstallStep, Installation, Phase, ReleaseChannel, UpdateError, UpdateHost,
     cancel_update, check_updates, offer_release, recover_update, register_install, select_channel,
@@ -86,15 +91,13 @@ fn setup(store: &mut Store, os: &'static str) -> Result<Platform> {
 fn validate_platform_packages() -> Result<()> {
     for os in ["linux", "macos", "windows"] {
         let dir = tempfile::tempdir()?;
-        let private = tempfile::NamedTempFile::new_in(&dir)?;
-        std::fs::write(private.path(), b"private")?;
         let mut store = Store::open(&dir.path().join("state"))?;
         let mut host = setup(&mut store, os)?;
         check_updates(&mut store, "home")?;
         assert_eq!(update_state(&store, "home")?.phase, Phase::Available);
         select_channel(&mut store, "home", ReleaseChannel::Stable)?;
         update_now(&mut store, "home", &mut host)?;
-        assert!(host.staged.is_empty());
+        assert_eq!(host.staged, [0_u8; 0]);
         select_channel(&mut store, "home", ReleaseChannel::Alpha)?;
         host.busy = true;
         update_now(&mut store, "home", &mut host)?;
@@ -108,15 +111,31 @@ fn validate_platform_packages() -> Result<()> {
         let notes = whats_new(&store, "home", "owner")?.ok_or("missing notes")?;
         assert_eq!(notes.notes_url, "https://example.invalid/notes");
         assert_eq!(notes.version, "1.1.0-alpha.1");
-        assert_eq!(std::fs::read(private.path())?, b"private");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            assert_eq!(
-                private.as_file().metadata()?.permissions().mode() & 0o077,
-                0
-            );
-        }
+    }
+    #[cfg(unix)]
+    {
+        use orbist_engine::execution::ReleaseHost;
+        use std::{fs, os::unix::fs::PermissionsExt};
+        let dir = tempfile::tempdir()?;
+        let program = dir.path().join("orbist");
+        fs::write(&program, release::script("0.1.0", 0))?;
+        fs::set_permissions(&program, fs::Permissions::from_mode(0o700))?;
+        let release = release::publish(&release::script("0.2.0", 0), false, false);
+        let mut host = ReleaseHost::new(&program, &release.key)?;
+        let mut store = Store::open(&dir.path().join("updates"))?;
+        register_install(
+            &mut store,
+            "local",
+            Installation {
+                version: "0.1.0".into(),
+                ..Installation::default()
+            },
+        )?;
+        let manifest = host.latest(&release.url).ok_or("missing local release")?;
+        offer_release(&mut store, "local", &manifest)?;
+        update_now(&mut store, "local", &mut host)?;
+        assert_eq!(update_state(&store, "local")?.phase, Phase::Admitting);
+        assert_eq!(fs::metadata(program)?.permissions().mode() & 0o777, 0o700);
     }
     Ok(())
 }
@@ -135,7 +154,7 @@ fn refuse_untrusted_package() -> Result<()> {
         host.os = os;
         update_now(&mut store, "home", &mut host)?;
         assert_eq!(update_state(&store, "home")?.status, [reason]);
-        assert!(host.staged.is_empty());
+        assert_eq!(host.staged, [0_u8; 0]);
     }
     host.os = "linux";
     host.interrupt = true;

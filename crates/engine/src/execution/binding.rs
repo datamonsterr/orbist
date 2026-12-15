@@ -22,7 +22,7 @@ impl Selection {
         operation: &mut Operation,
         task: &str,
     ) -> Result<(), ReplicaError> {
-        operation.task = task.to_owned();
+        task.clone_into(&mut operation.task);
         operation.selection = serde_json::to_string(self)?;
         Ok(())
     }

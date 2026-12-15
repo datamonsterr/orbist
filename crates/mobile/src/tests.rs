@@ -296,7 +296,7 @@ async fn one_invitation_race_then_offline_removal() -> Result<()> {
     host.command(&format!("remove {id}"))?;
     let history = host.command("history")?;
     task.abort();
-    let _ = task.await;
+    drop(task.await);
     tokio::time::timeout(Duration::from_secs(3), async {
         while Arc::strong_count(&host.inner) > 1 {
             tokio::task::yield_now().await;

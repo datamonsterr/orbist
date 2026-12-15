@@ -2,7 +2,7 @@ use super::tests::{call, open};
 use super::{LocalReply, LocalRequest};
 use orbist_protocol::cloud::*;
 
-fn denied(reply: LocalReply) {
+fn denied(reply: &LocalReply) {
     assert!(matches!(reply, LocalReply::Refused { .. }), "{reply:?}");
 }
 
@@ -16,8 +16,8 @@ fn skip_watch_and_replay_after_restart() {
     assert!(!original.identity.skipped);
     assert_eq!(original.effective.len(), 9);
     let skip = LocalRequest::SignIn(Change::new(&original, SignInChoice::Skip));
-    denied(call(&mut home, &mut service, skip.clone()));
-    denied(call(
+    denied(&call(&mut home, &mut service, skip.clone()));
+    denied(&call(
         &mut home,
         &mut service,
         skip.clone().keyed(String::new()),
@@ -32,10 +32,10 @@ fn skip_watch_and_replay_after_restart() {
     drop((home, service));
     let (mut home, mut service) = open(folder.path());
     assert_eq!(call(&mut home, &mut service, request), response);
-    denied(call(&mut home, &mut service, skip.keyed("stale".into())));
+    denied(&call(&mut home, &mut service, skip.keyed("stale".into())));
     let altered = LocalRequest::SignIn(Change::new(&original, SignInChoice::Google))
         .keyed("pc4-launch-1".into());
-    denied(call(&mut home, &mut service, altered));
+    denied(&call(&mut home, &mut service, altered));
     let view = service.views().borrow().cloud.clone().unwrap();
     assert!(view.identity.skipped);
     assert_eq!(view.revision, 1);
@@ -84,16 +84,16 @@ fn review_switch_cancel_and_scope() {
             },
         ))
         .keyed("apply".into());
-        denied(call(&mut home, &mut service, approve));
+        denied(&call(&mut home, &mut service, approve));
     }
-    denied(call(
+    denied(&call(
         &mut home,
         &mut service,
         LocalRequest::CloudStatus(Id::new(2).unwrap()),
     ));
     let mut invalid = Change::new(&view, PolicyChange::default());
     invalid.version += 1;
-    denied(call(
+    denied(&call(
         &mut home,
         &mut service,
         LocalRequest::SetSync(invalid).keyed("future".into()),
@@ -142,7 +142,7 @@ fn selective_sync_and_device_history() {
         panic!()
     };
     assert_eq!(history.sessions, vec![session]);
-    denied(call(
+    denied(&call(
         &mut home,
         &mut service,
         LocalRequest::DeviceHealth(Id::new(2).unwrap()),
@@ -214,7 +214,7 @@ fn bound_identity_encrypted_retry_and_verified_move() {
         panic!()
     };
     assert_eq!(ident.locked, vec![Id::new(2).unwrap()]);
-    denied(call(
+    denied(&call(
         &mut home,
         &mut service,
         LocalRequest::CloudStatus(ident.locked[0]),
@@ -326,10 +326,10 @@ async fn health_is_scoped_to_live_membership() {
             .wake
     );
     home.revoke(&worker).unwrap();
-    denied(call(
+    denied(&call(
         &mut home,
         &mut service,
         LocalRequest::DeviceHealth(id),
     ));
-    denied(call(&mut home, &mut service, request));
+    denied(&call(&mut home, &mut service, request));
 }

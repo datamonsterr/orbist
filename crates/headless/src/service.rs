@@ -31,7 +31,7 @@ use crate::{
     view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
-pub(crate) mod cloud;
+pub mod cloud;
 
 pub(crate) enum Report {
     Session(String, String),
@@ -94,6 +94,7 @@ pub(crate) struct Service {
     desktops: Option<Desktops>,
     captured: Instant,
     recovery: view::Recovery,
+    cloud: cloud::Runtime,
 }
 
 fn refused(reason: &impl ToString) -> LocalReply {
@@ -113,6 +114,7 @@ impl Service {
         programs: Programs,
         actions: ToolServer,
         batch: Batch,
+        cloud: cloud::Runtime,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
         let (reports, received) = mpsc::unbounded_channel();
         let setup = Setup {
@@ -126,7 +128,7 @@ impl Service {
             eprintln!("cannot carry the selected conversation over: {error}");
         }
         let mut recovery = view::Recovery::default();
-        let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery))?);
+        let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let service = Self {
             data,
             programs,
@@ -142,6 +144,7 @@ impl Service {
             desktops: None,
             captured: Instant::now(),
             recovery,
+            cloud,
         };
         Ok((service, received))
     }
@@ -205,11 +208,12 @@ impl Service {
         if self.captured.elapsed() >= CAPTURE_EVERY {
             self.capture(home);
         }
+        self.cloud.advance(home);
         self.refresh(home);
     }
 
     fn refresh(&mut self, home: &mut Coordinator) {
-        match view::read_with(home, Some(&mut self.recovery)) {
+        match view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)) {
             Ok(latest) => {
                 self.views.send_if_modified(|held| {
                     let changed = *held != latest;
@@ -285,7 +289,15 @@ impl Service {
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
-            let answered = cloud::handle(home, &request);
+            self.batch.begin();
+            let mut answered = self.cloud.handle(home, &request, &self.data);
+            let writes = self.batch.take();
+            if !matches!(answered, LocalReply::Refused { .. })
+                && !writes.is_empty()
+                && home.commit_with(None, &writes).is_err()
+            {
+                answered = refused(&"Cannot save cloud settings. Retry this operation");
+            }
             if !matches!(answered, LocalReply::Refused { .. })
                 && matches!(&request, LocalRequest::Keyed { .. })
             {
@@ -477,7 +489,7 @@ impl Service {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))
             }
             LocalRequest::View | LocalRequest::Watch => {
-                view::read_with(home, Some(&mut self.recovery)).map_or_else(
+                view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)).map_or_else(
                     |error| refused(&error),
                     |view| LocalReply::View(Box::new(view)),
                 )
@@ -613,8 +625,15 @@ mod tests {
             arguments: Vec::new(),
         };
         let programs = Programs::none();
-        let (service, _) =
-            Service::start(&mut home, folder.to_owned(), programs, actions, batch).unwrap();
+        let (service, _) = Service::start(
+            &mut home,
+            folder.to_owned(),
+            programs,
+            actions,
+            batch,
+            cloud::Runtime::default(),
+        )
+        .unwrap();
         (home, service)
     }
 

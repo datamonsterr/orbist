@@ -60,12 +60,13 @@ impl Recovery {
 }
 
 pub(crate) fn read(home: &mut Coordinator) -> Result<LocalView, ReplicaError> {
-    read_with(home, None)
+    read_with(home, None, None)
 }
 
 pub(crate) fn read_with(
     home: &mut Coordinator,
     mut recovery: Option<&mut Recovery>,
+    cloud: Option<&crate::service::cloud::Runtime>,
 ) -> Result<LocalView, ReplicaError> {
     let snapshot = Snapshot {
         runs: desktop::runs(home)?,
@@ -73,7 +74,7 @@ pub(crate) fn read_with(
         finished: work::finished_tasks(home)?,
     };
     let mut view = LocalView {
-        cloud: crate::service::cloud::read(home).ok().map(Box::new),
+        cloud: cloud.and_then(|c| c.read(home).ok()).map(Box::new),
         selected: work::selected(home, PRINCIPAL)?.unwrap_or(NavigationTarget::Global),
         mates: Vec::new(),
         cards: Vec::new(),

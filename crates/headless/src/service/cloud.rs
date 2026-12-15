@@ -1,7 +1,16 @@
 use orbist_cloud::{self as cloud, Provider};
 use orbist_engine::personal_cloud::DEFAULT_CATEGORIES;
 use orbist_fleet::Coordinator;
-use orbist_protocol::{LocalReply as Reply, LocalRequest as Request, cloud::*};
+use orbist_protocol::{
+    LocalReply as Reply, LocalRequest as Request,
+    cloud::{
+        Action, ApprovedPlan, ApprovedPrune, Capability, Category, Change, CloudView, Decision,
+        Destination, Effective, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, Issuer,
+        MovePlan, MoveStatus, Phase, PowerChange, Preview, ProviderKind, RepoChoice, Resource,
+        RestoreRequest, RouteChange, ScanMode, SessionView, SignInChoice, SyncState, UpgradeChoice,
+        Usage, VERSION,
+    },
+};
 use orbist_store::{Change as Write, Record, Scope};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
@@ -10,14 +19,29 @@ pub(crate) const PREFIX: &str = "personal-cloud/";
 const STATE: &str = "personal-cloud/state";
 type Result<T> = std::result::Result<T, &'static str>;
 
-fn effective(routes: &RouteChange) -> Vec<Effective> {
+mod machine;
+mod migration;
+pub mod recovery;
+use orbist_engine::personal_cloud::Sync;
+use std::path::{Path, PathBuf};
+
+#[derive(Default)]
+pub struct Runtime {
+    pub recovery: Option<recovery::Unlocked>,
+    pub providers: Vec<(cloud::Service, cloud::Store)>,
+    pub login: Option<Box<dyn cloud::OidcClient + Send>>,
+    pub sync: Option<(Sync, cloud::Custody, PathBuf)>,
+}
+
+fn effective(runtime: &Runtime, routes: &RouteChange) -> Vec<Effective> {
     Capability::ALL
         .into_iter()
         .zip(cloud::Capability::ALL)
         .map(|(capability, kind)| {
             let route = routes.overrides.get(&capability);
             let destination = route.copied().unwrap_or(routes.primary);
-            let service = cloud::Service::new(destination);
+            let fallback = cloud::Service::new(destination);
+            let service = runtime.provider(destination).map_or(&fallback, |p| &p.0);
             let offer = service.offer(kind);
             Effective {
                 capability,
@@ -45,19 +69,12 @@ fn initial() -> CloudView {
     let state = orbist_engine::personal_cloud::Sync::new(routes.primary, Id::default()).status();
     CloudView {
         version: VERSION,
-        effective: effective(&routes),
         routes,
         sync: SyncState {
             categories: DEFAULT_CATEGORIES.to_vec(),
             destination: state.destination,
             ..SyncState::default()
         },
-        health: vec![HealthView {
-            stale: true,
-            power: "Unknown".into(),
-            recommendation: "Waiting for a fresh host reading".into(),
-            ..HealthView::default()
-        }],
         ..CloudView::default()
     }
 }
@@ -72,14 +89,6 @@ fn load(records: &[Record]) -> Result<CloudView> {
         return Err("Update Orbist before changing cloud settings");
     }
     Ok(view)
-}
-
-pub(crate) fn read(home: &Coordinator) -> Result<CloudView> {
-    load(
-        &home
-            .records(Scope::Engine)
-            .map_err(|_| "Cannot read workspace")?,
-    )
 }
 
 fn checked<'a, T>(view: &CloudView, change: &'a Change<T>) -> Result<&'a T> {
@@ -99,20 +108,21 @@ fn digest(value: &impl Serialize) -> Result<[u8; 32]> {
     Ok(Sha256::digest(serde_json::to_vec(value).map_err(|_| "Invalid request")?).into())
 }
 
-fn plan(view: &CloudView, routes: &RouteChange) -> Result<MovePlan> {
+fn plan(runtime: &Runtime, view: &CloudView, routes: &RouteChange) -> Result<MovePlan> {
     if routes
         .overrides
         .values()
         .chain([&routes.primary])
-        .any(|d| d.instance != Id::default())
+        .any(|d| d.instance != Id::default() && runtime.provider(*d).is_none())
     {
         return Err("Unknown destination");
     }
-    let hash = digest(&(view.workspace, view.revision, routes))?;
+    let offered = effective(runtime, routes);
+    let hash = digest(&(view.workspace, view.revision, routes, &offered))?;
     let mut bytes = [0; 8];
     bytes.copy_from_slice(&hash[..8]);
     let id = Id::new(u64::from_le_bytes(bytes) >> 1).map_err(|_| "Invalid plan")?;
-    let changed = effective(routes)
+    let changed = offered
         .into_iter()
         .filter(|next| !view.effective.contains(next))
         .collect();
@@ -138,7 +148,7 @@ fn device(view: &CloudView, id: Id) -> Result<&HealthView> {
         .ok_or("Device unavailable")
 }
 
-fn history(view: &CloudView, query: &HistoryQuery) -> Result<Reply> {
+fn history(home: &mut Coordinator, view: &CloudView, query: &HistoryQuery) -> Result<Reply> {
     device(view, query.device)?;
     if !(1..=100).contains(&query.limit) {
         return Err("Request between 1 and 100 entries");
@@ -159,7 +169,11 @@ fn history(view: &CloudView, query: &HistoryQuery) -> Result<Reply> {
         .and_then(|_| query.offset.checked_add(query.limit));
     Ok(Reply::History(HistoryPage {
         device: query.device,
-        entries: vec![],
+        entries: machine::entries(home, view, query.device)?
+            .into_iter()
+            .skip(query.offset as usize)
+            .take(query.limit as usize)
+            .collect(),
         sessions: page,
         next,
     }))
@@ -174,242 +188,285 @@ fn put(key: String, revision: u64, value: &impl Serialize) -> Result<Write> {
     }))
 }
 
-pub(super) fn handle(home: &mut Coordinator, request: &Request) -> Reply {
-    dispatch(home, request).unwrap_or_else(|reason| Reply::Refused {
-        reason: reason.into(),
-    })
-}
+impl Runtime {
+    fn provider(&self, d: Destination) -> Option<&(cloud::Service, cloud::Store)> {
+        self.providers.iter().find(|(p, _)| p.destination() == d)
+    }
 
-fn dispatch(home: &mut Coordinator, outer: &Request) -> Result<Reply> {
-    let records = home
-        .records(Scope::Engine)
-        .map_err(|_| "Cannot read workspace")?;
-    let mut view = load(&records)?;
-    let (key, request) = match outer {
-        Request::Keyed { key, request } => (Some(key), request.as_ref()),
-        _ => (None, outer),
-    };
-    match request {
-        Request::CloudStatus(workspace) if *workspace == view.workspace => {
-            return Ok(Reply::Cloud(Box::new(view)));
+    pub(crate) fn read(&self, home: &mut Coordinator) -> Result<CloudView> {
+        let records = home
+            .records(Scope::Engine)
+            .map_err(|_| "Cannot read workspace")?;
+        let mut view = load(&records)?;
+        view.proof = self.recovery.as_ref().map(recovery::Unlocked::proof);
+        view.effective = effective(self, &view.routes);
+        if let Some((sync, _, _)) = &self.sync {
+            let state = sync.status();
+            if state.destination == view.sync.destination {
+                view.sync.pending = state.pending;
+                view.sync.stalled = state.stalled;
+                view.sync.last = state.last;
+            }
         }
-        Request::CloudStatus(_) => return Err("Workspace unavailable"),
-        Request::PlanCloud(change) => {
-            return plan(&view, checked(&view, change)?).map(Reply::CloudPlan);
-        }
-        Request::DeviceHealth(id) => return device(&view, *id).cloned().map(Reply::Health),
-        Request::DeviceHistory(query) => return history(&view, query),
-        _ => {}
+        machine::refresh(home, &mut view)?;
+        Ok(view)
     }
-    let key = key.ok_or("Send a keyed operation")?;
-    if !(1..=128).contains(&key.len())
-        || !key
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
-    {
-        return Err("Invalid operation id");
-    }
-    let receipt = format!("{PREFIX}owner/{key}");
-    let input = digest(request)?;
-    if let Some(record) = records.iter().find(|r| r.key == receipt) {
-        let (prior, reply): ([u8; 32], Reply) = serde_json::from_value(record.value.clone())
-            .map_err(|_| "Cannot read operation receipt")?;
-        if prior != input {
-            return Err("Operation id reused with different inputs");
-        }
-        return Ok(reply);
-    }
-    let reply = mutate(&mut view, request)?;
-    view.revision = view.revision.checked_add(1).ok_or("Revision exhausted")?;
-    let changes = [
-        put(STATE.into(), view.revision, &view)?,
-        put(receipt, view.revision, &(input, &reply))?,
-    ];
-    super::crash_point();
-    home.commit_with(None, &changes)
-        .map_err(|_| "Cannot save cloud settings. Retry this operation")?;
-    Ok(reply)
-}
 
-fn mutate(view: &mut CloudView, request: &Request) -> Result<Reply> {
-    match request {
-        Request::SignIn(change) => {
-            let choice = checked(view, change)?;
-            if *choice != SignInChoice::Skip {
-                return Err("Connect the selected sign-in provider on a trusted screen");
+    pub(super) fn handle(
+        &mut self,
+        home: &mut Coordinator,
+        request: &Request,
+        data: &Path,
+    ) -> Reply {
+        self.dispatch(home, request, data)
+            .unwrap_or_else(|reason| Reply::Refused {
+                reason: reason.into(),
+            })
+    }
+
+    fn dispatch(&mut self, home: &mut Coordinator, outer: &Request, data: &Path) -> Result<Reply> {
+        let records = home
+            .records(Scope::Engine)
+            .map_err(|_| "Cannot read workspace")?;
+        let mut view = self.read(home)?;
+        let (key, request) = match outer {
+            Request::Keyed { key, request } => (Some(key), request.as_ref()),
+            _ => (None, outer),
+        };
+        match request {
+            Request::CloudStatus(workspace) if *workspace == view.workspace => {
+                return Ok(Reply::Cloud(Box::new(view)));
             }
-            view.identity = IdentityView {
-                skipped: true,
-                ..IdentityView::default()
-            };
-            Ok(Reply::Identity(view.identity.clone()))
-        }
-        Request::ApplyCloud(change) => {
-            let approved = checked(view, change)?;
-            let review = plan(view, &approved.routes)?;
-            if approved.id != review.id {
-                return Err("Review the changed destination again");
+            Request::CloudStatus(_) => return Err("Workspace unavailable"),
+            Request::PlanCloud(change) => {
+                return plan(self, &view, checked(&view, change)?).map(Reply::CloudPlan);
             }
-            if review.changed.iter().any(|c| c.status.is_err()) {
-                return Err("Connect the provider and grant the listed scopes first");
+            Request::PreviewRestore(change) => {
+                return self
+                    .recovery
+                    .as_mut()
+                    .ok_or("Unlock a verified copy first")?
+                    .preview(&view, checked(&view, change)?);
             }
-            if approved.routes.primary != view.routes.primary {
-                return Err("Connect both stores before moving the workspace");
+            Request::DeviceHealth(id) => return device(&view, *id).cloned().map(Reply::Health),
+            Request::DeviceHistory(query) => return history(home, &view, query),
+            _ => {}
+        }
+        match request {
+            Request::SetPower(change) => {
+                device(&view, change.value.device)?;
             }
-            view.routes.clone_from(&approved.routes);
-            view.effective = effective(&view.routes);
-            Ok(Reply::Cloud(Box::new(view.clone())))
-        }
-        Request::SetSync(change) => {
-            let policy = checked(view, change)?;
-            if policy.retention == 0 {
-                return Err("Keep at least the last verified copy");
+            Request::Maintain(change) => {
+                device(&view, change.value.device)?;
             }
-            if policy.secrets.is_some() {
-                return Err("Authorize a vault recipient first");
+            Request::StartSetup(change) => {
+                device(&view, change.value.device)?;
             }
-            if policy.edits.is_some_and(|d| d != view.sync.destination) {
-                return Err("Confirm the current backup destination");
+            _ => {}
+        }
+        let key = key.ok_or("Send a keyed operation")?;
+        if !(1..=128).contains(&key.len())
+            || !key
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"-_./:".contains(&b))
+        {
+            return Err("Invalid operation id");
+        }
+        let receipt = format!("{PREFIX}owner/{key}");
+        let input = digest(request)?;
+        if let Some(record) = records.iter().find(|r| r.key == receipt) {
+            let (prior, reply): ([u8; 32], Reply) = serde_json::from_value(record.value.clone())
+                .map_err(|_| "Cannot read operation receipt")?;
+            if prior != input {
+                return Err("Operation id reused with different inputs");
             }
-            let edits = policy.edits.map(|_| Category::RawEdits);
-            view.sync.categories = DEFAULT_CATEGORIES
-                .into_iter()
-                .chain(edits)
-                .filter(|c| !policy.excluded.contains(c))
-                .collect();
-            view.sync.policy.clone_from(policy);
-            Ok(Reply::Sync(view.sync.clone()))
+            return Ok(reply);
         }
-        Request::RetrySync(change) => {
-            if *checked(view, change)? != view.sync.destination {
-                return Err("Destination unavailable");
+        let reply = self.mutate(home, &mut view, request, data)?;
+        view.proof = None;
+        view.revision = view.revision.checked_add(1).ok_or("Revision exhausted")?;
+        let changes = [
+            put(STATE.into(), view.revision, &view)?,
+            put(receipt, view.revision, &(input, &reply))?,
+        ];
+        super::crash_point();
+        home.commit_with(None, &changes)
+            .map_err(|_| "Cannot save cloud settings. Retry this operation")?;
+        Ok(reply)
+    }
+
+    fn mutate(
+        &mut self,
+        home: &mut Coordinator,
+        view: &mut CloudView,
+        request: &Request,
+        data: &Path,
+    ) -> Result<Reply> {
+        match request {
+            Request::SignIn(_) | Request::SetSync(_) | Request::RetrySync(_) => {
+                self.configure(view, request)
             }
-            if view.sync.pending == 0 {
-                return Err("No pending changes to retry");
+            Request::ApplyCloud(change) => self.apply(home, view, checked(view, change)?),
+            Request::StartSetup(_)
+            | Request::ResumeSetup(_)
+            | Request::RollbackSetup(_)
+            | Request::SetPower(_)
+            | Request::Maintain(_) => machine::change(home, view, request, data),
+            Request::ScanMachine(change) => {
+                let scan = checked(view, change)?;
+                device(view, scan.device)?;
+                if scan.mode != ScanMode::Off {
+                    return Err("Authorize inventory scopes on the target first");
+                }
+                view.inventory.mode = scan.mode;
+                Ok(Reply::Inventory(view.inventory.clone()))
             }
-            Err("Unlock the vault before retrying sync")
-        }
-        Request::StartSetup(change) => {
-            let setup = checked(view, change)?;
-            device(view, setup.device)?;
-            if setup.template != Id::default() {
-                return Err("Choose an available template");
+            Request::ConfigureInventory(change) => {
+                if *checked(view, change)? != RepoChoice::Local {
+                    return Err("Verify a private repository on the target first");
+                }
+                view.inventory.repo = RepoChoice::Local;
+                Ok(Reply::Inventory(view.inventory.clone()))
             }
-            let id =
-                Id::new(view.revision.saturating_add(1)).map_err(|_| "Session limit reached")?;
-            let session = SessionView {
-                id,
-                request: setup.clone(),
-                steps: vec![
-                    "Paired locally".into(),
-                    "Default template selected".into(),
-                    "Verify tools and account access before running work".into(),
-                ],
-                ready: false,
-            };
-            view.sessions.push(session.clone());
-            Ok(Reply::Setup(session))
-        }
-        Request::ResumeSetup(change) | Request::RollbackSetup(change) => {
-            let id = checked(view, change)?;
-            let session = view
-                .sessions
-                .iter_mut()
-                .find(|s| s.id == *id)
-                .ok_or("Setup session unavailable")?;
-            if matches!(request, Request::RollbackSetup(_)) {
-                session.steps = vec!["Setup cancelled before installation".into()];
-                session.ready = false;
+            Request::EditInventory(change) => {
+                let edit = checked(view, change)?;
+                if edit.device != view.inventory.device
+                    || edit.correction.is_some()
+                    || view.inventory.items.remove(&edit.item).is_none()
+                {
+                    return Err("Inspect the current inventory on the target first");
+                }
+                Ok(Reply::Inventory(view.inventory.clone()))
             }
-            Ok(Reply::Setup(session.clone()))
-        }
-        Request::SetPower(change) => {
-            let power = checked(view, change)?;
-            device(view, power.device)?;
-            if power.start_hour >= 24
-                || power.end_hour > 24
-                || ((power.sleep || power.wake) && power.start_hour == power.end_hour)
-            {
-                return Err("Choose a valid local time window");
+            Request::ResumeMove(change) | Request::RollbackMove(change) => self.resume(
+                home,
+                view,
+                *checked(view, change)?,
+                matches!(request, Request::RollbackMove(_)),
+            ),
+            Request::CleanupSource(change) => self.cleanup(home, view, checked(view, change)?),
+            Request::UpgradeService(change) => {
+                if !ProviderKind::SELF_HOSTED.contains(&view.routes.primary.kind) {
+                    return Err("Connect a self-hosted service first");
+                }
+                view.pinned = match checked(view, change)? {
+                    UpgradeChoice::Automatic => false,
+                    UpgradeChoice::Pin => true,
+                    UpgradeChoice::Confirm(_) => return Err("Review the current upgrade first"),
+                };
+                Ok(Reply::Done)
             }
-            let host = view
-                .health
-                .iter_mut()
-                .find(|h| h.device == power.device)
-                .ok_or("Device unavailable")?;
-            host.policy.clone_from(power);
-            Ok(Reply::Health(host.clone()))
-        }
-        Request::Maintain(change) => {
-            device(view, checked(view, change)?.device)?;
-            Ok(Reply::Maintenance(Decision {
-                applied: false,
-                reason: "Deferred until a fresh host activity and safety check".into(),
-                reclaimed: 0,
-            }))
-        }
-        Request::ScanMachine(change) => {
-            let scan = checked(view, change)?;
-            device(view, scan.device)?;
-            if scan.mode != ScanMode::Off {
-                return Err("Authorize inventory scopes on the target first");
+            Request::ApproveDevice(change) => {
+                checked(view, change)?;
+                Err("Open a current pairing challenge on the trusted device")
             }
-            view.inventory.mode = scan.mode;
-            Ok(Reply::Inventory(view.inventory.clone()))
-        }
-        Request::ConfigureInventory(change) => {
-            if *checked(view, change)? != RepoChoice::Local {
-                return Err("Verify a private repository on the target first");
+            Request::RevokeDevice(change) => {
+                checked(view, change)?;
+                Err("Use the paired device entry to remove access")
             }
-            view.inventory.repo = RepoChoice::Local;
-            Ok(Reply::Inventory(view.inventory.clone()))
-        }
-        Request::EditInventory(change) => {
-            let edit = checked(view, change)?;
-            if edit.device != view.inventory.device
-                || edit.correction.is_some()
-                || view.inventory.items.remove(&edit.item).is_none()
-            {
-                return Err("Inspect the current inventory on the target first");
+            Request::ResolveSync(change) => {
+                checked(view, change)?;
+                Err("No matching conflict to resolve")
             }
-            Ok(Reply::Inventory(view.inventory.clone()))
+            Request::ConfirmRestore(change) => self
+                .recovery
+                .as_mut()
+                .ok_or("Preview a verified copy again")?
+                .confirm(view, *checked(view, change)?),
+            Request::QueueMobile(change) => {
+                checked(view, change)?;
+                Err("Queue actions from an authorized phone")
+            }
+            _ => Err("Unsupported cloud request"),
         }
-        Request::ResumeMove(change) | Request::RollbackMove(change) => {
-            checked(view, change)?;
-            Err("No recoverable move for this workspace")
+    }
+
+    fn configure(&mut self, view: &mut CloudView, request: &Request) -> Result<Reply> {
+        match request {
+            Request::SignIn(change) => {
+                let choice = checked(view, change)?;
+                view.identity = match choice {
+                    SignInChoice::Skip => IdentityView {
+                        skipped: true,
+                        ..IdentityView::default()
+                    },
+                    SignInChoice::GitHub | SignInChoice::Google => {
+                        let issuer = if *choice == SignInChoice::GitHub {
+                            Issuer::GitHub
+                        } else {
+                            Issuer::Google
+                        };
+                        let login = self
+                            .login
+                            .as_deref()
+                            .ok_or("Connect the selected sign-in provider on a trusted screen")?;
+                        let discovered = cloud::Profile::default()
+                            .sign_in(
+                                cloud::SignIn::Provider(issuer),
+                                login,
+                                "orbist",
+                                crate::view::millis() / 1000,
+                            )
+                            .map_err(|_| "Sign-in could not be verified")?
+                            .ok_or("No verified account")?;
+                        IdentityView {
+                            skipped: false,
+                            issuer: Some(issuer),
+                            locked: discovered.locked,
+                        }
+                    }
+                };
+                Ok(Reply::Identity(view.identity.clone()))
+            }
+            Request::SetSync(change) => {
+                let policy = checked(view, change)?;
+                if policy.retention == 0 {
+                    return Err("Keep at least the last verified copy");
+                }
+                if policy.secrets.is_some() {
+                    return Err("Authorize a vault recipient first");
+                }
+                if policy.edits.is_some_and(|d| d != view.sync.destination) {
+                    return Err("Confirm the current backup destination");
+                }
+                let edits = policy.edits.map(|_| Category::RawEdits);
+                view.sync.categories = DEFAULT_CATEGORIES
+                    .into_iter()
+                    .chain(edits)
+                    .filter(|c| !policy.excluded.contains(c))
+                    .collect();
+                view.sync.policy.clone_from(policy);
+                Ok(Reply::Sync(view.sync.clone()))
+            }
+            Request::RetrySync(change) => {
+                if *checked(view, change)? != view.sync.destination {
+                    return Err("Destination unavailable");
+                }
+                let (sync, keys, path) = self
+                    .sync
+                    .as_mut()
+                    .ok_or("Unlock the vault before retrying sync")?;
+                if sync.status().destination != view.sync.destination || sync.status().pending == 0
+                {
+                    return Err("No pending changes to retry");
+                }
+                let (provider, store) = self
+                    .providers
+                    .iter()
+                    .find(|(p, _)| p.destination() == view.sync.destination)
+                    .ok_or("Reconnect the sync provider")?;
+                sync.policy.excluded.clone_from(&view.sync.policy.excluded);
+                sync.policy.edits = view.sync.policy.edits.map(|d| (view.workspace, d));
+                let result = sync.retry(keys, provider, store, crate::view::millis() / 1000);
+                sync.save(keys, path)
+                    .map_err(|_| "Cannot save sync receipt")?;
+                let state = sync.status();
+                view.sync.pending = state.pending;
+                view.sync.last = state.last;
+                view.sync.stalled = result.err();
+                Ok(Reply::Sync(view.sync.clone()))
+            }
+            _ => Err("Unknown configuration request"),
         }
-        Request::CleanupSource(change) => {
-            checked(view, change)?;
-            Err("No matching retained source")
-        }
-        Request::UpgradeService(change) => {
-            checked(view, change)?;
-            Err("Connect a self-hosted service first")
-        }
-        Request::ApproveDevice(change) => {
-            checked(view, change)?;
-            Err("Open a current pairing challenge on the trusted device")
-        }
-        Request::RevokeDevice(change) => {
-            checked(view, change)?;
-            Err("Use the paired device entry to remove access")
-        }
-        Request::ResolveSync(change) => {
-            checked(view, change)?;
-            Err("No matching conflict to resolve")
-        }
-        Request::PreviewRestore(change) => {
-            checked(view, change)?;
-            Err("Unlock a verified copy with the appropriate recovery kit")
-        }
-        Request::ConfirmRestore(change) => {
-            checked(view, change)?;
-            Err("Preview a verified copy again")
-        }
-        Request::QueueMobile(change) => {
-            checked(view, change)?;
-            Err("Queue actions from an authorized phone")
-        }
-        _ => Err("Unsupported cloud request"),
     }
 }

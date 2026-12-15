@@ -28,7 +28,11 @@ fn records(home: &Coordinator, scope: String) -> Result<LocalReply, String> {
         .records(decode(Value::String(scope))?)
         .map_err(text)?
         .iter()
-        .filter(|record| !record.key.starts_with(crate::service::cloud::PREFIX))
+        .filter(|record| {
+            ![crate::service::cloud::PREFIX, "health/", "setup/session/"]
+                .iter()
+                .any(|prefix| record.key.starts_with(prefix))
+        })
         .map(serde_json::to_value)
         .collect::<Result<_, _>>()
         .map_err(text)?;

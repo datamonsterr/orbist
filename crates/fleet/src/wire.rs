@@ -8,7 +8,7 @@ use std::{
 };
 
 use orbist_net::{Connection, MAX_FRAME_BYTES, NetError, Transport};
-use orbist_protocol::NodeKey;
+use orbist_protocol::{Message, NodeKey};
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc::{UnboundedSender, unbounded_channel};
@@ -175,6 +175,10 @@ pub async fn serve_replica<T>(
 
 async fn converse(mut connection: impl Connection, replica: Link, admits: Admits) {
     if !admits(&connection.peer().device_name) {
+        let leader = replica.lock().redirect().to_owned();
+        let _closed = crate::session::send(&mut connection, Message::NotLeader { leader })
+            .await
+            .is_err();
         return;
     }
     let received = tokio::time::timeout(REQUEST_DEADLINE, receive_whole(&mut connection));

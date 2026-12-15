@@ -108,6 +108,8 @@ fn join(state: &Path, name: &str, token: &str) -> Output {
         .args(["worker", "--node", "loopback", "--name", name])
         .args(["--tailnet", "acme", "--once", "--join", token, "--state"])
         .arg(state)
+        .arg("--confine-programs")
+        .arg(state)
         .output()
         .unwrap()
 }
@@ -203,10 +205,7 @@ fn a_standby_process_takes_over_when_the_coordinator_dies() {
     fs::remove_dir_all(&dir).ok();
 }
 
-#[test]
-fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
-    let dir = std::env::temp_dir().join(format!("orbist-takeover-{}", std::process::id()));
-    fs::remove_dir_all(&dir).ok();
+fn three_voters(dir: &Path) -> (impl Fn() -> Running + '_, [Running; 2]) {
     let [desk, spare, third] = [free_address(), free_address(), free_address()];
     let port = |address: &str| address.rsplit(':').next().unwrap().to_owned();
     let followers = [
@@ -232,13 +231,24 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
         "--offer".to_owned(),
         "box=worker".to_owned(),
     ];
-    let home = member(
-        "coordinator",
-        &dir.join("desk"),
-        "desk",
-        &port(&desk),
-        &flags,
-    );
+    let start_home = move || {
+        member(
+            "coordinator",
+            &dir.join("desk"),
+            "desk",
+            &port(&desk),
+            &flags,
+        )
+    };
+    (start_home, followers)
+}
+
+#[test]
+fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
+    let dir = std::env::temp_dir().join(format!("orbist-takeover-{}", std::process::id()));
+    fs::remove_dir_all(&dir).ok();
+    let (start_home, followers) = three_voters(&dir);
+    let home = start_home();
     home.line_starting("replicated");
     let token = home.line_starting("offer box ");
     home.line_starting("listening ");
@@ -246,7 +256,9 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
     worker
         .args(["worker", "--node", "loopback", "--name", "box"])
         .args(["--tailnet", "acme", "--join", &token, "--state"])
-        .arg(dir.join("box"));
+        .arg(dir.join("box"))
+        .arg("--confine-programs")
+        .arg(dir.join("third.programs"));
     let worker = start(worker);
     worker.line_starting("enrolled");
 
@@ -256,6 +268,130 @@ fn a_worker_keeps_its_session_on_the_standby_that_takes_over() {
     assert_eq!(spare.line_starting("session box: "), "ok");
     drop((worker, third));
     fs::remove_dir_all(&dir).ok();
+}
+
+#[cfg(unix)]
+mod support;
+
+#[cfg(unix)]
+fn leave_orphan(path: &Path) {
+    use orbist_fleet::{Link, Replica, ReplicaError, Topology};
+    use orbist_store::{Change, Scope, Store};
+
+    let topology = Topology {
+        data_voters: vec!["desk".into()],
+        witness: None,
+    };
+    let mut offline = Replica::open("desk", Store::open(path).unwrap(), topology).unwrap();
+    let orphan = Change::Delete {
+        scope: Scope::Requests,
+        key: "orphaned-write".into(),
+    };
+    assert!(matches!(
+        offline.submit(&[orphan], &mut [] as &mut [Link]),
+        Err(ReplicaError::Unreplicated)
+    ));
+}
+
+#[cfg(unix)]
+fn counting_agent(state: &Path) -> PathBuf {
+    let bin = support::agent(
+        state,
+        r#"
+read line
+echo started >> "$0.starts"
+echo '{"type":"result","is_error":false,"session_id":"s1","result":"complete","usage":{"input_tokens":3,"output_tokens":4}}'
+"#,
+    );
+    fs::rename(bin, state.with_extension("programs")).unwrap();
+    state.with_extension("programs").join("claude.starts")
+}
+
+#[cfg(unix)]
+#[test]
+fn rejoining_home_refuses_writes_and_recovers_only_the_successors_runs() {
+    use orbist_domain::projects::NavigationTarget;
+    use orbist_protocol::{Capture, Command as Intent, LocalReply, LocalRequest, RequestId};
+    use orbist_store::{Scope, Store};
+    use support::Client;
+
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = scratch.path();
+    let old = dir.join("desk");
+    let next = dir.join("spare");
+    let old_starts = counting_agent(&old);
+    let next_starts = counting_agent(&next);
+    let (start_home, [standby, voter]) = three_voters(dir);
+    let home = start_home();
+    let token = home.line_starting("offer box ");
+    home.line_starting("replicated");
+    drop(home);
+    let path = old.join("orbist.redb");
+    leave_orphan(&path);
+
+    let term = generation(&standby, "leading");
+    assert!(term > 1);
+    standby.line_starting("listening ");
+    let ask = |id: &str| {
+        LocalRequest::Submit(Intent::Ask {
+            request: RequestId(id.into()),
+            target: NavigationTarget::Global,
+            capture: Capture::Typed(id.into()),
+        })
+    };
+    let mut leader = Client::connect(&next);
+    let run = |client: &mut Client, id| {
+        let LocalReply::Accepted { task } = client.call(&ask(id)) else {
+            panic!("ask refused")
+        };
+        let deadline = Instant::now() + PATIENCE;
+        loop {
+            let view = client.view_after(&LocalRequest::View);
+            if view.runs.iter().any(|r| r.task == task && r.ended > 0) {
+                break task;
+            }
+            assert!(Instant::now() < deadline, "{view:?}");
+        }
+    };
+    let first = run(&mut leader, "before-return");
+    let returned = start_home();
+    assert_eq!(generation(&returned, "following"), term);
+    returned.line_starting("listening ");
+    let mut follower = Client::connect(&old);
+    let refused = follower.call(&ask("do-not-run"));
+    assert!(
+        matches!(&refused, LocalReply::Refused { reason } if reason.contains("spare")),
+        "{refused:?}"
+    );
+    let denied = join(&dir.join("box"), "box", &token);
+    assert!(!denied.status.success());
+    assert!(
+        String::from_utf8_lossy(&denied.stderr).contains("spare"),
+        "{denied:?}"
+    );
+    let second = run(&mut leader, "after-return");
+    assert_eq!(fs::read_to_string(next_starts).unwrap().lines().count(), 2);
+    assert!(!old_starts.exists());
+    drop(standby);
+    assert!(generation(&returned, "leading") > term);
+    returned.line_starting("listening ");
+    let mut promoted = Client::connect(&old);
+    let view = promoted.view_after(&LocalRequest::View);
+    assert_eq!(view.runs.len(), 2);
+    for task in [first, second] {
+        assert!(view.runs.iter().any(|r| r.task == task && r.ended > 0));
+    }
+    run(&mut promoted, "promoted");
+    assert_eq!(fs::read_to_string(old_starts).unwrap(), "started\n");
+    drop((returned, voter));
+    let log = |path: &Path| Store::open(path).unwrap().records(Scope::Log).unwrap();
+    let recovered = log(&path);
+    assert!(recovered.starts_with(&log(&next.join("orbist.redb"))));
+    assert!(
+        recovered
+            .iter()
+            .all(|r| !r.value.to_string().contains("orphaned-write"))
+    );
 }
 
 #[test]

@@ -580,3 +580,32 @@ fn a_rival_entry_of_the_same_generation_is_not_counted_as_a_copy() {
     assert_eq!(world.nodes[1].log(), world.nodes[0].log());
     assert_eq!(world.broken, BTreeSet::new());
 }
+
+#[test]
+fn stale_append_reply_names_the_successor_before_its_first_heartbeat() {
+    let cluster = three_data_voters();
+    let mut world = cluster.init_states().remove(0);
+    for next in [Step::Propose(0), Step::Kill(0), Step::Campaign(1)] {
+        world = step(&cluster, &world, next);
+    }
+    let vote = delivery(&world, |packet| matches!(packet, Packet::Vote(2, _)));
+    world = step(&cluster, &world, vote);
+    let reply = delivery(&world, |packet| matches!(packet, Packet::Voted(1, _)));
+    world = step(&cluster, &world, reply);
+    world = step(&cluster, &world, Step::Start(0));
+    world = step(&cluster, &world, Step::Send(0, 1));
+    let probe = delivery(&world, |packet| matches!(packet, Packet::Append(1, _)));
+    world = step(&cluster, &world, probe);
+    let refused = delivery(&world, |packet| matches!(packet, Packet::Appended(0, _)));
+    world = step(&cluster, &world, refused);
+    assert_eq!(world.nodes[0].authority(), None);
+    assert_eq!(world.nodes[0].redirect(), "b");
+    assert_eq!(world.nodes[0].leader(), "a");
+    assert!(world.nodes[0].propose(3).is_err());
+    world = step(&cluster, &world, Step::Send(1, 0));
+    let copy = delivery(&world, |packet| matches!(packet, Packet::Append(0, _)));
+    world = step(&cluster, &world, copy);
+    assert_eq!(world.nodes[0].leader(), "b");
+    assert_eq!(world.nodes[0].log(), world.nodes[1].log());
+    assert_eq!(world.broken, BTreeSet::new());
+}

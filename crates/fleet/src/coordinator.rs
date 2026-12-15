@@ -244,6 +244,7 @@ impl Coordinator {
             | Message::Control(_)
             | Message::Challenge { .. }
             | Message::Welcome { .. }
+            | Message::NotLeader { .. }
             | Message::Refused { .. }
             | Message::AssignmentWithdrawn { .. }
             | Message::AssignmentOffer { .. }

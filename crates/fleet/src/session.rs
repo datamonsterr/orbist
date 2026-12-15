@@ -11,6 +11,8 @@ pub enum SessionError {
     Protocol(#[from] ProtocolError),
     #[error("refused: {0}")]
     Refused(Refusal),
+    #[error("not leader, current coordinator is {leader}")]
+    NotLeader { leader: String },
     #[error("device has no pinned home")]
     NotPaired,
     #[error("unexpected message {0:?}")]
@@ -21,11 +23,15 @@ pub enum SessionError {
 
 impl SessionError {
     pub(crate) fn allows_another_home(&self) -> bool {
-        matches!(self, Self::Net(_) | Self::Refused(Refusal::StaleGeneration))
+        matches!(
+            self,
+            Self::Net(_) | Self::NotLeader { .. } | Self::Refused(Refusal::StaleGeneration)
+        )
     }
 
     pub(crate) fn from_reply(message: Message) -> Self {
         match message {
+            Message::NotLeader { leader } => Self::NotLeader { leader },
             Message::Refused { reason } => Self::Refused(reason),
             other => Self::Unexpected(Box::new(other)),
         }
@@ -65,7 +71,10 @@ async fn refuse<C: Connection>(connection: &mut C, reason: Refusal) -> Result<()
     Err(SessionError::Refused(reason))
 }
 
-async fn send<C: Connection>(connection: &mut C, message: Message) -> Result<(), SessionError> {
+pub(crate) async fn send<C: Connection>(
+    connection: &mut C,
+    message: Message,
+) -> Result<(), SessionError> {
     Ok(connection.send(Envelope::new(message).encode()?).await?)
 }
 

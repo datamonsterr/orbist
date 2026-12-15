@@ -85,6 +85,9 @@ pub enum Message {
         generation: u64,
         standbys: Vec<HomePin>,
     },
+    NotLeader {
+        leader: String,
+    },
     Refused {
         reason: Refusal,
     },

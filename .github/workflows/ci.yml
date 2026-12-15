@@ -59,7 +59,7 @@ jobs:
       - name: Run cheap xtask gates
         run: |
           cargo --locked xtask no-comments
-          cargo --locked xtask scenarios --require-all --no-pending
+          cargo --locked xtask scenarios --require-all
           cargo --locked xtask verdicts
 
   linux:

@@ -29,7 +29,7 @@ Target half the elapsed time from instruction to merge. Run `scripts/pr-cycle PR
 
 ## CI workflow
 
-[CI](../.github/workflows/ci.yml) checks scripts, formatting, Rust comments, scenarios, spec references and visual verdicts first. Linux then runs the full gate, including workspace Clippy. Native jobs retain platform tests and installer journeys.
+[CI](../.github/workflows/ci.yml) checks scripts, formatting, Rust comments, scenario references, spec references and visual verdicts first. Missing test references fail `scenarios --require-all` before platform jobs start. Pending rows allow platform tests to run but fail `--no-pending` in the full Linux `scripts/check`. The `check` aggregate blocks merging if Linux fails.
 
 For PRs and main pushes limited to `docs/`, `site/` or root Markdown files, the required `check` job accepts skips for macOS, Windows, release-boundary and model-sweep. Tags, manual runs and unknown bases require all four. Linux and license checks always remain required.
 

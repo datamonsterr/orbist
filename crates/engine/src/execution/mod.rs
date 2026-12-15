@@ -92,8 +92,9 @@ pub use lease::{
 };
 pub use models::{Model, SlotError, launch_model, refresh_models, select_model};
 pub use native::{
-    Ask, Client, DriveError, NativeLaunch, Opening, Process, ToolServer, Turn, Wire, converse,
-    native_launch, system1_context,
+    Ask, Client, DriveError, NativeLaunch, Opening, Process, SYSTEM1_SESSION_ENV, ToolServer, Turn,
+    Wire, claude_hooks_config, codex_hooks_config, converse, native_launch, opencode_bridge,
+    system1_context, write_opencode_bridge,
 };
 pub use orbist_routing::{Priority, Resources, WorkKind, presets::Preset};
 pub use pi::{pi_launch, prepare_pi_home};

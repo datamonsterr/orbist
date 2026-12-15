@@ -91,6 +91,7 @@ pub struct Order {
     programs: Programs,
     directory: PathBuf,
     instructions: Option<String>,
+    system1: orbist_system1::Config,
     pub delivery: Option<Box<(execution::Operation, execution::System1Receipt)>>,
     resume: Option<String>,
     prompt: String,
@@ -104,10 +105,32 @@ impl Order {
         Arc::clone(&self.stop)
     }
 
+    #[must_use]
+    pub fn launch(&self) -> &NativeLaunch {
+        &self.launch
+    }
+
+    #[must_use]
+    pub fn servers(&self) -> &[Value] {
+        &self.servers
+    }
+
+    #[must_use]
+    pub fn system1(&self) -> &orbist_system1::Config {
+        &self.system1
+    }
+
     pub fn serve_actions(&mut self, server: &ToolServer) {
-        self.launch.serve(self.harness, server);
+        let effective = if self.system1.prune || self.system1.compress {
+            server.proxied(&server.program)
+        } else {
+            server.clone()
+        };
+        self.launch.serve(self.harness, &effective);
+        self.launch
+            .with_system1_hooks(self.harness, &server.program, &self.system1, true);
         if self.harness == Harness::Antigravity {
-            self.servers = vec![server.acp()];
+            self.servers = vec![effective.acp()];
         }
     }
 }
@@ -332,32 +355,33 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
     Ok(orders)
 }
 
+fn system1_scope(home: &Coordinator, task: &work::Task) -> orbist_system1::Scope {
+    let machine = home.identity().device_name.clone();
+    match task.target {
+        NavigationTarget::Project(id) => orbist_system1::Scope::Project {
+            machine,
+            project: id.0.to_string(),
+        },
+        NavigationTarget::Global => orbist_system1::Scope::Computer { machine },
+    }
+}
+
 fn append_context(
     home: &mut Coordinator,
     setup: Setup<'_>,
     task: &work::Task,
     run: &Run,
+    snapshot: &orbist_system1::Snapshot,
     instructions: &mut Option<String>,
 ) -> Option<Box<(execution::Operation, execution::System1Receipt)>> {
     use orbist_system1::Scope;
-    let machine = home.identity().device_name.clone();
-    let scope = match task.target {
-        NavigationTarget::Project(id) => Scope::Project {
-            machine: machine.clone(),
-            project: id.0.to_string(),
-        },
-        NavigationTarget::Global => Scope::Computer {
-            machine: machine.clone(),
-        },
-    };
-    let snapshot = execution::system1::read(&Journal(home), &scope).ok()?;
     let config = &snapshot.effective;
     if !config.skills && !config.terse {
         return None;
     }
     let bank = config
         .skills
-        .then(|| execution::system1::bank(setup.data, &scope))
+        .then(|| execution::system1::bank(setup.data, &snapshot.scope))
         .flatten();
     let prior = instructions.as_deref().unwrap_or_default();
     let composed = execution::system1_context(config, bank.as_ref(), &task.input, prior);
@@ -378,9 +402,9 @@ fn append_context(
     );
     *instructions = Some(composed);
     let operation = execution::Operation {
-        machine,
-        project: match scope {
-            Scope::Project { project, .. } => project,
+        machine: home.identity().device_name.clone(),
+        project: match &snapshot.scope {
+            Scope::Project { project, .. } => project.clone(),
             Scope::Computer { .. } => "global".into(),
         },
         account: run.account.clone(),
@@ -456,7 +480,14 @@ fn prepare(
         native.environment.push(("PATH", path.to_owned()));
     }
     let mut instructions = launch.instructions;
-    let delivery = append_context(home, setup, &task, &run, &mut instructions);
+    let scope = system1_scope(home, &task);
+    let snapshot = execution::system1::read(&Journal(home), &scope).ok();
+    let system1 = snapshot
+        .as_ref()
+        .map_or_else(orbist_system1::Config::default, |s| s.effective.clone());
+    let delivery = snapshot
+        .as_ref()
+        .and_then(|s| append_context(home, setup, &task, &run, s, &mut instructions));
     if let Some(instructions) = &instructions {
         native = native.instructed(harness, instructions);
     }
@@ -465,6 +496,7 @@ fn prepare(
         .and_then(|held| held.confirmed.filter(|known| *known == held.session));
     if let Some(session) = &resume {
         native = native.resuming(harness, session);
+        native.with_system1_session(session);
     }
     let resumed = resume.is_some();
     execution::start_attempt(&mut Journal(home), &run.task)?;
@@ -483,6 +515,7 @@ fn prepare(
         programs: setup.programs.clone(),
         directory,
         instructions,
+        system1,
         delivery,
         resume,
         servers: Vec::new(),

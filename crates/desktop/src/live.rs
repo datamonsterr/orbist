@@ -9,10 +9,10 @@ use anyhow::Context as _;
 use orbist_domain::projects::{NavigationTarget, ProjectId};
 use orbist_engine::desktop;
 use orbist_engine::execution::{Custodian, Harness};
-use orbist_fleet::{Coordinator, Durable as _, ReplicaError};
+use orbist_fleet::{Coordinator, ReplicaError};
 use orbist_protocol::{
     Capture, CardKind, CardView, Command, CrewStatus, DecisionView, LocalReply, LocalRequest,
-    LocalView, MateView, NodeKey, PeerIdentity, RequestId, SettingsChange, TailnetId,
+    LocalView, MateView, NodeKey, PeerIdentity, RequestId, TailnetId,
 };
 use orbist_store::{Change, Record, Scope, Store};
 
@@ -173,16 +173,8 @@ impl Home {
         }
     }
 
-    fn apply(&self, change: SettingsChange) -> Result<(), String> {
-        let revision = self.api.revision();
-        self.api.done(&LocalRequest::Apply { revision, change })
-    }
-
-    fn apply_latest(&self, change: SettingsChange) -> Result<(), String> {
-        self.api
-            .records(Scope::Engine)
-            .map_err(|error| error.to_string())?;
-        self.apply(change)
+    fn send(&self, request: &LocalRequest) -> Result<(), String> {
+        self.api.done(request)
     }
 
     fn change<T>(&self, edit: impl FnOnce(&mut Prefs) -> T) -> T {

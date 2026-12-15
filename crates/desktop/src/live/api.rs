@@ -17,7 +17,6 @@ const RECONNECT: Duration = Duration::from_secs(1);
 
 #[derive(Default)]
 struct Shared {
-    revision: Mutex<String>,
     watched: Mutex<Option<LocalView>>,
 }
 
@@ -89,10 +88,6 @@ impl Api {
         }
     }
 
-    pub(super) fn revision(&self) -> String {
-        held(&self.shared.revision).clone()
-    }
-
     pub(super) fn watched(&self) -> Option<LocalView> {
         held(&self.shared.watched).clone()
     }
@@ -131,12 +126,9 @@ impl Durable for Api {
             .and_then(|value| value.as_str().map(str::to_owned))
             .ok_or(ReplicaError::Unreplicated)?;
         let reply = self.reply(&LocalRequest::Records { scope: name });
-        let Ok(LocalReply::Records { revision, records }) = reply else {
+        let Ok(LocalReply::Records { records }) = reply else {
             return Err(ReplicaError::Unreplicated);
         };
-        if scope == Scope::Engine {
-            *held(&self.shared.revision) = revision;
-        }
         records
             .into_iter()
             .map(|record| serde_json::from_value(record).map_err(|_| ReplicaError::Unreplicated))

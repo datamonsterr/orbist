@@ -3,73 +3,63 @@
 
 mod support;
 
-use orbist_protocol::{LocalReply, LocalRequest, SettingsChange};
+use orbist_protocol::{LocalReply, LocalRequest, ProjectEdit};
 use serde_json::{Value, json};
 use support::{Client, agent, coordinator, scratch};
 
-fn records(client: &mut Client, scope: &str) -> (String, Vec<Value>) {
+fn records(client: &mut Client, scope: &str) -> Vec<Value> {
     let asked = LocalRequest::Records {
         scope: scope.into(),
     };
     match client.call(&asked) {
-        LocalReply::Records { revision, records } => (revision, records),
+        LocalReply::Records { records } => records,
         other => panic!("{other:?}"),
     }
 }
 
-fn rule(what: &str) -> SettingsChange {
-    SettingsChange::SaveRule {
-        rule: json!({
-            "id": 0, "name": "nightly", "when": "Daily at 2", "what": what,
-            "only_if": "", "approved": null, "project": null, "minutes": 5, "zone": "UTC"
-        }),
-    }
-}
-
 #[test]
-fn a_settings_change_applies_only_on_the_revision_it_read() {
+fn typed_settings_requests_from_two_clients_both_hold() {
     let dir = scratch("settings-api");
     let bin = agent(&dir, "exit 0");
     let state = dir.join("home");
     let (_home, _) = coordinator(&state, &bin, &[]);
+    let notes = dir.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
     let mut client = Client::connect(&state);
-    let (read, before) = records(&mut client, "engine");
+    let added = client.call(&LocalRequest::AddProject {
+        folder: notes.to_string_lossy().into_owned(),
+        goal: "Keep notes".into(),
+    });
+    assert_eq!(added, LocalReply::Done);
 
-    let apply = |revision: &str, change| LocalRequest::Apply {
-        revision: revision.into(),
-        change,
-    };
-    assert_eq!(client.call(&apply(&read, rule("sweep"))), LocalReply::Done);
-    let (now, after) = records(&mut client, "engine");
-    assert_ne!(now, read);
-    assert_eq!(after.len(), before.len() + 1);
-
-    let outdated = client.call(&apply(&read, rule("again")));
-    assert!(
-        matches!(outdated, LocalReply::Refused { .. }),
-        "{outdated:?}"
-    );
-    assert_eq!(records(&mut client, "engine").1, after);
+    let edit = |edit| LocalRequest::EditProject { project: 1, edit };
+    let mut other = Client::connect(&state);
+    let named = client.call(&edit(ProjectEdit::Name("Field notes".into())));
+    assert_eq!(named, LocalReply::Done);
+    let tagged = other.call(&edit(ProjectEdit::Tag("field".into())));
+    assert_eq!(tagged, LocalReply::Done);
+    let held = serde_json::to_string(&records(&mut client, "engine")).unwrap();
+    assert!(held.contains("Field notes"), "{held}");
+    assert!(held.contains("\"field\""), "{held}");
 }
 
 #[test]
-fn a_settings_change_cannot_name_a_record_or_a_scope() {
+fn no_request_writes_a_named_record() {
     let dir = scratch("settings-raw");
     let bin = agent(&dir, "exit 0");
     let state = dir.join("home");
     let (_home, _) = coordinator(&state, &bin, &[]);
     let mut client = Client::connect(&state);
-    let (revision, _) = records(&mut client, "engine");
     for scope in ["credentials", "approvals", "effects"] {
-        let held = records(&mut client, scope).1;
+        let held = records(&mut client, scope);
         let raw = serde_json::to_vec(&json!({"type": "apply", "body": {
-            "revision": revision,
+            "revision": "",
             "change": {"type": "put", "body": {"scope": scope, "key": "k", "value": 1}}
         }}))
         .unwrap();
         let mut hostile = Client::connect(&state);
         hostile.send_raw(&raw);
         assert!(hostile.closed());
-        assert_eq!(records(&mut client, scope).1, held);
+        assert_eq!(records(&mut client, scope), held);
     }
 }

@@ -5,13 +5,14 @@ use orbist_cloud::{
 };
 use orbist_engine::{
     execution::Scrubber,
-    personal_cloud::{Confirmed, Sync, SyncPolicy},
+    personal_cloud::{Choice, Confirmed, Side as MergeSide, Sync, SyncPolicy},
 };
-use orbist_mobile::outbox::{Authority, Grants, Outbox};
-use orbist_protocol::cloud::Category;
+use orbist_mobile::outbox::{Authority, Challenge, Grants, Outbox};
+use orbist_protocol::cloud::{Category, ConflictResolution, ConflictView, Side, SyncConflicts};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
+    collections::BTreeMap,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
@@ -24,7 +25,18 @@ const LOCAL: &str = "local";
 pub struct Vault {
     base: PathBuf,
     device: PrivateKey,
-    pub(super) kit: Option<zeroize::Zeroizing<[u8; 32]>>,
+}
+
+pub struct KitRequest(Id);
+
+impl KitRequest {
+    fn spend(self, pending: &mut std::collections::BTreeSet<Id>) -> bool {
+        pending.remove(&self.0)
+    }
+}
+
+pub struct KitConsent {
+    pub kept_offline: bool,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -109,6 +121,20 @@ impl Vault {
         )
     }
 
+    pub(super) fn save_challenges(
+        &self,
+        challenges: &BTreeMap<Id, (Id, Challenge)>,
+    ) -> io::Result<()> {
+        let saved = challenges
+            .iter()
+            .map(|(id, (device, challenge))| (*id, *device, challenge))
+            .collect::<Vec<_>>();
+        write_private(
+            &self.path("challenges.json"),
+            &serde_json::to_vec(&saved).map_err(io::Error::other)?,
+        )
+    }
+
     pub(super) fn save_members(&self, members: &[Member]) -> io::Result<()> {
         write_private(
             &self.path("members.json"),
@@ -127,9 +153,9 @@ fn device_key(base: &Path) -> io::Result<PrivateKey> {
     Ok(key)
 }
 
-type Opened = (Custody, Option<zeroize::Zeroizing<[u8; 32]>>);
+const KIT: &str = "account-kit.sealed";
 
-fn custody(vault: &Vault, device: &PrivateKey) -> io::Result<Opened> {
+fn custody(vault: &Vault, device: &PrivateKey) -> io::Result<Custody> {
     let stored = read_optional(&vault.path("custody.vault"))?;
     if let Some(bytes) = stored {
         let pin = read_optional(&vault.path("custody.pin"))?
@@ -139,14 +165,18 @@ fn custody(vault: &Vault, device: &PrivateKey) -> io::Result<Opened> {
         if keys.migrating() {
             vault.save_custody(&keys)?;
         }
-        return Ok((keys, None));
+        return Ok(keys);
     }
     let kit = PrivateKey::generate();
     let mut keys = Custody::new(Id::default(), kit.public());
     keys.authorize_writer(device.public())
         .map_err(custody_error)?;
+    let sealed = keys
+        .protect_local(&kit.offline_kit()[..])
+        .map_err(custody_error)?;
+    write_private(&vault.path(KIT), &sealed)?;
     vault.save_custody(&keys)?;
-    Ok((keys, Some(kit.offline_kit())))
+    Ok(keys)
 }
 
 fn store(path: &Path, destination: Destination, workspace: Id) -> io::Result<Store> {
@@ -181,6 +211,39 @@ fn authority(vault: &Vault) -> io::Result<Authority> {
     Ok(authority)
 }
 
+fn challenges(vault: &Vault) -> io::Result<BTreeMap<Id, (Id, Challenge)>> {
+    let saved: Vec<(Id, Id, Challenge)> = read_optional(&vault.path("challenges.json"))?
+        .map_or_else(|| Ok(Vec::new()), |b| serde_json::from_slice(&b))
+        .map_err(io::Error::other)?;
+    Ok(saved
+        .into_iter()
+        .map(|(id, device, challenge)| (id, (device, challenge)))
+        .collect())
+}
+
+fn fetch_then_merge(
+    sync: &mut Sync,
+    keys: &Custody,
+    proof: &PrivateKey,
+    store: &Store,
+    now: u64,
+) -> std::result::Result<bool, Reason> {
+    let Some((id, bytes)) = store.latest_copy()? else {
+        return Ok(false);
+    };
+    if keys.pin().revision(&bytes)? <= sync.base() {
+        return Ok(false);
+    }
+    if sync.status().pending == 0 {
+        sync.observe(keys, (id, &bytes), now)?;
+        return Ok(false);
+    }
+    let base = sync.base_copy().and_then(|id| store.read(id).ok());
+    Ok(!sync
+        .rebase(keys, proof, base.as_deref(), (id, &bytes))?
+        .is_empty())
+}
+
 fn members(vault: &Vault) -> io::Result<Vec<Member>> {
     read_optional(&vault.path("members.json"))?
         .map_or_else(|| Ok(Vec::new()), |b| serde_json::from_slice(&b))
@@ -192,14 +255,9 @@ impl Runtime {
         let base = directory.join(DIR);
         private_directory(&base)?;
         let device = device_key(&base)?;
-        let mut vault = Vault {
-            base,
-            device,
-            kit: None,
-        };
+        let vault = Vault { base, device };
         let device = vault.device().map_err(custody_error)?;
-        let (mut keys, kit) = custody(&vault, &device)?;
-        vault.kit = kit;
+        let mut keys = custody(&vault, &device)?;
         let local = Destination::default();
         let workspace = keys.pin().workspace;
         let state = vault.path("sync.state");
@@ -216,7 +274,9 @@ impl Runtime {
         let source = store(&vault.path("local.store"), local, workspace)?;
         let authority = authority(&vault)?;
         let epoch = authority.epoch();
+        let challenges = challenges(&vault)?;
         let mut runtime = Self {
+            challenges,
             providers: vec![(Service::default(), source)],
             mobile: Some((authority, epoch)),
             sync: Some((sync, keys, state)),
@@ -245,8 +305,55 @@ impl Runtime {
         Ok(())
     }
 
-    pub fn take_account_kit(&mut self) -> Option<zeroize::Zeroizing<[u8; 32]>> {
-        self.vault.as_mut().and_then(|vault| vault.kit.take())
+    pub fn request_kit_export(&mut self) -> Result<KitRequest> {
+        let (Some(vault), Some(_)) = (&self.vault, &self.sync) else {
+            return Err("No account kit on this device");
+        };
+        if !vault.path(KIT).exists() {
+            return Err("No account kit on this device");
+        }
+        let id = random_id().map_err(|_| "Cannot prepare the export")?;
+        self.kit_requests.insert(id);
+        Ok(KitRequest(id))
+    }
+
+    pub fn export_account_kit(
+        &mut self,
+        request: KitRequest,
+        consent: &KitConsent,
+    ) -> Result<zeroize::Zeroizing<[u8; 32]>> {
+        if !request.spend(&mut self.kit_requests) {
+            return Err("Request an export first");
+        }
+        if !consent.kept_offline {
+            return Err("Confirm the kit will be kept offline");
+        }
+        let (Some(vault), Some((_, keys, _))) = (&self.vault, &self.sync) else {
+            return Err("No account kit on this device");
+        };
+        let sealed = read_optional(&vault.path(KIT))
+            .map_err(|_| "Cannot read the account kit")?
+            .ok_or("No account kit on this device")?;
+        let bytes = keys
+            .read_local(&sealed)
+            .map_err(|_| "Cannot unlock the account kit")?;
+        let kit: [u8; 32] = bytes
+            .as_slice()
+            .try_into()
+            .map_err(|_| "Account kit is damaged")?;
+        Ok(zeroize::Zeroizing::new(kit))
+    }
+
+    pub fn retire_account_kit(&mut self, consent: &KitConsent) -> Result<()> {
+        if !consent.kept_offline {
+            return Err("Confirm the kit is stored offline first");
+        }
+        let vault = self.vault.as_ref().ok_or("No account kit on this device")?;
+        match fs::remove_file(vault.path(KIT)) {
+            Ok(()) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(_) => Err("Cannot remove the account kit"),
+        }
     }
 
     pub(super) fn unlock_latest(&mut self) -> std::result::Result<(), Reason> {
@@ -322,7 +429,34 @@ impl Runtime {
             .iter()
             .find(|(p, _)| p.destination() == view.sync.destination)
             .ok_or("Reconnect the sync provider")?;
+        if let Some(vault) = &self.vault {
+            let proof = vault.device().map_err(|_| "Cannot read the device key")?;
+            let held = fetch_then_merge(sync, keys, &proof, store, now)
+                .map_err(|_| "Cannot merge the remote copy")?;
+            if held {
+                sync.save(keys, path)
+                    .map_err(|_| "Cannot save sync receipt")?;
+                let state = sync.status();
+                view.sync.pending = state.pending;
+                view.sync.last = state.last;
+                view.sync.stalled = state.stalled;
+                view.sync.retry_at = state.retry_at;
+                return Ok(Reply::Sync(view.sync.clone()));
+            }
+        }
         let result = sync.retry(keys, provider, store, now);
+        self.settle_sync(view, result)
+    }
+
+    fn settle_sync(
+        &mut self,
+        view: &mut CloudView,
+        result: std::result::Result<(), Reason>,
+    ) -> Result<Reply> {
+        let (sync, keys, path) = self
+            .sync
+            .as_mut()
+            .ok_or("Unlock the vault before retrying sync")?;
         sync.save(keys, path)
             .map_err(|_| "Cannot save sync receipt")?;
         let state = sync.status();
@@ -335,6 +469,82 @@ impl Runtime {
                 .map_err(|_| "Copy saved, but recovery could not be prepared")?;
         }
         Ok(Reply::Sync(view.sync.clone()))
+    }
+
+    pub(super) fn sync_conflicts(&self, view: &CloudView) -> Result<Reply> {
+        let (sync, keys, _) = self
+            .sync
+            .as_ref()
+            .ok_or("Unlock the vault before resolving")?;
+        let remote = self
+            .providers
+            .first()
+            .and_then(|(_, store)| store.latest_copy().ok().flatten())
+            .and_then(|(_, bytes)| keys.pin().revision(&bytes).ok());
+        Ok(Reply::SyncConflicts(SyncConflicts {
+            version: view.version,
+            workspace: view.workspace,
+            revision: view.revision,
+            remote,
+            conflicts: sync
+                .conflicts()
+                .into_iter()
+                .map(|c| ConflictView {
+                    category: c.category,
+                    field: c.field,
+                    ours: c.ours,
+                    theirs: c.theirs,
+                })
+                .collect(),
+        }))
+    }
+
+    pub(super) fn resolve_conflicts(
+        &mut self,
+        view: &mut CloudView,
+        resolution: &ConflictResolution,
+    ) -> Result<Reply> {
+        const STALE: &str = "Review the current conflicts and choose again";
+        let now = crate::view::millis() / 1000;
+        let vault = self
+            .vault
+            .as_ref()
+            .ok_or("Unlock the vault before resolving")?;
+        let proof = vault.device().map_err(|_| "Cannot read the device key")?;
+        let (sync, keys, _) = self
+            .sync
+            .as_mut()
+            .ok_or("Unlock the vault before resolving")?;
+        let (provider, store) = self
+            .providers
+            .iter()
+            .find(|(p, _)| p.destination() == view.sync.destination)
+            .ok_or("Reconnect the sync provider")?;
+        if sync.conflicts().is_empty() {
+            return Err("No conflicts to resolve");
+        }
+        let (id, bytes) = store
+            .latest_copy()
+            .ok()
+            .flatten()
+            .ok_or("Reconnect the sync provider")?;
+        let base = sync.base_copy().and_then(|id| store.read(id).ok());
+        let choices: Vec<Choice> = resolution
+            .choices
+            .iter()
+            .map(|c| Choice {
+                category: c.category,
+                field: c.field.clone(),
+                side: match c.side {
+                    Side::Ours => MergeSide::Ours,
+                    Side::Theirs => MergeSide::Theirs,
+                },
+            })
+            .collect();
+        sync.resolve(keys, &proof, base.as_deref(), (id, &bytes), &choices)
+            .map_err(|_| STALE)?;
+        let result = sync.retry(keys, provider, store, now);
+        self.settle_sync(view, result)
     }
 
     pub(crate) fn auto_sync(&mut self, home: &mut orbist_fleet::Coordinator) {

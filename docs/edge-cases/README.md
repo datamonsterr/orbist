@@ -9,8 +9,8 @@ These are planned tests. A row describes an observable result and does not estab
 | [I03 · Accounts, routing and usage](i03.md) | 2 | 12 | 11 | 0 | 1 | 1 | 27 |
 | [I04 · Projects, delivery and automation](i04.md) | 0 | 7 | 9 | 0 | 0 | 1 | 17 |
 | [I05 · Tools, knowledge and integrations](i05.md) | 0 | 15 | 6 | 0 | 0 | 1 | 22 |
-| [I06 · Permission, consent and privacy](i06.md) | 2 | 21 | 8 | 0 | 0 | 1 | 32 |
-| [I07 · Devices, phones and recovery](i07.md) | 0 | 14 | 17 | 1 | 2 | 1 | 35 |
+| [I06 · Permission, consent and privacy](i06.md) | 2 | 23 | 8 | 0 | 0 | 1 | 34 |
+| [I07 · Devices, phones and recovery](i07.md) | 0 | 16 | 17 | 1 | 2 | 1 | 37 |
 | [I08 · Saved data and published compatibility](i08.md) | 1 | 14 | 6 | 0 | 0 | 1 | 22 |
 | [I09 · Diagnostic and evaluation tools](i09.md) | 0 | 8 | 5 | 0 | 0 | 1 | 14 |
 | [N01 · Native, quiet desktop](n01.md) | 0 | 8 | 7 | 0 | 0 | 8 | 23 |
@@ -22,7 +22,7 @@ These are planned tests. A row describes an observable result and does not estab
 | [N07 · Capacity, quotas and routing](n07.md) | 13 | 22 | 31 | 0 | 0 | 4 | 70 |
 | [N08 · Public site, installation, mobile release and auto-updates](n08.md) | 0 | 10 | 19 | 0 | 14 | 0 | 43 |
 | [N09 · Cloud providers and migration](n09.md) | 2 | 10 | 10 | 0 | 0 | 0 | 22 |
-| [N10 · Identity, sync and recovery](n10.md) | 5 | 15 | 10 | 0 | 0 | 0 | 30 |
+| [N10 · Identity, sync and recovery](n10.md) | 7 | 20 | 10 | 0 | 0 | 0 | 37 |
 | [N11 · Environment onboarding](n11.md) | 1 | 7 | 5 | 0 | 0 | 0 | 13 |
 | [N12 · Fleet health and maintenance](n12.md) | 1 | 3 | 5 | 0 | 0 | 0 | 9 |
 | [R01 · Delivery and reuse](r01.md) | 0 | 8 | 11 | 0 | 2 | 1 | 22 |

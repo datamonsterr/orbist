@@ -530,3 +530,77 @@ fn legacy_sync_state_is_reencrypted_once_on_resume() -> Test {
     assert_eq!(again.pending_bytes(), sync.pending_bytes());
     Ok(())
 }
+
+#[test]
+fn held_conflicts_resolve_by_explicit_field_choice() -> Test {
+    let dir = tempfile::tempdir()?;
+    let kit = PrivateKey::generate();
+    let keys = Custody::new(Id::default(), kit.public());
+    let pin = keys.pin();
+    let store = Store::create(
+        &dir.path().join("copies"),
+        Destination::default(),
+        Id::default(),
+    )?;
+    let scrub = Scrubber::new([])?;
+    let service = Service::default();
+    let edit = |theme: &str, language: &str| {
+        [(
+            Category::Preferences,
+            json!({"name":"w","theme":theme,"language":language}),
+        )]
+    };
+    let mut online = Sync::new(Destination::default(), Id::default());
+    online.stage(&keys, Id::new(1)?, &edit("light", "en"), &scrub)?;
+    online.retry(&keys, &service, &store, 10)?;
+    let first = store.read(Id::new(1)?)?;
+    let mut offline = Sync::new(Destination::default(), Id::default());
+    offline.observe(&keys, (Id::new(1)?, &first), 11)?;
+    assert_eq!(offline.base_copy(), Some(Id::new(1)?));
+    offline.stage(&keys, Id::new(6)?, &edit("solar", "en"), &scrub)?;
+    online.stage(&keys, Id::new(2)?, &edit("dark", "vi"), &scrub)?;
+    online.retry(&keys, &service, &store, 20)?;
+    let second = store.read(Id::new(2)?)?;
+    let held = offline.rebase(&keys, &kit, Some(&first), (Id::new(2)?, &second))?;
+    assert_eq!(held.len(), 1);
+    let theme = |side| Choice {
+        category: Category::Preferences,
+        field: "theme".into(),
+        side,
+    };
+    assert_eq!(
+        offline.resolve(&keys, &kit, Some(&first), (Id::new(2)?, &second), &[]),
+        Err(Reason::Conflict)
+    );
+    let stray = Choice {
+        category: Category::Tools,
+        field: "x".into(),
+        side: Side::Ours,
+    };
+    assert_eq!(
+        offline.resolve(
+            &keys,
+            &kit,
+            Some(&first),
+            (Id::new(2)?, &second),
+            &[theme(Side::Ours), stray]
+        ),
+        Err(Reason::Conflict)
+    );
+    assert_eq!(offline.stalled, Some(Reason::Conflict));
+    offline.resolve(
+        &keys,
+        &kit,
+        Some(&first),
+        (Id::new(2)?, &second),
+        &[theme(Side::Ours)],
+    )?;
+    assert_eq!(offline.stalled, None);
+    assert_eq!(offline.conflicts(), []);
+    offline.retry(&keys, &service, &store, 30)?;
+    let landed: Vec<(Category, serde_json::Value)> =
+        serde_json::from_slice(&pin.open(&kit, 3, &store.read(Id::new(6)?)?)?)?;
+    assert_eq!(landed[0].1["theme"], "solar");
+    assert_eq!(landed[0].1["language"], "vi");
+    Ok(())
+}

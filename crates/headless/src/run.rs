@@ -637,7 +637,7 @@ async fn elected(replica: &Link, calls: &mut tokio::sync::mpsc::Receiver<local::
         }
         tokio::select! {
             () = tokio::time::sleep(ELECTION_POLL) => {}
-            Some((_, reply)) = calls.recv() => {
+            Some((_, reply, _)) = calls.recv() => {
                 let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
                 reply.send(LocalReply::Refused { reason }).ok();
             }
@@ -819,7 +819,7 @@ async fn coordinate<T: Transport>(
                 job(&mut coordinator, &mut service);
                 service.advance(&mut coordinator);
             }
-            Some((request, reply)) = calls.recv() => {
+            Some((request, reply, caller)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {
                     reply.send(LocalReply::Done).ok();
                     return Ok(());
@@ -834,7 +834,7 @@ async fn coordinate<T: Transport>(
                 if let Err(error) = reached.await {
                     eprintln!("remote: cannot listen: {error}");
                 }
-                service.handle(&mut coordinator, request, reply);
+                service.handle_as(&mut coordinator, request, reply, &caller);
                 continue;
             }
             Some(report) = reports.recv() => service.take(&mut coordinator, report),

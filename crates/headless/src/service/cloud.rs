@@ -2,7 +2,7 @@ use orbist_cloud::{self as cloud, Provider};
 use orbist_engine::personal_cloud::DEFAULT_CATEGORIES;
 use orbist_fleet::Coordinator;
 use orbist_protocol::{
-    LocalReply as Reply, LocalRequest as Request,
+    Access, LocalReply as Reply, LocalRequest as Request, Role,
     cloud::{
         Action, ApprovedPlan, ApprovedPrune, Capability, Category, Change, CloudView, Decision,
         Destination, Effective, HealthView, HistoryPage, HistoryQuery, Id, IdentityView, Issuer,
@@ -51,15 +51,57 @@ pub struct Runtime {
     pub sync: Option<(Sync, cloud::Custody, PathBuf)>,
     pub vault: Option<vault::Vault>,
     pub members: Vec<vault::Member>,
+    pub kit_requests: std::collections::BTreeSet<Id>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(crate) struct Caller(String);
+pub(crate) struct Caller {
+    name: String,
+    role: Option<Role>,
+}
+
+const REFUSED: &str = "This device may not do that";
+
+pub(crate) fn permits(role: Role, request: &Request) -> bool {
+    match request {
+        Request::Keyed { request, .. } => permits(role, request),
+        Request::DeviceHealth(_) | Request::DeviceHistory(_) => true,
+        Request::CloudStatus(_)
+        | Request::PlanCloud(_)
+        | Request::RetrySync(_)
+        | Request::ResolveSync(_)
+        | Request::SyncConflicts(_)
+        | Request::ResolveConflicts(_) => role.access() == Access::Work,
+        _ => false,
+    }
+}
 
 impl Caller {
     #[must_use]
     pub(crate) fn owner() -> Self {
-        Self("owner".into())
+        Self {
+            name: "owner".into(),
+            role: None,
+        }
+    }
+
+    #[must_use]
+    pub(crate) fn remote(fingerprint: &str, role: Role) -> Self {
+        let digest = Sha256::digest(fingerprint.as_bytes());
+        let mut name = if role == Role::Phone {
+            String::from("phone-")
+        } else {
+            String::from("desktop-")
+        };
+        name.extend(digest[..12].iter().map(|byte| format!("{byte:02x}")));
+        Self {
+            name,
+            role: Some(role),
+        }
+    }
+
+    fn permits(&self, request: &Request) -> bool {
+        self.role.is_none_or(|role| permits(role, request))
     }
 
     #[cfg(test)]
@@ -69,7 +111,10 @@ impl Caller {
                 .bytes()
                 .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
         {
-            Ok(Self(name.into()))
+            Ok(Self {
+                name: name.into(),
+                role: None,
+            })
         } else {
             Err("Unknown caller")
         }
@@ -270,6 +315,11 @@ impl Runtime {
         data: &Path,
         caller: &Caller,
     ) -> Reply {
+        if !caller.permits(request) {
+            return Reply::Refused {
+                reason: REFUSED.into(),
+            };
+        }
         self.dispatch(home, request, data, caller)
             .unwrap_or_else(|reason| Reply::Refused {
                 reason: reason.into(),
@@ -293,9 +343,11 @@ impl Runtime {
         };
         match request {
             Request::CloudStatus(workspace) if *workspace == view.workspace => {
+                if caller.role.is_some() {
+                    view.proof = None;
+                }
                 return Ok(Reply::Cloud(Box::new(view)));
             }
-            Request::CloudStatus(_) => return Err("Workspace unavailable"),
             Request::PlanCloud(change) => {
                 return plan(self, &view, checked(&view, change)?).map(Reply::CloudPlan);
             }
@@ -305,6 +357,12 @@ impl Runtime {
                     .as_mut()
                     .ok_or("Unlock a verified copy first")?
                     .preview(&view, checked(&view, change)?);
+            }
+            Request::SyncConflicts(workspace) if *workspace == view.workspace => {
+                return self.sync_conflicts(&view);
+            }
+            Request::CloudStatus(_) | Request::SyncConflicts(_) => {
+                return Err("Workspace unavailable");
             }
             Request::DeviceHealth(id) => return device(&view, *id).cloned().map(Reply::Health),
             Request::DeviceHistory(query) => return history(home, &view, query),
@@ -330,7 +388,7 @@ impl Runtime {
         {
             return Err("Invalid operation id");
         }
-        let receipt = format!("{PREFIX}{}/{key}", caller.0);
+        let receipt = format!("{PREFIX}{}/{key}", caller.name);
         let input = digest(request)?;
         if let Some(record) = records.iter().find(|r| r.key == receipt) {
             let (prior, reply): ([u8; 32], Reply) = serde_json::from_value(record.value.clone())
@@ -428,6 +486,10 @@ impl Runtime {
                     return Err("Review grants separately before resolving this conflict");
                 }
                 self.configure(view, &Request::SetSync(Change::new(view, policy.clone())))
+            }
+            Request::ResolveConflicts(change) => {
+                let resolution = checked(view, change)?;
+                self.resolve_conflicts(view, resolution)
             }
             Request::ConfirmRestore(change) => self
                 .recovery

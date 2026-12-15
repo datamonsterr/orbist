@@ -291,19 +291,28 @@ impl Service {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn handle(
         &mut self,
         home: &mut Coordinator,
         request: LocalRequest,
         reply: oneshot::Sender<LocalReply>,
     ) {
+        self.handle_as(home, request, reply, &cloud::Caller::owner());
+    }
+
+    pub(crate) fn handle_as(
+        &mut self,
+        home: &mut Coordinator,
+        request: LocalRequest,
+        reply: oneshot::Sender<LocalReply>,
+        caller: &cloud::Caller,
+    ) {
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
             self.batch.begin();
-            let mut answered =
-                self.cloud
-                    .handle(home, &request, &self.data, &cloud::Caller::owner());
+            let mut answered = self.cloud.handle(home, &request, &self.data, caller);
             let writes = self.batch.take();
             if !matches!(answered, LocalReply::Refused { .. })
                 && !writes.is_empty()

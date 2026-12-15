@@ -25,7 +25,7 @@ use tokio::sync::{mpsc, oneshot, watch};
 use crate::{
     local::{self, Call},
     phone,
-    service::Service,
+    service::{Service, cloud::Caller},
 };
 
 const PORT: u16 = 47_625;
@@ -180,7 +180,7 @@ async fn receive<T: DeserializeOwned>(connection: &mut impl Connection) -> io::R
 
 fn allowed(role: Role, request: &LocalRequest) -> bool {
     match request {
-        request if request.is_cloud() => false,
+        request if request.is_cloud() => crate::service::cloud::permits(role, request),
         LocalRequest::Keyed { request, .. } => allowed(role, request),
         LocalRequest::View | LocalRequest::Watch | LocalRequest::Records { .. } => true,
         LocalRequest::Shutdown
@@ -482,7 +482,11 @@ async fn serve(
             return;
         }
         let (reply, answered) = oneshot::channel();
-        if calls.send((request, reply)).await.is_err() {
+        if calls
+            .send((request, reply, Caller::remote(&fingerprint, role)))
+            .await
+            .is_err()
+        {
             return;
         }
         let Ok(mut reply) = answered.await else {
@@ -595,7 +599,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
         }
     });
     println!("listening {}", directory.display());
-    while let Some((request, reply)) = calls.recv().await {
+    while let Some((request, reply, _)) = calls.recv().await {
         if request == LocalRequest::Shutdown {
             reply.send(LocalReply::Done).ok();
             tokio::time::sleep(Duration::from_millis(100)).await;
@@ -617,6 +621,10 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
 #[test]
 fn remote_roles_cannot_inherit_local_cloud_authority() {
     use orbist_protocol::cloud::Id;
+    use orbist_protocol::cloud::{Change, CloudView};
+    let view = CloudView::default();
+    let restore = LocalRequest::ConfirmRestore(Change::new(&view, Id::default()));
+    let migrate = LocalRequest::ResumeMove(Change::new(&view, Id::default()));
     for role in [
         Role::Worker,
         Role::Standby,
@@ -624,8 +632,12 @@ fn remote_roles_cannot_inherit_local_cloud_authority() {
         Role::Witness,
         Role::Coordinator,
     ] {
-        let request = LocalRequest::CloudStatus(Id::default());
-        assert!(!allowed(role, &request));
-        assert!(!allowed(role, &request.keyed("nested".into())));
+        for request in [&restore, &migrate] {
+            assert!(!allowed(role, request));
+            assert!(!allowed(role, &request.clone().keyed("nested".into())));
+        }
+        let status = LocalRequest::CloudStatus(Id::default());
+        assert_eq!(allowed(role, &status), role.access() == Access::Work);
+        assert!(allowed(role, &LocalRequest::DeviceHealth(Id::default())));
     }
 }

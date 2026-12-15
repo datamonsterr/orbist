@@ -64,7 +64,9 @@ pub struct Custody {
     workspace: Id,
     key: Zeroizing<[u8; 32]>,
     signer: Option<SigningKey>,
+    genesis: VerifyingKey,
     verifier: VerifyingKey,
+    rotations: Vec<Rotation>,
     local: Zeroizing<[u8; 32]>,
     legacy: Option<Zeroizing<[u8; 32]>>,
     epoch: u64,
@@ -89,6 +91,33 @@ pub struct Lease {
     revision: u64,
 }
 
+#[derive(Clone, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct Rotation {
+    epoch: u64,
+    signer: [u8; 32],
+    proof: Vec<u8>,
+}
+
+const MAX_ROTATIONS: usize = 256;
+
+fn rotation_message(workspace: Id, epoch: u64, signer: &[u8; 32]) -> Vec<u8> {
+    let mut out = b"orbist-signer-rotation-v1".to_vec();
+    out.extend(workspace.0.to_be_bytes());
+    out.extend(epoch.to_be_bytes());
+    out.extend(signer);
+    out
+}
+
+#[derive(Serialize, Deserialize)]
+struct Rekey {
+    epoch: u64,
+    key: [u8; 32],
+    signer: Option<[u8; 32]>,
+    rotations: Vec<Rotation>,
+    devices: BTreeSet<Recipient>,
+    writers: BTreeSet<Recipient>,
+}
+
 #[derive(Serialize, Deserialize)]
 struct Header {
     workspace: Id,
@@ -97,6 +126,8 @@ struct Header {
     parent: u64,
     nonce: [u8; 24],
     wrappers: Vec<([u8; 32], Vec<u8>)>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    rotations: Vec<Rotation>,
 }
 
 impl Custody {
@@ -107,7 +138,9 @@ impl Custody {
             workspace,
             recovery,
             key: Zeroizing::new(random()),
+            genesis: signer.verifying_key(),
             verifier: signer.verifying_key(),
+            rotations: Vec::new(),
             signer: Some(signer),
             local: Zeroizing::new(random()),
             legacy: None,
@@ -120,7 +153,7 @@ impl Custody {
     pub fn pin(&self) -> Pin {
         Pin {
             workspace: self.workspace,
-            signer: self.verifier,
+            signer: self.genesis,
         }
     }
     #[must_use]
@@ -172,11 +205,96 @@ impl Custody {
         self.key = Zeroizing::new(random());
     }
     pub fn revoke(&mut self, device: Recipient) -> Result<(), Reason> {
-        if !self.devices.remove(&device) {
+        if !self.devices.contains(&device) {
             return Err(Reason::Denied);
         }
+        let successor = if self.writers.contains(&device) {
+            let old = self.signer.as_ref().ok_or(Reason::Denied)?;
+            if self.rotations.len() >= MAX_ROTATIONS {
+                return Err(Reason::Denied);
+            }
+            let next = SigningKey::from_bytes(&Zeroizing::new(random()));
+            let public = next.verifying_key().to_bytes();
+            let epoch = self.epoch + 1;
+            let proof = old
+                .sign(&rotation_message(self.workspace, epoch, &public))
+                .to_bytes()
+                .to_vec();
+            Some((
+                next,
+                Rotation {
+                    epoch,
+                    signer: public,
+                    proof,
+                },
+            ))
+        } else {
+            None
+        };
+        self.devices.remove(&device);
         self.writers.remove(&device);
         self.rotate();
+        if let Some((next, rotation)) = successor {
+            self.verifier = next.verifying_key();
+            self.signer = Some(next);
+            self.rotations.push(rotation);
+        }
+        Ok(())
+    }
+    pub fn rekey_grant(&self, device: Recipient) -> Result<Vec<u8>, Reason> {
+        if !self.devices.contains(&device) {
+            return Err(Reason::Denied);
+        }
+        let signer = self
+            .signer
+            .as_ref()
+            .filter(|_| self.writers.contains(&device))
+            .map(|s| *s.as_bytes());
+        let grant = Zeroizing::new(
+            serde_json::to_vec(&Rekey {
+                epoch: self.epoch,
+                key: *self.key,
+                signer,
+                rotations: self.rotations.clone(),
+                devices: self.devices.clone(),
+                writers: self.writers.clone(),
+            })
+            .map_err(|_| Reason::Invalid)?,
+        );
+        device.wrap(&grant)
+    }
+    pub fn accept_rekey(&mut self, proof: &PrivateKey, grant: &[u8]) -> Result<(), Reason> {
+        let me = proof.public();
+        if !self.devices.contains(&me) {
+            return Err(Reason::Denied);
+        }
+        let plain = proof.unwrap_secret(grant)?;
+        let mut update: Rekey = serde_json::from_slice(&plain).map_err(|_| Reason::Corrupt)?;
+        let key = Zeroizing::new(update.key);
+        update.key.fill(0);
+        let seed = update.signer.take().map(Zeroizing::new);
+        let tip = self
+            .pin()
+            .signer_at(&update.rotations, update.epoch)
+            .map_err(|_| Reason::Denied)?;
+        let signer = seed
+            .map(|s| SigningKey::from_bytes(&s))
+            .filter(|s| s.verifying_key() == tip);
+        if update.epoch <= self.epoch
+            || !update.rotations.starts_with(&self.rotations)
+            || !update.devices.contains(&me)
+            || !update.writers.is_subset(&update.devices)
+            || update.writers.contains(&me) != signer.is_some()
+        {
+            return Err(Reason::Denied);
+        }
+        self.epoch = update.epoch;
+        self.key = key;
+        self.verifier = tip;
+        self.signer = signer;
+        self.rotations = update.rotations;
+        self.devices = update.devices;
+        self.writers = update.writers;
         Ok(())
     }
     pub fn isolate(
@@ -238,6 +356,7 @@ impl Custody {
             parent,
             nonce,
             wrappers,
+            rotations: self.rotations.clone(),
         })
         .map_err(|_| Reason::Invalid)?;
         let len = u32::try_from(header.len()).map_err(|_| Reason::Invalid)?;
@@ -262,6 +381,30 @@ impl Custody {
 }
 
 impl Pin {
+    fn signer_at(self, rotations: &[Rotation], epoch: u64) -> Result<VerifyingKey, Reason> {
+        if rotations.len() > MAX_ROTATIONS {
+            return Err(Reason::Corrupt);
+        }
+        let (mut current, mut selected, mut last) = (self.signer, self.signer, 1);
+        for rotation in rotations {
+            let next = VerifyingKey::from_bytes(&rotation.signer).map_err(|_| Reason::Corrupt)?;
+            current
+                .verify_strict(
+                    &rotation_message(self.workspace, rotation.epoch, &rotation.signer),
+                    &Signature::from_slice(&rotation.proof).map_err(|_| Reason::Corrupt)?,
+                )
+                .map_err(|_| Reason::Corrupt)?;
+            if rotation.epoch <= last {
+                return Err(Reason::Corrupt);
+            }
+            if rotation.epoch <= epoch {
+                selected = next;
+            }
+            current = next;
+            last = rotation.epoch;
+        }
+        Ok(selected)
+    }
     fn verify(self, bytes: &[u8]) -> Result<(Header, usize), Reason> {
         check(bytes)?;
         if bytes[0] != 1 {
@@ -276,13 +419,13 @@ impl Pin {
             return Err(Reason::Corrupt);
         }
         let (body, sig) = bytes.split_at(bytes.len() - 64);
-        self.signer
+        let h: Header = serde_json::from_slice(&body[5..5 + size]).map_err(|_| Reason::Corrupt)?;
+        self.signer_at(&h.rotations, h.epoch)?
             .verify_strict(
                 body,
                 &Signature::from_slice(sig).map_err(|_| Reason::Corrupt)?,
             )
             .map_err(|_| Reason::Corrupt)?;
-        let h: Header = serde_json::from_slice(&body[5..5 + size]).map_err(|_| Reason::Corrupt)?;
         if h.workspace != self.workspace
             || h.parent.checked_add(1) != Some(h.revision)
             || h.epoch == 0
@@ -360,6 +503,13 @@ impl HighWater {
     pub fn open(path: &Path) -> Result<Self, Reason> {
         let db = Connection::open(path)?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS marks(workspace INTEGER PRIMARY KEY,revision INTEGER,epoch INTEGER,digest BLOB)")?;
+        let columns = db
+            .prepare("SELECT name FROM pragma_table_info('marks')")?
+            .query_map([], |row| row.get::<_, String>(0))?
+            .collect::<Result<Vec<_>, _>>()?;
+        if !columns.iter().any(|c| c == "rotations") {
+            db.execute_batch("ALTER TABLE marks ADD COLUMN rotations INTEGER NOT NULL DEFAULT 0; ALTER TABLE marks ADD COLUMN tip BLOB")?;
+        }
         Ok(Self(db))
     }
 
@@ -371,20 +521,30 @@ impl HighWater {
     ) -> Result<(), Reason> {
         let mark = tx
             .query_row(
-                "SELECT revision,epoch,digest FROM marks WHERE workspace=?",
+                "SELECT revision,epoch,digest,rotations,tip FROM marks WHERE workspace=?",
                 [header.workspace.0],
                 |row| {
                     Ok((
                         row.get::<_, u64>(0)?,
                         row.get::<_, u64>(1)?,
                         row.get::<_, Vec<u8>>(2)?,
+                        row.get::<_, usize>(3)?,
+                        row.get::<_, Option<Vec<u8>>>(4)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((rev, epoch, previous)) = mark else {
+        let Some((rev, epoch, previous, known, tip)) = mark else {
             return Ok(());
         };
+        if known > 0
+            && header
+                .rotations
+                .get(known - 1)
+                .is_none_or(|r| Some(r.signer.as_slice()) != tip.as_deref())
+        {
+            return Err(Reason::Stale);
+        }
         let same = rev == header.revision && previous == digest;
         let ordered = match forward {
             Forward::Chain => header.parent == rev,
@@ -398,8 +558,15 @@ impl HighWater {
 
     fn commit(tx: rusqlite::Transaction<'_>, header: &Header, digest: &[u8]) -> Result<(), Reason> {
         tx.execute(
-            "INSERT OR REPLACE INTO marks VALUES(?,?,?,?)",
-            params![header.workspace.0, header.revision, header.epoch, digest],
+            "INSERT OR REPLACE INTO marks(workspace,revision,epoch,digest,rotations,tip) VALUES(?,?,?,?,?,?)",
+            params![
+                header.workspace.0,
+                header.revision,
+                header.epoch,
+                digest,
+                header.rotations.len(),
+                header.rotations.last().map(|r| r.signer.to_vec())
+            ],
         )?;
         Ok(tx.commit()?)
     }
@@ -459,7 +626,10 @@ impl HighWater {
 impl Custody {
     pub fn verify_pending(&self, revision: u64, bytes: &[u8]) -> Result<(), Reason> {
         let (header, _) = self.pin().verify(bytes)?;
-        if header.epoch != self.epoch || header.revision != revision {
+        if header.epoch != self.epoch
+            || header.revision != revision
+            || header.rotations != self.rotations
+        {
             return Err(Reason::Stale);
         }
         Ok(())
@@ -481,6 +651,34 @@ type Metadata = (
     BTreeSet<Recipient>,
     [u8; 32],
 );
+type Rotated = (
+    Id,
+    u64,
+    Recipient,
+    BTreeSet<Recipient>,
+    BTreeSet<Recipient>,
+    [u8; 32],
+    [u8; 32],
+    Vec<Rotation>,
+);
+
+fn metadata(rest: &[u8]) -> Result<Rotated, Reason> {
+    if let Ok(rotated) = serde_json::from_slice(rest) {
+        return Ok(rotated);
+    }
+    let (workspace, epoch, recovery, devices, writers, verifier): Metadata =
+        serde_json::from_slice(rest).map_err(|_| Reason::Corrupt)?;
+    Ok((
+        workspace,
+        epoch,
+        recovery,
+        devices,
+        writers,
+        verifier,
+        verifier,
+        Vec::new(),
+    ))
+}
 
 fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N], Reason> {
     let (head, rest) = bytes.split_at_checked(N).ok_or(Reason::Locked)?;
@@ -491,14 +689,27 @@ fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N], Reason> {
 impl Custody {
     fn record(&self, writer: bool) -> Result<Zeroizing<Vec<u8>>, Reason> {
         let signer = self.signer.as_ref().filter(|_| writer);
-        let metadata = serde_json::to_vec(&(
-            self.workspace,
-            self.epoch,
-            self.recovery,
-            &self.devices,
-            &self.writers,
-            self.verifier.to_bytes(),
-        ))
+        let metadata = if self.rotations.is_empty() {
+            serde_json::to_vec(&(
+                self.workspace,
+                self.epoch,
+                self.recovery,
+                &self.devices,
+                &self.writers,
+                self.verifier.to_bytes(),
+            ))
+        } else {
+            serde_json::to_vec(&(
+                self.workspace,
+                self.epoch,
+                self.recovery,
+                &self.devices,
+                &self.writers,
+                self.verifier.to_bytes(),
+                self.genesis.to_bytes(),
+                &self.rotations,
+            ))
+        }
         .map_err(|_| Reason::Invalid)?;
         let mut bytes = Zeroizing::new(Vec::with_capacity(144 + metadata.len()));
         bytes.extend_from_slice(VAULT);
@@ -534,11 +745,12 @@ impl Custody {
             None => Self::legacy_record(bytes)?,
         };
         if custody.workspace != pin.workspace
-            || custody.verifier != pin.signer
+            || custody.genesis != pin.signer
+            || pin.signer_at(&custody.rotations, custody.epoch).ok() != Some(custody.verifier)
             || custody
                 .signer
                 .as_ref()
-                .is_some_and(|s| s.verifying_key() != pin.signer)
+                .is_some_and(|s| s.verifying_key() != custody.verifier)
             || custody.epoch == 0
             || custody.devices.len() > 256
             || custody.devices.contains(&custody.recovery)
@@ -559,14 +771,16 @@ impl Custody {
         } else {
             None
         };
-        let (workspace, epoch, recovery, devices, writers, verifier): Metadata =
-            serde_json::from_slice(rest).map_err(|_| Reason::Corrupt)?;
+        let (workspace, epoch, recovery, devices, writers, verifier, genesis, rotations) =
+            metadata(rest)?;
         Ok(Self {
             workspace,
             epoch,
             recovery,
             devices,
             writers,
+            rotations,
+            genesis: VerifyingKey::from_bytes(&genesis).map_err(|_| Reason::Corrupt)?,
             verifier: VerifyingKey::from_bytes(&verifier).map_err(|_| Reason::Corrupt)?,
             signer: (flags & WRITER != 0).then(|| SigningKey::from_bytes(&signer)),
             key: Zeroizing::new(key),
@@ -586,7 +800,9 @@ impl Custody {
             recovery,
             devices,
             writers: BTreeSet::new(),
+            genesis: signer.verifying_key(),
             verifier: signer.verifying_key(),
+            rotations: Vec::new(),
             legacy: Some(Zeroizing::new(legacy_key(&signer))),
             signer: Some(signer),
             key: Zeroizing::new(keys[32..].try_into().map_err(|_| Reason::Locked)?),

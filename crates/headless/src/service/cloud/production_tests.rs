@@ -4,6 +4,7 @@ use orbist_cloud::{PrivateKey, Reason as Why};
 use orbist_engine::personal_cloud::{Confirmed, Recovery};
 use orbist_protocol::LocalRequest;
 use orbist_protocol::cloud::{Change, DeviceApproval, Resource, SignInChoice};
+use serde_json::{Value, json};
 use std::fs;
 
 fn current(service: &crate::service::Service) -> CloudView {
@@ -46,11 +47,9 @@ impl cloud::OidcClient for Login {
 #[test]
 fn stock_runtime_builds_custody_marks_sync_and_mobile_state() {
     let folder = tempfile::tempdir().unwrap();
-    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let runtime = Runtime::open(folder.path()).unwrap();
     assert!(runtime.sync.is_some() && runtime.mobile.is_some());
     assert_eq!(runtime.providers.len(), 1);
-    assert!(runtime.take_account_kit().is_some());
-    assert!(runtime.take_account_kit().is_none());
     let base = folder.path().join("personal-cloud");
     for name in [
         "custody.vault",
@@ -74,9 +73,8 @@ fn stock_runtime_builds_custody_marks_sync_and_mobile_state() {
     }
     let pin = runtime.sync.as_ref().unwrap().1.pin();
     drop(runtime);
-    let mut again = Runtime::open(folder.path()).unwrap();
+    let again = Runtime::open(folder.path()).unwrap();
     assert_eq!(again.sync.as_ref().unwrap().1.pin(), pin);
-    assert!(again.take_account_kit().is_none());
 }
 
 #[test]
@@ -527,4 +525,468 @@ async fn stock_service_signs_in_syncs_retries_and_restores_against_a_fake_remote
     assert_eq!(restored, Reply::Restored(1));
     assert!(path.join("personal-cloud/restored-workspace").exists());
     drop(service);
+}
+
+#[test]
+fn caller_roles_limit_personal_cloud_requests() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open(folder.path()).unwrap();
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let view = current(&service);
+    let phone = Caller::remote("phone-fingerprint", orbist_protocol::Role::Phone);
+    let desktop = Caller::remote("desktop-fingerprint", orbist_protocol::Role::Worker);
+    let restore = LocalRequest::ConfirmRestore(Change::new(&view, Id::default()));
+    let migrate = LocalRequest::ResumeMove(Change::new(&view, Id::default()));
+    let sign = LocalRequest::SignIn(Change::new(&view, SignInChoice::Skip));
+    let revoke = LocalRequest::RevokeDevice(Change::new(&view, Id::default()));
+    for caller in [&phone, &desktop] {
+        for request in [&restore, &migrate, &sign, &revoke] {
+            let keyed = request.clone().keyed("denied".into());
+            for asked in [request, &keyed] {
+                let reply = service
+                    .cloud
+                    .handle(&mut home, asked, folder.path(), caller);
+                assert_eq!(
+                    reply,
+                    Reply::Refused {
+                        reason: REFUSED.into()
+                    }
+                );
+            }
+        }
+    }
+    let status = LocalRequest::CloudStatus(Id::default());
+    let reply = service
+        .cloud
+        .handle(&mut home, &status, folder.path(), &phone);
+    assert_eq!(
+        reply,
+        Reply::Refused {
+            reason: REFUSED.into()
+        }
+    );
+    let Reply::Cloud(seen) = service
+        .cloud
+        .handle(&mut home, &status, folder.path(), &desktop)
+    else {
+        panic!()
+    };
+    assert_eq!(seen.proof, None);
+    let health = LocalRequest::DeviceHealth(Id::default());
+    let reply = service
+        .cloud
+        .handle(&mut home, &health, folder.path(), &phone);
+    assert!(!matches!(&reply, Reply::Refused { reason } if reason == REFUSED));
+    let no_receipt = home
+        .records(orbist_store::Scope::Engine)
+        .unwrap()
+        .iter()
+        .any(|r| r.key.ends_with("/denied"));
+    assert!(!no_receipt);
+}
+
+#[test]
+fn two_callers_do_not_share_operation_keys() {
+    let folder = tempfile::tempdir().unwrap();
+    let runtime = Runtime::open(folder.path()).unwrap();
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let view = current(&service);
+    let a = Caller::remote("desktop-a", orbist_protocol::Role::Worker);
+    let b = Caller::remote("desktop-b", orbist_protocol::Role::Coordinator);
+    assert_ne!(a, b);
+    let retry =
+        LocalRequest::RetrySync(Change::new(&view, Destination::default())).keyed("same".into());
+    let first = service.cloud.handle(&mut home, &retry, folder.path(), &a);
+    let view = service.cloud.read(&mut home).unwrap();
+    let retry_b =
+        LocalRequest::RetrySync(Change::new(&view, Destination::default())).keyed("same".into());
+    let second = service.cloud.handle(&mut home, &retry_b, folder.path(), &b);
+    assert!(
+        matches!(first, Reply::Sync(_)) && matches!(second, Reply::Sync(_)),
+        "{first:?} {second:?}"
+    );
+    let keys: Vec<_> = home
+        .records(orbist_store::Scope::Engine)
+        .unwrap()
+        .into_iter()
+        .map(|r| r.key)
+        .filter(|k| k.ends_with("/same"))
+        .collect();
+    assert_eq!(keys.len(), 2, "{keys:?}");
+    assert_ne!(keys[0], keys[1]);
+    assert!(
+        keys.iter()
+            .all(|k| k.starts_with("personal-cloud/desktop-"))
+    );
+}
+
+#[test]
+fn restart_in_the_middle_of_an_approval_keeps_the_challenge() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let phone = Id::new(7).unwrap();
+    let (challenge, recipient, _) = offer(&mut runtime, phone, "phone-1", "reader");
+    assert!(fs::metadata(folder.path().join("personal-cloud/challenges.json")).is_ok());
+    drop(runtime);
+    let reopened = Runtime::open(folder.path()).unwrap();
+    assert_eq!(
+        reopened.challenges.get(&challenge).map(|c| c.0),
+        Some(phone)
+    );
+    let (mut home, mut service) = open_with(folder.path(), reopened);
+    let approve = LocalRequest::ApproveDevice(Change::new(
+        &current(&service),
+        DeviceApproval {
+            device: phone,
+            challenge,
+        },
+    ))
+    .keyed("approve-after-restart".into());
+    assert_eq!(call(&mut home, &mut service, approve), Reply::Done);
+    assert!(
+        service
+            .cloud
+            .sync
+            .as_ref()
+            .unwrap()
+            .1
+            .lease(recipient, 1)
+            .is_ok()
+    );
+    drop((home, service));
+    let again = Runtime::open(folder.path()).unwrap();
+    assert!(again.phones.contains_key(&phone));
+    assert_eq!(
+        again.mobile_devices.get(&phone).map(String::as_str),
+        Some("phone-1")
+    );
+    let revoke_folder = again;
+    let (mut home, mut service) = open_with(folder.path(), revoke_folder);
+    let revoke = LocalRequest::RevokeDevice(Change::new(&current(&service), phone))
+        .keyed("revoke-after-restart".into());
+    assert_eq!(call(&mut home, &mut service, revoke), Reply::Done);
+    drop((home, service));
+    let last = Runtime::open(folder.path()).unwrap();
+    assert!(last.challenges.is_empty());
+    assert!(last.phones.is_empty());
+}
+
+#[test]
+fn legacy_state_without_challenges_opens_empty() {
+    let folder = tempfile::tempdir().unwrap();
+    drop(Runtime::open(folder.path()).unwrap());
+    let runtime = Runtime::open(folder.path()).unwrap();
+    assert!(runtime.challenges.is_empty());
+}
+
+#[test]
+fn revoking_a_writer_rotates_the_signer_and_keeps_the_pin() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let writer = Id::new(8).unwrap();
+    let (challenge, recipient, _) = offer(&mut runtime, writer, "laptop", WRITER);
+    let pin = runtime.sync.as_ref().unwrap().1.pin();
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let approve = LocalRequest::ApproveDevice(Change::new(
+        &current(&service),
+        DeviceApproval {
+            device: writer,
+            challenge,
+        },
+    ))
+    .keyed("approve".into());
+    assert_eq!(call(&mut home, &mut service, approve), Reply::Done);
+    let before = service
+        .cloud
+        .sync
+        .as_ref()
+        .unwrap()
+        .1
+        .seal(1, 0, b"one")
+        .unwrap();
+    let revoke =
+        LocalRequest::RevokeDevice(Change::new(&current(&service), writer)).keyed("revoke".into());
+    assert_eq!(call(&mut home, &mut service, revoke), Reply::Done);
+    let keys = &service.cloud.sync.as_ref().unwrap().1;
+    assert_eq!(keys.pin(), pin);
+    assert!(keys.signer_grant(recipient).is_err());
+    let after = keys.seal(2, 1, b"two").unwrap();
+    assert_eq!(pin.revision(&before).unwrap(), 1);
+    assert_eq!(pin.revision(&after).unwrap(), 2);
+    drop((home, service));
+    let reopened = Runtime::open(folder.path()).unwrap();
+    let keys = &reopened.sync.as_ref().unwrap().1;
+    assert_eq!(keys.pin(), pin);
+    assert!(keys.can_sign());
+    assert_eq!(pin.revision(&keys.seal(2, 1, b"two").unwrap()).unwrap(), 2);
+}
+
+struct Peer {
+    keys: cloud::Custody,
+    sync: orbist_engine::personal_cloud::Sync,
+}
+
+impl Peer {
+    fn join(runtime: &mut Runtime) -> Self {
+        let device = PrivateKey::generate();
+        let owner = &mut runtime.sync.as_mut().unwrap().1;
+        owner.authorize_writer(device.public()).unwrap();
+        let mut keys =
+            cloud::Custody::from_vault(owner.pin(), &owner.reader_record().unwrap()).unwrap();
+        keys.accept_signer(&device, &owner.signer_grant(device.public()).unwrap())
+            .unwrap();
+        Self {
+            sync: orbist_engine::personal_cloud::Sync::new(
+                Destination::default(),
+                keys.pin().workspace,
+            ),
+            keys,
+        }
+    }
+
+    fn publish(
+        &mut self,
+        runtime: &Runtime,
+        operation: u64,
+        source: &[(Category, Value)],
+        now: u64,
+    ) {
+        let (service, store) = &runtime.providers[0];
+        let (id, bytes) = store.latest_copy().unwrap().unwrap();
+        if self.keys.pin().revision(&bytes).unwrap() > self.sync.base() {
+            self.sync.observe(&self.keys, (id, &bytes), now).unwrap();
+        }
+        let scrub = orbist_engine::execution::Scrubber::new([]).unwrap();
+        self.sync
+            .stage(&self.keys, Id::new(operation).unwrap(), source, &scrub)
+            .unwrap();
+        self.sync.retry(&self.keys, service, store, now).unwrap();
+    }
+}
+
+fn open_copy(runtime: &Runtime, revision: u64) -> Vec<(Category, Value)> {
+    let (_, keys, _) = runtime.sync.as_ref().unwrap();
+    let (_, bytes) = runtime.providers[0].1.latest_copy().unwrap().unwrap();
+    let proof = runtime.vault.as_ref().unwrap().device().unwrap();
+    serde_json::from_slice(&keys.pin().open(&proof, revision, &bytes).unwrap()).unwrap()
+}
+
+#[test]
+#[allow(clippy::too_many_lines)]
+fn two_devices_edit_offline_then_the_stock_sync_merges_and_resolves() {
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let mut peer = Peer::join(&mut runtime);
+    let (mut home, mut service) = open_with(folder.path(), runtime);
+    let retry = |service: &crate::service::Service, key: &str| {
+        LocalRequest::RetrySync(Change::new(&current(service), Destination::default()))
+            .keyed(key.into())
+    };
+    let set = |service: &crate::service::Service, retention: u32, key: &str| {
+        let mut policy = current(service).sync.policy;
+        policy.retention = retention;
+        LocalRequest::SetSync(Change::new(&current(service), policy)).keyed(key.into())
+    };
+    let first = retry(&service, "one");
+    let Reply::Sync(state) = call(&mut home, &mut service, first) else {
+        panic!()
+    };
+    assert!(matches!(state.last, Some((1, _))));
+
+    let policy = |scope: &str| {
+        (
+            Category::Policies,
+            json!({"name":"sync-retention","scope":scope,"enabled":true}),
+        )
+    };
+    let preferences = |theme: &str| {
+        (
+            Category::Preferences,
+            json!({"name":"personal-cloud","enabled":true,"theme":theme}),
+        )
+    };
+    let request = set(&service, 5, "offline-a");
+    assert!(matches!(
+        call(&mut home, &mut service, request),
+        Reply::Sync(_)
+    ));
+    peer.publish(
+        &service.cloud,
+        700,
+        &[preferences("dark"), policy("10")],
+        100,
+    );
+    let merged = retry(&service, "two");
+    let Reply::Sync(state) = call(&mut home, &mut service, merged) else {
+        panic!()
+    };
+    assert_eq!((state.pending, state.stalled), (0, None));
+    assert!(matches!(state.last, Some((3, _))));
+    let landed = open_copy(&service.cloud, 3);
+    let value = |category| {
+        landed
+            .iter()
+            .find(|(c, _)| *c == category)
+            .unwrap()
+            .1
+            .clone()
+    };
+    assert_eq!(value(Category::Preferences)["theme"], "dark");
+    assert_eq!(value(Category::Policies)["scope"], "5");
+
+    let request = set(&service, 7, "offline-b");
+    assert!(matches!(
+        call(&mut home, &mut service, request),
+        Reply::Sync(_)
+    ));
+    peer.publish(
+        &service.cloud,
+        701,
+        &[preferences("dark"), policy("3")],
+        200,
+    );
+    let held = retry(&service, "three");
+    let Reply::Sync(state) = call(&mut home, &mut service, held) else {
+        panic!()
+    };
+    assert_eq!((state.pending, state.stalled), (1, Some(Why::Conflict)));
+    assert!(matches!(state.last, Some((3, _))));
+
+    let Reply::SyncConflicts(view) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::SyncConflicts(Id::default()),
+    ) else {
+        panic!()
+    };
+    assert_eq!(view.version, VERSION);
+    assert_eq!(view.remote, Some(4));
+    assert_eq!(view.conflicts.len(), 1);
+    assert_eq!(view.conflicts[0].field, "scope");
+    assert_eq!(view.conflicts[0].ours, Some(json!("7")));
+    assert_eq!(view.conflicts[0].theirs, Some(json!("3")));
+
+    let choose = |service: &crate::service::Service, side, field: &str, key: &str| {
+        LocalRequest::ResolveConflicts(Change::new(
+            &current(service),
+            orbist_protocol::cloud::ConflictResolution {
+                choices: vec![orbist_protocol::cloud::ConflictChoice {
+                    category: Category::Policies,
+                    field: field.into(),
+                    side,
+                }],
+            },
+        ))
+        .keyed(key.into())
+    };
+    let wrong = choose(
+        &service,
+        orbist_protocol::cloud::Side::Ours,
+        "other",
+        "wrong",
+    );
+    assert!(matches!(
+        call(&mut home, &mut service, wrong),
+        Reply::Refused { .. }
+    ));
+    let theirs = choose(
+        &service,
+        orbist_protocol::cloud::Side::Theirs,
+        "scope",
+        "resolve",
+    );
+    let Reply::Sync(state) = call(&mut home, &mut service, theirs) else {
+        panic!()
+    };
+    assert_eq!((state.pending, state.stalled), (0, None));
+    assert!(matches!(state.last, Some((5, _))));
+    let landed = open_copy(&service.cloud, 5);
+    assert_eq!(
+        landed
+            .iter()
+            .find(|(c, _)| *c == Category::Policies)
+            .unwrap()
+            .1["scope"],
+        "3"
+    );
+    let Reply::SyncConflicts(done) = call(
+        &mut home,
+        &mut service,
+        LocalRequest::SyncConflicts(Id::default()),
+    ) else {
+        panic!()
+    };
+    assert_eq!(done.conflicts, []);
+    let ours = choose(
+        &service,
+        orbist_protocol::cloud::Side::Ours,
+        "scope",
+        "again",
+    );
+    assert!(matches!(
+        call(&mut home, &mut service, ours),
+        Reply::Refused { .. }
+    ));
+}
+
+#[test]
+fn account_kit_is_sealed_at_rest_and_exported_once_per_request() {
+    use super::vault::KitConsent;
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let path = folder.path().join("personal-cloud/account-kit.sealed");
+    let sealed = fs::read(&path).unwrap();
+    let recovery = runtime.sync.as_ref().unwrap().1.reader_record().unwrap();
+    assert!(!recovery.is_empty());
+    let yes = KitConsent { kept_offline: true };
+    let no = KitConsent {
+        kept_offline: false,
+    };
+
+    let first = runtime.request_kit_export().unwrap();
+    assert_eq!(
+        runtime.export_account_kit(first, &no).map(|_| ()),
+        Err("Confirm the kit will be kept offline")
+    );
+    let second = runtime.request_kit_export().unwrap();
+    let kit = runtime.export_account_kit(second, &yes).unwrap();
+    assert!(!sealed.windows(32).any(|w| w == &kit[..]));
+    assert_ne!(*kit, [0; 32]);
+    let spent = runtime.request_kit_export().unwrap();
+    assert_eq!(runtime.kit_requests.len(), 1);
+    let again = runtime.export_account_kit(spent, &yes).unwrap();
+    assert_eq!(*again, *kit);
+    assert!(runtime.kit_requests.is_empty());
+    drop(runtime);
+
+    let mut reopened = Runtime::open(folder.path()).unwrap();
+    assert_eq!(fs::read(&path).unwrap(), sealed);
+    let request = reopened.request_kit_export().unwrap();
+    assert_eq!(*reopened.export_account_kit(request, &yes).unwrap(), *kit);
+    assert_eq!(
+        reopened.retire_account_kit(&no),
+        Err("Confirm the kit is stored offline first")
+    );
+    reopened.retire_account_kit(&yes).unwrap();
+    assert!(!path.exists());
+    assert!(reopened.request_kit_export().is_err());
+    drop(reopened);
+    let last = Runtime::open(folder.path()).unwrap();
+    assert!(!path.exists());
+    drop(last);
+}
+
+#[test]
+fn account_kit_unlocks_a_recovery_of_the_synced_copy() {
+    use super::vault::KitConsent;
+    let folder = tempfile::tempdir().unwrap();
+    let mut runtime = Runtime::open(folder.path()).unwrap();
+    let request = runtime.request_kit_export().unwrap();
+    let kit = runtime
+        .export_account_kit(request, &KitConsent { kept_offline: true })
+        .unwrap();
+    let account = PrivateKey::from_vault(&kit[..]).unwrap();
+    let keys = &runtime.sync.as_ref().unwrap().1;
+    let sealed = keys.seal(1, 0, b"synced").unwrap();
+    assert_eq!(&*keys.pin().open(&account, 1, &sealed).unwrap(), b"synced");
 }

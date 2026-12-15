@@ -176,7 +176,7 @@ impl Sim {
             Action::Flood(name) => self.flood(name)?,
             Action::Apply(_) => {
                 self.world.faults.remove(device);
-                self.world.apply_settings(device)?;
+                self.apply_settings(device)?;
                 self.drain()?;
             }
             Action::Configure(subject, value) => return self.tune(subject, value),

@@ -2,9 +2,11 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use orbist_engine::execution;
 use orbist_fleet::{Applied, Installer, applied_settings, apply_setting};
+use orbist_protocol::PeerIdentity;
 use orbist_store::Store;
 
 use super::Unsupported;
+use crate::Sim;
 use crate::world::{FAILED, Scratch, World};
 
 #[derive(Default)]
@@ -30,7 +32,7 @@ struct Worker {
 pub(crate) struct Settings {
     names: BTreeSet<String>,
     workers: BTreeMap<String, Worker>,
-    receipts: Vec<Applied>,
+    receipts: Vec<(PeerIdentity, Applied)>,
 }
 
 impl Settings {
@@ -75,28 +77,6 @@ impl World {
         execution::resolve_setting(&mut journal, name, value).map_err(|_| FAILED)
     }
 
-    pub(crate) fn apply_settings(&mut self, device: &str) -> Result<(), Unsupported> {
-        let names: Vec<String> = self.settings.names.iter().cloned().collect();
-        for name in names {
-            let mut journal = self.journal(&self.home)?;
-            let Some(wanted) = execution::pending_setting(&journal, &name).map_err(|_| FAILED)?
-            else {
-                continue;
-            };
-            let fault = self.faults.get(device).map(String::as_str);
-            if fault == Some("delay apply") || fault.is_some_and(|known| known.ends_with(&name)) {
-                continue;
-            }
-            let worker = self.settings.worker(device)?;
-            let receipt = apply_setting(&mut worker.store, &mut worker.machine, &wanted)
-                .map_err(|_| FAILED)?;
-            execution::acknowledge_setting(&mut journal, &receipt).map_err(|_| FAILED)?;
-            execution::record_applied(&mut journal, device, &receipt).map_err(|_| FAILED)?;
-            self.settings.receipts.push(receipt);
-        }
-        Ok(())
-    }
-
     pub(crate) fn configured(&self, name: &str) -> bool {
         self.settings.names.contains(name)
     }
@@ -109,18 +89,6 @@ impl World {
             pending.extend(due.map(|wanted| format!("{name}:{}", wanted.value)));
         }
         Ok(pending)
-    }
-
-    pub(super) fn replay_receipt(&mut self, value: &str) -> Result<(), Unsupported> {
-        let receipt = self
-            .settings
-            .receipts
-            .iter()
-            .find(|receipt| receipt.value == value)
-            .cloned()
-            .ok_or(Unsupported("no such receipt"))?;
-        let mut journal = self.journal(&self.home)?;
-        execution::acknowledge_setting(&mut journal, &receipt).map_err(|_| FAILED)
     }
 
     pub(super) fn applied(&self, device: &str, name: &str) -> Result<Vec<String>, Unsupported> {
@@ -160,5 +128,44 @@ impl World {
             .workers
             .get(device)
             .map(|worker| &worker.store)
+    }
+}
+
+impl Sim {
+    pub(crate) fn apply_settings(&mut self, device: &str) -> Result<(), Unsupported> {
+        let names: Vec<String> = self.world.settings.names.iter().cloned().collect();
+        for name in names {
+            let mut journal = self.world.journal(&self.world.home)?;
+            let Some(wanted) = execution::pending_setting(&journal, &name).map_err(|_| FAILED)?
+            else {
+                continue;
+            };
+            let fault = self.world.faults.get(device).map(String::as_str);
+            if fault == Some("delay apply") || fault.is_some_and(|known| known.ends_with(&name)) {
+                continue;
+            }
+            let peer = self.claimed(device)?;
+            let worker = self.world.settings.worker(device)?;
+            let receipt = apply_setting(&mut worker.store, &mut worker.machine, &wanted)
+                .map_err(|_| FAILED)?;
+            execution::record_applied(&mut journal, &self.coordinator, &peer, &receipt)
+                .map_err(|_| FAILED)?;
+            self.world.settings.receipts.push((peer, receipt));
+        }
+        Ok(())
+    }
+
+    pub(super) fn replay_receipt(&mut self, value: &str) -> Result<(), Unsupported> {
+        let (peer, receipt) = self
+            .world
+            .settings
+            .receipts
+            .iter()
+            .find(|(_, receipt)| receipt.value == value)
+            .cloned()
+            .ok_or(Unsupported("no such receipt"))?;
+        let mut journal = self.world.journal(&self.world.home)?;
+        execution::record_applied(&mut journal, &self.coordinator, &peer, &receipt)
+            .map_err(|_| FAILED)
     }
 }

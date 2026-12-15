@@ -289,7 +289,6 @@ async fn isolate_conflicted_setting_on_reconnect() -> Result<(), Box<dyn std::er
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N03-E48"]
 async fn fence_revoked_apply() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
     sim.act("home", Action::Configure("tool", "v1"))?;

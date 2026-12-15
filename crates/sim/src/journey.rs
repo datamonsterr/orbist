@@ -583,7 +583,7 @@ impl Sim {
             Action::Configure(name, value) => world.configure(device, name, value),
             Action::Resolve(name, value) => world.resolve_setting(device, name, value),
             Action::Replay(id) if id.starts_with("receipt:") => {
-                world.replay_receipt(id.trim_start_matches("receipt:"))
+                self.replay_receipt(id.trim_start_matches("receipt:"))
             }
             Action::Workspace(kind, _) => world.checkpoints.create(device, kind == "git"),
             Action::Edit(name, content) => world.checkpoints.edit(device, name, content),

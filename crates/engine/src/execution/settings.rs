@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 
-use orbist_fleet::{Applied, Durable, ReplicaError};
+use orbist_fleet::{Applied, Coordinator, Durable, ReplicaError};
+use orbist_protocol::PeerIdentity;
 use serde::{Deserialize, Serialize};
 
 use crate::journal;
@@ -115,10 +116,20 @@ fn unsupported_key(machine: &str, name: &str) -> String {
 
 pub fn record_applied(
     journal: &mut impl Durable,
-    machine: &str,
+    home: &Coordinator,
+    peer: &PeerIdentity,
     receipt: &Applied,
 ) -> Result<(), ReplicaError> {
+    if home.confirms(peer).is_err()
+        || pending_setting(journal, &receipt.name)?.as_ref() != Some(receipt)
+    {
+        return Ok(());
+    }
+    let machine = &peer.device_name;
+    let mut current = setting(journal, &receipt.name)?;
+    current.applied = Some(receipt.clone());
     journal.record(&[
+        journal::put(key(&receipt.name), &current)?,
         journal::put(applied_key(machine, &receipt.name), receipt)?,
         journal::delete(unsupported_key(machine, &receipt.name)),
     ])

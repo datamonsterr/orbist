@@ -158,7 +158,7 @@ impl Sim {
             node.device = Some(device);
         }
         if result.is_ok() {
-            self.world.apply_settings(name)?;
+            self.apply_settings(name)?;
             self.report_interrupted_update(name);
             self.deliver_receipts(name)?;
             self.drain()?;

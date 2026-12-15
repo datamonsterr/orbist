@@ -133,7 +133,6 @@ impl Service {
         Ok((service, received))
     }
 
-    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn door(&self) -> Option<&Door> {
         self.door.as_ref()
     }

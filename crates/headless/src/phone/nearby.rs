@@ -1,11 +1,11 @@
 use std::net::{IpAddr, SocketAddr};
 
 use mdns_sd::{IfKind, ServiceDaemon, ServiceInfo};
-use orbist_protocol::PHONE_VERSION;
+use orbist_mobile::VERSION;
 
 use super::Door;
 
-pub(crate) const SERVICE: &str = "_orbist-phone._tcp.local.";
+pub(crate) const SERVICE: &str = "_orbist._tcp.local.";
 pub(crate) const HINT: usize = 16;
 
 pub(crate) struct Announcement {
@@ -24,7 +24,7 @@ impl Announcement {
             &format!("{instance}.local."),
             addresses.as_slice(),
             door.address.port(),
-            &[("v", PHONE_VERSION.to_string().as_str()), ("id", hint)][..],
+            &[("v", VERSION), ("id", hint)][..],
         )?;
         let daemon = ServiceDaemon::new()?;
         if addresses.iter().all(IpAddr::is_loopback) {

@@ -1,12 +1,7 @@
-use std::ops::RangeInclusive;
-
 use orbist_domain::projects::NavigationTarget;
 use serde::{Deserialize, Serialize};
 
 use crate::{CardView, CrewStatus, TurnView};
-
-pub const PHONE_VERSION: u16 = 1;
-pub const PHONE_WINDOW: RangeInclusive<u16> = 1..=PHONE_VERSION;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -47,22 +42,9 @@ pub struct PushRegistration {
     pub withdrawals: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhoneRequest {
-    Join {
-        version: u16,
-        code: String,
-        name: String,
-        system: PhoneSystem,
-    },
-    Hello {
-        version: u16,
-    },
     View {
-        project: Option<String>,
-    },
-    Watch {
         project: Option<String>,
     },
     Answer {
@@ -102,10 +84,8 @@ pub enum PhoneRequest {
     Leave,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PhoneReply {
-    Welcome { version: u16, computer: String },
     View(Box<PhoneView>),
     Done,
     Accepted { task: String },
@@ -113,12 +93,9 @@ pub enum PhoneReply {
     Refused { code: PhoneRefusal, reason: String },
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PhoneRefusal {
-    Update,
     Unpaired,
-    Invite,
     Request,
 }
 
@@ -142,6 +119,7 @@ pub struct PhoneProject {
 pub struct PhoneTask {
     pub task: String,
     pub project: String,
+    pub started: u64,
     pub title: String,
     pub status: CrewStatus,
     pub note: String,
@@ -161,26 +139,32 @@ pub struct PhoneMove {
 pub enum PushKind {
     Card,
     Reply,
+    Withdraw,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WithdrawnCard {
+    #[serde(rename = "cardId")]
     pub card: String,
     pub pushes: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", content = "body", rename_all = "snake_case")]
+#[serde(untagged)]
 pub enum PushPayload {
     Card {
         v: u16,
         kind: PushKind,
+        #[serde(rename = "cardId")]
         card: String,
         title: String,
+        #[serde(rename = "body")]
         text: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
         push: String,
     },
     Withdraw {
+        kind: PushKind,
         v: u16,
         cards: Vec<WithdrawnCard>,
     },

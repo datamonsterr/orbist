@@ -71,7 +71,7 @@ fn run_launch(
     let mut vars = BTreeMap::new();
     for line in String::from_utf8_lossy(&out.stdout).lines() {
         if let Some(rest) = line.strip_prefix("ARGS=") {
-            args = rest.to_owned();
+            rest.clone_into(&mut args);
         } else if let Some((k, v)) = line.split_once('=') {
             vars.insert(k.to_owned(), v.to_owned());
         }
@@ -337,6 +337,6 @@ fn probe_closes_inherited_stdout_on_leader_exit() -> Result {
     assert_eq!(discover(&programs)[0].version, "codex");
     assert!(start.elapsed().as_secs() < 3);
     write_script(temp.path(), "codex", "#!/bin/sh\nprintf 'codex 1.'\n")?;
-    assert!(discover(&programs).is_empty());
+    assert_eq!(discover(&programs), Vec::new());
     Ok(())
 }

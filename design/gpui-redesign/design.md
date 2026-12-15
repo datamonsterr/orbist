@@ -141,7 +141,7 @@ In the device detail show the active coordinator, standby readiness, last confir
 
 | View | What the redesign decides |
 | --- | --- |
-| First run | The app's own question and three drawn choices; the sign-in step beside it with agent-mark chips. |
+| First run | The app's own question and three drawn choices; the sign-in step beside it with agent-mark chips. Choosing another computer swaps that step for the allow command for this computer, a link field and Connect; failures show under them. |
 | Stage greeting | Start fresh. Offer a folder, a project brief or a new request. |
 | Input, last turn, notices | Every state of the input and every notice strip drawn at real size; recording as Abandon, waveform, Accept, Submit. |
 | Command search | One grouped list (commands, cards, settings, tasks) with keys; a refused command stays visible with its reason. |

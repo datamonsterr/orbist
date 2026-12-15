@@ -63,7 +63,7 @@ Test exhausted, unknown and stale allowance data and a disappearing model. Cache
 Add and focus each supported project type.
 Exercise setup/removal, per-project delivery and autonomy, worktree isolation, change preparation, forge/PR operations, batches, independent reviews, evidence, verification and after-merge actions.
 Default to autonomous execution within project and task grants. Where authorized, check, independently review when required, merge and deploy without another prompt. A task-specific request to review before merge overrides a standing grant. Withhold deployment permission and verify the release waits even after a successful merge.
-Replay schedule- and event-triggered automation, pause/resume, default-branch project rules and approval of the exact declared rule text, plus outside issue and PR intake. Settle each source, project and event ID once, even when the sender retries before the first delivery finishes.
+Replay schedule- and event-triggered automation, pause/resume, default-branch project rules and approval of the exact declared rule text, plus outside issue and PR intake. Settle each source, project and event ID once, even when the sender retries before the first delivery finishes. Return the original outcome on replay. An interrupted delivery remains retryable after restart.
 Deduplicate issue and PR events by authenticated source, project and event ID across restarts. A retried event or delivery operation preserves its prior durable outcome or reports that it needs reconciliation.
 
 <a id="i05"></a>

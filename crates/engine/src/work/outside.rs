@@ -43,6 +43,9 @@ pub fn set_intake_rule(
     commit(home, &[change])
 }
 
+/// The exclusive coordinator borrow serializes intake through commit. The task and
+/// its replay outcome share one journal batch, so failure or restart before commit
+/// leaves no claim to release. A retry returns the original acceptance decision.
 pub fn receive_event(
     home: &mut Coordinator,
     source: &PeerIdentity,
@@ -50,21 +53,25 @@ pub fn receive_event(
 ) -> Result<bool, OutsideError> {
     home.confirms(source)
         .map_err(|_| OutsideError::Unverified)?;
-    let ruled = journal::get::<bool>(home, &rule_key(event.target, event.kind))?;
+    // Keep the persisted tuple flat. Tailnet and node key identify the source,
+    // and NavigationTarget carries the project ID (or the global scope).
     let origin = (&source.tailnet_id, &source.node_key, event.target, event.id);
     let key = serde_json::to_string(&origin).map_err(ReplicaError::from)?;
     let seen = format!("intake-origin/{key}");
-    if !ruled.unwrap_or_default() || journal::get::<bool>(home, &seen)?.is_some() {
+    if let Some(outcome) = journal::get::<bool>(home, &seen)? {
+        return Ok(outcome);
+    }
+    if !journal::get::<bool>(home, &rule_key(event.target, event.kind))?.unwrap_or_default() {
         return Ok(false);
     }
     let tasks = journal::list::<intake::Task>(home, "task/")?;
     let legacy = format!("intake-event/{}", event.id);
-    if journal::get::<bool>(home, &legacy)?.is_some()
+    if let Some(outcome) = journal::get::<bool>(home, &legacy)?
         && tasks
             .iter()
             .any(|task| task.id.0 == event.id && task.target == event.target)
     {
-        return Ok(false);
+        return Ok(outcome);
     }
     let used: BTreeSet<_> = tasks.into_iter().map(|task| task.id.0).collect();
     let mut task = TaskId(event.id.to_owned());

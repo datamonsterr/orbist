@@ -10,6 +10,8 @@ pub struct Interrupted {
     pub task: String,
     pub point: Option<String>,
     pub finished: bool,
+    #[serde(default)]
+    started_in: usize,
     resumed_in: usize,
     #[serde(default)]
     pub consecutive_recoveries: u8,
@@ -18,6 +20,29 @@ pub struct Interrupted {
 }
 
 impl Interrupted {
+    fn interrupted_in(&self, start: usize) -> bool {
+        !self.finished
+            && self.started_in < start
+            && self.resumed_in < start
+            && may_auto_recover(self.recovery_state, self.consecutive_recoveries)
+    }
+
+    pub(crate) fn effective_state(&self, current: RecoveryState) -> RecoveryState {
+        if self.finished {
+            RecoveryState::Settled
+        } else if self.recovery_state != RecoveryState::Interrupted {
+            self.recovery_state
+        } else {
+            current
+        }
+    }
+
+    fn recover(mut self, start: usize) -> Result<Change, ReplicaError> {
+        self.resumed_in = start;
+        self.consecutive_recoveries += 1;
+        journal::put(key(&self.task), &self)
+    }
+
     #[must_use]
     pub fn resumed_from(&self) -> String {
         match &self.point {
@@ -34,7 +59,10 @@ fn key(task: &str) -> String {
     format!("{TASKS}{task}")
 }
 
-fn tracked(journal: &impl Durable, task: &str) -> Result<Option<Interrupted>, ReplicaError> {
+pub(crate) fn tracked(
+    journal: &impl Durable,
+    task: &str,
+) -> Result<Option<Interrupted>, ReplicaError> {
     journal::read(journal, &key(task))
 }
 
@@ -47,6 +75,7 @@ fn fresh(task: &str) -> Interrupted {
         task: task.to_owned(),
         point: None,
         finished: false,
+        started_in: 0,
         resumed_in: 0,
         consecutive_recoveries: 0,
         recovery_state: RecoveryState::Interrupted,
@@ -61,7 +90,9 @@ pub fn start_attempt(journal: &mut impl Durable, task: &str) -> Result<(), Repli
     if tracked(journal, task)?.is_some_and(|known| !known.finished) {
         return Ok(());
     }
-    keep(journal, &fresh(task))
+    let mut attempt = fresh(task);
+    attempt.started_in = service_starts(journal)?.len() - 1;
+    keep(journal, &attempt)
 }
 
 pub fn request_stop(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
@@ -121,12 +152,7 @@ pub fn interrupted(journal: &impl Durable) -> Result<Vec<Interrupted>, ReplicaEr
     let held = super::held_assignments(journal)?;
     Ok(attempts(journal)?
         .into_iter()
-        .filter(|known| {
-            !known.finished
-                && !held.contains(&known.task)
-                && known.resumed_in < start
-                && may_auto_recover(known.recovery_state, known.consecutive_recoveries)
-        })
+        .filter(|known| known.interrupted_in(start) && !held.contains(&known.task))
         .collect())
 }
 
@@ -136,25 +162,20 @@ pub(crate) fn recovery_change(
     task: &str,
     state: RecoveryState,
 ) -> Result<Result<Change, RecoveryState>, ReplicaError> {
-    let mut known = tracked(journal, task)?.unwrap_or_else(|| fresh(task));
-    let state = if known.finished {
-        RecoveryState::Settled
-    } else if known.recovery_state != RecoveryState::Interrupted {
-        known.recovery_state
-    } else {
-        state
-    };
+    let known = tracked(journal, task)?.unwrap_or_else(|| fresh(task));
+    let state = known.effective_state(state);
     if !may_auto_recover(state, known.consecutive_recoveries) {
         return Ok(Err(state));
     }
-    known.resumed_in = service_starts(journal)?.len() - 1;
-    known.consecutive_recoveries += 1;
-    Ok(Ok(journal::put(key(task), &known)?))
+    Ok(Ok(known.recover(service_starts(journal)?.len() - 1)?))
 }
 
 pub fn dispatch_recovery(journal: &mut impl Durable, task: &str) -> Result<(), ReplicaError> {
-    if let Ok(change) = recovery_change(journal, task, RecoveryState::Interrupted)? {
-        journal.record(&[change])?;
+    let start = service_starts(journal)?.len() - 1;
+    if let Some(known) = tracked(journal, task)?.filter(|known| known.interrupted_in(start))
+        && !super::assignment(journal, task)?.is_some_and(|held| held.held)
+    {
+        journal.record(&[known.recover(start)?])?;
     }
     Ok(())
 }

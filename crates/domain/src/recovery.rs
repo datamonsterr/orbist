@@ -148,8 +148,12 @@ mod tests {
         use RecoveryState::*;
         for state in [Stopped, Settled, Archived, Snoozed, WaitingOnUser] {
             assert!(!may_auto_recover(state, 0));
+            for count in 1..=u8::MAX {
+                assert!(!may_auto_recover(state, count), "{state:?} at {count}");
+            }
         }
         assert!(may_auto_recover(Interrupted, 0));
+        assert!(may_auto_recover(Interrupted, 1));
         assert!(may_auto_recover(Interrupted, 2));
         assert!(!may_auto_recover(Interrupted, 3));
         assert!(!may_auto_recover(Interrupted, u8::MAX));

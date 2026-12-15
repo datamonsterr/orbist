@@ -8,8 +8,8 @@ use orbist_domain::recovery::EffectOutcome;
 use orbist_engine::{
     Provider,
     execution::{
-        Admission, EffectError, EffectPhase, ExternalService, Refused, Request, commit, effect,
-        invoke, permit, policy_revision, reconcile,
+        self, Admission, EffectError, EffectPhase, ExternalService, Refused, Request, commit,
+        effect, invoke, permit, policy_revision, reconcile,
     },
     reconstruct,
 };
@@ -283,5 +283,84 @@ fn legacy_interrupted_attempt_starts_with_a_full_recovery_budget() {
     assert_eq!(
         known.recovery_state,
         orbist_domain::recovery::RecoveryState::Interrupted
+    );
+}
+
+#[test]
+fn legacy_recoveries_persist_across_store_reloads() {
+    let path = scratch("legacy-reload").join("orbist.redb");
+    let journal = Store::open(&path).unwrap();
+    journal
+        .apply(&[Change::Put(Record {
+            scope: Scope::Engine,
+            key: "recovery/task/legacy".into(),
+            updated_at: 0,
+            value: serde_json::json!({
+                "task": "legacy", "point": "saved", "finished": false, "resumed_in": 0
+            }),
+        })])
+        .unwrap();
+    drop(journal);
+    for expected in [1, 2, 3, 3] {
+        let mut journal = Store::open(&path).unwrap();
+        execution::record_start(&mut journal, "crash").unwrap();
+        execution::dispatch_recovery(&mut journal, "legacy").unwrap();
+        drop(journal);
+        let journal = Store::open(&path).unwrap();
+        let attempt = execution::attempts(&journal).unwrap().remove(0);
+        assert_eq!(attempt.consecutive_recoveries, expected);
+        assert_eq!(attempt.resumed_from(), "legacy:saved");
+        assert!(execution::interrupted(&journal).unwrap().is_empty());
+    }
+}
+
+#[test]
+fn duplicate_dispatch_charges_only_once_per_restart() {
+    let mut journal = store("duplicate-dispatch");
+    execution::start_attempt(&mut journal, "task").unwrap();
+    execution::record_start(&mut journal, "crash").unwrap();
+    for _ in 0..2 {
+        execution::dispatch_recovery(&mut journal, "task").unwrap();
+    }
+    let known = execution::attempts(&journal).unwrap();
+    assert_eq!(known[0].consecutive_recoveries, 1);
+}
+
+#[test]
+fn stale_dispatch_cannot_recover_a_newer_attempt() {
+    let mut journal = store("newer-attempt");
+    execution::save_point(&mut journal, "task", "old").unwrap();
+    execution::record_start(&mut journal, "crash").unwrap();
+    let stale = execution::interrupted(&journal).unwrap().remove(0);
+    execution::finish_attempt(&mut journal, &stale.task).unwrap();
+    execution::save_point(&mut journal, &stale.task, "new").unwrap();
+    assert!(execution::interrupted(&journal).unwrap().is_empty());
+    execution::dispatch_recovery(&mut journal, &stale.task).unwrap();
+    assert!(execution::resumed(&journal).unwrap().is_empty());
+    assert!(execution::interrupted(&journal).unwrap().is_empty());
+    let known = execution::attempts(&journal).unwrap();
+    assert_eq!(known[0].consecutive_recoveries, 0);
+    execution::record_start(&mut journal, "reboot").unwrap();
+    assert_eq!(execution::interrupted(&journal).unwrap(), known);
+    execution::dispatch_recovery(&mut journal, &stale.task).unwrap();
+    assert_eq!(execution::resumed(&journal).unwrap(), ["task:new"]);
+}
+
+#[test]
+fn stop_between_scan_and_dispatch_does_not_spend_a_recovery() {
+    let mut journal = store("interrupted-stop");
+    execution::start_attempt(&mut journal, "task").unwrap();
+    execution::record_start(&mut journal, "crash").unwrap();
+    let interrupted = execution::interrupted(&journal).unwrap().remove(0);
+    execution::request_stop(&mut journal, &interrupted.task).unwrap();
+    execution::dispatch_recovery(&mut journal, &interrupted.task).unwrap();
+    execution::record_start(&mut journal, "reboot").unwrap();
+    assert!(execution::interrupted(&journal).unwrap().is_empty());
+    assert!(execution::resumed(&journal).unwrap().is_empty());
+    let known = execution::attempts(&journal).unwrap();
+    assert_eq!(known[0].consecutive_recoveries, 0);
+    assert_eq!(
+        known[0].recovery_state,
+        orbist_domain::recovery::RecoveryState::Stopped
     );
 }

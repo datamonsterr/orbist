@@ -133,3 +133,21 @@ fn switching_accounts_cancels_the_old_arm() -> Result {
     assert!(!held.held && held.resume.is_none() && held.turns.is_empty());
     Ok(())
 }
+
+#[test]
+fn restart_dispatch_rechecks_a_new_pool_hold() -> Result {
+    use crate::execution::{dispatch_recovery, interrupted, record_start, resumed, start_attempt};
+
+    let dir = tempfile::tempdir()?;
+    let mut store = Store::open(&dir.path().join("pool.redb"))?;
+    start_attempt(&mut store, "task")?;
+    record_start(&mut store, "crash")?;
+    assert_eq!(interrupted(&store)?.len(), 1);
+    hold(&mut store)?;
+    assert!(interrupted(&store)?.is_empty());
+    dispatch_recovery(&mut store, "task")?;
+    assert!(resumed(&store)?.is_empty());
+    resume_pools(&mut store, 60)?;
+    assert_eq!(resumed(&store)?, ["task"]);
+    Ok(())
+}

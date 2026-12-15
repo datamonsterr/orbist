@@ -132,6 +132,7 @@ pub fn rig(permission: Permission) -> Rig {
                 id: name.into(),
                 estimated_micros: Some(4),
             },
+            price_per_million: Some(250_000),
         })
         .collect();
     Rig {

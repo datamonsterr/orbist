@@ -1,0 +1,30 @@
+[
+  {
+    "id": "cloud-architecture-comparison",
+    "task": "Compare cloud architecture options for Orbist and defer any code changes.",
+    "family": "analysis",
+    "skill": "architecture",
+    "changes": false
+  },
+  {
+    "id": "design-canvas-update",
+    "task": "Update the design canvas layout to match the current UI behavior.",
+    "family": "design",
+    "skill": "ui-design",
+    "changes": true
+  },
+  {
+    "id": "optimize-flaky-ci-gate",
+    "task": "Optimize and fix the flaky CI gate so checks pass reliably.",
+    "family": "engineering",
+    "skill": "ci-debugging",
+    "changes": true
+  },
+  {
+    "id": "investigate-unified-token-savings",
+    "task": "Investigate unified token savings across tools without making changes.",
+    "family": "analysis",
+    "skill": "architecture",
+    "changes": false
+  }
+]

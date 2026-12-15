@@ -187,6 +187,23 @@ fn open(
     Ok((owner, bytes.to_vec()))
 }
 
+#[must_use]
+pub fn sweep(root: &Path, key: &[u8; 32], now: u64, quota: u64) -> usize {
+    let (Some(key), Ok(entries)) = (cipher(key), fs::read_dir(root)) else {
+        return 0;
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let handle = Handle(entry.file_name().to_string_lossy().into_owned());
+            path(root, &handle).is_ok() && {
+                let _checked = open(root, &key, &handle, now, quota);
+                !entry.path().exists()
+            }
+        })
+        .count()
+}
+
 pub fn page(bytes: &[u8], offset: u64, limit: u32) -> Result<Page, SpillError> {
     if !(1..=65536).contains(&limit) || offset > bytes.len() as u64 {
         return Err(SpillError::Range);
@@ -303,7 +320,13 @@ pub fn compact(
 }
 
 impl Spills<'_> {
-    pub fn model_page(&self, h: &Handle, offset: u64, limit: u32) -> Result<Page, SpillError> {
+    pub fn model_page(
+        &self,
+        h: &Handle,
+        offset: u64,
+        limit: u32,
+        scrubber: &super::Scrubber,
+    ) -> Result<Page, SpillError> {
         let raw = self.load(h)?;
         let mut body = raw.get(9..).ok_or(SpillError::Storage)?;
         let mut view = String::new();
@@ -316,12 +339,31 @@ impl Spills<'_> {
             view.push_str(label);
             view.push('\n');
             for line in std::str::from_utf8(text).map_err(storage)?.lines() {
-                let tag = status(line).unwrap_or("[withheld]");
-                view.push_str(tag);
+                view.push_str(&permitted(line, scrubber));
                 view.push('\n');
             }
         }
         page(view.as_bytes(), offset, limit)
+    }
+}
+
+fn permitted(line: &str, scrubber: &super::Scrubber) -> String {
+    const SENSITIVE: [&str; 7] = [
+        "key",
+        "token",
+        "secret",
+        "password",
+        "passwd",
+        "bearer",
+        "authorization",
+    ];
+    let lower = line.to_ascii_lowercase();
+    if status(line).is_none() || SENSITIVE.iter().any(|word| lower.contains(word)) {
+        return "[withheld]".into();
+    }
+    match scrubber.text(line).value() {
+        serde_json::Value::String(text) if text.len() <= 2048 => text.clone(),
+        _ => "[withheld]".into(),
     }
 }
 

@@ -5,13 +5,21 @@ use orbist_engine::{
 use orbist_fleet::Coordinator;
 use orbist_protocol::LocalReply;
 use orbist_system1::HookEvent;
-use orbist_system1::{PrunePolicy, Savings, Scope};
-use std::{collections::HashMap, path::Path};
+use orbist_system1::{PrunePolicy, Scope, savings};
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
+
+const CLAIM: usize = 2_097_152;
 
 struct Session {
     scope: Scope,
     operation: execution::Operation,
     managed: bool,
+    directory: PathBuf,
     last: u64,
 }
 
@@ -103,8 +111,17 @@ fn launch(home: &mut Coordinator, actions: &ToolServer, event: &HookEvent) -> Op
         scope,
         operation,
         managed,
+        directory: cwd.to_owned(),
         last: crate::view::millis(),
     })
+}
+
+fn prune_policy(max_bytes: u32) -> PrunePolicy {
+    PrunePolicy {
+        max_bytes,
+        required: vec!["approval_request".into(), "system1_requery".into()],
+        called: vec![],
+    }
 }
 
 impl Proxies {
@@ -112,6 +129,7 @@ impl Proxies {
         &mut self,
         home: &mut Coordinator,
         actions: &ToolServer,
+        actions_data: &Path,
         event: &HookEvent,
     ) -> Option<LocalReply> {
         let now = crate::view::millis();
@@ -144,27 +162,62 @@ impl Proxies {
                 }
                 session.operation.timestamp = now;
                 session.operation.revision = snapshot.applied_revision;
-                let policy = PrunePolicy {
-                    max_bytes: config.limits.schema_bytes,
-                    required: vec!["approval_request".into(), "system1_requery".into()],
-                    called: vec![],
-                };
-                Some(LocalReply::Output(serde_json::to_value(policy).ok()?))
+                Some(LocalReply::Output(
+                    serde_json::to_value(prune_policy(config.limits.schema_bytes)).ok()?,
+                ))
             }
             "delivered" if session.operation.timestamp != 0 => {
-                let savings: Savings = serde_json::from_value(event.payload.clone()).ok()?;
-                if savings.before > 2_097_152 || savings.after > savings.before {
+                #[derive(Deserialize)]
+                #[serde(deny_unknown_fields)]
+                struct Claim {
+                    line: String,
+                    called: Vec<String>,
+                    context: String,
+                }
+                let claim: Claim = serde_json::from_value(event.payload.clone()).ok()?;
+                if claim.line.len() > CLAIM
+                    || claim.called.len() > 4096
+                    || claim.context.len() > 4096
+                {
+                    return None;
+                }
+                let snapshot = execution::system1::read(&Journal(home), &session.scope).ok()?;
+                let mut policy = prune_policy(snapshot.effective.limits.schema_bytes);
+                policy.called = claim.called;
+                let msg = serde_json::from_str(&claim.line).ok()?;
+                let line = format!("{}\n", claim.line);
+                let reduced = crate::proxy::reduce(&line, &msg, &policy, &claim.context)?;
+                let verified = savings(&claim.line, reduced.trim_end_matches(['\r', '\n']));
+                if verified.saved == 0 {
                     return None;
                 }
                 session.operation.operation.clone_from(&event.operation);
                 let receipt = execution::System1Receipt::Delivery {
                     features: vec!["prune".into()],
                     estimator: "utf8-v1".into(),
-                    savings,
+                    savings: verified,
                 };
                 execution::record_system1(&mut Journal(home), &session.operation, &receipt).ok()?;
                 session.operation.timestamp = 0;
                 Some(LocalReply::Done)
+            }
+            "result" if !session.managed => {
+                let text = event.payload["text"].as_str()?;
+                if text.len() > CLAIM {
+                    return None;
+                }
+                let reduced = crate::system1::compact_text(
+                    home,
+                    actions_data,
+                    &session.directory,
+                    &event.session,
+                    &event.operation,
+                    text,
+                    &session.operation,
+                );
+                Some(reduced.map_or(LocalReply::Done, |text| {
+                    LocalReply::Output(json!({"text": text}))
+                }))
             }
             _ => None,
         }

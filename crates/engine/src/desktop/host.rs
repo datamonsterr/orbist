@@ -399,7 +399,23 @@ fn append_context(
         .then(|| execution::system1::bank(setup.data, &snapshot.scope))
         .flatten();
     let prior = instructions.as_deref().unwrap_or_default();
-    let composed = execution::system1_context(config, bank.as_ref(), &task.input, prior);
+    let operation_id = format!("{}/{}", task.id.0, home.now().0);
+    let narrowed = bank.as_ref().and_then(|bank| {
+        execution::provider::with_chain(
+            home,
+            &execution::provider::Session {
+                data: setup.data,
+                snapshot,
+                source: execution::Source::Managed,
+                session: &task.id.0,
+                operation: &operation_id,
+                deadline_ms: 1500,
+            },
+            |chain| chain.instructions(bank, &task.input, prior),
+        )
+    });
+    let composed = narrowed
+        .unwrap_or_else(|| execution::system1_context(config, bank.as_ref(), &task.input, prior));
     let added = composed.strip_prefix(prior)?.trim_start();
     if added.is_empty() {
         return None;
@@ -424,7 +440,7 @@ fn append_context(
         },
         account: run.account.clone(),
         session: String::new(),
-        operation: format!("{}/{}", task.id.0, home.now().0),
+        operation: operation_id,
         timestamp: home.now().0,
         revision: snapshot.applied_revision,
         source: execution::Source::Managed,

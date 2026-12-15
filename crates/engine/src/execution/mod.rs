@@ -73,8 +73,9 @@ pub use effects::{
 };
 pub use endpoints::{Endpoint, EndpointError, EndpointProfile, Reviewed, open_reviewed};
 pub use explain::{
-    Decision, RouteJob, RouteOption, add_route_option, decide_route, keep_route_job,
-    record_route_usage, route_job, route_options, usage_report,
+    Decision, RouteJob, RouteOption, add_route_option, decide_route, decide_route_with,
+    keep_route_candidates, keep_route_job, record_route_usage, route_candidates, route_job,
+    route_options, usage_report,
 };
 pub use forge::{
     ForgeError, ForgeHost, ForgeMethod, connect_forge, forge_identity, publish, revoke_forge,
@@ -153,7 +154,8 @@ pub use updates::{
     update_state, whats_new,
 };
 pub use usage::{
-    Operation, Reporter, Source, System1Receipt, System1Totals, Usage, system1_totals,
+    Operation, Reporter, Source, System1Receipt, System1Slice, System1Totals, Usage,
+    system1_breakdown, system1_receipts, system1_totals,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -163,4 +165,4 @@ pub struct Closed;
 pub fn dispatch(_order: &Order) -> Result<(), Closed> {
     Err(Closed)
 }
-pub use vault::{ChildGrant, ChildOutput, Keyring, LaunchError, Vault, VaultError};
+pub use vault::{ChildGrant, ChildOutput, DeviceVault, Keyring, LaunchError, Vault, VaultError};

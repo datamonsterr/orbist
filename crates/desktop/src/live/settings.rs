@@ -930,51 +930,36 @@ fn grouped(spends: &[(String, u64)]) -> Vec<(String, u64)> {
     totals
 }
 
-#[derive(Deserialize)]
-struct LedgerSystem1 {
-    #[serde(default)]
-    system1: std::collections::BTreeMap<String, serde_json::Value>,
-}
-
-#[derive(Deserialize)]
-struct ReceiptEntry {
-    version: u16,
-    operation: execution::Operation,
-    receipt: execution::System1Receipt,
-}
-
 fn push_unique(hooks: &mut Vec<String>, name: &str) {
     if !hooks.iter().any(|known| known == name) {
         hooks.push(name.to_owned());
     }
 }
 
-fn entry_hooks(entry: &ReceiptEntry, providers: &[desktop::Account]) -> Vec<String> {
-    if entry.operation.source == execution::Source::Managed {
+fn slice_hooks(slice: &execution::System1Slice, providers: &[desktop::Account]) -> Vec<String> {
+    if slice.source == execution::Source::Managed {
         return Vec::new();
     }
     let mut hooks = Vec::new();
-    if let execution::System1Receipt::Delivery { features, .. } = &entry.receipt {
-        for feature in features {
-            if let Some(name) = hook_label(feature) {
-                push_unique(&mut hooks, name);
-            }
+    for feature in slice.feature.split('+') {
+        if let Some(name) = hook_label(feature) {
+            push_unique(&mut hooks, name);
         }
     }
-    if let Some(name) = hook_label(&entry.operation.account) {
+    if let Some(name) = hook_label(&slice.account) {
         push_unique(&mut hooks, name);
     }
     if hooks.is_empty()
         && let Some(account) = providers
             .iter()
-            .find(|known| known.sign_in.identity == entry.operation.account)
+            .find(|known| known.sign_in.identity == slice.account)
     {
         push_unique(&mut hooks, &format!("{:?}", account.sign_in.harness));
     }
     if hooks.is_empty() {
         push_unique(
             &mut hooks,
-            match entry.operation.source {
+            match slice.source {
                 execution::Source::Proxy => "MCP proxy",
                 execution::Source::Hook => "CLI",
                 execution::Source::Managed => "",
@@ -991,59 +976,29 @@ impl Home {
         chosen: Option<(NavigationTarget, &str)>,
         providers: &[desktop::Account],
     ) -> Vec<System1Usage> {
-        let mut rows = Vec::new();
-        for record in self.engine_records() {
-            if !record.key.starts_with("quota/") {
-                continue;
+        let keep = |op: &execution::Operation| match chosen {
+            None => true,
+            Some((NavigationTarget::Global, _)) => op.project == "global",
+            Some((NavigationTarget::Project(id), name)) => {
+                op.project == id.0.to_string() || op.project == name
             }
-            let Ok(ledger) = serde_json::from_value::<LedgerSystem1>(record.value) else {
-                continue;
-            };
-            for value in ledger.system1.into_values() {
-                let Ok(entry) = serde_json::from_value::<ReceiptEntry>(value) else {
-                    continue;
-                };
-                if entry.version != 1 || entry.operation.timestamp / DAY < since {
-                    continue;
-                }
-                if let Some((target, name)) = chosen {
-                    let matches = match target {
-                        NavigationTarget::Global => entry.operation.project == "global",
-                        NavigationTarget::Project(id) => {
-                            entry.operation.project == id.0.to_string()
-                                || entry.operation.project == name
-                        }
-                    };
-                    if !matches {
-                        continue;
-                    }
-                }
-                let hooks = entry_hooks(&entry, providers);
-                match entry.receipt {
-                    execution::System1Receipt::Delivery { savings, .. } => {
-                        rows.push(System1Usage {
-                            hooks,
-                            before: savings.before,
-                            after: savings.after,
-                            input: Some(0),
-                            output: Some(0),
-                            usd_micros: Some(0),
-                        });
-                    }
-                    execution::System1Receipt::Attempt { spend, .. } => {
-                        rows.push(System1Usage {
-                            hooks,
-                            before: 0,
-                            after: 0,
-                            input: spend.input,
-                            output: spend.output,
-                            usd_micros: spend.usd_micros,
-                        });
-                    }
-                }
-            }
-        }
-        rows
+        };
+        let slices = execution::system1_breakdown(
+            &self.link.records(),
+            since.saturating_mul(DAY)..u64::MAX,
+            keep,
+        );
+        report(slices, "read System 1 savings")
+            .into_iter()
+            .map(|(slice, totals)| System1Usage {
+                hooks: slice_hooks(&slice, providers),
+                before: totals.before,
+                after: totals.after,
+                input: totals.input,
+                output: totals.output,
+                usd_micros: totals.usd_micros,
+            })
+            .collect()
     }
 }
 

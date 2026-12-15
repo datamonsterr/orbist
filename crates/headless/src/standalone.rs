@@ -8,6 +8,7 @@ use std::{
     time::Duration,
 };
 
+use base64::Engine as _;
 use orbist_protocol::{LocalReply, LocalRequest};
 use orbist_system1::{HookEvent, HookResult};
 use serde_json::{Value, json};
@@ -197,7 +198,6 @@ pub fn dispatch(arguments: &[OsString], folder: Option<PathBuf>) -> Option<ExitC
 
 fn fingerprint(argv: &[OsString]) -> Option<String> {
     use sha2::{Digest, Sha256};
-    use std::fmt::Write as _;
     let mut hash = Sha256::new();
     hash.update(serde_json::to_vec(argv).ok()?);
     let path = Path::new(argv.first()?);
@@ -213,11 +213,7 @@ fn fingerprint(argv: &[OsString]) -> Option<String> {
         }
         hash.update(&buffer[..count]);
     }
-    let mut digest = String::with_capacity(64);
-    for byte in hash.finalize() {
-        write!(&mut digest, "{byte:02x}").ok()?;
-    }
-    Some(digest)
+    Some(base16ct::lower::encode_string(&hash.finalize()))
 }
 
 fn run_proxy(state: &Path, argv: &[OsString]) -> Option<ExitCode> {
@@ -234,10 +230,11 @@ fn run_proxy(state: &Path, argv: &[OsString]) -> Option<ExitCode> {
     let managed = path == env::current_exe().ok()?.canonicalize().ok()?;
     let mut session = [0u8; 24];
     getrandom::fill(&mut session).ok()?;
+    let session = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(session);
     let mut event = HookEvent {
         harness: "mcp".into(),
         event: "launch".into(),
-        session: format!("{session:x?}"),
+        session,
         operation: "launch".into(),
         cwd: env::current_dir()
             .ok()?
@@ -283,11 +280,25 @@ fn run_proxy(state: &Path, argv: &[OsString]) -> Option<ExitCode> {
         };
         serde_json::from_value(policy).ok()
     };
-    let delivered = |id: &str, savings: orbist_system1::Savings| {
+    let results = |id: &str, text: &str| {
+        let mut call = event.clone();
+        call.event = "result".into();
+        call.operation = orbist_engine::work::spec_digest(id);
+        call.payload = json!({"text": text});
+        let LocalReply::Output(reply) = ask(call)? else {
+            return None;
+        };
+        reply["text"].as_str().map(str::to_owned)
+    };
+    let delivered = |delivery: &crate::proxy::Delivery<'_>| {
         let mut ack = event.clone();
         ack.event = "delivered".into();
-        ack.operation = orbist_engine::work::spec_digest(id);
-        ack.payload = json!(savings);
+        ack.operation = orbist_engine::work::spec_digest(delivery.id);
+        ack.payload = json!({
+            "line": delivery.original,
+            "called": delivery.called,
+            "context": delivery.context,
+        });
         drop(ask(ack));
     };
     let runtime = tokio::runtime::Builder::new_multi_thread()
@@ -295,7 +306,7 @@ fn run_proxy(state: &Path, argv: &[OsString]) -> Option<ExitCode> {
         .enable_all()
         .build()
         .ok()?;
-    let result = runtime.block_on(crate::proxy::relay(&argv, policy, delivered));
+    let result = runtime.block_on(crate::proxy::relay(&argv, policy, results, delivered));
     runtime.shutdown_background();
     event.event = "close".into();
     drop(call(state, event));

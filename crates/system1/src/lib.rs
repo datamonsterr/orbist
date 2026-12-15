@@ -222,7 +222,7 @@ pub enum HookResult {
 }
 
 mod compression;
-pub use compression::{compress, prune};
+pub use compression::{compress, prune, relevance};
 use std::collections::BTreeSet;
 
 impl Default for Config {
@@ -245,7 +245,20 @@ impl Default for Config {
         }
     }
 }
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub struct Bounds {
+    pub managed: Option<Limits>,
+    pub harness: Option<Limits>,
+}
 pub fn resolve(computer: &Config, project: &Overrides) -> Result<Config, ConfigError> {
+    resolve_within(computer, project, &Bounds::default())
+}
+pub fn resolve_within(
+    computer: &Config,
+    project: &Overrides,
+    bounds: &Bounds,
+) -> Result<Config, ConfigError> {
     let chain = project.chain.as_ref().unwrap_or(&computer.chain);
     if chain.last() != Some(&Target::CheapestSlotted)
         || chain.len() > 5
@@ -253,7 +266,15 @@ pub fn resolve(computer: &Config, project: &Overrides) -> Result<Config, ConfigE
     {
         return Err(ConfigError::Chain);
     }
-    let limits = project.limits.unwrap_or(computer.limits);
+    let limits = [bounds.managed, bounds.harness].into_iter().flatten().fold(
+        project.limits.unwrap_or(computer.limits),
+        |l, cap| Limits {
+            prompt_bytes: l.prompt_bytes.min(cap.prompt_bytes),
+            output_bytes: l.output_bytes.min(cap.output_bytes),
+            schema_bytes: l.schema_bytes.min(cap.schema_bytes),
+            deadline_ms: l.deadline_ms.min(cap.deadline_ms),
+        },
+    );
     if !(1..=60000).contains(&limits.deadline_ms)
         || ![
             limits.prompt_bytes,

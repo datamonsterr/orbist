@@ -99,6 +99,7 @@ if [[ ${GITHUB_ACTIONS:-} != true || -z ${CHECK_BASE:-} || $CHECK_BASE =~ ^0+$ ]
 fi
 run_check 'Release notes' python3 scripts/release-notes.py validate
 PYTHONDONTWRITEBYTECODE=1 run_check 'Release notes tests' python3 -m unittest scripts/release_notes_test.py
+run_check 'System 1 offline goldens' python3 -B -m unittest discover -s evals/system1
 run_check 'Installer syntax' sh -n packaging/install/install.sh
 run_check 'Installer behaviour' python3 scripts/install_test.py
 run_check 'Release packaging' python3 scripts/package_test.py

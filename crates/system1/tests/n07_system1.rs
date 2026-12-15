@@ -231,3 +231,155 @@ fn retain_called_tools() {
     p.max_bytes = 20;
     assert_eq!(prune(&t, &p), vec![0, 1, 2, 3]);
 }
+struct Recorded {
+    answers: Vec<Result<Answer, Failure>>,
+    asked: Vec<Target>,
+}
+impl Provider for Recorded {
+    fn ask(&mut self, target: Target, _: &Question, _: u32) -> Attempt {
+        self.asked.push(target);
+        Attempt {
+            target,
+            result: self.answers.remove(0),
+            usage: Spend::default(),
+        }
+    }
+}
+fn walk(
+    config: &Config,
+    q: &Question,
+    answers: Vec<Result<Answer, Failure>>,
+) -> (Option<Answer>, Vec<Target>, Vec<Result<Answer, Failure>>) {
+    let mut provider = Recorded {
+        answers,
+        asked: vec![],
+    };
+    let mut recorded = vec![];
+    let answer = decide(config, &mut provider, q, &mut || 1500, &mut |a| {
+        recorded.push(a.result);
+    });
+    (answer, provider.asked, recorded)
+}
+fn full_chain() -> Config {
+    Config {
+        chain: vec![OpenRouterJev, CloudflareClef, CheapestSlotted],
+        ..Config::default()
+    }
+}
+#[test]
+fn stop_on_revoked_or_exhausted_and_skip_denied_or_missing_key() {
+    let ok = Answer::Choice("a".into());
+    for stop in [Failure::Revoked, Failure::Exhausted] {
+        let (answer, asked, recorded) = walk(
+            &full_chain(),
+            &choice(),
+            vec![Err(stop), Ok(ok.clone()), Ok(ok.clone())],
+        );
+        assert_eq!(
+            (answer, asked, recorded),
+            (None, vec![OpenRouterJev], vec![Err(stop)])
+        );
+    }
+    for skip in [Failure::Denied, Failure::MissingKey] {
+        let (answer, asked, _) = walk(
+            &full_chain(),
+            &choice(),
+            vec![Err(skip), Err(skip), Ok(ok.clone())],
+        );
+        assert_eq!(
+            (answer, asked),
+            (
+                Some(ok.clone()),
+                vec![OpenRouterJev, CloudflareClef, CheapestSlotted]
+            )
+        );
+    }
+}
+#[test]
+fn enforce_output_and_prompt_byte_limits() {
+    let answer = Answer::Choice("a".into());
+    let size = serde_json::to_vec(&answer).unwrap().len();
+    let mut config = full_chain();
+    config.limits.output_bytes = u32::try_from(size).unwrap();
+    let (kept, asked, _) = walk(&config, &choice(), vec![Ok(answer.clone())]);
+    assert_eq!((kept, asked), (Some(answer.clone()), vec![OpenRouterJev]));
+    config.limits.output_bytes -= 1;
+    let (kept, asked, recorded) = walk(
+        &config,
+        &choice(),
+        vec![Ok(answer.clone()), Ok(answer.clone()), Ok(answer.clone())],
+    );
+    assert_eq!(kept, None);
+    assert_eq!(asked, vec![OpenRouterJev, CloudflareClef, CheapestSlotted]);
+    assert_eq!(recorded, vec![Err(Failure::Invalid); 3]);
+    let question = choice();
+    let size = serde_json::to_vec(&question).unwrap().len();
+    let mut config = full_chain();
+    config.limits.prompt_bytes = u32::try_from(size).unwrap();
+    let (kept, asked, _) = walk(&config, &question, vec![Ok(answer.clone())]);
+    assert_eq!((kept, asked), (Some(answer.clone()), vec![OpenRouterJev]));
+    config.limits.prompt_bytes -= 1;
+    let (kept, asked, recorded) = walk(&config, &question, vec![Ok(answer)]);
+    assert_eq!((kept, asked, recorded.len()), (None, vec![], 0));
+}
+#[test]
+fn bank_descriptions_are_valid_up_to_1024_bytes() {
+    let mut b = bank();
+    b.skills[0].id = "x".into();
+    b.skills[0].keywords = vec!["x".into()];
+    b.skills[0].description = "d".repeat(1024);
+    assert_eq!(b.validate(), Ok(()));
+    assert_eq!(select(&b, "x", None, 4096), vec![&b.skills[0]]);
+    b.skills[0].description = "d".repeat(1025);
+    assert_eq!(b.validate(), Err(ConfigError::Version));
+    assert_eq!(select(&b, "x", None, 4096), Vec::<&Skill>::new());
+}
+fn tool(name: &str, relevance: u32) -> Tool {
+    Tool {
+        name: name.into(),
+        schema_bytes: 100,
+        relevance,
+    }
+}
+#[test]
+fn local_relevance_decides_which_tools_survive() {
+    let described = [
+        ("docker_run", "Run a container image"),
+        (
+            "git_commit",
+            "Record staged changes in the repository history",
+        ),
+        ("git_log", "Show repository history"),
+        ("sql_query", "Run a database query"),
+    ];
+    let rank = |context: &str| {
+        described
+            .iter()
+            .map(|(name, text)| tool(name, relevance(context, name, text)))
+            .collect::<Vec<_>>()
+    };
+    let policy = PrunePolicy {
+        max_bytes: 200,
+        required: vec![],
+        called: vec![],
+    };
+    let names = |tools: &[Tool], kept: Vec<usize>| -> Vec<String> {
+        kept.into_iter().map(|i| tools[i].name.clone()).collect()
+    };
+    let none = rank("");
+    assert!(none.iter().all(|t| t.relevance == 0));
+    assert_eq!(
+        names(&none, prune(&none, &policy)),
+        ["docker_run", "git_commit"]
+    );
+    let git = rank("commit the staged changes in git");
+    assert_eq!(names(&git, prune(&git, &policy)), ["git_commit", "git_log"]);
+    let sql = rank("explain this database query");
+    assert_eq!(
+        names(&sql, prune(&sql, &policy)),
+        ["docker_run", "sql_query"]
+    );
+    assert!(
+        relevance("Git GIT git", "git_log", "x") <= relevance("git history", "git_log", "history")
+    );
+}

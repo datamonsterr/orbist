@@ -1,3 +1,4 @@
+mod hosted;
 mod transport;
 
 use super::{Judge, judge};
@@ -8,6 +9,7 @@ use crate::{
     },
     work::spec_digest,
 };
+pub use hosted::{BINDINGS, CA, Local, Session, bindings, transport as https, with_chain};
 use orbist_fleet::{Durable, OrderError, ReplicaError};
 use orbist_policy::Operation;
 use orbist_protocol::PeerIdentity;
@@ -20,11 +22,11 @@ use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
 use serde_json::json;
 use std::cell::Cell;
-pub use transport::{Https, Transport};
+pub use transport::{Https, Transport, decode};
 
 pub const ACTION: &str = "system1.provider";
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 pub struct Binding {
     pub target: Target,
     pub destination: String,
@@ -32,6 +34,7 @@ pub struct Binding {
     pub key: String,
     pub revision: u64,
     pub slot: Slot,
+    pub price_per_million: Option<u64>,
 }
 
 pub struct Context {
@@ -51,6 +54,7 @@ pub struct Paid {
     pub effect: String,
     pub model: String,
     pub slot: Slot,
+    pub price_per_million: Option<u64>,
     pub attempt: Attempt,
 }
 
@@ -274,6 +278,7 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
                         effect,
                         model: binding.model.clone(),
                         slot: binding.slot.clone(),
+                        price_per_million: binding.price_per_million,
                         attempt,
                     });
                 }
@@ -310,7 +315,7 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
             model: paid.model.clone(),
             outcome: paid.attempt.result.as_ref().map(|_| ()).map_err(|e| *e),
             spend: paid.attempt.usage,
-            price_per_million: None,
+            price_per_million: paid.price_per_million,
         };
         execution::record_system1(self.journal, &op, &receipt)
     }
@@ -499,7 +504,7 @@ impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
             }
             "completed".into()
         });
-        let result = reply.and_then(|value| transport::decode(&value, usage));
+        let result = reply.and_then(|value| decode(&value, usage));
         status.map_err(|e| refused(&e))?;
         check_disclosure(chain.journal, chain.home, &req, true).map_err(|_| Failure::Revoked)?;
         (chain.authorize)(b, &operation).map_err(|_| Failure::Revoked)?;

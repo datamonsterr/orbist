@@ -52,7 +52,7 @@ impl Reporter {
 use orbist_system1::{Failure, Savings, Spend};
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Source {
     Managed,
@@ -97,49 +97,109 @@ pub(super) struct Entry {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct System1Totals {
     pub saved: u64,
+    pub before: u64,
+    pub after: u64,
+    pub input: Option<u64>,
+    pub output: Option<u64>,
     pub tokens: Option<u64>,
     pub net: Option<i128>,
     pub usd_micros: Option<u64>,
     pub attempts: u64,
     pub deliveries: u64,
 }
-pub fn system1_totals(
-    journal: &impl orbist_fleet::Durable,
-    window: std::ops::Range<u64>,
-    source: Option<Source>,
-) -> Result<System1Totals, orbist_fleet::ReplicaError> {
-    let mut totals = System1Totals {
-        saved: 0,
-        tokens: Some(0),
-        net: Some(0),
-        usd_micros: Some(0),
-        attempts: 0,
-        deliveries: 0,
-    };
-    for entry in super::quota::receipts(journal)? {
-        if !window.contains(&entry.operation.timestamp)
-            || source.is_some_and(|s| s != entry.operation.source)
-        {
-            continue;
+impl System1Totals {
+    fn empty() -> Self {
+        Self {
+            saved: 0,
+            before: 0,
+            after: 0,
+            input: Some(0),
+            output: Some(0),
+            tokens: Some(0),
+            net: Some(0),
+            usd_micros: Some(0),
+            attempts: 0,
+            deliveries: 0,
         }
-        match entry.receipt {
+    }
+
+    fn add(&mut self, receipt: &System1Receipt) {
+        match receipt {
             System1Receipt::Delivery { savings, .. } => {
-                totals.saved = totals.saved.saturating_add(savings.saved);
-                totals.net = totals
+                self.saved = self.saved.saturating_add(savings.saved);
+                self.before = self.before.saturating_add(savings.before);
+                self.after = self.after.saturating_add(savings.after);
+                self.net = self
                     .net
                     .map(|n| n + i128::from(savings.before) - i128::from(savings.after));
-                totals.deliveries += 1;
+                self.deliveries += 1;
             }
             System1Receipt::Attempt { spend, .. } => {
-                totals.attempts += 1;
+                self.attempts += 1;
+                self.input = self.input.and_then(|n| n.checked_add(spend.input?));
+                self.output = self.output.and_then(|n| n.checked_add(spend.output?));
                 let tokens = spend.input.and_then(|i| i.checked_add(spend.output?));
-                totals.tokens = totals.tokens.and_then(|n| n.checked_add(tokens?));
-                totals.net = totals.net.and_then(|n| Some(n - i128::from(tokens?)));
-                totals.usd_micros = totals
+                self.tokens = self.tokens.and_then(|n| n.checked_add(tokens?));
+                self.net = self.net.and_then(|n| Some(n - i128::from(tokens?)));
+                self.usd_micros = self
                     .usd_micros
                     .and_then(|n| n.checked_add(spend.usd_micros?));
             }
         }
     }
+}
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct System1Slice {
+    pub source: Source,
+    pub feature: String,
+    pub account: String,
+}
+pub fn system1_receipts(
+    journal: &impl orbist_fleet::Durable,
+) -> Result<Vec<(Operation, System1Receipt)>, orbist_fleet::ReplicaError> {
+    Ok(super::quota::receipts(journal)?
+        .into_iter()
+        .map(|entry| (entry.operation, entry.receipt))
+        .collect())
+}
+pub fn system1_totals(
+    journal: &impl orbist_fleet::Durable,
+    window: std::ops::Range<u64>,
+    source: Option<Source>,
+) -> Result<System1Totals, orbist_fleet::ReplicaError> {
+    let mut totals = System1Totals::empty();
+    for entry in super::quota::receipts(journal)? {
+        if window.contains(&entry.operation.timestamp)
+            && source.is_none_or(|s| s == entry.operation.source)
+        {
+            totals.add(&entry.receipt);
+        }
+    }
     Ok(totals)
+}
+pub fn system1_breakdown(
+    journal: &impl orbist_fleet::Durable,
+    window: std::ops::Range<u64>,
+    keep: impl Fn(&Operation) -> bool,
+) -> Result<std::collections::BTreeMap<System1Slice, System1Totals>, orbist_fleet::ReplicaError> {
+    let mut slices = std::collections::BTreeMap::new();
+    for entry in super::quota::receipts(journal)? {
+        let op = &entry.operation;
+        if !window.contains(&op.timestamp) || !keep(op) {
+            continue;
+        }
+        let feature = match &entry.receipt {
+            System1Receipt::Delivery { features, .. } => features.join("+"),
+            System1Receipt::Attempt { .. } => "decision".to_owned(),
+        };
+        slices
+            .entry(System1Slice {
+                source: op.source,
+                feature,
+                account: op.account.clone(),
+            })
+            .or_insert_with(System1Totals::empty)
+            .add(&entry.receipt);
+    }
+    Ok(slices)
 }

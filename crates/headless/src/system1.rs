@@ -75,7 +75,8 @@ pub fn settings(home: &mut Coordinator, request: &LocalRequest) -> LocalReply {
 
 use crate::view;
 use orbist_engine::execution::{
-    self, Keyring,
+    self, DeviceVault,
+    provider::{Session, with_chain},
     spill::{self, Owner, Spills},
 };
 use orbist_system1::{Handle, HookEvent, HookResult, Output, Page, Snapshot, SpillStore};
@@ -161,6 +162,23 @@ fn bound(home: &mut Coordinator, session: &str, operation: &str) -> Option<Bound
     })
 }
 
+impl Bound {
+    fn session<'a>(&'a self, data: &'a Path, event: &'a HookEvent) -> Session<'a> {
+        Session {
+            data,
+            snapshot: &self.snapshot,
+            source: if event.payload.get("managed_task").is_some() {
+                execution::Source::Managed
+            } else {
+                execution::Source::Hook
+            },
+            session: &self.owner.session,
+            operation: &self.owner.operation,
+            deadline_ms: 600,
+        }
+    }
+}
+
 fn standalone(
     home: &mut Coordinator,
     session: &str,
@@ -168,7 +186,7 @@ fn standalone(
     harness: &str,
     directory: &Path,
 ) -> Option<Bound> {
-    if !matches!(harness, "claude" | "codex" | "opencode")
+    if !matches!(harness, "claude" | "codex" | "opencode" | "mcp")
         || [session, operation]
             .iter()
             .any(|id| id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control))
@@ -272,7 +290,12 @@ fn binding(home: &mut Coordinator, event: &HookEvent) -> Option<Bound> {
     .then_some(b)
 }
 
-fn optimize(b: &Bound, data: &Path, event: &HookEvent) -> Option<HookResult> {
+fn optimize(
+    home: &mut Coordinator,
+    b: &Bound,
+    data: &Path,
+    event: &HookEvent,
+) -> Option<HookResult> {
     let config = &b.snapshot.effective;
     let field = match (event.harness.as_str(), event.event.as_str()) {
         ("claude" | "codex", "UserPromptSubmit") => {
@@ -284,7 +307,14 @@ fn optimize(b: &Bound, data: &Path, event: &HookEvent) -> Option<HookResult> {
                 .skills
                 .then(|| system1::bank(data, &b.snapshot.scope))
                 .flatten();
-            let append = execution::system1_context(config, bank.as_ref(), prompt, "");
+            let append = bank
+                .as_ref()
+                .and_then(|bank| {
+                    with_chain(home, &b.session(data, event), |chain| {
+                        chain.instructions(bank, prompt, "")
+                    })
+                })
+                .unwrap_or_else(|| execution::system1_context(config, bank.as_ref(), prompt, ""));
             return Some(if append.is_empty() || prompt.contains(&append) {
                 HookResult::Unchanged
             } else {
@@ -313,7 +343,7 @@ fn optimize(b: &Bound, data: &Path, event: &HookEvent) -> Option<HookResult> {
         return Some(HookResult::Unchanged);
     }
     let now = view::millis();
-    let key = spill::device_key(&Keyring, true).ok()?;
+    let key = spill::device_key(&DeviceVault::new(data), true).ok()?;
     let root = data.join("system1-spills");
     let mut store = Spills::new(
         &root,
@@ -323,18 +353,38 @@ fn optimize(b: &Bound, data: &Path, event: &HookEvent) -> Option<HookResult> {
         now.saturating_add(RETENTION),
         QUOTA,
     );
-    replace(&mut store, response, config.limits.output_bytes)
+    let spans = original(response).and_then(|output| {
+        with_chain(home, &b.session(data, event), |chain| {
+            chain.extraction(&output)
+        })
+        .flatten()
+    });
+    replace(
+        &mut store,
+        response,
+        config.limits.output_bytes,
+        spans.as_deref(),
+    )
 }
 
-fn replace(store: &mut impl SpillStore, response: &Value, limit: u32) -> Option<HookResult> {
+fn original(response: &Value) -> Option<Output> {
     let stdout = response.as_str().or_else(|| response["stdout"].as_str())?;
     let stderr = response["stderr"].as_str().unwrap_or_default();
-    let original = Output {
+    Some(Output {
         stdout: stdout.as_bytes().to_vec(),
         stderr: stderr.as_bytes().to_vec(),
         exit: None,
-    };
-    let (reduced, handle) = spill::compact(store, &original, limit, None);
+    })
+}
+
+fn replace(
+    store: &mut impl SpillStore,
+    response: &Value,
+    limit: u32,
+    spans: Option<&[std::ops::Range<u32>]>,
+) -> Option<HookResult> {
+    let original = original(response)?;
+    let (reduced, handle) = spill::compact(store, &original, limit, spans);
     handle?;
     let text = Value::String(String::from_utf8(reduced.stdout).ok()?);
     let result = if response.is_object() {
@@ -346,6 +396,81 @@ fn replace(store: &mut impl SpillStore, response: &Value, limit: u32) -> Option<
         text
     };
     Some(HookResult::Replace(result))
+}
+
+pub(crate) fn sweep(data: &Path) -> usize {
+    spill::device_key(&DeviceVault::new(data), false).map_or(0, |key| {
+        spill::sweep(&data.join("system1-spills"), &key, view::millis(), QUOTA)
+    })
+}
+
+pub(crate) fn compact_text(
+    home: &mut Coordinator,
+    data: &Path,
+    directory: &Path,
+    session: &str,
+    operation: &str,
+    text: &str,
+    base: &execution::Operation,
+) -> Option<String> {
+    let b = standalone(home, session, operation, "mcp", directory)?;
+    let config = &b.snapshot.effective;
+    if !config.compress || text.len() <= config.limits.output_bytes as usize {
+        return None;
+    }
+    let now = view::millis();
+    let key = spill::device_key(&DeviceVault::new(data), true).ok()?;
+    let root = data.join("system1-spills");
+    let mut store = Spills::new(
+        &root,
+        key,
+        b.owner.clone(),
+        now,
+        now.saturating_add(RETENTION),
+        QUOTA,
+    );
+    let original = Output {
+        stdout: text.as_bytes().to_vec(),
+        stderr: Vec::new(),
+        exit: None,
+    };
+    let event = HookEvent {
+        harness: "mcp".into(),
+        event: "result".into(),
+        session: session.into(),
+        operation: operation.into(),
+        cwd: directory.to_str()?.into(),
+        payload: Value::Null,
+    };
+    let spans = with_chain(home, &b.session(data, &event), |chain| {
+        chain.extraction(&original)
+    })
+    .flatten();
+    let (reduced, handle) = spill::compact(
+        &mut store,
+        &original,
+        config.limits.output_bytes,
+        spans.as_deref(),
+    );
+    handle?;
+    let delivered = format!(
+        "{}{}",
+        String::from_utf8(reduced.stdout).ok()?,
+        String::from_utf8(reduced.stderr).ok()?
+    );
+    let op = execution::Operation {
+        operation: operation.to_owned(),
+        timestamp: now,
+        revision: b.owner.revision,
+        ..base.clone()
+    };
+    let receipt = execution::System1Receipt::Delivery {
+        features: vec!["compress".into()],
+        estimator: "utf8-v1".into(),
+        savings: orbist_system1::savings(text, &delivered),
+    };
+    execution::record_system1(&mut Journal(home), &op, &receipt).ok()?;
+    Some(delivered)
 }
 
 pub(crate) fn delivery_key(event: &HookEvent, result: &HookResult) -> Option<String> {
@@ -378,7 +503,7 @@ impl Deliveries {
             return Some(LocalReply::Done);
         }
         let b = binding(home, event)?;
-        let result = optimize(&b, data, event)?;
+        let result = optimize(home, &b, data, event)?;
         if event.operation != "unidentified"
             && self.0.len() < 256
             && result != HookResult::Unchanged
@@ -447,7 +572,7 @@ fn read_page(
 ) -> Option<Page> {
     let root = data.join("system1-spills");
     let now = view::millis();
-    let key = spill::device_key(&Keyring, false).ok()?;
+    let key = spill::device_key(&DeviceVault::new(data), false).ok()?;
     let owner = spill::owner(&root, &key, handle, now, QUOTA).ok()?;
     let b = bound(home, &owner.session, &owner.operation).or_else(|| {
         if agent.is_some() {
@@ -458,10 +583,12 @@ fn read_page(
             .into_iter()
             .find(|p| p.id.0.to_string() == owner.project)?
             .folder;
-        ["claude", "opencode"].into_iter().find_map(|harness| {
-            standalone(home, &owner.session, &owner.operation, harness, &directory)
-                .filter(|b| b.owner == owner)
-        })
+        ["claude", "opencode", "mcp"]
+            .into_iter()
+            .find_map(|harness| {
+                standalone(home, &owner.session, &owner.operation, harness, &directory)
+                    .filter(|b| b.owner == owner)
+            })
     })?;
     if b.owner != owner || !b.snapshot.effective.compress {
         return None;
@@ -471,7 +598,8 @@ fn read_page(
         if agent != b.task {
             return None;
         }
-        return store.model_page(handle, offset, limit).ok();
+        let scrubber = orbist_engine::execution::Scrubber::new(Vec::new()).ok()?;
+        return store.model_page(handle, offset, limit, &scrubber).ok();
     }
     store.read(handle, offset, limit).ok()
 }
@@ -520,7 +648,7 @@ mod tests {
             };
             let original = json!({"stdout":"ok: build\n".repeat(500),"stderr":"error: bad file","isImage":false,"interrupted":false});
             let mut store = Spills::new(root.path(), [9; 32], owner, 1, 100, QUOTA);
-            let result = replace(&mut store, &original, 128).unwrap();
+            let result = replace(&mut store, &original, 128, None).unwrap();
             let HookResult::Replace(value) = result else {
                 unreachable!()
             };

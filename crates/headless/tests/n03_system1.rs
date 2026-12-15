@@ -130,13 +130,31 @@ fn fail_open_without_service() {
     ] {
         assert_eq!(invoke(dir, dir, h, e, input.as_bytes()), b"");
     }
-    let _stalled = UnixListener::bind(dir.join("local.sock")).unwrap();
-    let start = std::time::Instant::now();
-    assert_eq!(
-        invoke(dir, dir, "codex", "UserPromptSubmit", input.as_bytes()),
-        b""
+    let stalled = UnixListener::bind(dir.join("local.sock")).unwrap();
+    let held = thread::scope(|s| {
+        let service = s.spawn(|| {
+            let (mut stream, _) = stalled.accept().unwrap();
+            let mut size = [0; 4];
+            stream.read_exact(&mut size).unwrap();
+            let mut frame = vec![0; u32::from_be_bytes(size) as usize];
+            stream.read_exact(&mut frame).unwrap();
+            assert!(matches!(
+                serde_json::from_slice::<orbist_protocol::LocalRequest>(&frame).unwrap(),
+                orbist_protocol::LocalRequest::System1Hook { .. }
+            ));
+            stream
+        });
+        let out = invoke(dir, dir, "codex", "UserPromptSubmit", input.as_bytes());
+        assert_eq!(out, b"");
+        service.join().unwrap()
+    });
+    let mut held = held;
+    let mut rest = Vec::new();
+    held.read_to_end(&mut rest).unwrap();
+    assert!(
+        rest.is_empty(),
+        "the service never replied, so the hook must have abandoned the connection itself"
     );
-    assert!(start.elapsed() < std::time::Duration::from_secs(4));
 }
 
 #[cfg(unix)]

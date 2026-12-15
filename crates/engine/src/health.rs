@@ -80,6 +80,7 @@ pub struct History {
     pub disconnected: bool,
     pub drained: bool,
     pub ceiling: Option<u32>,
+    #[serde(skip_deserializing)]
     pub power: Power,
     pub power_revision: u64,
     #[serde(skip_deserializing)]
@@ -142,6 +143,13 @@ impl<'a> Device<'a> {
     }
     pub fn history(&self, db: &impl Durable, now: u64) -> Result<History, ReplicaError> {
         let mut state: History = journal::read(db, &self.key())?.unwrap_or_default();
+        for record in &mut state.outcomes {
+            if matches!(record.attempt.action, Action::Sleep | Action::Wake)
+                && record.outcome == Outcome::Pending
+            {
+                record.outcome = Outcome::Deferred(Reason::Unsupported);
+            }
+        }
         state.stale = state.disconnected
             || state
                 .last_contact()
@@ -188,75 +196,6 @@ impl<'a> Device<'a> {
         check: impl FnOnce() -> Activity,
         apply: impl FnOnce() -> Outcome,
     ) -> Result<Outcome, ReplicaError> {
-        self.execute(db, attempt, now, None, check, apply)
-    }
-
-    pub fn set_power(
-        &self,
-        db: &mut impl Durable,
-        expected: u64,
-        power: Power,
-    ) -> Result<bool, ReplicaError> {
-        let mut state = self.history(db, 0)?;
-        if expected != state.power_revision
-            || expected == u64::MAX
-            || power
-                .hours
-                .is_some_and(|(a, b)| a >= 24 || b > 24 || a == b)
-        {
-            return Ok(false);
-        }
-        state.power = power;
-        state.power_revision += 1;
-        self.save(db, &state)?;
-        Ok(true)
-    }
-
-    pub fn power_action(
-        &self,
-        db: &mut impl Durable,
-        command: PowerCommand,
-        mut check: impl FnMut() -> PowerCheck,
-        checkpoint: impl FnOnce() -> bool,
-        apply: impl FnOnce() -> Outcome,
-    ) -> Result<Outcome, ReplicaError> {
-        let PowerCommand {
-            attempt,
-            revision,
-            now,
-        } = command;
-        let state = self.history(db, now)?;
-        self.execute(
-            db,
-            attempt,
-            now,
-            Some(revision),
-            || Activity::Idle,
-            || {
-                let verify = |snapshot: PowerCheck| state.power.verify(attempt.action, snapshot);
-                if let Err(reason) = verify(check()) {
-                    return Outcome::Deferred(reason);
-                }
-                if attempt.action == Action::Sleep && !checkpoint() {
-                    return Outcome::Deferred(Reason::Checkpoint);
-                }
-                if let Err(reason) = verify(check()) {
-                    return Outcome::Deferred(reason);
-                }
-                apply()
-            },
-        )
-    }
-
-    fn execute(
-        &self,
-        db: &mut impl Durable,
-        attempt: Attempt,
-        now: u64,
-        power: Option<u64>,
-        check: impl FnOnce() -> Activity,
-        apply: impl FnOnce() -> Outcome,
-    ) -> Result<Outcome, ReplicaError> {
         let mut state = self.history(db, now)?;
         if let Some(previous) = state.outcomes.iter().find(|o| o.attempt.id == attempt.id) {
             return Ok(if previous.attempt == attempt {
@@ -273,12 +212,7 @@ impl<'a> Device<'a> {
             return Ok(Outcome::Deferred(Reason::Conflict));
         }
         let reason = match attempt.action {
-            Action::Wake | Action::Sleep if power.is_none() => Some(Reason::Unsupported),
-            _ if power.is_some_and(|revision| revision != state.power_revision) => {
-                Some(Reason::Conflict)
-            }
-            Action::Wake => None,
-            _ if power.is_some() && attempt.action != Action::Sleep => Some(Reason::Unsupported),
+            Action::Wake | Action::Sleep => Some(Reason::Unsupported),
             _ if state.stale => Some(Reason::Stale),
             Action::Drain | Action::LimitConcurrency(_) => None,
             _ => state.recommendation(),
@@ -391,55 +325,6 @@ pub struct Power {
     pub hours: Option<(u8, u8)>,
 }
 
-#[derive(Clone, Copy)]
-pub struct PowerCommand {
-    pub attempt: Attempt,
-    pub revision: u64,
-    pub now: u64,
-}
-#[derive(Clone, Copy)]
-pub struct PowerCheck {
-    pub hour: u8,
-    pub supported: bool,
-    pub queued: bool,
-    pub activity: Activity,
-    pub safe_disconnect: bool,
-}
-impl Power {
-    fn verify(self, action: Action, check: PowerCheck) -> Result<(), Reason> {
-        if !check.supported {
-            return Err(Reason::Unsupported);
-        }
-        if !(match action {
-            Action::Wake => self.wake,
-            Action::Sleep => self.sleep,
-            _ => false,
-        }) {
-            return Err(Reason::Disabled);
-        }
-        let hour = check.hour;
-        if hour >= 24
-            || self.hours.is_some_and(|(a, b)| {
-                if a < b {
-                    hour < a || hour >= b
-                } else {
-                    hour < a && hour >= b
-                }
-            })
-        {
-            return Err(Reason::OutsideHours);
-        }
-        if action == Action::Wake {
-            if !check.queued {
-                return Err(Reason::NoWork);
-            }
-        } else if !check.safe_disconnect || check.queued || check.activity != Activity::Idle {
-            return Err(Reason::Busy);
-        }
-        Ok(())
-    }
-}
-
 pub struct Usage {
     pub service: Vec<orbist_cloud::Usage>,
     pub provider: crate::execution::Standing,
@@ -491,7 +376,6 @@ pub fn project(
     device: orbist_protocol::cloud::Id,
     history: &History,
 ) -> orbist_protocol::cloud::HealthView {
-    let (start_hour, end_hour) = history.power.hours.unwrap_or_default();
     let mut host = orbist_protocol::cloud::HealthView {
         device,
         last_contact: history.last_contact(),
@@ -503,10 +387,7 @@ pub fn project(
         ),
         policy: orbist_protocol::cloud::PowerChange {
             device,
-            wake: history.power.wake,
-            sleep: history.power.sleep,
-            start_hour,
-            end_hour,
+            ..orbist_protocol::cloud::PowerChange::default()
         },
         ..orbist_protocol::cloud::HealthView::default()
     };

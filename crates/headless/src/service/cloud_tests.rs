@@ -320,23 +320,17 @@ async fn health_is_scoped_to_live_membership() {
         .find(|(_, name)| **name == worker.0)
         .unwrap()
         .0;
-    let power = PowerChange {
-        device: id,
-        wake: true,
-        sleep: false,
-        start_hour: 9,
-        end_hour: 18,
-    };
-    let request = LocalRequest::SetPower(Change::new(&view, power.clone())).keyed("power".into());
-    let LocalReply::Health(target) = call(&mut home, &mut service, request.clone()) else {
-        panic!()
-    };
-    assert_eq!(target.policy, power);
-    assert!(
-        !service.views().borrow().cloud.as_ref().unwrap().health[0]
-            .policy
-            .wake
-    );
+    let request = LocalRequest::Maintain(Change::new(
+        &view,
+        MaintenanceRequest {
+            device: id,
+            action: Action::LimitConcurrency(1),
+        },
+    ))
+    .keyed("limit".into());
+    let reply = call(&mut home, &mut service, request.clone());
+    assert!(matches!(reply, LocalReply::Maintenance(_)));
+    assert_eq!(call(&mut home, &mut service, request.clone()), reply);
     home.revoke(&worker).unwrap();
     denied(&call(
         &mut home,
@@ -606,26 +600,72 @@ fn health_is_sampled_from_the_host_and_reclaim_removes_only_owned_caches() {
 }
 
 #[test]
-fn power_actions_stay_disabled_until_the_user_consents() {
+fn retired_power_controls_are_rejected_across_restart() {
     let folder = tempfile::tempdir().unwrap();
     let (mut home, mut service) = sensed(folder.path());
-    call(
-        &mut home,
-        &mut service,
-        LocalRequest::DeviceHealth(Id::default()),
-    );
     let view = service.views().borrow().cloud.clone().unwrap();
-    let request = MaintenanceRequest {
-        device: Id::default(),
-        action: Action::Sleep,
+    let device = Id::default();
+    let policy = PowerChange {
+        device,
+        wake: true,
+        sleep: true,
+        start_hour: 9,
+        end_hour: 18,
     };
-    let LocalReply::Maintenance(decision) = call(
+    let enable = LocalRequest::SetPower(Change::new(&view, policy.clone()));
+    denied(&call(
         &mut home,
         &mut service,
-        LocalRequest::Maintain(Change::new(&view, request)).keyed("sleep".into()),
-    ) else {
+        enable.clone().keyed("new".into()),
+    ));
+    let mut controls = vec![(
+        enable,
+        LocalReply::Health(HealthView {
+            policy,
+            ..HealthView::default()
+        }),
+    )];
+    for action in [Action::Sleep, Action::Wake] {
+        controls.push((
+            LocalRequest::Maintain(Change::new(&view, MaintenanceRequest { device, action })),
+            LocalReply::Maintenance(Decision {
+                applied: true,
+                reason: "Applied".into(),
+                reclaimed: 0,
+            }),
+        ));
+    }
+    for (id, (request, reply)) in controls.iter().enumerate() {
+        use sha2::{Digest, Sha256};
+        let digest: [u8; 32] = Sha256::digest(serde_json::to_vec(request).unwrap()).into();
+        home.commit_with(
+            None,
+            &[orbist_store::Change::Put(orbist_store::Record {
+                scope: orbist_store::Scope::Engine,
+                key: format!("personal-cloud/owner/{id}"),
+                updated_at: view.revision,
+                value: serde_json::json!([digest, reply]),
+            })],
+        )
+        .unwrap();
+    }
+    drop((home, service));
+    let (mut home, mut service) = sensed(folder.path());
+    for (id, (request, _)) in controls.into_iter().enumerate() {
+        denied(&call(
+            &mut home,
+            &mut service,
+            request.keyed(id.to_string()),
+        ));
+    }
+    let LocalReply::Health(health) =
+        call(&mut home, &mut service, LocalRequest::DeviceHealth(device))
+    else {
         panic!()
     };
-    assert!(!decision.applied);
-    assert_eq!(decision.reason, "Deferred(Unsupported)");
+    assert_eq!(health.policy, PowerChange::default());
+    assert_eq!(
+        service.views().borrow().cloud.as_ref().unwrap().revision,
+        view.revision
+    );
 }

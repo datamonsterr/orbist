@@ -83,6 +83,15 @@ class ReportTests(unittest.TestCase):
         plan = build_report_plan(self.round_data, repo="datamonsterr/orbist")
         self.assertEqual(plan["findings"], [])
 
+    def test_explicit_product_finding_survives_infra_journey(self) -> None:
+        bug = self.round_data["findings"][0]
+        self.round_data["journeys"] = [{"id": bug["journey_id"], "failure_class": "infra"}]
+        product = dict(bug, failure_class="product", title="GLIBC loader error on install")
+        self.round_data["findings"] = [bug, product]
+        plan = build_report_plan(self.round_data, repo="datamonsterr/orbist")
+        self.assertEqual(len(plan["findings"]), 1)
+        self.assertEqual(plan["findings"][0]["fingerprint"], compute_fingerprint(product))
+
     def test_setup_failure_does_not_hide_product_failure_in_another_tier(self) -> None:
         bug = self.round_data["findings"][0]
         self.round_data["journeys"].append(

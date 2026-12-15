@@ -433,6 +433,7 @@ fn search(cluster: fn() -> Cluster, successor: bool, bounds: Bounds) {
         .join();
     println!("exhaustive states {}", exhaustive.unique_state_count());
     let mut found = vec![("exhaustive", exhaustive.discoveries())];
+    drop(exhaustive);
     for seed in 0..bounds.seeds {
         let random = cluster()
             .checker()
@@ -514,15 +515,26 @@ fn equal_generation_claimants_keep_the_safety_properties() {
 
 #[test]
 #[ignore = "runs in its own CI job"]
-fn extended_bounds_keep_the_safety_properties() {
-    for shape in [
-        three_data_voters,
-        two_data_voters_and_a_witness,
-        two_machines,
-        equal_generation_claimants,
-    ] {
-        search(shape, true, EXTENDED);
-    }
+fn extended_bounds_keep_the_safety_properties_for_three_data_voters() {
+    search(three_data_voters, true, EXTENDED);
+}
+
+#[test]
+#[ignore = "runs in its own CI job"]
+fn extended_bounds_keep_the_safety_properties_for_two_data_voters_and_a_witness() {
+    search(two_data_voters_and_a_witness, true, EXTENDED);
+}
+
+#[test]
+#[ignore = "runs in its own CI job"]
+fn extended_bounds_keep_the_safety_properties_for_two_machines() {
+    search(two_machines, true, EXTENDED);
+}
+
+#[test]
+#[ignore = "runs in its own CI job"]
+fn extended_bounds_keep_the_safety_properties_for_equal_generation_claimants() {
+    search(equal_generation_claimants, true, EXTENDED);
 }
 
 fn step(cluster: &Cluster, world: &World, step: Step) -> World {

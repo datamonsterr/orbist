@@ -261,3 +261,46 @@ async fn recover_system_effect() -> Result<(), Box<dyn std::error::Error>> {
     assert_eq!(sim.history("home", Record::Consumed)?, ["install"]);
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn isolate_conflicted_setting_on_reconnect() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("phone", Role::Phone), ("worker", Role::Worker)]).await?;
+    sim.act("home", Action::Configure("tool", "v1"))?;
+    sim.sync("worker").await?;
+    sim.partition("home", "worker");
+    sim.act("home", Action::Configure("tool", "v2"))?;
+    sim.act("phone", Action::Configure("tool", "v3"))?;
+    sim.act("home", Action::Configure("skill", "audit"))?;
+    sim.kill("home");
+    sim.restart("home");
+    sim.heal("home", "worker");
+    sim.sync("worker").await?;
+    assert_eq!(sim.history("worker", Record::Applied("skill"))?, ["audit"]);
+    assert_eq!(sim.history("worker", Record::Applied("tool"))?, ["v1"]);
+    assert_eq!(
+        sim.history("phone", Record::Conflict("tool"))?,
+        ["v2", "v3"]
+    );
+    sim.act("phone", Action::Resolve("tool", "v2"))?;
+    sim.sync("worker").await?;
+    assert_eq!(sim.history("worker", Record::Applied("tool"))?, ["v2"]);
+    assert_eq!(sim.history("home", Record::Pending)?, Vec::<String>::new());
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending N03-E48"]
+async fn fence_revoked_apply() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("worker", Role::Worker)]).await?;
+    sim.act("home", Action::Configure("tool", "v1"))?;
+    sim.sync("worker").await?;
+    sim.act("worker", Action::Fault("delay apply"))?;
+    sim.act("home", Action::Configure("tool", "v2"))?;
+    sim.sync("worker").await?;
+    assert_eq!(sim.history("home", Record::Pending)?, ["tool:v2"]);
+    sim.remove("worker")?;
+    sim.act("worker", Action::Apply("v2"))?;
+    assert_eq!(sim.history("home", Record::Applied("tool"))?, ["v1"]);
+    assert_eq!(sim.history("home", Record::Pending)?, ["tool:v2"]);
+    Ok(())
+}

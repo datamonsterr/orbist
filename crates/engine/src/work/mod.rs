@@ -102,8 +102,8 @@ pub use projects::{
 pub use questions::{ReplyError, block, blocked, reply, resumed};
 pub(crate) use registry::owns_folder;
 pub use registry::{
-    RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, local_folder, register, repository_identity,
-    registered, removal_scope, remove_project, run_git, select_repository,
+    RegistryError, RemovalScope, cancel_setup, finish_setup, git_target, local_folder, register,
+    registered, removal_scope, remove_project, repository_identity, run_git, select_repository,
 };
 pub use resources::{
     Entry, Kind, Recalled, Skill, Source, enable_collection, home_instructions, recall_entries,

@@ -238,7 +238,10 @@ pub fn run_git(
 pub fn repository_identity(directory: &Path) -> std::io::Result<String> {
     use sha2::{Digest, Sha256};
     let invalid = || std::io::Error::other("Select a Git checkout with a complete initial commit.");
-    let metadata = directory.join(".git").symlink_metadata().map_err(|_| invalid())?;
+    let metadata = directory
+        .join(".git")
+        .symlink_metadata()
+        .map_err(|_| invalid())?;
     if !(metadata.is_dir() || metadata.is_file()) {
         return Err(invalid());
     }
@@ -250,11 +253,21 @@ pub fn repository_identity(directory: &Path) -> std::io::Result<String> {
         .env_remove("GIT_ALTERNATE_OBJECT_DIRECTORIES")
         .env("GIT_NO_LAZY_FETCH", "1")
         .env("GIT_TERMINAL_PROMPT", "0")
-        .args(["--no-replace-objects", "rev-list", "--max-parents=0", "HEAD"])
+        .args([
+            "--no-replace-objects",
+            "rev-list",
+            "--max-parents=0",
+            "HEAD",
+        ])
         .output()?;
     let roots = std::str::from_utf8(&output.stdout).map_err(|_| invalid())?;
     let mut ids: Vec<_> = roots.lines().collect();
-    if !output.status.success() || ids.is_empty() || ids.iter().any(|id| !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit())) {
+    if !output.status.success()
+        || ids.is_empty()
+        || ids
+            .iter()
+            .any(|id| !matches!(id.len(), 40 | 64) || !id.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
         return Err(invalid());
     }
     ids.sort_unstable();

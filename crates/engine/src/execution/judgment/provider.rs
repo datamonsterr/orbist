@@ -15,8 +15,8 @@ use orbist_policy::Operation;
 use orbist_protocol::PeerIdentity;
 use orbist_routing::routes::{Mode, Outcome, Route};
 use orbist_system1::{
-    Answer, Attempt, Candidate, Config, Failure, Provider, Question, Slot, Spend, Target, Tier,
-    cheapest, decide, shortlist,
+    Answer, Attempt, AttemptContext, Candidate, Config, Failure, Provider, Question, Slot, Spend,
+    Target, Tier, cheapest, decide, shortlist,
 };
 use secrecy::{ExposeSecret, SecretString};
 use serde::Serialize;
@@ -268,6 +268,7 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
                 chain: self,
                 sent: &sent,
                 attempted: Vec::new(),
+                selected: None,
             },
             question,
             &mut || remaining(),
@@ -322,6 +323,10 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
 }
 
 impl<J: Durable, A: Authority> Judge for Chain<'_, J, A> {
+    fn session(&self) -> Option<&str> {
+        Some(&self.context.session)
+    }
+
     fn legacy_worker_judgment(&self) -> bool {
         false
     }
@@ -365,6 +370,7 @@ struct Round<'a, 'b, J, A> {
     chain: &'a mut Chain<'b, J, A>,
     sent: &'a Cell<Option<Transmission<'b>>>,
     attempted: Vec<&'b Binding>,
+    selected: Option<&'b Binding>,
 }
 
 fn refused(error: &Refused) -> Failure {
@@ -429,6 +435,7 @@ impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
         });
         if target != Target::CheapestSlotted {
             let binding = available.next().ok_or(Failure::Unavailable)?;
+            self.selected = Some(binding);
             self.attempted.push(binding);
             return self.prepare(binding, q);
         }
@@ -440,9 +447,16 @@ impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
                 .position(|s| s == slot)
                 .ok_or(Failure::Unavailable)?;
             slots.swap_remove(index);
-            match self.prepare(candidates.swap_remove(index), q) {
-                Err(Failure::Denied | Failure::MissingKey | Failure::Unavailable) => {}
-                result => return result,
+            let binding = candidates.swap_remove(index);
+            match self.prepare(binding, q) {
+                Err(failure @ (Failure::Denied | Failure::MissingKey | Failure::Unavailable)) => {
+                    orbist_trace::event!("system1.slot_skipped", "session": self.chain.context.session,
+                        "provider": target, "model": binding.model, "slot": binding.slot.id, "failure": failure);
+                }
+                result => {
+                    self.selected = Some(binding);
+                    return result;
+                }
             }
         }
         Err(Failure::Unavailable)
@@ -513,7 +527,16 @@ impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
 }
 
 impl<J: Durable, A: Authority> Provider for Round<'_, '_, J, A> {
+    fn attempt_context(&self) -> AttemptContext<'_> {
+        AttemptContext {
+            session: Some(&self.chain.context.session),
+            model: self.selected.map(|b| b.model.as_str()),
+            slot: self.selected.map(|b| b.slot.id.as_str()),
+        }
+    }
+
     fn ask(&mut self, target: Target, question: &Question, remaining_ms: u32) -> Attempt {
+        self.selected = None;
         let mut usage = Spend::default();
         let result = self.send(target, question, remaining_ms, &mut usage);
         Attempt {
@@ -561,6 +584,7 @@ impl<'a> TierPlan<'a> {
             let subject =
                 serde_json::to_string(&("tier", self.subject, self.complexity, self.family))?;
             let Some(id) = judge(journal, small, &subject, self.policy_revision, &ids)? else {
+                orbist_trace::event!("model.route_blocked", "session": small.session(), "tier": self.complexity, "reason": "no_eligible_models");
                 return Ok(None);
             };
             let Some(chosen) = candidates.iter().find(|c| c.id == id) else {
@@ -573,13 +597,15 @@ impl<'a> TierPlan<'a> {
                 comparison = Some(suggested);
             }
         }
-        Ok(
-            (candidates.iter().any(|c| c.id == executes.model) && eligible(executes)).then_some(
-                Outcome {
-                    executes,
-                    comparison,
-                },
-            ),
-        )
+        let candidate = candidates.iter().find(|c| c.id == executes.model);
+        let allowed = candidate.is_some() && eligible(executes);
+        orbist_trace::event!("model.route", "session": small.session(), "mode": format!("{:?}", self.mode),
+            "pinned": self.pin.is_some(), "requested_tier": self.complexity,
+            "tier": candidate.map(|c| c.tier), "model": executes.model, "slot": executes.account,
+            "preview": comparison.map(|r| r.model), "allowed": allowed);
+        Ok(allowed.then_some(Outcome {
+            executes,
+            comparison,
+        }))
     }
 }

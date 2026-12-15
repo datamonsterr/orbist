@@ -910,6 +910,35 @@ pub fn route(
     stations: &[Station<'_>],
     small: &mut dyn Judge,
 ) -> Result<Routed, Blocked> {
+    select_machine(journal, home, launch, stations, small).inspect_err(|blocked| {
+        let reason = match blocked {
+            Blocked::Running => return,
+            Blocked::Held(reason) => held(*reason),
+            Blocked::Distrusted(doubt) => doubt.reason(),
+            Blocked::Withdrawn(reason) => reason.reason(),
+            Blocked::Refused(_) => "refused",
+            Blocked::Unplaced(_) => "unplaced",
+            Blocked::Yielding => "higher priority",
+            Blocked::MachineGone => "machine unavailable",
+            Blocked::ModelGone | Blocked::Model(_) => "model unavailable",
+            Blocked::LeaseElsewhere => "login held elsewhere",
+            Blocked::OutOfScope => "account out of scope",
+            Blocked::Exhausted => "capacity exhausted",
+            Blocked::OverBudget => "over budget",
+            Blocked::Shortage => "quota shortfall",
+            Blocked::Journal(_) => "journal",
+        };
+        orbist_trace::event!("machine.blocked", "task": launch.task, "reason": reason);
+    })
+}
+
+fn select_machine(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    launch: &Launch<'_>,
+    stations: &[Station<'_>],
+    small: &mut dyn Judge,
+) -> Result<Routed, Blocked> {
     if routed(journal, launch.task)?.is_some_and(|held| !held.released) {
         return Err(Blocked::Running);
     }
@@ -988,6 +1017,14 @@ fn decide(
         None | Some(Err(SlotError::Unselected)) => None,
         Some(chosen) => Some(chosen?),
     };
+    if orbist_trace::enabled()
+        && let Some(offer) = offers.iter().find(|offer| offer.id == pick.id)
+    {
+        orbist_trace::event!("machine.selected", "task": launch.task, "machine": pick.id,
+            "pinned": launch.pinned.is_some(), "offers": offers.len(), "leaders": ids.len(),
+            "quality": offer.quality, "cost": offer.cost, "reuse_session": pick.reuse_session,
+            "local_files": offer.local_files, "slot": account, "model": model.as_ref().map(|m| &m.name));
+    }
     Ok(Routed {
         machine: pick.id.to_owned(),
         borrowed: eligible

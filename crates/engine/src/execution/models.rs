@@ -83,6 +83,7 @@ pub fn select_model(
 ) -> Result<(), SlotError> {
     let listing: Vec<Model> = journal::read(journal, &listing_key(harness))?.unwrap_or_default();
     if !listing.contains(model) {
+        orbist_trace::event!("model.unlisted", "slot": slot, "harness": harness, "model": model.name);
         return Err(SlotError::Unlisted);
     }
     let chosen = Slot {
@@ -91,7 +92,9 @@ pub fn select_model(
         model: model.clone(),
         vanished: false,
     };
-    Ok(journal.record(&[journal::put(slot_key(slot), &chosen)?])?)
+    journal.record(&[journal::put(slot_key(slot), &chosen)?])?;
+    orbist_trace::event!("model.selected", "slot": slot, "harness": harness, "model": model.name);
+    Ok(())
 }
 
 pub fn launch_model(journal: &impl Durable, slot: &str) -> Result<Model, SlotError> {

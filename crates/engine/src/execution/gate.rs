@@ -309,7 +309,42 @@ pub fn queued(journal: &impl Durable) -> Result<Vec<String>, ReplicaError> {
     Ok(queued)
 }
 
+fn trace_refusal(request: &Request<'_>, stage: &str, error: &Refused) {
+    let reason = match error {
+        Refused::Denied => "denied",
+        Refused::Unverifiable => "unverifiable",
+        Refused::Pin => "pin",
+        Refused::Stale => "stale",
+        Refused::Consent(_) => "consent",
+        Refused::Custody(_) => "custody",
+        Refused::Order(OrderError::Unknown) => "missing_approval",
+        Refused::Order(OrderError::Revoked) => "revoked",
+        Refused::Order(OrderError::Expired) => "expired",
+        Refused::Order(OrderError::Spent) => "spent",
+        Refused::Order(OrderError::OutOfScope) => "out_of_scope",
+        Refused::Order(OrderError::Durability(_)) | Refused::Journal(_) => "journal",
+        Refused::Effect(_) => "effect",
+    };
+    orbist_trace::event!("gate.refused", "task": request.operation.task, "stage": stage,
+        "reason": reason, "consent": if let Refused::Consent(c) = error { Some(c) } else { None });
+}
+
 pub(super) fn check_disclosure(
+    journal: &impl Durable,
+    home: &impl Authority,
+    request: &Request<'_>,
+    sent: bool,
+) -> Result<(), Refused> {
+    disclosure(journal, home, request, sent).inspect_err(|error| {
+        trace_refusal(
+            request,
+            if sent { "after_send" } else { "before_send" },
+            error,
+        );
+    })
+}
+
+fn disclosure(
     journal: &impl Durable,
     home: &impl Authority,
     request: &Request<'_>,
@@ -326,6 +361,14 @@ pub(super) fn check_disclosure(
 }
 
 pub fn commit(
+    journal: &mut impl Durable,
+    home: &impl Authority,
+    request: &Request<'_>,
+) -> Result<Admission, Refused> {
+    admit(journal, home, request).inspect_err(|error| trace_refusal(request, "commit", error))
+}
+
+fn admit(
     journal: &mut impl Durable,
     home: &impl Authority,
     request: &Request<'_>,
@@ -385,6 +428,18 @@ pub fn perform(
 }
 
 pub fn redeem<'a>(
+    journal: &impl Durable,
+    request: &Request<'_>,
+    custodian: &'a mut Custodian,
+    home: &Coordinator,
+    task: &str,
+    handle: &Handle,
+) -> Result<&'a SecretString, Refused> {
+    redeem_secret(journal, request, custodian, home, task, handle)
+        .inspect_err(|error| trace_refusal(request, "redeem", error))
+}
+
+fn redeem_secret<'a>(
     journal: &impl Durable,
     request: &Request<'_>,
     custodian: &'a mut Custodian,

@@ -214,6 +214,7 @@ fn bound_identity_encrypted_retry_and_verified_move() {
         panic!()
     };
     assert_eq!(ident.locked, vec![Id::new(2).unwrap()]);
+    assert_eq!(current(&service).destinations, [local, docker]);
     denied(&call(
         &mut home,
         &mut service,
@@ -290,7 +291,7 @@ async fn health_is_scoped_to_live_membership() {
         device_name: "worker".into(),
         tailnet_id: home.identity().tailnet_id.clone(),
     };
-    let local = network.bind(home.identity().clone(), ([100, 64, 0, 1], 4100).into());
+    let local = network.bind(home.identity().clone(), ([127, 0, 0, 1], 0).into());
     let remote = network.bind(peer, ([100, 64, 0, 2], 4100).into());
     let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
     device.accept_offer(
@@ -351,10 +352,10 @@ fn scoped_inventory_forget_and_stop() {
         inv::ScanMode::Continuous,
         [inv::Scope::Resources].into(),
     ));
-    let adapter = SimulatedAdapter::new(
+    let mut adapter = SimulatedAdapter::new(
         Platform::Linux,
-        Default::default(),
-        Default::default(),
+        std::collections::BTreeMap::new(),
+        std::collections::BTreeMap::new(),
         vec![],
         RawResources {
             os: "linux".into(),
@@ -370,10 +371,19 @@ fn scoped_inventory_forget_and_stop() {
         LocalRequest::ScanMachine(Change::new(&current(&service), scan(ScanMode::Continuous)))
             .keyed("scan".into());
     denied(&call(&mut home, &mut service, start.clone()));
+    adapter.queue_change(inv::RawChange::ResourcesUpdated(RawResources {
+        os: "linux".into(),
+        arch: "x86_64".into(),
+        cpu_cores: 8,
+        memory_mb: 8192,
+        disk_free_mb: 120_000,
+    }));
     service.cloud.inventory = Some((scanner, Box::new(adapter)));
     let LocalReply::Inventory(inventory) = call(&mut home, &mut service, start) else {
         panic!()
     };
+    service.advance(&mut home);
+    assert_ne!(inventory.items, current(&service).inventory.items);
     let item = *inventory.items.keys().next().unwrap();
     let edit = LocalRequest::EditInventory(Change::new(
         &current(&service),
@@ -446,4 +456,33 @@ fn mobile_approval_and_replay_recheck_grants() {
         service.cloud.mobile.as_ref().unwrap().0.applied().count(),
         1
     );
+}
+
+#[test]
+fn resolve_only_reviewed_sync_policy() {
+    let folder = tempfile::tempdir().unwrap();
+    let (mut home, mut service) = open(folder.path());
+    let id = Id::default();
+    let view = service.views().borrow().cloud.clone().unwrap();
+    let policy = PolicyChange {
+        retention: 4,
+        ..PolicyChange::default()
+    };
+    let request = LocalRequest::ResolveSync(Change::new(
+        &view,
+        Resolution {
+            conflict: id,
+            choice: id,
+        },
+    ))
+    .keyed("resolve".into());
+    denied(&call(&mut home, &mut service, request.clone()));
+    service
+        .cloud
+        .conflicts
+        .insert(id, (view.revision, [(id, policy.clone())].into()));
+    let LocalReply::Sync(sync) = call(&mut home, &mut service, request) else {
+        panic!()
+    };
+    assert_eq!(sync.policy, policy);
 }

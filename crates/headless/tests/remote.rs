@@ -115,7 +115,7 @@ fn another_computer_uses_a_home_with_the_role_it_was_given() {
 
 #[test]
 fn only_the_current_desktop_request_can_be_granted() {
-    let dir = scratch("remote-request");
+    let dir = scratch("grant");
     let bin = agent(&dir, "");
     let home = dir.join("home");
     let other = dir.join("desk");

@@ -172,7 +172,7 @@ pub(crate) async fn run(
     }
 }
 
-fn actions(service_prefix: &[&str], directory: &Path) -> Result<ToolServer, RunError> {
+pub(crate) fn actions(service_prefix: &[&str], directory: &Path) -> Result<ToolServer, RunError> {
     let mut arguments: Vec<String> = service_prefix.iter().map(ToString::to_string).collect();
     arguments.extend([
         "mcp".to_owned(),

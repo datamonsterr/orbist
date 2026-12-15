@@ -12,7 +12,7 @@ use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use orbist_store::Store;
 use tokio::sync::mpsc;
 
-use crate::{local, service::Service};
+use crate::{local, run, service::Service};
 
 type Job = Box<dyn FnOnce(&mut Coordinator) + Send>;
 
@@ -35,8 +35,10 @@ async fn serve(
     let store = Store::open(&directory.join("orbist.redb")).map_err(io::Error::other)?;
     let address = SocketAddr::from(([127, 0, 0, 1], 0));
     let mut home = Coordinator::restore(identity, address, store).map_err(io::Error::other)?;
+    let actions = run::actions(&[], &directory).map_err(io::Error::other)?;
     let (mut service, mut reports) =
-        Service::start(&mut home, directory.clone(), programs).map_err(io::Error::other)?;
+        Service::start(&mut home, directory.clone(), programs, actions)
+            .map_err(io::Error::other)?;
     let mut calls = local::listen(&directory, service.views())?;
     ready.send(()).ok();
     loop {

@@ -115,16 +115,19 @@ if (( ! quick )); then
 fi
 
 summary+=("$failed of ${#summary[@]} checks failed.")
+if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
+    {
+        printf '### Repository checks\n\n'
+        printf '    %s\n' "${summary[@]}"
+    } >> "$GITHUB_STEP_SUMMARY" || {
+        printf 'Failed to record repository check summary.\n' >&2
+        exit 1
+    }
+fi
 if (( quick )); then
     printf '\nQuick check summary (Clippy and workspace tests skipped)\n'
 else
     printf '\nCheck summary\n'
 fi
 printf '%s\n' "${summary[@]}"
-if [[ -n ${GITHUB_STEP_SUMMARY:-} ]]; then
-    {
-        printf '### Repository checks\n\n'
-        printf '    %s\n' "${summary[@]}"
-    } >> "$GITHUB_STEP_SUMMARY"
-fi
 (( failed == 0 ))

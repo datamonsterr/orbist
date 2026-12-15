@@ -1,5 +1,6 @@
 mod context;
 pub mod desktop;
+pub mod diagnostics;
 pub mod execution;
 mod journal;
 pub mod work;

@@ -128,7 +128,7 @@ fn migrate(path: &Path, from: u64, migrations: &[Migration]) -> Result<(), Store
     transaction.commit().map_err(StoreError::database)
 }
 
-fn publish(staging: &Path, path: &Path) -> Result<(), StoreError> {
+pub(crate) fn publish(staging: &Path, path: &Path) -> Result<(), StoreError> {
     File::options().write(true).open(staging)?.sync_all()?;
     fs::rename(staging, path)?;
     #[cfg(unix)]

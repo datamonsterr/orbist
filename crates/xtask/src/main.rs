@@ -25,8 +25,14 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &[OsString]) -> Result<bool, String> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../..")
+    let (root, args) = match args {
+        [flag, path, args @ ..] if flag == "--root" => (Path::new(path), args),
+        _ => (
+            Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/../..")),
+            args,
+        ),
+    };
+    let root = root
         .canonicalize()
         .map_err(|error| format!("Cannot resolve the workspace root: {error}"))?;
     match args {
@@ -45,7 +51,7 @@ fn run(args: &[OsString]) -> Result<bool, String> {
         [command] if command == "reuse" => reuse::check(&root, &root),
         [command, checkout] if command == "reuse" => reuse::check(&root, Path::new(checkout)),
         _ => Err(
-            "Usage: cargo xtask no-comments | scenarios [--require-all | --no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary | reuse [checkout]"
+            "Usage: cargo xtask [--root checkout] no-comments | scenarios [--require-all | --no-pending] | engine-plan | snapshot [STATE ...] | verdicts | release-boundary | reuse [checkout]"
                 .to_owned(),
         ),
     }

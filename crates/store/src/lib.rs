@@ -1,3 +1,4 @@
+mod corpus;
 mod migration;
 mod records;
 
@@ -7,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use corpus::{Corpus, DiagnosticEvent, EventKind};
 pub use records::{Change, Export, Record, Scope};
 use redb::{Database, ReadableDatabase};
 
@@ -18,18 +20,22 @@ const MIGRATIONS: &[Migration] = &[];
 pub enum StoreError {
     #[error("the store is in use by another process")]
     Locked,
-    #[error("store schema {found} is newer than the supported schema {supported}")]
+    #[error(
+        "store schema {found} is newer than the supported schema {supported}. Open with a compatible Orbist version"
+    )]
     Newer { found: u64, supported: u64 },
     #[error("migration from schema {from} to {to} failed and can be retried: {reason}")]
     Migration { from: u64, to: u64, reason: String },
     #[error("destructive action was not confirmed")]
     Unconfirmed,
-    #[error("the store is damaged: {0}")]
+    #[error("the store is damaged: {0}. Check a known-good backup")]
     Damaged(String),
-    #[error(transparent)]
+    #[error("store I/O error: {0}. Check disk space, quotas and permissions before retrying")]
     Io(#[from] io::Error),
-    #[error(transparent)]
-    Database(Box<redb::Error>),
+    #[error(
+        "store database error: {0}. Check disk space and permissions or recover from a known-good backup"
+    )]
+    Database(#[source] Box<redb::Error>),
 }
 
 impl StoreError {
@@ -39,8 +45,9 @@ impl StoreError {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Confirmation {
-    Confirmed,
+pub enum Confirmation<'a> {
+    Reset(&'a [Scope]),
+    Retain(Scope, u64),
     Missing,
 }
 
@@ -108,7 +115,15 @@ impl Store {
         self.apply(&changes)
     }
 
-    pub fn retain(&self, scope: Scope, older_than: u64) -> Result<usize, StoreError> {
+    pub fn retain(
+        &self,
+        scope: Scope,
+        older_than: u64,
+        confirmation: Confirmation<'_>,
+    ) -> Result<usize, StoreError> {
+        if confirmation != Confirmation::Retain(scope, older_than) {
+            return Err(StoreError::Unconfirmed);
+        }
         let expired: Vec<Change> = self
             .records(scope)?
             .into_iter()
@@ -122,8 +137,12 @@ impl Store {
         Ok(expired.len())
     }
 
-    pub fn reset(&self, scopes: &[Scope], confirmation: Confirmation) -> Result<(), StoreError> {
-        if confirmation != Confirmation::Confirmed {
+    pub fn reset(
+        &self,
+        scopes: &[Scope],
+        confirmation: Confirmation<'_>,
+    ) -> Result<(), StoreError> {
+        if confirmation != Confirmation::Reset(scopes) {
             return Err(StoreError::Unconfirmed);
         }
         let mut changes = Vec::new();

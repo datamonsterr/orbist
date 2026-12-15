@@ -147,7 +147,18 @@ fn judge_fixture(fixture: &Fixture, content: &[u8], policy: &Policy) -> Vec<&'st
     ) {
         reasons.push("live capture or unknown capture kind");
     }
-    if carries_credential(&String::from_utf8_lossy(content)) {
+    let text = String::from_utf8_lossy(content);
+    if ["real_data", "realData", "session_content", "sessionContent"]
+        .iter()
+        .any(|key| {
+            text.split(&format!("\"{key}\""))
+                .skip(1)
+                .any(|rest| rest.trim_start().starts_with(':'))
+        })
+    {
+        reasons.push("real data or session content marker");
+    }
+    if carries_credential(&text) {
         reasons.push("credential or canary pattern");
     }
     reasons

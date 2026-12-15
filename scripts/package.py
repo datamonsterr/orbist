@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -111,6 +112,8 @@ def main():
             sub.add_argument("--arch", choices=ARCHES, required=True)
             sub.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+(?:-alpha\.[0-9]+)?", args.version):
+        parser.error("expected version vX.Y.Z or vX.Y.Z-alpha.N")
     args.run(args)
 
 

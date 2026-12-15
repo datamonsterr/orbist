@@ -57,6 +57,9 @@ pub fn use_tool(
     service: &mut impl ExternalService,
     call: &ToolCall<'_>,
 ) -> Result<String, ToolError> {
+    if call.tool.trim().is_empty() || call.tool == "code.run" {
+        return Err(ToolError::Ungranted);
+    }
     if journal::read::<bool>(journal, &revoked_key(call.task))?.unwrap_or_default() {
         return Err(ToolError::Revoked);
     }

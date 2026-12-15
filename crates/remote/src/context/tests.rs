@@ -98,3 +98,129 @@ fn describe_stop_words_multi_tier_and_availability() {
         assert_eq!(catalog.schema(path), None);
     }
 }
+
+#[test]
+fn bounded_schema_sanitizes_metadata_and_rejects_unsafe_or_oversized_schemas() {
+    let clean_schema = json!({
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "$comment": "internal secret note",
+        "$id": "https://internal.local/tool",
+        "_meta": { "token": "leaked-token" },
+        "type": "object",
+        "properties": {
+            "_meta": { "type": "string" },
+            "query": { "type": "string", "$comment": "strip me" }
+        },
+        "required": ["query"]
+    });
+    let external_ref_schema = json!({
+        "type": "object",
+        "properties": {
+            "bad": { "$ref": "file:///etc/passwd" }
+        }
+    });
+    let oversized_schema = json!({
+        "type": "object",
+        "description": "x".repeat(512)
+    });
+    let entries = [
+        CatalogEntry {
+            path: "docs.search".to_owned(),
+            summary: "Search docs".to_owned(),
+            input_schema: clean_schema,
+        },
+        CatalogEntry {
+            path: "bad.ref".to_owned(),
+            summary: "External ref".to_owned(),
+            input_schema: external_ref_schema,
+        },
+        CatalogEntry {
+            path: "huge.tool".to_owned(),
+            summary: "Oversized schema".to_owned(),
+            input_schema: oversized_schema,
+        },
+        CatalogEntry {
+            path: "secret.tool".to_owned(),
+            summary: "Unauthorized secret tool".to_owned(),
+            input_schema: json!({"type": "object", "properties": {"key": {"type": "string"}}}),
+        },
+    ];
+    let tools: Vec<Tool<'_>> = entries.iter().map(CatalogEntry::as_tool).collect();
+    let catalog = Catalog {
+        tools: &tools,
+        authorized: &|path| path != "secret.tool",
+    };
+
+    let sanitized = catalog.bounded_schema("docs.search", MAX_SCHEMA_BYTES);
+    let expected = json!({
+        "properties": {
+            "_meta": { "type": "string" },
+            "query": { "type": "string" }
+        },
+        "required": ["query"],
+        "type": "object"
+    });
+    assert_eq!(sanitized, Ok(Some(expected)));
+
+    assert!(matches!(
+        catalog.bounded_schema("bad.ref", MAX_SCHEMA_BYTES),
+        Err(SchemaError::ExternalRef(_))
+    ));
+    assert_eq!(
+        catalog.bounded_schema("huge.tool", 128),
+        Err(SchemaError::ByteBudget { max_bytes: 128 })
+    );
+    assert_eq!(
+        catalog.bounded_schema("secret.tool", MAX_SCHEMA_BYTES),
+        Ok(None)
+    );
+    assert_eq!(
+        catalog.bounded_schema("missing.tool", MAX_SCHEMA_BYTES),
+        Ok(None)
+    );
+    assert_eq!(
+        sanitize_schema(&json!("not-an-object"), 128),
+        Err(SchemaError::InvalidRoot)
+    );
+}
+
+#[test]
+fn discover_bounded_caps_bytes_and_limit_without_leaking_unauthorized_tools() {
+    let schema = json!({"type": "object"});
+    let entries = [
+        CatalogEntry {
+            path: "alpha.read".to_owned(),
+            summary: "Read alpha records".to_owned(),
+            input_schema: schema.clone(),
+        },
+        CatalogEntry {
+            path: "beta.read".to_owned(),
+            summary: "Read beta records".to_owned(),
+            input_schema: schema.clone(),
+        },
+        CatalogEntry {
+            path: "gamma.read".to_owned(),
+            summary: "Read gamma records".to_owned(),
+            input_schema: schema.clone(),
+        },
+        CatalogEntry {
+            path: "secret.read".to_owned(),
+            summary: "Read secret records".to_owned(),
+            input_schema: schema,
+        },
+    ];
+    let tools: Vec<Tool<'_>> = entries.iter().map(CatalogEntry::as_tool).collect();
+    let catalog = Catalog {
+        tools: &tools,
+        authorized: &|path| path != "secret.read",
+    };
+
+    let (page, truncated) = catalog.discover_bounded("read", 2, MAX_DISCOVER_BYTES);
+    assert_eq!(page.len(), 2);
+    assert!(truncated);
+    assert!(page.iter().all(|item| item.path != "secret.read"));
+
+    let (tight, tight_truncated) = catalog.discover_bounded("read", 10, 60);
+    assert_eq!(tight.len(), 1);
+    assert!(tight_truncated);
+}

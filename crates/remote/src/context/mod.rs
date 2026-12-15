@@ -1,5 +1,7 @@
-use serde_json::Value;
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 use std::borrow::Cow;
+use std::fmt;
 
 pub enum Section<'a> {
     Mandatory(&'a str),
@@ -127,6 +129,382 @@ const STOP_WORDS: &[&str] = &[
     "what", "when", "where", "which", "with", "you", "your",
 ];
 const MAX_QUERY_TOKENS: usize = 32;
+pub const MAX_QUERY_CHARS: usize = 500;
+pub const DEFAULT_DISCOVER_LIMIT: usize = 16;
+pub const MAX_DISCOVER_LIMIT: usize = 50;
+pub const MAX_DISCOVER_BYTES: usize = 4_096;
+pub const MAX_SCHEMA_DEPTH: usize = 32;
+pub const MAX_SCHEMA_NODES: usize = 2_048;
+pub const MAX_SCHEMA_BYTES: usize = 8_192;
+
+const ALLOWED_META_SCHEMAS: &[&str] = &[
+    "http://json-schema.org/draft-04/schema",
+    "http://json-schema.org/draft-04/schema#",
+    "http://json-schema.org/draft-06/schema",
+    "http://json-schema.org/draft-06/schema#",
+    "http://json-schema.org/draft-07/schema",
+    "http://json-schema.org/draft-07/schema#",
+    "https://json-schema.org/draft/2019-09/schema",
+    "https://json-schema.org/draft/2019-09/schema#",
+    "https://json-schema.org/draft/2020-12/schema",
+    "https://json-schema.org/draft/2020-12/schema#",
+];
+
+const SCHEMA_MAP_KEYWORDS: &[&str] = &[
+    "properties",
+    "patternProperties",
+    "$defs",
+    "definitions",
+    "dependentSchemas",
+];
+
+const SINGLE_SCHEMA_KEYWORDS: &[&str] = &[
+    "additionalProperties",
+    "items",
+    "additionalItems",
+    "contains",
+    "contentSchema",
+    "not",
+    "if",
+    "then",
+    "else",
+    "propertyNames",
+    "unevaluatedItems",
+    "unevaluatedProperties",
+];
+
+const SCHEMA_ARRAY_KEYWORDS: &[&str] = &["anyOf", "oneOf", "allOf", "prefixItems"];
+const DATA_KEYWORDS: &[&str] = &["const", "enum", "default", "examples"];
+const REF_KEYWORDS: &[&str] = &["$ref", "$dynamicRef", "$recursiveRef"];
+const DROPPED_METADATA_KEYWORDS: &[&str] = &[
+    "_meta",
+    "$schema",
+    "$id",
+    "$anchor",
+    "$dynamicAnchor",
+    "$recursiveAnchor",
+    "$vocabulary",
+    "$comment",
+];
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SchemaError {
+    InvalidRoot,
+    ExternalRef(String),
+    DepthLimit,
+    NodeBudget,
+    ByteBudget { max_bytes: usize },
+}
+
+impl fmt::Display for SchemaError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::InvalidRoot => write!(f, "schema root must be a JSON object"),
+            Self::ExternalRef(value) => {
+                write!(f, "rejected external or unsafe schema reference: {value}")
+            }
+            Self::DepthLimit => write!(
+                f,
+                "schema nesting depth exceeded limit ({MAX_SCHEMA_DEPTH})"
+            ),
+            Self::NodeBudget => write!(f, "schema node budget exceeded limit ({MAX_SCHEMA_NODES})"),
+            Self::ByteBudget { max_bytes } => {
+                write!(f, "schema byte budget exceeded limit ({max_bytes})")
+            }
+        }
+    }
+}
+
+impl std::error::Error for SchemaError {}
+
+#[derive(Debug, Clone, Copy)]
+struct SchemaBudget {
+    max_bytes: usize,
+    nodes: usize,
+    bytes: usize,
+}
+
+impl SchemaBudget {
+    fn new(max_bytes: usize) -> Self {
+        Self {
+            max_bytes,
+            nodes: 0,
+            bytes: 0,
+        }
+    }
+
+    fn check_depth(depth: usize) -> Result<(), SchemaError> {
+        if depth > MAX_SCHEMA_DEPTH {
+            return Err(SchemaError::DepthLimit);
+        }
+        Ok(())
+    }
+
+    fn charge_node(&mut self, extra_bytes: usize) -> Result<(), SchemaError> {
+        self.nodes = self.nodes.saturating_add(1);
+        if self.nodes > MAX_SCHEMA_NODES {
+            return Err(SchemaError::NodeBudget);
+        }
+        self.charge_bytes(extra_bytes)
+    }
+
+    fn charge_bytes(&mut self, extra_bytes: usize) -> Result<(), SchemaError> {
+        self.bytes = self.bytes.saturating_add(extra_bytes);
+        if self.bytes > self.max_bytes {
+            return Err(SchemaError::ByteBudget {
+                max_bytes: self.max_bytes,
+            });
+        }
+        Ok(())
+    }
+
+    fn charge_key(&mut self, key: &str) -> Result<(), SchemaError> {
+        self.charge_bytes(key.len().saturating_add(4))
+    }
+
+    fn charge_data(&mut self, value: &Value, depth: usize) -> Result<(), SchemaError> {
+        Self::check_depth(depth)?;
+        match value {
+            Value::Null => self.charge_bytes(4),
+            Value::Bool(flag) => self.charge_bytes(if *flag { 4 } else { 5 }),
+            Value::Number(num) => self.charge_bytes(num.to_string().len()),
+            Value::String(text) => self.charge_bytes(text.len().saturating_add(2)),
+            Value::Array(items) => {
+                self.charge_node(2)?;
+                for item in items {
+                    self.charge_data(item, depth + 1)?;
+                }
+                Ok(())
+            }
+            Value::Object(map) => {
+                self.charge_node(2)?;
+                for (key, val) in map {
+                    self.charge_key(key)?;
+                    self.charge_data(val, depth + 1)?;
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+fn contains_unsafe_ref_pattern(raw: &str) -> bool {
+    let lower = raw.trim().to_ascii_lowercase();
+    lower.contains("file://")
+        || lower.contains("http://")
+        || lower.contains("https://")
+        || lower.contains("://")
+        || lower.contains("data:")
+        || lower.contains("../")
+        || lower.contains("..\\")
+        || lower.contains("%2e%2e")
+}
+
+fn validate_local_ref(value: &Value) -> Result<(), SchemaError> {
+    let Some(raw) = value.as_str() else {
+        return Err(SchemaError::ExternalRef(value.to_string()));
+    };
+    let trimmed = raw.trim();
+    if trimmed.is_empty()
+        || contains_unsafe_ref_pattern(trimmed)
+        || (trimmed != "#" && !trimmed.starts_with("#/"))
+    {
+        return Err(SchemaError::ExternalRef(raw.to_owned()));
+    }
+    Ok(())
+}
+
+fn validate_meta_schema(value: &Value) -> Result<(), SchemaError> {
+    let Some(raw) = value.as_str() else {
+        return Err(SchemaError::ExternalRef(value.to_string()));
+    };
+    if ALLOWED_META_SCHEMAS.contains(&raw.trim()) {
+        return Ok(());
+    }
+    Err(SchemaError::ExternalRef(raw.to_owned()))
+}
+
+fn sort_json_keys(value: &Value, depth: usize) -> Value {
+    if depth > MAX_SCHEMA_DEPTH {
+        return value.clone();
+    }
+    match value {
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+            let mut out = Map::with_capacity(entries.len());
+            for (key, val) in entries {
+                out.insert(key.clone(), sort_json_keys(val, depth + 1));
+            }
+            Value::Object(out)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .map(|item| sort_json_keys(item, depth + 1))
+                .collect(),
+        ),
+        other => other.clone(),
+    }
+}
+
+fn sanitize_unknown_value(
+    value: &Value,
+    depth: usize,
+    budget: &mut SchemaBudget,
+) -> Result<Value, SchemaError> {
+    SchemaBudget::check_depth(depth)?;
+    match value {
+        Value::Object(map) => {
+            budget.charge_node(2)?;
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+            let mut out = Map::with_capacity(entries.len());
+            for (key, val) in entries {
+                if REF_KEYWORDS.contains(&key.as_str()) && val.is_string() {
+                    validate_local_ref(val)?;
+                } else if key == "$schema" && val.is_string() {
+                    validate_meta_schema(val)?;
+                    continue;
+                } else if key == "_meta" {
+                    continue;
+                }
+                budget.charge_key(key)?;
+                out.insert(key.clone(), sanitize_unknown_value(val, depth + 1, budget)?);
+            }
+            Ok(Value::Object(out))
+        }
+        Value::Array(items) => {
+            budget.charge_node(2)?;
+            let mut out = Vec::with_capacity(items.len());
+            for item in items {
+                out.push(sanitize_unknown_value(item, depth + 1, budget)?);
+            }
+            Ok(Value::Array(out))
+        }
+        scalar => {
+            budget.charge_data(scalar, depth)?;
+            Ok(scalar.clone())
+        }
+    }
+}
+
+fn sanitize_schema_node(
+    node: &Value,
+    depth: usize,
+    budget: &mut SchemaBudget,
+) -> Result<Value, SchemaError> {
+    SchemaBudget::check_depth(depth)?;
+    let Some(obj) = node.as_object() else {
+        return sanitize_unknown_value(node, depth, budget);
+    };
+    budget.charge_node(2)?;
+    let mut entries: Vec<(&String, &Value)> = obj.iter().collect();
+    entries.sort_by(|(left, _), (right, _)| left.cmp(right));
+    let mut out = Map::with_capacity(entries.len());
+    for (key, val) in entries {
+        if key == "$schema" {
+            validate_meta_schema(val)?;
+            continue;
+        }
+        if DROPPED_METADATA_KEYWORDS.contains(&key.as_str()) || (key == "id" && val.is_string()) {
+            continue;
+        }
+        if REF_KEYWORDS.contains(&key.as_str()) {
+            validate_local_ref(val)?;
+            budget.charge_key(key)?;
+            budget.charge_data(val, depth + 1)?;
+            out.insert(key.clone(), val.clone());
+            continue;
+        }
+        budget.charge_key(key)?;
+        let cleaned = match key.as_str() {
+            k if DATA_KEYWORDS.contains(&k) => {
+                budget.charge_data(val, depth + 1)?;
+                sort_json_keys(val, depth + 1)
+            }
+            k if SCHEMA_MAP_KEYWORDS.contains(&k) => {
+                if let Some(map) = val.as_object() {
+                    budget.charge_node(2)?;
+                    let mut props: Vec<(&String, &Value)> = map.iter().collect();
+                    props.sort_by(|(left, _), (right, _)| left.cmp(right));
+                    let mut cleaned_map = Map::with_capacity(props.len());
+                    for (prop_name, child) in props {
+                        budget.charge_key(prop_name)?;
+                        cleaned_map.insert(
+                            prop_name.clone(),
+                            sanitize_schema_node(child, depth + 1, budget)?,
+                        );
+                    }
+                    Value::Object(cleaned_map)
+                } else {
+                    sanitize_unknown_value(val, depth + 1, budget)?
+                }
+            }
+            k if SINGLE_SCHEMA_KEYWORDS.contains(&k) => {
+                if let Some(items) = val.as_array() {
+                    budget.charge_node(2)?;
+                    let mut cleaned_items = Vec::with_capacity(items.len());
+                    for item in items {
+                        cleaned_items.push(sanitize_schema_node(item, depth + 1, budget)?);
+                    }
+                    Value::Array(cleaned_items)
+                } else {
+                    sanitize_schema_node(val, depth + 1, budget)?
+                }
+            }
+            k if SCHEMA_ARRAY_KEYWORDS.contains(&k) => {
+                if let Some(items) = val.as_array() {
+                    budget.charge_node(2)?;
+                    let mut cleaned_items = Vec::with_capacity(items.len());
+                    for item in items {
+                        cleaned_items.push(sanitize_schema_node(item, depth + 1, budget)?);
+                    }
+                    Value::Array(cleaned_items)
+                } else {
+                    sanitize_unknown_value(val, depth + 1, budget)?
+                }
+            }
+            _ => sanitize_unknown_value(val, depth + 1, budget)?,
+        };
+        out.insert(key.clone(), cleaned);
+    }
+    Ok(Value::Object(out))
+}
+
+pub fn sanitize_schema(schema: &Value, max_bytes: usize) -> Result<Value, SchemaError> {
+    if !schema.is_object() {
+        return Err(SchemaError::InvalidRoot);
+    }
+    let cap = max_bytes.min(MAX_SCHEMA_BYTES);
+    let mut budget = SchemaBudget::new(cap);
+    let cleaned = sanitize_schema_node(schema, 0, &mut budget)?;
+    let serialized_len = cleaned.to_string().len();
+    if serialized_len > cap {
+        return Err(SchemaError::ByteBudget { max_bytes: cap });
+    }
+    Ok(cleaned)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CatalogEntry {
+    pub path: String,
+    pub summary: String,
+    pub input_schema: Value,
+}
+
+impl CatalogEntry {
+    #[must_use]
+    pub fn as_tool(&self) -> Tool<'_> {
+        Tool {
+            info: ToolSummary {
+                path: &self.path,
+                summary: &self.summary,
+            },
+            input_schema: &self.input_schema,
+        }
+    }
+}
 fn parse_query_tokens(query: &str) -> Vec<String> {
     let mut raw_tokens = Vec::new();
     for chunk in query.split_whitespace() {
@@ -181,8 +559,9 @@ impl<'a> Catalog<'a> {
         })
     }
 
-    pub fn discover(&self, query: &str, limit: usize) -> Vec<ToolSummary<'a>> {
-        let query = query.trim();
+    fn discover_matches(&self, query: &str) -> Vec<ToolSummary<'a>> {
+        let bounded_query: String = query.trim().chars().take(MAX_QUERY_CHARS).collect();
+        let query = bounded_query.as_str();
         let tokens = parse_query_tokens(query);
         let mut matches = Vec::new();
         for tool in self.visible() {
@@ -195,17 +574,67 @@ impl<'a> Catalog<'a> {
             }
         }
         matches.sort_by_key(|(other, hits, info)| (*other, *hits, info.path));
-        matches
+        matches.into_iter().map(|(_, _, info)| info).collect()
+    }
+
+    #[must_use]
+    pub fn discover(&self, query: &str, limit: usize) -> Vec<ToolSummary<'a>> {
+        self.discover_matches(query)
             .into_iter()
-            .take(limit)
-            .map(|(_, _, info)| info)
+            .take(limit.min(MAX_DISCOVER_LIMIT))
             .collect()
     }
 
+    #[must_use]
+    pub fn discover_bounded(
+        &self,
+        query: &str,
+        limit: usize,
+        max_bytes: usize,
+    ) -> (Vec<ToolSummary<'a>>, bool) {
+        let capped_limit = limit.min(MAX_DISCOVER_LIMIT);
+        let all = self.discover_matches(query);
+        let cap = max_bytes.min(MAX_DISCOVER_BYTES);
+        let mut kept = Vec::new();
+        let mut used = 2usize;
+        let mut truncated = false;
+        for (index, item) in all.into_iter().enumerate() {
+            if index >= capped_limit {
+                truncated = true;
+                break;
+            }
+            let entry_bytes = serde_json::json!({
+                "path": item.path,
+                "summary": item.summary,
+            })
+            .to_string()
+            .len()
+            .saturating_add(usize::from(!kept.is_empty()));
+            if used.saturating_add(entry_bytes) > cap {
+                truncated = true;
+                break;
+            }
+            used = used.saturating_add(entry_bytes);
+            kept.push(item);
+        }
+        (kept, truncated)
+    }
+
+    #[must_use]
     pub fn schema(&self, path: &str) -> Option<&'a Value> {
         self.visible()
             .find(|tool| tool.info.path == path)
             .map(|tool| tool.input_schema)
+    }
+
+    pub fn bounded_schema(
+        &self,
+        path: &str,
+        max_bytes: usize,
+    ) -> Result<Option<Value>, SchemaError> {
+        self.schema(path)
+            .map(|schema| sanitize_schema(schema, max_bytes))
+            .transpose()
     }
 }
 

@@ -110,3 +110,83 @@ fn replay_after_lost_receipt_and_takeover_applies_once() -> Result<()> {
     );
     Ok(())
 }
+
+#[test]
+fn revocation_precedes_replay_and_suppresses_alerts_across_rejoin() -> Result<()> {
+    let lost_dir = tempfile::tempdir()?;
+    let captain_dir = tempfile::tempdir()?;
+    let mut lost = Outbox::open(lost_dir.path(), "work", "lost", &[1; 32])?;
+    let mut captain = Outbox::open(captain_dir.path(), "work", "captain", &[2; 32])?;
+    let mut home = Authority::new("work", 1)?;
+    home.enroll("lost", Grants::default())?;
+    home.enroll(
+        "captain",
+        Grants {
+            manage_devices: true,
+            ..Grants::default()
+        },
+    )?;
+    home.set_wake_supported("desk", true)?;
+    lost.queue("notice", Action::NotifyOnReturn("desk".into()))?;
+    home.replay(&mut [&mut lost], 1, 1, |_| Ok(()))?;
+    lost.queue("ask", Action::Ask("stale".into()))?;
+    captain.queue("notice", Action::NotifyOnReturn("desk".into()))?;
+    captain.queue("wake", Action::Wake("desk".into()))?;
+    captain.queue("unsupported", Action::Wake("other".into()))?;
+    captain.queue("remove", Action::Revoke("lost".into()))?;
+    assert_eq!(captain.status("remove"), Some(Status::Pending));
+    home.replay(&mut [&mut lost, &mut captain], 1, 2, |_| Ok(()))?;
+    assert_eq!(
+        lost.status("ask"),
+        Some(Status::Refused(Refusal::Unauthorized))
+    );
+    assert_eq!(captain.status("remove"), Some(Status::Applied));
+    assert_eq!(captain.status("wake"), Some(Status::Applied));
+    assert_eq!(
+        captain.status("unsupported"),
+        Some(Status::Refused(Refusal::WakeUnavailable))
+    );
+    assert_eq!(home.return_alerts("desk"), ["captain"]);
+    assert!(home.return_alerts("desk").is_empty());
+    assert!(home.enroll("lost", Grants::default()).is_err());
+    home.enroll("replacement", Grants::default())?;
+    assert!(
+        !home
+            .applied()
+            .any(|(_, action)| matches!(action, Action::Ask(_)))
+    );
+    Ok(())
+}
+
+#[test]
+fn only_opted_in_phone_can_confirm_exact_unexpired_device_once() -> Result<()> {
+    let mut home = Authority::new("work", 1)?;
+    home.enroll("ordinary", Grants::default())?;
+    home.enroll(
+        "captain",
+        Grants {
+            approve_role: Some("worker".into()),
+            ..Grants::default()
+        },
+    )?;
+    let request = home.challenge("device-key", "worker", "desk", 20)?;
+    assert!(home.approve("ordinary", &request, true, 10).is_err());
+    assert!(home.approve("captain", &request, false, 10).is_err());
+    let mut changed = request.clone();
+    changed.public_key = "another".into();
+    assert!(home.approve("captain", &changed, true, 10).is_err());
+    let mut changed = request.clone();
+    changed.target = "other".into();
+    assert!(home.approve("captain", &changed, true, 10).is_err());
+    let mut changed = request.clone();
+    changed.workspace = "other".into();
+    assert!(home.approve("captain", &changed, true, 10).is_err());
+    let elevated = home.challenge("device-key", "owner", "desk", 20)?;
+    assert!(home.approve("captain", &elevated, true, 10).is_err());
+    let expired = home.challenge("device-key", "worker", "other", 10)?;
+    assert!(home.approve("captain", &expired, true, 10).is_err());
+    home.approve("captain", &request, true, 10)?;
+    let mut successor: Authority = serde_json::from_slice(&serde_json::to_vec(&home)?)?;
+    assert!(successor.approve("captain", &request, true, 11).is_err());
+    Ok(())
+}

@@ -53,6 +53,8 @@
   .button:hover { background: var(--raised); }
   .primary { background: #7fdcff16; border-color: #7fdcff75; color: #c0efff; }
   .primary:hover { background: #7fdcff26; }
+  .button.lava { color: var(--lava); }
+  #connect-desktop [aria-pressed="true"] { border-color: var(--cyan); color: var(--cyan); }
   .badge { display: inline-flex; align-items: center; gap: 6px; width: fit-content; white-space: nowrap; padding: 3px 7px; border-radius: 5px; border: 1px solid var(--line); color: var(--muted); font: 400 10px/1.4 var(--mono); }
   .badge.ok { color: var(--cyan); border-color: #7fdcff42; }
   .badge.warn { color: var(--ember); border-color: #ffa25742; }
@@ -509,6 +511,20 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       </header>
       <div id="settings-page"></div>
       <div id="devices-page" hidden>
+      <section class="settings-section" id="allow-desktop" aria-labelledby="desktop-title">
+        <header class="section-head row spread wrap"><h2 id="desktop-title">Desktop access request</h2></header>
+        <div class="panel pad stack">
+          <dl class="config-list">
+            <div><dt class="quiet">Fingerprint</dt><dd class="mono" id="desktop-key" style="overflow-wrap:anywhere">8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA</dd></div>
+            <div><dt class="quiet">Requested role</dt><dd>Worker</dd></div>
+          </dl>
+          <p id="desktop-status" role="status" tabindex="-1">Compare this fingerprint with the key on the requesting computer.</p>
+          <div class="row wrap" id="desktop-actions">
+            <button class="button primary" type="button" data-action="allow-desktop" aria-keyshortcuts="Alt+A">Allow <kbd>Alt+A</kbd></button>
+            <button class="button lava" type="button" data-action="refuse-desktop" aria-keyshortcuts="Alt+F">Refuse <kbd>Alt+F</kbd></button>
+          </div>
+        </div>
+      </section>
       <section class="settings-section" id="fleet" aria-labelledby="fleet-title">
         <header class="section-head row spread wrap">
           <h2 id="fleet-title">Fleet topology</h2>
@@ -999,6 +1015,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const list = [
       ...state.projects.map(item => [item.name + " first mate", "switch", item.id, item.id === "global" ? "pin" : "folder"]),
       ["Add project", "add", "", "plus"], ["Crew board", "board", "", "board"], ["Conversation", "history", "", "history"], ["Devices", "devices", "", "devices"], ["Settings", "settings", "", "settings"],
+      ["First run · Another computer · One already running", "connect-desktop", "", "devices"],
       ["Simulate service loss", "service-lost", "", "devices"], ["Simulate tailnet failure", "service-fallback", "", "devices"], ["Simulate unsent write", "service-unsent", "", "devices"]
     ];
     const query = $("search-input").value.trim().toLowerCase();
@@ -1270,7 +1287,42 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     activate(id);
     focusAfterClose(compose ? $("composer") : $("tab-" + state.active));
   }
+  function openDesktop() {
+    modal("Connect to your other computer", `<div class="stack" id="connect-desktop">
+      <div class="row wrap">
+        <button class="button" type="button" data-action="desktop-link">Another computer</button>
+        <button class="button" type="button" data-action="desktop-link">One already running</button>
+      </div>
+      <form class="stack" id="desktop-link" hidden>
+        <p>Run this command on the home computer. In Settings → Devices there, compare the fingerprint and allow the request. Paste the link the command returns.</p>
+        <code class="panel pad" style="overflow-wrap:anywhere">orbist --headless request-desktop ${$("desktop-key").textContent}</code>
+        <div class="field"><label for="home-link">Link from that computer</label>
+          <input id="home-link" required autocomplete="off" pattern="demo-home" aria-describedby="link-hint">
+          <p class="quiet small" id="link-hint">Preview only. Use <code>demo-home</code>.</p>
+        </div>
+        <div class="row"><button class="button primary">Connect</button></div>
+      </form>
+    </div>`, { label: "First run", kind: "connect-desktop" });
+    $("desktop-link").onsubmit = event => {
+      event.preventDefault();
+      overlay.close();
+      announce("Preview connected as Worker.", true);
+    };
+  }
+  function decideDesktop(allow) {
+    $("desktop-actions").hidden = true;
+    $("desktop-status").textContent = allow ? "Allowed as Worker. The home command returns the sample link demo-home." : "Refused. No access granted.";
+    $("desktop-status").focus();
+  }
   const actions = {
+    "connect-desktop": openDesktop,
+    "desktop-link": choice => {
+      for (const button of $("connect-desktop").querySelectorAll("button[data-action]")) button.setAttribute("aria-pressed", button === choice);
+      $("desktop-link").hidden = false;
+      $("home-link").focus();
+    },
+    "allow-desktop": () => decideDesktop(true),
+    "refuse-desktop": () => decideDesktop(false),
     "service-lost": () => { $("overlay").close(); showService("lost"); },
     "service-fallback": () => { $("overlay").close(); showService("fallback"); },
     "service-retry": retryService,
@@ -1476,6 +1528,12 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         event.preventDefault();
         overlay.classList.toggle("wide");
       }
+      return;
+    }
+    if (inSettings && settingsPage === "devices" && !$("desktop-actions").hidden &&
+        event.altKey && !command && !event.shiftKey && ["KeyA", "KeyF"].includes(event.code)) {
+      event.preventDefault();
+      if (!event.repeat) decideDesktop(event.code === "KeyA");
       return;
     }
     if (inSettings && key === "escape") {

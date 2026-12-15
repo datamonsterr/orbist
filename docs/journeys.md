@@ -32,7 +32,7 @@ Prioritize unauthorized execution, data loss and disclosure, then incorrect deci
 | [I04-E17](edge-cases/i04.md) | scenario | pending | [`crates/sim/tests/i04_delivery.rs`](../crates/sim/tests/i04_delivery.rs) · `scope_forge_delivery_ids_by_origin` |
 | [I05-E22](edge-cases/i05.md) | scenario | active | [`crates/sim/tests/i05_tools.rs`](../crates/sim/tests/i05_tools.rs) · `return_after_restart_discards_old_browser_input` |
 | [I06-E20](edge-cases/i06.md) | integration | active | [`crates/headless/tests/local_api.rs`](../crates/headless/tests/local_api.rs) · `opposing_clients_spend_one_approval` |
-| [I06-E21](edge-cases/i06.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `reject_modified_push_fixtures` |
+| [I06-E21](edge-cases/i06.md) | integration | active | [`crates/headless/src/phone/fixtures.rs`](../crates/headless/src/phone/fixtures.rs) · `reject_modified_push_fixtures` |
 | [I06-E22](edge-cases/i06.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `rejected_photo_batch_leaves_no_private_files` |
 | [I07-E29](edge-cases/i07.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `offline_phone_cannot_replay_after_revocation` |
 | [I07-E30](edge-cases/i07.md) | integration | active | [`crates/headless/src/phone/tests.rs`](../crates/headless/src/phone/tests.rs) · `same_outbox_key_is_private_to_each_phone` |

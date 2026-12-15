@@ -1,4 +1,5 @@
 #![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 
 #[path = "support/handset.rs"]
 mod handset;

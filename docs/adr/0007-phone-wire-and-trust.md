@@ -26,7 +26,7 @@ The native welcome uses `access: full` to enable the composer. The [coordinator 
 
 The coordinator validates all photos before saving any under `phone/photos`. A message may include eight JPEG or PNG images of at most 4 MiB each. The keyed local request and engine ask receipt both include the paired phone’s pin. [ADR 0006](0006-headless-local-api.md) describes the transaction and receipt retention. Explicit message keys and card submission IDs survive reconnect. For requests without a durable key the host scopes the invoke ID to the socket. A fresh session can reuse numbers, so a newly composed identical message counts as a new action.
 
-The [process test](../../crates/headless/tests/phone.rs) exercises the native join, access checks, read, write, replay and removal. The [drift gate](../../crates/headless/src/phone/fixtures.rs) consumes the kits’ shared [home and push fixtures](../../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures). See [I07](../acceptance.md) for outstanding device journeys.
+The [process test](../../crates/headless/tests/phone.rs) exercises the native join, access checks, read, write, replay and removal. The [drift gate](../../crates/headless/src/phone/fixtures.rs) consumes the kits’ shared [home, task and push fixtures](../../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures). See [I07](../acceptance.md) for outstanding device journeys.
 
 ## Card pushes
 

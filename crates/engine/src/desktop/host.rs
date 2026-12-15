@@ -389,6 +389,8 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
     let mut orders = Vec::new();
     for run in waiting {
         if let Some(order) = prepare(home, setup, &installed, run)? {
+            orbist_trace::event!("run.started", "task": order.task, "harness": order.harness,
+                "resumed": order.resume.is_some(), "has_instructions": order.instructions.is_some());
             orders.push(order);
         }
     }
@@ -493,19 +495,6 @@ fn managed_config(
     config
 }
 
-fn trace_started(run: &Run, harness: Harness, mode: &str, resumed: bool, has_instructions: bool) {
-    orbist_trace::event!(
-        "run.started",
-        "task": run.task,
-        "account": run.account,
-        "provider": run.provider,
-        "harness": harness,
-        "mode": mode,
-        "resumed": resumed,
-        "has_instructions": has_instructions,
-    );
-}
-
 fn prepare(
     home: &mut Coordinator,
     setup: Setup<'_>,
@@ -582,13 +571,14 @@ fn prepare(
     }
     let resumed = resume.is_some();
     execution::start_attempt(&mut Journal(home), &run.task)?;
-    let started = Run {
-        state: RunState::Working,
-        started: now(),
-        ..run
-    };
-    save(home, &started)?;
-    trace_started(&started, harness, &mode, resumed, instructions.is_some());
+    save(
+        home,
+        &Run {
+            state: RunState::Working,
+            started: now(),
+            ..run
+        },
+    )?;
     Ok(Some(Order {
         task: task.id.0,
         harness,

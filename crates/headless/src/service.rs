@@ -276,7 +276,7 @@ impl Service {
                 desktop::note_session(home, &task, &session)
             }
             Report::Ask(task, ask, answer) => {
-                request_approval(home, &task, &ask).map(|ruled| match ruled {
+                desktop::request_approval(home, &task, &ask).map(|ruled| match ruled {
                     Ruled::Waiting(approval) => {
                         self.waiting.entry(approval.id).or_default().push(Box::new(
                             move |allowed| {
@@ -391,7 +391,7 @@ impl Service {
         agent: &str,
         arguments: &Value,
         reply: oneshot::Sender<LocalReply>,
-        op: Option<&'static str>,
+        op: Option<trace::Pending>,
     ) {
         let send = move |answer| {
             trace::finish(op, &answer);
@@ -406,7 +406,7 @@ impl Service {
             tool: tools::APPROVAL.to_owned(),
             detail: summary.to_owned(),
         };
-        match request_approval(home, agent, &ask) {
+        match desktop::request_approval(home, agent, &ask) {
             Ok(Ruled::Waiting(approval)) => {
                 self.waiting
                     .entry(approval.id)
@@ -592,7 +592,6 @@ impl Service {
             Ok(None) => return refused(&"nothing waits on this approval"),
             Err(error) => return refused(&error),
         };
-        orbist_trace::event!("approval.decision", "task": approval.task, "approval": id, "allow": allow);
         match self.waiting.remove(id) {
             Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
                 |allowed| {
@@ -604,30 +603,6 @@ impl Service {
             None => done(desktop::decide_waiting(home, &approval, allow).map(drop)),
         }
     }
-}
-
-fn request_approval(home: &mut Coordinator, task: &str, ask: &Ask) -> Result<Ruled, ReplicaError> {
-    let result = desktop::request_approval(home, task, ask);
-    if orbist_trace::enabled() {
-        let outcome = match &result {
-            Ok(Ruled::Waiting(_)) => "waiting",
-            Ok(Ruled::Allowed) => "allowed",
-            Ok(Ruled::Denied) => "denied",
-            Err(_) => "error",
-        };
-        let tool = if ask.tool.len() <= 128
-            && ask
-                .tool
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || b"_-./".contains(&b))
-        {
-            ask.tool.as_str()
-        } else {
-            "unknown"
-        };
-        orbist_trace::event!("approval.request", "task": task, "tool": tool, "outcome": outcome);
-    }
-    result
 }
 
 fn adopt_selection(home: &mut Coordinator) -> Result<(), String> {

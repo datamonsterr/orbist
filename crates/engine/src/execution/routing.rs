@@ -903,35 +903,6 @@ fn choices<'a>(
     Ok(choices)
 }
 
-pub fn route(
-    journal: &mut impl Durable,
-    home: &Coordinator,
-    launch: &Launch<'_>,
-    stations: &[Station<'_>],
-    small: &mut dyn Judge,
-) -> Result<Routed, Blocked> {
-    select_machine(journal, home, launch, stations, small).inspect_err(|blocked| {
-        let reason = match blocked {
-            Blocked::Running => return,
-            Blocked::Held(reason) => held(*reason),
-            Blocked::Distrusted(doubt) => doubt.reason(),
-            Blocked::Withdrawn(reason) => reason.reason(),
-            Blocked::Refused(_) => "refused",
-            Blocked::Unplaced(_) => "unplaced",
-            Blocked::Yielding => "higher priority",
-            Blocked::MachineGone => "machine unavailable",
-            Blocked::ModelGone | Blocked::Model(_) => "model unavailable",
-            Blocked::LeaseElsewhere => "login held elsewhere",
-            Blocked::OutOfScope => "account out of scope",
-            Blocked::Exhausted => "capacity exhausted",
-            Blocked::OverBudget => "over budget",
-            Blocked::Shortage => "quota shortfall",
-            Blocked::Journal(_) => "journal",
-        };
-        orbist_trace::event!("machine.blocked", "task": launch.task, "reason": reason);
-    })
-}
-
 fn select_machine(
     journal: &mut impl Durable,
     home: &Coordinator,
@@ -1039,5 +1010,34 @@ fn decide(
         urgency: demand.urgency,
         background,
         released: false,
+    })
+}
+
+pub fn route(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    launch: &Launch<'_>,
+    stations: &[Station<'_>],
+    small: &mut dyn Judge,
+) -> Result<Routed, Blocked> {
+    select_machine(journal, home, launch, stations, small).inspect_err(|blocked| {
+        let reason = match blocked {
+            Blocked::Running => return,
+            Blocked::Held(reason) => held(*reason),
+            Blocked::Distrusted(doubt) => doubt.reason(),
+            Blocked::Withdrawn(reason) => reason.reason(),
+            Blocked::Refused(_) => "refused",
+            Blocked::Unplaced(_) => "unplaced",
+            Blocked::Yielding => "higher priority",
+            Blocked::MachineGone => "machine unavailable",
+            Blocked::ModelGone | Blocked::Model(_) => "model unavailable",
+            Blocked::LeaseElsewhere => "login held elsewhere",
+            Blocked::OutOfScope => "account out of scope",
+            Blocked::Exhausted => "capacity exhausted",
+            Blocked::OverBudget => "over budget",
+            Blocked::Shortage => "quota shortfall",
+            Blocked::Journal(_) => "journal",
+        };
+        orbist_trace::event!("machine.blocked", "task": launch.task, "reason": reason);
     })
 }

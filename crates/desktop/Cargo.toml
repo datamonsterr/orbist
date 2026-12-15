@@ -12,7 +12,6 @@ path = "src/main.rs"
 snapshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
-orbist-trace = { path = "../trace" }
 jiff = "0.2"
 notify-rust = "4.19"
 secrecy = "0.10"
@@ -21,6 +20,7 @@ gpui = { package = "gpui-pre", version = "=0.3.16" }
 gpui-component = "0.13"
 gpui_platform = { package = "gpui-pre-platform", version = "=0.3.16", features = ["font-kit", "wayland", "x11"] }
 orbist-domain = { path = "../domain" }
+orbist-trace = { path = "../trace" }
 orbist-engine = { path = "../engine" }
 orbist-headless = { path = "../headless" }
 orbist-fleet = { path = "../fleet" }

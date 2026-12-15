@@ -1,6 +1,16 @@
 use orbist_protocol::{Command, LocalReply as Reply, LocalRequest as Request, cloud::Action};
 use orbist_system1::HookResult;
 use orbist_trace::event;
+use std::{
+    sync::atomic::{AtomicU64, Ordering},
+    time::Instant,
+};
+
+pub(crate) struct Pending {
+    operation: &'static str,
+    id: u64,
+    started: Instant,
+}
 
 fn operation(request: &Request) -> Option<&'static str> {
     Some(match request {
@@ -82,7 +92,7 @@ fn operation(request: &Request) -> Option<&'static str> {
     })
 }
 
-pub(crate) fn begin(request: &Request) -> Option<&'static str> {
+pub(crate) fn begin(request: &Request) -> Option<Pending> {
     if !orbist_trace::enabled() {
         return None;
     }
@@ -90,7 +100,10 @@ pub(crate) fn begin(request: &Request) -> Option<&'static str> {
         Request::Keyed { request, .. } => request.as_ref(),
         other => other,
     };
+    static NEXT: AtomicU64 = AtomicU64::new(1);
     let op = operation(request)?;
+    let id = NEXT.fetch_add(1, Ordering::Relaxed);
+    let started = Instant::now();
     match request {
         Request::Answer {
             task,
@@ -98,26 +111,26 @@ pub(crate) fn begin(request: &Request) -> Option<&'static str> {
             ..
         }
         | Request::Steer { task, message } => {
-            event!("service.request", "operation": op, "task": task, "text": message);
+            event!("service.request", "request_id": id, "operation": op, "task": task, "text": message);
         }
         Request::Stop { task } | Request::Retry { task } | Request::Follow { task, .. } => {
-            event!("service.request", "operation": op, "task": task);
+            event!("service.request", "request_id": id, "operation": op, "task": task);
         }
         Request::Decide { card, answer, .. } => {
-            event!("service.request", "operation": op, "card": card, "text": answer);
+            event!("service.request", "request_id": id, "operation": op, "card": card, "text": answer);
         }
         Request::Approve { approval, allow } => {
-            event!("service.request", "operation": op, "approval": approval, "allow": allow);
+            event!("service.request", "request_id": id, "operation": op, "approval": approval, "allow": allow);
         }
         Request::DecideDesktop { allow, .. } => {
-            event!("service.request", "operation": op, "allow": allow);
+            event!("service.request", "request_id": id, "operation": op, "allow": allow);
         }
         Request::Tool { name, .. } => {
             let tool = crate::tools::DECLARED
                 .iter()
                 .find(|tool| tool.name == name.as_str())
                 .map_or("unknown", |tool| tool.name);
-            event!("service.request", "operation": op, "tool": tool);
+            event!("service.request", "request_id": id, "operation": op, "tool": tool);
         }
         Request::System1Hook { event } => {
             let hook = match event.event.as_str() {
@@ -125,11 +138,11 @@ pub(crate) fn begin(request: &Request) -> Option<&'static str> {
                 | "close" | "policy" | "delivered" | "result") => name,
                 _ => "unknown",
             };
-            event!("service.request", "operation": op, "hook": hook);
+            event!("service.request", "request_id": id, "operation": op, "hook": hook);
         }
         Request::SetPower(change) => {
             let power = &change.value;
-            event!("service.request", "operation": op, "device": power.device.get(),
+            event!("service.request", "request_id": id, "operation": op, "device": power.device.get(),
                 "wake": power.wake, "sleep": power.sleep, "start_hour": power.start_hour, "end_hour": power.end_hour);
         }
         Request::Maintain(change) => {
@@ -139,15 +152,26 @@ pub(crate) fn begin(request: &Request) -> Option<&'static str> {
                 Action::LimitConcurrency(_) => "limit_concurrency",
                 Action::Reclaim(_) => "reclaim",
             };
-            event!("service.request", "operation": op, "action": action, "device": change.value.device.get());
+            event!("service.request", "request_id": id, "operation": op, "action": action, "device": change.value.device.get());
         }
-        _ => event!("service.request", "operation": op),
+        _ => event!("service.request", "request_id": id, "operation": op),
     }
-    Some(op)
+    Some(Pending {
+        operation: op,
+        id,
+        started,
+    })
 }
 
-pub(crate) fn finish(op: Option<&str>, reply: &Reply) {
-    let Some(op) = op else { return };
+pub(crate) fn finish(op: Option<Pending>, reply: &Reply) {
+    let Some(Pending {
+        operation,
+        id,
+        started,
+    }) = op
+    else {
+        return;
+    };
     let outcome = match reply {
         Reply::Refused { .. } => "refused",
         Reply::Pending(_) => "pending",
@@ -156,13 +180,12 @@ pub(crate) fn finish(op: Option<&str>, reply: &Reply) {
         Reply::System1Hook(HookResult::Append(_)) => "append",
         Reply::System1Hook(HookResult::Replace(_)) => "replace",
         Reply::Maintenance(decision) if !decision.applied => "deferred",
-        Reply::Accepted { task } => {
-            event!("service.reply", "operation": op, "outcome": "accepted", "task": task);
-            return;
-        }
+        Reply::Accepted { .. } => "accepted",
         _ => "ok",
     };
-    event!("service.reply", "operation": op, "outcome": outcome);
+    event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
+        "duration_ms": started.elapsed().as_millis(),
+        "task": if let Reply::Accepted { task } = reply { Some(task) } else { None });
 }
 
 #[cfg(test)]
@@ -190,17 +213,18 @@ mod tests {
     #[test]
     fn submitted_steering_keeps_task_and_text() {
         let mut events = orbist_trace::subscribe();
-        assert_eq!(
-            begin(&Request::Steer {
-                task: "trace-task".into(),
-                message: "use the other route".into()
-            }),
-            Some("steer")
-        );
-        assert!(
-            std::iter::from_fn(|| events.try_recv().ok()).any(|event| event["fields"]
-                == json!({"operation":"steer", "task":"trace-task", "text":"use the other route"}))
-        );
+        let request = begin(&Request::Steer {
+            task: "trace-task".into(),
+            message: "use the other route".into(),
+        })
+        .unwrap();
+        assert!(std::iter::from_fn(|| events.try_recv().ok()).any(|event| {
+            let fields = &event["fields"];
+            fields["request_id"] == request.id
+                && fields["operation"] == "steer"
+                && fields["task"] == "trace-task"
+                && fields["text"] == "use the other route"
+        }));
     }
 
     #[test]
@@ -214,6 +238,7 @@ mod tests {
                 arguments: json!({"text": "private-message"}),
             }),
         });
+        let id = op.as_ref().unwrap().id;
         finish(
             op,
             &Reply::Refused {
@@ -221,10 +246,12 @@ mod tests {
             },
         );
         let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
-            .filter(|event| event["fields"]["operation"] == "tool")
+            .filter(|event| event["fields"]["request_id"] == id)
             .map(|event| event["fields"].clone())
             .collect();
-        assert!(records.contains(&json!({"operation": "tool", "tool": "task_create"})));
-        assert!(records.contains(&json!({"operation": "tool", "outcome": "refused"})));
+        assert_eq!(records.len(), 2);
+        assert_eq!(records[0]["tool"], "task_create");
+        assert_eq!(records[1]["outcome"], "refused");
+        assert!(!json!(records).to_string().contains("private-"));
     }
 }

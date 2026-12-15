@@ -27,7 +27,7 @@ use tokio::{
 };
 use tokio_rustls::{TlsAcceptor, TlsConnector};
 
-use crate::{FramedConnection, NetError, Transport};
+use crate::{Connection, FramedConnection, NetError, Transport, verify_pinned};
 
 const NAME: &str = "orbist.device";
 const PATIENCE: Duration = Duration::from_secs(10);
@@ -298,6 +298,62 @@ impl<R: Route> KeyedTransport<R> {
         self.patience = patience;
         self
     }
+
+    #[must_use]
+    pub fn roster(&self) -> &Roster {
+        &self.roster
+    }
+
+    #[must_use]
+    pub fn patience(&self) -> Duration {
+        self.patience
+    }
+
+    pub async fn dial_stream(
+        &self,
+        stream: Stream,
+        address: SocketAddr,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        let handshake = async {
+            let name = ServerName::try_from(NAME).map_err(unusable)?;
+            let stream = self.connector.connect(name, stream).await?;
+            let peer = self
+                .roster
+                .known(stream.get_ref().1.peer_certificates(), address)?;
+            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+        };
+        timeout(self.patience, handshake)
+            .await
+            .map_err(|_| NetError::TimedOut)?
+    }
+
+    pub async fn connect_stream(
+        &self,
+        stream: Stream,
+        address: SocketAddr,
+        pinned: &PeerIdentity,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        let connection = self.dial_stream(stream, address).await?;
+        verify_pinned(connection.peer(), pinned)?;
+        Ok(connection)
+    }
+
+    pub async fn accept_stream(
+        &self,
+        stream: Stream,
+        address: SocketAddr,
+    ) -> Result<FramedConnection<Stream>, NetError> {
+        let handshake = async {
+            let stream = self.acceptor.accept(stream).await?;
+            let peer = self
+                .roster
+                .known(stream.get_ref().1.peer_certificates(), address)?;
+            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+        };
+        timeout(self.patience, handshake)
+            .await
+            .map_err(|_| NetError::TimedOut)?
+    }
 }
 
 impl<R: Route> Transport for KeyedTransport<R> {
@@ -314,12 +370,7 @@ impl<R: Route> Transport for KeyedTransport<R> {
     async fn dial_unverified(&self, address: SocketAddr) -> Result<Self::Connection, NetError> {
         let handshake = async {
             let stream = self.route.open(address).await?;
-            let name = ServerName::try_from(NAME).map_err(unusable)?;
-            let stream = self.connector.connect(name, stream).await?;
-            let peer = self
-                .roster
-                .known(stream.get_ref().1.peer_certificates(), address)?;
-            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+            self.dial_stream(stream, address).await
         };
         timeout(self.patience, handshake)
             .await
@@ -328,15 +379,6 @@ impl<R: Route> Transport for KeyedTransport<R> {
 
     async fn accept(&self) -> Result<Self::Connection, NetError> {
         let (stream, address) = self.listener.accept().await?;
-        let handshake = async {
-            let stream = self.acceptor.accept(stream).await?;
-            let peer = self
-                .roster
-                .known(stream.get_ref().1.peer_certificates(), address)?;
-            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
-        };
-        timeout(self.patience, handshake)
-            .await
-            .map_err(|_| NetError::TimedOut)?
+        self.accept_stream(Box::new(stream), address).await
     }
 }

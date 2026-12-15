@@ -119,3 +119,27 @@ fn binding_revoked_in_flight() {
     assert_eq!(r.paid[0].attempt.result, Err(Failure::Revoked));
     assert_eq!(r.paid[0].attempt.usage.input, Some(5));
 }
+
+#[test]
+fn reject_unclassified_blocks_and_bill_only_transmissions() {
+    use orbist_engine::execution::{charges, spend, system1_totals};
+    let mut r = rig(Permission::Allow);
+    r.config.extract = true;
+    let question = Question::Extract {
+        blocks: vec![(0, "UNKNOWN_TOKEN=not-in-vault".into())],
+    };
+    assert_eq!(r.run(&question, vec![], false), (None, vec![]));
+    let (_, calls) = r.run(
+        &choice(),
+        vec![
+            Ok(json!({"id":"turn1","answer":null,"usage":{"input":4,"output":2,"usd_micros":3}})),
+            Ok(json!({"answer":{"choice":"a"},"usage":{"input":5,"output":3}})),
+        ],
+        false,
+    );
+    assert_eq!(calls.len(), 2);
+    let t = system1_totals(&r.journal, 0..2, None).unwrap();
+    assert_eq!((t.attempts, t.tokens, t.usd_micros), (2, Some(14), None));
+    spend(&mut r.journal, "first", "turn1", 6).unwrap();
+    assert_eq!(charges(&r.journal, "first").unwrap().len(), 1);
+}

@@ -50,3 +50,42 @@ fn reject_stale_settings() {
         first
     );
 }
+
+#[cfg(unix)]
+#[allow(clippy::panic)]
+mod support;
+
+#[cfg(unix)]
+#[test]
+fn compare_revisions_across_local_connections() {
+    use support::{Client, coordinator};
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("home");
+    let (_home, _) = coordinator(&state, dir.path(), &[]);
+    let mut left = Client::connect(&state);
+    let mut right = Client::connect(&state);
+    let scope = Scope::Computer {
+        machine: "desk".into(),
+    };
+    let edit = LocalRequest::EditSystem1 {
+        scope: scope.clone(),
+        revision: 0,
+        computer_revision: 0,
+        overrides: Overrides {
+            compress: Some(true),
+            ..Overrides::default()
+        },
+    };
+    let current = left.call(&edit);
+    assert!(matches!(&current, LocalReply::System1(s) if s.effective.compress));
+    assert!(matches!(right.call(&edit),LocalReply::System1Conflict(s) if s.revision == 1));
+    assert_eq!(right.call(&LocalRequest::ReadSystem1 { scope }), current);
+    assert!(matches!(
+        right.call(&LocalRequest::ReadSystem1 {
+            scope: Scope::Computer {
+                machine: "stranger".into()
+            }
+        }),
+        LocalReply::Refused { .. }
+    ));
+}

@@ -36,6 +36,7 @@ pub struct Binding {
 
 pub struct Context {
     pub peer: PeerIdentity,
+    pub source: crate::execution::Source,
     pub project: String,
     pub session: String,
     pub operation: String,
@@ -46,6 +47,7 @@ pub struct Context {
 
 #[derive(Debug)]
 pub struct Paid {
+    pub turn: Option<String>,
     pub effect: String,
     pub model: String,
     pub slot: Slot,
@@ -64,6 +66,16 @@ fn payload(
     question: &Question,
     scrubber: &Scrubber,
 ) -> Result<Scrubbed, Failure> {
+    if let Question::Extract { blocks } = question
+        && blocks.iter().any(|(_, text)| {
+            !matches!(
+                text.as_str(),
+                "ok" | "passed" | "error" | "fatal" | "panic" | "warning" | "warn"
+            )
+        })
+    {
+        return Err(Failure::Denied);
+    }
     let raw = json!(question);
     if scrubber.value(&raw).value() != &raw {
         return Err(Failure::Denied);
@@ -192,8 +204,9 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
             question,
             &mut || remaining(),
             &mut |attempt| {
-                if let Some((effect, binding)) = sent.take() {
+                if let Some((effect, binding, turn)) = sent.take() {
                     receipts.push(Paid {
+                        turn,
                         effect,
                         model: binding.model.clone(),
                         slot: binding.slot.clone(),
@@ -202,10 +215,40 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
                 }
             },
         );
+        let mut recorded = true;
         for receipt in receipts {
+            recorded &= self.persist(&receipt).unwrap_or(false);
             (self.record)(receipt);
         }
-        result
+        result.filter(|_| recorded)
+    }
+
+    fn persist(&mut self, paid: &Paid) -> Result<bool, ReplicaError> {
+        use crate::execution::{self, System1Receipt};
+        let context = self.context;
+        let op = execution::Operation {
+            machine: context.peer.node_key.0.clone(),
+            account: paid.slot.id.clone(),
+            project: context.project.clone(),
+            session: context.session.clone(),
+            operation: context.operation.clone(),
+            source: context.source,
+            timestamp: self.home.now().0,
+            revision: context.project_revision,
+        };
+        let receipt = System1Receipt::Attempt {
+            id: paid.effect.clone(),
+            turn: paid.turn.clone(),
+            provider: serde_json::to_value(paid.attempt.target)?
+                .as_str()
+                .unwrap_or_default()
+                .to_owned(),
+            model: paid.model.clone(),
+            outcome: paid.attempt.result.as_ref().map(|_| ()).map_err(|e| *e),
+            spend: paid.attempt.usage,
+            price_per_million: None,
+        };
+        execution::record_system1(self.journal, &op, &receipt)
     }
 }
 
@@ -243,9 +286,11 @@ impl<J: Durable, A: Authority> Judge for Chain<'_, J, A> {
     }
 }
 
+type Transmission<'a> = (String, &'a Binding, Option<String>);
+
 struct Round<'a, 'b, J, A> {
     chain: &'a mut Chain<'b, J, A>,
-    sent: &'a Cell<Option<(String, &'b Binding)>>,
+    sent: &'a Cell<Option<Transmission<'b>>>,
     attempted: Vec<&'b Binding>,
 }
 
@@ -361,7 +406,6 @@ impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
             if ms == 0 {
                 reply = Err(Failure::Exhausted);
             } else {
-                self.sent.set(Some((effect.clone(), b)));
                 reply = chain.transport.post(
                     &b.destination,
                     &key,
@@ -369,6 +413,21 @@ impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
                     ms,
                     chain.config.limits.output_bytes,
                 );
+                let turn = reply
+                    .as_ref()
+                    .ok()
+                    .and_then(|v| v["id"].as_str())
+                    .filter(|id| {
+                        !id.is_empty()
+                            && id.len() <= 256
+                            && id
+                                .bytes()
+                                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+                            && !id.contains(key.expose_secret())
+                            && chain.scrubber.text(id).value() == *id
+                    })
+                    .map(str::to_owned);
+                self.sent.set(Some((effect.clone(), b, turn)));
             }
             "completed".into()
         });

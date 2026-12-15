@@ -101,6 +101,7 @@ pub fn rig(permission: Permission) -> Rig {
         device_name: "worker".into(),
     };
     let scope = Context {
+        source: orbist_engine::execution::Source::Managed,
         peer: peer.clone(),
         project: "proj".into(),
         session: "session".into(),

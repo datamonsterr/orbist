@@ -50,7 +50,8 @@ fn select(mut states: Vec<VisualState>, names: &[OsString]) -> Result<Vec<Visual
                 .map(|state| state.name.as_str())
                 .collect::<Vec<_>>();
             return Err(format!(
-                "Unknown snapshot state {name:?}. Available states: {}",
+                "Unknown snapshot state {}. Available states: {}",
+                name.display(),
                 available.join(", ")
             ));
         }

@@ -5,6 +5,10 @@ use orbist_fleet::{Coordinator, Durable, ReplicaError};
 use orbist_protocol::{NodeKey, PeerIdentity, Refusal};
 use orbist_routing::{
     Connection, HoldReason, Priority, Resources, Slots, Task, WorkKind, Worker,
+    availability::{
+        AvailabilityPolicy, HostAvailability, ObservedWorker, PlacementHold, PlacementMode, busy,
+        check_observed_worker,
+    },
     budget::Budget,
     forecast::{Quota, Subscription, estimate, plan},
     presets::{Dimension, Limits, Preset, Reading, admission},
@@ -26,6 +30,30 @@ use super::{
     settings::compatibility,
 };
 use crate::journal;
+
+mod nodes;
+mod observations;
+pub use nodes::review_nodes;
+use observations::observation_key;
+pub use observations::{
+    WorkerObservation, WorkerPressure, observe_worker, report_telemetry, report_worker,
+};
+
+pub fn set_explicit_only(
+    journal: &mut impl Durable,
+    machine: &str,
+    enabled: bool,
+) -> Result<(), ReplicaError> {
+    store(journal, format!("explicit-only/{machine}"), &enabled)
+}
+
+pub fn set_long_job(
+    journal: &mut impl Durable,
+    task: &str,
+    enabled: bool,
+) -> Result<(), ReplicaError> {
+    store(journal, format!("long-job/{task}"), &enabled)
+}
 
 const PERMISSIONS: &[&str] = &[];
 const CONFIG: &str = "";
@@ -233,6 +261,8 @@ pub enum Blocked {
     Yielding,
     #[error("{}", .0.reason())]
     Withdrawn(Withdrawal),
+    #[error("explicit only, pin this machine to use it")]
+    ExplicitOnly,
     #[error("machine unavailable")]
     MachineGone,
     #[error("model unavailable")]
@@ -354,43 +384,6 @@ pub(super) fn identified(home: &Coordinator, peer: &PeerIdentity) -> Result<(), 
         Refusal::Revoked => Doubt::Revoked,
         _ => Doubt::Unpinned,
     })
-}
-
-pub fn report_telemetry(
-    journal: &mut impl Durable,
-    home: &Coordinator,
-    peer: &PeerIdentity,
-    report: &TelemetryReport,
-    now: u64,
-) -> Result<(), Blocked> {
-    identified(home, peer).map_err(Blocked::Distrusted)?;
-    let node = &peer.node_key;
-    let doubt = if report.protocol != TELEMETRY_PROTOCOL {
-        Some(Doubt::Incompatible)
-    } else if now.saturating_sub(report.observed_at) > TELEMETRY_FRESH_SECS {
-        Some(Doubt::Stale)
-    } else {
-        None
-    };
-    if let Some(doubt) = doubt {
-        store(journal, doubt_key(node), &doubt)?;
-        return Err(Blocked::Distrusted(doubt));
-    }
-    journal.record(&[
-        journal::put(telemetry_key(node), &report.telemetry)?,
-        journal::delete(doubt_key(node)),
-    ])?;
-    if let Some(name) = home.member_name(node) {
-        let capacity = capacity(journal, name)?;
-        if let Some(sample) =
-            crate::health::remote_sample(&report.telemetry, &capacity, report.observed_at)
-            && let Some(device) =
-                crate::health::Device::authorized(node, std::slice::from_ref(node))
-        {
-            device.receive(journal, sample, now)?;
-        }
-    }
-    Ok(())
 }
 
 pub fn demand(journal: &impl Durable, task: &str) -> Result<Demand, ReplicaError> {
@@ -673,11 +666,35 @@ fn worker(
     station: &Station<'_>,
     held: &[Routed],
     hour: u8,
+    snapshot: Option<&observations::Snapshot>,
 ) -> Result<Worker<'static>, ReplicaError> {
     let machine = station.machine.id;
     let capacity = capacity(journal, machine)?;
     let telemetry = telemetry(journal, &station.peer.node_key)?;
     let load = load(held, machine);
+    let (agents, builds) = snapshot.map_or((load.agents, load.builds), |sample| {
+        let p = sample.observation.pressure;
+        let active = |running, setup, pending, prior, held: u32| {
+            let observed = busy(running, setup, pending);
+            observed.max(held.saturating_add(observed.saturating_sub(prior)))
+        };
+        (
+            active(
+                p.agents,
+                p.setup_agents,
+                p.queued_agents,
+                sample.agents,
+                load.agents,
+            ),
+            active(
+                p.builds,
+                p.setup_builds,
+                p.queued_builds,
+                sample.builds,
+                load.builds,
+            ),
+        )
+    });
     let dimension = |gauge: Gauge| Dimension {
         used: gauge.of(&telemetry.used).max(gauge.of(&load.resources)),
         total: u64::MAX,
@@ -712,8 +729,8 @@ fn worker(
             online: station.online,
             tailscale_connected: station.online,
         },
-        agent_slots: slots(load.agents, capacity.agents),
-        build_slots: slots(load.builds, capacity.builds),
+        agent_slots: slots(agents, capacity.agents),
+        build_slots: slots(builds, capacity.builds),
         admission: admission(&reading, &limits),
         quality: u32::from(!telemetry.on_battery),
     })
@@ -785,8 +802,29 @@ fn account(
     chosen.map_or(Err(refusal), |known| Ok(Some(known.account.to_owned())))
 }
 
+#[derive(Debug)]
+pub struct PlacementReview {
+    pub decision: Result<Routed, Blocked>,
+    pub node: Option<NodeKey>,
+    pub reasons: BTreeMap<String, String>,
+}
+
+type Reasons = BTreeMap<String, String>;
+
+fn rejection(hold: PlacementHold) -> Blocked {
+    match hold {
+        PlacementHold::Router(reason) => Blocked::Held(reason),
+        PlacementHold::ExplicitOnly => Blocked::ExplicitOnly,
+        PlacementHold::MissingObservation | PlacementHold::StaleObservation => {
+            Blocked::Distrusted(Doubt::Stale)
+        }
+        PlacementHold::NotAlwaysOn => Blocked::MachineGone,
+    }
+}
+
 struct Eligible<'a> {
     workers: BTreeMap<&'a str, Worker<'static>>,
+    always_on: BTreeSet<&'a str>,
     placed: BTreeMap<&'a str, (&'a Station<'a>, Vec<String>)>,
 }
 
@@ -795,21 +833,28 @@ fn eligible<'a>(
     home: &Coordinator,
     launch: &Launch<'_>,
     stations: &'a [Station<'a>],
+    task: &Task<'_>,
+    reasons: &mut Reasons,
 ) -> Result<Eligible<'a>, Blocked> {
+    let long_job = stored::<bool>(journal, &format!("long-job/{}", launch.task))?;
+    let mut hold = None;
     let held = reservations(journal)?;
     let mut unplaced = Unplaced::NoMachine;
     let mut doubted = None;
     let mut found = Eligible {
         workers: BTreeMap::new(),
+        always_on: BTreeSet::new(),
         placed: BTreeMap::new(),
     };
     for station in stations {
         let id = station.machine.id;
         if launch.pinned.is_some_and(|pin| pin != id) {
+            reasons.insert(id.to_owned(), "another machine is pinned".to_owned());
             continue;
         }
         let doubt = journal::read(journal, &doubt_key(&station.peer.node_key))?;
         if let Some(doubt) = identified(home, station.peer).err().or(doubt) {
+            reasons.insert(id.to_owned(), doubt.reason().to_owned());
             doubted.get_or_insert(doubt);
             continue;
         }
@@ -823,15 +868,53 @@ fn eligible<'a>(
         match place(launch.task, launch.needs, launch.portable, &only, None) {
             Ok(placement) => {
                 let hour = u8::try_from(launch.now / 3600 % 24).unwrap_or_default();
-                let mut worker = worker(journal, station, &held, hour)?;
+                let snapshot = journal::read::<observations::Snapshot>(
+                    journal,
+                    &observation_key(&station.peer.node_key),
+                )?;
+                let mut worker = worker(journal, station, &held, hour, snapshot.as_ref())?;
                 crate::health::placement(journal, &station.peer.node_key, launch.now, &mut worker)?;
+                let explicit = stored::<bool>(journal, &format!("explicit-only/{id}"))?;
+                let observed = ObservedWorker {
+                    worker,
+                    mode: if explicit {
+                        PlacementMode::ExplicitOnly
+                    } else {
+                        PlacementMode::Auto
+                    },
+                    observation: snapshot.as_ref().map(|s| s.observation.uptime()),
+                };
+                let mut policy = AvailabilityPolicy::unrestricted(launch.now.saturating_mul(1000));
+                if snapshot.is_some() {
+                    policy.max_observation_age_ms = Some(TELEMETRY_FRESH_SECS * 1000);
+                }
+                if let Err(reason) =
+                    check_observed_worker(task, &observed, policy, launch.pinned.is_some())
+                {
+                    reasons.insert(id.to_owned(), rejection(reason).to_string());
+                    hold = Some(reason.max(hold.unwrap_or(reason)));
+                    continue;
+                }
+                if long_job
+                    && observed
+                        .observation
+                        .is_some_and(|o| o.availability == HostAvailability::AlwaysOn)
+                {
+                    found.always_on.insert(id);
+                }
                 found.workers.insert(id, worker);
                 found.placed.insert(id, (station, placement.borrowed));
             }
-            Err(reason) => unplaced = unplaced.max(reason),
+            Err(reason) => {
+                reasons.insert(id.to_owned(), reason.to_string());
+                unplaced = unplaced.max(reason);
+            }
         }
     }
     if found.workers.is_empty() {
+        if let Some(reason) = hold {
+            return Err(rejection(reason));
+        }
         return Err(doubted.map_or_else(|| unplaced.into(), Blocked::Distrusted));
     }
     Ok(found)
@@ -850,6 +933,7 @@ fn choices<'a>(
     wanted: &[&str],
     ranked: Vec<&'a str>,
     eligible: &Eligible<'a>,
+    reasons: &mut Reasons,
 ) -> Result<Choices<'a>, Blocked> {
     let mut choices = Choices {
         offers: Vec::new(),
@@ -879,6 +963,7 @@ fn choices<'a>(
             }
             Err(Blocked::Journal(error)) => return Err(error.into()),
             Err(blocked) => {
+                reasons.insert(id.to_owned(), blocked.to_string());
                 choices.refusal.get_or_insert(blocked);
                 continue;
             }
@@ -889,6 +974,18 @@ fn choices<'a>(
             .active
             .saturating_add(worker.build_slots.active);
         let borrowing = u64::try_from(borrowed.len()).unwrap_or(u64::MAX);
+        let uptime = if eligible.always_on.contains(id) {
+            ", continuously available for 72 hours"
+        } else {
+            ""
+        };
+        reasons.insert(
+            id.to_owned(),
+            format!(
+                "eligible, {} agent and {} build slots occupied{uptime}",
+                worker.agent_slots.active, worker.build_slots.active
+            ),
+        );
         choices.offers.push(Offer {
             id,
             quality: worker.quality,
@@ -910,12 +1007,65 @@ pub fn route(
     stations: &[Station<'_>],
     small: &mut dyn Judge,
 ) -> Result<Routed, Blocked> {
+    review_placement(journal, home, launch, stations, small).decision
+}
+
+pub fn admit(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    launch: &Launch<'_>,
+    stations: &[Station<'_>],
+    small: &mut dyn Judge,
+) -> Result<Routed, Blocked> {
+    let routed = route(journal, home, launch, stations, small)?;
+    journal.record(&claim(launch.task, &routed)?)?;
+    Ok(routed)
+}
+
+pub fn review_placement(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    launch: &Launch<'_>,
+    stations: &[Station<'_>],
+    small: &mut dyn Judge,
+) -> PlacementReview {
+    let mut reasons = Reasons::new();
+    let decision = resolve(journal, home, launch, stations, small, &mut reasons);
+    if let Ok(chosen) = &decision
+        && let Some(reason) = reasons.get_mut(&chosen.machine)
+    {
+        reason.insert_str(0, "selected, ");
+    }
+    let node = decision.as_ref().ok().and_then(|chosen| {
+        stations
+            .iter()
+            .find(|s| s.machine.id == chosen.machine)
+            .map(|s| s.peer.node_key.clone())
+    });
+    PlacementReview {
+        decision,
+        reasons,
+        node,
+    }
+}
+
+fn resolve(
+    journal: &mut impl Durable,
+    home: &Coordinator,
+    launch: &Launch<'_>,
+    stations: &[Station<'_>],
+    small: &mut dyn Judge,
+    reasons: &mut Reasons,
+) -> Result<Routed, Blocked> {
     if routed(journal, launch.task)?.is_some_and(|held| !held.released) {
         return Err(Blocked::Running);
     }
     let Some(chosen) = selection(journal, launch.task)? else {
-        return decide(journal, home, launch, stations, small);
+        return decide(journal, home, launch, stations, small, reasons);
     };
+    if launch.pinned.is_some_and(|pin| pin != chosen.machine) {
+        return Err(Blocked::MachineGone);
+    }
     available(journal, &chosen, stations)?;
     let mut needs = launch.needs.to_vec();
     needs.push(Need::Account(chosen.account.clone()));
@@ -924,7 +1074,7 @@ pub fn route(
         pinned: Some(&chosen.machine),
         ..*launch
     };
-    decide(journal, home, &exact, stations, small).map_err(|blocked| match blocked {
+    decide(journal, home, &exact, stations, small, reasons).map_err(|blocked| match blocked {
         Blocked::Held(HoldReason::AtCapacity) => Blocked::Exhausted,
         other => other,
     })
@@ -936,6 +1086,7 @@ fn decide(
     launch: &Launch<'_>,
     stations: &[Station<'_>],
     small: &mut dyn Judge,
+    reasons: &mut Reasons,
 ) -> Result<Routed, Blocked> {
     let mut demand = demand(journal, launch.task)?;
     let background = matches!(demand.priority, Priority::Background { .. });
@@ -947,7 +1098,7 @@ fn decide(
     if yields(journal, launch, demand.urgency)? {
         return Err(Blocked::Yielding);
     }
-    let mut eligible = eligible(journal, home, launch, stations)?;
+
     let task = Task {
         required_permissions: PERMISSIONS,
         config: CONFIG,
@@ -956,6 +1107,7 @@ fn decide(
         priority: demand.priority,
         demand: demand.resources,
     };
+    let mut eligible = eligible(journal, home, launch, stations, &task, reasons)?;
     let ranked = rank(&task, &eligible.workers).map_err(Blocked::Held)?;
     let wanted: Vec<&str> = launch
         .needs
@@ -966,10 +1118,19 @@ fn decide(
         })
         .collect();
     let Choices {
-        offers,
+        mut offers,
         mut accounts,
         refusal,
-    } = choices(journal, launch, &demand, &wanted, ranked, &eligible)?;
+    } = choices(
+        journal, launch, &demand, &wanted, ranked, &eligible, reasons,
+    )?;
+    if let Some(quality) = offers.iter().map(|offer| offer.quality).max()
+        && offers
+            .iter()
+            .any(|offer| offer.quality == quality && eligible.always_on.contains(offer.id))
+    {
+        offers.retain(|offer| offer.quality == quality && eligible.always_on.contains(offer.id));
+    }
     let tied = leaders(&offers);
     let ids: Vec<&str> = tied.iter().map(|pick| pick.id).collect();
     let chosen = if small.legacy_worker_judgment() {

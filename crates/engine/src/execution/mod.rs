@@ -119,12 +119,13 @@ pub use recovery::{
 };
 pub(crate) use routing::check_destination;
 pub use routing::{
-    AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, Routed, Selection,
-    Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry, TelemetryReport, Terms, Urgency,
-    Withdrawal, backlog, capacity, claim, context, demand, rebalance, release, report_shortfall,
-    report_telemetry, reservations, route, routed, selection, set_backlog, set_capacity,
-    set_context, set_demand, set_selection, set_terms, shortfall, telemetry, terms,
-    withdraw_account,
+    AGED_AFTER_SECS, Blocked, Capacity, Context, Demand, Doubt, Gauge, Launch, PlacementReview,
+    Routed, Selection, Station, TELEMETRY_FRESH_SECS, TELEMETRY_PROTOCOL, Telemetry,
+    TelemetryReport, Terms, Urgency, Withdrawal, WorkerObservation, WorkerPressure, admit, backlog,
+    capacity, claim, context, demand, observe_worker, rebalance, release, report_shortfall,
+    report_telemetry, report_worker, reservations, review_nodes, review_placement, route, routed,
+    selection, set_backlog, set_capacity, set_context, set_demand, set_explicit_only, set_long_job,
+    set_selection, set_terms, shortfall, telemetry, terms, withdraw_account,
 };
 pub use scope::{
     RoleBinding, account_models, bind_role, in_scope, list_account_models, role_binding,

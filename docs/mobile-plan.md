@@ -2,6 +2,8 @@
 
 The phone should answer three questions quickly. What needs me? What happened in this project? Can I leave a request here without sending it twice? Keep the [native workspace](mobile.md) and the [phone grant](adr/0007-phone-wire-and-trust.md). The coordinator stays in charge of execution.
 
+Try the [interactive preview](../design/gpui-redesign/mobile.html). The Mobile page in the [canvas](../design/gpui-redesign/canvas/canvas.json) covers [Home](../design/gpui-redesign/canvas/Mobile-Shell.dc.html), [Conversation](../design/gpui-redesign/canvas/Mobile-Conversation.dc.html), [offline recovery](../design/gpui-redesign/canvas/Mobile-Offline.dc.html) and the [task record](../design/gpui-redesign/canvas/Mobile-TaskRecord.dc.html).
+
 ## Source comparison
 
 Source review against Orbist `af73274` and its [Infinitary inventory](infinitary-coverage.md). Device evidence belongs in [mobile verification](mobile.md#verification).

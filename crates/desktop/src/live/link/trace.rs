@@ -90,7 +90,7 @@ fn connect(socket: &Path) -> io::Result<Subscription> {
     let reader_stop = Arc::clone(&stop);
     let reader = thread::Builder::new()
         .name("orbist-trace-link".to_owned())
-        .spawn(move || read_loop(stream, reader_stop))?;
+        .spawn(move || read_loop(stream, &reader_stop))?;
     Ok(Subscription {
         stop,
         stream: control,
@@ -140,7 +140,7 @@ fn forward(payload: &[u8]) -> io::Result<()> {
     Ok(())
 }
 
-fn read_loop(mut stream: UnixStream, stop: Arc<AtomicBool>) {
+fn read_loop(mut stream: UnixStream, stop: &AtomicBool) {
     let reason = loop {
         if stop.load(Ordering::Acquire) {
             break "closed".to_owned();

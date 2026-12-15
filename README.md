@@ -20,17 +20,18 @@ The gate checks the product and design references, runs tests once and reports i
 
 ### Debug a run
 
-Start `orbist --debug` for the desktop or `orbist --headless --debug coordinator` for a coordinator. With the standalone binary, run `orbist-headless --debug coordinator`. Keep your usual node arguments. Copy the trace ID printed to stderr.
+Start `orbist --debug` for the desktop or `orbist --headless --debug coordinator` for a coordinator. With the standalone binary, run `orbist-headless --debug coordinator`. Keep your usual node arguments. Set `TRACE_ID` to the 32-character ID printed to stderr. Use `--summary` to check errors, gaps and unanswered requests without displaying messages.
 
 ```sh
 scripts/debug-trace --list
+scripts/debug-trace --summary "$TRACE_ID"
 scripts/debug-trace "$TRACE_ID"
 scripts/debug-trace --jsonl "$TRACE_ID"
 ```
 
 Pass the ID to the [debug-trace skill](.agents/skills/debug-trace/SKILL.md) to investigate a failure. The desktop records events from its local service while connected. A remote computer needs its own debug launch. Match the task and session across traces.
 
-Each launch writes compact JSON Lines to `~/.orbist/traces/<id>.jsonl`. Set `ORBIST_TRACE_DIR` for both the app and the reader to choose another private directory. A trace stops collecting at 32 MiB and marks the loss. Logs can include submitted messages and replies even with credential masking. Review before sharing and delete the file when finished.
+Each launch writes compact JSON Lines to `~/.orbist/traces/<id>.jsonl`. Set `ORBIST_TRACE_DIR` for both the app and the reader to choose another private directory. Each string is bounded to 8 KiB. A trace stops collecting at 32 MiB and marks the loss. Logs can include submitted messages and replies even with credential masking. Review before sharing and delete the file when finished.
 
 ## Where decisions live
 

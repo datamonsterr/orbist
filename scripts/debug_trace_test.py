@@ -137,6 +137,44 @@ class DebugTraceTest(unittest.TestCase):
         listed = [json.loads(line)["trace_id"] for line in self.run_cli("--list", "--jsonl").stdout.splitlines()]
         self.assertEqual(listed, [TRACE_A])
 
+    def test_summary_matches_process_and_request_without_showing_chat(self):
+        path = self.trace_dir / f"{TRACE_A}.jsonl"
+        path.write_text("\n".join([
+            row(TRACE_A, 1, 0, "service.request", {"request_id": 7, "operation": "stop"}),
+            row(TRACE_A, 2, 1, "service.request", {"coordinator_pid": 2, "request_id": 7}),
+            row(TRACE_A, 3, 2, "service.reply", {"coordinator_pid": 2, "request_id": 7}),
+            row(TRACE_A, 4, 3, "chat.user", {"text": "PRIVATE_MESSAGE"}),
+            row(TRACE_A, 5, 4, "trace.loss", {"reason": "size_limit"}),
+            row(TRACE_A, 6, 5, "process.panic", {"site": "main.rs:1"}),
+            row(TRACE_A, 7, 6, "process.exit", {"panicking": True}),
+        ]) + "\n", encoding="utf-8")
+        result = self.run_cli("--summary", TRACE_A)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("PRIVATE_MESSAGE", result.stdout)
+        self.assertIn("unanswered=1 from #1", result.stdout)
+        summary = json.loads(self.run_cli("--summary", "--jsonl", TRACE_A).stdout)
+        self.assertEqual(summary["first_unanswered_seq"], 1)
+        self.assertEqual(summary["unanswered"], 1)
+        self.assertEqual(summary["first_error_seq"], 6)
+        self.assertEqual(summary["losses"], 1)
+        self.assertEqual(summary["interrupts"], 1)
+        self.assertTrue(summary["exit_seen"])
+
+    def test_oversized_lines_and_float_overflow_do_not_hide_later_events(self):
+        path = self.trace_dir / f"{TRACE_A}.jsonl"
+        overflow = row(TRACE_A, 1, 0, "bad", {"x": "n"}).replace('"n"', "1e999")
+        path.write_text("\n".join([
+            row(TRACE_A, 1, 0, "large", {"text": "PRIVATE" * 40000}), overflow,
+            row(TRACE_A, 1, 1, "process.exit"),
+        ]) + "\n", encoding="utf-8")
+        result = self.run_cli("--jsonl", TRACE_A)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn("PRIVATE", result.stdout)
+        events = [json.loads(line) for line in result.stdout.splitlines()]
+        self.assertEqual(events[-1]["corrupt"], 2)
+        self.assertEqual(events[-1]["total"], 3)
+        self.assertTrue(events[-1]["exit_seen"])
+
     def test_default_dir_userprofile_and_streaming(self):
         fake_home = Path(self.temp.name) / "home"
         tdir = fake_home / ".orbist" / "traces"

@@ -834,8 +834,7 @@ async fn coordinate<T: Transport>(
                 {
                     phones = gate.open_on_request(directory, &mut service, &request).await;
                 }
-                let asked = Some(&request);
-                let reached = desktops.reach(directory, &coordinator, &callers, &mut service, asked);
+                let reached = desktops.reach(directory, &coordinator, &callers, &mut service, Some(&request));
                 if let Err(error) = reached.await {
                     eprintln!("remote: cannot listen: {error}");
                 }
@@ -928,11 +927,6 @@ async fn work<T: Transport>(
     offer: PairingOffer,
     once: bool,
 ) -> Result<(), RunError> {
-    let ledger = Store::open(&directory.join("ledger.redb"))?;
-    let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
-    device.accept_offer(offer);
-    device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
-    let mut enrolled = false;
     let mut previous = None;
     let mut connection = |state: &'static str| {
         if previous != Some(state) {
@@ -940,6 +934,11 @@ async fn work<T: Transport>(
             previous = Some(state);
         }
     };
+    let ledger = Store::open(&directory.join("ledger.redb"))?;
+    let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
+    device.accept_offer(offer);
+    device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
+    let mut enrolled = false;
     loop {
         let synced = device.sync(transport).await;
         match synced {

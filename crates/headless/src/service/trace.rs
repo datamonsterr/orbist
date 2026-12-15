@@ -7,6 +7,9 @@ use std::{
     time::Instant,
 };
 
+static NEXT: AtomicU64 = AtomicU64::new(1);
+
+#[derive(Clone, Copy)]
 pub(crate) struct Pending {
     operation: &'static str,
     id: u64,
@@ -44,7 +47,6 @@ pub(crate) fn begin(caller: &Caller, request: &Request) -> Option<Pending> {
         Request::Keyed { request, .. } => request.as_ref(),
         other => other,
     };
-    static NEXT: AtomicU64 = AtomicU64::new(1);
     let op = operation(request)?;
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     let started = Instant::now();

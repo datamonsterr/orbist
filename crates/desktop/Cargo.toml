@@ -12,7 +12,6 @@ path = "src/main.rs"
 snapshot = ["gpui/test-support", "gpui_platform/test-support"]
 
 [dependencies]
-strum_macros = "0.28"
 jiff = "0.2"
 notify-rust = "4.19"
 secrecy = "0.10"
@@ -32,6 +31,7 @@ orbist-system1 = { path = "../system1" }
 orbist-cloud = { path = "../cloud" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+strum_macros = "0.28"
 image = { version = "0.25", default-features = false, features = ["png"] }
 qrcodegen = "1.8"
 rust-i18n = "4"

@@ -29,6 +29,28 @@ fn ask(client: &mut Client, request: &str, text: &str) -> String {
     task
 }
 
+fn read_trace(traces: &std::path::Path) -> Vec<Value> {
+    let files = fs::read_dir(traces)
+        .unwrap()
+        .collect::<Result<Vec<_>, _>>()
+        .unwrap();
+    assert_eq!(files.len(), 1);
+    let path = files[0].path();
+    let id = path.file_stem().unwrap().to_str().unwrap();
+    let log = fs::read_to_string(&path).unwrap();
+    assert!(!log.contains("canary"));
+    let events: Vec<Value> = log
+        .lines()
+        .map(serde_json::from_str)
+        .collect::<Result<_, _>>()
+        .unwrap();
+    for (i, row) in events.iter().enumerate() {
+        assert_eq!(row["trace_id"], id);
+        assert_eq!(row["seq"], i + 1);
+    }
+    events
+}
+
 #[test]
 fn live_trace_links_requests_approvals_sessions_and_interruptions() {
     let folder = tempfile::tempdir().unwrap();
@@ -74,24 +96,7 @@ fn live_trace_links_requests_approvals_sessions_and_interruptions() {
 
     drop(client);
     drop(service);
-    let files = fs::read_dir(traces)
-        .unwrap()
-        .collect::<Result<Vec<_>, _>>()
-        .unwrap();
-    assert_eq!(files.len(), 1);
-    let path = files[0].path();
-    let id = path.file_stem().unwrap().to_str().unwrap();
-    let log = fs::read_to_string(&path).unwrap();
-    assert!(!log.contains("canary"));
-    let events: Vec<Value> = log
-        .lines()
-        .map(serde_json::from_str)
-        .collect::<Result<_, _>>()
-        .unwrap();
-    for (i, row) in events.iter().enumerate() {
-        assert_eq!(row["trace_id"], id);
-        assert_eq!(row["seq"], i + 1);
-    }
+    let events = read_trace(&traces);
     let chat = |event: &str, text: &str| {
         events
             .iter()

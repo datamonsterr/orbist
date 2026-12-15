@@ -316,12 +316,13 @@ impl Worker {
     }
 
     fn restart(&mut self) {
+        orbist_trace::event!("desktop.service_restarting");
         self.trace = None;
         if let Some(socket) = self.socket.take() {
             stop(&socket);
         }
         let mut mirror = held(&self.mirror);
-        mirror.transition(State::Restarting);
+        mirror.state = State::Restarting;
         mirror.fallback = None;
         mirror.remote = false;
         mirror.version += 1;
@@ -578,7 +579,7 @@ impl Link {
     pub(super) fn rejoin(&self, own: PathBuf) {
         {
             let mut mirror = held(&self.mirror);
-            mirror.transition(State::Restarting);
+            mirror.state = State::Restarting;
             mirror.remote = false;
             mirror.version += 1;
         }

@@ -245,6 +245,13 @@ pub struct ServiceNotice {
 pub struct Failure {
     pub text: String,
     pub draft: Option<(String, String)>,
+    pub kept: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsent {
+    pub key: String,
+    pub words: String,
 }
 
 pub trait Workspace {
@@ -310,6 +317,14 @@ pub trait Workspace {
     }
 
     fn retry_service(&self) {}
+
+    fn unsent(&self) -> Option<Unsent> {
+        None
+    }
+
+    fn resend(&self, _key: &str) {}
+
+    fn discard(&self, _key: &str) {}
 
     fn failure(&self) -> Option<Failure> {
         None

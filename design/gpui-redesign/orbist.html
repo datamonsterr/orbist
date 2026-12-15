@@ -984,7 +984,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const list = [
       ...state.projects.map(item => [item.name + " first mate", "switch", item.id, item.id === "global" ? "pin" : "folder"]),
       ["Add project", "add", "", "plus"], ["Crew board", "board", "", "board"], ["Conversation", "history", "", "history"], ["Devices", "devices", "", "devices"], ["Settings", "settings", "", "settings"],
-      ["Simulate service loss", "service-lost", "", "devices"], ["Simulate tailnet failure", "service-fallback", "", "devices"]
+      ["Simulate service loss", "service-lost", "", "devices"], ["Simulate tailnet failure", "service-fallback", "", "devices"], ["Simulate unsent write", "service-unsent", "", "devices"]
     ];
     const query = $("search-input").value.trim().toLowerCase();
     $("search-results").innerHTML = list.filter(([name]) => name.toLowerCase().includes(query)).map(([name, action, id, mark]) =>
@@ -992,7 +992,9 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     ).join("") || '<p class="quiet">No matches.</p>';
   }
 
+  const unsentWords = "publish the notes";
   const serviceTexts = {
+    unsent: "Not sent: " + unsentWords,
     lost: "The Orbist service stopped. Reconnecting…",
     restarting: "Restarting the Orbist service…",
     fallback: "Could not join your tailnet: tailscale is logged out. Running on this computer only."
@@ -1005,7 +1007,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     const working = Object.values(team).filter(item => item.state === "working").map(item => item.name);
     const text = confirming ? "Retrying restarts the service and pauses this work until it is back: " + working.join(", ") : serviceTexts[next];
     const button = (action, label) => `<button class="button" type="button" data-action="${action}">${label}${action === "service-retry" ? " <kbd>Alt+R</kbd>" : ""}</button>`;
-    const actions = next !== "fallback" ? "" : confirming ? button("service-retry", "Pause and retry") + button("service-keep", "Keep running") : button("service-retry", "Retry");
+    const actions = next === "unsent" ? button("unsent-retry", "Retry") + button("unsent-copy", "Copy") + button("unsent-discard", "Discard") : next !== "fallback" ? "" : confirming ? button("service-retry", "Pause and retry") + button("service-keep", "Keep running") : button("service-retry", "Retry");
     $("service-notice").hidden = !next;
     $("service-notice").innerHTML = next ? `<p>${escape(text)}</p>${actions ? `<div class="row">${actions}</div>` : ""}` : "";
     if (text) announce(text);
@@ -1258,6 +1260,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "service-fallback": () => { $("overlay").close(); showService("fallback"); },
     "service-retry": retryService,
     "service-keep": () => showService("fallback"),
+    "service-unsent": () => showService("unsent"),
+    "unsent-retry": () => showService(""),
+    "unsent-copy": () => navigator.clipboard?.writeText(unsentWords),
+    "unsent-discard": () => showService(""),
     close: () => overlay.close(),
     add: openAdd, board: openBoard, history: openHistory, settings: openSettings,
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },

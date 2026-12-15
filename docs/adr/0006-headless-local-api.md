@@ -14,6 +14,8 @@ The desktop keeps each write in `outbox.json` until the service has answered it,
 
 The service keeps the last 256 applied keys and drops older ones in the same transaction. A desktop sends its outbox in order and waits for each answer, so only the first unanswered entry can have been applied already. A replay is therefore recognised unless other clients wrote 256 keyed requests while that desktop was closed. The bound is a count because an outbox entry can wait through any length of time.
 
+A write the desktop gives up on after five failed calls, and a refused write that carries typed words the composer cannot take back, stay in `outbox.json` until the person retries or discards them. A retry reuses the key, so it applies once while the key is among the last 256.
+
 Pending approvals are stored with the home. A restarted agent that asks for the same thing gets the same approval, and a decision made while no agent waits applies once to the next matching ask.
 
 Windows uses a named pipe with a random name that the service writes to `local.pipe` in the state directory, so another user cannot claim the name in advance. The pipe grants access to its owner only and refuses remote clients. Safe bindings for the security descriptor come from [`interprocess`](https://crates.io/crates/interprocess) (Apache-2.0; its `doctest-file` and `recvmsg` dependencies are 0BSD exceptions in `deny.toml`). The Windows path is compile-checked and has never run.

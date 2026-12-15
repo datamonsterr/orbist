@@ -45,6 +45,7 @@ pub(super) enum State {
 pub(super) struct Failure {
     pub error: String,
     pub draft: Option<(String, String)>,
+    pub kept: Option<String>,
 }
 
 #[derive(Default)]
@@ -161,6 +162,7 @@ impl Worker {
             let Some(next) = queue(&self.outbox).first() else {
                 return Ok(());
             };
+            let mut given_up = false;
             let error = match call(&socket, &next.sent()) {
                 Ok(LocalReply::Refused { reason }) => Some(reason),
                 Ok(_) => None,
@@ -169,17 +171,24 @@ impl Worker {
                     if self.tries < TRIES {
                         return Err(error);
                     }
+                    given_up = !matches!(next.request, LocalRequest::Select { .. });
                     Some(error.to_string())
                 }
             };
             self.tries = 0;
-            queue(&self.outbox).remove(&next.key);
+            let refused_words = error.is_some() && next.draft.is_some();
+            if given_up || refused_words {
+                queue(&self.outbox).mark(&next.key, true);
+            } else {
+                queue(&self.outbox).remove(&next.key);
+            }
             if let Some(error) = error {
                 eprintln!("The Orbist service refused a request: {error}");
                 let mut mirror = held(&self.mirror);
                 mirror.failures.push(Failure {
                     error,
                     draft: next.draft,
+                    kept: (refused_words && !given_up).then_some(next.key),
                 });
                 mirror.version += 1;
             }
@@ -370,6 +379,21 @@ impl Link {
         self.jobs
             .send(Job::Changed)
             .map_err(|error| error.to_string())
+    }
+
+    pub(super) fn unsent(&self) -> Option<(String, String)> {
+        queue(&self.outbox)
+            .failed()
+            .map(|pending| (pending.words(), pending.key))
+    }
+
+    pub(super) fn resend(&self, key: &str) {
+        queue(&self.outbox).mark(key, false);
+        self.jobs.send(Job::Changed).ok();
+    }
+
+    pub(super) fn discard(&self, key: &str) {
+        queue(&self.outbox).remove(key);
     }
 
     pub(super) fn retry(&self) {

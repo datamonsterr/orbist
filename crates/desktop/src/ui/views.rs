@@ -461,13 +461,30 @@ fn event_rail(events: Vec<Event>) -> gpui::Div {
         .children(rows)
 }
 
+fn action(id: &'static str, label: &'static str) -> gpui::Stateful<gpui::Div> {
+    button(id, label)
+        .text_size(size_of(12.5))
+        .text_color(theme::ember())
+        .child(label)
+}
+
+fn unsent_actions(keyed: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    let retry = action("resend", tr!("Retry"))
+        .on_click(cx.listener(|shell, _, _, cx| shell.resend(cx)))
+        .children(keyed.then(|| keycap(keycap_for(RETRY_KEY))));
+    vec![
+        retry.into_any_element(),
+        action("copy-unsent", tr!("Copy"))
+            .on_click(cx.listener(|shell, _, _, cx| shell.copy_unsent(cx)))
+            .into_any_element(),
+        action("discard-unsent", tr!("Discard"))
+            .on_click(cx.listener(|shell, _, _, cx| shell.discard_unsent(cx)))
+            .into_any_element(),
+    ]
+}
+
 fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
-    let action = |id: &'static str, label: &'static str| {
-        button(id, label)
-            .text_size(size_of(12.5))
-            .text_color(theme::ember())
-            .child(label)
-    };
+    let action = |id, label| action(id, label);
     let cap = || keycap(keycap_for(RETRY_KEY));
     let retry = cx.listener(|shell, _, _, cx| shell.retry_service(cx));
     if !asking {
@@ -526,6 +543,18 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
         };
         (text, theme::ember())
     }));
+    let unsent = shell.workspace.unsent();
+    let service_retry = !actions.is_empty();
+    let held = unsent
+        .as_ref()
+        .map_or_default(|_| unsent_actions(!service_retry, cx));
+    lines.extend(unsent.map(|unsent| {
+        let words: String = unsent.words.chars().take(120).collect();
+        (
+            tr!("Not sent: {words}", words = words).to_owned(),
+            theme::ember(),
+        )
+    }));
     let waiting = shell.workspace.notices();
     if lines.is_empty() && waiting.is_empty() {
         return None;
@@ -563,6 +592,7 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .children(rows)
             .children(followable)
             .child(div().flex().gap(px(12.0)).children(actions))
+            .children((!held.is_empty()).then(|| div().flex().gap(px(12.0)).children(held)))
             .into_any_element(),
     )
 }

@@ -3,11 +3,13 @@
 
 mod common;
 
+use std::io::{Read, Write};
 use std::os::unix::fs::PermissionsExt;
-use std::os::unix::net::UnixListener;
+use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -15,6 +17,7 @@ use gpui::{Entity, TestAppContext, VisualTestContext};
 use orbist_desktop::live::{Home, LiveWorkspace, service};
 use orbist_desktop::model::{CrewState, Workspace};
 use orbist_desktop::ui::Shell;
+use orbist_engine::execution::Programs;
 
 const BROKEN: &[&str] = &["--node", "tailnet-that-is-down"];
 const STOPPED: &str = "The Orbist service stopped. Reconnecting…";
@@ -289,4 +292,70 @@ fn retrying_with_work_running_asks_first_and_says_what_pauses(cx: &mut TestAppCo
     common::assert_seen(cx, &[pauses]);
     common::press(cx, "alt-r");
     until(&shell, cx, |_| services.started() == 2);
+}
+
+fn relay(mut from: UnixStream, to: &Path, dropping: &AtomicBool) {
+    let mut length = [0; 4];
+    if from.read_exact(&mut length).is_err() {
+        return;
+    }
+    let mut frame = vec![0; usize::try_from(u32::from_be_bytes(length)).expect("a length")];
+    from.read_exact(&mut frame).expect("a request");
+    let keyed = frame.starts_with(br#"{"type":"keyed""#)
+        || String::from_utf8_lossy(&frame).contains("publish the notes");
+    if keyed && dropping.load(Ordering::SeqCst) {
+        return;
+    }
+    let mut upstream = UnixStream::connect(to).expect("the service");
+    upstream.write_all(&length).expect("a length");
+    upstream.write_all(&frame).expect("a request");
+    std::io::copy(&mut upstream, &mut from).ok();
+}
+
+#[gpui::test]
+fn a_write_given_up_on_keeps_its_words_until_retried_or_discarded(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let _served = common::served::Served::new(&folder.path().join("served"), Programs::none());
+    let proxy = folder.path().join("proxy");
+    std::fs::create_dir_all(&proxy).expect("a proxy folder");
+    let listener = UnixListener::bind(proxy.join("local.sock")).expect("a socket");
+    let dropping = Arc::new(AtomicBool::new(true));
+    let upstream = folder.path().join("served/home/local.sock");
+    let flag = Arc::clone(&dropping);
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (upstream, flag) = (upstream.clone(), Arc::clone(&flag));
+            std::thread::spawn(move || relay(stream, &upstream, &flag));
+        }
+    });
+    let data = folder.path().join("data");
+    let home = Home::connect(&data, &proxy).expect("a client");
+    let (shell, cx) = window(cx, &home);
+    until(&shell, cx, |_| {
+        LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish the notes")
+    });
+    let unsent = "Not sent: publish the notes";
+
+    until(&shell, cx, |cx| common::seen(cx, unsent));
+    let kept = std::fs::read_to_string(data.join("outbox.json")).expect("an outbox");
+    assert!(kept.contains("publish the notes"), "{kept}");
+    common::click(cx, "Copy");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(copied.as_deref(), Some("publish the notes"));
+
+    dropping.store(false, Ordering::SeqCst);
+    common::click(cx, "Retry");
+    until(&shell, cx, |cx| !common::seen(cx, unsent));
+    until(&shell, cx, |_| {
+        !LiveWorkspace::new(Rc::clone(&home)).first_mates()[0]
+            .crew
+            .is_empty()
+    });
+
+    dropping.store(true, Ordering::SeqCst);
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "publish the notes again"));
+    let again = "Not sent: publish the notes again";
+    until(&shell, cx, |cx| common::seen(cx, again));
+    common::click(cx, "Discard");
+    assert!(!common::seen(cx, again));
 }

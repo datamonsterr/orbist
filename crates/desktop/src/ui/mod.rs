@@ -597,12 +597,16 @@ impl Shell {
             self.session.set_draft(text.clone());
             self.composer
                 .update(cx, |composer, cx| composer.set_value(text, window, cx));
+            if let Some(key) = failure.kept {
+                self.workspace.discard(&key);
+            }
         }
         self.set_notice(Some(failure.text), cx);
     }
 
     pub fn retry_service(&mut self, cx: &mut Context<Self>) {
         let Some(service) = self.workspace.service().filter(|service| service.retry) else {
+            self.resend(cx);
             return;
         };
         let pauses = !service.pauses.is_empty();
@@ -613,6 +617,26 @@ impl Shell {
             self.workspace.retry_service();
         }
         cx.notify();
+    }
+
+    pub fn resend(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            self.workspace.resend(&unsent.key);
+            cx.notify();
+        }
+    }
+
+    pub fn copy_unsent(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(unsent.words));
+        }
+    }
+
+    pub fn discard_unsent(&mut self, cx: &mut Context<Self>) {
+        if let Some(unsent) = self.workspace.unsent() {
+            self.workspace.discard(&unsent.key);
+            cx.notify();
+        }
     }
 
     pub fn keep_running(&mut self, cx: &mut Context<Self>) {

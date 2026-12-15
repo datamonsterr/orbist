@@ -1,6 +1,6 @@
 mod common;
 
-use common::{assert_seen, click, open_cards, open_settings};
+use common::{assert_seen, click, open_cards, open_settings, press, seen};
 use gpui::{TestAppContext, px, size};
 use orbist_desktop::card::{Card, Chip, StepState, primary, step};
 use orbist_desktop::fixture::FixtureWorkspace;
@@ -51,4 +51,31 @@ fn retry_a_stalled_move_from_a_narrow_window(cx: &mut TestAppContext) {
     assert!(width.is_some_and(|right| right <= px(390.0)));
     click(cx, "Move to home-server: Retry the move");
     assert_seen(cx, &["Move to home-server: arrived"]);
+}
+
+#[gpui::test]
+fn the_phone_invite_answers_to_its_keys(cx: &mut TestAppContext) {
+    let (_, cx) = open_settings(cx, FixtureWorkspace::every_state(), SettingsTab::Devices);
+    press(cx, "alt-x");
+    click(cx, "Add a phone");
+    assert_seen(
+        cx,
+        &[
+            "Add a phone: Copy link",
+            "Add a phone: New code",
+            "Add a phone: Revoke",
+        ],
+    );
+
+    press(cx, "alt-c");
+    let copied = cx.read_from_clipboard().and_then(|item| item.text());
+    assert!(copied.is_some_and(|link| link.starts_with("orbist://join?")));
+
+    press(cx, "alt-x");
+    assert!(!seen(cx, "Add a phone: Revoke"));
+    press(cx, "alt-n");
+    assert!(!seen(cx, "Add a phone: Revoke"));
+    click(cx, "Add a phone");
+    press(cx, "alt-n");
+    assert!(seen(cx, "Add a phone: Revoke"));
 }

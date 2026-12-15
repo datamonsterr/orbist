@@ -6,11 +6,12 @@ use gpui::{
 };
 use qrcodegen::{QrCode, QrCodeEcc};
 
-use super::super::Shell;
-use super::super::common::{control, dot, icon, mono, size_of};
+use super::super::common::{control, dot, icon, keycap, mono, size_of};
 use super::super::draw::Brush;
+use super::super::{COPY_INVITE_KEY, NEW_INVITE_KEY, REVOKE_INVITE_KEY, Shell};
 use super::{Head, act, card, divided, item, outline, popup, row, section, segmented, titled};
 use crate::flows::{Constraint, Enrollment, Pairing, Profile};
+use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState};
 use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite};
 use crate::theme;
@@ -369,8 +370,10 @@ fn tile(spoken: &str, intent: Intent, cx: &mut Context<Shell>) -> Stateful<Div> 
 }
 
 fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
-    let action = |spoken: &str, text: &str, intent: Intent, cx: &mut Context<Shell>| {
+    let action = |spoken: &str, text: &str, key: &str, intent: Intent, cx: &mut Context<Shell>| {
         outline(spoken.to_owned(), text.to_owned(), intent, cx)
+            .gap(px(8.0))
+            .child(keycap(keycap_for(key)))
     };
     let (expiry, copy) = match invite.minutes_left {
         Some(minutes) => (
@@ -378,6 +381,7 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
             Some(action(
                 tr!("Add a phone: Copy link"),
                 tr!("Copy link"),
+                COPY_INVITE_KEY,
                 Intent::CopyInvite(invite.link.clone()),
                 cx,
             )),
@@ -392,15 +396,20 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
         .child(action(
             tr!("Add a phone: New code"),
             tr!("New code"),
+            NEW_INVITE_KEY,
             Intent::InvitePhone,
             cx,
         ))
-        .child(action(
-            tr!("Add a phone: Revoke"),
-            tr!("Revoke"),
-            Intent::RevokeInvites,
-            cx,
-        ));
+        .child(
+            action(
+                tr!("Add a phone: Revoke"),
+                tr!("Revoke"),
+                REVOKE_INVITE_KEY,
+                Intent::RevokeInvites,
+                cx,
+            )
+            .text_color(theme::lava()),
+        );
     framed(div())
         .flex()
         .items_center()

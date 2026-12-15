@@ -533,7 +533,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
               <span class="small muted">Expires in 10 min</span>
               <span class="small quiet">Address to type: 100.64.0.1:47624</span>
               <code class="small">orbist://join?v=1&amp;pin=…&amp;code=…</code>
-              <div class="row wrap"><button type="button" id="copy-invite">Copy link</button><button type="button" id="new-invite">New code</button><button type="button" id="revoke-invite">Revoke</button></div>
+              <div class="row wrap"><button type="button" id="copy-invite" aria-keyshortcuts="Alt+C">Copy link <kbd>Alt+C</kbd></button><button type="button" id="new-invite" aria-keyshortcuts="Alt+N">New code <kbd>Alt+N</kbd></button><button type="button" id="revoke-invite" aria-keyshortcuts="Alt+X" style="color:var(--lava)">Revoke <kbd>Alt+X</kbd></button></div>
             </div>
           </div>
         </div>
@@ -1298,6 +1298,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     }
   });
 
+  document.addEventListener("keydown", event => {
+    const invite = { KeyC: "copy-invite", KeyN: "new-invite", KeyX: "revoke-invite" }[event.code];
+    if (invite && event.altKey && !$("phone-invite").hidden && !$("devices-page").hidden) {
+      event.preventDefault();
+      $(invite).click();
+    }
+  });
   document.addEventListener("change", event => {
     const field = event.target.id;
     if (field === "active-repo") {

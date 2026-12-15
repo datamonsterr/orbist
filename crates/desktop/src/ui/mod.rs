@@ -81,6 +81,9 @@ pub enum Motion {
 const ROOT: &str = "Orbist";
 const IN_INPUT: &str = "Orbist > Input";
 pub(crate) const RETRY_KEY: &str = "alt-r";
+pub(crate) const COPY_INVITE_KEY: &str = "alt-c";
+pub(crate) const NEW_INVITE_KEY: &str = "alt-n";
+pub(crate) const REVOKE_INVITE_KEY: &str = "alt-x";
 
 fn spelled(keystroke: &Keystroke) -> String {
     let modifiers = keystroke.modifiers;
@@ -1343,7 +1346,10 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
-            self.settings_key(&keystroke.key, window, cx);
+            match self.invite_intent(&spelled(keystroke)) {
+                Some(intent) => self.run_setting(&intent, window, cx),
+                None => self.settings_key(&keystroke.key, window, cx),
+            }
             return;
         }
         if self.session.overlay() != Some(&Overlay::Cards) {
@@ -1364,6 +1370,19 @@ impl Shell {
             }
         }
         self.press_primary_key(&stroke, window, cx);
+    }
+
+    fn invite_intent(&self, stroke: &str) -> Option<Intent> {
+        if self.pages.tab != SettingsTab::Devices || !stroke.starts_with("alt-") {
+            return None;
+        }
+        let invite = self.workspace.sources().devices().invite?;
+        match stroke {
+            COPY_INVITE_KEY => invite.minutes_left.map(|_| Intent::CopyInvite(invite.link)),
+            NEW_INVITE_KEY => Some(Intent::InvitePhone),
+            REVOKE_INVITE_KEY => Some(Intent::RevokeInvites),
+            _ => None,
+        }
     }
 
     fn press_primary_key(&mut self, stroke: &str, window: &mut Window, cx: &mut Context<Self>) {

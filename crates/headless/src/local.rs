@@ -94,6 +94,22 @@ pub(crate) fn listen(
     Ok((sender, received))
 }
 
+pub(crate) async fn dispatch(
+    calls: &mpsc::Sender<Call>,
+    request: LocalRequest,
+    caller: Caller,
+) -> Option<LocalReply> {
+    let op = crate::service::trace::begin(&caller, &request);
+    let (reply, replied) = oneshot::channel();
+    let result = if calls.send((request, reply, caller)).await.is_ok() {
+        replied.await.ok()
+    } else {
+        None
+    };
+    crate::service::trace::finish(op, result.as_ref());
+    result
+}
+
 async fn serve(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     calls: mpsc::Sender<Call>,
@@ -121,11 +137,7 @@ async fn serve(
                 }
             }
         }
-        let (reply, replied) = oneshot::channel();
-        if calls.send((request, reply, Caller::owner())).await.is_err() {
-            return;
-        }
-        let Ok(reply) = replied.await else {
+        let Some(reply) = dispatch(&calls, request, Caller::owner()).await else {
             return;
         };
         if write(&mut stream, &reply).await.is_err() {

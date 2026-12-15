@@ -520,8 +520,12 @@ pub(crate) fn serve(
                 key: format!("phone-{pin}-{key}"),
                 request: Box::new(request),
             };
-            service.handle_as(home, request, reply, &Caller::remote(pin, Role::Phone));
-            match answered.try_recv() {
+            let caller = Caller::remote(pin, Role::Phone);
+            let op = crate::service::trace::begin(&caller, &request);
+            service.handle_as(home, request, reply, &caller);
+            let result = answered.try_recv();
+            crate::service::trace::finish(op, result.as_ref().ok());
+            match result {
                 Ok(LocalReply::Done) => PhoneReply::Done,
                 Ok(LocalReply::Accepted { task }) => PhoneReply::Accepted { task },
                 Ok(LocalReply::Refused { reason }) => request_refused(&reason),

@@ -642,12 +642,9 @@ async fn elected(replica: &Link, calls: &mut tokio::sync::mpsc::Receiver<local::
         }
         tokio::select! {
             () = tokio::time::sleep(ELECTION_POLL) => {}
-            Some((request, reply, caller)) = calls.recv() => {
-                let op = crate::service::trace::begin(&caller, &request);
+            Some((_, reply, _)) = calls.recv() => {
                 let reason = SessionError::NotLeader { leader: replica.lock().redirect().to_owned() }.to_string();
-                let refused = LocalReply::Refused { reason };
-                crate::service::trace::finish(op, &refused);
-                reply.send(refused).ok();
+                reply.send(LocalReply::Refused { reason }).ok();
             }
         }
     }
@@ -825,7 +822,6 @@ async fn coordinate<T: Transport>(
             }
             Some((request, reply, caller)) = calls.recv() => {
                 if request == LocalRequest::Shutdown {
-                    crate::service::trace::finish(crate::service::trace::begin(&caller, &request), &LocalReply::Done);
                     reply.send(LocalReply::Done).ok();
                     return Ok(());
                 }
@@ -834,7 +830,8 @@ async fn coordinate<T: Transport>(
                 {
                     phones = gate.open_on_request(directory, &mut service, &request).await;
                 }
-                let reached = desktops.reach(directory, &coordinator, &callers, &mut service, Some(&request));
+                let asked = Some(&request);
+                let reached = desktops.reach(directory, &coordinator, &callers, &mut service, asked);
                 if let Err(error) = reached.await {
                     eprintln!("remote: cannot listen: {error}");
                 }
@@ -940,8 +937,7 @@ async fn work<T: Transport>(
     device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
     let mut enrolled = false;
     loop {
-        let synced = device.sync(transport).await;
-        match synced {
+        match device.sync(transport).await {
             Ok(()) => {
                 connection("connected");
                 if !enrolled {

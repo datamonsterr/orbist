@@ -119,7 +119,7 @@ pub(crate) fn begin(caller: &Caller, request: &Request) -> Option<Pending> {
     })
 }
 
-pub(crate) fn finish(op: Option<Pending>, reply: &Reply) {
+pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
     let Some(Pending {
         operation,
         id,
@@ -128,7 +128,7 @@ pub(crate) fn finish(op: Option<Pending>, reply: &Reply) {
     else {
         return;
     };
-    let outcome = match reply {
+    let outcome = reply.map_or("interrupted", |reply| match reply {
         Reply::Refused { .. } => "refused",
         Reply::Pending(_) => "pending",
         Reply::System1Conflict(_) => "conflict",
@@ -138,10 +138,10 @@ pub(crate) fn finish(op: Option<Pending>, reply: &Reply) {
         Reply::Maintenance(decision) if !decision.applied => "deferred",
         Reply::Accepted { .. } => "accepted",
         _ => "ok",
-    };
+    });
     event!("service.reply", "operation": operation, "request_id": id, "outcome": outcome,
         "duration_ms": started.elapsed().as_millis(),
-        "task": if let Reply::Accepted { task } = reply { Some(task) } else { None });
+        "task": if let Some(Reply::Accepted { task }) = reply { Some(task) } else { None });
 }
 
 #[cfg(test)]
@@ -206,9 +206,9 @@ mod tests {
         let id = op.as_ref().unwrap().id;
         finish(
             op,
-            &Reply::Refused {
+            Some(&Reply::Refused {
                 reason: "private-reason".into(),
-            },
+            }),
         );
         let records: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
             .filter(|event| event["fields"]["request_id"] == id)

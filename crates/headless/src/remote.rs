@@ -20,7 +20,7 @@ use orbist_protocol::{
 };
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tokio::sync::{mpsc, oneshot, watch};
+use tokio::sync::{mpsc, watch};
 
 use crate::{
     local::{self, Call},
@@ -493,15 +493,8 @@ async fn serve(
             }
             return;
         }
-        let (reply, answered) = oneshot::channel();
-        if calls
-            .send((request, reply, Caller::remote(&fingerprint, role)))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        let Ok(mut reply) = answered.await else {
+        let caller = Caller::remote(&fingerprint, role);
+        let Some(mut reply) = local::dispatch(&calls, request, caller).await else {
             return;
         };
         if let LocalReply::View(view) = &mut reply {
@@ -611,21 +604,17 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
         }
     });
     println!("listening {}", directory.display());
-    while let Some((request, reply, caller)) = calls.recv().await {
-        let op = crate::service::trace::begin(&caller, &request);
+    while let Some((request, reply, _)) = calls.recv().await {
         if request == LocalRequest::Shutdown {
-            crate::service::trace::finish(op, &LocalReply::Done);
             reply.send(LocalReply::Done).ok();
             tokio::time::sleep(Duration::from_millis(100)).await;
             break;
         }
         match remote.ask(&mut line, &request).await {
             Ok(answer) => {
-                crate::service::trace::finish(op, &answer);
                 reply.send(answer).ok();
             }
             Err(error) => {
-                orbist_trace::event!("remote.unreachable", "error": error.kind().to_string());
                 eprintln!("remote: {error}");
                 line = None;
             }

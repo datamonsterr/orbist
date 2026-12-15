@@ -327,7 +327,6 @@ impl Service {
         reply: oneshot::Sender<LocalReply>,
         caller: &cloud::Caller,
     ) {
-        let op = trace::begin(caller, &request);
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
@@ -345,7 +344,6 @@ impl Service {
             {
                 self.refresh(home);
             }
-            trace::finish(op, &answered);
             reply.send(answered).ok();
             return;
         }
@@ -372,7 +370,7 @@ impl Service {
                     crate::system1::tool(home, &self.data, &agent, arguments)
                 }
                 Ok(_) if name == tools::APPROVAL => {
-                    return self.request(home, &agent, &arguments, reply, op);
+                    return self.request(home, &agent, &arguments, reply);
                 }
                 Ok(_) => tools::act(home, &agent, &name, arguments)
                     .map_or_else(|error| refused(&error), LocalReply::Output),
@@ -381,7 +379,6 @@ impl Service {
             request => self.answer(home, request),
         };
         self.advance(home);
-        trace::finish(op, &answered);
         reply.send(answered).ok();
     }
 
@@ -391,15 +388,10 @@ impl Service {
         agent: &str,
         arguments: &Value,
         reply: oneshot::Sender<LocalReply>,
-        op: Option<trace::Pending>,
     ) {
-        let send = move |answer| {
-            trace::finish(op, &answer);
-            reply.send(answer).ok();
-        };
         let decided = |allowed: bool| LocalReply::Output(json!({ "allowed": allowed }));
         let Some(summary) = arguments["summary"].as_str() else {
-            send(refused(&"summary is missing"));
+            reply.send(refused(&"summary is missing")).ok();
             return;
         };
         let ask = Ask {
@@ -412,15 +404,15 @@ impl Service {
                     .entry(approval.id)
                     .or_default()
                     .push(Box::new(move |allowed| {
-                        send(decided(allowed));
+                        reply.send(decided(allowed)).ok();
                     }));
                 self.advance(home);
             }
             Ok(ruled) => {
-                send(decided(matches!(ruled, Ruled::Allowed)));
+                reply.send(decided(matches!(ruled, Ruled::Allowed))).ok();
             }
             Err(error) => {
-                send(refused(&error));
+                reply.send(refused(&error)).ok();
             }
         }
     }

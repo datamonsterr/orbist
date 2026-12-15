@@ -142,7 +142,7 @@ fn main() -> ExitCode {
             println!("orbist {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        ["--help"] | ["-h"] => {
+        ["--help" | "-h"] => {
             println!("{USAGE}");
             ExitCode::SUCCESS
         }

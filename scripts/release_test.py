@@ -38,7 +38,11 @@ class ReleaseTest(unittest.TestCase):
         self.assertIn("contents: write", publish)
         self.assertIn("!inputs.dry_run && github.ref_type == 'tag'", publish)
         self.assertIn("--prerelease", publish)
-        self.assertIn('[[ $current == "$GITHUB_SHA" ]]', publish)
+        verify = publish[publish.index("current=$(gh api"):publish.index("gh release create")]
+        for sha, succeeds in [("reviewed", True), ("moved", False)]:
+            result = subprocess.run(["bash", "-e", "-c", 'gh() { echo "$TAG_SHA"; }\n' + verify],
+                                    env=dict(os.environ, GITHUB_SHA="reviewed", TAG_SHA=sha), capture_output=True)
+            self.assertEqual(result.returncode == 0, succeeds)
 
     def test_distribution(self):
         version = os.environ["VERSION"]

@@ -15,7 +15,7 @@ These are planned tests. A row describes an observable result and does not estab
 | [I09 · Diagnostic and evaluation tools](i09.md) | 0 | 8 | 5 | 0 | 0 | 1 | 14 |
 | [N01 · Native, quiet desktop](n01.md) | 0 | 8 | 7 | 0 | 0 | 8 | 23 |
 | [N02 · Transparent horizontal scale without a required VPN](n02.md) | 0 | 11 | 11 | 3 | 1 | 1 | 27 |
-| [N03 · Effective configuration per computer](n03.md) | 9 | 14 | 41 | 0 | 6 | 6 | 76 |
+| [N03 · Effective configuration per computer](n03.md) | 9 | 24 | 41 | 0 | 6 | 6 | 86 |
 | [N04 · Projects, context and autonomy](n04.md) | 0 | 12 | 8 | 0 | 0 | 2 | 22 |
 | [N05 · One active coordinator and v1 failover](n05.md) | 2 | 9 | 22 | 0 | 0 | 1 | 34 |
 | [N06 · Checkpoints and effect recovery](n06.md) | 0 | 8 | 25 | 1 | 1 | 5 | 40 |
@@ -25,9 +25,9 @@ These are planned tests. A row describes an observable result and does not estab
 | [N10 · Identity, sync and recovery](n10.md) | 7 | 22 | 10 | 0 | 0 | 0 | 39 |
 | [N11 · Environment onboarding](n11.md) | 1 | 11 | 5 | 0 | 0 | 0 | 17 |
 | [N12 · Fleet health and maintenance](n12.md) | 1 | 7 | 5 | 0 | 0 | 0 | 13 |
-| [R01 · Delivery and reuse](r01.md) | 0 | 8 | 11 | 0 | 2 | 1 | 22 |
+| [R01 · Delivery and reuse](r01.md) | 0 | 9 | 11 | 0 | 2 | 1 | 23 |
 | [R02 · Repository checks](r02.md) | 0 | 12 | 3 | 1 | 0 | 0 | 16 |
-| **Total** | 41 | 280 | 281 | 6 | 27 | 43 | 678 |
+| **Total** | 41 | 291 | 281 | 6 | 27 | 43 | 689 |
 
 Counts include the pending [System 1](../adr/0009-system1.md) and [personal cloud](../adr/0010-personal-cloud.md) plans. The `scenario` layer denotes a multi-device simulation. A `Planned test` names a future target. Move its row into the main table under `Test` when the Rust target exists. The scenario checker resolves every `Test` reference and recognizes pending Rust tests by `#[ignore = "pending CASE-E##"]`. `--require-all` accepts a documented pending scenario for a new case. `--no-pending` rejects pending rows in every layer. Neither mode counts documentation-only plans as executable coverage.
 

@@ -20,6 +20,7 @@ pub(super) struct DiffEntry {
 }
 
 pub(super) struct RangeLinks {
+    pub(super) paths: std::collections::BTreeSet<String>,
     pub(super) changed: Vec<(String, String)>,
     pub(super) names: Vec<String>,
 }
@@ -127,10 +128,12 @@ pub(super) fn check_range(
         },
     )?;
     let mut links = RangeLinks {
+        paths: std::collections::BTreeSet::new(),
         changed: Vec::new(),
         names: Vec::new(),
     };
     for entry in parse_diff(&diff.stdout_bytes)? {
+        links.paths.insert(entry.path.clone());
         if entry.mode != "000000" && policy.blocks(&entry.path) {
             return Err(HandoffError::new(
                 HandoffRefusal::SensitivePathBlocked,

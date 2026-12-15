@@ -23,9 +23,15 @@ const MAX_PREREQUISITES: usize = 64;
 pub struct PackOffer {
     manifest: HandoffManifest,
     pack: Vec<u8>,
+    paths: Vec<String>,
 }
 
 impl PackOffer {
+    #[must_use]
+    pub fn changed_paths(&self) -> &[String] {
+        &self.paths
+    }
+
     #[must_use]
     pub fn manifest(&self) -> &HandoffManifest {
         &self.manifest
@@ -308,7 +314,11 @@ fn pack_snapshot(
         transcript: TranscriptSlice::tail(request.transcript),
     };
     manifest.validate()?;
-    Ok(PackOffer { manifest, pack })
+    Ok(PackOffer {
+        manifest,
+        pack,
+        paths: links.paths.into_iter().collect(),
+    })
 }
 
 fn common_ancestors(

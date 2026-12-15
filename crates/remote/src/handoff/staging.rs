@@ -43,6 +43,9 @@ fn millis(at: SystemTime) -> u64 {
 
 fn private_dir(path: &Path) -> io::Result<()> {
     fs::create_dir_all(path)?;
+    if !fs::symlink_metadata(path)?.is_dir() {
+        return Err(io::Error::other("Invalid staging directory"));
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -95,6 +98,11 @@ fn remove_dir(dir: &Path) -> io::Result<()> {
 }
 
 fn read_meta(dir: &Path) -> Option<Meta> {
+    if !fs::symlink_metadata(dir).ok()?.is_dir()
+        || !fs::symlink_metadata(dir.join(META)).ok()?.is_file()
+    {
+        return None;
+    }
     let meta: Meta = serde_json::from_slice(&fs::read(dir.join(META)).ok()?).ok()?;
     (meta.version == META_VERSION).then_some(meta)
 }
@@ -130,6 +138,25 @@ pub fn sweep_expired(root: &Path, now: SystemTime) -> io::Result<usize> {
 }
 
 impl DiskStaging {
+    pub fn resume(root: &Path, id: &str, now: SystemTime) -> Result<Self, HandoffError> {
+        if !is_valid_uuid(id) {
+            return Err(invalid("Invalid handoff id."));
+        }
+        let dir = root.join(id);
+        let meta = read_meta(&dir).ok_or_else(|| invalid("No handoff is staged."))?;
+        if meta.manifest.handoff_id != id {
+            return Err(invalid("Mismatched handoff identity."));
+        }
+        meta.manifest.validate()?;
+        let stage = Self {
+            dir,
+            manifest: meta.manifest,
+            created_at: UNIX_EPOCH + Duration::from_millis(meta.created_at_ms),
+        };
+        stage.live(now)?;
+        Ok(stage)
+    }
+
     pub fn open(
         root: &Path,
         manifest: HandoffManifest,
@@ -228,13 +255,41 @@ impl DiskStaging {
         (0..self.manifest.chunk_count())
             .filter(|&i| {
                 let expected = u64::try_from(self.manifest.chunk_len(i)).unwrap_or(u64::MAX);
-                fs::metadata(self.chunk_path(i)).map_or(true, |m| m.len() != expected)
+                fs::symlink_metadata(self.chunk_path(i))
+                    .map_or(true, |m| !m.is_file() || m.len() != expected)
             })
             .filter_map(|i| u32::try_from(i).ok())
             .collect()
     }
 
-    pub fn finish(self, now: SystemTime) -> Result<VerifiedPack, HandoffError> {
+    pub fn chunk(&self, index: u32, now: SystemTime) -> Result<Vec<u8>, HandoffError> {
+        self.live(now)?;
+        let index = usize::try_from(index).map_err(|_| invalid("Invalid chunk index."))?;
+        let digest = self
+            .manifest
+            .chunk_sha256
+            .get(index)
+            .ok_or_else(|| invalid("Invalid chunk index."))?;
+        let path = self.chunk_path(index);
+        let meta =
+            fs::symlink_metadata(&path).map_err(|e| io_failed("Missing handoff chunk", &e))?;
+        if !meta.is_file()
+            || usize::try_from(meta.len()).ok() != Some(self.manifest.chunk_len(index))
+        {
+            return Err(invalid("Invalid handoff chunk."));
+        }
+        let bytes = fs::read(&path).map_err(|e| io_failed("Cannot read a handoff chunk", &e))?;
+        if sha256_hex(&bytes) != *digest {
+            drop(fs::remove_file(&path));
+            return Err(HandoffError::new(
+                HandoffRefusal::ChecksumMismatch,
+                format!("Stored chunk {index} changed on disk."),
+            ));
+        }
+        Ok(bytes)
+    }
+
+    pub fn verified(&self, now: SystemTime) -> Result<VerifiedPack, HandoffError> {
         self.live(now)?;
         let missing = self.missing();
         if !missing.is_empty() {
@@ -245,26 +300,23 @@ impl DiskStaging {
         }
         let capacity = usize::try_from(self.manifest.pack_bytes).unwrap_or(0);
         let mut bytes = Vec::with_capacity(capacity);
-        for (index, expected) in self.manifest.chunk_sha256.iter().enumerate() {
-            let path = self.chunk_path(index);
-            let chunk =
-                fs::read(&path).map_err(|e| io_failed("Cannot read a handoff chunk", &e))?;
-            if chunk.len() != self.manifest.chunk_len(index) || sha256_hex(&chunk) != *expected {
-                drop(fs::remove_file(&path));
-                return Err(HandoffError::new(
-                    HandoffRefusal::ChecksumMismatch,
-                    format!("Stored chunk {index} changed on disk; send it again."),
-                ));
-            }
+        for index in 0..self.manifest.chunk_count() {
+            let index = u32::try_from(index).map_err(|_| invalid("Invalid chunk index."))?;
+            let chunk = self.chunk(index, now)?;
             bytes.extend_from_slice(&chunk);
         }
         let pack = VerifiedPack {
-            manifest: self.manifest,
+            manifest: self.manifest.clone(),
             bytes,
         };
-        let verified = pack.verify();
+        pack.verify()?;
+        Ok(pack)
+    }
+
+    pub fn finish(self, now: SystemTime) -> Result<VerifiedPack, HandoffError> {
+        let pack = self.verified(now)?;
         drop(remove_dir(&self.dir));
-        verified.map(|()| pack)
+        Ok(pack)
     }
 
     pub fn abort(self) -> Result<(), HandoffError> {

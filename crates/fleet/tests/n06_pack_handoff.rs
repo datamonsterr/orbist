@@ -588,3 +588,46 @@ fn protects_dirty_destination_and_rolls_back_in_place_on_ignored_collision() -> 
     );
     Ok(())
 }
+
+#[test]
+fn export_survives_restart_and_rejects_stale_or_modified_chunks() -> TestResult {
+    let fx = RepoFixture::new("export-retry")?;
+    write_file(&fx.src.join("notes"), b"unpublished")?;
+    run_git(&fx.src, &["add", "notes"])?;
+    run_git(&fx.src, &["commit", "-qm", "ahead"])?;
+    write_file(&fx.src.join("local"), b"not tracked")?;
+    let offer = capture_pack(&CaptureRequest {
+        source: &fx.src,
+        destination_haves: &fx.haves()?,
+        transcript: &[],
+        policy: &SensitivePathPolicy::default(),
+    })?;
+    assert_eq!(offer.changed_paths(), ["local", "notes"]);
+    let id = &offer.manifest().handoff_id;
+    let mut stage = DiskStaging::open(&fx.staging, offer.manifest().clone(), t0())?;
+    let first = offer.chunk(0).ok_or("no first chunk")?;
+    stage.accept(&first, t0())?;
+    drop(stage);
+    assert!(DiskStaging::resume(&fx.staging, "../../etc", t0()).is_err());
+    let mut stage = DiskStaging::resume(&fx.staging, id, t0())?;
+    assert_eq!(stage.chunk(0, t0())?, first.bytes);
+    assert!(stage.chunk(u32::MAX, t0()).is_err());
+    assert_eq!(stage.verified(t0())?.bytes(), first.bytes);
+    fs::write(
+        fx.staging.join(id).join("chunk-00000"),
+        vec![0; first.bytes.len()],
+    )?;
+    assert!(stage.chunk(0, t0()).is_err());
+    assert_eq!(stage.missing(), [0]);
+    stage.accept(&first, t0())?;
+    assert!(
+        DiskStaging::resume(
+            &fx.staging,
+            id,
+            t0() + HANDOFF_STAGING_TTL + Duration::from_secs(1)
+        )
+        .is_err()
+    );
+    assert!(!fx.staging.join(id).exists());
+    Ok(())
+}

@@ -1,0 +1,424 @@
+use crate::{Destination, Id, Reason, Resource, check};
+use rusqlite::{Connection, OpenFlags, Transaction, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub struct MovePlan {
+    pub id: Id,
+    pub workspace: Id,
+    pub from: Destination,
+    pub to: Destination,
+    pub base: u64,
+    pub epoch: u64,
+}
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Serialize, Deserialize)]
+pub enum Phase {
+    Copying,
+    Paused,
+    Verified,
+    Fenced,
+    Active,
+    Aborted,
+    Cleaned,
+}
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Chunk {
+    pub operation: Id,
+    pub sealed: Vec<u8>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Head {
+    pub revision: u64,
+    pub manifest: [u8; 32],
+}
+pub trait Transfer {
+    fn send(&mut self, chunks: &mut Vec<Chunk>) -> Result<(), Reason>;
+    fn fence(&mut self) -> Result<(), Reason> {
+        Ok(())
+    }
+}
+pub struct Direct;
+impl Transfer for Direct {
+    fn send(&mut self, _: &mut Vec<Chunk>) -> Result<(), Reason> {
+        Ok(())
+    }
+}
+pub struct Access {
+    pub allowed: bool,
+    pub capacity: u64,
+}
+impl Default for Access {
+    fn default() -> Self {
+        Self {
+            allowed: true,
+            capacity: u64::MAX,
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct Move {
+    plan: MovePlan,
+    phase: Phase,
+    proof: Head,
+}
+#[derive(Serialize, Deserialize)]
+struct State {
+    destination: Destination,
+    workspace: Id,
+    epoch: u64,
+    writable: bool,
+    log: Vec<Chunk>,
+    buffer: Vec<Chunk>,
+    journal: Option<Move>,
+    staging: Option<(MovePlan, Vec<Chunk>)>,
+    activated: Option<MovePlan>,
+    retired: Vec<Id>,
+}
+fn head(log: &[Chunk]) -> Head {
+    let mut h = Sha256::new();
+    for c in log {
+        h.update(c.operation.0.to_be_bytes());
+        h.update(c.sealed.len().to_be_bytes());
+        h.update(&c.sealed);
+    }
+    Head {
+        revision: log.len() as u64,
+        manifest: h.finalize().into(),
+    }
+}
+impl State {
+    fn append(&mut self, id: Id, bytes: &[u8], buffer: bool) -> Result<(), Reason> {
+        check(bytes)?;
+        if let Some(c) = self
+            .log
+            .iter()
+            .chain(&self.buffer)
+            .find(|c| c.operation == id)
+        {
+            return if c.sealed == bytes {
+                Ok(())
+            } else {
+                Err(Reason::Conflict)
+            };
+        }
+        let list = if buffer {
+            &mut self.buffer
+        } else {
+            &mut self.log
+        };
+        list.push(Chunk {
+            operation: id,
+            sealed: bytes.to_vec(),
+        });
+        Ok(())
+    }
+    fn can_move(&self) -> bool {
+        self.writable
+            && self
+                .journal
+                .as_ref()
+                .is_none_or(|j| j.phase == Phase::Aborted)
+    }
+    fn verify(&self, target: &Self, p: &MovePlan) -> Result<(), Reason> {
+        if self.destination != p.from
+            || target.destination != p.to
+            || p.from == p.to
+            || self.workspace != p.workspace
+            || target.workspace != p.workspace
+            || self.epoch != p.epoch
+            || self.retired.contains(&p.id)
+        {
+            return Err(Reason::Stale);
+        }
+        Ok(())
+    }
+    fn begin(&mut self, p: &MovePlan) -> Result<(), Reason> {
+        if !self.can_move() || p.base > self.log.len() as u64 {
+            return Err(Reason::Locked);
+        }
+        if let Some(old) = self.journal.take() {
+            if old.plan.id == p.id {
+                return Err(Reason::Stale);
+            }
+            self.retired.push(old.plan.id);
+        }
+        self.journal = Some(Move {
+            plan: *p,
+            phase: Phase::Copying,
+            proof: head(&self.log),
+        });
+        Ok(())
+    }
+}
+pub struct Store(Connection);
+impl Store {
+    pub fn create(path: &Path, destination: Destination, workspace: Id) -> Result<Self, Reason> {
+        Self::init(path, destination, workspace, true)
+    }
+    pub fn stage(path: &Path, destination: Destination, workspace: Id) -> Result<Self, Reason> {
+        Self::init(path, destination, workspace, false)
+    }
+    fn init(
+        path: &Path,
+        destination: Destination,
+        workspace: Id,
+        writable: bool,
+    ) -> Result<Self, Reason> {
+        std::fs::File::create_new(path).map_err(|_| Reason::Conflict)?;
+        let store = Self(Connection::open(path)?);
+        let tx = store.lock()?;
+        tx.execute_batch(
+            "CREATE TABLE state(id INTEGER PRIMARY KEY,body BLOB); PRAGMA user_version=1;",
+        )?;
+        Self::save(
+            &tx,
+            &State {
+                destination,
+                workspace,
+                epoch: u64::from(writable),
+                writable,
+                log: vec![],
+                buffer: vec![],
+                journal: None,
+                staging: None,
+                activated: None,
+                retired: vec![],
+            },
+        )?;
+        tx.commit()?;
+        Ok(store)
+    }
+    pub fn open(path: &Path, destination: Destination, workspace: Id) -> Result<Self, Reason> {
+        let store = Self(Connection::open_with_flags(
+            path,
+            OpenFlags::SQLITE_OPEN_READ_WRITE,
+        )?);
+        let state = store.load()?;
+        if state.destination != destination || state.workspace != workspace {
+            return Err(Reason::Conflict);
+        }
+        Ok(store)
+    }
+    fn lock(&self) -> Result<Transaction<'_>, Reason> {
+        Ok(Transaction::new_unchecked(
+            &self.0,
+            TransactionBehavior::Immediate,
+        )?)
+    }
+    fn load(&self) -> Result<State, Reason> {
+        if self
+            .0
+            .query_row("PRAGMA user_version", [], |r| r.get::<_, u32>(0))?
+            != 1
+        {
+            return Err(Reason::Incompatible);
+        }
+        let body: Vec<u8> = self
+            .0
+            .query_row("SELECT body FROM state WHERE id=1", [], |r| r.get(0))?;
+        serde_json::from_slice(&body).map_err(|_| Reason::Corrupt)
+    }
+    fn save(db: &Connection, state: &State) -> Result<(), Reason> {
+        db.execute(
+            "INSERT OR REPLACE INTO state VALUES(1,?)",
+            [serde_json::to_vec(state).map_err(|_| Reason::Corrupt)?],
+        )?;
+        Ok(())
+    }
+    fn edit(&self, f: impl FnOnce(&mut State) -> Result<(), Reason>) -> Result<(), Reason> {
+        let tx = self.lock()?;
+        let mut state = self.load()?;
+        f(&mut state)?;
+        Self::save(&tx, &state)?;
+        Ok(tx.commit()?)
+    }
+    pub fn write(&self, epoch: u64, id: Id, sealed: &[u8]) -> Result<(), Reason> {
+        self.edit(|s| {
+            if !s.writable || epoch != s.epoch {
+                return Err(Reason::Stale);
+            }
+            s.append(id, sealed, false)
+        })
+    }
+    pub fn buffer(&self, id: Id, sealed: &[u8]) -> Result<(), Reason> {
+        self.edit(|s| {
+            if !s
+                .journal
+                .as_ref()
+                .is_some_and(|j| matches!(j.phase, Phase::Paused | Phase::Verified))
+            {
+                return Err(Reason::Locked);
+            }
+            s.append(id, sealed, true)
+        })
+    }
+    pub fn head(&self) -> Result<Head, Reason> {
+        let s = self.load()?;
+        Ok(head(s.staging.as_ref().map_or(&s.log, |(_, log)| log)))
+    }
+    pub fn read(&self, id: Id) -> Result<Vec<u8>, Reason> {
+        self.load()?
+            .log
+            .into_iter()
+            .find(|c| c.operation == id)
+            .map(|c| c.sealed)
+            .ok_or(Reason::Unavailable)
+    }
+    pub fn plan(&self, target: &Self, id: Id) -> Result<MovePlan, Reason> {
+        let s = self.load()?;
+        let t = target.load()?;
+        let p = MovePlan {
+            id,
+            workspace: s.workspace,
+            from: s.destination,
+            to: t.destination,
+            base: s.log.len() as u64,
+            epoch: s.epoch,
+        };
+        s.verify(&t, &p)?;
+        if !s.can_move() || t.writable {
+            return Err(Reason::Locked);
+        }
+        Ok(p)
+    }
+    pub fn advance(
+        &self,
+        target: &Self,
+        p: &MovePlan,
+        consent: &MovePlan,
+        access: &Access,
+        transfer: &mut impl Transfer,
+    ) -> Result<Phase, Reason> {
+        if p != consent || !access.allowed {
+            return Err(Reason::Denied);
+        }
+        let source_tx = self.lock()?;
+        let mut s = self.load()?;
+        let target_tx = target.lock()?;
+        let mut t = target.load()?;
+        s.verify(&t, p)?;
+        if t.activated == Some(*p)
+            && s.journal
+                .as_ref()
+                .is_some_and(|j| j.plan == *p && matches!(j.phase, Phase::Fenced | Phase::Active))
+        {
+            s.journal.as_mut().ok_or(Reason::Stale)?.phase = Phase::Active;
+            Self::save(&source_tx, &s)?;
+            source_tx.commit()?;
+            return Ok(Phase::Active);
+        }
+        if t.writable || t.epoch >= p.epoch || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
+        {
+            return Err(Reason::Locked);
+        }
+        let bytes = s
+            .log
+            .iter()
+            .chain(&s.buffer)
+            .map(|c| c.sealed.len() as u64)
+            .sum::<u64>();
+        if bytes > access.capacity {
+            return Err(Reason::Full(Resource::Storage));
+        }
+        let starting = s.journal.as_ref().is_none_or(|j| j.plan != *p);
+        if starting {
+            s.begin(p)?;
+        }
+        let journal = s.journal.as_mut().ok_or(Reason::Stale)?;
+        let phase = match journal.phase {
+            Phase::Copying if !starting => {
+                s.writable = false;
+                Phase::Paused
+            }
+            Phase::Copying | Phase::Paused => {
+                let mut copy = s.log.clone();
+                transfer.send(&mut copy)?;
+                journal.proof = head(&s.log);
+                if head(&copy) != journal.proof {
+                    return Err(Reason::Corrupt);
+                }
+                t.staging = Some((*p, copy));
+                if starting {
+                    Phase::Copying
+                } else {
+                    Phase::Verified
+                }
+            }
+            Phase::Verified | Phase::Fenced => {
+                let (plan, copy) = t.staging.as_ref().ok_or(Reason::Corrupt)?;
+                if plan != p
+                    || head(copy) != journal.proof
+                    || head(&s.log) != journal.proof
+                    || s.writable
+                {
+                    return Err(Reason::Corrupt);
+                }
+                if journal.phase == Phase::Verified {
+                    transfer.fence()?;
+                    Phase::Fenced
+                } else {
+                    t.epoch = p.epoch.checked_add(1).ok_or(Reason::Stale)?;
+                    t.log = t.staging.take().ok_or(Reason::Corrupt)?.1;
+                    t.log.append(&mut s.buffer);
+                    t.writable = true;
+                    t.activated = Some(*p);
+                    if let Some(old) = t.journal.take() {
+                        t.retired.push(old.plan.id);
+                    }
+                    Phase::Active
+                }
+            }
+            _ => return Err(Reason::Stale),
+        };
+        journal.phase = phase;
+        Self::save(&target_tx, &t)?;
+        target_tx.commit()?;
+        Self::save(&source_tx, &s)?;
+        source_tx.commit()?;
+        Ok(phase)
+    }
+    pub fn abort(&self, target: &Self, p: &MovePlan) -> Result<(), Reason> {
+        self.edit(|s| {
+            let j = s.journal.as_mut().ok_or(Reason::Stale)?;
+            if j.plan != *p || !matches!(j.phase, Phase::Copying | Phase::Paused | Phase::Verified)
+            {
+                return Err(Reason::Locked);
+            }
+            target.edit(|t| {
+                if t.writable
+                    || t.destination != p.to
+                    || t.workspace != p.workspace
+                    || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
+                {
+                    return Err(Reason::Conflict);
+                }
+                t.staging = None;
+                Ok(())
+            })?;
+            j.phase = Phase::Aborted;
+            s.writable = true;
+            s.log.append(&mut s.buffer);
+            Ok(())
+        })
+    }
+    pub fn cleanup(&self, p: &MovePlan, confirmed: bool) -> Result<(), Reason> {
+        self.edit(|s| {
+            let j = s.journal.as_mut().ok_or(Reason::Stale)?;
+            if !confirmed
+                || j.plan != *p
+                || j.phase != Phase::Active
+                || s.writable
+                || s.staging.is_some()
+            {
+                return Err(Reason::Denied);
+            }
+            s.log.clear();
+            s.buffer.clear();
+            j.phase = Phase::Cleaned;
+            Ok(())
+        })
+    }
+}

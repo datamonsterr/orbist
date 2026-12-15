@@ -60,15 +60,19 @@ impl Vault for Keyring {
 
 #[derive(Debug)]
 pub struct DeviceVault {
-    keyring: Keyring,
+    keyring: Box<dyn Vault>,
     folder: std::path::PathBuf,
 }
 
 impl DeviceVault {
     #[must_use]
     pub fn new(data: &Path) -> Self {
+        Self::with_keyring(data, Box::new(Keyring))
+    }
+
+    fn with_keyring(data: &Path, keyring: Box<dyn Vault>) -> Self {
         Self {
-            keyring: Keyring,
+            keyring,
             folder: data.join("vault"),
         }
     }
@@ -125,7 +129,7 @@ impl Vault for DeviceVault {
             Ok(meta) if meta.is_file() && meta.len() <= 4096 => std::fs::read_to_string(path)
                 .map(|text| Some(SecretString::from(text)))
                 .map_err(|e| unavailable(&e)),
-            _ => from_keyring,
+            _ => from_keyring.or(Ok(None)),
         }
     }
 
@@ -201,5 +205,41 @@ impl ChildGrant<'_> {
             stdout: scrubber.text(&String::from_utf8_lossy(&output.stdout)),
             stderr: scrubber.text(&String::from_utf8_lossy(&output.stderr)),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Debug)]
+    struct Broken;
+
+    impl Vault for Broken {
+        fn store(&self, _: &str, _: &SecretString) -> Result<(), VaultError> {
+            Err(VaultError("no secret service".into()))
+        }
+
+        fn load(&self, _: &str) -> Result<Option<SecretString>, VaultError> {
+            Err(VaultError("no secret service".into()))
+        }
+
+        fn remove(&self, _: &str) -> Result<(), VaultError> {
+            Err(VaultError("no secret service".into()))
+        }
+    }
+
+    #[test]
+    fn a_failing_keyring_reads_as_empty_and_secrets_fall_back_to_the_file() {
+        let data = tempfile::tempdir().unwrap();
+        let vault = DeviceVault::with_keyring(data.path(), Box::new(Broken));
+        assert!(vault.load("token").unwrap().is_none());
+        vault.store("token", &SecretString::from("s3cret")).unwrap();
+        assert_eq!(
+            vault.load("token").unwrap().unwrap().expose_secret(),
+            "s3cret"
+        );
+        vault.remove("token").unwrap();
+        assert!(vault.load("token").unwrap().is_none());
     }
 }

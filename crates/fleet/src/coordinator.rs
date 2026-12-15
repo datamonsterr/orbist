@@ -442,6 +442,14 @@ impl Coordinator {
         })
     }
 
+    pub(crate) fn workers(&self) -> Vec<(NodeKey, String)> {
+        self.members
+            .iter()
+            .filter(|(_, member)| member.role == Role::Worker && !member.revoked)
+            .map(|(node, member)| (node.clone(), member.name.clone()))
+            .collect()
+    }
+
     #[must_use]
     pub fn assignment(&self, attempt: &AttemptRef) -> Option<&Assignment> {
         self.assignments.get(attempt)
@@ -497,6 +505,7 @@ impl Coordinator {
             free_slots: 0,
             running: Vec::new(),
             capabilities: advertisement.capabilities.clone(),
+            name: session.peer.device_name.clone(),
         };
         let changes = vec![
             offer.change(now).map_err(unavailable)?,
@@ -754,8 +763,10 @@ impl Coordinator {
             session.offered.insert(attempt.clone());
             return Message::AssignmentWithdrawn { attempt };
         }
+        let matched = !self.awaits_update(&session.peer.node_key);
         let pending = self
             .unfinished(&session.peer.node_key)
+            .filter(|_| matched)
             .find(|(attempt, assignment)| {
                 assignment.state == AttemptState::Pending && !session.offered.contains(attempt)
             })

@@ -18,6 +18,12 @@ pub struct Controlled {
     pub state: ControlState,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkerVersion {
+    pub name: String,
+    pub state: ControlState,
+}
+
 fn key(node: &NodeKey) -> String {
     format!("control/{}", node.0)
 }
@@ -38,6 +44,62 @@ impl Coordinator {
             },
         )?;
         Ok(id)
+    }
+
+    pub fn require_worker_version(&mut self, version: &str) -> Result<(), ReplicaError> {
+        let wanted = DeviceControl::Update {
+            version: version.to_owned(),
+        };
+        for (node, _) in self.workers() {
+            if self
+                .control(&node)?
+                .is_none_or(|known| known.order.action != wanted)
+            {
+                self.order_control(&node, wanted.clone())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn ask_workers_again(&mut self, version: &str) -> Result<(), ReplicaError> {
+        let wanted = DeviceControl::Update {
+            version: version.to_owned(),
+        };
+        for (node, _) in self.workers() {
+            if self.control(&node)?.is_some_and(|known| {
+                known.order.action == wanted
+                    && !matches!(known.state, ControlState::Done | ControlState::Waiting)
+            }) {
+                self.order_control(&node, wanted.clone())?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn worker_versions(&self, version: &str) -> Result<Vec<WorkerVersion>, ReplicaError> {
+        let wanted = DeviceControl::Update {
+            version: version.to_owned(),
+        };
+        let mut versions = Vec::new();
+        for (node, name) in self.workers() {
+            if let Some(known) = self
+                .control(&node)?
+                .filter(|known| known.order.action == wanted)
+            {
+                versions.push(WorkerVersion {
+                    name,
+                    state: known.state,
+                });
+            }
+        }
+        Ok(versions)
+    }
+
+    pub(crate) fn awaits_update(&self, node: &NodeKey) -> bool {
+        self.control(node).ok().flatten().is_some_and(|known| {
+            matches!(known.order.action, DeviceControl::Update { .. })
+                && known.state != ControlState::Done
+        })
     }
 
     pub fn control(&self, node: &NodeKey) -> Result<Option<Controlled>, ReplicaError> {

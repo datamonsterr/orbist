@@ -15,6 +15,8 @@ pub(crate) struct OfferRecord {
     pub device_name: String,
     pub role: Role,
     pub expires_at: Timestamp,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pin: Option<NodeKey>,
     pub used_by: Option<NodeKey>,
 }
 

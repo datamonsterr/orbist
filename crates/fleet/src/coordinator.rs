@@ -129,6 +129,16 @@ impl Coordinator {
         role: Role,
         expires_at: Timestamp,
     ) -> Result<PairingOffer, CoordinatorError> {
+        self.issue_offer_to(device_name, role, expires_at, None)
+    }
+
+    pub fn issue_offer_to(
+        &mut self,
+        device_name: &str,
+        role: Role,
+        expires_at: Timestamp,
+        pin: Option<NodeKey>,
+    ) -> Result<PairingOffer, CoordinatorError> {
         let offer = PairingOffer {
             offer_id: nonce().map_err(CoordinatorError::Failed)?,
             secret: nonce().map_err(CoordinatorError::Failed)?,
@@ -146,6 +156,7 @@ impl Coordinator {
             device_name: offer.device_name.clone(),
             role,
             expires_at,
+            pin,
             used_by: None,
         };
         self.commit(&[record.change(expires_at)?])?;
@@ -487,7 +498,10 @@ impl Coordinator {
         if !retry && now >= offer.expires_at {
             return Err(Refusal::CredentialExpired);
         }
-        if offer.device_name != session.peer.device_name || offer.role != accept.role {
+        if offer.device_name != session.peer.device_name
+            || offer.role != accept.role
+            || offer.pin.as_ref().is_some_and(|pin| pin != &node)
+        {
             return Err(Refusal::OutOfScope);
         }
         if !retry && member.is_some() {

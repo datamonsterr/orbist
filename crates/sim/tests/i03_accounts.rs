@@ -288,3 +288,22 @@ async fn compare_route_usage() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn duplicate_charge_after_restart_is_account_scoped() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut sim = support::fleet(&[("a", Role::Worker), ("b", Role::Worker)]).await?;
+    for account in ["personal", "work"] {
+        sim.act("home", Action::Quota(account, "now", "100"))?;
+    }
+    sim.act("a", Action::Spend("personal", "turn-1", "70"))?;
+    sim.kill("home");
+    sim.restart("home");
+    sim.act("b", Action::Spend("work", "turn-1", "20"))?;
+    sim.act("a", Action::Spend("personal", "turn-1", "70"))?;
+    for (account, left) in [("personal", "30"), ("work", "80")] {
+        assert_eq!(sim.history("home", Record::Remaining(account))?, [left]);
+        assert_eq!(sim.history("home", Record::Charges(account))?, ["turn-1"]);
+    }
+    Ok(())
+}

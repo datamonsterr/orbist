@@ -127,3 +127,23 @@ async fn reject_foreign_artifact() -> Result<(), Box<dyn std::error::Error>> {
     }
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn return_after_restart_discards_old_browser_input() -> Result<(), Box<dyn std::error::Error>>
+{
+    let mut sim = support::fleet(&[("worker", Role::Worker), ("phone", Role::Phone)]).await?;
+    sim.act("worker", Action::Browse("a", "public"))?;
+    sim.act("worker", Action::QueueInput("a", "stale click"))?;
+    sim.act("phone", Action::Take("a"))?;
+    sim.kill("home");
+    sim.restart("home");
+    assert_eq!(sim.history("home", Record::Owner("a"))?, ["phone"]);
+    sim.act("worker", Action::QueueInput("a", "while held"))?;
+    sim.act("phone", Action::Return("a"))?;
+    sim.act("worker", Action::QueueInput("a", "fresh click"))?;
+    sim.act("worker", Action::Deliver("a"))?;
+    sim.act("worker", Action::Deliver("a"))?;
+    assert_eq!(sim.history("worker", Record::Inputs("a"))?, ["fresh click"]);
+    assert_eq!(sim.history("home", Record::Owner("a"))?, ["worker"]);
+    Ok(())
+}

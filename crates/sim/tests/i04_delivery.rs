@@ -172,3 +172,23 @@ async fn reject_unsupported_rule() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending I04-E17"]
+async fn scope_forge_delivery_ids_by_origin() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("east", Role::Worker), ("west", Role::Worker)]).await?;
+    for project in ["app", "site"] {
+        sim.act("home", Action::IntakeRule(project, "issue"))?;
+    }
+    sim.act("east", Action::Emit("issue", "app", "repair app"))?;
+    sim.kill("home");
+    sim.restart("home");
+    sim.act("east", Action::Replay("issue"))?;
+    sim.act("west", Action::Emit("issue", "site", "repair site"))?;
+    sim.act("west", Action::Replay("issue"))?;
+    let app = sim.history("home", Record::Tasks("app"))?;
+    let site = sim.history("home", Record::Tasks("site"))?;
+    assert_eq!((app.len(), site.len()), (1, 1));
+    assert_ne!(app, site);
+    Ok(())
+}

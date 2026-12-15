@@ -1,7 +1,6 @@
 use std::error::Error;
 
 use aho_corasick::{AhoCorasick, BuildError};
-use orbist_remote::privacy::ToolRedaction;
 use secrecy::{ExposeSecret, SecretString};
 use serde_json::{Map, Value};
 
@@ -115,8 +114,27 @@ impl Scrubber {
             copied = copied.max(end);
         }
         masked.push_str(&text[copied..]);
-        scrub_url_userinfo(&ToolRedaction::default().scrub_text(&masked))
+        scrub_url_userinfo(&scrub_headers(&masked))
     }
+}
+
+fn scrub_headers(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive(['\r', '\n']) {
+        if let Some((name, rest)) = line.split_once(':')
+            && matches!(
+                name.trim().to_ascii_lowercase().as_str(),
+                "authorization" | "proxy-authorization" | "cookie" | "set-cookie"
+            )
+        {
+            out.push_str(name);
+            out.push_str(": [redacted]");
+            out.push_str(&rest[rest.trim_end_matches(['\r', '\n']).len()..]);
+        } else {
+            out.push_str(line);
+        }
+    }
+    out
 }
 
 fn is_secret_flag_name(flag: &str) -> bool {

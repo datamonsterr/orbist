@@ -140,6 +140,9 @@ fn open(mode: &'static str, dir: &Path) -> io::Result<Guard> {
         options.mode(0o600);
     }
     dirs.recursive(true).create(dir)?;
+    if dir.symlink_metadata()?.is_symlink() {
+        return Err(io::Error::other("trace directory is a symlink"));
+    }
     let file = options.write(true).create_new(true).open(&path)?;
     let mut trace = Trace {
         id,

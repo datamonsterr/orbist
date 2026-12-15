@@ -13,9 +13,9 @@ static SECRET: LazyLock<Result<Regex, regex::Error>> = LazyLock::new(|| {
         r#"(?ix)
     -----BEGIN[^\n]*PRIVATE\s+KEY
     | [a-z][a-z0-9+.-]*://[^\s]*(@|\?)
-    | (?:bearer|basic)\s+\S+
-    | (?:sk-|rk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|ASIA|npm_|hf_|ya29\.)[a-z0-9_-]{4,}
-    | eyJ[\w-]+\.[\w-]+\.[\w-]+
+    | \b(?:bearer|basic)\s+\S+
+    | \b(?:sk-|rk-|gh[pousr]_|github_pat_|glpat-|xox[baprs]-|AIza|AKIA|ASIA|npm_|hf_|ya29\.)[a-z0-9_-]{4,}
+    | \beyJ[\w-]+\.[\w-]+\.[\w-]+
     | (?:auth(?:orization)?|password|passwd|passphrase|pwd|secret|credential|token|cookie|key|signature)["']?\s*(?:[:=]|\s+\S)
     | \b(?-i:[A-Z_][A-Z_0-9]*)\s*=
     "#,
@@ -49,14 +49,17 @@ fn visit(value: &mut Value, depth: usize, budget: &mut usize) -> bool {
     *budget -= 32;
     match value {
         Value::String(s) => {
-            let safe = text(s);
-            if safe.len() > *budget {
+            if matches(&SECRET, s) {
+                *s = REDACTED.to_owned();
+            } else if s.len() > 8192 {
+                let original = s.len();
+                s.truncate(s.floor_char_boundary(8150));
+                *s = format!("{s}… [truncated from {original} bytes]");
+            }
+            if s.len() > *budget {
                 return false;
             }
-            *budget -= safe.len();
-            if safe != s {
-                *s = safe.to_owned();
-            }
+            *budget -= s.len();
             true
         }
         Value::Array(values) => values.iter_mut().all(|v| visit(v, depth + 1, budget)),
@@ -102,7 +105,9 @@ fn credentials() {
 fn bounds() {
     let mut fields = json!({"chat":"🦀".repeat(3000)});
     scrub(&mut fields);
-    assert_eq!(fields["chat"], "[truncated]");
+    let message = fields["chat"].as_str().unwrap_or_default();
+    assert!(message.starts_with('🦀') && message.ends_with("[truncated from 12000 bytes]"));
+    assert_eq!(text("task-12345"), "task-12345");
     let mut fields = json!({"items":vec![1;2000]});
     scrub(&mut fields);
     assert_eq!(fields, json!({"truncated":true}));

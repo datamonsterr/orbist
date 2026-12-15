@@ -14,9 +14,9 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use orbist_fleet::Coordinator;
 use orbist_net::{
-    ActiveRoute, Connection, DeviceKey, DialGate, Direct, KeyedTransport, LiveConnection,
-    MAX_FRAME_BYTES, NetError, RaceConfig, RelayEndpoint, RelayListener, Roster, Route, RouteRacer,
-    RouteTarget, SshTunnel, Stream, Transport,
+    ActiveRoute, Connection, DeviceKey, DialGate, Direct, FramedConnection, KeyedTransport,
+    LiveConnection, MAX_FRAME_BYTES, NetError, RaceConfig, RelayEndpoint, RelayListener, Roster,
+    Route, RouteRacer, RouteTarget, SshTunnel, Stream, Transport,
 };
 use orbist_protocol::{
     Access, DesktopRequest, LocalReply, LocalRequest, LocalView, NodeKey, PeerIdentity, Role,
@@ -31,6 +31,7 @@ use orbist_remote::paths::{
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use tokio::{
+    io::{AsyncRead, AsyncWrite, WriteHalf},
     sync::{Mutex as AsyncMutex, mpsc, oneshot, watch},
     task::{JoinHandle, JoinSet},
 };
@@ -48,8 +49,7 @@ const SCHEME: &str = "orbist://home?v=1&";
 const RETRY: Duration = Duration::from_secs(1);
 const WAKE_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 const CONFIG_CHECK_INTERVAL: Duration = Duration::from_secs(1);
-// Leave time for a missed tick even on a 1.5 s long-resume probe.
-const WATCH_HEARTBEAT: Duration = Duration::from_millis(500);
+const LEGACY_PROBE_DELAY: Duration = Duration::from_secs(1);
 const FRAMES_IN_FLIGHT: usize = 4;
 const MAX_DEDUP_ENTRIES: usize = 256;
 
@@ -285,7 +285,7 @@ pub(crate) fn keyed(fingerprint: &str, name: &str) -> PeerIdentity {
 }
 
 async fn send<T: Serialize + Sync>(
-    connection: &mut impl Connection,
+    connection: &mut FramedConnection<impl AsyncWrite + Unpin>,
     message: &T,
 ) -> io::Result<()> {
     let bytes = serde_json::to_vec(message)?;
@@ -293,15 +293,20 @@ async fn send<T: Serialize + Sync>(
     while let Some(part) = parts.next() {
         let mut frame = vec![u8::from(parts.peek().is_some())];
         frame.extend_from_slice(part);
-        connection.send(frame).await.map_err(io::Error::other)?;
+        connection
+            .send_frame(&frame)
+            .await
+            .map_err(io::Error::other)?;
     }
     Ok(())
 }
 
-async fn receive<T: DeserializeOwned>(connection: &mut impl Connection) -> io::Result<T> {
+async fn receive<T: DeserializeOwned>(
+    connection: &mut FramedConnection<impl AsyncRead + Unpin>,
+) -> io::Result<T> {
     let mut bytes = Vec::new();
     loop {
-        let frame = connection.receive().await.map_err(io::Error::other)?;
+        let frame = connection.receive_frame().await.map_err(io::Error::other)?;
         let (more, part) = frame
             .split_first()
             .ok_or_else(|| io::Error::other("an empty frame"))?;
@@ -644,11 +649,64 @@ impl Gate {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct WatchPing {
+    ping: u64,
+}
+
+impl WatchPing {
+    fn heartbeat(&self) -> LocalReply {
+        LocalReply::Output(serde_json::json!({ "heartbeat": self.ping }))
+    }
+}
+
+fn watch_view(views: &mut watch::Receiver<LocalView>) -> LocalReply {
+    let mut snapshot = views.borrow_and_update().clone();
+    snapshot.cloud = None;
+    LocalReply::View(Box::new(snapshot))
+}
+
+async fn serve_watch(
+    connection: FramedConnection<Stream>,
+    roles: &Allowed,
+    fingerprint: &str,
+    mut views: watch::Receiver<LocalView>,
+) -> io::Result<()> {
+    let (mut input, mut output) = connection.into_split();
+    send(&mut output, &watch_view(&mut views)).await?;
+    // Stay silent on idle watches, including relays. Wake probes provide liveness
+    // on demand without periodic relay traffic or waking a mobile radio.
+    loop {
+        // A view update must not cancel a partial ping read.
+        let ping = receive::<WatchPing>(&mut input);
+        tokio::pin!(ping);
+        loop {
+            let reply = tokio::select! {
+                biased;
+                request = &mut ping => request?.heartbeat(),
+                changed = views.changed() => {
+                    if changed.is_err() {
+                        return Ok(());
+                    }
+                    watch_view(&mut views)
+                }
+            };
+            if role_of(roles, fingerprint).is_none() {
+                return Ok(());
+            }
+            send(&mut output, &reply).await?;
+            if matches!(reply, LocalReply::Output(_)) {
+                break;
+            }
+        }
+    }
+}
+
 async fn serve(
-    mut connection: impl Connection,
+    mut connection: FramedConnection<Stream>,
     roles: Allowed,
     calls: mpsc::Sender<Call>,
-    mut views: watch::Receiver<LocalView>,
+    views: watch::Receiver<LocalView>,
     dedup: DedupCache,
 ) {
     let fingerprint = connection.peer().node_key.0.clone();
@@ -669,25 +727,9 @@ async fn serve(
             continue;
         }
         if request == LocalRequest::Watch {
-            let mut changed = true;
-            while role_of(&roles, &fingerprint).is_some() {
-                let reply = if changed {
-                    let mut snapshot = views.borrow_and_update().clone();
-                    snapshot.cloud = None;
-                    LocalReply::View(Box::new(snapshot))
-                } else {
-                    // Older readers already ignore non-view replies on a watch.
-                    LocalReply::Done
-                };
-                if send(&mut connection, &reply).await.is_err() {
-                    break;
-                }
-                changed = match tokio::time::timeout(WATCH_HEARTBEAT, views.changed()).await {
-                    Ok(Ok(())) => true,
-                    Ok(Err(_)) => break,
-                    Err(_) => false,
-                };
-            }
+            serve_watch(connection, &roles, &fingerprint, views)
+                .await
+                .ok();
             return;
         }
         let idempotency_key = match &request {
@@ -1098,6 +1140,7 @@ impl RemoteClient {
             frames,
             reader,
             heartbeat_seen: false,
+            next_ping: 0,
             last_view,
             cursor,
         })
@@ -1115,19 +1158,19 @@ impl RemoteClient {
 
 type Frames = mpsc::Receiver<io::Result<LocalReply>>;
 
-/// The task that owns a subscription's connection and reads whole messages from it.
+/// Read whole replies in a task while allowing probes to write on the same stream.
 ///
 /// `receive` is not cancellation safe: it accumulates multi-frame messages in a local buffer
 /// and the framed transport reads a length and then the body. Reading in a task of its own
 /// means no `select!` arm can ever drop it half way, and consumers wait on a channel instead.
-struct Reading(JoinHandle<()>);
+struct Reading {
+    task: JoinHandle<()>,
+    writer: FramedConnection<WriteHalf<Stream>>,
+}
 
 impl Reading {
     fn start(live: LiveConnection) -> (ActiveRoute, Frames, Self) {
-        let LiveConnection {
-            mut connection,
-            route,
-        } = live;
+        let (mut connection, writer) = live.connection.into_split();
         let (sender, frames) = mpsc::channel(FRAMES_IN_FLIGHT);
         let task = tokio::spawn(async move {
             loop {
@@ -1138,13 +1181,13 @@ impl Reading {
                 }
             }
         });
-        (route, frames, Self(task))
+        (live.route, frames, Self { task, writer })
     }
 }
 
 impl Drop for Reading {
     fn drop(&mut self) {
-        self.0.abort();
+        self.task.abort();
     }
 }
 
@@ -1152,10 +1195,9 @@ pub(crate) struct RemoteSubscription {
     client: Arc<RemoteClient>,
     route: ActiveRoute,
     frames: Frames,
-    /// Held so the reader task is aborted when the subscription goes away.
-    #[allow(dead_code)]
     reader: Reading,
     heartbeat_seen: bool,
+    next_ping: u64,
     last_view: Option<LocalView>,
     cursor: Cursor,
 }
@@ -1188,10 +1230,6 @@ impl RemoteSubscription {
     fn absorb(&mut self, reply: LocalReply) -> Result<Option<LocalView>, NetError> {
         match reply {
             LocalReply::View(view) => Ok(self.record_view(*view)),
-            LocalReply::Done => {
-                self.heartbeat_seen = true;
-                Ok(None)
-            }
             LocalReply::Refused { reason } => Err(NetError::Relay(reason)),
             _ => Ok(None),
         }
@@ -1223,11 +1261,15 @@ impl RemoteSubscription {
     /// An older home sends views only on change. If it stays quiet, start a watch on
     /// the same pinned route. Keep that stream on success so a half-open old socket
     /// cannot strand the subscription even when a new connection works.
-    async fn probe(&mut self, timeout: Duration, delivered: &mut Vec<LocalView>) -> ProbeOutcome {
+    async fn probe(
+        &mut self,
+        timeout: Duration,
+        mut deliver: impl FnMut(LocalView),
+    ) -> ProbeOutcome {
         let client = Arc::clone(&self.client);
         let route = self.route.clone();
         let fallback = async {
-            tokio::time::sleep((timeout / 2).min(WATCH_HEARTBEAT * 2)).await;
+            tokio::time::sleep((timeout / 2).min(LEGACY_PROBE_DELAY)).await;
             let mut target = client.current_target();
             target
                 .direct_addresses
@@ -1247,26 +1289,45 @@ impl RemoteSubscription {
             live.route = route;
             initial_view(live).await
         };
-        tokio::select! {
-            frame = self.frames.recv() => match frame {
-                Some(Ok(reply)) => match self.absorb(reply) {
-                    Ok(view) => {
-                        delivered.extend(view);
-                        ProbeOutcome::Alive
-                    }
-                    Err(_) => ProbeOutcome::Dead,
-                },
-                Some(Err(_)) | None => ProbeOutcome::Dead,
-            },
-            result = fallback, if !self.heartbeat_seen => {
-                let Some((live, view)) = result else {
-                    return ProbeOutcome::Dead;
-                };
-                delivered.extend(self.adopt(live, view));
-                ProbeOutcome::Alive
+        self.next_ping = self.next_ping.wrapping_add(1);
+        let ping = WatchPing {
+            ping: self.next_ping,
+        };
+        let expected = ping.heartbeat();
+        let exchange = async {
+            if send(&mut self.reader.writer, &ping).await.is_err() {
+                return ProbeOutcome::Dead;
             }
-            () = tokio::time::sleep(timeout) => ProbeOutcome::Dead,
-        }
+            tokio::pin!(fallback);
+            loop {
+                tokio::select! {
+                    frame = self.frames.recv() => match frame {
+                        Some(Ok(reply)) if reply == expected => {
+                            self.heartbeat_seen = true;
+                            return ProbeOutcome::Alive;
+                        }
+                        Some(Ok(reply)) => match self.absorb(reply) {
+                            Ok(Some(view)) => deliver(view),
+                            Ok(None) => {}
+                            Err(_) => return ProbeOutcome::Dead,
+                        },
+                        Some(Err(_)) | None => return ProbeOutcome::Dead,
+                    },
+                    result = &mut fallback, if !self.heartbeat_seen => {
+                        let Some((live, view)) = result else {
+                            return ProbeOutcome::Dead;
+                        };
+                        if let Some(view) = self.adopt(live, view) {
+                            deliver(view);
+                        }
+                        return ProbeOutcome::Alive;
+                    }
+                }
+            }
+        };
+        tokio::time::timeout(timeout, exchange)
+            .await
+            .unwrap_or(ProbeOutcome::Dead)
     }
 }
 
@@ -1461,11 +1522,9 @@ impl WatchLoop {
                         else {
                             continue;
                         };
-                        let mut caught = Vec::new();
-                        let outcome = subscription.probe(timeout, &mut caught).await;
-                        for view in caught {
+                        let outcome = subscription.probe(timeout, |view| {
                             self.views.send_replace(view);
-                        }
+                        }).await;
                         if let ProbeAction::ReplacePath(replace) =
                             self.owner.on_probe_result(self.mono_ms(), outcome, jitter_sample())
                         {
@@ -1694,7 +1753,7 @@ mod tests {
         })
     }
 
-    type HomeLine = orbist_net::FramedConnection<Stream>;
+    type HomeLine = FramedConnection<Stream>;
     type TestResult<T = ()> = Result<T, Box<dyn std::error::Error>>;
 
     async fn setup_relay_harness() -> TestResult<RelayTestHarness> {
@@ -1717,6 +1776,13 @@ mod tests {
             Ok((line, request))
         })
         .await?
+    }
+
+    async fn answer_ping(line: &mut HomeLine) -> TestResult<WatchPing> {
+        let ping =
+            tokio::time::timeout(Duration::from_secs(2), receive::<WatchPing>(line)).await??;
+        send(line, &ping.heartbeat()).await?;
+        Ok(ping)
     }
 
     async fn setup_harness(
@@ -1961,14 +2027,17 @@ mod tests {
 
         let mut delivered = Vec::new();
         assert_eq!(
-            sub.probe(Duration::from_secs(5), &mut delivered).await,
+            sub.probe(Duration::from_secs(5), |view| delivered.push(view))
+                .await,
             ProbeOutcome::Alive,
-            "the opening view is proof of life"
+            "the home answers a ping sent before its first view arrives"
         );
         assert_eq!(delivered.len(), 1);
+        assert!(sub.heartbeat_seen);
 
         assert_eq!(
-            sub.probe(Duration::from_secs(3), &mut delivered).await,
+            sub.probe(Duration::from_secs(3), |view| delivered.push(view))
+                .await,
             ProbeOutcome::Alive,
             "a heartbeat proves an idle path is alive"
         );
@@ -1984,8 +2053,15 @@ mod tests {
         harness
             .views_tx
             .send_modify(|view| *view = test_view("flowing"));
+        tokio::time::timeout(Duration::from_secs(3), async {
+            while sub.frames.is_empty() {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await?;
         assert_eq!(
-            sub.probe(Duration::from_secs(5), &mut delivered).await,
+            sub.probe(Duration::from_secs(5), |view| delivered.push(view))
+                .await,
             ProbeOutcome::Alive
         );
         assert_eq!(
@@ -2003,9 +2079,99 @@ mod tests {
             .views_tx
             .send_modify(|view| *view = test_view("revoked"));
         assert_eq!(
-            sub.probe(Duration::from_secs(5), &mut delivered).await,
+            sub.probe(Duration::from_secs(5), |view| delivered.push(view))
+                .await,
             ProbeOutcome::Dead
         );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn idle_relay_sends_no_heartbeats_until_probed() -> TestResult {
+        let home = setup_relay_harness().await?;
+        let client = Arc::new(RemoteClient::connect_with(
+            Arc::clone(&home.client_transport),
+            home.home_identity.clone(),
+            RouteTarget::new(vec![]).with_relays(vec![home.relay_endpoint.clone()], true),
+            fast_race(),
+        ));
+        let mut sub = client.subscribe().await?;
+        sub.next_view().await?;
+        let cursor = sub.confirmed_cursor();
+        assert!(sub.active_route().is_relayed());
+        assert!(
+            tokio::time::timeout(Duration::from_millis(1100), sub.frames.recv())
+                .await
+                .is_err()
+        );
+        let mut delivered = Vec::new();
+        assert_eq!(
+            sub.probe(Duration::from_secs(3), |view| delivered.push(view))
+                .await,
+            ProbeOutcome::Alive
+        );
+        assert!(sub.heartbeat_seen);
+        assert!(delivered.is_empty());
+        assert_eq!(sub.confirmed_cursor(), cursor);
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn ordinary_views_and_stale_heartbeats_cannot_answer_a_new_ping() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let client = direct_client(&home);
+        let mut sub = client.subscribe().await?;
+        let (mut line, request) = next_request(&mut incoming).await?;
+        assert_eq!(request, LocalRequest::Watch);
+        // The home waits until the update is visible before answering. A probe
+        // must keep publishing views while it waits for a matching heartbeat.
+        let (updates, mut seen) = watch::channel(test_view("start"));
+        let (outcome, first) = tokio::join!(
+            sub.probe(Duration::from_secs(2), |view| {
+                updates.send_replace(view);
+            }),
+            async {
+                let ping =
+                    tokio::time::timeout(Duration::from_secs(2), receive::<WatchPing>(&mut line))
+                        .await??;
+                send(
+                    &mut line,
+                    &LocalReply::View(Box::new(test_view("before-answer"))),
+                )
+                .await?;
+                tokio::time::timeout(
+                    Duration::from_secs(2),
+                    marker_seen(&mut seen, "before-answer"),
+                )
+                .await??;
+                send(&mut line, &ping.heartbeat()).await?;
+                TestResult::Ok(ping)
+            }
+        );
+        assert_eq!(outcome, ProbeOutcome::Alive);
+        let first = first?;
+        let mut delivered = Vec::new();
+        let (outcome, sent) = tokio::join!(
+            sub.probe(Duration::from_millis(300), |view| delivered.push(view)),
+            async {
+                let second =
+                    tokio::time::timeout(Duration::from_secs(2), receive::<WatchPing>(&mut line))
+                        .await??;
+                assert_ne!(first.ping, second.ping);
+                send(&mut line, &first.heartbeat()).await?;
+                send(&mut line, &LocalReply::Done).await?;
+                send(
+                    &mut line,
+                    &LocalReply::View(Box::new(test_view("during-probe"))),
+                )
+                .await?;
+                TestResult::Ok(())
+            }
+        );
+        sent?;
+        assert_eq!(outcome, ProbeOutcome::Dead);
+        assert_eq!(delivered.last().and_then(view_marker), Some("during-probe"));
+        assert_eq!(home.connections.load(Ordering::SeqCst), 1);
         Ok(())
     }
 
@@ -2018,11 +2184,12 @@ mod tests {
         assert_eq!(request, LocalRequest::Watch);
         send(&mut line, &LocalReply::View(Box::new(test_view("live")))).await?;
         sub.next_view().await?;
-        send(&mut line, &LocalReply::Done).await?;
-        assert_eq!(
-            sub.probe(Duration::from_secs(2), &mut Vec::new()).await,
-            ProbeOutcome::Alive
+        let (outcome, answer) = tokio::join!(
+            sub.probe(Duration::from_secs(2), drop),
+            answer_ping(&mut line)
         );
+        answer?;
+        assert_eq!(outcome, ProbeOutcome::Alive);
         assert!(sub.heartbeat_seen);
 
         // Keep the authenticated socket open but deliver no more traffic, even a FIN.
@@ -2061,13 +2228,18 @@ mod tests {
         let before = sub.confirmed_cursor();
 
         let mut delivered = Vec::new();
-        let (outcome, fresh) =
-            tokio::join!(sub.probe(Duration::from_secs(3), &mut delivered), async {
+        let (outcome, fresh) = tokio::join!(
+            sub.probe(Duration::from_secs(3), |view| delivered.push(view)),
+            async {
+                // An older home ignores control frames on a watch.
+                let _: WatchPing =
+                    tokio::time::timeout(Duration::from_secs(2), receive(&mut quiet)).await??;
                 let (mut fresh, request) = next_request(&mut incoming).await?;
                 assert_eq!(request, LocalRequest::Watch);
                 send(&mut fresh, &view).await?;
                 TestResult::Ok(fresh)
-            });
+            }
+        );
         let mut fresh = fresh?;
         assert_eq!(outcome, ProbeOutcome::Alive);
         assert_eq!(sub.active_route(), &route);
@@ -2160,6 +2332,7 @@ mod tests {
         .await??;
 
         skew.store(120_000, Ordering::SeqCst);
+        answer_ping(&mut watch).await?;
         let (mut fresh, resent) =
             tokio::time::timeout(Duration::from_secs(2), next_request(&mut incoming)).await??;
         assert_eq!(resent, original);

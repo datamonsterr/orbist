@@ -277,11 +277,21 @@ async fn recheck_checkpoint_destination() -> Result<(), Box<dyn std::error::Erro
     sim.heal("home", "left");
     sim.sync("left").await?;
     sim.act("home", Action::RetryOn("t", "right"))?;
+    sim.sync("right").await?;
+    assert_eq!(sim.state(&attempt("t", "1")), Some(AttemptState::Running));
+    assert_eq!(sim.state(&attempt("t", "2")), None);
+    assert_eq!(sim.executions("right"), 0);
     assert_eq!(sim.history("home", Record::Owner("t"))?, ["left"]);
     assert_eq!(sim.history("home", Record::Refusals)?, ["paused"]);
     assert_eq!(
         sim.history("right", Record::Resumes("t"))?,
         Vec::<String>::new()
     );
+    sim.act("home", Action::Configure("right", "Dedicated"))?;
+    sim.act("home", Action::RetryOn("t", "right"))?;
+    sim.sync("right").await?;
+    assert_eq!(sim.state(&attempt("t", "2")), Some(AttemptState::Running));
+    assert_eq!(sim.executions("right"), 1);
+    assert_eq!(sim.history("right", Record::Resumes("t"))?, ["checkpoint"]);
     Ok(())
 }

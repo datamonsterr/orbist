@@ -82,6 +82,7 @@ fn manifest_for(pack: &[u8]) -> HandoffManifest {
         object_format: "sha1".into(),
         prerequisites: vec!["a".repeat(40)],
         tip: "b".repeat(40),
+        staged: None,
         snapshot: "c".repeat(40),
         source_branch: Some("main".into()),
         pack_bytes: pack.len() as u64,

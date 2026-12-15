@@ -20,7 +20,7 @@ use orbist_protocol::{
 };
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
     local::{self, Call},
@@ -493,8 +493,9 @@ async fn serve(
             }
             return;
         }
-        let caller = Caller::remote(&fingerprint, role);
-        let Some(mut reply) = local::dispatch(&calls, request, caller).await else {
+        let (reply, answered) = oneshot::channel();
+        let call = (request, reply, Caller::remote(&fingerprint, role));
+        let Some(mut reply) = local::dispatch(&calls, call, answered).await else {
             return;
         };
         if let LocalReply::View(view) = &mut reply {

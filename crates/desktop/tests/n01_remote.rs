@@ -18,7 +18,7 @@ use orbist_desktop::live::service::{self, Found};
 use orbist_desktop::live::{Home, LiveWorkspace};
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{DeviceSource, ProjectSource};
-use orbist_protocol::LocalRequest;
+use orbist_protocol::{DesktopRequest, LocalRequest};
 
 const PROGRAM: &str = env!("CARGO_BIN_EXE_orbist");
 const PATIENCE: Duration = Duration::from_secs(120);
@@ -137,7 +137,7 @@ fn first_run_connects_this_computer_to_a_home_on_another(cx: &mut TestAppContext
             );
             press(cx, stroke);
             host.settle();
-            assert!(host.devices().requests.is_empty());
+            assert_eq!(host.devices().requests, Vec::<DesktopRequest>::new());
             link
         };
         decide(cx, "alt-f");

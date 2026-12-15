@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
+Desktop tree: `c847b9a97848c9fc53141f2e0435b71f180a708b`
 
 1. Top bar: name, size, index pill, zoom minus/plus, Zoom, Fit 0, Actual size 1, Save Ctrl+S, close match; extra "From card ..." text after the pill. Minor.
 2. Picture sits on the void with window wireframe, five rows and two buttons. Matches.

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 85
 Majors: 0
-Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
+Desktop tree: `c847b9a97848c9fc53141f2e0435b71f180a708b`
 
 1. Sentence connector ticks between When, What happens and Only if (board): missing. Minor.
 2. What happens (board: tall multi-line field): one-line field. Minor.

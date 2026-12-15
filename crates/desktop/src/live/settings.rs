@@ -441,17 +441,37 @@ impl DeviceSource for Home {
             return crate::cloud::Details::default();
         };
         let mut details = crate::cloud::Details {
-            proof: view.proof,
             devices: vec![(self.computer.clone(), Id::default())],
             ..crate::cloud::Details::default()
         };
+        details.devices.extend(
+            view.device_names
+                .into_iter()
+                .filter(|(id, name)| *id != Id::default() && name != &self.computer)
+                .map(|(id, name)| (name, id)),
+        );
         if view.routes.primary.kind == ProviderKind::OrbistManaged {
+            let workspaces = std::iter::once(view.workspace)
+                .chain(
+                    view.identity
+                        .locked
+                        .into_iter()
+                        .filter(|id| *id != view.workspace),
+                )
+                .map(|id| {
+                    tr!(
+                        "Workspace #{id}",
+                        id = serde_json::to_string(&id).unwrap_or_default()
+                    )
+                })
+                .collect();
             let (phones, computers): (Vec<_>, Vec<_>) = self
                 .devices()
                 .devices
                 .into_iter()
                 .partition(|device| device.phone);
             details.lists = vec![
+                (Resource::Workspaces, workspaces),
                 (
                     Resource::Computers,
                     computers.into_iter().map(|device| device.name).collect(),

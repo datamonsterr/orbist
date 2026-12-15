@@ -79,7 +79,7 @@ fn live_recovery_uses_only_handles_and_requires_current_local_contents() -> anyh
     let view = home.cloud().expect("cloud status");
     let request = RestoreRequest {
         copy: id,
-        proof: home.cloud_details().proof.expect("unlocked proof"),
+        proof: view.proof.expect("unlocked proof"),
     };
     let preview = || {
         let result = home.cloud_request(LocalRequest::PreviewRestore(Change::new(

@@ -1321,6 +1321,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function renderCloud() {
     const local = cloud.primary === "Local";
     const copy = cloud.copy || "14:32";
+    const limits = [
+      ["Workspaces", 3, ["Studio"]],
+      ["Computers", 10, Object.values(devices).map(device => device.name)],
+      ["Phones", 2, phoneMode === "paired" ? ["iPhone", "Pixel"] : ["iPhone"]]
+    ];
     $("cloud-status").textContent = local ? "Local only" : cloud.primary + " · Last confirmed " + copy + (cloud.stalled ? " · Stalled" : "");
     $("cloud-rows").innerHTML =
       setting("pin", cloud.account ? "Mira · " + escape(cloud.account) : "Orbist account",
@@ -1328,8 +1333,11 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         cloud.account ? "" : '<button class="button" id="signin">Sign in</button>') +
       setting("orbit", "Primary", local ? "Work stays on paired computers. No cloud recovery." : "Encrypted workspace sync · " + escape(cloud.primary),
         `<select class="select" id="primary" aria-label="Primary provider">${options(providers, cloud.primary)}</select>`) +
-      (cloud.primary === "Orbist Managed" ? setting("devices", "Account limits", "One workspace holds many projects.",
-        `<span class="mono">1/3 workspaces · ${Object.keys(devices).length}/10 computers · ${phoneMode === "paired" ? 1 : 0}/2 phones</span>`) : "") +
+      (cloud.primary === "Orbist Managed" ? limits.map(([label, max, items], index) =>
+        setting("devices", label + " · " + items.length + " / " + max,
+          items.length >= max ? "Limit reached. Remove a device before pairing another." :
+          index === 0 ? "One workspace holds many projects." : "Across your account",
+          `<button class="button" data-resource="${index}">Show ${label.toLowerCase()}</button>`)).join("") : "") +
       (local ? "" : setting("orbit", "Last confirmed copy · " + escape(copy),
         cloud.stalled ? "Upload stalled · Provider unavailable" : "Checkpoint #1842 · End-to-end encrypted",
         '<button class="button" id="sync-test">' + (cloud.stalled ? "Retry" : "Simulate outage") + '</button>')) +
@@ -1339,6 +1347,13 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         '<button class="button" id="overrides">Edit</button>') +
         setting("shield", "Workspace recovery", "Sign-in alone cannot unlock a backup.",
         '<button class="button" id="recover">Recover</button>'));
+    $("cloud-rows").querySelectorAll("[data-resource]").forEach(button => {
+      button.onclick = () => {
+        const [label, max, items] = limits[button.dataset.resource];
+        modal(label, `<div class="panel">${items.map(name => setting("devices", escape(name), "", "")).join("")}</div>`,
+          { label: `Orbist Managed · ${items.length} / ${max}` });
+      };
+    });
     if ($("signin")) $("signin").onclick = () => openWelcome();
     $("primary").onchange = event => {
       const provider = event.target.value;

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
 Judged against Set-Devices and design.md Settings > Devices (topology figure, actions behind the three-dot menu, add tiles, Personal cloud opens from here, select a computer for health and history). Previous verdict items 1 to 6 re-checked; none became a blocker or major.
 

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
 1. Miniature (board: centre block darker, no glow, bar stacks in rails): capture has a brighter glowing centre block and different bar counts. Minor.
 2. Rail contents (board: all Shown): capture shows Collapsed and Hidden pills with dot and text cues, per the Shown/Collapsed/Hidden cycle in design.md Panels. Sample data. Not a defect.

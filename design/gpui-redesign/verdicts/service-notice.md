@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 92
 Majors: 0
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
 1. Notice strip, bottom right, x 1434-2297, y 1331-1437 (design.md "Service notice": notice strip above the status bar at the right, in ember, never blocks the window): card is right-aligned above the status bar, ember text on a hairline-bordered surface, scene fully visible. Matches. No defect.
 2. Words (design.md tailnet fallback row): "Could not join your tailnet: tailscale is logged out. Running on this computer only." then Retry. Exact copy, sentence case, Space Grotesk, no emoji. No defect.

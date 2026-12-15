@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 87
 Majors: 0
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
 1. Still frame (design.md The crew's state language, Main and crew-states boards): working pod with ember partial arc on the ring, asking pod off the ring with dashed tether to the input and a beacon dot, failed pod below the ring with dashed ring and diagonal crack, landed pod ticked on the shelf, queued dashed ring. Each reads from shape and place without motion. Severity: none.
 2. Working pod: partial arc with a small head dot; board has a longer comet arc. Severity: minor.

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
 Judged against Set-Devices-Invite and design.md Devices (invite tile: QR, minutes left, addresses, Copy link Alt+C, New code Alt+N, Revoke Alt+X in lava).
 

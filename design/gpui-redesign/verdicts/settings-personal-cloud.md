@@ -1,14 +1,17 @@
 # settings-personal-cloud
 
 Verdict: pass
-Score: 84
+Score: 80
 Majors: 0
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
-1. Destination row (Storage card, row 2): expected a clear destination for the chosen primary shown before enabling sync (design.md Personal cloud; board shows primary, encrypted sync and what syncs). Actual: the destination is present ("Orbist account / GitHub") and the sync scope is listed, but "Studio" sits in JetBrains Mono mid-row as an orphan label with no meaning, and the label/value columns are misaligned. Minor.
-2. Limits card, Workspaces/Computers/Phones: expected three aligned rows with icons and totals against 3, 10, 2 (board). Actual: totals and limits are correct (1/3, 4/10, 2/2) with chevrons to lists and "Phones at capacity" explaining the full resource, but the three cells are laid out as a row with uneven baselines, the Computers cell has no caption and the row icons are missing. Minor.
-3. Recovery card: expected last confirmed copy, a Review recovery action with keycap, and a retry with its reason (design.md). Actual: "Last confirmed copy #1842 · 14:32", "Review recovery" with Enter keycap, "Sync paused / Offline · 1 pending" and "Retry sync" are all present. The destination and workspace name are not on the copy line. Minor.
-4. Stalled state cue: the "Sync paused" title has no ember tone or icon, so the stalled state reads only as text. Minor.
-5. Row icons (cloud, lock, sliders, history) from the board are absent throughout. Minor.
-6. Back link reads "Devices" with a chevron, not the board's accent "Settings / Devices" breadcrumb. Acceptable inside the Settings chrome. Minor.
-7. Local, Orbist Managed, Cloudflare and Docker are one segmented choice with the selected state visible by fill. Local-as-default is not visible because Managed is the sample. Not a defect.
+Judged against Set-PersonalCloud and design.md "### Personal cloud". Previous mismatches 1-7 re-checked.
+
+1. Destination row (previous 1): Storage card row 2 still shows "Studio" in JetBrains Mono as an orphan mid-row label beside "Orbist account / GitHub", and the columns do not align with rows above. Board has no such row, but design.md requires the destination shown. Content is present. Minor.
+2. Limits card (previous 2): Workspaces 1 / 3, Computers 4 / 10, Phones 2 / 2 with chevrons and "Phones at capacity" explaining the full resource. The three resources are laid out as side-by-side cells with uneven baselines and no icons rather than three stacked aligned rows; the Computers cell has no caption. Minor.
+3. Recovery card (previous 3): "Last confirmed copy #1842 · 14:32", "Review recovery" with Enter keycap, "Sync paused / Offline · 1 pending" and "Retry sync" present. Copy line omits destination and workspace name. Minor.
+4. Stalled state cue (previous 4): "Sync paused" has no ember tone or icon; it reads as text only. Minor.
+5. Row icons (previous 5): cloud, lock, sliders, folder, monitor, phone, history icons from the board are still absent in the Storage, Limits and Recovery cards. Minor.
+6. Header (previous 6): cyan "Settings / Devices" breadcrumb with Esc is now present. Resolved.
+7. Primary choice: segmented Local, Orbist Managed, Cloudflare, Docker with selected fill. Subtitle under Primary reads "Orbist Managed" where the board says "Applies across this workspace." Minor.
+8. Typography, colour tokens, hairlines, no emoji: hold.

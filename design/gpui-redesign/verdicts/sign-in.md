@@ -1,13 +1,15 @@
 # sign-in
 
-Verdict: fail
-Score: 68
-Majors: 1
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Verdict: pass
+Score: 94
+Majors: 0
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
-1. Top of the content area: expected the orbit mark and "orbist" wordmark above the headline (board Stg-SignIn). Actual: no mark or wordmark. Major.
-2. Overall composition: expected a standalone full-frame sign-in step. Actual: it renders as a modal card over the live workspace chrome (tab bar, toolbar keycaps, status bar). The card contents are readable, but the chrome competes with the first-run step. Minor.
-3. Headline, body, GitHub, Google, Skip: expected optional sign-in with GitHub or Google plus Skip, "sign in later in Settings → Devices" (design.md First run row). Actual: all present. The body also says "Sign-in alone grants no device access. Agent logins stay separate", which matches the no-trust rule. Pass.
-4. Skip: expected a quiet text row with an Esc keycap, subordinate to the two providers (board). Actual: Skip is a full bordered button the same weight as GitHub and Google. Minor.
-5. Keycaps: Ctrl+1, Ctrl+2 and Esc replace the board's ⌘ glyphs. Correct on Linux. Not a defect.
-6. Typography and colour: Space Grotesk, sentence case, hairline borders, no emoji. Pass.
+Previous mismatches 1-6 re-checked against Stg-SignIn and design.md First run row and Stage views text.
+
+1. Orbit mark and wordmark (previous 1, major): orbit mark and "orbist" wordmark now centred above the headline. Resolved.
+2. Composition (previous 2): standalone full-frame step on void, no workspace chrome. Resolved.
+3. Skip (previous 4): quiet text row with Esc keycap, subordinate to GitHub and Google. Resolved.
+4. Body copy: wording differs from the board ("Find locked workspaces, set up encrypted sync and recover on another computer. Sign-in alone grants no device access. Agent logins stay separate.") and moves "Sign in later in Settings → Devices." to a footer line. It keeps the design.md rules (encrypted sync and recovery explained, no device trust, agent logins separate). Minor.
+5. Keycaps: Ctrl+1, Ctrl+2, Esc in place of the board's cmd glyphs. Correct on Linux, not a defect.
+6. Typography and colour: Space Grotesk, sentence case, hairlines, no emoji. Pass.

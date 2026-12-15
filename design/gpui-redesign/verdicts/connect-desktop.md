@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
 Judged mainly against design.md First run ("allow command for this computer, a link field and Connect") and consistency with first-run.png; the board is worker-drawn.
 

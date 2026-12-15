@@ -1,15 +1,16 @@
 # settings-device-health
 
-Verdict: fail
-Score: 72
-Majors: 1
-Desktop tree: `74bf055e02a284a03d15cac90a95b71d6515d61f`
+Verdict: pass
+Score: 90
+Majors: 0
+Desktop tree: `a67940fe04006b25a216af16b8eedda703233e33`
 
-Judged against Set-DeviceHealth and design.md "Machines and agent settings" (capacity, power, applied revision, links back to setup and work; smart wake and smart sleep opt-in, both off).
+Judged against Set-DeviceHealth and design.md "Machines and agent settings". Previous mismatches 1-6 re-checked.
 
-1. History list: "Build finished" is a bare line ("14:29 · Build finished"). The board adds the project and card ("Moonrise / Star chart") as a link back to work; design.md requires links back to setup and work. Only the setup link (Open session) exists. Severity: major.
-2. Page header: the board has a "Settings / Devices" breadcrumb in ice-cyan with Esc and a subtitle "Worker · Moonrise · Connected over Tailscale". The capture shows a "Devices" back link, and the subtitle is only "Up to date" (no role, no connection). Severity: minor.
-3. Health card: the board lists Available (Balanced, plugged in; agents and builds), Memory, Configuration applied as icon rows. The capture uses a two-column label and value grid with no icons, no Available headline and no "Matches the workspace template" line. Values are all present (contact, connection, rev 12, power, memory, agents, builds, recommendation). Severity: minor.
-4. Power card: Smart wake and Smart sleep toggles, both off, with explanations, under "POWER · OFF BY DEFAULT". Matches. Descriptions are generic where the board names the computer; side by side rather than stacked. Severity: minor.
-5. History: section label lacks "· today"; "Machine setup" row says "Environment agent" without "complete" and "5 of 5 steps"; Open session is ice-cyan with an Enter keycap where the board is neutral with an Enter keycap. Severity: minor.
-6. Typography (Space Grotesk words, JetBrains Mono values), sentence case, hairlines and void background hold; no emoji. Severity: none.
+1. History link back to work (previous 1, major): "Build finished" now shows an underlined "Moonrise / Star chart" link. Setup link is "Open session" with Enter keycap. Resolved.
+2. Header (previous 2): "Settings / Devices" cyan breadcrumb with Esc and subtitle "Worker · Studio · Connected over LAN". Resolved.
+3. Health card (previous 3): icon rows Available (Balanced, plugged in; 1 / 3 agents, 0 / 1 builds), Memory (8 / 16 GB), Configuration applied (rev 12, matches the workspace template). Resolved.
+4. Power card (previous 4): Smart wake and Smart sleep stacked with icons, both off, explanations name studio-mac, under "POWER · OFF BY DEFAULT". Resolved.
+5. History (previous 5): label lacks "· today"; the setup row reads "Machine setup / Environment agent · 3 of 5 steps" rather than "Machine setup complete · 5 of 5". The sample is an in-progress setup, which is consistent with the card-machine-setup state, so this is sample data. The row uses a terminal icon where the board uses a check. Minor.
+6. History rows use a clock icon on Build finished where the board uses a history icon; Smart sleep uses a power icon where the board uses a moon. Minor.
+7. Typography, hairlines, void background, no emoji: hold.

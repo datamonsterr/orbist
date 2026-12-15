@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `5a008be4e549822b8b88b79a8f856252461ee86f`
+Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
 
 1. Facts grid: Model with chevron, Spend, Rigor, Tags, Knowledge used, Branch, Delivery, Runs on, Goes into all present in a 3x3 icon grid. Matches board (field order and values are sample data).
 2. Header: Working pill, expand and close present, ticket line. Matches.

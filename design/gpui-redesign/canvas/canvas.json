@@ -348,6 +348,15 @@
    "page": "stage",
    "is_interactive": true
   },
+  "Stg-ServiceConfirm.dc.html": {
+   "x": 1520,
+   "y": 7470,
+   "w": 1440,
+   "h": 900,
+   "title": "Retry confirmation",
+   "page": "stage",
+   "is_interactive": true
+  },
   "Stg-Viewer.dc.html": {
    "x": 0,
    "y": 6490,
@@ -449,6 +458,7 @@
   "Stg-Stack.dc.html",
   "Stg-Viewer.dc.html",
   "Stg-Service.dc.html",
+  "Stg-ServiceConfirm.dc.html",
   "Set-Integrations.dc.html",
   "Set-Secrets.dc.html",
   "Set-Devices.dc.html",

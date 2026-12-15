@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `5a008be4e549822b8b88b79a8f856252461ee86f`
+Desktop tree: `b10d8f1b9b44fce90f8396b8549253ba88ee05d8`
 
 1. Search field (Set-Automation board: search icon and "/" keycap): capture has neither. Minor.
 2. Row state cues (board: cyan dot and cyan-lit trigger tile on active rows): Morning review shows a hollow ring and unlit tile (draft sample state), Release day check a pause glyph; state is readable by shape. Minor.

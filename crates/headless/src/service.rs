@@ -17,7 +17,9 @@ use serde_json::{Value, json};
 use tokio::sync::{mpsc, oneshot, watch};
 
 use crate::{
-    settings, tools,
+    settings,
+    staged::Batch,
+    tools,
     view::{self, EARLIER_PRINCIPAL, PRINCIPAL},
 };
 
@@ -49,10 +51,23 @@ impl Client for Reporter {
 
 type Waiter = Box<dyn FnOnce(bool)>;
 
+const KEPT_KEYS: usize = 256;
+
+#[cfg(test)]
+thread_local! {
+    static CRASH: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn crash_point() {
+    #[cfg(test)]
+    assert!(!CRASH.get(), "injected crash");
+}
+
 pub(crate) struct Service {
     data: PathBuf,
     programs: Programs,
     actions: ToolServer,
+    batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     waiting: HashMap<String, Vec<Waiter>>,
     views: watch::Sender<LocalView>,
@@ -74,6 +89,7 @@ impl Service {
         data: PathBuf,
         programs: Programs,
         actions: ToolServer,
+        batch: Batch,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
         let (reports, received) = mpsc::unbounded_channel();
         let setup = Setup {
@@ -91,6 +107,7 @@ impl Service {
             data,
             programs,
             actions,
+            batch,
             reports,
             waiting: HashMap::new(),
             views,
@@ -238,26 +255,44 @@ impl Service {
 
     fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
         let key = format!("keyed/{key}");
-        match home.records(Scope::Engine) {
-            Ok(records) if records.iter().any(|record| record.key == key) => {
-                return LocalReply::Done;
-            }
-            Ok(_) => {}
+        let mut applied: Vec<Record> = match home.records(Scope::Engine) {
+            Ok(records) => records
+                .into_iter()
+                .filter(|record| record.key.starts_with("keyed/"))
+                .collect(),
             Err(error) => return refused(&error),
+        };
+        if applied.iter().any(|record| record.key == key) {
+            return LocalReply::Done;
         }
+        self.batch.begin();
         let reply = self.answer(home, request);
+        crash_point();
+        let mut changes = self.batch.take();
         if !matches!(reply, LocalReply::Refused { .. }) {
-            let applied = Record {
+            applied.sort_by_key(|record| record.updated_at);
+            let next = applied.last().map_or(0, |record| record.updated_at + 1);
+            let stale = (applied.len() + 1).saturating_sub(KEPT_KEYS);
+            changes.extend(
+                applied
+                    .into_iter()
+                    .take(stale)
+                    .map(|record| Change::Delete {
+                        scope: Scope::Engine,
+                        key: record.key,
+                    }),
+            );
+            changes.push(Change::Put(Record {
                 scope: Scope::Engine,
                 key,
-                updated_at: 0,
+                updated_at: next,
                 value: Value::Null,
-            };
-            if let Err(refusal) = home.commit_with(None, &[Change::Put(applied)]) {
-                eprintln!("cannot note the applied request: {refusal:?}");
-            }
+            }));
         }
-        reply
+        match home.commit_with(None, &changes) {
+            Ok(()) => reply,
+            Err(refusal) => refused(&format!("the change could not be saved: {refusal:?}")),
+        }
     }
 
     fn answer(&mut self, home: &mut Coordinator, request: LocalRequest) -> LocalReply {
@@ -353,5 +388,116 @@ fn retry(home: &mut Coordinator, task: &str) -> LocalReply {
         Ok(Some(RunState::Done | RunState::Failed)) => done(desktop::queue_run(home, task)),
         Ok(_) => refused(&"this task has no finished run to retry"),
         Err(error) => refused(&error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{net::SocketAddr, panic::AssertUnwindSafe, path::Path};
+
+    use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
+    use orbist_store::Store;
+
+    use super::*;
+    use crate::staged::Staged;
+
+    fn open(folder: &Path) -> (Coordinator, Service) {
+        let identity = PeerIdentity {
+            node_key: NodeKey("local".to_owned()),
+            tailnet_id: TailnetId("local".to_owned()),
+            device_name: "desk".to_owned(),
+        };
+        let store = Staged::new(Store::open(&folder.join("orbist.redb")).unwrap());
+        let batch = store.batch();
+        let address = SocketAddr::from(([127, 0, 0, 1], 0));
+        let mut home = Coordinator::restore(identity, address, store).unwrap();
+        let actions = ToolServer {
+            program: "true".to_owned(),
+            arguments: Vec::new(),
+        };
+        let programs = Programs::none();
+        let (service, _) =
+            Service::start(&mut home, folder.to_owned(), programs, actions, batch).unwrap();
+        (home, service)
+    }
+
+    fn keyed(key: &str, request: LocalRequest) -> LocalRequest {
+        LocalRequest::Keyed {
+            key: key.to_owned(),
+            request: Box::new(request),
+        }
+    }
+
+    fn call(home: &mut Coordinator, service: &mut Service, request: LocalRequest) -> LocalReply {
+        let (reply, mut answered) = oneshot::channel();
+        service.handle(home, request, reply);
+        answered.try_recv().unwrap()
+    }
+
+    fn count(home: &Coordinator, prefix: &str) -> usize {
+        let records = home.records(Scope::Engine).unwrap();
+        records
+            .iter()
+            .filter(|record| record.key.starts_with(prefix))
+            .count()
+    }
+
+    #[test]
+    fn a_crash_while_noting_a_write_never_applies_it_twice() {
+        let folder = tempfile::tempdir().unwrap();
+        let notes = folder.path().join("notes");
+        std::fs::create_dir_all(&notes).unwrap();
+        let add = keyed(
+            "first",
+            LocalRequest::AddProject {
+                folder: notes.to_string_lossy().into_owned(),
+                goal: "Keep notes".to_owned(),
+            },
+        );
+        let (mut home, mut service) = open(folder.path());
+        CRASH.set(true);
+        let crashed = std::panic::catch_unwind(AssertUnwindSafe(|| {
+            call(&mut home, &mut service, add.clone())
+        }));
+        CRASH.set(false);
+        assert!(crashed.is_err());
+        drop((home, service));
+
+        let (mut home, mut service) = open(folder.path());
+        assert_eq!(count(&home, "project/"), 0);
+        for _ in 0..2 {
+            assert_eq!(call(&mut home, &mut service, add.clone()), LocalReply::Done);
+        }
+        assert_eq!(count(&home, "project/"), 1);
+    }
+
+    #[test]
+    fn only_the_latest_applied_keys_are_kept() {
+        let folder = tempfile::tempdir().unwrap();
+        let (mut home, mut service) = open(folder.path());
+        let secret = |number: usize| {
+            keyed(
+                &format!("key-{number}"),
+                LocalRequest::SaveSecret {
+                    name: "DEPLOY_KEY".to_owned(),
+                    use_note: number.to_string(),
+                },
+            )
+        };
+        for number in 0..KEPT_KEYS + 3 {
+            assert_eq!(
+                call(&mut home, &mut service, secret(number)),
+                LocalReply::Done
+            );
+        }
+        let records = home.records(Scope::Engine).unwrap();
+        let kept = |number: usize| {
+            records
+                .iter()
+                .any(|record| record.key == format!("keyed/key-{number}"))
+        };
+        assert_eq!(count(&home, "keyed/"), KEPT_KEYS);
+        assert!(!kept(2));
+        assert!(kept(3) && kept(KEPT_KEYS + 2));
     }
 }

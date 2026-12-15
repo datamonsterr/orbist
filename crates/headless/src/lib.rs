@@ -5,6 +5,7 @@ mod mcp;
 mod run;
 mod service;
 mod settings;
+mod staged;
 mod state;
 #[cfg(feature = "testing")]
 pub mod testing;

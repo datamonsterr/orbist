@@ -20,7 +20,7 @@ use crate::card::{Card, Chip, Hotkey, primary, secondary};
 use crate::cases::crew_card;
 use crate::model::{
     CrewState, Crewmate, Event, Failure, FirstMate, Notice, PodSize, Provider, Quota, Resume,
-    ServiceNotice, Speaker, Turn, Workspace,
+    ServiceNotice, Speaker, Turn, Unsent, Workspace,
 };
 use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
@@ -622,11 +622,25 @@ impl Workspace for LiveWorkspace {
         self.home.link.retry();
     }
 
+    fn unsent(&self) -> Option<Unsent> {
+        let (words, key) = self.home.link.unsent()?;
+        Some(Unsent { key, words })
+    }
+
+    fn resend(&self, key: &str) {
+        self.home.link.resend(key);
+    }
+
+    fn discard(&self, key: &str) {
+        self.home.link.discard(key);
+    }
+
     fn failure(&self) -> Option<Failure> {
         let failure = self.home.link.mirror().failures.pop()?;
         Some(Failure {
             text: tr!("The service refused: {error}", error = failure.error).to_owned(),
             draft: failure.draft,
+            kept: failure.kept,
         })
     }
 

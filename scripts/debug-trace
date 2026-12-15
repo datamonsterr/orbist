@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""Inspect and triage Orbist debug trace JSONL files."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import stat
+import sys
+import unicodedata
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+
+TRACE_ID_RE = re.compile(r"[0-9a-f]{32}")
+TOKEN_RE = re.compile(r"[a-z0-9]+")
+ERROR_TOKS = frozenset({"error", "err", "fail", "failed", "failure", "panic", "fatal", "crash", "exception", "refused"})
+WARN_TOKS = frozenset({"warn", "warning", "timeout", "retry", "slow", "dropped", "drop", "loss", "stale", "degraded"})
+INT_TOKS = frozenset({"interrupt", "interrupted", "cancel", "cancelled", "canceled", "abort", "aborted", "disconnect", "disconnected", "sigint", "sigterm", "shutdown"})
+UNSAFE_CATS = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+MAX_INT = (1 << 63) - 1
+MAX_TS_MS = 253402300799999  # 9999-12-31T23:59:59.999Z
+
+
+def reject_nonfinite(token: str) -> Any:
+    raise ValueError(f"non-finite JSON constant: {token}")
+
+
+def is_valid_int(val: Any, lo: int, hi: int) -> bool:
+    return isinstance(val, int) and not isinstance(val, bool) and lo <= val <= hi
+
+
+def safe_str(text: str) -> str:
+    """Keep readable Unicode; escape controls and nonprintable Unicode."""
+    raw = json.dumps(text, ensure_ascii=False)[1:-1]
+    out: list[str] = []
+    for ch in raw:
+        if not ch.isprintable() or unicodedata.category(ch) in UNSAFE_CATS:
+            cp = ord(ch)
+            out.append(f"\\u{cp:04x}" if cp <= 0xFFFF else f"\\U{cp:08x}")
+        else:
+            out.append(ch)
+    return "".join(out)
+
+
+def fmt_val(val: Any) -> str:
+    try:
+        if isinstance(val, str):
+            return f'"{safe_str(val)}"'
+        return safe_str(json.dumps(val, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
+    except (ValueError, OverflowError, RecursionError):
+        return '"<unprintable>"'
+
+
+def fmt_ms(ms: int) -> str:
+    return f"{ms / 1000.0:.3f}s" if abs(ms) >= 1000 else f"{ms}ms"
+
+
+def fmt_ts(ts_ms: int) -> str:
+    dt = datetime.fromtimestamp(ts_ms / 1000.0, tz=timezone.utc)
+    return dt.strftime("%H:%M:%S.") + f"{ts_ms % 1000:03d}Z"
+
+
+def resolve_dir() -> Path:
+    if env := os.environ.get("ORBIST_TRACE_DIR"):
+        return Path(env)
+    home = os.environ.get("HOME") or os.environ.get("USERPROFILE")
+    return (Path(home) if home else Path.home()) / ".orbist" / "traces"
+
+
+def check_dir(path: Path) -> None:
+    if path.is_symlink():
+        raise ValueError(f"refusing symlinked trace dir: {safe_str(str(path))}")
+    if not path.exists():
+        raise FileNotFoundError(f"trace dir not found: {safe_str(str(path))}")
+    if not path.is_dir():
+        raise ValueError(f"trace dir is not a directory: {safe_str(str(path))}")
+
+
+def open_trace(path: Path):
+    if path.is_symlink():
+        raise ValueError(f"refusing symlink: {safe_str(str(path))}")
+    flags = os.O_RDONLY | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_NONBLOCK", 0)
+    fd = os.open(os.fspath(path), flags)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise ValueError(f"not a regular file: {safe_str(str(path))}")
+        return os.fdopen(fd, "rb")
+    except Exception:
+        os.close(fd)
+        raise
+
+
+def classify(event: str, fields: dict[str, Any]) -> list[str]:
+    toks = set(TOKEN_RE.findall(event.lower()))
+    lvl = str(fields.get("level", fields.get("severity", ""))).lower()
+    tags: list[str] = []
+    if (
+        lvl in ("error", "err", "fatal", "critical", "panic")
+        or fields.get("success") is False
+        or fields.get("ok") is False
+        or any(k.lower() in ("error", "err", "exception", "panic") and v not in (None, "", False, 0) for k, v in fields.items())
+        or bool(toks & ERROR_TOKS)
+    ):
+        tags.append("ERROR")
+    elif (
+        lvl in ("warn", "warning")
+        or any(k.lower() in ("warn", "warning") and v not in (None, "", False, 0) for k, v in fields.items())
+        or bool(toks & WARN_TOKS)
+    ):
+        tags.append("WARN")
+    if bool(toks & INT_TOKS) or fields.get("interrupted") is True:
+        tags.append("INTERRUPT")
+    return tags
+
+
+def emit_jsonl(obj: dict[str, Any]) -> None:
+    try:
+        print(json.dumps(obj, ensure_ascii=True, allow_nan=False))
+    except (ValueError, OverflowError, RecursionError):
+        print(json.dumps({"kind": "corrupt", "reason": "unserializable row"}, ensure_ascii=True))
+
+
+def list_traces(trace_dir: Path, as_jsonl: bool) -> int:
+    try:
+        check_dir(trace_dir)
+    except FileNotFoundError:
+        if not as_jsonl:
+            print(f"No traces found ({safe_str(str(trace_dir))})")
+        return 0
+    except ValueError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
+    items = []
+    with os.scandir(trace_dir) as it:
+        for e in it:
+            if not e.name.endswith(".jsonl") or not TRACE_ID_RE.fullmatch(e.name[:-6]):
+                continue
+            try:
+                if e.is_symlink() or not e.is_file(follow_symlinks=False):
+                    continue
+                st = e.stat(follow_symlinks=False)
+            except OSError:
+                continue
+            items.append({"trace_id": e.name[:-6], "size_bytes": st.st_size, "mtime_ms": int(st.st_mtime * 1000)})
+
+    items.sort(key=lambda x: (x["mtime_ms"], x["trace_id"]), reverse=True)
+    for x in items:
+        if as_jsonl:
+            emit_jsonl(x)
+        else:
+            ts = datetime.fromtimestamp(x["mtime_ms"] / 1000.0, tz=timezone.utc).strftime("%Y-%m-%d %H:%M:%SZ")
+            print(f"{x['trace_id']}  {ts}  {x['size_bytes']}B")
+    return 0
+
+
+def inspect_trace(trace_dir: Path, trace_id: str, as_jsonl: bool, gap_ms: int) -> int:
+    if not TRACE_ID_RE.fullmatch(trace_id):
+        print(f"error: invalid trace ID {fmt_val(trace_id)} (expected 32 lowercase hex)", file=sys.stderr)
+        return 2
+    try:
+        check_dir(trace_dir)
+        fh = open_trace(trace_dir / f"{trace_id}.jsonl")
+    except FileNotFoundError:
+        print(f"error: unknown trace ID {trace_id}", file=sys.stderr)
+        return 1
+    except (ValueError, OSError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    counts = dict.fromkeys(("total", "valid", "corrupt", "partial_live", "mismatched", "seq_gaps", "seq_order", "time_gaps", "errors", "warnings", "interrupts"), 0)
+    prev_seq = prev_el = first_el = last_el = None
+    max_dt: tuple[int, int, str] | None = None
+
+    with fh:
+        for line_no, raw_bytes in enumerate(fh, 1):
+            counts["total"] += 1
+            has_nl = raw_bytes.endswith(b"\n")
+            text = raw_bytes.decode("utf-8", errors="replace").rstrip("\r\n")
+            try:
+                obj = json.loads(text, parse_constant=reject_nonfinite) if text else None
+            except (json.JSONDecodeError, ValueError, RecursionError):
+                kind = "partial_live" if not has_nl else "corrupt"
+                counts[kind] += 1
+                if as_jsonl:
+                    emit_jsonl({"kind": kind, "line": line_no})
+                else:
+                    print(f"[line {line_no}] [{kind.upper()}] skipped")
+                continue
+
+            if not isinstance(obj, dict) or not (
+                is_valid_int(seq := obj.get("seq"), 1, MAX_INT)
+                and is_valid_int(ts_ms := obj.get("ts_ms"), 0, MAX_TS_MS)
+                and is_valid_int(el_ms := obj.get("elapsed_ms"), 0, MAX_INT)
+                and isinstance(event := obj.get("event"), str)
+                and isinstance(fields := obj.get("fields"), dict)
+            ):
+                counts["corrupt"] += 1
+                if as_jsonl:
+                    emit_jsonl({"kind": "corrupt", "line": line_no, "reason": "invalid schema"})
+                else:
+                    print(f"[line {line_no}] [CORRUPT] invalid schema")
+                continue
+
+            if obj.get("trace_id") != trace_id:
+                counts["mismatched"] += 1
+                if as_jsonl:
+                    emit_jsonl({"kind": "mismatched", "line": line_no})
+                else:
+                    print(f"[line {line_no}] [TRACE_MISMATCH] skipped")
+                continue
+
+            counts["valid"] += 1
+            anomalies: list[str] = []
+            if prev_seq is None and seq != 1:
+                counts["seq_gaps"] += 1
+                anomalies.append(f"SEQ_START({seq}!=1)")
+            elif prev_seq is not None and seq > prev_seq + 1:
+                counts["seq_gaps"] += 1
+                anomalies.append(f"SEQ_GAP({prev_seq}->{seq})")
+            elif prev_seq is not None and seq <= prev_seq:
+                counts["seq_order"] += 1
+                anomalies.append(f"SEQ_ORDER({prev_seq}->{seq})")
+
+            dt_ms = None if prev_el is None else el_ms - prev_el
+            if dt_ms is not None:
+                if dt_ms >= gap_ms:
+                    counts["time_gaps"] += 1
+                    anomalies.append(f"TIME_GAP(+{fmt_ms(dt_ms)})")
+                if max_dt is None or dt_ms > max_dt[0]:
+                    max_dt = (dt_ms, seq, event)
+
+            tags = classify(event, fields)
+            counts["errors"] += "ERROR" in tags
+            counts["warnings"] += "WARN" in tags
+            counts["interrupts"] += "INTERRUPT" in tags
+            prev_seq, prev_el, last_el = seq, el_ms, el_ms
+            if first_el is None:
+                first_el = el_ms
+
+            if as_jsonl:
+                emit_jsonl({"kind": "event", "line": line_no, "trace_id": trace_id, "seq": seq, "ts_ms": ts_ms, "elapsed_ms": el_ms, "dt_ms": dt_ms, "event": event, "fields": fields, "tags": tags, "anomalies": anomalies})
+            else:
+                badges = f" [{' '.join(tags + anomalies)}]" if (tags or anomalies) else ""
+                fstr = " ".join(f"{safe_str(str(k))}={fmt_val(v)}" for k, v in fields.items())
+                print(f"#{seq:<4d} {fmt_ts(ts_ms)} (+{fmt_ms(el_ms):>8s} | +{fmt_ms(dt_ms or 0):>7s}) {safe_str(event)}{badges}" + (f"  {fstr}" if fstr else ""))
+
+    dur = (last_el - first_el) if (first_el is not None and last_el is not None) else 0
+    summary = {"kind": "summary", "trace_id": trace_id, "duration_ms": dur, **counts, "max_step_ms": max_dt[0] if max_dt else None, "max_step_seq": max_dt[1] if max_dt else None, "max_step_event": safe_str(max_dt[2]) if max_dt else None}
+    if as_jsonl:
+        emit_jsonl(summary)
+    else:
+        findings = [f"{k}={v}" for k, v in counts.items() if k not in ("total", "valid") and v]
+        slow = f" slowest=+{fmt_ms(max_dt[0])}@{max_dt[1]}({safe_str(max_dt[2])})" if max_dt else ""
+        print(f"summary: rows={counts['valid']}/{counts['total']} duration={fmt_ms(dur)}{slow} findings={','.join(findings) or 'none'}")
+    return 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="debug-trace", description="Inspect an Orbist debug trace by 32-hex ID.")
+    p.add_argument("trace_id", nargs="?")
+    p.add_argument("--list", action="store_true", dest="list_traces")
+    p.add_argument("--jsonl", action="store_true")
+    p.add_argument("--gap-ms", type=int, default=1000)
+    args = p.parse_args(argv)
+    trace_dir = resolve_dir()
+    if args.list_traces:
+        if args.trace_id is not None:
+            p.error("--list cannot be combined with trace_id")
+        return list_traces(trace_dir, args.jsonl)
+    if args.trace_id is None:
+        p.error("trace_id is required unless --list is given")
+    if args.gap_ms < 0:
+        p.error("--gap-ms must be >= 0")
+    return inspect_trace(trace_dir, args.trace_id, args.jsonl, args.gap_ms)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

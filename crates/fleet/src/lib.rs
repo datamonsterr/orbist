@@ -14,6 +14,7 @@ mod orders;
 mod persisted;
 mod replica;
 mod session;
+pub mod transfer;
 mod wire;
 
 pub use checkpoint::{

@@ -177,7 +177,10 @@ impl GitRunner {
         cmd.stderr(Stdio::piped());
 
         let mut child = cmd.spawn().map_err(|err| {
-            HandoffError::new(HandoffRefusal::Failed, format!("Failed to spawn git: {err}"))
+            HandoffError::new(
+                HandoffRefusal::Failed,
+                format!("Failed to spawn git: {err}"),
+            )
         })?;
 
         let stdin_pipe = child.stdin.take();
@@ -202,7 +205,10 @@ impl GitRunner {
         });
 
         let status = child.wait().map_err(|err| {
-            HandoffError::new(HandoffRefusal::Failed, format!("Failed waiting for git: {err}"))
+            HandoffError::new(
+                HandoffRefusal::Failed,
+                format!("Failed waiting for git: {err}"),
+            )
         })?;
         let stderr = String::from_utf8_lossy(&stderr_bytes).into_owned();
         let out = GitOutput {

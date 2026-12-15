@@ -162,9 +162,7 @@ pub fn restore_pack(
         if !commit_exists(run, cwd, prerequisite)? {
             return Err(HandoffError::new(
                 HandoffRefusal::NoCommonAncestor,
-                format!(
-                    "The destination repository lacks prerequisite commit {prerequisite}."
-                ),
+                format!("The destination repository lacks prerequisite commit {prerequisite}."),
             ));
         }
     }
@@ -193,7 +191,9 @@ pub fn restore_pack(
         RestoreTarget::FreshWorktree {
             repository, path, ..
         } => restore_fresh(run, repository, path, branch, manifest)?,
-        RestoreTarget::InPlace { worktree, .. } => restore_in_place(run, worktree, branch, manifest)?,
+        RestoreTarget::InPlace { worktree, .. } => {
+            restore_in_place(run, worktree, branch, manifest)?
+        }
     };
     Ok(RestoreReceipt {
         worktree,
@@ -417,7 +417,9 @@ fn unpack(
     }
     for oid in &oids {
         if single_line(&checked.validate, cwd, &["cat-file", "-t", oid])? != "commit" {
-            return Err(invalid("The pack's tip, staged, or snapshot is not a commit."));
+            return Err(invalid(
+                "The pack's tip, staged, or snapshot is not a commit.",
+            ));
         }
     }
     if let Some(staged) = manifest.staged.as_deref() {
@@ -431,7 +433,8 @@ fn unpack(
                 "The snapshot commit must have the staged commit as its only parent.",
             ));
         }
-    } else if commit_parents(&checked.validate, cwd, &manifest.snapshot)? != [manifest.tip.clone()] {
+    } else if commit_parents(&checked.validate, cwd, &manifest.snapshot)? != [manifest.tip.clone()]
+    {
         return Err(invalid(
             "The snapshot commit must have the tip as its only parent.",
         ));
@@ -508,8 +511,7 @@ fn admit(
 }
 
 fn check_new_branch(git: &GitRunner, cwd: &Path, branch: &str) -> Result<(), HandoffError> {
-    if branch.starts_with('-')
-        || !git_answer(git, cwd, &["check-ref-format", "--branch", branch])?
+    if branch.starts_with('-') || !git_answer(git, cwd, &["check-ref-format", "--branch", branch])?
     {
         return Err(invalid(format!("{branch:?} is not a valid branch name.")));
     }
@@ -559,7 +561,11 @@ fn commit_parents(git: &GitRunner, cwd: &Path, oid: &str) -> Result<Vec<String>,
 
 fn delete_branch(run: &GitRunner, cwd: &Path, branch: &str, tip: &str) -> Result<(), HandoffError> {
     let full = format!("refs/heads/{branch}");
-    run.run(cwd, &["update-ref", "-d", &full, tip], &GitOptions::default())?;
+    run.run(
+        cwd,
+        &["update-ref", "-d", &full, tip],
+        &GitOptions::default(),
+    )?;
     Ok(())
 }
 
@@ -592,9 +598,11 @@ fn restore_fresh(
     }
     let written = (|| -> Result<(), HandoffError> {
         let inner = harden(path, &[])?;
-        inner
-            .run
-            .run(path, &["reset", "--quiet", "--hard", "HEAD"], &GitOptions::default())?;
+        inner.run.run(
+            path,
+            &["reset", "--quiet", "--hard", "HEAD"],
+            &GitOptions::default(),
+        )?;
         write_snapshot(&inner.run, path, manifest, &mut Vec::new())
     })();
     if let Err(mut error) = written {
@@ -809,7 +817,11 @@ fn write_snapshot(
     let expected_tree = single_line(
         run,
         worktree,
-        &["rev-parse", "--verify", &format!("{expected_index}^{{tree}}")],
+        &[
+            "rev-parse",
+            "--verify",
+            &format!("{expected_index}^{{tree}}"),
+        ],
     )?;
     let actual_tree = single_line(run, worktree, &["write-tree"])?;
     if actual_tree != expected_tree {
@@ -868,7 +880,11 @@ fn verify_materialized(
                 let link = fs::read_link(&path)
                     .map_err(|e| invalid(format!("Cannot read link {}: {e}", entry.path)))?;
                 let expected = git
-                    .run(cwd, &["cat-file", "blob", &entry.oid], &GitOptions::default())?
+                    .run(
+                        cwd,
+                        &["cat-file", "blob", &entry.oid],
+                        &GitOptions::default(),
+                    )?
                     .stdout_bytes;
                 #[cfg(unix)]
                 let actual = {

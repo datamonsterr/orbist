@@ -46,7 +46,9 @@ impl PackOffer {
         let i = usize::try_from(index).ok()?;
         let sha256 = self.manifest.chunk_sha256.get(i)?.clone();
         let start = i.checked_mul(HANDOFF_CHUNK_BYTES)?;
-        let end = start.saturating_add(HANDOFF_CHUNK_BYTES).min(self.pack.len());
+        let end = start
+            .saturating_add(HANDOFF_CHUNK_BYTES)
+            .min(self.pack.len());
         Some(HandoffChunk {
             handoff_id: self.manifest.handoff_id.clone(),
             index,
@@ -198,7 +200,11 @@ pub fn capture_pack(request: &CaptureRequest<'_>) -> Result<PackOffer, HandoffEr
             "Only Git worktrees are supported for handoff transfers.",
         ));
     }
-    let object_format = single_line(&hardened.run, source, &["rev-parse", "--show-object-format"])?;
+    let object_format = single_line(
+        &hardened.run,
+        source,
+        &["rev-parse", "--show-object-format"],
+    )?;
     let oid_len = if object_format == "sha256" { 64 } else { 40 };
     if !haves.iter().all(|h| hex_valid(h, oid_len)) {
         return Err(invalid("A destination commit id is malformed."));
@@ -284,8 +290,8 @@ fn pack_snapshot(
         .then(|| branch.stdout_text().ok().map(|s| s.trim().to_owned()))
         .flatten()
         .filter(|b| !b.is_empty() && b.len() <= 255 && !b.chars().any(char::is_control));
-    let chunk_bytes = u32::try_from(HANDOFF_CHUNK_BYTES)
-        .map_err(|_| invalid("Chunk size exceeds u32."))?;
+    let chunk_bytes =
+        u32::try_from(HANDOFF_CHUNK_BYTES).map_err(|_| invalid("Chunk size exceeds u32."))?;
     let manifest = HandoffManifest {
         version: MANIFEST_VERSION,
         handoff_id: generate_handoff_id()?,

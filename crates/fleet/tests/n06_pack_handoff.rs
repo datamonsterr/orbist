@@ -233,9 +233,15 @@ fn preserves_unpushed_staged_split_unstaged_untracked_and_blocks_hooks() -> Test
     assert!(fired_markers(&fx.markers)?.is_empty());
 
     let wt = &receipt.worktree;
-    assert_eq!(fs::read_to_string(wt.join("ahead.txt"))?, "unpushed commit\n");
+    assert_eq!(
+        fs::read_to_string(wt.join("ahead.txt"))?,
+        "unpushed commit\n"
+    );
     assert_eq!(run_git(wt, &["show", ":tracked.txt"])?, "staged version");
-    assert_eq!(fs::read_to_string(wt.join("tracked.txt"))?, "unstaged version\n");
+    assert_eq!(
+        fs::read_to_string(wt.join("tracked.txt"))?,
+        "unstaged version\n"
+    );
     assert_eq!(run_git(wt, &["show", ":staged_new.txt"])?, "staged add");
     assert_eq!(
         fs::read_to_string(wt.join("staged_new.txt"))?,
@@ -253,7 +259,10 @@ fn preserves_unpushed_staged_split_unstaged_untracked_and_blocks_hooks() -> Test
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        assert_ne!(fs::metadata(wt.join("run.sh"))?.permissions().mode() & 0o111, 0);
+        assert_ne!(
+            fs::metadata(wt.join("run.sh"))?.permissions().mode() & 0o111,
+            0
+        );
         assert_eq!(
             fs::read_link(wt.join("safe_link"))?,
             PathBuf::from("tracked.txt")
@@ -561,11 +570,19 @@ fn protects_dirty_destination_and_rolls_back_in_place_on_ignored_collision() -> 
         fs::read_to_string(fx.dst.join("collide.txt"))?,
         "keep ignored local\n"
     );
-    assert_eq!(run_git(&fx.dst, &["symbolic-ref", "--short", "HEAD"])?, "main");
+    assert_eq!(
+        run_git(&fx.dst, &["symbolic-ref", "--short", "HEAD"])?,
+        "main"
+    );
     assert!(
         run_git(
             &fx.dst,
-            &["show-ref", "--verify", "--quiet", "refs/heads/handoff/collide"]
+            &[
+                "show-ref",
+                "--verify",
+                "--quiet",
+                "refs/heads/handoff/collide"
+            ]
         )
         .is_err()
     );

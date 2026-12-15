@@ -248,7 +248,10 @@ impl HandoffManifest {
             || !self.prerequisites.iter().all(|p| hex_valid(p, oid_len))
             || !hex_valid(&self.tip, oid_len)
             || !hex_valid(&self.snapshot, oid_len)
-            || self.staged.as_deref().is_some_and(|s| !hex_valid(s, oid_len))
+            || self
+                .staged
+                .as_deref()
+                .is_some_and(|s| !hex_valid(s, oid_len))
         {
             return bad("commit ids");
         }

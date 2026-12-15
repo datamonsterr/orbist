@@ -76,8 +76,7 @@ fn records(bytes: &[u8]) -> Result<Vec<String>, HandoffError> {
     bytes[..bytes.len() - 1]
         .split(|b| *b == 0)
         .map(|p| {
-            let p = std::str::from_utf8(p)
-                .map_err(|_| invalid("Non-UTF-8 path in snapshot."))?;
+            let p = std::str::from_utf8(p).map_err(|_| invalid("Non-UTF-8 path in snapshot."))?;
             if p.is_empty() {
                 return Err(invalid("Empty path in snapshot."));
             }
@@ -138,7 +137,10 @@ fn identity_env() -> Vec<(String, String)> {
     ]
 }
 
-fn ensure_supported_worktree(git: &GitRunner, source: &Path) -> Result<(PathBuf, String, String), HandoffError> {
+fn ensure_supported_worktree(
+    git: &GitRunner,
+    source: &Path,
+) -> Result<(PathBuf, String, String), HandoffError> {
     let inside = git.run(
         source,
         &["rev-parse", "--is-inside-work-tree"],
@@ -154,7 +156,9 @@ fn ensure_supported_worktree(git: &GitRunner, source: &Path) -> Result<(PathBuf,
     }
     let bare = single_line(git, source, &["rev-parse", "--is-bare-repository"])?;
     if bare == "true" {
-        return Err(unsupported("Bare repositories cannot be exported for handoff."));
+        return Err(unsupported(
+            "Bare repositories cannot be exported for handoff.",
+        ));
     }
     let top = single_line(git, source, &["rev-parse", "--show-toplevel"])?;
     let root = fs::canonicalize(&top)
@@ -196,9 +200,7 @@ fn ensure_supported_worktree(git: &GitRunner, source: &Path) -> Result<(PathBuf,
     }
     let unmerged = git.run(&root, &["ls-files", "-u", "-z"], &GitOptions::default())?;
     if !records(&unmerged.stdout_bytes)?.is_empty() {
-        return Err(unsupported(
-            "Unmerged index entries cannot be transferred.",
-        ));
+        return Err(unsupported("Unmerged index entries cannot be transferred."));
     }
     let indexed = git.run(
         &root,
@@ -219,9 +221,7 @@ fn ensure_supported_worktree(git: &GitRunner, source: &Path) -> Result<(PathBuf,
             .split_once('\t')
             .ok_or_else(|| invalid("Invalid index entry."))?;
         if path.is_empty() || meta.starts_with("160000 ") {
-            return Err(unsupported(
-                "Gitlinks or submodules cannot be transferred.",
-            ));
+            return Err(unsupported("Gitlinks or submodules cannot be transferred."));
         }
     }
     Ok((root, head, common))

@@ -54,6 +54,18 @@ Commands:
 
 
 class PreflightTests(unittest.TestCase):
+    def test_relocated_headless_evidence(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "Cargo.toml").write_text('[workspace]\nmembers=["tools/daemon"]')
+            (root / "tools/daemon").mkdir(parents=True)
+            (root / "tools/daemon/Cargo.toml").write_text(
+                '[package]\nname="daemon"\n[[bin]]\nname="orbist-headless"')
+            path = root / "docs/acceptance.md"
+            path.parent.mkdir()
+            path.write_text("| [N02](product.md#n02) | [Run](../tools/daemon/src/main.rs) | Verify |")
+            self.assertTrue(parse_acceptance_map(path)["N02"]["implemented"])
+
     def test_parse_clap_help(self) -> None:
         parsed = parse_help_output(SAMPLE_CLAP_ROOT)
         self.assertIn("coordinator", parsed["subcommands"])

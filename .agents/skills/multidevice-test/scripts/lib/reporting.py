@@ -98,6 +98,25 @@ def _body(lines, canaries):
     return body
 
 
+def _artifact_context_lines(artifacts: Any) -> list[str]:
+    """Render artifact source, CI run URL, and archive SHA-256 digests for Input context."""
+    if not isinstance(artifacts, dict) or not artifacts:
+        return []
+    parts = [f"artifacts={artifacts.get('source', 'local')}"]
+    if artifacts.get("run_url"):
+        parts.append(f"ci_run={artifacts['run_url']}")
+    if artifacts.get("ref"):
+        parts.append(f"ref={artifacts['ref']}")
+    if artifacts.get("fallback_reason"):
+        parts.append(f"fallback={artifacts['fallback_reason']}")
+    lines = [" · ".join(parts)]
+    digests = artifacts.get("digests")
+    if isinstance(digests, dict) and digests:
+        for name, digest in sorted(digests.items()):
+            lines.append(f"- `{name}`: `{digest}`")
+    return lines
+
+
 def _step_input_lines(step, journey, *, include_heading=True):
     inputs = step.get("input", {})
     output = step.get("output", step.get("result", step))
@@ -519,6 +538,11 @@ def build_round_body(round_data, canaries, actions=()):
             for key, items in sections.items()
         ),
     ]
+    artifact_lines = _artifact_context_lines(round_data.get("artifacts"))
+    if artifact_lines:
+        lines.append(f"- **Input context (artifacts)**: {artifact_lines[0]}")
+        for digest_line in artifact_lines[1:]:
+            lines.append(f"  {digest_line}")
     if any(explorer_counts.values()):
         lines.append(
             "- **Explorer**: "
@@ -659,7 +683,7 @@ def _finding_steps(finding, journey):
     return png_steps if png_steps else steps[-1:]
 
 
-def build_finding_body(finding, canaries, matches=(), prefix=""):
+def build_finding_body(finding, canaries, matches=(), prefix="", artifacts=None):
     fp = compute_fingerprint(finding)
     evidence = finding.get("evidence", [])
     if isinstance(evidence, list):
@@ -680,6 +704,9 @@ def build_finding_body(finding, canaries, matches=(), prefix=""):
     if finding.get("expected"):
         tested.append(f"Expected: {finding['expected']}")
     lines.extend(["", "### What was tested", *tested, "", "### Input context"])
+    artifact_lines = _artifact_context_lines(artifacts)
+    if artifact_lines:
+        lines.extend(artifact_lines)
 
     has_input = False
     for j in matches:
@@ -770,6 +797,9 @@ def build_pr_summary_comment(
         f"- **Round issue**: {round_issue_ref}",
         f"- **Tier**: `{round_data.get('tier', 'both')}` | **Coordinator**: `{format_coordinator(round_data)}` | **Overall**: `{overall}`",
     ]
+    artifacts = round_data.get("artifacts")
+    if isinstance(artifacts, dict) and artifacts.get("run_url"):
+        lines.append(f"- **Artifacts**: `{artifacts.get('source', 'ci')}` · {artifacts['run_url']}")
     if round_data.get("partial"):
         lines.append("- **Note**: Partial round (`--partial`).")
 
@@ -866,7 +896,9 @@ def build_report_plan(
                 j.get("status") in ("fail", "failed") and not _is_infra(j) for j in matches
             )):
                 continue
-        body, fp = build_finding_body(finding, canaries, matches)
+        body, fp = build_finding_body(
+            finding, canaries, matches, artifacts=round_data.get("artifacts")
+        )
         labels = labels_for_finding(finding, partial=partial)
         required_labels.update(labels)
         title = redact_text(
@@ -876,7 +908,13 @@ def build_report_plan(
 
         matched = _match_issue(finding, title, existing)
         if matched:
-            comment_body, _ = build_finding_body(finding, canaries, matches, f"Still reproduces in {round_title}.\n")
+            comment_body, _ = build_finding_body(
+                finding,
+                canaries,
+                matches,
+                f"Still reproduces in {round_title}.\n",
+                artifacts=round_data.get("artifacts"),
+            )
             finding_plans.append(
                 {
                     "action": "comment_existing",

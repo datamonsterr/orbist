@@ -145,6 +145,7 @@ class DedupeTests(unittest.TestCase):
                 (path / "round.json").write_text(json.dumps(self.data))
                 def plan(state):
                     return plan_next_actions(path, goals=[], repo="owner/repo",
+                                             gh_issues_fn=lambda _: [{"number": 22, "state": "OPEN"}],
                                              gh_prs_fn=lambda _: [{"number": 19, "state": state}])
                 self.assertEqual(plan("OPEN")["waiting_on_prs"], ["#19"])
                 self.assertEqual(plan("OPEN")["actions"], [])

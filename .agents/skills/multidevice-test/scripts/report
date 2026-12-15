@@ -12,7 +12,7 @@ from pathlib import Path
 SCRIPT_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(SCRIPT_DIR))
 
-from lib.evidence import prepare_artifacts, publish
+from lib.evidence import discard_image_links, prepare_artifacts, publish
 from lib.reporting import (  # noqa: E402
     build_report_plan,
     build_verify_fix_plan,
@@ -94,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
 
     round_data = json.loads(args.round_json.read_text(encoding="utf-8"))
     repo = args.repo or detect_repo()
+    if args.no_publish:
+        discard_image_links(round_data)
 
     if args.verify_fix is not None:
         if round_data.get("fix_pr") != args.verify_fix or not round_data.get("verifies_round"):

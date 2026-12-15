@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
-import stat
+import tempfile
 import subprocess
 import time
 import sys
@@ -19,92 +19,53 @@ _HOSTS_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(_HOSTS_DIR))
 import lib  # noqa: E402
 
-DESKTOP_TOOLS: tuple[str, ...] = (
-    "grim",
-    "gnome-screenshot",
-    "import",
-    "scrot",
-    "maim",
-)
+sys.path.insert(0, str(_HOSTS_DIR.parent / "lib"))
+from capture_metadata import mark_window  # noqa: E402
 
-SUPPORTED_SCREENSHOT_HOSTS: tuple[str, ...] = ("thinkbook", "phone")
+SUPPORTED_SCREENSHOT_HOSTS = ("thinkbook", "phone")
 
 
-def _detect_wayland_display(runtime_dir: Path) -> str | None:
-    if not runtime_dir.is_dir():
-        return None
-    candidates: list[str] = []
+def _hypr_endpoint(env):
+    runtime = Path(env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    display = env.setdefault("WAYLAND_DISPLAY", "wayland-1")
+    endpoint = next((lock.parent / ".socket.sock"
+                     for lock in (runtime / "hypr").glob("*/hyprland.lock")
+                     if display in lock.read_text().splitlines()), None)
+    if not endpoint:
+        lib.fail_json(f"No Hyprland session for {display}. Refusing full-screen capture.")
+    return endpoint
+
+
+def _capture_window(out_path, env, endpoint, pid=None):
+    # Hyprland IPC is available on thinkbook even without hyprctl.
+    def focused():
+        window = json.loads(_hypr_request(endpoint, "j/activewindow"))
+        if (window.get("class", "").lower() != "orbist" or not window.get("mapped")
+                or window.get("hidden") or window.get("fullscreen") or not window.get("visible", True)
+                or not window.get("address") or (pid is not None and window.get("pid") != pid)):
+            raise ValueError
+        x, y = window["at"]
+        w, h = window["size"]
+        if not all(type(v) is int for v in (x, y, w, h)) or min(w, h) <= 0:
+            raise ValueError
+        return window["address"], f"{x},{y} {w}x{h}"
+
     try:
-        for entry in sorted(runtime_dir.iterdir()):
-            name = entry.name
-            if not name.startswith("wayland-") or name.endswith(".lock"):
-                continue
-            try:
-                mode = entry.stat().st_mode
-            except OSError:
-                continue
-            if stat.S_ISSOCK(mode):
-                candidates.append(name)
-    except OSError:
-        return None
-    return candidates[0] if candidates else None
-
-
-def _detect_x11_display(x11_dir: Path = Path("/tmp/.X11-unix")) -> str | None:
-    if not x11_dir.is_dir():
-        return None
-    try:
-        for entry in sorted(x11_dir.iterdir()):
-            if entry.name.startswith("X") and entry.name[1:].isdigit():
-                return f":{entry.name[1:]}"
-    except OSError:
-        return None
-    return None
-
-
-def discover_desktop_tool(
-    out_path: Path,
-    *,
-    which: Callable[[str], str | None] = shutil.which,
-    env: dict[str, str] | None = None,
-    runtime_dir: Path | None = None,
-    x11_dir: Path = Path("/tmp/.X11-unix"),
-) -> tuple[str | None, list[str] | None, dict[str, str]]:
-    """Discover the first available desktop screenshot tool and return (tool, argv, env)."""
-    base_env = dict(os.environ if env is None else env)
-    rt_dir = runtime_dir
-    if rt_dir is None:
-        rt_dir = Path(base_env.get("XDG_RUNTIME_DIR") or f"/run/user/{os.getuid()}")
-
-    if not base_env.get("WAYLAND_DISPLAY"):
-        detected_wl = _detect_wayland_display(rt_dir)
-        if detected_wl:
-            base_env["WAYLAND_DISPLAY"] = detected_wl
-            base_env.setdefault("XDG_RUNTIME_DIR", str(rt_dir))
-
-    if not base_env.get("DISPLAY"):
-        detected_x = _detect_x11_display(x11_dir)
-        if detected_x:
-            base_env["DISPLAY"] = detected_x
-
-    # Prefer grim when Wayland is active; otherwise check tools in canonical order.
-    ordered: list[str] = list(DESKTOP_TOOLS)
-    if not base_env.get("WAYLAND_DISPLAY") and base_env.get("DISPLAY"):
-        ordered = [t for t in DESKTOP_TOOLS if t != "grim"] + ["grim"]
-
-    for tool in ordered:
-        binary = which(tool)
-        if not binary:
-            continue
-        if tool == "grim":
-            return tool, [binary, str(out_path)], base_env
-        if tool == "gnome-screenshot":
-            return tool, [binary, "-f", str(out_path)], base_env
-        if tool == "import":
-            return tool, [binary, "-window", "root", str(out_path)], base_env
-        if tool in ("scrot", "maim"):
-            return tool, [binary, str(out_path)], base_env
-    return None, None, base_env
+        address, geometry = focused()
+        with tempfile.TemporaryDirectory(dir=out_path.parent) as tmp:
+            image = Path(tmp) / "window.png"
+            result = lib.run_cmd(["grim", "-g", geometry, str(image)], env=env, timeout=20)
+            if result["exit_code"] or not image.is_file() or not image.stat().st_size:
+                lib.fail_json(result["stderr"] or "grim did not capture the Orbist window")
+            if focused() != (address, geometry):
+                raise ValueError
+            mark_window(image)
+            image.replace(out_path)
+            image.with_suffix(".png.capture.json").replace(out_path.with_suffix(".png.capture.json"))
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        lib.fail_json("Cannot verify focused Orbist window geometry. Refusing full-screen capture.")
+    return {"ok": True, "host": "thinkbook", "method": "live" if pid else "desktop",
+            "tool": "grim", "out": str(out_path), "bytes": out_path.stat().st_size}
 
 
 def find_orbist_snapshot_binary(
@@ -202,13 +163,7 @@ def _stop_coordinator(service: Path) -> None:
 
 def capture_live(out_path: Path) -> dict[str, Any]:
     env = lib.thinkbook_env()
-    runtime = Path(env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
-    display = env.setdefault("WAYLAND_DISPLAY", "wayland-1")
-    endpoint = next((lock.parent / ".socket.sock"
-                     for lock in (runtime / "hypr").glob("*/hyprland.lock")
-                     if display in lock.read_text().splitlines()), None)
-    if not endpoint:
-        lib.fail_json(f"No Hyprland session for {display}")
+    endpoint = _hypr_endpoint(env)
     binary = lib.thinkbook_home() / ".local/bin/orbist"
     service = Path(env["ORBIST_DATA_DIR"]) / "local.sock"
     already_running = service.exists()
@@ -228,14 +183,7 @@ def capture_live(out_path: Path) -> dict[str, Any]:
             if not window:
                 lib.fail_json("Timed out waiting for the Orbist window")
             time.sleep(0.5)  # Let the compositor finish its opening animation.
-            x, y = window["at"]
-            width, height = window["size"]
-            geometry = f"{x},{y} {width}x{height}"
-            result = lib.run_cmd(["grim", "-g", geometry, str(out_path)], env=env, timeout=20)
-            if result["exit_code"] or not out_path.is_file() or not out_path.stat().st_size:
-                lib.fail_json(result["stderr"] or "grim did not capture the desktop")
-            return {"ok": True, "host": "thinkbook", "method": "live", "tool": "grim",
-                    "out": str(out_path), "bytes": out_path.stat().st_size}
+            return _capture_window(out_path, env, endpoint, desktop.pid)
         finally:
             try:
                 if window and desktop.poll() is None:
@@ -268,38 +216,12 @@ def capture_thinkbook(
     out_path.parent.mkdir(parents=True, exist_ok=True)
     if mode == "live":
         return capture_live(out_path)
-    errors: list[str] = []
-
     if mode in ("auto", "desktop"):
-        tool, argv, env = discover_desktop_tool(out_path)
-        if tool and argv:
-            res = lib.run_cmd(argv, timeout=30, env=env)
-            if res["exit_code"] == 0 and out_path.is_file() and out_path.stat().st_size > 0:
-                return {
-                    "ok": True,
-                    "host": "thinkbook",
-                    "method": "desktop",
-                    "tool": tool,
-                    "out": str(out_path),
-                    "bytes": out_path.stat().st_size,
-                }
-            detail = (res["stderr"] or res["stdout"]).strip() or f"exit {res['exit_code']}"
-            errors.append(f"{tool}: {detail}")
-        else:
-            errors.append(
-                f"No desktop screenshot tool found (checked: {', '.join(DESKTOP_TOOLS)})"
-            )
-            if mode == "desktop":
-                lib.fail_json(
-                    errors[-1],
-                    extra={
-                        "host": "thinkbook",
-                        "missing_tools": list(DESKTOP_TOOLS),
-                        "fix": "Install grim (Wayland) or gnome-screenshot / imagemagick (X11).",
-                    },
-                )
+        env = lib.thinkbook_env()
+        return _capture_window(out_path, env, _hypr_endpoint(env))
 
-    if mode in ("auto", "snapshot"):
+    errors = []
+    if mode == "snapshot":
         snap_bin = find_orbist_snapshot_binary(override=orbist_bin)
         if snap_bin is not None:
             res = lib.run_cmd(
@@ -327,8 +249,7 @@ def capture_thinkbook(
         extra={
             "host": "thinkbook",
             "mode": mode,
-            "missing_tools": list(DESKTOP_TOOLS),
-            "fix": "Install grim (Wayland) or gnome-screenshot / imagemagick (X11), ensure WAYLAND_DISPLAY or DISPLAY is active, or build/install orbist with --snapshot.",
+            "fix": "Build Orbist with --snapshot.",
         },
     )
     raise AssertionError("unreachable")
@@ -349,7 +270,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         "--mode",
         choices=("auto", "desktop", "snapshot", "live"),
         default="auto",
-        help="Capture mode on thinkbook (default: auto = desktop then orbist --snapshot fallback)",
+        help="Capture mode on thinkbook (default: auto = focused Orbist window)",
     )
     parser.add_argument("--state", default="main", help="Snapshot state for orbist --snapshot")
     parser.add_argument("--width", type=int, default=1440, help="Snapshot width (default: 1440)")

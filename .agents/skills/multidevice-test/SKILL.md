@@ -28,13 +28,16 @@ Contact the human **only** for: (a) missing required items in `scripts/doctor`,
 2. **Run Scripted Round**:
    ```bash
    .agents/skills/multidevice-test/scripts/run-round --pr <N>
-   # or --branch <B> [--tier containers|real|both] [--partial] [--only J01,J01b] [--dry-run]
+   # or --branch <B> [--tier containers|real|both] [--artifacts ci|local] [--partial] [--only J01,J01b] [--dry-run]
    ```
+   `--artifacts` defaults to `ci` (GitHub Actions `release.yml` dry run, skipping the local release cargo build) for `--tier real` and autopilot `verify-fix` reruns, and `local` for containers, both tiers together, desktop-only runs, `--source` and `--scp`. The runner verifies the checkout SHA and polls every 20 seconds for up to 25 minutes for `check` (if present) and Linux x86_64 binaries, adding Linux arm64 when a selected host requires it. It downloads only those per-target artifacts. Round metadata records the run URL, archive digests and required and ignored jobs at download time. Dispatch permission errors trigger a warning and a recorded local fallback. Use `--scp` only with local artifacts.
 
    For the desktop walk alone, run `scripts/run-round --branch <B> --tier real --only J12`
    on thinkbook. This uses only the isolated thinkbook home, builds the snapshot binary
    in `target/snapshot`, and captures three fixtures plus the installed Hyprland window
-   with grim. With `--source`, supply both prebuilt binaries in their release directories.
+   with grim. Only focused Orbist window captures with a matching SHA-256 sidecar
+   can be published. Fixtures and phone screenshots stay local. Prefer CLI and never
+   send desktop input unless doctor reports a dedicated session. With `--source`, supply both prebuilt binaries in their release directories.
 
 3. **Autopilot Loop**:
    Repeat until `done` or `waiting`. On `waiting`, surface `reasons` and resume after the pending review or decision changes.

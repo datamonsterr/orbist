@@ -44,6 +44,13 @@ CONTAINERS = CLUSTER_CONTAINERS + STOCK_CONTAINERS
 REAL_HOSTS = ("thinkbook", "dat-home", "tophost")
 ALL_HOSTS = REAL_HOSTS + CONTAINERS
 
+DESKTOP_HOSTS = ("thinkbook",)
+HEADLESS_HOSTS = ("dat-home", "tophost") + CONTAINERS
+HOST_INSTALL_KIND: dict[str, str] = {
+    **{h: "desktop" for h in DESKTOP_HOSTS},
+    **{h: "headless" for h in HEADLESS_HOSTS},
+}
+
 SSH_TARGET_ENV_VARS = {
     "dat-home": ("MDT_DATHOME_SSH", "dat-home"),
     "tophost": ("MDT_TOPHOST_SSH", "agent@dat-1"),
@@ -190,6 +197,16 @@ def normalize_host(host: str) -> str:
         if short in CONTAINERS:
             return short
     raise ValueError(f"Unknown host '{host}'. Expected one of: {', '.join(ALL_HOSTS)}")
+
+
+def host_install_kind(host: str) -> str:
+    """Return 'desktop' or 'headless' artifact kind for a host."""
+    return HOST_INSTALL_KIND[normalize_host(host)]
+
+
+def is_headless_host(host: str) -> bool:
+    """Return True when the host should be installed with `install.sh --headless`."""
+    return host_install_kind(host) == "headless"
 
 
 def thinkbook_env(base_env: dict[str, str] | None = None) -> dict[str, str]:

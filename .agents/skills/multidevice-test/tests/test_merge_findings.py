@@ -22,6 +22,25 @@ from lib.explore_merge import (  # noqa: E402
 
 
 class MergeFindingsTests(unittest.TestCase):
+    def test_explorer_merges_into_triage_by_cause_or_loader_error(self):
+        error = "libc.so.6: version `GLIBC_2.38' not found"
+        triage = {"title": "Build headless against older glibc", "journey_id": "J01",
+                  "root_cause_key": "headless-glibc", "evidence": ["debian: " + error]}
+        for key, detail, count in [("Headless GLIBC", "different", 1),
+                                   ("loader", error, 1), ("loader", error.replace("38", "39"), 2)]:
+            run = validate_explorer_output(dict(goal="install", status="fail", steps_taken=1,
+                time_to_goal_s=1, friction=[dict(kind="bug", severity="high", title="Installer failed",
+                what_happened="Cannot run", expected="Runs", root_cause_key=key,
+                evidence=["tophost: " + detail])]))
+            data, _ = merge_into_round({}, triage_findings=[triage], explorer_runs=[run])
+            self.assertEqual(len(data["findings"]), count)
+            if count == 1:
+                self.assertEqual(data["findings"][0]["title"], triage["title"])
+                self.assertIn("tophost: " + detail, data["findings"][0]["evidence"])
+                earlier, _ = merge_into_round({}, explorer_runs=[run])
+                later, _ = merge_into_round(earlier, triage_findings=[triage])
+                self.assertEqual(later["findings"], data["findings"])
+
     def test_validate_explorer_output_pass_and_friction(self) -> None:
         raw = {
             "goal": "connect-three",

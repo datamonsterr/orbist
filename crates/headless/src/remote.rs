@@ -8,13 +8,15 @@ use std::{
     time::Duration,
 };
 
+use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
 use orbist_fleet::Coordinator;
 use orbist_net::{
     Connection, DeviceKey, Direct, KeyedTransport, MAX_FRAME_BYTES, NetError, Roster, Route,
     SshTunnel, Stream, Transport,
 };
 use orbist_protocol::{
-    Access, LocalReply, LocalRequest, LocalView, NodeKey, PeerIdentity, Role, TailnetId,
+    Access, DesktopRequest, LocalReply, LocalRequest, LocalView, NodeKey, PeerIdentity, Role,
+    TailnetId,
 };
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -183,6 +185,8 @@ fn allowed(role: Role, request: &LocalRequest) -> bool {
         LocalRequest::Shutdown
         | LocalRequest::Tool { .. }
         | LocalRequest::Tools { .. }
+        | LocalRequest::RequestDesktop { .. }
+        | LocalRequest::DecideDesktop { .. }
         | LocalRequest::AllowDesktop { .. }
         | LocalRequest::ForgetDesktop { .. } => false,
         _ => role.access() == Access::Work,
@@ -195,6 +199,17 @@ pub(crate) struct Desktops {
     roles: Allowed,
     pin: String,
     addresses: Vec<SocketAddr>,
+}
+
+fn pending(fingerprint: &str) -> String {
+    format!("remote/request/{fingerprint}")
+}
+
+fn remove_request(fingerprint: &str) -> Change {
+    Change::Delete {
+        scope: Scope::Engine,
+        key: pending(fingerprint),
+    }
 }
 
 fn role_of(roles: &Allowed, fingerprint: &str) -> Option<Role> {
@@ -215,23 +230,86 @@ impl Desktops {
             .trust(fingerprint.to_owned(), keyed(fingerprint, "desktop"));
     }
 
+    pub(crate) fn request(
+        &self,
+        home: &mut Coordinator,
+        fingerprint: String,
+        role: Role,
+    ) -> Result<String, String> {
+        if !URL_SAFE_NO_PAD
+            .decode(&fingerprint)
+            .is_ok_and(|key| key.len() == 32)
+        {
+            return Err("invalid desktop fingerprint".to_owned());
+        }
+        if role_of(&self.roles, &fingerprint).is_some() {
+            return Err("this desktop already has access".to_owned());
+        }
+        let link = self.link()?;
+        let mut nonce = [0; 16];
+        getrandom::fill(&mut nonce).map_err(|error| error.to_string())?;
+        let change = Change::Put(Record {
+            scope: Scope::Engine,
+            key: pending(&fingerprint),
+            updated_at: phone::now(),
+            value: serde_json::to_value(DesktopRequest {
+                id: URL_SAFE_NO_PAD.encode(nonce),
+                fingerprint,
+                role,
+            })
+            .map_err(|error| error.to_string())?,
+        });
+        phone::commit(home, &[change])?;
+        Ok(link)
+    }
+
+    pub(crate) fn decide(
+        &self,
+        home: &mut Coordinator,
+        request: &DesktopRequest,
+        allow: bool,
+    ) -> Result<(), String> {
+        let key = pending(&request.fingerprint);
+        let records = home
+            .records(Scope::Engine)
+            .map_err(|error| error.to_string())?;
+        let current = records
+            .into_iter()
+            .find(|record| record.key == key)
+            .and_then(|record| serde_json::from_value::<DesktopRequest>(record.value).ok());
+        if current.as_ref() != Some(request) {
+            return Err("this desktop request has changed".to_owned());
+        }
+        if allow {
+            self.allow(home, &request.fingerprint, request.role)
+                .map(drop)
+        } else {
+            phone::commit(home, &[remove_request(&request.fingerprint)])
+        }
+    }
+
     pub(crate) fn allow(
         &self,
         home: &mut Coordinator,
         fingerprint: &str,
         role: Role,
     ) -> Result<String, String> {
-        if self.addresses.is_empty() {
-            return Err("this computer has no address another can reach".to_owned());
-        }
+        let link = self.link()?;
         let change = Change::Put(Record {
             scope: Scope::Engine,
             key: format!("{DESKTOPS}{fingerprint}"),
             updated_at: phone::now(),
             value: serde_json::to_value(Desktop { role }).map_err(|error| error.to_string())?,
         });
-        phone::commit(home, &[change])?;
+        phone::commit(home, &[change, remove_request(fingerprint)])?;
         self.trust(fingerprint, role);
+        Ok(link)
+    }
+
+    fn link(&self) -> Result<String, String> {
+        if self.addresses.is_empty() {
+            return Err("this computer has no address another can reach".to_owned());
+        }
         let mut link = format!("{SCHEME}pin={}", self.pin);
         link.extend(
             self.addresses
@@ -246,7 +324,7 @@ impl Desktops {
             scope: Scope::Engine,
             key: format!("{DESKTOPS}{fingerprint}"),
         };
-        phone::commit(home, &[change])?;
+        phone::commit(home, &[change, remove_request(fingerprint)])?;
         self.roles
             .write()
             .unwrap_or_else(PoisonError::into_inner)
@@ -278,7 +356,12 @@ pub(crate) struct Gate {
 
 impl Gate {
     fn wanted(&self, home: &Coordinator) -> bool {
-        self.listen.is_some() || !saved(home).is_empty()
+        self.listen.is_some()
+            || home.records(Scope::Engine).is_ok_and(|records| {
+                records.iter().any(|record| {
+                    record.key.starts_with("remote/request/") || record.key.starts_with(DESKTOPS)
+                })
+            })
     }
 
     pub(crate) async fn reach(
@@ -290,7 +373,12 @@ impl Gate {
         request: Option<&LocalRequest>,
     ) -> io::Result<()> {
         let needed = match request {
-            Some(request) => matches!(request, LocalRequest::AllowDesktop { .. }),
+            Some(request) => matches!(
+                request,
+                LocalRequest::AllowDesktop { .. }
+                    | LocalRequest::RequestDesktop { .. }
+                    | LocalRequest::DecideDesktop { .. }
+            ),
             None => self.wanted(home),
         };
         if needed && !service.reaches_desktops() {

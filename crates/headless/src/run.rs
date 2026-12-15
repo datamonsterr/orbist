@@ -128,7 +128,8 @@ pub(crate) async fn run(
                 witness,
             },
         ),
-        command @ (Command::AllowDesktop { .. }
+        command @ (Command::RequestDesktop { .. }
+        | Command::AllowDesktop { .. }
         | Command::ForgetDesktop { .. }
         | Command::RemoteKey { .. }
         | Command::RemoteJoin { .. }
@@ -668,6 +669,11 @@ struct Home<'a> {
 
 async fn desktop(command: Command) -> Result<(), RunError> {
     match command {
+        Command::RequestDesktop {
+            state,
+            fingerprint,
+            role,
+        } => ask_local(state, LocalRequest::RequestDesktop { fingerprint, role }).await,
         Command::AllowDesktop {
             state,
             fingerprint,

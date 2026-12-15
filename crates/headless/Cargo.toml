@@ -12,6 +12,7 @@ testing = []
 
 [dependencies]
 aws-lc-rs = "1"
+getrandom = "0.4"
 base64 = "0.22"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "crypto"] }
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
@@ -42,6 +43,5 @@ tar = "0.4"
 tempfile = "3"
 
 [target."cfg(windows)".dependencies]
-getrandom = "0.4"
 interprocess = { version = "2", features = ["tokio"] }
 widestring = "1"

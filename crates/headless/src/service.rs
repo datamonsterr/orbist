@@ -316,6 +316,14 @@ impl Service {
     }
 
     fn once(&mut self, home: &mut Coordinator, key: &str, request: LocalRequest) -> LocalReply {
+        if matches!(
+            request,
+            LocalRequest::DecideDesktop { .. }
+                | LocalRequest::AllowDesktop { .. }
+                | LocalRequest::ForgetDesktop { .. }
+        ) {
+            return refused(&"desktop access changes must be sent directly");
+        }
         let key = format!("keyed/{key}");
         let mut applied: Vec<Record> = match home.records(Scope::Engine) {
             Ok(records) => records
@@ -380,6 +388,17 @@ impl Service {
             LocalRequest::Retry { task } => retry(home, &task),
             LocalRequest::Stop { task } => self.stop(home, &task),
             LocalRequest::Steer { task, message } => steer(home, &task, &message),
+            LocalRequest::DecideDesktop { request, allow } => match &self.desktops {
+                Some(desktops) => done(desktops.decide(home, &request, allow)),
+                None => refused(&"the listener for other computers is off"),
+            },
+            LocalRequest::RequestDesktop { fingerprint, role } => match &self.desktops {
+                Some(desktops) => desktops.request(home, fingerprint, role).map_or_else(
+                    |error| refused(&error),
+                    |link| LocalReply::Output(json!({ "link": link })),
+                ),
+                None => refused(&"the listener for other computers is off"),
+            },
             LocalRequest::AllowDesktop { fingerprint, role } => match &self.desktops {
                 Some(desktops) => desktops.allow(home, &fingerprint, role).map_or_else(
                     |error| refused(&error),

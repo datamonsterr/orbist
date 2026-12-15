@@ -575,3 +575,183 @@ fn reject_duplicate_row_ids() {
         xtask(root, &["scenarios", "--require-all"], false).contains(": duplicate row R02-E04")
     );
 }
+
+fn trace_gate(root: &Path, base: &str, success: bool) -> String {
+    run(
+        Command::new(env!("CARGO_BIN_EXE_xtask"))
+            .arg("--root")
+            .arg(root)
+            .arg("trace-coverage")
+            .env("CHECK_BASE", base),
+        success,
+    )
+}
+
+fn commit(root: &Path) {
+    run(
+        Command::new("git").current_dir(root).args(["add", "."]),
+        true,
+    );
+    run(
+        Command::new("git").current_dir(root).args([
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=fixture@orbist.invalid",
+            "commit",
+            "--no-gpg-sign",
+            "-qm",
+            "fixture",
+        ]),
+        true,
+    );
+}
+
+#[test]
+fn trace_coverage_checks_branch_index_worktree_and_untracked_files() {
+    let dir = fixture();
+    let root = dir.path();
+    let source = "crates/engine/src/lib.rs";
+    write(
+        root,
+        source,
+        r#"
+        impl Old { fn poll(&self) { tick(1); } }
+        impl Worker { fn poll(&self) { orbist_trace::event!("worker.poll"); } }
+        fn helper() { read(); }
+    "#,
+    );
+    commit(root);
+    run(
+        Command::new("git").current_dir(root).args([
+            "update-ref",
+            "refs/remotes/origin/main",
+            "HEAD",
+        ]),
+        true,
+    );
+    write(root, "crates/engine/src/branch.rs", "fn branch() {}");
+    commit(root);
+    write(
+        root,
+        "crates/engine/src/staged.rs",
+        "trait T { fn hook(&self) {} }",
+    );
+    run(
+        Command::new("git").current_dir(root).args(["add", "."]),
+        true,
+    );
+    write(
+        root,
+        source,
+        r"
+        impl Old { fn poll(&self) { tick(1, ); } }
+        impl Worker { fn poll(&self) { tick(); } }
+        fn helper() { write(); }
+    ",
+    );
+    write(
+        root,
+        "crates/new/src/path with space/x.rs",
+        "async fn work() {}",
+    );
+    for base in ["", "origin/main"] {
+        let log = trace_gate(root, base, false);
+        for symbol in [
+            "branch.rs: branch:",
+            "T::hook:",
+            "Worker::poll:",
+            "helper:",
+            "x.rs: work:",
+        ] {
+            assert!(log.contains(symbol), "{log}");
+        }
+        assert!(!log.contains("Old::poll"), "{log}");
+    }
+    assert!(
+        trace_gate(root, "0000000000000000000000000000000000000000", false).contains("Old::poll")
+    );
+    assert!(trace_gate(root, "unknown-base", false).contains("Invalid CHECK_BASE"));
+    write(root, source, "fn broken( {");
+    assert!(trace_gate(root, "HEAD", false).contains("failed to parse Rust file"));
+}
+
+#[test]
+fn trace_coverage_rejects_fake_markers_and_unexplained_skips() {
+    let dir = fixture();
+    let root = dir.path();
+    commit(root);
+    let source = r#"
+        fn adjacent() { orbist_trace::event!("worker.poll"); }
+        fn missing() {}
+        fn enabled() { orbist_trace::enabled(); }
+        fn string() { let _ = "orbist_trace::event!(\"test.fake\")"; }
+        fn tokens() { stringify!(orbist_trace::event!("test.fake")); }
+        fn alias() { event!("test.fake"); }
+        fn unrelated() { fake::orbist_trace::event!("test.fake"); }
+        fn nested() { fn inner() { orbist_trace::event!("test.inner"); } }
+        fn test_block() { #[cfg(test)] { orbist_trace::event!("test.fake"); } }
+        fn test_stmt() { #[cfg(test)] orbist_trace::event!("test.fake"); }
+        fn test_cond() { if cfg!(test) { orbist_trace::event!("test.fake"); } }
+        fn dead() { if false { orbist_trace::event!("test.fake"); } }
+        fn blank() { orbist_trace::skip!("  "); }
+        fn placeholder() { orbist_trace::skip!("TODO: decide later"); }
+        fn dynamic() { orbist_trace::skip!(reason); }
+        fn unnamed() { orbist_trace::event!(""); }
+        fn invalid() { orbist_trace::record("incomplete.call"); }
+    "#;
+    write(root, "crates/engine/src/lib.rs", source);
+    let log = trace_gate(root, "HEAD", false);
+    for name in [
+        "missing",
+        "enabled",
+        "string",
+        "tokens",
+        "alias",
+        "unrelated",
+        "nested",
+        "test_block",
+        "test_stmt",
+        "test_cond",
+        "dead",
+        "blank",
+        "placeholder",
+        "dynamic",
+        "unnamed",
+        "invalid",
+    ] {
+        assert!(log.contains(&format!("lib.rs: {name}:")), "{log}");
+    }
+    assert!(!log.contains("adjacent") && !log.contains("inner"), "{log}");
+    assert!(log.contains("orbist_trace::skip!"), "{log}");
+}
+
+#[test]
+fn trace_coverage_accepts_decisions_and_excludes_tests() {
+    let dir = fixture();
+    let root = dir.path();
+    commit(root);
+    write(
+        root,
+        "crates/engine/src/lib.rs",
+        r#"
+        pub fn emit() { ::orbist_trace::event!("task.done", "task": id); }
+        fn relay() { orbist_trace::record(name, fields); }
+        impl Worker { fn view(&self) { orbist_trace::skip!("Read-only poll"); } }
+        trait T { fn required(); fn hook() { orbist_trace::skip!("Caller reports hook result"); } }
+        #[cfg(test)] mod fixtures;
+        #[cfg(all(test, unix))] mod tests { fn helper() {} }
+        #[tokio::test] async fn unit() {}
+    "#,
+    );
+    for file in [
+        "engine/src/fixtures.rs",
+        "engine/tests/api.rs",
+        "xtask/src/lib.rs",
+        "sim/src/lib.rs",
+        "trace/src/lib.rs",
+    ] {
+        write(root, &format!("crates/{file}"), "fn helper() {}");
+    }
+    trace_gate(root, "HEAD", true);
+}

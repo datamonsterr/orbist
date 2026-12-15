@@ -111,6 +111,7 @@ fn spawn(
 }
 
 fn node_label<'a>(node: &[&'a str]) -> &'a str {
+    orbist_trace::skip!("This derives a label for service.started and service.start_failed");
     node.get(1).copied().unwrap_or("default")
 }
 

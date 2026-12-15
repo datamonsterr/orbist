@@ -7,6 +7,7 @@ pub mod provider;
 
 pub trait Judge {
     fn session(&self) -> Option<&str> {
+        orbist_trace::skip!("The default judge has no session to report");
         None
     }
 

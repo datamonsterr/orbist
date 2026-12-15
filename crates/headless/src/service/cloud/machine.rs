@@ -100,6 +100,7 @@ fn boot() -> u64 {
 }
 
 pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<()> {
+    orbist_trace::skip!("trace_health deduplicates repeated machine readings");
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let local = home.identity().node_key.clone();
     let device = health::Device::authorized(&local, std::slice::from_ref(&local)).ok_or(UNKNOWN)?;

@@ -42,6 +42,7 @@ pub(crate) async fn read_within<T: serde::de::DeserializeOwned>(
     stream: &mut (impl AsyncRead + Unpin),
     limit: usize,
 ) -> io::Result<T> {
+    orbist_trace::skip!("Frame lengths include polling traffic and trace frames");
     let length = stream.read_u32().await?;
     read_body(stream, length, limit).await
 }
@@ -51,6 +52,7 @@ async fn read_body<T: serde::de::DeserializeOwned>(
     length: u32,
     limit: usize,
 ) -> io::Result<T> {
+    orbist_trace::skip!("Only decoded requests may reach the trace policy");
     let length = usize::try_from(length).map_err(io::Error::other)?;
     if length > limit {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
@@ -99,6 +101,7 @@ pub(crate) async fn dispatch(
     call: Call,
     replied: oneshot::Receiver<LocalReply>,
 ) -> Option<LocalReply> {
+    orbist_trace::skip!("service::trace::begin and finish correlate the request and reply");
     let (request, _, caller) = &call;
     let op = crate::service::trace::begin(caller, request);
     let result = if calls.send(call).await.is_ok() {
@@ -115,6 +118,7 @@ async fn serve(
     calls: mpsc::Sender<Call>,
     mut views: Option<watch::Receiver<LocalView>>,
 ) {
+    orbist_trace::skip!("dispatch owns request tracing and watch traffic is read-only");
     let Ok(first_length) = stream.read_u32().await else {
         return;
     };

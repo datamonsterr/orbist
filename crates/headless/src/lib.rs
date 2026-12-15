@@ -53,6 +53,7 @@ pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsStri
 pub type OpenCloud = fn(&Path) -> io::Result<CloudRuntime>;
 
 pub fn headless_command(arguments: &mut Vec<OsString>) -> Option<usize> {
+    orbist_trace::skip!("Argument parsing precedes trace startup and may include credentials");
     let flag = 1 + usize::from(arguments.get(1).is_some_and(|arg| arg == "--debug"));
     if arguments.get(flag)? != "--headless" {
         return None;

@@ -109,6 +109,9 @@ fn run_window(home: Rc<Home>) {
 }
 
 fn target_running_window(rest: &mut Vec<OsString>) {
+    orbist_trace::skip!(
+        "Routing happens before debug startup and may include a private state path"
+    );
     if !rest.iter().any(|argument| argument == "--state")
         && let Ok(folder) = live::data_dir()
         && std::os::unix::net::UnixStream::connect(folder.join("local.sock")).is_ok()

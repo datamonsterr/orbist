@@ -290,6 +290,9 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
             recorded &= self.persist(&receipt).unwrap_or(false);
             (self.record)(receipt);
         }
+        if !recorded {
+            orbist_trace::event!("system1.receipt_failed", "session": self.context.session);
+        }
         result.filter(|_| recorded)
     }
 
@@ -324,6 +327,7 @@ impl<J: Durable, A: Authority> Chain<'_, J, A> {
 
 impl<J: Durable, A: Authority> Judge for Chain<'_, J, A> {
     fn session(&self) -> Option<&str> {
+        orbist_trace::skip!("The route and judgment events include this session");
         Some(&self.context.session)
     }
 
@@ -528,6 +532,7 @@ impl<'b, J: Durable, A: Authority> Round<'_, 'b, J, A> {
 
 impl<J: Durable, A: Authority> Provider for Round<'_, '_, J, A> {
     fn attempt_context(&self) -> AttemptContext<'_> {
+        orbist_trace::skip!("This supplies metadata for system1.attempt");
         AttemptContext {
             session: Some(&self.chain.context.session),
             model: self.selected.map(|b| b.model.as_str()),
@@ -536,6 +541,7 @@ impl<J: Durable, A: Authority> Provider for Round<'_, '_, J, A> {
     }
 
     fn ask(&mut self, target: Target, question: &Question, remaining_ms: u32) -> Attempt {
+        orbist_trace::skip!("decide records the validated outcome and excludes the raw answer");
         self.selected = None;
         let mut usage = Spend::default();
         let result = self.send(target, question, remaining_ms, &mut usage);

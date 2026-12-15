@@ -109,6 +109,9 @@ pub struct AttemptContext<'a> {
 
 pub trait Provider {
     fn attempt_context(&self) -> AttemptContext<'_> {
+        orbist_trace::skip!(
+            "Providers without model metadata use an empty context for system1.attempt"
+        );
         AttemptContext::default()
     }
 

@@ -564,6 +564,7 @@ impl Service {
                 .find(|run| run.task == task)
                 .map(|run| run.state)
         });
+        orbist_trace::event!("run.stop_requested", "task": task, "state": held.as_ref().ok());
         match held {
             Ok(Some(RunState::Working)) => {
                 self.interrupt_approvals(task);

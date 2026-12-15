@@ -108,6 +108,7 @@ impl Caller {
     }
 
     pub(super) const fn origin(&self) -> &'static str {
+        orbist_trace::skip!("This maps the caller to a safe label for service.request");
         match self.role {
             None => "local",
             Some(Role::Phone) => "phone",

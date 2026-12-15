@@ -115,6 +115,7 @@ fn live_trace_links_requests_approvals_sessions_and_interruptions() {
         ("approval.requested", &task),
         ("approval.decided", &task),
         ("run.done", &task),
+        ("run.stop_requested", &stopped),
         ("approval.interrupted", &stopped),
         ("run.failed", &stopped),
     ] {

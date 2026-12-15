@@ -47,11 +47,13 @@ impl Drop for Subscription {
         drop(self.stream.shutdown(Shutdown::Both));
         if let Some(reader) = self.reader.take() {
             drop(reader.join());
+            orbist_trace::event!("trace.link.detached");
         }
     }
 }
 
 fn handshake(socket: &Path) -> io::Result<UnixStream> {
+    orbist_trace::skip!("attach records the result without exposing the local socket path");
     let mut stream = UnixStream::connect(socket)?;
     stream.set_read_timeout(Some(HANDSHAKE_TIMEOUT))?;
     stream.set_write_timeout(Some(HANDSHAKE_TIMEOUT))?;
@@ -84,6 +86,7 @@ pub(super) fn attach(socket: &Path) -> Option<Subscription> {
 }
 
 fn connect(socket: &Path) -> io::Result<Subscription> {
+    orbist_trace::skip!("attach reports the outcome after the reader starts");
     let stream = handshake(socket)?;
     let control = stream.try_clone()?;
     let stop = Arc::new(AtomicBool::new(false));
@@ -99,6 +102,7 @@ fn connect(socket: &Path) -> io::Result<Subscription> {
 }
 
 fn read_frame(stream: &mut UnixStream) -> io::Result<Vec<u8>> {
+    orbist_trace::skip!("read_loop reports invalid frames and disconnects without the payload");
     let mut header = [0u8; 4];
     stream.read_exact(&mut header)?;
     let length = usize::try_from(u32::from_be_bytes(header)).map_err(io::Error::other)?;
@@ -247,6 +251,7 @@ mod tests {
             1_700_000_000_123u64
         );
         drop(subscription);
+        assert!(next_matching(|| rx.try_recv(), |v| v["event"] == "trace.link.detached").is_some());
         assert_eq!(server.join().map_err(|_| "server panicked")??, 0);
         Ok(())
     }

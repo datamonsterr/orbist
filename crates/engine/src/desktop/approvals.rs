@@ -135,6 +135,8 @@ pub fn request_approval(
         .into_iter()
         .find(|kept| kept.approval.task == task && kept.approval.summary == summary);
     if let Some(Kept { approval, allowed }) = earlier {
+        orbist_trace::event!("approval.reused", "task": task, "approval_id": approval.id,
+            "allowed": allowed);
         return match allowed {
             None => Ok(Ruled::Waiting(Box::new(approval))),
             Some(allowed) => {
@@ -213,6 +215,7 @@ fn apply_approval(
     approval: &Approval,
     allow: bool,
 ) -> Result<bool, ReplicaError> {
+    orbist_trace::skip!("decide_approval records the result after policy checks");
     forget(home, &approval.id)?;
     if !allow {
         execution::withhold(&mut Journal(home), &approval.id, Consent::Denied)?;
@@ -257,6 +260,8 @@ pub fn approve_proxy(
         .into_iter()
         .find(|k| k.approval.operation == operation)
     {
+        orbist_trace::event!("approval.reused", "task": operation.task,
+            "approval_id": kept.approval.id, "allowed": kept.allowed);
         let Some(allowed) = kept.allowed else {
             return Ok(false);
         };

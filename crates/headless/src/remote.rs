@@ -422,6 +422,7 @@ impl Gate {
         for (fingerprint, role) in saved(home) {
             desktops.trust(&fingerprint, role);
         }
+        orbist_trace::event!("desktop.listening", "loopback": self.tailnet.is_loopback());
         println!("desktops {}", transport.local_address());
         let roles = Arc::clone(&desktops.roles);
         tokio::spawn(async move {

@@ -18,6 +18,7 @@ use orbist_trace::{HANDSHAKE_ACK, HANDSHAKE_MAGIC};
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 
 fn loss(reason: &str, dropped: Option<u64>) -> Value {
+    orbist_trace::skip!("The caller sends trace.loss directly to the lagging subscriber");
     let ts_ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
@@ -31,6 +32,7 @@ fn loss(reason: &str, dropped: Option<u64>) -> Value {
 }
 
 async fn send(stream: &mut (impl AsyncWrite + Unpin), frame: &Value) -> io::Result<()> {
+    orbist_trace::skip!("Recording each send would feed the trace stream back into itself");
     timeout(IO_TIMEOUT, async {
         write(stream, frame).await?;
         stream.flush().await
@@ -42,6 +44,7 @@ async fn send(stream: &mut (impl AsyncWrite + Unpin), frame: &Value) -> io::Resu
 async fn accept(
     stream: &mut (impl AsyncRead + AsyncWrite + Unpin),
 ) -> io::Result<broadcast::Receiver<Value>> {
+    orbist_trace::skip!("The desktop records handshake outcomes without wire data");
     let mut magic = [0u8; HANDSHAKE_MAGIC.len()];
     timeout(IO_TIMEOUT, stream.read_exact(&mut magic))
         .await
@@ -63,6 +66,7 @@ pub(super) async fn serve(
     mut stream: impl AsyncRead + AsyncWrite + Unpin,
     calls: mpsc::Sender<Call>,
 ) {
+    orbist_trace::skip!("Tracing the forwarding loop would recursively broadcast its own events");
     let Ok(mut events) = accept(&mut stream).await else {
         return;
     };

@@ -185,6 +185,7 @@ struct Worker {
 
 impl Worker {
     fn run(mut self) {
+        orbist_trace::event!("desktop.link_started");
         let mut pause = Duration::ZERO;
         loop {
             match self.jobs.recv_timeout(pause) {
@@ -252,6 +253,7 @@ impl Worker {
                 Ok(reply)
             }
             Err(error) => {
+                orbist_trace::event!("desktop.request_failed", "error": error.kind().to_string());
                 self.disconnect();
                 let mut mirror = held(&self.mirror);
                 if mirror.state != State::Lost {
@@ -311,6 +313,7 @@ impl Worker {
     }
 
     fn disconnect(&mut self) {
+        orbist_trace::skip!("Dropping the subscription records trace.link.detached");
         self.trace = None;
         self.socket = None;
     }
@@ -343,6 +346,7 @@ impl Worker {
                     mirror.version += 1;
                 }
                 Err(error) => {
+                    orbist_trace::event!("desktop.connect_failed", "retry_ms": self.wait.as_millis());
                     eprintln!("Cannot reach the Orbist service: {error:#}");
                     let mut mirror = held(&self.mirror);
                     mirror.refused = Some(format!("{error:#}"));
@@ -358,6 +362,8 @@ impl Worker {
                 TICK
             }
             Err(error) => {
+                orbist_trace::event!("desktop.sync_failed", "error": error.kind().to_string(),
+                    "retry_ms": self.wait.as_millis());
                 eprintln!("Lost the Orbist service: {error}");
                 self.disconnect();
                 let mut mirror = held(&self.mirror);
@@ -378,6 +384,9 @@ impl Worker {
     }
 
     fn sync(&self) -> io::Result<()> {
+        orbist_trace::skip!(
+            "Initial snapshot and subsequent transitions already cover view changes"
+        );
         let Some(socket) = &self.socket else {
             return Err(io::ErrorKind::NotConnected.into());
         };
@@ -494,6 +503,7 @@ pub(super) struct Link {
 
 impl Link {
     pub(super) fn new(start: Start, unsent: PathBuf) -> Self {
+        orbist_trace::skip!("Worker::run records startup after the thread starts");
         let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
         let mirror = Arc::new(Mutex::new(Mirror {
             wanted: vec![Scope::Engine],

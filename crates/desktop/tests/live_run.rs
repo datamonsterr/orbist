@@ -120,7 +120,11 @@ fn the_record_of_a_launched_task_shows_its_tool_budget(cx: &mut TestAppContext) 
     assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
     home.settle();
     let landed = settled(&home);
-    let (shell, cx) = common::open_with(cx, Rc::new(landed));
+    common::assert_seen(record(cx, landed), &["Tools: 8 of 8"]);
+}
+
+fn record(cx: &mut TestAppContext, workspace: LiveWorkspace) -> &mut gpui::VisualTestContext {
+    let (shell, cx) = common::open_with(cx, Rc::new(workspace));
     common::press(cx, "enter");
     cx.update(|window, cx| {
         shell.update(cx, |shell, cx| {
@@ -128,7 +132,92 @@ fn the_record_of_a_launched_task_shows_its_tool_budget(cx: &mut TestAppContext) 
         });
     });
     cx.run_until_parked();
-    common::assert_seen(cx, &["Tools: 8 of 8"]);
+    cx
+}
+
+const CAPTURE: u64 = 1_900_000_000_000;
+
+fn captured(home: &Rc<Home>, restarted: bool) -> LiveWorkspace {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        home.settle();
+        let workspace = LiveWorkspace::new(Rc::clone(home));
+        if workspace.recovery("t1").is_some_and(|record| {
+            if restarted {
+                record.restored_from.is_some()
+            } else {
+                record.confirmed_at == Some(CAPTURE)
+            }
+        }) {
+            return workspace;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "missing recovery: {:?}",
+            workspace.recovery("t1")
+        );
+    }
+}
+
+fn checkpoint(folder: &Path, lag: u64) -> Served {
+    agent(folder, STALLS);
+    let home = open(folder);
+    assert!(LiveWorkspace::new(Rc::clone(&home)).ask("global", "write the notes"));
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        home.settle();
+        if agent_session(&desktop::Journal(&mut home.coordinator()), "t1")
+            .expect("session")
+            .is_some_and(|session| session.confirmed.is_some())
+        {
+            break;
+        }
+        assert!(Instant::now() < deadline, "missing session");
+    }
+    home.seed(move |home| {
+        let run = desktop::runs(home).expect("runs").remove(0);
+        desktop::capture_run(home, &run, CAPTURE - lag).expect("baseline");
+        let path = run.directory.join("notes.txt");
+        fs::write(&path, "checkpoint").expect("edit");
+        fs::File::open(path)
+            .expect("notes")
+            .set_modified(std::time::UNIX_EPOCH + Duration::from_millis(CAPTURE - lag))
+            .expect("timestamp");
+        assert!(desktop::capture_run(home, &run, CAPTURE).expect("capture"));
+    });
+    home
+}
+
+#[gpui::test]
+fn live_checkpoint(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("folder");
+    let home = checkpoint(folder.path(), 500);
+    let cx = record(cx, captured(&home, false));
+    common::assert_seen(
+        cx,
+        &[
+            "Last checkpoint: 2030-03-17 17:46:40Z",
+            "Capture lag: 500 ms",
+            "Missed targets: 0",
+        ],
+    );
+}
+
+#[gpui::test]
+fn late_checkpoint(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("folder");
+    let home = checkpoint(folder.path(), 12_000);
+    let cx = record(cx, captured(&home, false));
+    common::assert_seen(cx, &["Capture lag: 12 s", "Missed targets: 1"]);
+}
+
+#[gpui::test]
+fn restored_checkpoint(cx: &mut TestAppContext) {
+    let folder = tempfile::tempdir().expect("folder");
+    drop(checkpoint(folder.path(), 500));
+    let home = open(folder.path());
+    let cx = record(cx, captured(&home, true));
+    common::assert_seen(cx, &["Restored from: 2030-03-17 17:46:40Z"]);
 }
 
 #[test]

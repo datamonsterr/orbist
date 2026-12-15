@@ -234,9 +234,21 @@ fn state(name: &str) -> anyhow::Result<State> {
             ..open(Overlay::Settings)
         },
         "stage-board" => prepared(|shell, window, cx| shell.show_stage(Stage::Board, window, cx)),
-        "stage-record" => prepared(|shell, window, cx| {
-            shell.show_stage(Stage::Record("ORB-26".to_owned()), window, cx);
-        }),
+        "stage-record" | "stage-recovery" => {
+            let mut state = prepared(|shell, window, cx| {
+                shell.show_stage(Stage::Record("ORB-26".to_owned()), window, cx);
+            });
+            if name == "stage-recovery" {
+                state.workspace.recovery = Some(orbist_protocol::RecoveryView {
+                    confirmed_at: Some(1_900_000_000_000),
+                    behind_ms: 0,
+                    lag_ms: Some(12_000),
+                    misses: 1,
+                    restored_from: Some(1_899_999_940_000),
+                });
+            }
+            state
+        }
         "stage-browser" => {
             prepared(|shell, window, cx| shell.show_stage(Stage::Browser, window, cx))
         }

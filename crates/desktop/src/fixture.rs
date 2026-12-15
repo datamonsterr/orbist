@@ -16,6 +16,7 @@ pub struct FixtureWorkspace {
     pub(crate) desktop_key: Option<String>,
     service: Option<ServiceNotice>,
     deck: Option<Vec<Card>>,
+    pub recovery: Option<orbist_protocol::RecoveryView>,
     pub settings_data: FixtureSettings,
 }
 
@@ -399,6 +400,7 @@ impl FixtureWorkspace {
             needs_first_run: false,
             desktop_key: None,
             service: None,
+            recovery: None,
             deck: None,
             settings_data: FixtureSettings::default(),
         }
@@ -460,6 +462,10 @@ impl FixtureWorkspace {
 }
 
 impl Workspace for FixtureWorkspace {
+    fn recovery(&self, key: &str) -> Option<&orbist_protocol::RecoveryView> {
+        self.recovery.as_ref().filter(|_| key == "ORB-26")
+    }
+
     fn service(&self) -> Option<ServiceNotice> {
         self.service.clone()
     }

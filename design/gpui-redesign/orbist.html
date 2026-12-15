@@ -929,6 +929,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       <p class="muted">${escape(item.note)}</p>
       <ol class="step-track small" aria-label="Task progress"><li class="${working || complete ? "complete" : "current"}">1 · Prepare</li><li class="${complete ? "complete" : working ? "current" : ""}">2 · Work</li><li class="${complete ? "complete" : ""}">3 · Verify</li></ol>
       <div class="row wrap mono quiet"><span>${escape(item.machine)}</span><span>·</span><span>${item.time}</span><span>·</span><span>${item.files}</span><span>· Size ${item.size}</span></div>
+      ${key === "ORB-26" ? '<div class="row wrap mono small"><span>Last checkpoint · 2030-03-17 17:46:40Z</span><span>Capture lag · 12 s</span><span>Missed targets · 1</span><span>Restored from · 2030-03-17 17:45:40Z</span></div>' : ""}
       <details><summary>Placement and activity</summary><p class="muted small">${escape(item.machine)} · ${states[item.state]}. ${escape(item.note)}</p></details>
       <div class="row"><button class="button primary" type="button" data-action="board">Open crew board ${icon("arrow")}</button></div>
     </div>`, { label: key });

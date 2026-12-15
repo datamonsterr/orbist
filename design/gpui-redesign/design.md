@@ -155,7 +155,7 @@ In the device detail show the active coordinator, standby readiness, last confir
 | Command search | One grouped list (commands, cards, settings, tasks) with keys; a refused command stays visible with its reason. |
 | Top bar | Global and project tabs replace the focus pill. Keep updates, motion controls and shortcut help available. |
 | Task board | Each tile is the crewmate's pod (size = complexity, ring = state) with key, title and one word; Waiting on you sits on top. |
-| Task record | Tabs with number keys; Info as a grid of icon-and-number facts and the plan as a step track; Timeline as lanes on one clock. |
+| Task record | Tabs with number keys; Info as a grid of icon-and-number facts including the latest checkpoint, capture lag, missed targets and any checkpoint used to resume. Show the plan as a step track; Timeline as lanes on one clock. |
 | Task browser | One chrome row; the crewmate's mark is its pointer; Take control turns it violet. |
 | Knowledge browser | The graph as wire dots with one lit node; the inspector beside it. |
 | Stack, list, conversation | One card shape in three views behind one switch; the card tools in one row. |

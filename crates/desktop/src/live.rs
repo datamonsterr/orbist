@@ -315,6 +315,10 @@ impl LiveWorkspace {
         workspace
     }
 
+    fn run(&self, key: &str) -> Option<&orbist_protocol::RunView> {
+        self.shown.as_ref()?.runs.iter().find(|run| run.task == key)
+    }
+
     fn read(&mut self) {
         let mut accounts = self.home.accounts();
         accounts.retain(|account| !account.paused);
@@ -708,13 +712,12 @@ impl Workspace for LiveWorkspace {
         })
     }
 
+    fn recovery(&self, key: &str) -> Option<&orbist_protocol::RecoveryView> {
+        self.run(key)?.recovery.as_ref()
+    }
+
     fn tool_budget(&self, key: &str) -> Option<(usize, usize, bool)> {
-        let run = self
-            .shown
-            .as_ref()?
-            .runs
-            .iter()
-            .find(|run| run.task == key)?;
+        let run = self.run(key)?;
         Some((run.tools, run.tool_limit, run.tools_held))
     }
 

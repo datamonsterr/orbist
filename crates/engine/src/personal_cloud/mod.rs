@@ -1,8 +1,10 @@
+mod merge;
 mod restore;
 use crate::execution::Scrubber;
+pub use merge::*;
 use orbist_cloud::{
-    Capability, Category, Custody, Destination, Id, Provider, ProviderKind, Reason, Recipient,
-    Resource, Store,
+    Capability, Category, Custody, Destination, HighWater, Id, PrivateKey, Provider, ProviderKind,
+    Reason, Recipient, Resource, Store,
 };
 pub use restore::*;
 use secrecy::{ExposeSecret, SecretString};
@@ -147,7 +149,36 @@ pub struct Sync {
     pending: Option<Pending>,
     receipt: Option<Id>,
     last: Option<(u64, u64)>,
+    #[serde(default)]
+    base: u64,
+    #[serde(default)]
+    attempts: u32,
+    #[serde(default)]
+    retry_at: Option<u64>,
+    #[serde(default)]
+    conflicts: Vec<StoredConflict>,
+    #[serde(skip)]
+    marks: Option<HighWater>,
 }
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct StoredConflict {
+    category: Category,
+    field: String,
+    ours: Option<Value>,
+    theirs: Option<Value>,
+}
+
+const BACKOFF_BASE: u64 = 5;
+const BACKOFF_CAP: u64 = 900;
+
+fn transient(reason: Reason) -> bool {
+    matches!(
+        reason,
+        Reason::Offline | Reason::Unavailable | Reason::Full(_) | Reason::FairUse
+    )
+}
+
 impl Sync {
     #[must_use]
     pub fn new(destination: Destination, workspace: Id) -> Self {
@@ -161,7 +192,34 @@ impl Sync {
             pending: None,
             receipt: None,
             last: None,
+            base: 0,
+            attempts: 0,
+            retry_at: None,
+            conflicts: Vec::new(),
+            marks: None,
         }
+    }
+    pub fn guard(&mut self, marks: HighWater) {
+        self.marks = Some(marks);
+    }
+    fn base_revision(&self) -> u64 {
+        self.last.map_or(0, |x| x.0).max(self.base)
+    }
+    #[must_use]
+    pub fn due(&self, now: u64) -> bool {
+        self.pending.is_some() && self.retry_at.is_none_or(|at| now >= at)
+    }
+    #[must_use]
+    pub fn conflicts(&self) -> Vec<Conflict> {
+        self.conflicts
+            .iter()
+            .map(|c| Conflict {
+                category: c.category,
+                field: c.field.clone(),
+                ours: c.ours.clone(),
+                theirs: c.theirs.clone(),
+            })
+            .collect()
     }
     #[must_use]
     pub fn last(&self) -> Option<(u64, u64)> {
@@ -198,7 +256,7 @@ impl Sync {
         if projected.is_empty() {
             return Err(Reason::Denied);
         }
-        let base = self.last.map_or(0, |x| x.0);
+        let base = self.base_revision();
         let sealed = keys.seal(
             base + 1,
             base,
@@ -262,7 +320,7 @@ impl Sync {
         {
             return Err(Reason::Denied);
         }
-        let revision = self.last.map_or(1, |x| x.0 + 1);
+        let revision = self.base_revision() + 1;
         keys.lease(expected, revision)?;
         keys.verify_pending(revision, &pending.sealed)?;
         if direct {
@@ -286,20 +344,119 @@ impl Sync {
         store: &Store,
         now: u64,
     ) -> Result<(), Reason> {
-        let revision = self.last.map_or(1, |x| x.0 + 1);
-        let publish = || self.publish(keys, provider, store, revision);
-        let result = if self.destination.kind == ProviderKind::Local {
-            publish()
-        } else {
-            self.policy.network.send(self.destination.kind, publish)
-        };
+        let revision = self.base_revision() + 1;
+        let result = self.record(keys).and_then(|()| {
+            let publish = || self.publish(keys, provider, store, revision);
+            if self.destination.kind == ProviderKind::Local {
+                publish()
+            } else {
+                self.policy.network.send(self.destination.kind, publish)
+            }
+        });
         self.stalled = result.err();
+        match result {
+            Err(reason) if transient(reason) => {
+                let wait = BACKOFF_BASE
+                    .saturating_mul(1 << self.attempts.min(16))
+                    .min(BACKOFF_CAP);
+                self.attempts = self.attempts.saturating_add(1);
+                self.retry_at = Some(now.saturating_add(wait));
+            }
+            _ => {
+                self.attempts = 0;
+                self.retry_at = None;
+            }
+        }
         result?;
         self.last = Some((revision, now));
+        self.base = revision;
         let pending = self.pending.take().ok_or(Reason::Invalid)?;
         self.receipt = Some(pending.operation);
         self.confirmed_categories = pending.categories;
         Ok(())
+    }
+}
+
+impl Sync {
+    fn record(&mut self, keys: &Custody) -> Result<(), Reason> {
+        match (self.marks.as_mut(), self.pending.as_ref()) {
+            (Some(marks), Some(pending)) => marks.record(keys.pin(), &pending.sealed),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn observe(&mut self, keys: &Custody, remote: (Id, &[u8]), now: u64) -> Result<(), Reason> {
+        let revision = keys.pin().revision(remote.1)?;
+        if self.pending.is_some() {
+            return Err(Reason::Conflict);
+        }
+        if keys.pin().workspace != self.workspace || revision <= self.base_revision() {
+            return Err(Reason::Stale);
+        }
+        self.base = revision;
+        self.receipt = Some(remote.0);
+        self.last = Some((revision, now));
+        Ok(())
+    }
+
+    pub fn rebase(
+        &mut self,
+        keys: &Custody,
+        proof: &PrivateKey,
+        base: Option<&[u8]>,
+        theirs: (Id, &[u8]),
+    ) -> Result<Vec<Conflict>, Reason> {
+        let pin = keys.pin();
+        let pending = self.pending.as_ref().ok_or(Reason::Invalid)?;
+        let remote = pin.revision(theirs.1)?;
+        if pin.workspace != self.workspace || remote <= self.base_revision() {
+            return Err(Reason::Stale);
+        }
+        let decode = |bytes: &[u8]| -> Result<Snapshot, Reason> {
+            let revision = pin.revision(bytes)?;
+            serde_json::from_slice(&pin.open(proof, revision, bytes)?).map_err(|_| Reason::Corrupt)
+        };
+        let common = base.map(decode).transpose()?.unwrap_or_default();
+        let merged = merge(&common, &decode(&pending.sealed)?, &decode(theirs.1)?);
+        if !merged.conflicts.is_empty() {
+            self.stalled = Some(Reason::Conflict);
+            self.conflicts = merged
+                .conflicts
+                .iter()
+                .map(|c| StoredConflict {
+                    category: c.category,
+                    field: c.field.clone(),
+                    ours: c.ours.clone(),
+                    theirs: c.theirs.clone(),
+                })
+                .collect();
+            return Ok(merged.conflicts);
+        }
+        let snapshot: Snapshot = merged
+            .snapshot
+            .into_iter()
+            .filter(|(category, _)| self.allowed(*category))
+            .collect();
+        if snapshot.is_empty() {
+            return Err(Reason::Denied);
+        }
+        let sealed = keys.seal(
+            remote + 1,
+            remote,
+            &serde_json::to_vec(&snapshot).map_err(|_| Reason::Invalid)?,
+        )?;
+        self.pending = Some(Pending {
+            operation: pending.operation,
+            categories: snapshot.into_iter().map(|x| x.0).collect(),
+            sealed,
+        });
+        self.base = remote;
+        self.receipt = Some(theirs.0);
+        self.stalled = None;
+        self.conflicts.clear();
+        self.attempts = 0;
+        self.retry_at = None;
+        Ok(Vec::new())
     }
 }
 
@@ -309,6 +466,7 @@ pub struct SyncState {
     pub last: Option<(u64, u64)>,
     pub stalled: Option<Reason>,
     pub pending: u64,
+    pub retry_at: Option<u64>,
 }
 
 impl Sync {
@@ -326,6 +484,7 @@ impl Sync {
             last: self.last,
             stalled: self.stalled,
             pending: u64::from(self.pending.is_some()),
+            retry_at: self.retry_at,
         }
     }
 
@@ -347,12 +506,15 @@ impl Sync {
         policy: SyncPolicy,
     ) -> Result<Self, Reason> {
         let bytes = std::fs::read(path).map_err(|_| Reason::Unavailable)?;
-        let mut sync: Self =
-            serde_json::from_slice(&keys.read_local(&bytes)?).map_err(|_| Reason::Corrupt)?;
+        let (plain, migrated) = keys.open_local(&bytes)?;
+        let mut sync: Self = serde_json::from_slice(&plain).map_err(|_| Reason::Corrupt)?;
         if sync.workspace != keys.pin().workspace || sync.destination != destination {
             return Err(Reason::Denied);
         }
         sync.policy = policy;
+        if migrated {
+            sync.save(keys, path)?;
+        }
         Ok(sync)
     }
 }

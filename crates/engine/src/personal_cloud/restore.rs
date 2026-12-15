@@ -1,4 +1,4 @@
-use orbist_cloud::{Id, Pin, PrivateKey, Reason, Recipient};
+use orbist_cloud::{HighWater, Id, Pin, PrivateKey, Reason, Recipient};
 use sha2::{Digest, Sha256};
 use std::{
     fs,
@@ -52,6 +52,7 @@ struct Staged {
 pub struct Recovery {
     destination: PathBuf,
     pin: Pin,
+    marks: Option<HighWater>,
     staged: Option<Staged>,
 }
 
@@ -83,7 +84,15 @@ impl Recovery {
         Self {
             destination,
             pin,
+            marks: None,
             staged: None,
+        }
+    }
+    #[must_use]
+    pub fn with_marks(destination: PathBuf, pin: Pin, marks: HighWater) -> Self {
+        Self {
+            marks: Some(marks),
+            ..Self::new(destination, pin)
         }
     }
     pub fn cancel(&mut self) {
@@ -102,6 +111,9 @@ impl Recovery {
         now: u64,
     ) -> Result<Preview, Reason> {
         self.cancel();
+        if let Some(marks) = &self.marks {
+            marks.check(self.pin, &copy.bytes)?;
+        }
         let data = self.pin.open(proof, copy.revision, &copy.bytes)?;
         let file = staged_file(&self.destination, &data)?;
         let local = read(&self.destination)?;
@@ -134,9 +146,12 @@ impl Recovery {
         if id != stage.id || stage.proof != proof.public() || stage.expires <= now {
             return Err(Reason::Denied);
         }
-        let data = self
-            .pin
-            .open(proof, stage.copy.revision, &stage.copy.bytes)?;
+        let data = match self.marks.as_mut() {
+            Some(marks) => marks.restore(self.pin, proof, &stage.copy.bytes)?,
+            None => self
+                .pin
+                .open(proof, stage.copy.revision, &stage.copy.bytes)?,
+        };
         if read(stage.file.path())?.as_deref() != Some(data.as_slice()) {
             return Err(Reason::Corrupt);
         }

@@ -291,6 +291,9 @@ impl Pin {
         }
         Ok((h, 5 + size))
     }
+    pub fn revision(self, bytes: &[u8]) -> Result<u64, Reason> {
+        Ok(self.verify(bytes)?.0.revision)
+    }
     pub fn open(
         self,
         proof: &PrivateKey,

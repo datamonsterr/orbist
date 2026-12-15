@@ -474,6 +474,21 @@ impl Authority {
 }
 
 impl Authority {
+    pub fn approve_with<T>(
+        &mut self,
+        device: &str,
+        request: &Challenge,
+        confirmed: bool,
+        now: u64,
+        wrap: impl FnOnce(&Challenge) -> Result<T>,
+    ) -> Result<T> {
+        let mut next = self.clone();
+        next.approve(device, request, confirmed, now)?;
+        let wrapped = wrap(request)?;
+        *self = next;
+        Ok(wrapped)
+    }
+
     pub fn set_grants(&mut self, device: &str, grants: Grants) -> Result<()> {
         *self.members.get_mut(device).context("unknown device")? = grants;
         Ok(())

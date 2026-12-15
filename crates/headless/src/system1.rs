@@ -18,6 +18,17 @@ pub fn settings(home: &mut Coordinator, request: &LocalRequest) -> LocalReply {
     else {
         return refused();
     };
+    let mut resolved;
+    let scope = if matches!(request, LocalRequest::ReadSystem1 { .. }) {
+        resolved = scope.clone();
+        let (Scope::Computer { machine } | Scope::Project { machine, .. }) = &mut resolved;
+        if machine == "This computer" {
+            machine.clone_from(&home.identity().device_name);
+        }
+        &resolved
+    } else {
+        scope
+    };
     let (Scope::Computer { machine } | Scope::Project { machine, .. }) = scope;
     let local = machine == &home.identity().device_name;
     if machine.is_empty()
@@ -75,6 +86,7 @@ const RETENTION: u64 = 86_400_000;
 
 struct Bound {
     task: String,
+    account: String,
     owner: Owner,
     directory: PathBuf,
     harness: String,
@@ -142,25 +154,131 @@ fn bound(home: &mut Coordinator, session: &str, operation: &str) -> Option<Bound
     Some(Bound {
         owner,
         task: run.task,
+        account: run.account,
         directory: run.directory,
         harness: run.provider,
         snapshot,
     })
 }
 
-fn optimize(home: &mut Coordinator, data: &Path, event: &HookEvent) -> Option<HookResult> {
-    let b = bound(home, &event.session, &event.operation)?;
-    let config = &b.snapshot.effective;
-    if !config.standalone
-        || event.harness != b.harness
-        || b.directory.canonicalize().ok()? != Path::new(&event.cwd)
-        || event.payload.get("machine").is_some()
-        || event.payload.get("project").is_some()
+fn standalone(
+    home: &mut Coordinator,
+    session: &str,
+    operation: &str,
+    harness: &str,
+    directory: &Path,
+) -> Option<Bound> {
+    if !matches!(harness, "claude" | "codex" | "opencode")
+        || [session, operation]
+            .iter()
+            .any(|id| id.trim().is_empty() || id.len() > 256 || id.chars().any(char::is_control))
     {
         return None;
     }
+    let mut matches = desktop::projects(home)
+        .ok()?
+        .into_iter()
+        .filter(|p| p.folder == directory && p.folder.canonicalize().is_ok_and(|p| p == directory));
+    let project = matches.next()?.id.0.to_string();
+    if matches.next().is_some() {
+        return None;
+    }
+    let machine = home.identity().device_name.clone();
+    let scope = Scope::Project {
+        machine: machine.clone(),
+        project: project.clone(),
+    };
+    let snapshot = system1::read(&Journal(home), &scope).ok()?;
+    if !snapshot.effective.standalone {
+        return None;
+    }
+    let account = format!("standalone-{harness}");
+    let policy = execution::policy_revision(&Journal(home), "system1_requery").ok()?;
+    let user = orbist_engine::work::spec_digest(
+        &serde_json::to_string(&(
+            &home.identity().node_key,
+            &account,
+            directory,
+            policy,
+            snapshot.computer_revision,
+        ))
+        .ok()?,
+    );
+    let owner = Owner {
+        user,
+        machine,
+        project,
+        session: session.into(),
+        operation: operation.into(),
+        revision: snapshot.applied_revision,
+    };
+    Some(Bound {
+        task: String::new(),
+        account,
+        owner,
+        directory: directory.into(),
+        harness: harness.into(),
+        snapshot,
+    })
+}
+
+fn binding(home: &mut Coordinator, event: &HookEvent) -> Option<Bound> {
+    let cwd = Path::new(&event.cwd);
+    let payload = event.payload.as_object()?;
+    if payload.keys().any(|k| {
+        !matches!(
+            k.as_str(),
+            "managed_task" | "prompt" | "tool_response" | "result" | "turn_id"
+        )
+    }) {
+        return None;
+    }
+    if let Some(b) = bound(home, &event.session, &event.operation) {
+        if b.directory.canonicalize().ok()? != cwd || b.harness != event.harness {
+            return None;
+        }
+        match payload.get("managed_task") {
+            Some(id)
+                if id == &b.task
+                    && desktop::runs(home)
+                        .ok()?
+                        .iter()
+                        .any(|r| r.task == b.task && r.state == desktop::RunState::Working) => {}
+            None if b.snapshot.effective.standalone => {}
+            _ => return None,
+        }
+        return Some(b);
+    }
+    if payload.contains_key("managed_task") {
+        return None;
+    }
+    let b = standalone(home, &event.session, &event.operation, &event.harness, cwd)?;
+    let field = match (event.harness.as_str(), event.event.as_str()) {
+        ("claude" | "codex", "UserPromptSubmit") => "prompt",
+        ("opencode", "execute.after") => "result",
+        ("claude", "PostToolUse") => "tool_response",
+        _ => return None,
+    };
+    if !payload.contains_key(field) {
+        return None;
+    }
+    system1::bind_hook(
+        &mut Journal(home),
+        &b.snapshot.scope,
+        &event.harness,
+        &event.session,
+    )
+    .ok()?
+    .then_some(b)
+}
+
+fn optimize(b: &Bound, data: &Path, event: &HookEvent) -> Option<HookResult> {
+    let config = &b.snapshot.effective;
     let field = match (event.harness.as_str(), event.event.as_str()) {
         ("claude" | "codex", "UserPromptSubmit") => {
+            if event.payload.get("managed_task").is_some() {
+                return Some(HookResult::Unchanged);
+            }
             let prompt = event.payload.get("prompt")?.as_str()?;
             let bank = config
                 .skills
@@ -174,16 +292,24 @@ fn optimize(home: &mut Coordinator, data: &Path, event: &HookEvent) -> Option<Ho
             });
         }
         ("claude", "PostToolUse") => "tool_response",
-        ("opencode", "execute.after") if event.payload.get("error").is_none() => "result",
+        ("opencode", "execute.after") => "result",
         _ => return Some(HookResult::Unchanged),
     };
     if !config.compress {
         return Some(HookResult::Unchanged);
     }
-    let Some(text) = event.payload.get(field).and_then(Value::as_str) else {
+    let response = &event.payload[field];
+    let (stdout, stderr) = if let Some(text) = response.as_str() {
+        (text, "")
+    } else if field == "tool_response"
+        && response["isImage"] != true
+        && response["interrupted"] != true
+    {
+        (response["stdout"].as_str()?, response["stderr"].as_str()?)
+    } else {
         return Some(HookResult::Unchanged);
     };
-    if text.len() <= config.limits.output_bytes as usize {
+    if stdout.len() + stderr.len() <= config.limits.output_bytes as usize {
         return Some(HookResult::Unchanged);
     }
     let now = view::millis();
@@ -192,25 +318,123 @@ fn optimize(home: &mut Coordinator, data: &Path, event: &HookEvent) -> Option<Ho
     let mut store = Spills::new(
         &root,
         key,
-        b.owner,
+        b.owner.clone(),
         now,
         now.saturating_add(RETENTION),
         QUOTA,
     );
-    let original = Output {
-        stdout: text.as_bytes().to_vec(),
-        stderr: vec![],
-        exit: None,
-    };
-    let (reduced, handle) = spill::compact(&mut store, &original, config.limits.output_bytes, None);
-    handle?;
-    Some(HookResult::Replace(Value::String(
-        String::from_utf8(reduced.stdout).ok()?,
-    )))
+    replace(&mut store, response, config.limits.output_bytes)
 }
 
-pub(crate) fn hook(home: &mut Coordinator, data: &Path, event: &HookEvent) -> LocalReply {
-    optimize(home, data, event).map_or_else(refused, LocalReply::System1Hook)
+fn replace(store: &mut impl SpillStore, response: &Value, limit: u32) -> Option<HookResult> {
+    let stdout = response.as_str().or_else(|| response["stdout"].as_str())?;
+    let stderr = response["stderr"].as_str().unwrap_or_default();
+    let original = Output {
+        stdout: stdout.as_bytes().to_vec(),
+        stderr: stderr.as_bytes().to_vec(),
+        exit: None,
+    };
+    let (reduced, handle) = spill::compact(store, &original, limit, None);
+    handle?;
+    let text = Value::String(String::from_utf8(reduced.stdout).ok()?);
+    let result = if response.is_object() {
+        let mut result = response.clone();
+        result["stdout"] = text;
+        result["stderr"] = Value::String(String::from_utf8(reduced.stderr).ok()?);
+        result
+    } else {
+        text
+    };
+    Some(HookResult::Replace(result))
+}
+
+pub(crate) fn delivery_key(event: &HookEvent, result: &HookResult) -> Option<String> {
+    Some(orbist_engine::work::spec_digest(
+        &serde_json::to_string(&(event, result)).ok()?,
+    ))
+}
+
+#[derive(Default)]
+pub(crate) struct Deliveries(
+    std::collections::HashMap<String, (execution::Operation, execution::System1Receipt)>,
+);
+
+impl Deliveries {
+    fn process(
+        &mut self,
+        home: &mut Coordinator,
+        data: &Path,
+        event: &HookEvent,
+    ) -> Option<LocalReply> {
+        let now = view::millis();
+        self.0
+            .retain(|_, (op, _)| now.saturating_sub(op.timestamp) < 5000);
+        if event.event == "delivered" {
+            let (op, receipt) = self.0.remove(event.payload.as_str()?)?;
+            if op.session != event.session || op.operation != event.operation {
+                return None;
+            }
+            execution::record_system1(&mut Journal(home), &op, &receipt).ok()?;
+            return Some(LocalReply::Done);
+        }
+        let b = binding(home, event)?;
+        let result = optimize(&b, data, event)?;
+        if event.operation != "unidentified"
+            && self.0.len() < 256
+            && result != HookResult::Unchanged
+        {
+            let (feature, before, after) = match &result {
+                HookResult::Append(text) => {
+                    let prompt = event.payload["prompt"].as_str()?;
+                    (
+                        "context",
+                        event.payload["prompt"].to_string(),
+                        Value::String(format!("{prompt}\n{text}")).to_string(),
+                    )
+                }
+                HookResult::Replace(value) => (
+                    "compress",
+                    event
+                        .payload
+                        .get("tool_response")
+                        .or_else(|| event.payload.get("result"))?
+                        .to_string(),
+                    value.to_string(),
+                ),
+                HookResult::Unchanged => return None,
+            };
+            let op = execution::Operation {
+                machine: b.owner.machine,
+                project: b.owner.project,
+                account: b.account,
+                session: b.owner.session,
+                operation: b.owner.operation,
+                source: if event.payload.get("managed_task").is_some() {
+                    execution::Source::Managed
+                } else {
+                    execution::Source::Hook
+                },
+                timestamp: now,
+                revision: b.owner.revision,
+            };
+            let receipt = execution::System1Receipt::Delivery {
+                features: vec![feature.into()],
+                estimator: "utf8-v1".into(),
+                savings: orbist_system1::savings(&before, &after),
+            };
+            self.0.insert(delivery_key(event, &result)?, (op, receipt));
+        }
+        Some(LocalReply::System1Hook(result))
+    }
+
+    pub(crate) fn hook(
+        &mut self,
+        home: &mut Coordinator,
+        data: &Path,
+        event: &HookEvent,
+    ) -> LocalReply {
+        self.process(home, data, event).unwrap_or_else(refused)
+    }
 }
 
 fn read_page(
@@ -225,7 +449,20 @@ fn read_page(
     let now = view::millis();
     let key = spill::device_key(&Keyring, false).ok()?;
     let owner = spill::owner(&root, &key, handle, now, QUOTA).ok()?;
-    let b = bound(home, &owner.session, &owner.operation)?;
+    let b = bound(home, &owner.session, &owner.operation).or_else(|| {
+        if agent.is_some() {
+            return None;
+        }
+        let directory = desktop::projects(home)
+            .ok()?
+            .into_iter()
+            .find(|p| p.id.0.to_string() == owner.project)?
+            .folder;
+        ["claude", "opencode"].into_iter().find_map(|harness| {
+            standalone(home, &owner.session, &owner.operation, harness, &directory)
+                .filter(|b| b.owner == owner)
+        })
+    })?;
     if b.owner != owner || !b.snapshot.effective.compress {
         return None;
     }
@@ -261,4 +498,52 @@ pub(crate) fn tool(home: &mut Coordinator, data: &Path, agent: &str, args: Value
     read_page(home, data, Some(agent), &q.handle, q.offset, q.limit)
         .and_then(|p| serde_json::to_value(p).ok())
         .map_or_else(refused, LocalReply::Output)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn same_call_in_two_sessions_keeps_streams_and_handles_separate() {
+        let root = tempfile::tempdir().unwrap();
+        let compact = |session: &str| {
+            let owner = Owner {
+                user: "local".into(),
+                machine: "desk".into(),
+                project: session.into(),
+                session: session.into(),
+                operation: "same".into(),
+                revision: 1,
+            };
+            let original = json!({"stdout":"ok: build\n".repeat(500),"stderr":"error: bad file","isImage":false,"interrupted":false});
+            let mut store = Spills::new(root.path(), [9; 32], owner, 1, 100, QUOTA);
+            let result = replace(&mut store, &original, 128).unwrap();
+            let HookResult::Replace(value) = result else {
+                unreachable!()
+            };
+            assert_eq!(value["interrupted"], false);
+            assert_eq!(value["isImage"], false);
+            assert_eq!(value["stderr"], original["stderr"]);
+            let handle = value["stdout"]
+                .as_str()
+                .unwrap()
+                .split_once("[system1_requery ")
+                .unwrap()
+                .1
+                .split_once(']')
+                .unwrap()
+                .0;
+            (store, Handle(handle.into()))
+        };
+        let (a, left) = compact("left");
+        let (b, right) = compact("right");
+        assert_ne!(left, right);
+        assert!(a.read(&left, 0, 32).is_ok());
+        assert!(b.read(&right, 0, 32).is_ok());
+        assert!(a.read(&right, 0, 32).is_err());
+        assert!(b.read(&left, 0, 32).is_err());
+    }
 }

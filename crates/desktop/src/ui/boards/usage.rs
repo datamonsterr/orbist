@@ -191,7 +191,11 @@ fn savings(board: &UsageBoard, source: usize, cx: &mut Context<Shell>) -> AnyEle
     let mut managed = false;
     for row in selected {
         managed |= row.hooks.is_empty();
-        hooks.extend(row.hooks.iter().cloned());
+        for hook in &row.hooks {
+            if !hooks.contains(hook) {
+                hooks.push(hook.clone());
+            }
+        }
         gross += i128::from(row.before.saturating_sub(row.after));
         delta += i128::from(row.before) - i128::from(row.after);
         decision_tokens = decision_tokens

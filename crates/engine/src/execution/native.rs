@@ -1,7 +1,7 @@
 use std::{
     collections::HashMap,
     io::{self, BufRead, BufReader, Write},
-    path::Path,
+    path::{Path, PathBuf},
     process::{Child, ChildStdin, Command, Stdio},
     sync::{
         Arc,
@@ -41,6 +41,9 @@ pub struct NativeLaunch {
 }
 
 const ACTIONS: &str = "orbist";
+const MCP_PROXY: &str = "mcp-proxy";
+const OPENCODE_BRIDGE: &str = "orbist-system1.mjs";
+pub const SYSTEM1_SESSION_ENV: &str = "ORBIST_SYSTEM1_SESSION";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolServer {
@@ -57,6 +60,46 @@ impl ToolServer {
             "args": self.arguments,
             "env": [],
         })
+    }
+
+    #[must_use]
+    pub fn argv(&self) -> Vec<String> {
+        std::iter::once(self.program.clone())
+            .chain(self.arguments.iter().cloned())
+            .collect()
+    }
+
+    #[must_use]
+    pub fn matches_argv(&self, argv: &[String]) -> bool {
+        argv.first().is_some_and(|program| program == &self.program)
+            && argv.get(1..) == Some(self.arguments.as_slice())
+    }
+
+    #[must_use]
+    pub fn proxy_target(&self) -> Option<Self> {
+        if self.arguments.len() < 3 || self.arguments[0] != MCP_PROXY || self.arguments[1] != "--" {
+            return None;
+        }
+        Some(Self {
+            program: self.arguments[2].clone(),
+            arguments: self.arguments[3..].to_vec(),
+        })
+    }
+
+    #[must_use]
+    pub fn proxied(&self, orbist: &str) -> Self {
+        if self.proxy_target().is_some() {
+            return self.clone();
+        }
+        let mut arguments = Vec::with_capacity(self.arguments.len() + 3);
+        arguments.push(MCP_PROXY.to_owned());
+        arguments.push("--".to_owned());
+        arguments.push(self.program.clone());
+        arguments.extend(self.arguments.iter().cloned());
+        Self {
+            program: orbist.to_owned(),
+            arguments,
+        }
     }
 }
 
@@ -132,6 +175,45 @@ impl NativeLaunch {
         };
         self.arguments.extend([flag.to_owned(), session.to_owned()]);
         self
+    }
+
+    pub fn with_system1_hooks(
+        &mut self,
+        harness: Harness,
+        orbist: &str,
+        config: &orbist_system1::Config,
+        managed_prompt: bool,
+    ) {
+        if harness != Harness::Claude {
+            return;
+        }
+        let Some(settings) = claude_hooks_config(orbist, config, managed_prompt) else {
+            return;
+        };
+        let encoded = settings.to_string();
+        if !self
+            .arguments
+            .windows(2)
+            .any(|pair| pair[0] == "--settings" && pair[1] == encoded)
+        {
+            self.arguments.extend(["--settings".to_owned(), encoded]);
+        }
+    }
+
+    pub fn with_system1_session(&mut self, session: &str) {
+        if session.is_empty() || session.len() > 256 || session.chars().any(char::is_control) {
+            return;
+        }
+        if let Some((_, existing)) = self
+            .environment
+            .iter_mut()
+            .find(|(name, _)| *name == SYSTEM1_SESSION_ENV)
+        {
+            session.clone_into(existing);
+        } else {
+            self.environment
+                .push((SYSTEM1_SESSION_ENV, session.to_owned()));
+        }
     }
 }
 
@@ -783,4 +865,99 @@ pub(super) fn append_descriptions(
         ));
     }
     result
+}
+
+fn valid_binary(orbist: &str) -> bool {
+    !orbist.is_empty() && !orbist.chars().any(char::is_control)
+}
+
+fn shell_quote(program: &str) -> String {
+    if program
+        .bytes()
+        .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'.' | b'/' | b'-' | b':'))
+    {
+        program.to_owned()
+    } else {
+        format!("'{}'", program.replace('\'', "'\\''"))
+    }
+}
+
+fn hook_command(orbist: &str, harness: &str, event: &str) -> String {
+    format!("{} hook {harness} {event}", shell_quote(orbist))
+}
+
+#[must_use]
+pub fn claude_hooks_config(
+    orbist: &str,
+    config: &orbist_system1::Config,
+    managed_prompt: bool,
+) -> Option<Value> {
+    if !valid_binary(orbist) {
+        return None;
+    }
+    let mut hooks = serde_json::Map::new();
+    if !managed_prompt && (config.skills || config.terse) {
+        hooks.insert(
+            "UserPromptSubmit".to_owned(),
+            json!([{
+                "hooks": [{
+                    "type": "command",
+                    "command": hook_command(orbist, "claude", "UserPromptSubmit"),
+                }],
+            }]),
+        );
+    }
+    if config.compress {
+        hooks.insert(
+            "PostToolUse".to_owned(),
+            json!([{
+                "matcher": ".*",
+                "hooks": [{
+                    "type": "command",
+                    "command": hook_command(orbist, "claude", "PostToolUse"),
+                }],
+            }]),
+        );
+    }
+    (!hooks.is_empty()).then(|| json!({ "hooks": hooks }))
+}
+
+#[must_use]
+pub fn codex_hooks_config(
+    orbist: &str,
+    config: &orbist_system1::Config,
+    managed_prompt: bool,
+) -> Option<Value> {
+    if !valid_binary(orbist) || managed_prompt || (!config.skills && !config.terse) {
+        return None;
+    }
+    Some(json!({
+        "hooks": {
+            "UserPromptSubmit": [{
+                "hooks": [{
+                    "type": "command",
+                    "command": hook_command(orbist, "codex", "UserPromptSubmit"),
+                }],
+            }],
+        },
+    }))
+}
+
+#[must_use]
+pub fn opencode_bridge(orbist: &str) -> String {
+    let binary = serde_json::to_string(orbist).unwrap_or_else(|_| "\"orbist\"".to_owned());
+    include_str!("orbist-system1.mjs").replacen("\"orbist\"", &binary, 1)
+}
+
+pub fn write_opencode_bridge(directory: &Path, orbist: &str) -> io::Result<PathBuf> {
+    if !valid_binary(orbist) {
+        return Err(io::Error::from(io::ErrorKind::InvalidInput));
+    }
+    std::fs::create_dir_all(directory)?;
+    let mut file = tempfile::NamedTempFile::new_in(directory)?;
+    file.write_all(opencode_bridge(orbist).as_bytes())?;
+    file.as_file().sync_all()?;
+    let target = directory.join(OPENCODE_BRIDGE);
+    file.persist(&target).map_err(|error| error.error)?;
+    Ok(target)
 }

@@ -118,6 +118,12 @@ fn headless() -> Option<ExitCode> {
 }
 
 fn main() -> ExitCode {
+    if let Some(code) = orbist_headless::dispatch(
+        &std::env::args_os().collect::<Vec<_>>(),
+        live::data_dir().ok(),
+    ) {
+        return code;
+    }
     if let Some(ran) = headless() {
         return ran;
     }

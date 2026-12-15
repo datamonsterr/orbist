@@ -17,12 +17,13 @@ use crate::flows::{
 };
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
-    Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
-    IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend,
-    ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process, ProjectChange, ProjectSettings,
-    ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
-    SecretBoard, SecretSource, Server, Shortage, Standby, TaskSpend, Tone, Trace, Turn, UsageBoard,
-    UsageSource, WorkShare, cycle_panel, default_panels, move_panel,
+    Day, DecisionTarget, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration,
+    IntegrationSource, IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot,
+    ModelSource, ModelSpend, ObserveSource, PanelEntry, PanelSource, PhoneInvite, Process,
+    ProjectChange, ProjectSettings, ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook,
+    RunbookSource, Secret, SecretBoard, SecretSource, Server, Shortage, Standby, System1Config,
+    System1Snapshot, System1Usage, TaskSpend, Tone, Trace, Turn, UsageBoard, UsageSource,
+    WorkShare, cycle_panel, default_panels, move_panel,
 };
 
 const MATE_SLOT: &str = "mate";
@@ -178,7 +179,10 @@ impl Home {
                 .filter(|slot| slot.name != MATE_SLOT)
                 .nth(index),
             ModelSlot::Mate => slots.iter().find(|slot| slot.name == MATE_SLOT),
-            ModelSlot::Task(_) | ModelSlot::Decisions | ModelSlot::Image => None,
+            ModelSlot::Decisions => slots
+                .iter()
+                .find(|slot| slot.name.eq_ignore_ascii_case("decisions")),
+            ModelSlot::Task(_) | ModelSlot::Image => None,
         };
         if let Some(chosen) = chosen {
             let mut model = chosen.model.clone();
@@ -531,14 +535,157 @@ impl DeviceSource for Home {
     fn end_connection(&self, _address: &str) {}
 }
 
+const fn decision_target(target: orbist_system1::Target) -> DecisionTarget {
+    match target {
+        orbist_system1::Target::CloudflareClef => DecisionTarget::Clef,
+        orbist_system1::Target::CloudflareClairic => DecisionTarget::Clairic,
+        orbist_system1::Target::OpenRouterJev => DecisionTarget::Jev,
+        orbist_system1::Target::GoogleGeminiDecision1 => DecisionTarget::Gemini,
+        orbist_system1::Target::CheapestSlotted => DecisionTarget::CheapestSlotted,
+    }
+}
+
+const fn system1_target(target: DecisionTarget) -> orbist_system1::Target {
+    match target {
+        DecisionTarget::Clef => orbist_system1::Target::CloudflareClef,
+        DecisionTarget::Clairic => orbist_system1::Target::CloudflareClairic,
+        DecisionTarget::Jev => orbist_system1::Target::OpenRouterJev,
+        DecisionTarget::Gemini => orbist_system1::Target::GoogleGeminiDecision1,
+        DecisionTarget::CheapestSlotted => orbist_system1::Target::CheapestSlotted,
+    }
+}
+
+fn system1_config(config: &orbist_system1::Config) -> System1Config {
+    System1Config {
+        chain: config.chain.iter().copied().map(decision_target).collect(),
+        skills: config.skills,
+        compress: config.compress,
+        prune: config.prune,
+        terse: config.terse,
+        standalone: config.standalone,
+    }
+}
+
+fn hook_label(text: &str) -> Option<&'static str> {
+    let lower = text.to_lowercase();
+    if lower.contains("claude") {
+        Some("Claude")
+    } else if lower.contains("codex") {
+        Some("Codex")
+    } else if lower.contains("opencode") {
+        Some("OpenCode")
+    } else {
+        None
+    }
+}
+
+impl Home {
+    fn machine_hooks(&self, machine: &str) -> Vec<String> {
+        let mut hooks = Vec::new();
+        let mirror = self.link.mirror();
+        if let Some(view) = &mirror.view
+            && let Some(found) = view.machines.iter().find(|item| item.name == machine)
+        {
+            for driver in &found.drivers {
+                if let Some(name) = hook_label(driver)
+                    && !hooks.iter().any(|known| known == name)
+                {
+                    hooks.push(name.to_owned());
+                }
+            }
+        }
+        hooks
+    }
+
+    fn system1_snapshot(&self) -> Option<System1Snapshot> {
+        let snapshot = self.link.mirror().system1.clone()?;
+        let (machine, project) = match snapshot.scope {
+            orbist_system1::Scope::Computer { machine } => (machine, None),
+            orbist_system1::Scope::Project { machine, project } => {
+                let display = project
+                    .parse::<u64>()
+                    .ok()
+                    .and_then(|id| {
+                        self.listed_projects()
+                            .into_iter()
+                            .find(|saved| saved.id.0 == id)
+                            .map(|saved| saved.settings.name)
+                    })
+                    .unwrap_or(project);
+                (machine, Some(display))
+            }
+        };
+        let pending = (snapshot.revision != snapshot.applied_revision)
+            .then(|| {
+                orbist_system1::resolve(&snapshot.effective, &snapshot.overrides)
+                    .ok()
+                    .map(|config| system1_config(&config))
+            })
+            .flatten();
+        let hooks = self.machine_hooks(&machine);
+        Some(System1Snapshot {
+            machine,
+            project,
+            revision: snapshot.revision,
+            applied_revision: snapshot.applied_revision,
+            effective: system1_config(&snapshot.effective),
+            pending,
+            hooks,
+            outage: false,
+        })
+    }
+}
+
 impl ModelSource for Home {
+    fn edit_system1(&self, config: &System1Config) {
+        let Some(snapshot) = self.link.mirror().system1.clone() else {
+            return;
+        };
+        let mut overrides = snapshot.overrides;
+        let Ok(previous) = orbist_system1::resolve(&snapshot.effective, &overrides) else {
+            return;
+        };
+        let previous = system1_config(&previous);
+        if config.chain != previous.chain {
+            overrides.chain = Some(config.chain.iter().copied().map(system1_target).collect());
+        }
+        for (current, next, value) in [
+            (previous.skills, config.skills, &mut overrides.skills),
+            (previous.compress, config.compress, &mut overrides.compress),
+            (previous.prune, config.prune, &mut overrides.prune),
+            (previous.terse, config.terse, &mut overrides.terse),
+            (
+                previous.standalone,
+                config.standalone,
+                &mut overrides.standalone,
+            ),
+        ] {
+            if current != next {
+                *value = Some(next);
+            }
+        }
+        report(
+            self.link.edit_system1(LocalRequest::EditSystem1 {
+                scope: snapshot.scope,
+                revision: snapshot.revision,
+                computer_revision: snapshot.computer_revision,
+                overrides,
+            }),
+            "save the decision settings",
+        );
+    }
+
     fn models(&self) -> ModelBoard {
         let prefs = self.prefs.borrow();
         let (routing_mode, summarize, reporting) =
             (prefs.routing_mode, prefs.summarize, prefs.reporting);
         drop(prefs);
-        let levels = self
-            .slots()
+        let slots = self.slots();
+        let decisions = slots
+            .iter()
+            .find(|slot| slot.name.eq_ignore_ascii_case("decisions"))
+            .map_or_else(String::new, |slot| slot.model.name.clone());
+        let levels = slots
             .into_iter()
             .filter(|slot| slot.name != MATE_SLOT)
             .map(|slot| Level {
@@ -549,9 +696,9 @@ impl ModelSource for Home {
             })
             .collect();
         ModelBoard {
-            system1: None,
+            system1: self.system1_snapshot(),
             levels,
-            decisions: String::new(),
+            decisions,
             decisions_uses: String::new(),
             web_search: String::new(),
             image: String::new(),
@@ -701,6 +848,123 @@ fn grouped(spends: &[(String, u64)]) -> Vec<(String, u64)> {
     totals
 }
 
+#[derive(Deserialize)]
+struct LedgerSystem1 {
+    #[serde(default)]
+    system1: std::collections::BTreeMap<String, serde_json::Value>,
+}
+
+#[derive(Deserialize)]
+struct ReceiptEntry {
+    version: u16,
+    operation: execution::Operation,
+    receipt: execution::System1Receipt,
+}
+
+fn push_unique(hooks: &mut Vec<String>, name: &str) {
+    if !hooks.iter().any(|known| known == name) {
+        hooks.push(name.to_owned());
+    }
+}
+
+fn entry_hooks(entry: &ReceiptEntry, providers: &[desktop::Account]) -> Vec<String> {
+    if entry.operation.source == execution::Source::Managed {
+        return Vec::new();
+    }
+    let mut hooks = Vec::new();
+    if let execution::System1Receipt::Delivery { features, .. } = &entry.receipt {
+        for feature in features {
+            if let Some(name) = hook_label(feature) {
+                push_unique(&mut hooks, name);
+            }
+        }
+    }
+    if let Some(name) = hook_label(&entry.operation.account) {
+        push_unique(&mut hooks, name);
+    }
+    if hooks.is_empty()
+        && let Some(account) = providers
+            .iter()
+            .find(|known| known.sign_in.identity == entry.operation.account)
+    {
+        push_unique(&mut hooks, &format!("{:?}", account.sign_in.harness));
+    }
+    if hooks.is_empty() {
+        push_unique(
+            &mut hooks,
+            match entry.operation.source {
+                execution::Source::Proxy => "MCP proxy",
+                execution::Source::Hook => "CLI",
+                execution::Source::Managed => "",
+            },
+        );
+    }
+    hooks
+}
+
+impl Home {
+    fn system1_savings(
+        &self,
+        since: u64,
+        chosen: Option<(NavigationTarget, &str)>,
+        providers: &[desktop::Account],
+    ) -> Vec<System1Usage> {
+        let mut rows = Vec::new();
+        for record in self.engine_records() {
+            if !record.key.starts_with("quota/") {
+                continue;
+            }
+            let Ok(ledger) = serde_json::from_value::<LedgerSystem1>(record.value) else {
+                continue;
+            };
+            for value in ledger.system1.into_values() {
+                let Ok(entry) = serde_json::from_value::<ReceiptEntry>(value) else {
+                    continue;
+                };
+                if entry.version != 1 || entry.operation.timestamp / DAY < since {
+                    continue;
+                }
+                if let Some((target, name)) = chosen {
+                    let matches = match target {
+                        NavigationTarget::Global => entry.operation.project == "global",
+                        NavigationTarget::Project(id) => {
+                            entry.operation.project == id.0.to_string()
+                                || entry.operation.project == name
+                        }
+                    };
+                    if !matches {
+                        continue;
+                    }
+                }
+                let hooks = entry_hooks(&entry, providers);
+                match entry.receipt {
+                    execution::System1Receipt::Delivery { savings, .. } => {
+                        rows.push(System1Usage {
+                            hooks,
+                            before: savings.before,
+                            after: savings.after,
+                            input: Some(0),
+                            output: Some(0),
+                            usd_micros: Some(0),
+                        });
+                    }
+                    execution::System1Receipt::Attempt { spend, .. } => {
+                        rows.push(System1Usage {
+                            hooks,
+                            before: 0,
+                            after: 0,
+                            input: spend.input,
+                            output: spend.output,
+                            usd_micros: spend.usd_micros,
+                        });
+                    }
+                }
+            }
+        }
+        rows
+    }
+}
+
 impl UsageSource for Home {
     fn usage(&self, days: u16, work: usize) -> UsageBoard {
         let providers = self.accounts();
@@ -714,11 +978,14 @@ impl UsageSource for Home {
         let targets = self.targets();
         let tasks = self.tasks(&targets);
         let task = |charge: &str| tasks.iter().find(|(id, ..)| id == charge);
-        let chosen = work
-            .checked_sub(1)
-            .and_then(|index| targets.get(index))
-            .map(|(name, _)| name);
+        let chosen_entry = work.checked_sub(1).and_then(|index| targets.get(index));
+        let chosen = chosen_entry.map(|(name, _)| name);
         let since = today().saturating_sub(u64::from(days.max(1)) - 1);
+        let savings = self.system1_savings(
+            since,
+            chosen_entry.map(|(name, target)| (*target, name.as_str())),
+            &providers,
+        );
         let spends: Vec<_> = spends
             .into_iter()
             .filter(|spend| spend.at.is_none_or(|at| at / DAY >= since))
@@ -743,7 +1010,7 @@ impl UsageSource for Home {
         let most = accounts.first().map_or(0, |(_, cost)| *cost);
         let charged = by(&|spend| spend.charge.clone()).len();
         UsageBoard {
-            savings: Vec::new(),
+            savings,
             days,
             total: used.amount(),
             per_day: used.split(u64::from(days)).amount(),

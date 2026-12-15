@@ -6061,6 +6061,7 @@ dependencies = [
  "orbist-headless",
  "orbist-protocol",
  "orbist-store",
+ "orbist-system1",
  "qrcodegen",
  "resvg",
  "rust-i18n",

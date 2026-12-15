@@ -1,0 +1,73 @@
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use orbist_fleet::{Durable, ReplicaError};
+use orbist_store::{Change, Record, Scope};
+
+#[derive(Clone, Default)]
+pub(crate) struct Batch(Arc<Mutex<Option<Vec<Change>>>>);
+
+impl Batch {
+    fn held(&self) -> MutexGuard<'_, Option<Vec<Change>>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    pub(crate) fn begin(&self) {
+        *self.held() = Some(Vec::new());
+    }
+
+    pub(crate) fn take(&self) -> Vec<Change> {
+        self.held().take().unwrap_or_default()
+    }
+}
+
+pub(crate) struct Staged<S> {
+    inner: S,
+    batch: Batch,
+}
+
+impl<S> Staged<S> {
+    pub(crate) fn new(inner: S) -> Self {
+        Self {
+            inner,
+            batch: Batch::default(),
+        }
+    }
+
+    pub(crate) fn batch(&self) -> Batch {
+        self.batch.clone()
+    }
+}
+
+fn overlay(records: &mut Vec<Record>, scope: Scope, change: &Change) {
+    let (changed, key, record) = match change {
+        Change::Put(record) => (record.scope, &record.key, Some(record)),
+        Change::Delete { scope, key } => (*scope, key, None),
+    };
+    if changed != scope {
+        return;
+    }
+    records.retain(|held| held.key != *key);
+    records.extend(record.cloned());
+}
+
+impl<S: Durable> Durable for Staged<S> {
+    fn records(&self, scope: Scope) -> Result<Vec<Record>, ReplicaError> {
+        let mut records = self.inner.records(scope)?;
+        for change in self.batch.held().iter().flatten() {
+            overlay(&mut records, scope, change);
+        }
+        Ok(records)
+    }
+
+    fn record(&mut self, changes: &[Change]) -> Result<(), ReplicaError> {
+        if let Some(held) = self.batch.held().as_mut() {
+            held.extend_from_slice(changes);
+            return Ok(());
+        }
+        self.inner.record(changes)
+    }
+
+    fn authority(&self) -> Option<u64> {
+        self.inner.authority()
+    }
+}

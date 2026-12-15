@@ -26,6 +26,7 @@ use crate::{
     loopback::LoopbackNode,
     mcp,
     service::Service,
+    staged::{Batch, Staged},
     state::{self, StateError},
     update::{self, Restart},
 };
@@ -213,9 +214,10 @@ where
         } => {
             if standbys.is_empty() && witness.is_none() {
                 let store = Store::open(&directory.join("orbist.redb"))?;
-                let coordinator = restore(transport.as_ref(), store)?;
+                let (coordinator, batch) = restore(transport.as_ref(), store)?;
                 let home = Home {
                     coordinator,
+                    batch,
                     directory,
                     agents,
                     standbys: Vec::new(),
@@ -242,12 +244,15 @@ where
 fn restore<T: Transport>(
     transport: &T,
     store: impl Durable + 'static,
-) -> Result<Coordinator, RunError> {
-    Ok(Coordinator::restore(
+) -> Result<(Coordinator, Batch), RunError> {
+    let store = Staged::new(store);
+    let batch = store.batch();
+    let coordinator = Coordinator::restore(
         transport.local_identity().clone(),
         transport.local_address(),
         store,
-    )?)
+    )?;
+    Ok((coordinator, batch))
 }
 
 fn open_replica<T: Transport>(
@@ -474,8 +479,10 @@ where
             .cloned()
             .collect();
         let durable = Replicated::new(replica.clone(), remotes(&relay, &transport, &others));
+        let (coordinator, batch) = restore(transport.as_ref(), durable)?;
         let home = Home {
-            coordinator: restore(transport.as_ref(), durable)?,
+            coordinator,
+            batch,
             directory,
             agents: agents.clone(),
             standbys,
@@ -550,6 +557,7 @@ struct Agents {
 
 struct Home<'a> {
     coordinator: Coordinator,
+    batch: Batch,
     directory: &'a Path,
     agents: Agents,
     standbys: Vec<Peer>,
@@ -563,6 +571,7 @@ async fn coordinate<T: Transport>(
 ) -> Result<(), RunError> {
     let Home {
         mut coordinator,
+        batch,
         directory,
         agents,
         mut standbys,
@@ -583,6 +592,7 @@ async fn coordinate<T: Transport>(
         directory.to_owned(),
         agents.programs,
         agents.actions,
+        batch,
     )?;
     let mut calls = local::listen(directory, service.views())?;
     println!("listening {}", transport.local_address());

@@ -10,7 +10,9 @@ The desktop is a client. It connects to the service on this computer and otherwi
 
 One thread in the desktop owns the socket calls and keeps a copy of the view and records, so the window never waits for the service. When the service stops answering, the window says so and the thread reconnects or starts it again with backoff, which also lets a service manager bring it back first. `Shutdown` stops the service so a retry can start it on the tailnet again.
 
-The desktop keeps each write in `outbox.json` until the service has answered it, so quitting loses none. A write that is not idempotent goes as `Keyed`, and the service applies a key at most once.
+The desktop keeps each write in `outbox.json` until the service has answered it, so quitting loses none. A write that is not idempotent goes as `Keyed`, and the service applies a key at most once. The service holds back everything a keyed write stores and commits it with the key in one store transaction, so a crash leaves both or neither.
+
+The service keeps the last 256 applied keys and drops older ones in the same transaction. A desktop sends its outbox in order and waits for each answer, so only the first unanswered entry can have been applied already. A replay is therefore recognised unless other clients wrote 256 keyed requests while that desktop was closed. The bound is a count because an outbox entry can wait through any length of time.
 
 Pending approvals are stored with the home. A restarted agent that asks for the same thing gets the same approval, and a decision made while no agent waits applies once to the next matching ask.
 

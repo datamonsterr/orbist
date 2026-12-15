@@ -518,6 +518,27 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
         <p class="muted" id="settings-lede"></p>
       </header>
       <div id="settings-page"></div>
+      <section class="settings-section" id="system1" hidden aria-labelledby="system1-title">
+        <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge ok">One config · Orbist + CLI hooks</span></header>
+        <div class="panel pad stack">
+          <div class="stat-grid">
+            <div class="stat"><span class="quiet small">Subscription saved (30d)</span><strong class="cyan" id="s1-saved"></strong></div>
+            <div class="stat"><span class="quiet small">System 1 spend</span><strong id="s1-spend"></strong></div>
+            <div class="stat"><span class="quiet small">Account selection</span><strong class="mono">0 tokens</strong></div>
+          </div>
+          <div class="field">
+            <label for="s1-chain">Decision &amp; extraction chain</label>
+            <select id="s1-chain">
+              <option value="cf-jev">Cloudflare Clef/Clairic → TypeSafe Jev → Cheapest slotted</option>
+              <option value="jev">TypeSafe Jev → Cheapest slotted</option>
+              <option value="gemini">Google Gemini Decision 1 → Cheapest slotted</option>
+              <option value="slotted">Cheapest slotted model only (fail-soft deterministic)</option>
+            </select>
+          </div>
+          <div class="stack" id="s1-toggles"></div>
+          <p class="small muted" id="s1-summary" aria-live="polite"></p>
+        </div>
+      </section>
       <div id="devices-page" hidden>
       <section class="settings-section" id="allow-desktop" aria-labelledby="desktop-title">
         <header class="section-head row spread wrap"><h2 id="desktop-title">Desktop access request</h2></header>
@@ -597,27 +618,6 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
             </form>
             <p class="muted" id="phone-result" tabindex="-1"></p>
           </div>
-        </div>
-      </section>
-      <section class="settings-section" id="system1" aria-labelledby="system1-title">
-        <header class="section-head row spread wrap"><h2 id="system1-title">System 1 &amp; token savings</h2><span class="badge ok">One config · Orbist + CLI hooks</span></header>
-        <div class="panel pad stack">
-          <div class="stat-grid">
-            <div class="stat"><span class="quiet small">Subscription saved (30d)</span><strong class="cyan" id="s1-saved"></strong></div>
-            <div class="stat"><span class="quiet small">System 1 spend</span><strong id="s1-spend"></strong></div>
-            <div class="stat"><span class="quiet small">Account selection</span><strong class="mono">0 tokens</strong></div>
-          </div>
-          <div class="field">
-            <label for="s1-chain">Decision &amp; extraction chain</label>
-            <select id="s1-chain">
-              <option value="cf-jev">Cloudflare Clef/Clairic → TypeSafe Jev → Cheapest slotted</option>
-              <option value="jev">TypeSafe Jev → Cheapest slotted</option>
-              <option value="gemini">Google Gemini Decision 1 → Cheapest slotted</option>
-              <option value="slotted">Cheapest slotted model only (fail-soft deterministic)</option>
-            </select>
-          </div>
-          <div class="stack" id="s1-toggles"></div>
-          <p class="small muted" id="s1-summary" aria-live="polite"></p>
         </div>
       </section>
       <section class="settings-section" id="forecast" aria-labelledby="forecast-title">
@@ -849,6 +849,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       ["Runbooks", [["Review before merge", "", "On"], ["Release notes", "", "Off"]]]]],
     ["Work", "automation", "Automation", "pulse", "Work your first mate starts on its own.", [
       ["Automations", [["Nightly dependency check", "Every night", "Active"], ["Weekly summary", "Every Monday", "Paused"]]]]],
+    ["Intelligence", "models", "Models and routing", "pulse", "Choose how System 1 routes decisions and saves tokens.", null],
     ["Connections", "integrations", "Integrations", "switch", "What Orbist can reach, and what it may do there.", [
       ["Connected", [["GitHub", "Commit identity and pull requests", "Connected"], ["Linear", "Orbist inbox", "Connect"]]]]],
     ["Connections", "secrets", "Secrets", "shield", "Keys and sign-ins, kept in the keyring and lent for one task.", [
@@ -867,6 +868,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     $("settings-eyebrow").textContent = "Settings / " + group;
     $("settings-title").textContent = title;
     $("settings-lede").textContent = lede;
+    $("system1").hidden = id !== "models";
     $("devices-page").hidden = id !== "devices";
     const panel = (heading, rows) => `<section class="settings-section"><header class="section-head"><h2>${heading}</h2></header><div class="panel list">${rows}</div></section>`;
     const row = ([label, hint, value]) => `<div class="list-row"><span class="grow">${label}${hint ? `<br><span class="small quiet">${hint}</span>` : ""}</span><span class="mono quiet">${value}</span></div>`;

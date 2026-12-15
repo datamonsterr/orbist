@@ -84,6 +84,8 @@ pub(crate) struct Service {
     batch: Batch,
     reports: mpsc::UnboundedSender<Report>,
     waiting: HashMap<String, Vec<Waiter>>,
+    deliveries: crate::system1::Deliveries,
+    proxies: crate::proxy_service::Proxies,
     stops: HashMap<String, Arc<AtomicBool>>,
     views: watch::Sender<LocalView>,
     door: Option<Door>,
@@ -130,6 +132,8 @@ impl Service {
             batch,
             reports,
             waiting: HashMap::new(),
+            deliveries: crate::system1::Deliveries::default(),
+            proxies: crate::proxy_service::Proxies::default(),
             stops: HashMap::new(),
             views,
             door: None,
@@ -273,7 +277,11 @@ impl Service {
         reply: oneshot::Sender<LocalReply>,
     ) {
         let answered = match request {
-            LocalRequest::System1Hook { event } => crate::system1::hook(home, &self.data, &event),
+            LocalRequest::System1Hook { event } if event.harness == "mcp" => self
+                .proxies
+                .handle(home, &self.actions, &event)
+                .unwrap_or_else(|| refused(&"MCP launch unavailable")),
+            LocalRequest::System1Hook { event } => self.deliveries.hook(home, &self.data, &event),
             LocalRequest::RequerySystem1 {
                 handle,
                 offset,

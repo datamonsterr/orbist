@@ -162,3 +162,18 @@ pub fn bank(data: &std::path::Path, scope: &Scope) -> Option<orbist_system1::Ban
     bank.validate().ok()?;
     Some(bank)
 }
+
+pub fn bind_hook(
+    journal: &mut impl Durable,
+    scope: &Scope,
+    harness: &str,
+    session: &str,
+) -> Result<bool, ReplicaError> {
+    let identity = serde_json::to_string(&(computer(scope), harness, session))?;
+    let key = format!("system1-hook/{}", crate::work::spec_digest(&identity));
+    if let Some(bound) = crate::journal::read::<Scope>(journal, &key)? {
+        return Ok(&bound == scope);
+    }
+    journal.record(&[crate::journal::put(key, scope)?])?;
+    Ok(true)
+}

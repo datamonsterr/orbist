@@ -178,3 +178,29 @@ fn require_reuse_provenance() {
         assert!(report.contains(&format!("upstream: {reason}")), "{report}");
     }
 }
+
+#[test]
+fn verify_system1_provenance() {
+    let authored = Evidence {
+        content: "{\"tool\":\"list\",\"tools\":[]}\n",
+        recorded: "{\"tool\":\"list\",\"tools\":[]}\n",
+        capture: "authored",
+        revision: PIN,
+    };
+    for (path, reason) in [
+        ("notices/upstream.txt", "missing notice"),
+        ("parity/unit/cases.jsonl", "digest differs"),
+    ] {
+        let checkout = Checkout::new(&authored, &accepted());
+        let (passed, report) = checkout.check();
+        assert!(passed, "{report}");
+        let file = checkout.directory.path().join(path);
+        if path.starts_with("notices") {
+            fs::remove_file(file).unwrap();
+        } else {
+            write(&file, "{}\n");
+        }
+        let (passed, report) = checkout.check();
+        assert!(!passed && report.contains(reason), "{report}");
+    }
+}

@@ -13,7 +13,8 @@ pub use activity::{
     DailyUsage, Member, Spend, Trace, jobs, members, remove_job, spends, traces, usage_by_day,
 };
 pub use approvals::{
-    Approval, Ruled, decide_approval, decide_waiting, pending_approvals, request_approval,
+    Approval, Ruled, approve_proxy, decide_approval, decide_waiting, pending_approvals,
+    request_approval,
 };
 pub use catalog::{
     Account, AccountChange, Listed, Rule, Runbook, Secret, Slot, accounts, change_account,

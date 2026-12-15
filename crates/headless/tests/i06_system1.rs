@@ -59,3 +59,154 @@ fn confine_spill_reads() {
     assert_eq!(open(owner, 11).read(&h, 0, 1), Err(SpillError::Unavailable));
     assert_eq!(local.read(&h, 0, 1), Err(SpillError::Unavailable));
 }
+
+#[cfg(unix)]
+#[allow(clippy::panic)]
+mod support;
+
+#[cfg(unix)]
+#[test]
+fn reject_forged_hook_scope() {
+    use orbist_protocol::{LocalReply, LocalRequest};
+    use orbist_system1::HookEvent;
+    use serde_json::json;
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("home");
+    let (_home, _) = support::coordinator(&state, dir.path(), &[]);
+    let mut api = support::Client::connect(&state);
+    assert_eq!(
+        api.call(&LocalRequest::AddProject {
+            folder: dir.path().display().to_string(),
+            goal: "hook".into()
+        }),
+        LocalReply::Done
+    );
+    assert!(matches!(
+        api.call(&LocalRequest::EditSystem1 {
+            scope: orbist_system1::Scope::Computer {
+                machine: "desk".into()
+            },
+            revision: 0,
+            computer_revision: 0,
+            overrides: orbist_system1::Overrides {
+                standalone: Some(true),
+                terse: Some(true),
+                ..orbist_system1::Overrides::default()
+            }
+        }),
+        LocalReply::System1(_)
+    ));
+    for payload in [
+        json!({"machine":"other"}),
+        json!({"project":"123"}),
+        json!({"managed":true}),
+        json!({"task":"foreign"}),
+        json!({"managed_task":"forged"}),
+    ] {
+        let mut payload = payload;
+        payload["prompt"] = json!("private");
+        let event = HookEvent {
+            harness: "claude".into(),
+            event: "UserPromptSubmit".into(),
+            session: "session".into(),
+            operation: "op".into(),
+            cwd: dir.path().display().to_string(),
+            payload,
+        };
+        assert!(matches!(
+            api.call(&LocalRequest::System1Hook { event }),
+            LocalReply::Refused { .. }
+        ));
+    }
+    let other = dir.path().join("other");
+    std::fs::create_dir(&other).unwrap();
+    assert_eq!(
+        api.call(&LocalRequest::AddProject {
+            folder: other.display().to_string(),
+            goal: "second".into()
+        }),
+        LocalReply::Done
+    );
+    let mut event = HookEvent {
+        harness: "claude".into(),
+        event: "UserPromptSubmit".into(),
+        session: "session".into(),
+        operation: "op".into(),
+        cwd: dir.path().display().to_string(),
+        payload: json!({"prompt":"test"}),
+    };
+    assert!(matches!(
+        api.call(&LocalRequest::System1Hook {
+            event: event.clone()
+        }),
+        LocalReply::System1Hook(orbist_system1::HookResult::Append(_))
+    ));
+    event.cwd = other.display().to_string();
+    assert!(matches!(
+        api.call(&LocalRequest::System1Hook { event }),
+        LocalReply::Refused { .. }
+    ));
+    assert!(!state.join("system1-spills").exists());
+}
+
+#[cfg(unix)]
+#[test]
+fn fence_proxy_launch() {
+    use orbist_protocol::{LocalReply, LocalRequest};
+    use std::os::unix::fs::PermissionsExt;
+    use std::process::Command;
+    let dir = tempfile::tempdir().unwrap();
+    let state = dir.path().join("home");
+    let (_home, _) = support::coordinator(&state, dir.path(), &[]);
+    let mut api = support::Client::connect(&state);
+    assert_eq!(
+        api.call(&LocalRequest::AddProject {
+            folder: dir.path().display().to_string(),
+            goal: "proxy".into()
+        }),
+        LocalReply::Done
+    );
+    let server = dir.path().join("server");
+    let write_server = |version: &str| {
+        std::fs::write(
+            &server,
+            format!("#!/bin/sh\nprintf '%s' '{version}' > \"$1\"\n"),
+        )
+        .unwrap();
+        std::fs::set_permissions(&server, std::fs::Permissions::from_mode(0o700)).unwrap();
+    };
+    write_server("v1");
+    let run = |argument: &str| {
+        Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
+            .current_dir(dir.path())
+            .env("ORBIST_DATA_DIR", &state)
+            .args(["mcp-proxy", "--"])
+            .arg(&server)
+            .arg(argument)
+            .stdin(std::process::Stdio::null())
+            .status()
+            .unwrap()
+            .success()
+    };
+    assert!(!run("approved"));
+    let approval = api.view_after(&LocalRequest::View).approvals[0].id.clone();
+    assert_eq!(
+        api.call(&LocalRequest::Approve {
+            approval,
+            allow: true
+        }),
+        LocalReply::Done
+    );
+    assert!(!run("swapped"));
+    assert!(!dir.path().join("swapped").exists());
+    write_server("v2");
+    assert!(!run("approved"));
+    assert!(!dir.path().join("approved").exists());
+    write_server("v1");
+    assert!(run("approved"));
+    assert_eq!(
+        std::fs::read_to_string(dir.path().join("approved")).unwrap(),
+        "v1"
+    );
+    assert!(!run("approved"));
+}

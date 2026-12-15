@@ -4,11 +4,14 @@ mod loopback;
 mod mcp;
 mod phone;
 pub mod proxy;
+mod proxy_service;
 mod remote;
 mod run;
 mod service;
 mod settings;
 mod staged;
+mod standalone;
+pub use standalone::dispatch;
 mod state;
 pub mod system1;
 #[cfg(any(test, feature = "testing"))]
@@ -43,6 +46,9 @@ pub fn joined_home(directory: &Path) -> bool {
 
 pub fn start(service_prefix: &[&str], arguments: impl IntoIterator<Item = OsString>) -> ExitCode {
     let arguments: Vec<OsString> = arguments.into_iter().collect();
+    if let Some(code) = dispatch(&arguments, None) {
+        return code;
+    }
     let restart = update::Restart::new(service_prefix, &arguments);
     let cli = args::Cli::parse_from(arguments);
     let ran = tokio::runtime::Builder::new_multi_thread()

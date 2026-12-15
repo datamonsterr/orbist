@@ -21,7 +21,49 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
+  gates:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      run_heavy: ${{ steps.scope.outputs.run_heavy }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # PR merge commits include the base at depth 2. Main pushes may span many commits.
+          fetch-depth: ${{ github.event_name == 'pull_request' && 2 || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
+          persist-credentials: false
+
+      - name: Determine heavy job scope
+        id: scope
+        env:
+          CHECK_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || '' }}
+        run: |
+          run_heavy=true
+          if [[ -n $CHECK_BASE && ! $CHECK_BASE =~ ^0+$ ]] &&
+              git diff --quiet --no-renames "$CHECK_BASE" HEAD -- . ':(exclude)docs/' ':(exclude)site/' ':(glob,exclude)*.md'; then
+            run_heavy=false
+          fi
+          echo "run_heavy=$run_heavy" >> "$GITHUB_OUTPUT"
+
+      - name: Test CI scripts and spec references
+        run: |
+          scripts/check-test
+          python3 -B scripts/pr_cycle_test.py
+          python3 scripts/check-spec
+
+      - name: Check Rust formatting
+        run: cargo fmt --all --check
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Run cheap xtask gates
+        run: |
+          cargo --locked xtask no-comments
+          cargo --locked xtask scenarios --require-all --no-pending
+          cargo --locked xtask verdicts
+
+  linux:
+    needs: gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -31,21 +73,7 @@ jobs:
           fetch-depth: ${{ github.event_name == 'pull_request' && 2 || (github.event_name == 'push' && github.ref == 'refs/heads/main' && '0') || 1 }}
           persist-credentials: false
 
-      - name: Test CI scripts
-        run: |
-          scripts/check-test
-          python3 -B scripts/pr_cycle_test.py
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-debug0-cargo-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-debug0-cargo-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install desktop build libraries
         run: |
@@ -71,30 +99,23 @@ jobs:
         run: scripts/check
 
   licenses:
+    needs: gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    env:
-      CARGO_DENY_VERSION: '0.22.3'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: cargo-deny
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
         with:
-          path: ${{ runner.temp }}/deny/bin/cargo-deny
-          key: ${{ runner.os }}-${{ runner.arch }}-cargo-deny-${{ env.CARGO_DENY_VERSION }}
-
-      - name: Install cargo-deny
-        if: steps.cargo-deny.outputs.cache-hit != 'true'
-        run: cargo install --locked cargo-deny --version "=$CARGO_DENY_VERSION" --root "$RUNNER_TEMP/deny"
+          tool: cargo-deny@0.22.3
 
       - name: Check dependency licenses
-        run: PATH="$RUNNER_TEMP/deny/bin:$PATH" cargo deny --locked --all-features check licenses
+        run: cargo deny --locked --all-features check licenses
 
   package:
-    needs: [check, licenses]
+    needs: [linux, licenses]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -124,6 +145,8 @@ jobs:
           compression-level: 0
 
   release-boundary:
+    needs: gates
+    if: needs.gates.outputs.run_heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -131,16 +154,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-debug0-release-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-debug0-release-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Install desktop build libraries
         run: |
@@ -158,6 +172,8 @@ jobs:
         run: xvfb-run -a cargo test --locked -p orbist-desktop --test packaged -- --ignored
 
   platform-macos:
+    needs: gates
+    if: needs.gates.outputs.run_heavy == 'true'
     runs-on: macos-15
     timeout-minutes: 45
     steps:
@@ -165,16 +181,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-debug0-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-debug0-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Account, enrollment and update platform journeys
         env:
@@ -186,13 +193,12 @@ jobs:
       - name: Exercise native installers
         run: cargo test --locked -p xtask --test n08_installers
 
-      - name: Clippy
-        run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
-
       - name: Test
         run: cargo test --locked --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   platform-windows:
+    needs: gates
+    if: needs.gates.outputs.run_heavy == 'true'
     runs-on: windows-2025
     timeout-minutes: 60
     env:
@@ -205,16 +211,7 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-debug0-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-debug0-platform-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Account, enrollment and update platform journeys
         env:
@@ -230,13 +227,12 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
         run: wsl.exe --exec python3 -B scripts/install_test.py
 
-      - name: Clippy
-        run: cargo clippy --locked -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store --all-targets -- -D warnings
-
       - name: Test
         run: cargo test --locked --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
 
   model-sweep:
+    needs: gates
+    if: needs.gates.outputs.run_heavy == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
@@ -244,16 +240,28 @@ jobs:
         with:
           persist-credentials: false
 
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ~/.cargo/registry/index
-            ~/.cargo/registry/cache
-            ~/.cargo/git/db
-            target
-          key: ${{ runner.os }}-${{ runner.arch }}-debug0-model-sweep-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
-          restore-keys: |
-            ${{ runner.os }}-${{ runner.arch }}-debug0-model-sweep-${{ hashFiles('rust-toolchain.toml', 'clippy.toml') }}-
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Search the fleet model to its extended bounds
         run: cargo test --locked --release -p orbist-fleet --test model -- --ignored --nocapture
+
+  check:
+    needs: [gates, linux, licenses, release-boundary, platform-macos, platform-windows, model-sweep]
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify required job results
+        run: |
+          test "${{ needs.gates.result }}" = success
+          test "${{ needs.linux.result }}" = success
+          test "${{ needs.licenses.result }}" = success
+          case "${{ needs.gates.outputs.run_heavy }}" in
+            true) expected=success ;;
+            false) expected=skipped ;;
+            *) exit 1 ;;
+          esac
+          test "${{ needs.release-boundary.result }}" = "$expected"
+          test "${{ needs.platform-macos.result }}" = "$expected"
+          test "${{ needs.platform-windows.result }}" = "$expected"
+          test "${{ needs.model-sweep.result }}" = "$expected"

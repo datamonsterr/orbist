@@ -111,6 +111,9 @@ fn settings_tab(name: &str) -> Option<SettingsTab> {
         "settings-integrations" => SettingsTab::Integrations,
         "settings-secrets" => SettingsTab::Secrets,
         "settings-devices" => SettingsTab::Devices,
+        "settings-personal-cloud" => SettingsTab::PersonalCloud,
+        "settings-device-health" => SettingsTab::DeviceHealth(1),
+        "card-machine-setup" => SettingsTab::MachineSetup(1),
         "settings-observe" => SettingsTab::Observe,
         _ => return None,
     })
@@ -196,10 +199,16 @@ fn state(name: &str) -> anyhow::Result<State> {
         });
     }
     if let Some(tab) = settings_tab(name) {
-        return Ok(State {
-            tab: Some(tab),
-            ..open(Overlay::Settings)
-        });
+        let mut state = open(Overlay::Settings);
+        state.tab = Some(tab);
+        match tab {
+            SettingsTab::PersonalCloud => state.workspace = FixtureWorkspace::managed(),
+            SettingsTab::DeviceHealth(_) | SettingsTab::MachineSetup(_) => {
+                state.workspace = FixtureWorkspace::sample();
+            }
+            _ => {}
+        }
+        return Ok(state);
     }
     Ok(match name {
         "main-rest" => main_state(),
@@ -237,6 +246,10 @@ fn state(name: &str) -> anyhow::Result<State> {
             ..open(Overlay::Search)
         },
         "first-run" => State {
+            workspace: FixtureWorkspace::first_run_reference(),
+            ..main_state()
+        },
+        "sign-in" => State {
             workspace: FixtureWorkspace::first_run(),
             ..main_state()
         },

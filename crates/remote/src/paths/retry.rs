@@ -1,11 +1,13 @@
-use std::{collections::VecDeque, time::Duration};
+use std::{
+    collections::VecDeque,
+    hash::{BuildHasher, Hasher, RandomState},
+    time::Duration,
+};
 
 use super::{established_reconnect_delay, retry_delay};
 
-/// Longest restart backoff wait after a run ended (ported from GOAT 2 `pen_retry::RETRY`).
-pub const RESTART_RETRY_MAX: Duration = Duration::from_secs(30);
-/// Initial restart backoff wait when runs end quickly (ported from GOAT 2 `pen_retry::RESTART_FIRST`).
-pub const RESTART_FIRST: Duration = Duration::from_secs(1);
+/// Longest pause once a flapping route hits the reopen burst cap (ported from GOAT 2 `pen_retry::RETRY`).
+pub const BURST_PAUSE_MAX: Duration = Duration::from_secs(30);
 /// A connection that stayed up at least this long resets retry backoff (ported from GOAT 2 `pen_retry::STABLE_RUN`).
 pub const STABLE_RUN: Duration = Duration::from_secs(60);
 
@@ -24,28 +26,28 @@ pub const REOPEN_BURST: usize = 8;
 pub const CONNECTION_PROBE_TIMEOUT: Duration = Duration::from_secs(15);
 /// Fast probe timeout for LAN/loopback resume or network-change probes (ported from t3code `QUICK_CONNECTION_PROBE_TIMEOUT`).
 pub const QUICK_CONNECTION_PROBE_TIMEOUT: Duration = Duration::from_secs(3);
-/// Short probe timeout after a long suspension (ported from t3code `LONG_RESUME_PROBE_TIMEOUT`).
+/// Short probe timeout after a long suspension on a fast route (ported from t3code `LONG_RESUME_PROBE_TIMEOUT`).
 pub const LONG_RESUME_PROBE_TIMEOUT: Duration = Duration::from_millis(1_500);
+/// Probe timeout after a long suspension on a relayed, SSH or other non-direct route, which needs more
+/// than one round trip to prove it is alive after the network has just come back.
+pub const LONG_RESUME_REMOTE_PROBE_TIMEOUT: Duration = Duration::from_secs(5);
 /// Wall-vs-monotonic drift threshold that classifies an interval as sleep/resume or a clock jump.
 pub const CLOCK_JUMP_THRESHOLD: Duration = Duration::from_secs(5);
 
-/// Wait before the next run after one that lasted `ran`, given the previous wait `wait`.
-///
-/// Resets back to [`RESTART_FIRST`] only when `ran >= STABLE_RUN`.
+/// Uniform sample in `[0, 1)` for retry jitter.
 #[must_use]
-pub fn next_restart(wait: Duration, ran: Duration) -> Duration {
-    if ran >= STABLE_RUN {
-        RESTART_FIRST
-    } else {
-        wait.saturating_mul(2)
-            .clamp(RESTART_FIRST, RESTART_RETRY_MAX)
-    }
+pub fn jitter_sample() -> f64 {
+    let bits = RandomState::new().build_hasher().finish() >> 11;
+    #[allow(clippy::cast_precision_loss)]
+    let fraction = (bits as f64) / ((1_u64 << 53) as f64);
+    fraction.clamp(0.0, 1.0)
 }
 
 /// Reopen burst limiter for a flapping route (ported from GOAT 2 `pen_retry::Reopens`).
 ///
-/// Uses injected millisecond timestamps (`now_ms`) so a backwards clock jump never panics
-/// or produces a zero delay.
+/// Uses injected monotonic millisecond timestamps (`now_ms`, measured from any fixed origin
+/// that never steps with the wall clock) so a clock jump cannot open or close the window.
+/// A timestamp that still goes backwards never panics or produces a zero delay.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Reopens {
     wait: Duration,
@@ -85,11 +87,6 @@ impl Reopens {
         self.last_ms = None;
         self.recent_ms.clear();
     }
-
-    #[must_use]
-    pub fn recent_count(&self) -> usize {
-        self.recent_ms.len()
-    }
 }
 
 /// Wakeup taxonomy (ported from t3code `wakeups.ts` with clock-jump detection).
@@ -123,25 +120,18 @@ pub const fn reaches_retry_owner(reason: WakeReason) -> bool {
     !matches!(reason, WakeReason::ApplicationFocused)
 }
 
-/// Whether this wake should probe an active path before considering replacement.
-#[must_use]
-pub const fn probes_active_path(reason: WakeReason) -> bool {
-    matches!(
-        reason,
-        WakeReason::ApplicationActive
-            | WakeReason::SleepResume
-            | WakeReason::LongResume
-            | WakeReason::ClockJump
-            | WakeReason::NetworkChanged
-    )
-}
-
 /// Probe deadline for a wake on an active path, given whether the active route is fast (LAN/loopback).
 #[must_use]
 pub const fn probe_timeout(reason: WakeReason, fast_route: bool) -> Option<Duration> {
     match reason {
         WakeReason::ApplicationActive => Some(CONNECTION_PROBE_TIMEOUT),
-        WakeReason::LongResume => Some(LONG_RESUME_PROBE_TIMEOUT),
+        WakeReason::LongResume => {
+            if fast_route {
+                Some(LONG_RESUME_PROBE_TIMEOUT)
+            } else {
+                Some(LONG_RESUME_REMOTE_PROBE_TIMEOUT)
+            }
+        }
         WakeReason::SleepResume | WakeReason::ClockJump | WakeReason::NetworkChanged => {
             if fast_route {
                 Some(QUICK_CONNECTION_PROBE_TIMEOUT)
@@ -153,7 +143,12 @@ pub const fn probe_timeout(reason: WakeReason, fast_route: bool) -> Option<Durat
     }
 }
 
-/// Detects a wall-clock jump (forward or backward) or sleep/resume gap relative to monotonic elapsed time.
+/// Classifies a check interval by how far the wall clock drifted from monotonic time.
+///
+/// `elapsed_monotonic` is the monotonic time since the previous check. The same `threshold`
+/// applies in both directions: a wall clock that ran ahead by at least `threshold` is a
+/// sleep or long resume, and one that ran behind by at least `threshold` is a clock jump.
+/// Smaller steps in either direction (for example NTP slew) are ignored.
 #[must_use]
 pub fn detect_clock_jump(
     previous_wall_ms: u64,
@@ -161,25 +156,21 @@ pub fn detect_clock_jump(
     elapsed_monotonic: Duration,
     threshold: Duration,
 ) -> Option<WakeReason> {
-    if current_wall_ms < previous_wall_ms {
-        return Some(WakeReason::ClockJump);
-    }
-    let threshold_ms = u64::try_from(threshold.as_millis()).unwrap_or(u64::MAX);
-    let wall_delta_ms = current_wall_ms - previous_wall_ms;
-    let mono_ms = u64::try_from(elapsed_monotonic.as_millis()).unwrap_or(u64::MAX);
-    let drift_ms = wall_delta_ms.abs_diff(mono_ms);
-    if drift_ms < threshold_ms {
+    let threshold_ms = i128::from(u64::try_from(threshold.as_millis()).unwrap_or(u64::MAX));
+    let mono_ms = i128::from(u64::try_from(elapsed_monotonic.as_millis()).unwrap_or(u64::MAX));
+    let wall_delta_ms = i128::from(current_wall_ms) - i128::from(previous_wall_ms);
+    let drift_ms = wall_delta_ms - mono_ms;
+    if drift_ms.abs() < threshold_ms {
         return None;
     }
-    if wall_delta_ms > mono_ms {
-        let long_resume_ms = u64::try_from(STABLE_RUN.as_millis()).unwrap_or(u64::MAX);
-        if drift_ms >= long_resume_ms {
-            Some(WakeReason::LongResume)
-        } else {
-            Some(WakeReason::SleepResume)
-        }
+    if drift_ms < 0 {
+        return Some(WakeReason::ClockJump);
+    }
+    let long_resume_ms = i128::from(u64::try_from(STABLE_RUN.as_millis()).unwrap_or(u64::MAX));
+    if drift_ms >= long_resume_ms {
+        Some(WakeReason::LongResume)
     } else {
-        Some(WakeReason::ClockJump)
+        Some(WakeReason::SleepResume)
     }
 }
 
@@ -197,10 +188,22 @@ pub enum WakeAction {
     RetryNow,
 }
 
+/// What a wake probe learned about the active path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ProbeOutcome {
+    /// Proof of life: the path answered.
+    Alive,
+    /// Proof of death: the path reported a closed or failed connection.
+    Dead,
+    /// No proof either way before the deadline. The path is kept.
+    Inconclusive,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProbeAction {
     KeepPath,
-    ReplacePath,
+    /// Replace the path after the decision's delay, honouring the reopen burst cap.
+    ReplacePath(RetryDecision),
 }
 
 fn jitter_between(min: Duration, max: Duration, random: f64) -> Duration {
@@ -216,13 +219,13 @@ fn jitter_between(min: Duration, max: Duration, random: f64) -> Duration {
 
 /// Single retry owner per peer.
 ///
-/// Combines capped jittered exponential backoff, stable-run reset, flapping-route
-/// reopen burst capping, and wake/clock-jump probe-before-replace with injected
-/// clock (`now_ms`) and randomness (`random`).
+/// Combines capped jittered exponential backoff (the one ladder, [`retry_delay`]),
+/// stable-run reset, flapping-route reopen burst capping, and wake/clock-jump
+/// probe-before-replace. All times are injected: `now_ms` is monotonic milliseconds from a
+/// fixed origin (never the wall clock) and `random` is a sample in `[0, 1]`.
 #[derive(Debug, Clone)]
 pub struct PeerRetryOwner {
     failures: u32,
-    restart_wait: Duration,
     reopens: Reopens,
     connected_at_ms: Option<u64>,
     probe_pending: bool,
@@ -245,7 +248,6 @@ impl PeerRetryOwner {
     pub fn with_stable_run(stable_run: Duration) -> Self {
         Self {
             failures: 0,
-            restart_wait: Duration::ZERO,
             reopens: Reopens::default(),
             connected_at_ms: None,
             probe_pending: false,
@@ -259,11 +261,6 @@ impl PeerRetryOwner {
     }
 
     #[must_use]
-    pub const fn restart_wait(&self) -> Duration {
-        self.restart_wait
-    }
-
-    #[must_use]
     pub const fn is_connected(&self) -> bool {
         self.connected_at_ms.is_some()
     }
@@ -273,7 +270,7 @@ impl PeerRetryOwner {
         self.probe_pending
     }
 
-    /// Marks the peer route as connected at `now_ms`.
+    /// Marks the peer route as connected at monotonic `now_ms`.
     ///
     /// Does not reset backoff yet; backoff resets only if the connection stays up for
     /// at least `stable_run`.
@@ -288,7 +285,6 @@ impl PeerRetryOwner {
         self.probe_pending = false;
         let step = f64::from(self.failures);
         self.failures = self.failures.saturating_add(1);
-        self.restart_wait = next_restart(self.restart_wait, Duration::ZERO);
         RetryDecision {
             delay: retry_delay(step, random, false),
             burst_capped: false,
@@ -296,7 +292,7 @@ impl PeerRetryOwner {
         }
     }
 
-    /// Records a disconnect at `now_ms` and returns the next retry delay.
+    /// Records a disconnect at monotonic `now_ms` and returns the next retry delay.
     ///
     /// Resets backoff only if the connection stayed up for at least `stable_run`.
     /// Caps rapid reopen bursts of a flapping route.
@@ -307,7 +303,6 @@ impl PeerRetryOwner {
         });
         if ran >= self.stable_run {
             self.failures = 0;
-            self.restart_wait = RESTART_FIRST;
             self.reopens.reset();
             let _ = self.reopens.next(now_ms);
             return RetryDecision {
@@ -316,11 +311,14 @@ impl PeerRetryOwner {
                 was_stable: true,
             };
         }
-
         let step = f64::from(self.failures);
         self.failures = self.failures.saturating_add(1);
-        self.restart_wait = next_restart(self.restart_wait, ran);
-        let backoff = retry_delay(step, random, false);
+        self.reopen(now_ms, retry_delay(step, random, false), random)
+    }
+
+    /// Spends one reopen of the flapping-route budget; once it is spent, pauses for a
+    /// jittered [`BURST_PAUSE_MAX`] window instead.
+    fn reopen(&mut self, now_ms: u64, backoff: Duration, random: f64) -> RetryDecision {
         if let Some(reopen_wait) = self.reopens.next(now_ms) {
             RetryDecision {
                 delay: backoff.max(reopen_wait),
@@ -328,8 +326,7 @@ impl PeerRetryOwner {
                 was_stable: false,
             }
         } else {
-            self.restart_wait = RESTART_RETRY_MAX;
-            let burst_floor = jitter_between(RESTART_RETRY_MAX / 2, RESTART_RETRY_MAX, random);
+            let burst_floor = jitter_between(BURST_PAUSE_MAX / 2, BURST_PAUSE_MAX, random);
             RetryDecision {
                 delay: backoff.max(burst_floor),
                 burst_capped: true,
@@ -355,25 +352,28 @@ impl PeerRetryOwner {
         }
         if resets_retry_backoff(reason) {
             self.failures = 0;
-            self.restart_wait = Duration::ZERO;
             return WakeAction::RetryNow;
         }
         WakeAction::Ignore
     }
 
-    /// Resolves a pending wake probe.
+    /// Resolves a pending wake probe at monotonic `now_ms`.
     ///
-    /// Keeps the current path when `healthy` is true; otherwise requests replacement
-    /// and resets the retry ladder for immediate reconnect.
-    pub fn on_probe_result(&mut self, now_ms: u64, healthy: bool) -> ProbeAction {
+    /// Keeps the current path unless the probe proved it dead. An inconclusive probe keeps
+    /// the path. A replacement resets the backoff ladder but spends the same reopen budget
+    /// as a disconnect, so a flapping route cannot bypass the burst cap through probes.
+    pub fn on_probe_result(
+        &mut self,
+        now_ms: u64,
+        outcome: ProbeOutcome,
+        random: f64,
+    ) -> ProbeAction {
         self.probe_pending = false;
-        if healthy {
+        if outcome != ProbeOutcome::Dead {
             return ProbeAction::KeepPath;
         }
         self.connected_at_ms = None;
         self.failures = 0;
-        self.restart_wait = Duration::ZERO;
-        let _ = self.reopens.next(now_ms);
-        ProbeAction::ReplacePath
+        ProbeAction::ReplacePath(self.reopen(now_ms, Duration::ZERO, random))
     }
 }

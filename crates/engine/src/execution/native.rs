@@ -987,7 +987,7 @@ impl Drop for Driver {
         #[cfg(unix)]
         {
             use rustix::process::{Pid, Signal, kill_process_group};
-            drop(kill_process_group(Pid::from_child(&self.0), Signal::KILL));
+            let _group = kill_process_group(Pid::from_child(&self.0), Signal::KILL);
         }
         #[cfg(windows)]
         if let Some(root) = std::env::var_os("SystemRoot")

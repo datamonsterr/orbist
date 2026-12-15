@@ -83,7 +83,18 @@ try {
     if ($item.sha256 -isnot [string] -or $item.sha256 -notmatch '^[0-9a-f]{64}\z' -or
         $item.url -isnot [string] -or !$item.url) { throw 'Invalid SHA256 or URL' }
     try { Get-ReleaseFile $item.url $archive } catch { throw "Artifact unavailable. $guidance $_" }
-    if ((Get-FileHash -LiteralPath $archive -Algorithm SHA256).Hash -ne $item.sha256) {
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        $stream = [IO.File]::OpenRead($archive)
+        try {
+            $hash = [BitConverter]::ToString($sha256.ComputeHash($stream)).Replace('-', '').ToLowerInvariant()
+        } finally {
+            $stream.Dispose()
+        }
+    } finally {
+        $sha256.Dispose()
+    }
+    if ($hash -ne $item.sha256) {
         throw 'SHA256 mismatch. Refusing to extract.'
     }
 

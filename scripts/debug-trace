@@ -9,17 +9,15 @@ import os
 import re
 import stat
 import sys
-import unicodedata
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
 TRACE_ID_RE = re.compile(r"[0-9a-f]{32}")
 TOKEN_RE = re.compile(r"[a-z0-9]+")
-ERROR_TOKS = frozenset({"error", "err", "fail", "failed", "failure", "panic", "fatal", "crash", "exception", "refused"})
-WARN_TOKS = frozenset({"warn", "warning", "timeout", "retry", "slow", "dropped", "drop", "loss", "stale", "degraded"})
-INT_TOKS = frozenset({"interrupt", "interrupted", "cancel", "cancelled", "canceled", "abort", "aborted", "disconnect", "disconnected", "sigint", "sigterm", "shutdown"})
-UNSAFE_CATS = frozenset({"Cc", "Cf", "Cs", "Zl", "Zp"})
+ERROR_TOKS = frozenset({"error", "err", "fail", "failed", "failure", "panic", "fatal", "crash", "exception", "refused", "rejected"})
+WARN_TOKS = frozenset({"warn", "warning", "timeout", "retry", "slow", "dropped", "drop", "loss", "stale", "degraded", "fallback", "denied", "blocked"})
+INT_TOKS = frozenset({"interrupt", "interrupted", "cancel", "cancelled", "canceled", "abort", "aborted", "disconnect", "disconnected", "sigint", "sigterm", "stop", "stopped"})
 MAX_INT = (1 << 63) - 1
 MAX_TS_MS = 253402300799999  # 9999-12-31T23:59:59.999Z
 
@@ -34,10 +32,10 @@ def is_valid_int(val: Any, lo: int, hi: int) -> bool:
 
 def safe_str(text: str) -> str:
     """Keep readable Unicode; escape controls and nonprintable Unicode."""
-    raw = json.dumps(text, ensure_ascii=False)[1:-1]
+    raw = text
     out: list[str] = []
     for ch in raw:
-        if not ch.isprintable() or unicodedata.category(ch) in UNSAFE_CATS:
+        if not ch.isprintable():
             cp = ord(ch)
             out.append(f"\\u{cp:04x}" if cp <= 0xFFFF else f"\\U{cp:08x}")
         else:
@@ -47,8 +45,6 @@ def safe_str(text: str) -> str:
 
 def fmt_val(val: Any) -> str:
     try:
-        if isinstance(val, str):
-            return f'"{safe_str(val)}"'
         return safe_str(json.dumps(val, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
     except (ValueError, OverflowError, RecursionError):
         return '"<unprintable>"'
@@ -95,6 +91,9 @@ def open_trace(path: Path):
 
 def classify(event: str, fields: dict[str, Any]) -> list[str]:
     toks = set(TOKEN_RE.findall(event.lower()))
+    for key in ("outcome", "status", "state"):
+        if isinstance(fields.get(key), str):
+            toks.add(fields[key].lower())
     lvl = str(fields.get("level", fields.get("severity", ""))).lower()
     tags: list[str] = []
     if (
@@ -111,7 +110,7 @@ def classify(event: str, fields: dict[str, Any]) -> list[str]:
         or bool(toks & WARN_TOKS)
     ):
         tags.append("WARN")
-    if bool(toks & INT_TOKS) or fields.get("interrupted") is True:
+    if bool(toks & INT_TOKS) or fields.get("interrupted") is True or fields.get("stopped") is True:
         tags.append("INTERRUPT")
     return tags
 
@@ -172,16 +171,19 @@ def inspect_trace(trace_dir: Path, trace_id: str, as_jsonl: bool, gap_ms: int) -
         return 1
 
     counts = dict.fromkeys(("total", "valid", "corrupt", "partial_live", "mismatched", "seq_gaps", "seq_order", "time_gaps", "errors", "warnings", "interrupts"), 0)
+    if not as_jsonl:
+        print(f"Trace {trace_id}")
     prev_seq = prev_el = first_el = last_el = None
+    first_error = None
+    last_event = None
     max_dt: tuple[int, int, str] | None = None
 
     with fh:
         for line_no, raw_bytes in enumerate(fh, 1):
             counts["total"] += 1
             has_nl = raw_bytes.endswith(b"\n")
-            text = raw_bytes.decode("utf-8", errors="replace").rstrip("\r\n")
             try:
-                obj = json.loads(text, parse_constant=reject_nonfinite) if text else None
+                obj = json.loads(raw_bytes.decode("utf-8"), parse_constant=reject_nonfinite)
             except (json.JSONDecodeError, ValueError, RecursionError):
                 kind = "partial_live" if not has_nl else "corrupt"
                 counts[kind] += 1
@@ -234,6 +236,9 @@ def inspect_trace(trace_dir: Path, trace_id: str, as_jsonl: bool, gap_ms: int) -
                     max_dt = (dt_ms, seq, event)
 
             tags = classify(event, fields)
+            last_event = event
+            if "ERROR" in tags and first_error is None:
+                first_error = seq
             counts["errors"] += "ERROR" in tags
             counts["warnings"] += "WARN" in tags
             counts["interrupts"] += "INTERRUPT" in tags
@@ -249,12 +254,22 @@ def inspect_trace(trace_dir: Path, trace_id: str, as_jsonl: bool, gap_ms: int) -
                 print(f"#{seq:<4d} {fmt_ts(ts_ms)} (+{fmt_ms(el_ms):>8s} | +{fmt_ms(dt_ms or 0):>7s}) {safe_str(event)}{badges}" + (f"  {fstr}" if fstr else ""))
 
     dur = (last_el - first_el) if (first_el is not None and last_el is not None) else 0
-    summary = {"kind": "summary", "trace_id": trace_id, "duration_ms": dur, **counts, "max_step_ms": max_dt[0] if max_dt else None, "max_step_seq": max_dt[1] if max_dt else None, "max_step_event": safe_str(max_dt[2]) if max_dt else None}
+    summary = {
+        "kind": "summary", "trace_id": trace_id, "duration_ms": dur, **counts,
+        "first_error_seq": first_error, "exit_seen": last_event == "process.exit",
+        "max_step_ms": max_dt[0] if max_dt else None,
+        "max_step_seq": max_dt[1] if max_dt else None,
+        "max_step_event": max_dt[2] if max_dt else None,
+    }
     if as_jsonl:
         emit_jsonl(summary)
     else:
         findings = [f"{k}={v}" for k, v in counts.items() if k not in ("total", "valid") and v]
         slow = f" slowest=+{fmt_ms(max_dt[0])}@{max_dt[1]}({safe_str(max_dt[2])})" if max_dt else ""
+        if first_error:
+            findings.append(f"first_error=#{first_error}")
+        if not summary["exit_seen"]:
+            findings.append("live or missing exit")
         print(f"summary: rows={counts['valid']}/{counts['total']} duration={fmt_ms(dur)}{slow} findings={','.join(findings) or 'none'}")
     return 0
 

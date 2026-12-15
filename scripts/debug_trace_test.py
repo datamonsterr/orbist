@@ -80,6 +80,8 @@ class DebugTraceTest(unittest.TestCase):
         self.assertIn("SEQ_GAP(1->3)", rows[1]["anomalies"])
         self.assertEqual(rows[2]["kind"], "summary")
         self.assertEqual(rows[2]["seq_gaps"], 1)
+        self.assertEqual(rows[2]["first_error_seq"], 3)
+        self.assertFalse(rows[2]["exit_seen"])
 
     def test_skips_corrupt_partial_mismatched_and_invalid_values(self):
         (self.trace_dir / f"{TRACE_A}.jsonl").write_text(

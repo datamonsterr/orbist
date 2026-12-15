@@ -1,4 +1,5 @@
 #![cfg(unix)]
+#![allow(clippy::unwrap_used, clippy::panic)]
 #[path = "../../engine/tests/support/tls.rs"]
 #[allow(dead_code)]
 mod tls;
@@ -68,6 +69,7 @@ fn replaced(result: &HookResult) -> String {
 }
 
 #[test]
+#[allow(clippy::too_many_lines)]
 fn the_stock_service_asks_the_configured_provider_and_fails_soft() {
     let state = tempfile::tempdir().unwrap();
     let project = tempfile::tempdir().unwrap();

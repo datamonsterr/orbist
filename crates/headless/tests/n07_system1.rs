@@ -243,14 +243,14 @@ fn relay_compacts_only_replaceable_tool_results() {
         unrequested.clone(),
     ];
     let server = format!(
-        r#"
+        "
 for i in 1 2 3; do IFS= read -r msg; done
 echo '{}'
 echo '{}'
 echo '{}'
 echo '{}'
 cat >&2
-"#,
+",
         sent[0], sent[1], sent[2], sent[3]
     );
     let (mut child, mut out) = start_with(&server, &[("TEST_MCP_RESULTS", "1")]);

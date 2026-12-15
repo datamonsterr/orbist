@@ -187,6 +187,7 @@ fn open(
     Ok((owner, bytes.to_vec()))
 }
 
+#[must_use]
 pub fn sweep(root: &Path, key: &[u8; 32], now: u64, quota: u64) -> usize {
     let (Some(key), Ok(entries)) = (cipher(key), fs::read_dir(root)) else {
         return 0;

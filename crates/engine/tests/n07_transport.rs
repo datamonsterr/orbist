@@ -149,7 +149,7 @@ fn decode_openrouter_chat_completion() {
     let reply = json!({
         "id":"gen-1","provider":"x","model":"m","object":"chat.completion","created":1,
         "choices":[{"index":0,"finish_reason":"stop","message":{"role":"assistant","content":"{\"choice\":\"b\"}"}}],
-        "usage":{"prompt_tokens":120,"completion_tokens":7,"total_tokens":127,"cost":0.000042}
+        "usage":{"prompt_tokens":120,"completion_tokens":7,"total_tokens":127,"cost":0.000_042}
     });
     let (answer, spend) = decoded(&reply);
     assert_eq!(answer, Ok(Answer::Choice("b".into())));
@@ -176,7 +176,10 @@ fn decode_cloudflare_workers_ai_string_and_object_responses() {
         (Some(30), Some(5), None)
     );
     let object = json!({"result":{"response":{"spans":[{"start":0,"end":2}]}},"success":true});
-    assert_eq!(decoded(&object).0, Ok(Answer::Spans(vec![0..2])));
+    assert_eq!(
+        decoded(&object).0,
+        Ok(Answer::Spans(std::iter::once(0..2).collect()))
+    );
 }
 
 #[test]

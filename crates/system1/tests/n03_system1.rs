@@ -5,7 +5,7 @@ fn computer() -> Config {
 }
 #[test]
 fn reject_invalid_chains_and_limits() {
-    let mut chain = |targets: Vec<Target>| {
+    let chain = |targets: Vec<Target>| {
         resolve(
             &computer(),
             &Overrides {

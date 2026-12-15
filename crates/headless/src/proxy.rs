@@ -277,7 +277,7 @@ async fn responses(
                 context,
             }) => {
                 if let Some(mut p) = policy() {
-                    called.extend(p.called.drain(..));
+                    called.append(&mut p.called);
                     p.called = called.clone();
                     replacement = reduce(&line, &msg, &p, &context);
                     listed = Some((id, called, context));

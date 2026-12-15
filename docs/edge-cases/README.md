@@ -15,19 +15,19 @@ These are planned tests. A row describes an observable result and does not estab
 | [I09 · Diagnostic and evaluation tools](i09.md) | 0 | 8 | 5 | 0 | 0 | 1 | 14 |
 | [N01 · Native, quiet desktop](n01.md) | 0 | 8 | 7 | 0 | 0 | 8 | 23 |
 | [N02 · Transparent horizontal scale without a required VPN](n02.md) | 0 | 11 | 11 | 3 | 1 | 1 | 27 |
-| [N03 · Effective configuration per computer](n03.md) | 1 | 13 | 40 | 0 | 6 | 6 | 66 |
+| [N03 · Effective configuration per computer](n03.md) | 1 | 14 | 41 | 0 | 6 | 6 | 68 |
 | [N04 · Projects, context and autonomy](n04.md) | 0 | 12 | 8 | 0 | 0 | 2 | 22 |
 | [N05 · One active coordinator and v1 failover](n05.md) | 1 | 9 | 21 | 0 | 0 | 1 | 32 |
 | [N06 · Checkpoints and effect recovery](n06.md) | 0 | 8 | 25 | 1 | 1 | 5 | 40 |
-| [N07 · Capacity, quotas and routing](n07.md) | 12 | 13 | 29 | 0 | 0 | 4 | 58 |
+| [N07 · Capacity, quotas and routing](n07.md) | 13 | 22 | 31 | 0 | 0 | 4 | 70 |
 | [N08 · Public site, installation, mobile release and auto-updates](n08.md) | 0 | 10 | 19 | 0 | 14 | 0 | 43 |
 | [N09 · Cloud providers and migration](n09.md) | 2 | 8 | 10 | 0 | 0 | 0 | 20 |
 | [N10 · Identity, sync and recovery](n10.md) | 2 | 7 | 10 | 0 | 0 | 0 | 19 |
 | [N11 · Environment onboarding](n11.md) | 1 | 7 | 5 | 0 | 0 | 0 | 13 |
 | [N12 · Fleet health and maintenance](n12.md) | 1 | 3 | 5 | 0 | 0 | 0 | 9 |
-| [R01 · Delivery and reuse](r01.md) | 0 | 8 | 10 | 0 | 2 | 1 | 21 |
+| [R01 · Delivery and reuse](r01.md) | 0 | 8 | 11 | 0 | 2 | 1 | 22 |
 | [R02 · Repository checks](r02.md) | 0 | 11 | 3 | 1 | 0 | 0 | 15 |
-| **Total** | 26 | 234 | 276 | 6 | 27 | 43 | 612 |
+| **Total** | 27 | 244 | 280 | 6 | 27 | 43 | 627 |
 
 Counts include the pending [System 1](../adr/0009-system1.md) and [personal cloud](../adr/0010-personal-cloud.md) plans. The `scenario` layer denotes a multi-device simulation. A `Planned test` names a future target. Move its row into the main table under `Test` when the Rust target exists. The scenario checker resolves every `Test` reference and recognizes pending Rust tests by `#[ignore = "pending CASE-E##"]`. `--require-all` accepts a documented pending scenario for a new case. `--no-pending` rejects pending rows in every layer. Neither mode counts documentation-only plans as executable coverage.
 

@@ -1,3 +1,4 @@
+#![allow(clippy::unwrap_used)]
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use rcgen::{BasicConstraints, CertificateParams, IsCa, Issuer, KeyPair, PKCS_ECDSA_P256_SHA256};
 use rustls::{
@@ -7,6 +8,7 @@ use rustls::{
     version::TLS13,
 };
 use std::{
+    fmt::Write as _,
     io::{Read, Write},
     net::TcpListener,
     sync::{Arc, Mutex},
@@ -17,6 +19,8 @@ pub struct Seen {
     pub head: String,
     pub body: String,
 }
+
+pub type Reply = (u16, Vec<(&'static str, String)>, String);
 
 pub struct Server {
     pub port: u16,
@@ -67,7 +71,7 @@ fn read_request(stream: &mut impl Read) -> Option<Seen> {
 }
 
 impl Server {
-    pub fn start(replies: Vec<(u16, Vec<(&'static str, String)>, String)>) -> Self {
+    pub fn start(replies: Vec<Reply>) -> Self {
         let ca_key = KeyPair::generate_for(&PKCS_ECDSA_P256_SHA256).unwrap();
         let mut ca_params = CertificateParams::new(Vec::new()).unwrap();
         ca_params.is_ca = IsCa::Ca(BasicConstraints::Unconstrained);
@@ -108,7 +112,7 @@ impl Server {
                     body.len()
                 );
                 for (name, value) in headers {
-                    head.push_str(&format!("{name}: {value}\r\n"));
+                    let _appended = write!(head, "{name}: {value}\r\n");
                 }
                 head.push_str("\r\n");
                 let _sent = stream

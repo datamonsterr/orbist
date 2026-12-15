@@ -363,3 +363,53 @@ async fn revoke_queued_order() -> Result<(), Box<dyn std::error::Error>> {
     );
     Ok(())
 }
+
+#[tokio::test(start_paused = true)]
+async fn stale_replica_cannot_restore_spent_grant() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[
+        ("standby", Role::Standby),
+        ("second", Role::Standby),
+        ("worker", Role::Worker),
+    ])
+    .await?;
+    sim.act("home", Action::Approve("export", "once"))?;
+    sim.sync("second").await?;
+    sim.partition("home", "second");
+    sim.act("home", Action::Consume("export"))?;
+    assert_eq!(sim.history("home", Record::Consumed)?, ["export"]);
+    sim.kill("home");
+    sim.act("second", Action::Promote)?;
+    assert_eq!(
+        sim.history("second", Record::Writers)?,
+        Vec::<String>::new()
+    );
+    sim.act("standby", Action::Promote)?;
+    assert_eq!(sim.history("second", Record::Writers)?, ["standby"]);
+    sim.act("worker", Action::Replay("export"))?;
+    assert_eq!(sim.history("standby", Record::Refusals)?, ["spent"]);
+    assert_eq!(sim.history("standby", Record::Consumed)?, ["export"]);
+    assert_eq!(
+        sim.history("standby", Record::Launches)?,
+        Vec::<String>::new()
+    );
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+#[ignore = "pending N05-E26"]
+async fn fence_worker_start_after_handoff() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("standby", Role::Standby), ("worker", Role::Worker)]).await?;
+    sim.partition("home", "worker");
+    sim.act("home", Action::Handoff("standby"))?;
+    assert_eq!(sim.history("standby", Record::Writers)?, ["standby"]);
+    sim.act("home", Action::Start("stale", "worker"))?;
+    sim.heal("home", "worker");
+    sim.sync("worker").await?;
+    assert_eq!(sim.executions("worker"), 0);
+    assert_eq!(sim.history("home", Record::Refusals)?, ["fenced"]);
+    sim.act("standby", Action::Start("fresh", "worker"))?;
+    sim.sync("worker").await?;
+    assert_eq!(sim.history("worker", Record::Running)?, ["fresh"]);
+    assert_eq!(sim.executions("worker"), 1);
+    Ok(())
+}

@@ -38,6 +38,7 @@ dispatch bounded fix agents, and rerun only failed journeys.
    - Outputs `state/rounds/<ts>/round.json` and `state/rounds/<ts>/report.md`.
 
 2. **Observe & Triage (Agent Judgment)** — Review `finding_candidates` for an install compatibility issue when GLIBC prevents execution. For every `fail` journey in `round.json`, inspect `state/rounds/<ts>/evidence/` and the target worktree using `scripts/triage-prompt.md`. For `J12` screenshots/snapshots, run `scripts/ux-review.md` against `design/gpui-redesign/design.md`. Append structured findings (`kind`, `case`, `journey_id`, `title`, `what_was_tested`, `repro`, `evidence`, `root_cause`, `proposed_fix`, `verify`, `needs_decision`) to `round.json`.
+   Set `"failure_class": "product"` on a confirmed product finding to file it even when the journey is classified as infra.
 
 3. **Report** — File parent issue (`Manual multi-device test`), round sub-issue, deduped bug/ux sub-issues, and one PR summary comment:
    ```bash

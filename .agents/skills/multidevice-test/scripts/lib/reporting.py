@@ -8,7 +8,7 @@ import re
 import subprocess
 from typing import Any
 
-from .budgets import FAILURE_INFRA
+from .budgets import FAILURE_INFRA, FAILURE_PRODUCT
 from .redaction import redact_structure, redact_text
 
 PARENT_ISSUE_TITLE = "Manual multi-device test"
@@ -236,17 +236,18 @@ def build_report_plan(
 
     finding_plans: list[dict[str, Any]] = []
     for finding in round_data.get("findings", []):
-        if _is_infra(finding):
-            continue
-        matches = [
-            journey for journey in round_data.get("journeys", [])
-            if journey.get("id") == finding.get("journey_id")
-            and (not finding.get("tier") or journey.get("tier") == finding["tier"])
-        ]
-        if any(map(_is_infra, matches)) and not any(
-            j.get("status") in ("fail", "failed") and not _is_infra(j) for j in matches
-        ):
-            continue
+        if finding.get("failure_class") != FAILURE_PRODUCT:
+            if _is_infra(finding):
+                continue
+            matches = [
+                journey for journey in round_data.get("journeys", [])
+                if journey.get("id") == finding.get("journey_id")
+                and (not finding.get("tier") or journey.get("tier") == finding["tier"])
+            ]
+            if any(map(_is_infra, matches)) and not any(
+                j.get("status") in ("fail", "failed") and not _is_infra(j) for j in matches
+            ):
+                continue
         body, fp = build_finding_body(finding, canaries)
         labels = labels_for_finding(finding, partial=partial)
         required_labels.update(labels)

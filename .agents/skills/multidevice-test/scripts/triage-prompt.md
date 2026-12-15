@@ -3,6 +3,7 @@
 Fill one entry per failing journey in `state/rounds/<ts>/round.json` under `"findings"`.
 Do NOT create findings for `infra_error`, `blocked`, `not-implemented`, or `stale` steps
 (log those in `NOTES.md` or report as round-level status instead).
+Exception — If triage confirms a product bug behind an infra failure, set `"failure_class": "product"` on the finding to file it.
 
 ## Instructions
 

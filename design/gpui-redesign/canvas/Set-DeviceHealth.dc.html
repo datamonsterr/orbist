@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devices — Health and history</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500&amp;family=Space+Grotesk:wght@300;400;500;600&amp;display=swap">
+<style>
+*{box-sizing:border-box}body{margin:0;background:#05070d}
+main{width:880px;height:760px;padding:44px 60px;color:#e9eef8;background:#05070d;font:14px 'Space Grotesk',sans-serif}
+h1{font-size:28px;font-weight:400;letter-spacing:-.01em;margin:0 0 6px}
+p{margin:0;color:#98a4bd;font-size:13px;line-height:1.5}
+button{display:inline-flex;align-items:center;justify-content:center;gap:8px;border:1px solid rgba(150,180,255,.2);border-radius:8px;background:none;color:inherit;height:30px;padding:0 12px;font:500 12.5px 'Space Grotesk',sans-serif}
+kbd,code,time{font:400 11.5px 'JetBrains Mono',monospace;color:#98a4bd}
+kbd{font-size:10.5px;border:1px solid rgba(150,180,255,.2);border-radius:4px;padding:1px 5px}
+nav{display:flex;align-items:center;gap:10px;color:#7fdcff;font-size:13px;margin-bottom:24px}
+h2{font:500 10.5px 'Space Grotesk',sans-serif;letter-spacing:.09em;text-transform:uppercase;color:#7a86a0;margin:28px 0 10px 4px}
+section{background:#0a0e18;border:1px solid rgba(150,180,255,.14);border-radius:16px}
+.row{display:flex;align-items:center;gap:14px;padding:12px 16px;min-height:52px}
+.row+.row{border-top:1px solid rgba(150,180,255,.1)}
+.row>div{flex:1}small{display:block;font-size:12px;color:#98a4bd;margin-top:2px}
+svg{fill:none;stroke:#98a4bd;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+[role=switch]{width:34px;height:20px;border-radius:999px;justify-content:start;padding:2px;background:#161c30}
+[role=switch]::before{content:"";width:14px;height:14px;border-radius:50%;background:#98a4bd}
+</style>
+</helmet>
+<main>
+<nav>‹ Settings / Devices <kbd>Esc</kbd></nav>
+<h1>Lumen</h1>
+<p>Worker · Moonrise · Connected over Tailscale</p>
+<h2>Health</h2>
+<section>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 12h5l3-8 4 16 3-8h5"></path></svg>
+    <div>Available<small>Balanced · plugged in</small></div>
+    <code>1 / 3 agents   ·   0 / 1 builds</code>
+  </div>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4h18v13H3zM12 17v3m-4 0h8"></path></svg>
+    <div>Memory<small>8 GB free</small></div>
+    <code>8 / 16 GB used</code>
+  </div>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"></path></svg>
+    <div>Configuration applied<small>Matches the workspace template.</small></div>
+    <code>rev 12</code>
+  </div>
+</section>
+<h2>Power · off by default</h2>
+<section>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 10-13h-8z"></path></svg>
+    <div>Smart wake<small>Wake Lumen when eligible work needs it.</small></div>
+    <button role="switch" aria-label="Smart wake" aria-checked="false"></button>
+  </div>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15A9 9 0 0 1 9 4a9 9 0 1 0 11 11Z"></path></svg>
+    <div>Smart sleep<small>Sleep only when idle and safe to disconnect.</small></div>
+    <button role="switch" aria-label="Smart sleep" aria-checked="false"></button>
+  </div>
+</section>
+<h2>History · today</h2>
+<section>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 4v6h6M3 10a9 9 0 1 1 1 7M12 7v5l3 2"></path></svg>
+    <div>Build finished<small>Moonrise / Star chart</small></div>
+    <time>14:31</time>
+  </div>
+  <div class="row">
+    <svg width="18" height="18" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12l5 5L20 6"></path></svg>
+    <div>Machine setup complete<small>Environment agent · 5 of 5 steps</small></div>
+    <button>Open session <kbd>⏎</kbd></button>
+  </div>
+</section>
+</main>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":760}}'>
+class Component extends DCLogic {
+  renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

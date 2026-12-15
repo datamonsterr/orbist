@@ -12,7 +12,7 @@ use super::super::{
     ALLOW_DESKTOP_KEY, COPY_INVITE_KEY, NEW_INVITE_KEY, REFUSE_DESKTOP_KEY, REVOKE_INVITE_KEY,
     Shell,
 };
-use super::{Head, act, card, divided, item, outline, popup, row, section, segmented, titled};
+use super::{Head, act, card, divided, floating, item, outline, row, section, segmented, titled};
 use crate::flows::{Constraint, Enrollment, Pairing, Profile};
 use crate::keys::keycap_for;
 use crate::pages::{Intent, PageState};
@@ -236,7 +236,8 @@ fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
     let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
     let act_on = |action| Intent::Device(name.clone(), action);
     let phone = device.phone;
-    popup(
+    floating(
+        true,
         [
             ("download", tr!("Update app"), act_on(DeviceAction::Update)),
             (
@@ -393,7 +394,8 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
     };
     let actions = div()
         .flex()
-        .flex_wrap()
+        .flex_col()
+        .items_start()
         .gap(px(8.0))
         .children(copy)
         .child(action(
@@ -415,7 +417,7 @@ fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
         );
     framed(div())
         .flex()
-        .items_center()
+        .items_start()
         .child(code(&invite.link))
         .child(
             div()
@@ -446,6 +448,7 @@ fn adders(invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) -> AnyElement {
     };
     div()
         .flex()
+        .flex_none()
         .flex_wrap()
         .gap(px(12.0))
         .child(

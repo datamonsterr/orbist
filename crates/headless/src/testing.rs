@@ -37,7 +37,7 @@ impl Default for Phones {
     }
 }
 
-type Job = Box<dyn FnOnce(&mut Coordinator) + Send>;
+use phone::Job;
 
 type Ready = std::sync::mpsc::Sender<io::Result<Option<SocketAddr>>>;
 
@@ -78,7 +78,7 @@ async fn serve(
     loop {
         tokio::select! {
             job = jobs.recv() => match job {
-                Some(job) => job(&mut home),
+                Some(job) => job(&mut home, &mut service),
                 None => return Ok(()),
             },
             Some(job) = phone::next(&mut calling) => job(&mut home, &mut service),
@@ -161,11 +161,18 @@ impl Embedded {
         &self,
         job: impl FnOnce(&mut Coordinator) -> T + Send + 'static,
     ) -> Option<T> {
+        self.run_with_service(move |home, _| job(home))
+    }
+
+    pub(crate) fn run_with_service<T: Send + 'static>(
+        &self,
+        job: impl FnOnce(&mut Coordinator, &mut Service) -> T + Send + 'static,
+    ) -> Option<T> {
         let (answer, answered) = channel();
         self.jobs
             .as_ref()?
-            .send(Box::new(move |home| {
-                answer.send(job(home)).ok();
+            .send(Box::new(move |home, service| {
+                answer.send(job(home, service)).ok();
             }))
             .ok()?;
         answered.recv().ok()

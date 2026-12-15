@@ -20,7 +20,7 @@ pub use checkpoint::{
     TurnEvidence, Unsent, capture, hex, receive, received, restore, unsent,
 };
 pub use consensus::{Fence, FenceReceipt, Takeover, Topology};
-pub use control::{ControlState, Controlled};
+pub use control::{ControlState, Controlled, WorkerVersion};
 pub use coordinator::{Assignment, Coordinator, CoordinatorError, Liveness, MemberStatus, Session};
 pub use election::{Tick, Watchdog};
 pub use wire::{Caller, Follower, Relay, Remote, Reply, Request, route, serve_replica};

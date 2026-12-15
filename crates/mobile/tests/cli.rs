@@ -41,7 +41,8 @@ fn private_invitation_and_history() -> Result<()> {
     assert_eq!(code.len(), 43);
     assert!(!stdout.contains(code) && output.stderr.is_empty());
     assert!(!cmd.output()?.status.success());
-    assert!(fs::read_to_string(&link)? == url);
+    let unchanged = fs::read_to_string(&link)? == url;
+    assert!(unchanged);
     fs::remove_file(link)?;
     let mut second = cmd.spawn()?;
     second

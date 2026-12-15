@@ -28,6 +28,8 @@ pub(crate) struct Member {
     pub running: Vec<AttemptRef>,
     #[serde(default)]
     pub capabilities: BTreeSet<String>,
+    #[serde(default)]
+    pub name: String,
 }
 
 #[derive(Serialize, Deserialize)]

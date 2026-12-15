@@ -16,8 +16,8 @@ use orbist_net::{
     TailscaleTransport, Transport,
 };
 use orbist_protocol::{
-    HomePin, LocalReply, LocalRequest, NodeKey, PairingOffer, PeerIdentity, ProtocolError,
-    TailnetId, Timestamp,
+    DeviceControl, HomePin, LocalReply, LocalRequest, NodeKey, PairingOffer, PeerIdentity,
+    ProtocolError, TailnetId, Timestamp,
 };
 use orbist_store::{Store, StoreError};
 
@@ -31,7 +31,7 @@ use crate::{
     service::Service,
     staged::{Batch, Staged},
     state::{self, StateError},
-    update::{self, Fleet, Restart, Updater},
+    update::{self, Fleet, Restart, Updater, Workers},
 };
 
 const DEFAULT_PORT: u16 = 4100;
@@ -258,14 +258,7 @@ where
             if let Some(updater) = agents.updater.clone() {
                 updater.schedule();
             }
-            work(
-                transport.as_ref(),
-                directory,
-                &agents.programs,
-                *offer,
-                once,
-            )
-            .await
+            work(transport.as_ref(), directory, &agents, *offer, once).await
         }
     }
 }
@@ -758,6 +751,7 @@ async fn coordinate<T: Transport>(
     println!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());
     let mut beat = tokio::time::interval(HEARTBEAT_INTERVAL);
+    let mut workers = Workers::default();
     loop {
         tokio::select! {
             accepted = &mut accepting => {
@@ -796,6 +790,11 @@ async fn coordinate<T: Transport>(
             }
             Some(report) = reports.recv() => service.take(&mut coordinator, report),
             _ = beat.tick() => {
+                if let Some(updater) = &agents.updater
+                    && let Err(error) = updater.lead_workers(&mut coordinator, &mut workers)
+                {
+                    eprintln!("cannot ask the workers to update: {error}");
+                }
                 if !standbys.is_empty() {
                     pin(transport, &mut standbys, &mut pins).await;
                     coordinator.set_standbys(pins.clone());
@@ -834,17 +833,41 @@ async fn session<C: Connection>(
     Ok(())
 }
 
+async fn follow_orders<T: Transport>(
+    transport: &T,
+    device: &mut Device,
+    updater: Option<&Updater>,
+) {
+    let Some(order) = device.take_control() else {
+        return;
+    };
+    let DeviceControl::Update { version } = order.action else {
+        return;
+    };
+    let followed = updater.map_or_else(
+        || update::follow_without_feed(&version),
+        |updater| updater.follow_version(&version),
+    );
+    device.report_control(order.id, followed.failure);
+    if let Err(error) = device.sync(transport).await {
+        eprintln!("cannot report the version: {error}");
+    }
+    if let Some(updater) = updater.filter(|_| followed.restart) {
+        updater.relaunch();
+    }
+}
+
 async fn work<T: Transport>(
     transport: &T,
     directory: &Path,
-    programs: &Programs,
+    agents: &Agents,
     offer: PairingOffer,
     once: bool,
 ) -> Result<(), RunError> {
     let ledger = Store::open(&directory.join("ledger.redb"))?;
     let mut device = Device::persistent(state::device_key(directory)?, offer.role, ledger)?;
     device.accept_offer(offer);
-    device.set_drivers(execution::reports(&execution::discover(programs)));
+    device.set_drivers(execution::reports(&execution::discover(&agents.programs)));
     let mut enrolled = false;
     loop {
         match device.sync(transport).await {
@@ -856,6 +879,7 @@ async fn work<T: Transport>(
                 if once {
                     return Ok(());
                 }
+                follow_orders(transport, &mut device, agents.updater.as_deref()).await;
             }
             Err(error @ SessionError::Refused(_)) => return Err(error.into()),
             Err(error) if once => return Err(error.into()),

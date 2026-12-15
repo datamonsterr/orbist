@@ -8,7 +8,7 @@ use orbist_domain::tasks::{AttemptId, AttemptRef, TaskId};
 use orbist_fleet::{ControlState, Coordinator, Device, exchange};
 use orbist_net::{MemoryNetwork, MemoryTransport, Transport};
 use orbist_protocol::{
-    DeviceControl, DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp,
+    AttemptState, DeviceControl, DeviceKey, NodeKey, PeerIdentity, Role, TailnetId, Timestamp,
 };
 use orbist_store::Store;
 
@@ -173,4 +173,88 @@ async fn only_an_unoffered_assignment_is_released() {
         Coordinator::restore(home.local_identity().clone(), home.local_address(), open()).unwrap();
     assert!(restored.assignment(&attempt("held")).is_none());
     assert!(restored.assignment(&attempt("sent")).is_some());
+}
+
+fn pending(coordinator: &Coordinator, attempt: &AttemptRef) -> bool {
+    coordinator
+        .assignment(attempt)
+        .is_some_and(|assignment| assignment.state == AttemptState::Pending)
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_worker_gets_no_work_until_its_version_matches() {
+    let network = MemoryNetwork::new();
+    let home = bind(&network, "home", 1);
+    let worker = bind(&network, "box", 2);
+    let node = worker.local_identity().node_key.clone();
+    let store = Store::open(&common::scratch("matching").join("orbist.redb")).unwrap();
+    let mut coordinator =
+        Coordinator::restore(home.local_identity().clone(), home.local_address(), store).unwrap();
+    let mut device = Device::new(DeviceKey::generate().unwrap(), Role::Worker);
+    device.accept_offer(
+        coordinator
+            .issue_offer("box", Role::Worker, Timestamp(1_000_000))
+            .unwrap(),
+    );
+    exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(0))
+        .await
+        .unwrap();
+    coordinator.require_worker_version("2.0.0").unwrap();
+    let attempt = AttemptRef {
+        task_id: TaskId("t".to_owned()),
+        attempt_id: AttemptId("1".to_owned()),
+    };
+    coordinator.assign(&node, attempt.clone()).unwrap();
+    exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(1))
+        .await
+        .unwrap();
+    assert!(
+        pending(&coordinator, &attempt),
+        "offered before the version matched"
+    );
+    let order = device.take_control().unwrap();
+    device.report_control(order.id, Some("manual upgrade".to_owned()));
+    exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(2))
+        .await
+        .unwrap();
+    assert!(
+        pending(&coordinator, &attempt),
+        "offered to a refusing worker"
+    );
+    let [behind] = coordinator
+        .worker_versions("2.0.0")
+        .unwrap()
+        .try_into()
+        .unwrap();
+    assert_eq!(behind.name, "box");
+    assert_eq!(
+        behind.state,
+        ControlState::Failed("manual upgrade".to_owned())
+    );
+
+    coordinator.require_worker_version("2.0.0").unwrap();
+    assert_eq!(
+        coordinator.control(&node).unwrap().unwrap().order.id,
+        order.id,
+        "asked again without being told to"
+    );
+    coordinator.ask_workers_again("2.0.0").unwrap();
+    exchange(&mut coordinator, &home, &mut device, &worker, Timestamp(3))
+        .await
+        .unwrap();
+    let again = device.take_control().unwrap();
+    assert!(again.id > order.id);
+    device.report_control(again.id, None);
+    for tick in 4..6 {
+        exchange(
+            &mut coordinator,
+            &home,
+            &mut device,
+            &worker,
+            Timestamp(tick),
+        )
+        .await
+        .unwrap();
+    }
+    assert!(!pending(&coordinator, &attempt));
 }

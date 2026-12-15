@@ -14,7 +14,7 @@ use orbist_protocol::{
 };
 use tokio::sync::{mpsc, watch};
 
-use super::{Job, Phone, Posting, listen};
+use super::{Job, Phone, Posting, channels::card_id, listen};
 
 const HELD: Duration = Duration::from_secs(60);
 const TITLE: usize = 200;
@@ -84,21 +84,14 @@ pub(crate) fn seal(key: &str, nonce: [u8; NONCE_LEN], payload: &PushPayload) -> 
     Some(URL_SAFE_NO_PAD.encode(sealed))
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 pub(crate) fn open(key: &str, sealed: &str) -> Option<PushPayload> {
     let cipher = cipher(&key_bytes(key)?)?;
     let mut bytes = URL_SAFE_NO_PAD.decode(sealed).ok()?;
-    let nonce = bytes
-        .drain(..NONCE_LEN)
-        .collect::<Vec<_>>()
-        .try_into()
-        .ok()?;
+    let (nonce, bytes) = bytes.split_at_mut_checked(NONCE_LEN)?;
+    let nonce = nonce.try_into().ok()?;
     let text = cipher
-        .open_in_place(
-            Nonce::assume_unique_for_key(nonce),
-            Aad::empty(),
-            &mut bytes,
-        )
+        .open_in_place(Nonce::assume_unique_for_key(nonce), Aad::empty(), bytes)
         .ok()?;
     serde_json::from_slice(text).ok()
 }
@@ -185,14 +178,14 @@ impl Notifier {
         view: &PhoneView,
         now: Instant,
     ) -> Vec<Outgoing> {
-        let cards: BTreeSet<String> = view.cards.iter().map(|card| card.id.clone()).collect();
+        let cards: BTreeSet<String> = view.cards.iter().map(card_id).collect();
         let Some(known) = self.known.replace(cards.clone()) else {
             return Vec::new();
         };
         let fresh: Vec<&CardView> = view
             .cards
             .iter()
-            .filter(|card| !known.contains(&card.id))
+            .filter(|card| !known.contains(&card_id(card)))
             .collect();
         let mut outgoing = Vec::new();
         for phone in phones {
@@ -214,7 +207,11 @@ impl Notifier {
                 for withdrawn in &gone {
                     sent.remove(&withdrawn.card);
                 }
-                let payload = PushPayload::Withdraw { v: 1, cards: gone };
+                let payload = PushPayload::Withdraw {
+                    kind: PushKind::Withdraw,
+                    v: 1,
+                    cards: gone,
+                };
                 outgoing.extend(Self::outgoing(
                     phone,
                     registration,
@@ -232,13 +229,13 @@ impl Notifier {
                 let payload = PushPayload::Card {
                     v: 1,
                     kind: PushKind::Card,
-                    card: card.id.clone(),
+                    card: card_id(card),
                     title: title(card, view),
                     text: cut(&card.lead, TEXT),
                     push: push.clone(),
                 };
                 if let Some(post) = Self::outgoing(phone, registration, RelayPath::Push, &payload) {
-                    sent.entry(card.id.clone()).or_default().push(push);
+                    sent.entry(card_id(card)).or_default().push(push);
                     outgoing.push(post);
                 }
             }

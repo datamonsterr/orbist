@@ -6,8 +6,8 @@ use std::{fs, net::SocketAddr, path::PathBuf, sync::Arc, time::Duration};
 
 use common::{replica, scratch, topology};
 use orbist_fleet::{
-    HomeMove, Link, MoveError, MoveStatus, MoveStep, Project, Relay, Remote, ReplicaError,
-    Replicated,
+    Follower as _, HomeMove, Link, MoveError, MoveStatus, MoveStep, Project, Relay, Remote,
+    ReplicaError, Replicated, Reply, Request,
 };
 use orbist_net::{MemoryNetwork, MemoryTransport};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
@@ -190,4 +190,21 @@ fn a_move_carries_a_file_larger_than_a_frame() {
         fleet.drive(&mut moving).unwrap();
     }
     assert!(fs::read(fleet.staging.join("m1/app/src/large")).unwrap() == content);
+}
+
+#[test]
+fn staging_is_not_bound_by_the_request_deadline() {
+    let fleet = Fleet::new("patient-stage");
+    let hurried = Remote::new(
+        fleet.relay.clone(),
+        Arc::clone(&fleet.transports[0]),
+        NAMES[1],
+        address(1),
+        Duration::ZERO,
+    );
+    let reply = hurried.call(Request::Stage {
+        moving: "m1".to_owned(),
+        projects: Vec::new(),
+    });
+    assert!(matches!(reply, Some(Reply::Staged(_))), "{reply:?}");
 }

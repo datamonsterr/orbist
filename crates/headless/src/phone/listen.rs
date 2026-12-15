@@ -1,23 +1,22 @@
 use std::{future::Future, io, net::SocketAddr, path::Path, pin::Pin, sync::Arc, time::Duration};
 
-use orbist_protocol::{LocalView, PhoneRefusal, PhoneReply, PhoneRequest, PhoneView};
+use aws_lc_rs::rand::SecureRandom as _;
+use orbist_mobile::Backend;
+use orbist_protocol::{LocalView, PhoneSystem, PhoneView};
+use serde_json::{Value, json};
 use tokio::{
-    net::{TcpListener, TcpStream},
+    net::TcpListener,
     sync::{Semaphore, mpsc, oneshot, watch},
 };
-use tokio_rustls::{TlsAcceptor, server::TlsStream};
+use tokio_rustls::TlsAcceptor;
 
-use super::{Job, Posting, greet, push, serve, tls, view_of};
-use crate::local::{read_within, write};
+use super::{Job, Phone, Posting, channels, push, tls, view_of};
 
 pub(crate) type Whois =
     Arc<dyn Fn(SocketAddr) -> Pin<Box<dyn Future<Output = Option<String>> + Send>> + Send + Sync>;
 
 const QUEUE: usize = 16;
 const CONNECTIONS: usize = 64;
-const GREETING: Duration = Duration::from_secs(10);
-const GREETING_BYTES: usize = 4 << 10;
-const FRAME_BYTES: usize = 16 << 20;
 const REFRESH: Duration = Duration::from_secs(2);
 
 #[derive(Clone)]
@@ -40,8 +39,7 @@ pub(crate) async fn start(
     whois: Whois,
     relay: Option<Posting>,
 ) -> io::Result<Started> {
-    let identity = tls::Identity::load(directory)?;
-    let acceptor = TlsAcceptor::from(Arc::new(identity.server()?));
+    let (acceptor, pin) = tls::load(directory)?;
     let listener = TcpListener::bind(address).await?;
     let address = listener.local_addr()?;
     let (jobs, received) = mpsc::channel(QUEUE);
@@ -53,15 +51,15 @@ pub(crate) async fn start(
             relay,
         ));
     }
-    tokio::spawn(accept(listener, acceptor, shared));
+    tokio::spawn(accept(listener, acceptor, shared, pin.clone()));
     Ok(Started {
         jobs: received,
         address,
-        pin: identity.pin,
+        pin,
     })
 }
 
-async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared) {
+async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared, pin: String) {
     let slots = Arc::new(Semaphore::new(CONNECTIONS));
     loop {
         let accepted = tokio::select! {
@@ -76,21 +74,33 @@ async fn accept(listener: TcpListener, acceptor: TlsAcceptor, shared: Shared) {
             continue;
         };
         let (acceptor, shared) = (acceptor.clone(), shared.clone());
+        let pin = pin.clone();
         tokio::spawn(async move {
-            if let Err(error) = session(stream, peer, acceptor, shared).await
-                && error.kind() != io::ErrorKind::UnexpectedEof
+            let Ok(node) =
+                tokio::time::timeout(Duration::from_secs(10), (shared.whois)(peer)).await
+            else {
+                return;
+            };
+            let mut session = [0; 16];
+            if aws_lc_rs::rand::SystemRandom::new()
+                .fill(&mut session)
+                .is_err()
             {
-                eprintln!("phone: {error}");
+                return;
             }
-            drop(slot);
+            let backend = Session {
+                grant: None,
+                nonce: u128::from_be_bytes(session),
+                shared,
+                pin,
+                node,
+                _slot: Arc::new(slot),
+                seq: 0,
+                pending: false,
+            };
+            orbist_mobile::serve_connection(stream, acceptor, backend).await;
         });
     }
-}
-
-async fn within<T>(work: impl Future<Output = io::Result<T>>) -> io::Result<T> {
-    tokio::time::timeout(GREETING, work)
-        .await
-        .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))?
 }
 
 pub(crate) async fn ask<T: Send + 'static>(
@@ -106,91 +116,150 @@ pub(crate) async fn ask<T: Send + 'static>(
     answered.await.map_err(|_| gone())
 }
 
-async fn session(
-    stream: TcpStream,
-    peer: SocketAddr,
-    acceptor: TlsAcceptor,
+#[derive(Clone)]
+struct Session {
     shared: Shared,
-) -> io::Result<()> {
-    let mut stream = within(acceptor.accept(stream)).await?;
-    let certificate = stream
-        .get_ref()
-        .1
-        .peer_certificates()
-        .and_then(<[_]>::first)
-        .ok_or_else(|| io::Error::other("no phone certificate"))?;
-    let pin = tls::pin(certificate)?;
-    let node = (shared.whois)(peer).await;
-    let first: PhoneRequest = within(read_within(&mut stream, GREETING_BYTES)).await?;
-    let seen = pin.clone();
-    let welcomed = ask(&shared.jobs, move |home, _| {
-        greet(home, &seen, node.as_deref(), &first)
-    })
-    .await?;
-    write(&mut stream, &welcomed).await?;
-    if !matches!(welcomed, PhoneReply::Welcome { .. }) {
-        return Ok(());
-    }
-    loop {
-        let request: PhoneRequest = read_within(&mut stream, FRAME_BYTES).await?;
-        if let PhoneRequest::Watch { project } = &request {
-            let project = project.clone();
-            return watch(stream, shared, pin, project).await;
-        }
-        let held = pin.clone();
-        let leaving = request == PhoneRequest::Leave;
-        let reply = ask(&shared.jobs, move |home, service| {
-            serve(home, service, &held, request)
-        })
-        .await?;
-        let removed = matches!(
-            reply,
-            PhoneReply::Refused {
-                code: PhoneRefusal::Unpaired,
-                ..
-            }
-        );
-        write(&mut stream, &reply).await?;
-        if leaving || removed {
-            return Ok(());
-        }
-    }
+    pin: String,
+    node: Option<String>,
+    _slot: Arc<tokio::sync::OwnedSemaphorePermit>,
+    nonce: u128,
+    grant: Option<String>,
+    seq: u64,
+    pending: bool,
 }
 
-async fn watch(
-    mut stream: TlsStream<TcpStream>,
-    mut shared: Shared,
-    pin: String,
-    project: Option<String>,
-) -> io::Result<()> {
-    let mut sent: Option<PhoneView> = None;
-    let mut refresh = tokio::time::interval(REFRESH);
-    loop {
-        tokio::select! {
-            changed = shared.views.changed() => {
-                if changed.is_err() {
-                    return Ok(());
-                }
-            }
-            _ = refresh.tick() => {}
-        }
-        let (held, wanted) = (pin.clone(), project.clone());
-        let reply = ask(&shared.jobs, move |home, service| {
-            serve(
-                home,
-                service,
-                &held,
-                PhoneRequest::Watch { project: wanted },
-            )
+fn authorized(
+    home: &orbist_fleet::Coordinator,
+    pin: &str,
+    node: Option<&str>,
+    grant: Option<&str>,
+) -> Option<Phone> {
+    super::phone(home, pin).ok().flatten().filter(|known| {
+        grant.is_none_or(|id| id == known.grant)
+            && known
+                .node
+                .as_deref()
+                .zip(node)
+                .is_none_or(|(held, seen)| held == seen)
+    })
+}
+
+impl Backend for Session {
+    type Changes = watch::Receiver<LocalView>;
+    const FEATURES: &[&str] = &[
+        "removal-notice",
+        "phone-push",
+        "phone-push-withdraw",
+        "phone-push-fcm",
+    ];
+    const LIMIT: usize = 46 << 20;
+
+    fn subscribe(&self) -> anyhow::Result<(Self::Changes, u64)> {
+        Ok((self.shared.views.clone(), 0))
+    }
+
+    fn host_pin(&self) -> &str {
+        &self.pin
+    }
+
+    async fn pair(&self, pin: String, body: Value) -> (u16, Value) {
+        let node = self.node.clone();
+        let result = ask(&self.shared.jobs, move |home, _| {
+            let pair = orbist_mobile::Pair::parse(&body).ok_or("malformed")?;
+            let joined = Phone {
+                pin,
+                grant: super::hashed(&pair.code),
+                name: pair.name.chars().take(64).collect(),
+                system: if pair.system == "ios" {
+                    PhoneSystem::Ios
+                } else {
+                    PhoneSystem::Android
+                },
+                node,
+                push: None,
+            };
+            super::join(home, &pair.code, &joined, pair.again)
         })
-        .await?;
-        let PhoneReply::View(view) = reply else {
-            return write(&mut stream, &reply).await;
-        };
-        if sent.as_ref() != Some(&*view) {
-            sent = Some((*view).clone());
-            write(&mut stream, &PhoneReply::View(view)).await?;
+        .await
+        .unwrap_or(Err("unavailable"));
+        match result {
+            Ok(()) => (201, json!({"kind":"view","deviceId":self.pin})),
+            Err(reason) => {
+                let status = match reason {
+                    "unknown" => 401,
+                    "expired" => 410,
+                    "paired" => 409,
+                    "malformed" => 400,
+                    _ => 500,
+                };
+                (status, json!({"refused":reason}))
+            }
         }
+    }
+
+    async fn authorize(&mut self, pin: &str) -> Option<String> {
+        let pin = pin.to_owned();
+        let node = self.node.clone();
+        let grant = self.grant.clone();
+        let known = ask(&self.shared.jobs, move |home, _| {
+            authorized(home, &pin, node.as_deref(), grant.as_deref())
+        })
+        .await
+        .ok()
+        .flatten()?;
+        self.grant = Some(known.grant);
+        Some(
+            match known.system {
+                PhoneSystem::Android => "android",
+                PhoneSystem::Ios => "ios",
+            }
+            .to_owned(),
+        )
+    }
+
+    async fn invoke(
+        &self,
+        pin: String,
+        id: u64,
+        channel: String,
+        args: Vec<Value>,
+    ) -> anyhow::Result<Value> {
+        let node = self.node.clone();
+        let grant = self.grant.clone();
+        let key = format!("session-{}-{id}", self.nonce);
+        ask(&self.shared.jobs, move |home, service| {
+            authorized(home, &pin, node.as_deref(), grant.as_deref()).ok_or("removed")?;
+            channels::invoke(home, service, &pin, &channel, &args, key)
+        })
+        .await?
+        .map_err(anyhow::Error::msg)
+    }
+
+    async fn leave(&self, pin: String) -> anyhow::Result<()> {
+        let node = self.node.clone();
+        let grant = self.grant.clone();
+        ask(&self.shared.jobs, move |home, _| {
+            authorized(home, &pin, node.as_deref(), grant.as_deref()).ok_or("removed")?;
+            super::remove(home, &pin)
+        })
+        .await?
+        .map_err(anyhow::Error::msg)
+    }
+
+    async fn change(&mut self, pin: String, changes: &mut Self::Changes) -> anyhow::Result<Value> {
+        let (channel, read) = if std::mem::take(&mut self.pending) {
+            ("inf:tasks", "inf:tasks:board")
+        } else {
+            match tokio::time::timeout(REFRESH, changes.changed()).await {
+                Err(_) => return Ok(Value::Null),
+                Ok(update) => update?,
+            }
+            self.pending = true;
+            ("inf:cards", "inf:cards:list")
+        };
+        let payload = self.invoke(pin, 0, read.to_owned(), vec![]).await?;
+        self.seq += 1;
+        Ok(json!({"t":"push","seq":self.seq,"channel":channel,"payload":payload}))
     }
 }
 

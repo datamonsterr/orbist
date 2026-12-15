@@ -1,4 +1,4 @@
-use super::*;
+use super::{BTreeMap, Context, Deserialize, Inner, Result, Serialize, Value, ensure, json, token};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 #[derive(Clone, Serialize, Deserialize, Default)]
@@ -14,7 +14,9 @@ fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_millis() as u64
+        .as_millis()
+        .try_into()
+        .unwrap_or(u64::MAX)
 }
 
 impl Board {
@@ -22,7 +24,8 @@ impl Board {
         json!({"cardId":id,"messages":self.threads.get(id).map_or(&[][..],Vec::as_slice)})
     }
     fn conversation(&self, query: &Value) -> Value {
-        let limit = query["limit"].as_u64().unwrap_or(30).clamp(1, 100) as usize;
+        let limit =
+            usize::try_from(query["limit"].as_u64().unwrap_or(30).clamp(1, 100)).unwrap_or(100);
         let before = query["before"]["id"]
             .as_str()
             .and_then(|s| s.parse().ok())
@@ -112,9 +115,9 @@ impl Inner {
         b.history.push(event.clone());
         self.commit(next)?;
         if cmd == "reply" {
-            self.push("inf:event", json!({"type":"firstmate_reply"}));
+            self.push("inf:event", &json!({"type":"firstmate_reply"}));
         } else {
-            self.push("inf:cards", json!(self.data.board.cards));
+            self.push("inf:cards", &json!(self.data.board.cards));
         }
         Ok(event)
     }
@@ -182,50 +185,43 @@ impl Inner {
                 .position(|c| c["id"] == id)
                 .context("closed card")?;
             let second = args.get(1).unwrap_or(&Value::Null);
-            match ch {
-                "inf:cards:reply" => {
-                    let text = second["text"].as_str().unwrap_or_default();
-                    let notes = second["notes"].as_array().map_or(&[][..], Vec::as_slice);
-                    ensure!(
-                        (!text.trim().is_empty() || !notes.is_empty())
-                            && notes.len() <= 64
-                            && notes
-                                .iter()
-                                .all(|n| n["comment"].is_string() && n["start"].is_u64()),
-                        "invalid reply"
-                    );
-                    b.threads.entry(id.into()).or_default().push(json!({"who":"captain","text":text,"at":at,"notes":notes,"answers":second["answers"]}));
-                    ("inf:cards:thread", b.thread(id))
-                }
-                _ => {
-                    match ch {
-                        "inf:cards:minimize" => {
-                            b.cards[pos]["minimized"] =
-                                json!(second.as_bool().context("expected flag")?)
-                        }
-                        _ => {
-                            if ch == "inf:cards:act" {
-                                ensure!(
-                                    b.cards[pos]["actions"].as_array().is_some_and(|actions| {
-                                        actions.iter().any(|a| a["id"] == *second)
-                                    }),
-                                    "invalid choice"
-                                );
-                            }
-                            if ch == "inf:cards:note-done" {
-                                ensure!(b.cards[pos]["noteDone"].is_object(), "not a note");
-                            }
-                            b.cards.remove(pos);
-                        }
+            if ch == "inf:cards:reply" {
+                let text = second["text"].as_str().unwrap_or_default();
+                let notes = second["notes"].as_array().map_or(&[][..], Vec::as_slice);
+                ensure!(
+                    (!text.trim().is_empty() || !notes.is_empty())
+                        && notes.len() <= 64
+                        && notes
+                            .iter()
+                            .all(|n| n["comment"].is_string() && n["start"].is_u64()),
+                    "invalid reply"
+                );
+                b.threads.entry(id.into()).or_default().push(json!({"who":"captain","text":text,"at":at,"notes":notes,"answers":second["answers"]}));
+                ("inf:cards:thread", b.thread(id))
+            } else {
+                if ch == "inf:cards:minimize" {
+                    b.cards[pos]["minimized"] = json!(second.as_bool().context("expected flag")?);
+                } else {
+                    if ch == "inf:cards:act" {
+                        ensure!(
+                            b.cards[pos]["actions"].as_array().is_some_and(|actions| {
+                                actions.iter().any(|a| a["id"] == *second)
+                            }),
+                            "invalid choice"
+                        );
                     }
-                    ("inf:cards", json!(b.cards))
+                    if ch == "inf:cards:note-done" {
+                        ensure!(b.cards[pos]["noteDone"].is_object(), "not a note");
+                    }
+                    b.cards.remove(pos);
                 }
+                ("inf:cards", json!(b.cards))
             }
         };
         b.history.push(event.clone());
         self.commit(next)?;
         self.events.send(event).ok();
-        self.push(channel, payload);
+        self.push(channel, &payload);
         Ok(answer)
     }
 }

@@ -1,4 +1,5 @@
 use std::{
+    collections::BTreeMap,
     env,
     ffi::OsString,
     io,
@@ -8,7 +9,7 @@ use std::{
         Arc, Mutex, PoisonError,
         atomic::{AtomicBool, Ordering},
     },
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 use orbist_engine::execution::{
@@ -16,13 +17,16 @@ use orbist_engine::execution::{
     answer_member, check_updates, is_proposal, offer_release, recheck_fleet, recover_update,
     register_install, roll_fleet, scheduled_check, set_automatic, update_state,
 };
-use orbist_fleet::{Caller, Follower, Link};
+use orbist_fleet::{Caller, ControlState, Coordinator, Follower, Link, ReplicaError};
 use orbist_store::{Store, StoreError};
 
 use crate::args::UpdateArgs;
 
 const INSTALL: &str = "headless";
 const REPLY_GRACE: Duration = Duration::from_secs(1);
+const ASK_WORKERS_AT_MOST_EVERY: Duration = Duration::from_secs(300);
+const NOT_AUTOMATIC: &str = "updates are not automatic on this computer";
+const NOT_BROUGHT: &str = "the release feed did not bring this computer to that version";
 
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CheckError {
@@ -88,6 +92,17 @@ pub(crate) struct Updater {
     interval: Duration,
     gate: Mutex<()>,
     restarting: AtomicBool,
+}
+
+#[derive(Default)]
+pub(crate) struct Workers {
+    asked: Option<Instant>,
+    told: BTreeMap<String, ControlState>,
+}
+
+pub(crate) struct Followed {
+    pub failure: Option<String>,
+    pub restart: bool,
 }
 
 pub(crate) struct Fleet<F> {
@@ -207,7 +222,68 @@ impl Updater {
         answer
     }
 
-    fn relaunch(&self) -> ! {
+    pub(crate) fn lead_workers(
+        &self,
+        coordinator: &mut Coordinator,
+        workers: &mut Workers,
+    ) -> Result<(), ReplicaError> {
+        if !self.automatic {
+            return Ok(());
+        }
+        let version = self.installed.as_str();
+        coordinator.require_worker_version(version)?;
+        for worker in coordinator.worker_versions(version)? {
+            let line = match &worker.state {
+                ControlState::Done => format!("worker {} matches {version}", worker.name),
+                ControlState::Failed(reason) => {
+                    format!("worker {}: {reason}, manual upgrade", worker.name)
+                }
+                ControlState::Waiting | ControlState::Sent => continue,
+            };
+            if workers.told.get(&worker.name) != Some(&worker.state) {
+                println!("{line}");
+                workers.told.insert(worker.name, worker.state);
+            }
+        }
+        let every = self.interval.min(ASK_WORKERS_AT_MOST_EVERY);
+        if workers.asked.is_none_or(|asked| asked.elapsed() >= every) {
+            coordinator.ask_workers_again(version)?;
+            workers.asked = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    fn bring_to(&self, version: &str) -> Result<Followed, CheckError> {
+        let _held = self.gate.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut journal = self.open(INSTALL)?;
+        let mut installed = update_state(&journal, INSTALL)?.installation.version;
+        let mut failure = None;
+        if installed != version {
+            if self.automatic {
+                drop(journal);
+                let mut host = self.host()?;
+                journal = self.fetch(INSTALL, &mut host)?;
+                scheduled_check(&mut journal, INSTALL, &mut host)?;
+                installed = update_state(&journal, INSTALL)?.installation.version;
+                failure = (installed != version).then(|| NOT_BROUGHT.to_owned());
+            } else {
+                failure = Some(NOT_AUTOMATIC.to_owned());
+            }
+        }
+        Ok(Followed {
+            failure,
+            restart: installed != self.installed,
+        })
+    }
+
+    pub(crate) fn follow_version(&self, version: &str) -> Followed {
+        self.bring_to(version).unwrap_or_else(|error| Followed {
+            failure: Some(error.to_string()),
+            restart: false,
+        })
+    }
+
+    pub(crate) fn relaunch(&self) -> ! {
         println!("update installed, restarting");
         eprintln!("restart failed: {}", self.restart.run(&self.program));
         process::exit(1);
@@ -230,6 +306,14 @@ impl Updater {
 
     pub(crate) fn schedule_fleet<F: Follower + 'static>(self: Arc<Self>, fleet: Fleet<F>) {
         std::thread::spawn(move || self.keep(|| self.check_fleet(&fleet)));
+    }
+}
+
+pub(crate) fn follow_without_feed(version: &str) -> Followed {
+    Followed {
+        failure: (version != env!("CARGO_PKG_VERSION"))
+            .then(|| "this computer has no release feed".to_owned()),
+        restart: false,
     }
 }
 

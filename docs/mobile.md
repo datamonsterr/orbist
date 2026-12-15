@@ -1,6 +1,6 @@
 # Orbist mobile
 
-Start with the local sample on the join screen. Explore tasks and cards without a computer, credentials or live work. The [SwiftUI app](../ios/Infinitary/InfinitaryApp) targets iPhone and iPad on iOS 18+. The [Kotlin/Compose app](../android/app/src/main/kotlin/com/orbist/app) targets Android 10+ (API 29). Try a live conversation with a person using the [Unix companion](#pair-with-a-computer). Full [I07](product.md#i07) journeys still need a production coordinator.
+Start with the local sample on the join screen. Explore tasks and cards without a computer, credentials or live work. The [SwiftUI app](../ios/Infinitary/InfinitaryApp) targets iPhone and iPad on iOS 18+. The [Kotlin/Compose app](../android/app/src/main/kotlin/com/orbist/app) targets Android 10+ (API 29). Try a live conversation with a person using the [Unix companion](#pair-with-a-computer). Use the [coordinator](#join-the-coordinator) for real work. Full [I07](product.md#i07) device journeys remain open.
 
 Phones are remote views. The coordinator owns work, placement, consent and recovery. The [reserved IDs](../packaging/release-identity.json) are `dev.orbist.ios` and `dev.orbist.android`. Both apps use `orbist://join` and Bonjour service `_orbist._tcp`. Keep the Xcode project and scheme `Infinitary`, internal module names and `inf:` wire operations for compatibility. The [pinned inventory](infinitary-coverage.md) specifies protocol 16.0.0 and view floor 15.
 
@@ -10,6 +10,12 @@ Use the toolchains below and start at the repository root. Neither app needs the
 
 - iOS 18+ simulator — Open `ios/Infinitary/Infinitary.xcodeproj` in Xcode, select the `Infinitary` scheme and an iPhone simulator, then press ⌘R. See the [iOS build notes](../ios/README.md) for tests and archives.
 - Android 10+ — Connect one authorized device or start one emulator. With platform-tools on PATH, run `(cd android && ./gradlew :app:installDebug) && adb shell am start -n dev.orbist.android/com.orbist.app.MainActivity`.
+
+## Join the coordinator
+
+In Devices, choose **Add a phone**. Scan the invitation once or paste its link, check the computer and confirm. A coordinator invitation lasts ten minutes or one use. Revoke cancels unused invitations. Remove a paired phone to end its access. Nearby discovery alone grants no access.
+
+The coordinator and Unix companion share [TLS, pairing and WebSocket handling](../crates/mobile/src/transport.rs). The coordinator uses [its own tasks, cards and write limits](adr/0007-phone-wire-and-trust.md). The companion below keeps its own board and five-minute invitation. Use it to practice with a person without starting real work.
 
 ## Pair with a computer
 
@@ -40,7 +46,7 @@ On an Android 15 AOSP x86_64 emulator (WebView 124, 360 dp, portrait and landsca
 
 Run [`python3 scripts/check-mobile`](../scripts/check-mobile) from the root for offline contract, bundle, fixture, identity and service checks. The frame bridge CSP regression check requires Node to verify script hashes. They cannot establish runtime parity.
 
-On Unix, run `cargo test -p orbist-mobile` for [pairing, message and card handling, revocation and restart](../crates/mobile/src/tests.rs). Run [`scripts/test-phone`](../scripts/test-phone) for Android and [`scripts/test-ios-phone`](../scripts/test-ios-phone) on macOS for iOS. Use these host tests to check client code against the companion. Camera scanning, layout and notification delivery need separate device checks.
+On Unix, run `cargo test -p orbist-headless --test phone` for the [coordinator join and replay test](../crates/headless/tests/phone.rs) and `cargo test -p orbist-mobile` for [pairing, message and card handling, revocation and restart](../crates/mobile/src/tests.rs). Run [`scripts/test-phone`](../scripts/test-phone) for Android and [`scripts/test-ios-phone`](../scripts/test-ios-phone) on macOS for iOS. Use these host tests to check client code against the companion. Camera scanning, layout and notification delivery need separate device checks.
 
 - [iOS CI](../.github/workflows/mobile-ios.yml) uses the `xcode-27` runner with macOS 27, Xcode 27.1 and Go 1.27.4. Run `swift test --package-path ios/Infinitary/InfinitaryKit` for [trust](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/TrustTests.swift) and [takeover](../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/PhoneTakeOverTests.swift). Follow the workflow for the unsigned Release device build with embedded Tailscale. The [sample UI test](../ios/Infinitary/InfinitaryUITests/PhoneJourney+Sample.swift) and other `PHONE_TEST_HOME` journeys rely on the upstream desktop test server and keyboard harness, absent here.
 - [Android CI](../.github/workflows/mobile-android.yml) uses JDK 21, Go from [go.mod](../android/tailscale/go.mod), SDK platform `android-37.2` and the NDK reported by `scripts/build-android-tailscale.sh --print-ndk-version`. Run `cd android && ./gradlew :kit:test :app:testDebugUnitTest :app:assembleDebug` for JVM and Robolectric tests including [trust](../android/kit/src/test/kotlin/com/orbist/kit/TrustTest.kt) and [takeover](../android/kit/src/test/kotlin/com/orbist/kit/PhoneTakeOverTest.kt), plus a debug APK. Run the [sample journey](../android/app/src/androidTest/kotlin/com/orbist/app/journeys/SampleJourney.kt) on a fresh emulator with a hardware keyboard.

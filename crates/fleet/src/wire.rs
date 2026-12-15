@@ -99,6 +99,8 @@ pub trait Follower {
 
 const REQUEST_DEADLINE: Duration = Duration::from_secs(10);
 const ACCEPT_RETRY: Duration = Duration::from_millis(100);
+const STAGE_DEADLINE: Duration = Duration::from_secs(120);
+const FRAME_ALLOWANCE: Duration = Duration::from_secs(10);
 
 type Admits = Arc<dyn Fn(&str) -> bool + Send + Sync>;
 #[derive(Serialize, Deserialize)]
@@ -277,6 +279,10 @@ where
     }
 
     fn call(&self, request: Request) -> Option<Reply> {
+        let patience = match request {
+            Request::Stage { .. } => self.deadline.max(STAGE_DEADLINE),
+            _ => self.deadline,
+        };
         let frame = serde_json::to_vec(&Envelope {
             replication: request,
         })
@@ -285,8 +291,8 @@ where
         let transport = Arc::clone(&self.transport);
         let name = self.id.clone();
         let address = self.address;
-        let parts = u64::try_from(frame.len() / MAX_FRAME_BYTES).unwrap_or(u64::MAX);
-        let deadline = self.deadline + Duration::from_secs(parts);
+        let parts = u32::try_from(frame.len() / MAX_FRAME_BYTES).unwrap_or(u32::MAX);
+        let deadline = patience.saturating_add(FRAME_ALLOWANCE.saturating_mul(parts));
         let pinned = self.pinned.clone();
         self.relay.spawn(async move {
             let exchanged = exchange(transport.as_ref(), &name, pinned.as_ref(), address, frame);

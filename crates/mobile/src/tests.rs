@@ -220,26 +220,26 @@ async fn restart_and_refusals() -> Result<()> {
     let link = host.invite()?;
     let (_, code) = link.split_once("&code=").context("code")?;
     let mut pair = json!({"code":code,"kind":"work","system":"ios","name":"Phone"});
-    assert_eq!(host.pair("key".into(), pair.clone()).0, 400);
+    assert_eq!(host.pair("key".into(), &pair).0, 400);
     pair["kind"] = json!("view");
     host.lock()?.invite.as_mut().context("invite")?.1 = Instant::now();
-    let (status, body) = host.pair("key".into(), pair.clone());
+    let (status, body) = host.pair("key".into(), &pair);
     assert_eq!(status, 410);
     assert_eq!(body.0, json!({"refused":"expired"}));
     pair["code"] = json!(token()?);
-    let (status, body) = host.pair("key".into(), pair.clone());
+    let (status, body) = host.pair("key".into(), &pair);
     assert_eq!(status, 401);
     assert_eq!(body.0, json!({"refused":"unknown"}));
     pair["code"] = json!(host.invite()?.split_once("&code=").context("code")?.1);
-    assert_eq!(host.pair("key".into(), pair.clone()).0, 201);
+    assert_eq!(host.pair("key".into(), &pair).0, 201);
     let next = host.invite()?;
-    let (status, body) = host.pair("key".into(), pair.clone());
+    let (status, body) = host.pair("key".into(), &pair);
     assert_eq!(status, 410);
     assert_eq!(body.0, json!({"refused":"used"}));
     host.lock()?.used_invite.as_mut().context("used")?.1 = Instant::now();
-    assert_eq!(host.pair("key".into(), pair.clone()).0, 401);
+    assert_eq!(host.pair("key".into(), &pair).0, 401);
     pair["code"] = json!(next.split_once("&code=").context("code")?.1);
-    assert_eq!(host.pair("key".into(), pair).0, 409);
+    assert_eq!(host.pair("key".into(), &pair).0, 409);
     let id = host.command("question Ship?")?["cardId"].clone();
     {
         let mut guard = host.lock()?;
@@ -296,7 +296,7 @@ async fn one_invitation_race_then_offline_removal() -> Result<()> {
     host.command(&format!("remove {id}"))?;
     let history = host.command("history")?;
     task.abort();
-    let _ = task.await;
+    drop(task.await);
     tokio::time::timeout(Duration::from_secs(3), async {
         while Arc::strong_count(&host.inner) > 1 {
             tokio::task::yield_now().await;

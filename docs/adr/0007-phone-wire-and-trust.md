@@ -2,46 +2,31 @@
 
 Status: accepted, 2026-12-15.
 
-## Scope
+## Decision
 
-This is the computer's half of [I07](../product.md#i07), built so the iOS and Android apps have one tested contract. It covers Phase 0 and Phase 1 of the pinned phone parity documents. Later phases need a separately approved plan.
-
-## Listener
-
-The coordinator serves phones only when started with `--phone-listen ADDRESS`. The listener is off otherwise. Frames are a four-byte big-endian length and JSON of `PhoneRequest` and `PhoneReply`, as on the local socket. A connection starts with `join` or `hello`, then asks one thing at a time. `watch` turns the connection into a stream of views.
-
-HTTP and WebSocket were not used. Both apps can frame length-prefixed JSON over their platform TLS sockets, and the service needs no server library.
-
-## Trust
-
-- The computer holds one self-signed certificate, made with `rcgen` and kept in `phone/` under the state directory with mode 0600. Its identity is the SHA-256 of the certificate's SubjectPublicKeyInfo, not its name or dates.
-- The connection is TLS 1.3 only, with `rustls` and its `aws-lc-rs` provider, which the workspace already builds. The phone trusts exactly the pinned public key.
-- The phone presents its own self-signed certificate. The handshake proves it holds the key, and the computer knows the phone by the SHA-256 of that public key.
-- On a tailnet the computer also records the phone's node ID from `whois` when it joins, as [ADR 0002](0002-tailscale-transport.md) does for devices. A later connection from another node is refused. A connection that `whois` cannot name, as on a LAN, rests on the client key.
-
-The same pinned TLS runs on a tailnet and on a LAN, so each app has one transport.
+The coordinator and the [Unix companion](../mobile.md#pair-with-a-computer) share the [native transport](../../crates/mobile/src/transport.rs). The coordinator uses its own durable state and service queue. The companion remains a separate human-operated conversation for testing and local use. Neither app needs a protocol adapter.
 
 ## Joining
 
-`InvitePhone` on the local socket returns `orbist://join?v=1&pin=…&code=…&addr=…`. A QR code and a pasted link carry that same text. The code is 16 random bytes, stored hashed, used once and dead after ten minutes. A wrong pin ends the connection before the phone sends the code.
+The coordinator listens on the first local invitation, at startup with paired phones, or on an explicit `--phone-listen ADDRESS`. It announces `_orbist._tcp.local.` with the version and a short public key hint. Discovery supplies addresses only.
 
-An address found nearby or typed by hand is only a place to try. It never supplies a pin, so joining still needs the link.
+`InvitePhone` returns a QR-ready `orbist://join?as=view&at=HOST:PORT&key=PIN&code=CODE` link with up to eight comma-separated alternatives in `also`. The native clients reject routed `via` invitations for this flow. The pin and 32 random code bytes each encode to 43 base64url characters without padding. The coordinator stores a digest and a ten-minute expiry. Pairing consumes the invitation and records the phone in one commit. Revoke invalidates outstanding invitations.
 
-While the phone listener is open the computer announces `_orbist-phone._tcp.local.` over mDNS with `v` and `id`, the first 16 characters of its pin. `id` only lets a phone tell which announcement belongs to its link; the phone still checks the whole pin. The announcement carries no computer name, account or code. The listener opens at the first invite and stays open while a phone is paired. Revoke ends every unused invite.
+Both ends prove possession of a P-256 key over TLS 1.3. The phone checks the SHA-256 digest of the computer’s DER SubjectPublicKeyInfo before sending the code. The computer uses the same calculation for the phone. The native host persists its private key at `phone/home-p256.key` with mode 0600 on Unix. Earlier P-384 files stay in place. Joining the native host requires its own invitation.
 
-`RemovePhone` or the phone's `leave` forgets it. An open connection is refused at its next request.
+1. The phone probes HTTPS `GET /connection` and receives 426 without a WebSocket upgrade.
+2. It sends `POST /pair` with `kind` set to `view`, the code, name and system (`ios` or `android`). A 201 response carries `kind` and the computer pin in `deviceId`. Both requests can share a connection.
+3. A paired phone upgrades `/connection` to WebSocket. Its JSON hello has `t` set to `hello`, `as` set to `view`, its paired system and `protocolVersion` set to `16.0.0`. The welcome requests a reload. Calls use `invoke` with numeric `id`, `channel` and `args`. Results echo the ID. The host pushes updated cards and tasks.
 
-## What a phone may do
+On a tailnet the coordinator records the joining node ID from `whois` and rejects another known node. A LAN connection without a node identity still needs the paired private key. The coordinator checks the current grant on upgrade, invocation and delivery. `RemovePhone` and `leave` revoke access, including open sessions.
 
-A phone has `Role::Phone`, which has view access. It reads cards, tasks, activity, the project filter and home-move progress. It makes only the Phase 1 changes: answer, decide, message with photos, steer, stop and continue. Each becomes the matching local request, so it passes the same checks, and each carries a key that the service stores in the same transaction as the change ([ADR 0006](0006-headless-local-api.md)). Keys are scoped by phone. A replay answers `done` without repeating the change.
+## Access and writes
 
-`stop` kills the running agent process. `steer` writes to the task's durable inbox. A message holds at most eight JPEG or PNG photos of 4 MiB, which are saved under `phone/photos` and named in the message.
+The native welcome uses `access: full` to enable the composer. The [coordinator allowlist](../../crates/headless/src/phone/channels.rs) limits every handset to `Role::Phone` view data and fixed actions. A phone can inspect projects, tasks, activity, cards and move progress, send a message, answer a question, record a decision, steer, interrupt or continue a task, and manage its own push registration. Unknown channels fail closed. A phone cannot submit arbitrary local requests, manage workers or install updates.
 
-## Versions
+The coordinator validates all photos before saving any under `phone/photos`. A message may include eight JPEG or PNG images of at most 4 MiB each. The keyed local request and engine ask receipt both include the paired phone’s pin. [ADR 0006](0006-headless-local-api.md) describes the transaction and receipt retention. Explicit message keys and card submission IDs survive reconnect. For requests without a durable key the host scopes the invoke ID to the socket. A fresh session can reuse numbers, so a newly composed identical message counts as a new action.
 
-The phone wire has its own version, now 1. The computer accepts the versions in `PHONE_WINDOW` and answers `update` to any other. It is separate from the fleet wire, whose window is for computers.
-
-The fixtures under `fixtures/phone/v1` are generated from the Rust types. A test fails when they drift. The Kotlin and Swift kits still need to replay them and open the sealed examples with the key beside each. The [native apps](../mobile.md) currently pair with the separate Rust companion.
+The [process test](../../crates/headless/tests/phone.rs) exercises the native join, access checks, read, write, replay and removal. The [drift gate](../../crates/headless/src/phone/fixtures.rs) consumes the kits’ shared [home, task and push fixtures](../../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures). See [I07](../acceptance.md) for outstanding device journeys.
 
 ## Card pushes
 

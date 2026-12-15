@@ -6134,10 +6134,12 @@ dependencies = [
 name = "orbist-headless"
 version = "0.1.0"
 dependencies = [
+ "anyhow",
  "aws-lc-rs",
  "base64 0.22.1",
  "clap",
  "flate2",
+ "futures-util",
  "getrandom 0.4.4",
  "if-addrs",
  "interprocess",
@@ -6146,6 +6148,7 @@ dependencies = [
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",
+ "orbist-mobile",
  "orbist-net",
  "orbist-protocol",
  "orbist-store",
@@ -6161,6 +6164,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-rustls",
+ "tokio-tungstenite",
  "ureq",
  "widestring",
 ]

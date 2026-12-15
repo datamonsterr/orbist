@@ -1,3 +1,4 @@
+mod channels;
 #[cfg(test)]
 mod fixtures;
 mod listen;
@@ -23,9 +24,9 @@ use base64::{
 };
 use orbist_fleet::{Coordinator, HomeMove, ReplicaError};
 use orbist_protocol::{
-    Capture, Command, LocalReply, LocalRequest, LocalView, PHONE_VERSION, PHONE_WINDOW, PhoneMove,
-    PhoneProject, PhoneRefusal, PhoneReply, PhoneRequest, PhoneSystem, PhoneTask, PhoneView, Photo,
-    PushRegistration, RequestId,
+    Capture, Command, LocalReply, LocalRequest, LocalView, PhoneMove, PhoneProject, PhoneRefusal,
+    PhoneReply, PhoneRequest, PhoneSystem, PhoneTask, PhoneView, Photo, PushRegistration,
+    RequestId,
 };
 use orbist_store::{Change, Record, Scope};
 use serde::{Deserialize, Serialize};
@@ -48,6 +49,8 @@ const PHOTO_BYTES: usize = 4 << 20;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Phone {
     pub pin: String,
+    #[serde(default)]
+    pub grant: String,
     pub name: String,
     pub system: PhoneSystem,
     pub node: Option<String>,
@@ -234,7 +237,7 @@ pub(crate) fn invite(home: &mut Coordinator, door: &Door) -> Result<(String, u64
     if door.advertised.is_empty() {
         return Err("this computer has no address a phone can reach".to_owned());
     }
-    let mut code = [0; 16];
+    let mut code = [0; 32];
     SystemRandom::new()
         .fill(&mut code)
         .map_err(|_| "no random numbers".to_owned())?;
@@ -242,15 +245,7 @@ pub(crate) fn invite(home: &mut Coordinator, door: &Door) -> Result<(String, u64
     let expires = now().saturating_add(INVITE_LIFETIME);
     let change = put(format!("{INVITES}{}", hashed(&code)), &Invite { expires })?;
     commit(home, &[change])?;
-    let mut link = format!(
-        "orbist://join?v={PHONE_VERSION}&pin={}&code={code}",
-        door.pin
-    );
-    link.extend(
-        door.advertised
-            .iter()
-            .map(|address| format!("&addr={address}")),
-    );
+    let link = orbist_mobile::join_link(&door.advertised, &door.pin, &code);
     Ok((link, expires))
 }
 
@@ -281,84 +276,28 @@ fn request_refused(reason: &(impl ToString + ?Sized)) -> PhoneReply {
     refusal(PhoneRefusal::Request, reason)
 }
 
-fn welcome(home: &Coordinator) -> PhoneReply {
-    PhoneReply::Welcome {
-        version: PHONE_VERSION,
-        computer: home.identity().device_name.clone(),
-    }
-}
-
-fn outdated(version: u16) -> Option<PhoneReply> {
-    (!PHONE_WINDOW.contains(&version)).then(|| {
-        refusal(
-            PhoneRefusal::Update,
-            &format!(
-                "this computer speaks phone versions {} to {}",
-                PHONE_WINDOW.start(),
-                PHONE_WINDOW.end()
-            ),
-        )
-    })
-}
-
-pub(crate) fn greet(
+fn join(
     home: &mut Coordinator,
-    pin: &str,
-    node: Option<&str>,
-    first: &PhoneRequest,
-) -> PhoneReply {
-    match first {
-        PhoneRequest::Hello { version } => {
-            if let Some(refused) = outdated(*version) {
-                return refused;
-            }
-            match phone(home, pin) {
-                Ok(Some(known)) => {
-                    if known
-                        .node
-                        .zip(node)
-                        .is_some_and(|(held, seen)| held != seen)
-                    {
-                        return refusal(PhoneRefusal::Unpaired, "another tailnet device");
-                    }
-                    welcome(home)
-                }
-                Ok(None) => refusal(PhoneRefusal::Unpaired, "this phone has not joined"),
-                Err(error) => request_refused(&error),
-            }
-        }
-        PhoneRequest::Join {
-            version,
-            code,
-            name,
-            system,
-        } => {
-            if let Some(refused) = outdated(*version) {
-                return refused;
-            }
-            let joined = Phone {
-                pin: pin.to_owned(),
-                name: name.chars().take(64).collect(),
-                system: *system,
-                node: node.map(ToOwned::to_owned),
-                push: None,
-            };
-            join(home, code, &joined)
-        }
-        _ => request_refused("say hello first"),
-    }
-}
-
-fn join(home: &mut Coordinator, code: &str, joined: &Phone) -> PhoneReply {
+    code: &str,
+    joined: &Phone,
+    again: bool,
+) -> Result<(), &'static str> {
     let key = format!("{INVITES}{}", hashed(code));
-    match held::<Invite>(home, &key) {
-        Ok(Some(invite)) if invite.expires >= now() => {}
-        Ok(_) => return refusal(PhoneRefusal::Invite, "this code is used or has expired"),
-        Err(error) => return request_refused(&error),
+    let invite = held::<Invite>(home, &key)
+        .map_err(|_| "unavailable")?
+        .ok_or("unknown")?;
+    if invite.expires <= now() {
+        return Err("expired");
     }
-    let saved = put(format!("{DEVICES}{}", joined.pin), joined)
-        .and_then(|device| commit(home, &[drop_key(key), device]));
-    saved.map_or_else(|error| request_refused(&error), |()| welcome(home))
+    if !again
+        && phone(home, &joined.pin)
+            .map_err(|_| "unavailable")?
+            .is_some()
+    {
+        return Err("paired");
+    }
+    let device = put(format!("{DEVICES}{}", joined.pin), joined).map_err(|_| "unavailable")?;
+    commit(home, &[drop_key(key), device]).map_err(|_| "unavailable")
 }
 
 pub(crate) fn view_of(
@@ -398,6 +337,11 @@ fn narrowed(view: LocalView, moves: Vec<PhoneMove>, project: Option<&str>) -> Ph
             mate.crew.iter().map(|crew| PhoneTask {
                 task: crew.task.clone(),
                 project: mate.id.clone(),
+                started: view
+                    .runs
+                    .iter()
+                    .find(|run| run.task == crew.task)
+                    .map_or(0, |run| run.started.saturating_mul(1000)),
                 title: crew.title.clone(),
                 status: crew.status,
                 note: crew.note.clone(),
@@ -437,8 +381,7 @@ fn pictures(directory: &Path, photos: &[Photo]) -> Result<Vec<String>, String> {
     }
     let folder =
         std::path::absolute(directory.join("phone/photos")).map_err(|error| error.to_string())?;
-    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
-    photos
+    let validated = photos
         .iter()
         .map(|photo| {
             let bytes = STANDARD
@@ -454,6 +397,13 @@ fn pictures(directory: &Path, photos: &[Photo]) -> Result<Vec<String>, String> {
             }
             let name = URL_SAFE_NO_PAD.encode(Sha256::digest(&bytes));
             let path = folder.join(format!("{name}.{kind}"));
+            Ok((path, bytes))
+        })
+        .collect::<Result<Vec<_>, String>>()?;
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    validated
+        .into_iter()
+        .map(|(path, bytes)| {
             write_photo(&path, &bytes).map_err(|error| error.to_string())?;
             Ok(path.display().to_string())
         })
@@ -466,7 +416,11 @@ fn write_photo(path: &Path, bytes: &[u8]) -> io::Result<()> {
     fs::rename(next, path)
 }
 
-fn write_of(directory: &Path, request: PhoneRequest) -> Result<(String, LocalRequest), PhoneReply> {
+fn write_of(
+    directory: &Path,
+    pin: &str,
+    request: PhoneRequest,
+) -> Result<(String, LocalRequest), PhoneReply> {
     Ok(match request {
         PhoneRequest::Answer {
             key,
@@ -505,7 +459,7 @@ fn write_of(directory: &Path, request: PhoneRequest) -> Result<(String, LocalReq
                 text = format!("{text}\n\nPhotos from the phone:\n{}", paths.join("\n"));
             }
             let command = Command::Ask {
-                request: RequestId(format!("phone-{key}")),
+                request: RequestId(format!("phone-{pin}-{key}")),
                 target,
                 capture: Capture::Typed(text),
             };
@@ -530,12 +484,10 @@ pub(crate) fn serve(
         Err(error) => return request_refused(&error),
     };
     match request {
-        PhoneRequest::View { project } | PhoneRequest::Watch { project } => {
-            view_of(home, project.as_deref()).map_or_else(
-                |error| request_refused(&error),
-                |view| PhoneReply::View(Box::new(view)),
-            )
-        }
+        PhoneRequest::View { project } => view_of(home, project.as_deref()).map_or_else(
+            |error| request_refused(&error),
+            |view| PhoneReply::View(Box::new(view)),
+        ),
         PhoneRequest::Push { registration } => {
             if let Some(registration) = &registration
                 && let Err(reason) = push::check(registration)
@@ -553,7 +505,7 @@ pub(crate) fn serve(
             remove(home, pin).map_or_else(|error| request_refused(&error), |()| PhoneReply::Done)
         }
         request => {
-            let (key, request) = match write_of(service.directory(), request) {
+            let (key, request) = match write_of(service.directory(), pin, request) {
                 Ok(write) => write,
                 Err(refused) => return refused,
             };

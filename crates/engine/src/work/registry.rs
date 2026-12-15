@@ -5,7 +5,7 @@ use std::{
 
 use orbist_domain::projects::{GitSelection, GitTarget, ProjectId, RepositoryId};
 use orbist_fleet::{Coordinator, ReplicaError};
-use orbist_protocol::Refusal;
+use orbist_protocol::{NodeKey, Refusal};
 use serde::{Deserialize, Serialize};
 
 use crate::journal;
@@ -118,6 +118,18 @@ pub fn register(
 pub fn local_folder(home: &Coordinator, project: ProjectId) -> Result<bool, ReplicaError> {
     let registration: Option<Registration> = journal::get(home, &key(project.0))?;
     Ok(registration.is_some_and(|r| r.repositories.is_empty()))
+}
+
+pub(crate) fn folder_elsewhere(
+    home: &Coordinator,
+    project: ProjectId,
+    worker: &NodeKey,
+) -> Result<bool, ReplicaError> {
+    let registration: Option<Registration> = journal::get(home, &key(project.0))?;
+    Ok(registration.is_some_and(|r| {
+        r.repositories.is_empty()
+            && r.folder_owner.as_ref().unwrap_or(&home.identity().node_key) != worker
+    }))
 }
 
 pub(crate) fn owns_folder(

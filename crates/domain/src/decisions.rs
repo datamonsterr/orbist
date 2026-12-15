@@ -94,7 +94,7 @@ mod tests {
         let order = decision_order(&cards, |task| task == "visible");
         assert_eq!(order, ["urgent", "normal"]);
         assert_eq!(select(&order, Some("hidden"), Next), Some("urgent"));
-        assert!(decision_order(&cards, |_| false).is_empty());
+        assert_eq!(decision_order(&cards, |_| false), Vec::<&str>::new());
     }
 
     #[test]

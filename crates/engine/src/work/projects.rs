@@ -199,17 +199,19 @@ fn hold_reason(
             .copied()
             .unwrap_or_default()
     });
-    Ok(if super::local_folder(home, dispatch.project)? {
-        Some(Hold::LocalFolder)
-    } else if project.blocked.is_some() {
-        Some(Hold::Revoked)
-    } else if briefed.is_some_and(|revision| revision != project.revision) {
-        Some(Hold::Retargeted)
-    } else if capabilities.contains(PROJECT_GRANTS) {
-        None
-    } else {
-        Some(Hold::Unsupported)
-    })
+    Ok(
+        if super::registry::folder_elsewhere(home, dispatch.project, dispatch.worker)? {
+            Some(Hold::LocalFolder)
+        } else if project.blocked.is_some() {
+            Some(Hold::Revoked)
+        } else if briefed.is_some_and(|revision| revision != project.revision) {
+            Some(Hold::Retargeted)
+        } else if capabilities.contains(PROJECT_GRANTS) {
+            None
+        } else {
+            Some(Hold::Unsupported)
+        },
+    )
 }
 
 pub fn dispatch_task(

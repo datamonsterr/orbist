@@ -188,7 +188,7 @@ fn proposal_row(p: &Proposal, cx: &mut Context<Shell>) -> AnyElement {
                 tr!("Emergency revoke"),
                 Action::EmergencyRevoke {
                     worker: worker.clone(),
-                    reason: "Emergency revoke from Devices".to_owned(),
+                    reason: tr!("Emergency revoke from Devices").to_string(),
                 },
                 cx,
             ));

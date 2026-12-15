@@ -139,6 +139,25 @@ impl State {
         }
         Ok(())
     }
+    fn preflight(&mut self, t: &Self, p: &MovePlan, access: &Access) -> Result<(), Reason> {
+        if t.writable || t.epoch >= p.epoch || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
+        {
+            return Err(Reason::Locked);
+        }
+        let bytes = self
+            .log
+            .iter()
+            .chain(&self.buffer)
+            .map(|c| c.sealed.len() as u64)
+            .sum::<u64>();
+        if bytes > access.capacity {
+            return Err(Reason::Full(Resource::Storage));
+        }
+        if self.journal.as_ref().is_none_or(|j| j.plan != *p) {
+            self.begin(p)?;
+        }
+        Ok(())
+    }
     fn begin(&mut self, p: &MovePlan) -> Result<(), Reason> {
         if !self.can_move() || p.base > self.log.len() as u64 {
             return Err(Reason::Locked);
@@ -288,6 +307,13 @@ impl Store {
         }
         Ok(p)
     }
+    pub fn receipt(&self, p: &MovePlan) -> Result<Option<Phase>, Reason> {
+        let state = self.load()?;
+        if state.activated == Some(*p) {
+            return Ok(Some(Phase::Active));
+        }
+        Ok(state.journal.filter(|j| j.plan == *p).map(|j| j.phase))
+    }
     pub fn advance(
         &self,
         target: &Self,
@@ -310,26 +336,12 @@ impl Store {
                 .is_some_and(|j| j.plan == *p && matches!(j.phase, Phase::Fenced | Phase::Active))
         {
             s.journal.as_mut().ok_or(Reason::Stale)?.phase = Phase::Active;
+            s.buffer.clear();
             Self::save(&source_tx, &s)?;
             source_tx.commit()?;
             return Ok(Phase::Active);
         }
-        if t.writable || t.epoch >= p.epoch || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
-        {
-            return Err(Reason::Locked);
-        }
-        let bytes = s
-            .log
-            .iter()
-            .chain(&s.buffer)
-            .map(|c| c.sealed.len() as u64)
-            .sum::<u64>();
-        if bytes > access.capacity {
-            return Err(Reason::Full(Resource::Storage));
-        }
-        if s.journal.as_ref().is_none_or(|j| j.plan != *p) {
-            s.begin(p)?;
-        }
+        s.preflight(&t, p, access)?;
         let journal = s.journal.as_mut().ok_or(Reason::Stale)?;
         let phase = match journal.phase {
             Phase::Preflight => {

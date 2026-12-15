@@ -271,6 +271,8 @@ fn uncertain_cutover() -> Test {
     drop((p.source, p.target));
     let a = Store::open(&p.dir.path().join("a"), p.plan.from, id(1))?;
     let b = Store::open(&p.dir.path().join("b"), p.plan.to, id(1))?;
+    assert_eq!(a.receipt(&p.plan)?, Some(Phase::Fenced));
+    assert_eq!(b.receipt(&p.plan)?, Some(Phase::Active));
     b.write(2, id(3), b"accepted")?;
     assert_eq!(
         a.advance(&b, &p.plan, &p.plan, &Access::default(), &mut Direct)?,

@@ -62,12 +62,22 @@ pub struct Receipt {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Transfer {
+    Probe {
+        id: String,
+        profile: Profile,
+    },
+    Have {
+        id: String,
+        commits: Vec<String>,
+    },
     Export {
         id: String,
         source: AttemptRef,
+        commits: Vec<String>,
     },
     Manifest {
         manifest: Box<HandoffManifest>,
+        changes: Vec<String>,
     },
     Fetch {
         id: String,

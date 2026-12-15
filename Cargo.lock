@@ -6222,6 +6222,7 @@ dependencies = [
  "rcgen",
  "rmcp",
  "russh",
+ "rustix",
  "rustls",
  "serde",
  "serde_json",

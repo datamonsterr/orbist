@@ -351,13 +351,12 @@ pub async fn relay(
     .await;
     if result.is_err() {
         #[cfg(unix)]
-        if let Some(pid) = child.id() {
-            let _group = std::process::Command::new("/bin/kill")
-                .args(["-KILL", "--", &format!("-{pid}")])
-                .env_clear()
-                .stdin(Stdio::null())
-                .stderr(Stdio::null())
-                .status();
+        if let Some(pid) = child
+            .id()
+            .and_then(|id| i32::try_from(id).ok())
+            .and_then(rustix::process::Pid::from_raw)
+        {
+            let _group = rustix::process::kill_process_group(pid, rustix::process::Signal::KILL);
         }
         let _reaped = child.kill().await;
     }

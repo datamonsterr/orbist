@@ -11,6 +11,62 @@ pub struct Conflict {
     pub theirs: Option<Value>,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Side {
+    Ours,
+    Theirs,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Choice {
+    pub category: Category,
+    pub field: String,
+    pub side: Side,
+}
+
+pub(super) fn settle(
+    snapshot: &mut Snapshot,
+    conflicts: &[Conflict],
+    picks: &[Choice],
+) -> Result<(), orbist_cloud::Reason> {
+    let matches = |p: &Choice, c: &Conflict| p.category == c.category && p.field == c.field;
+    if picks
+        .iter()
+        .any(|p| !conflicts.iter().any(|c| matches(p, c)))
+    {
+        return Err(orbist_cloud::Reason::Conflict);
+    }
+    for conflict in conflicts {
+        let pick = picks
+            .iter()
+            .find(|p| matches(p, conflict))
+            .ok_or(orbist_cloud::Reason::Conflict)?;
+        let chosen = match pick.side {
+            Side::Ours => &conflict.ours,
+            Side::Theirs => &conflict.theirs,
+        };
+        if conflict.field.is_empty() {
+            snapshot.retain(|(category, _)| *category != conflict.category);
+            if let Some(value) = chosen {
+                snapshot.push((conflict.category, value.clone()));
+            }
+        } else if let Some((_, Value::Object(map))) = snapshot
+            .iter_mut()
+            .find(|(category, _)| *category == conflict.category)
+        {
+            match chosen {
+                Some(value) => {
+                    map.insert(conflict.field.clone(), value.clone());
+                }
+                None => {
+                    map.remove(&conflict.field);
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
 #[derive(Debug, PartialEq)]
 pub struct Merged {
     pub snapshot: Snapshot,

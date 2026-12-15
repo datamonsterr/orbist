@@ -408,6 +408,41 @@ impl Sync {
         base: Option<&[u8]>,
         theirs: (Id, &[u8]),
     ) -> Result<Vec<Conflict>, Reason> {
+        self.rebase_with(keys, proof, base, theirs, None)
+    }
+
+    pub fn resolve(
+        &mut self,
+        keys: &Custody,
+        proof: &PrivateKey,
+        base: Option<&[u8]>,
+        theirs: (Id, &[u8]),
+        picks: &[Choice],
+    ) -> Result<(), Reason> {
+        match self.rebase_with(keys, proof, base, theirs, Some(picks))? {
+            held if held.is_empty() => Ok(()),
+            _ => Err(Reason::Conflict),
+        }
+    }
+
+    #[must_use]
+    pub fn base(&self) -> u64 {
+        self.base_revision()
+    }
+
+    #[must_use]
+    pub fn base_copy(&self) -> Option<Id> {
+        self.receipt
+    }
+
+    fn rebase_with(
+        &mut self,
+        keys: &Custody,
+        proof: &PrivateKey,
+        base: Option<&[u8]>,
+        theirs: (Id, &[u8]),
+        picks: Option<&[Choice]>,
+    ) -> Result<Vec<Conflict>, Reason> {
         let pin = keys.pin();
         let pending = self.pending.as_ref().ok_or(Reason::Invalid)?;
         let remote = pin.revision(theirs.1)?;
@@ -419,7 +454,11 @@ impl Sync {
             serde_json::from_slice(&pin.open(proof, revision, bytes)?).map_err(|_| Reason::Corrupt)
         };
         let common = base.map(decode).transpose()?.unwrap_or_default();
-        let merged = merge(&common, &decode(&pending.sealed)?, &decode(theirs.1)?);
+        let mut merged = merge(&common, &decode(&pending.sealed)?, &decode(theirs.1)?);
+        if let Some(picks) = picks {
+            settle(&mut merged.snapshot, &merged.conflicts, picks)?;
+            merged.conflicts.clear();
+        }
         if !merged.conflicts.is_empty() {
             self.stalled = Some(Reason::Conflict);
             self.conflicts = merged

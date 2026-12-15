@@ -1228,6 +1228,9 @@ impl Shell {
                 }
             }
         }
+        if let Intent::CopyInvite(link) = intent {
+            cx.write_to_clipboard(gpui::ClipboardItem::new_string(link.clone()));
+        }
         if let Intent::Login { mode, account } = intent {
             self.choose_login(mode, account.as_deref(), window, cx);
             return;

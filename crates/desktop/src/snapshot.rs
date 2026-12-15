@@ -136,6 +136,15 @@ fn state(name: &str) -> anyhow::Result<State> {
             ..open(Overlay::Settings)
         });
     }
+    if name == "settings-devices-invite" {
+        return Ok(State {
+            tab: Some(SettingsTab::Devices),
+            prepare: Some(|shell, window, cx| {
+                shell.run_setting(&Intent::InvitePhone, window, cx);
+            }),
+            ..open(Overlay::Settings)
+        });
+    }
     if let Some(tab) = settings_tab(name) {
         return Ok(State {
             tab: Some(tab),

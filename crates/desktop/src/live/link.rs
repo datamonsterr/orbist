@@ -1,4 +1,5 @@
 use std::{
+    time::{SystemTime, UNIX_EPOCH},
     io::{self, Read, Write},
     os::unix::net::UnixStream,
     path::{Path, PathBuf},
@@ -57,6 +58,8 @@ pub(super) struct Mirror {
     pub fallback: Option<String>,
     pub failures: Vec<Failure>,
     pub version: u64,
+    pub invite: Option<(String, u64)>,
+    minutes: Option<u64>,
 }
 
 fn held(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
@@ -104,6 +107,21 @@ fn kept(records: &[(Scope, Vec<Record>)]) -> Vec<&Record> {
         .flat_map(|(_, records)| records)
         .filter(|record| !record.key.starts_with("view/") && !record.key.starts_with("draft/"))
         .collect()
+}
+
+pub(super) fn minutes_left(expires: u64) -> Option<u64> {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .ok()
+        .and_then(|since| u64::try_from(since.as_millis()).ok())?;
+    Some(expires.saturating_sub(now).div_ceil(60_000)).filter(|minutes| *minutes > 0)
+}
+
+fn invited(reply: &serde_json::Value) -> Option<(String, u64)> {
+    Some((
+        reply["link"].as_str()?.to_owned(),
+        reply["expires"].as_u64()?,
+    ))
 }
 
 fn queue(outbox: &Mutex<Outbox>) -> MutexGuard<'_, Outbox> {
@@ -165,6 +183,12 @@ impl Worker {
             let mut given_up = false;
             let error = match call(&socket, &next.sent()) {
                 Ok(LocalReply::Refused { reason }) => Some(reason),
+                Ok(LocalReply::Output(output)) if next.request == LocalRequest::InvitePhone => {
+                    let mut mirror = held(&self.mirror);
+                    mirror.invite = invited(&output);
+                    mirror.version += 1;
+                    None
+                }
                 Ok(_) => None,
                 Err(error) => {
                     self.tries += 1;
@@ -278,6 +302,14 @@ impl Worker {
         let changed = mirror.state != State::Connected
             || drawn(mirror.view.as_ref()) != drawn(Some(&view))
             || kept(&mirror.records) != kept(&records);
+        let minutes = mirror
+            .invite
+            .as_ref()
+            .and_then(|(_, expires)| minutes_left(*expires));
+        if mirror.minutes != minutes {
+            mirror.minutes = minutes;
+            mirror.version += 1;
+        }
         mirror.state = State::Connected;
         mirror.view = Some(*view);
         mirror.records = records;

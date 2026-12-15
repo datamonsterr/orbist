@@ -8,6 +8,7 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
     Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    PhoneInvite,
     IntelligenceBoard, IntelligenceSource, Level, Mate, ModelBoard, ModelSlot, ModelSource,
     ModelSpend, ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings,
     ProjectSource, REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret,
@@ -153,7 +154,7 @@ fn devices() -> DeviceBoard {
             pair("office-nuc.tail.ts.net", "added 2w ago"),
         ],
         tailscale: Some("100.64.0.3".to_owned()),
-        phone_link: "orbist://pair?code=fixture-4m30s".to_owned(),
+        invite: None,
     }
 }
 
@@ -658,6 +659,18 @@ impl ProjectSource for FixtureSettings {
 }
 
 impl DeviceSource for FixtureSettings {
+    fn invite_phone(&self) {
+        self.devices.borrow_mut().invite = Some(PhoneInvite {
+            link: "orbist://join?v=1&pin=fixture-pin&code=fixture-code&addr=100.64.0.1:47624"
+                .to_owned(),
+            minutes_left: Some(10),
+        });
+    }
+
+    fn revoke_invites(&self) {
+        self.devices.borrow_mut().invite = None;
+    }
+
     fn devices(&self) -> DeviceBoard {
         self.devices.borrow().clone()
     }

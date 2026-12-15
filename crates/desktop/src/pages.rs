@@ -74,6 +74,9 @@ pub enum Intent {
     Autonomy(usize, usize),
     Preset(Workload),
     Discover,
+    InvitePhone,
+    RevokeInvites,
+    CopyInvite(String),
     Choose(Profile),
     Authorize,
     CancelPairing,
@@ -380,6 +383,8 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         Intent::Autonomy(project, autonomy) => sources.set_autonomy(*project, *autonomy),
         Intent::Preset(preset) => sources.set_preset(*preset),
         Intent::Discover => sources.set_enrollment(Some(Enrollment::default())),
+        Intent::InvitePhone => sources.invite_phone(),
+        Intent::RevokeInvites => sources.revoke_invites(),
         Intent::Choose(profile) => pairing(sources, |enrollment| enrollment.request(*profile)),
         Intent::Authorize => pairing(sources, Enrollment::authorize),
         Intent::CancelPairing => pairing(sources, Enrollment::cancel),
@@ -446,6 +451,7 @@ pub fn apply(intent: &Intent, sources: &dyn SettingsSources, state: &mut PageSta
         | Intent::SaveRule(_)
         | Intent::TurnOn(_)
         | Intent::CopySecret(_)
+        | Intent::CopyInvite(_)
         | Intent::SaveSecret => {}
     }
     Effect::None

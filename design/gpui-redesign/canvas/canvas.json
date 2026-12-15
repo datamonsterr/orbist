@@ -393,6 +393,15 @@
    "page": "settings",
    "is_interactive": true
   },
+  "Set-Devices-Invite.dc.html": {
+   "x": 4080,
+   "y": 5920,
+   "w": 1280,
+   "h": 1580,
+   "title": "Settings — Devices, phone invite",
+   "page": "settings",
+   "is_interactive": true
+  },
   "Set-Usage.dc.html": {
    "x": 5440,
    "y": 4240,
@@ -462,6 +471,7 @@
   "Set-Integrations.dc.html",
   "Set-Secrets.dc.html",
   "Set-Devices.dc.html",
+  "Set-Devices-Invite.dc.html",
   "Set-Usage.dc.html",
   "Set-Observe.dc.html",
   "Brand.dc.html"

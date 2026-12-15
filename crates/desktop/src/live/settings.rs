@@ -5,10 +5,12 @@ use orbist_engine::desktop;
 use orbist_engine::execution::{self, Allowance, Harness, Model};
 use orbist_engine::work;
 use orbist_fleet::Liveness;
-use orbist_protocol::{AccountAction, LocalRequest, ProjectEdit, RuleEdit};
+use orbist_protocol::{AccountAction, LocalRequest, PhoneSystem, ProjectEdit, RuleEdit};
+use orbist_store::{Record, Scope};
+use serde::Deserialize;
 use secrecy::SecretString;
 
-use super::Home;
+use super::{Home, link};
 use crate::card::{Fact, fact};
 use crate::flows::{
     Build, Configuration, Download, Enrollment, Placement, Project, Voice, Workload,
@@ -16,6 +18,7 @@ use crate::flows::{
 use crate::sources::{
     Account, AccountChange, Action, Amount, Appearance, AppearanceSource, AutomationSource, Call,
     Day, Device, DeviceAction, DeviceBoard, DeviceSource, Identity, Integration, IntegrationSource,
+    PhoneInvite,
     IntelligenceBoard, IntelligenceSource, Level, ModelBoard, ModelSlot, ModelSource, ModelSpend,
     ObserveSource, PanelEntry, PanelSource, Process, ProjectChange, ProjectSettings, ProjectSource,
     REASONING, Rule, RuleChoice, RuleDraft, Runbook, RunbookSource, Secret, SecretBoard,
@@ -375,7 +378,62 @@ fn device(name: String, role: String, status: &str) -> Device {
     }
 }
 
+#[derive(Deserialize)]
+struct Paired {
+    pin: String,
+    name: String,
+    system: PhoneSystem,
+}
+
+impl Home {
+    fn engine_records(&self) -> Vec<Record> {
+        report(
+            self.coordinator().records(Scope::Engine),
+            "list the phones",
+        )
+    }
+
+    fn paired_phones(&self) -> Vec<(String, Paired)> {
+        let mut named: Vec<(String, Paired)> = Vec::new();
+        for record in self.engine_records() {
+            if !record.key.starts_with("phone/device/") {
+                continue;
+            }
+            let Ok(phone) = serde_json::from_value::<Paired>(record.value) else {
+                continue;
+            };
+            let label = if named.iter().any(|(label, _)| *label == phone.name) {
+                let short: String = phone.pin.chars().take(6).collect();
+                format!("{} · {short}", phone.name)
+            } else {
+                phone.name.clone()
+            };
+            named.push((label, phone));
+        }
+        named
+    }
+
+    fn invitation(&self) -> Option<PhoneInvite> {
+        let (link, expires) = self.link.mirror().invite.clone()?;
+        self.engine_records()
+            .iter()
+            .any(|record| record.key.starts_with("phone/invite/"))
+            .then(|| PhoneInvite {
+                link,
+                minutes_left: link::minutes_left(expires),
+            })
+    }
+}
+
 impl DeviceSource for Home {
+    fn invite_phone(&self) {
+        report(self.send(&LocalRequest::InvitePhone), "invite a phone");
+    }
+
+    fn revoke_invites(&self) {
+        report(self.send(&LocalRequest::RevokeInvites), "revoke the invite");
+    }
+
     fn devices(&self) -> DeviceBoard {
         let members = report(desktop::members(&self.coordinator()), "list the computers");
         let mut devices = vec![device(
@@ -392,6 +450,16 @@ impl DeviceSource for Home {
             Device {
                 phone: member.status.role == orbist_protocol::Role::Phone,
                 ..device(member.node.0, format!("{:?}", member.status.role), status)
+            }
+        }));
+        devices.extend(self.paired_phones().into_iter().map(|(label, phone)| {
+            let system = match phone.system {
+                PhoneSystem::Ios => "iPhone",
+                PhoneSystem::Android => "Android",
+            };
+            Device {
+                phone: true,
+                ..device(label, tr!("Phone").to_owned(), system)
             }
         }));
         DeviceBoard {
@@ -416,7 +484,7 @@ impl DeviceSource for Home {
             update: None,
             connections: Vec::new(),
             tailscale: None,
-            phone_link: String::new(),
+            invite: self.invitation(),
         }
     }
 
@@ -425,14 +493,20 @@ impl DeviceSource for Home {
     fn retry_move(&self) {}
 
     fn device_action(&self, name: &str, action: DeviceAction) {
-        if action == DeviceAction::Remove {
-            report(
-                self.send(&LocalRequest::Revoke {
-                    node: name.to_owned(),
-                }),
-                "remove the computer",
-            );
+        if action != DeviceAction::Remove {
+            return;
         }
+        let phone = self
+            .paired_phones()
+            .into_iter()
+            .find(|(label, _)| label == name);
+        let request = match phone {
+            Some((_, phone)) => LocalRequest::RemovePhone { device: phone.pin },
+            None => LocalRequest::Revoke {
+                node: name.to_owned(),
+            },
+        };
+        report(self.send(&request), "remove the device");
     }
 
     fn end_connection(&self, _address: &str) {}

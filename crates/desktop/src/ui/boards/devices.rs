@@ -1,7 +1,8 @@
 use std::f32::consts::{PI, TAU};
 
 use gpui::{
-    AnyElement, Context, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
+    AnyElement, Context, Div, Hsla, IntoElement, ParentElement, Pixels, Point, Role, SharedString,
+    Stateful,
     Styled, Window, canvas, div, prelude::FluentBuilder, px,
 };
 use qrcodegen::{QrCode, QrCodeEcc};
@@ -12,7 +13,7 @@ use super::super::draw::Brush;
 use super::{Head, act, card, divided, item, outline, popup, row, section, segmented, titled};
 use crate::flows::{Constraint, Enrollment, Pairing, Profile};
 use crate::pages::{Intent, PageState};
-use crate::sources::{Device, DeviceAction, DeviceBoard, Mate};
+use crate::sources::{Device, DeviceAction, DeviceBoard, Mate, PhoneInvite};
 use crate::theme;
 
 const SPOTS: [(f32, f32); 4] = [(170.0, 60.0), (170.0, 180.0), (590.0, 60.0), (590.0, 180.0)];
@@ -231,6 +232,7 @@ fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
     let name = device.name.clone();
     let ask = |text: &str| Intent::Ask(format!("{text} {name}"));
     let act_on = |action| Intent::Device(name.clone(), action);
+    let phone = device.phone;
     popup(
         [
             ("download", tr!("Update app"), act_on(DeviceAction::Update)),
@@ -247,6 +249,8 @@ fn device_menu(device: &Device, cx: &mut Context<Shell>) -> AnyElement {
             ),
             ("trash", tr!("Remove"), act_on(DeviceAction::Remove)),
         ]
+        .into_iter()
+        .filter(|(_, entry, _)| !phone || *entry == tr!("Remove"))
         .map(|(glyph, entry, intent)| {
             item(format!("{name}: {entry}"), glyph, entry, intent, cx)
                 .when(entry == tr!("Remove"), |line| {
@@ -348,19 +352,79 @@ fn code(link: &str) -> AnyElement {
         .into_any_element()
 }
 
-fn adders(link: &str, cx: &mut Context<Shell>) -> AnyElement {
-    let tile = |spoken: &str, intent: Intent, cx: &mut Context<Shell>| {
-        act(spoken.to_owned(), intent, cx)
-            .flex_1()
-            .min_w(px(200.0))
-            .justify_start()
-            .gap(px(16.0))
-            .p(px(16.0))
-            .rounded(px(12.0))
-            .border_1()
-            .border_color(theme::hairline())
-            .bg(theme::surface())
-            .text_size(size_of(14.0))
+fn framed<E: Styled>(tile: E) -> E {
+    tile.flex_1()
+        .min_w(px(200.0))
+        .justify_start()
+        .gap(px(16.0))
+        .p(px(16.0))
+        .rounded(px(12.0))
+        .border_1()
+        .border_color(theme::hairline())
+        .bg(theme::surface())
+        .text_size(size_of(14.0))
+}
+
+fn tile(spoken: &str, intent: Intent, cx: &mut Context<Shell>) -> Stateful<Div> {
+    framed(act(spoken.to_owned(), intent, cx))
+}
+
+fn invitation(invite: &PhoneInvite, cx: &mut Context<Shell>) -> AnyElement {
+    let action = |spoken: &str, text: &str, intent: Intent, cx: &mut Context<Shell>| {
+        outline(spoken.to_owned(), text.to_owned(), intent, cx)
+    };
+    let (expiry, copy) = match invite.minutes_left {
+        Some(minutes) => (
+            tr!("Expires in {minutes} min", minutes = minutes),
+            Some(action(
+                tr!("Add a phone: Copy link"),
+                tr!("Copy link"),
+                Intent::CopyInvite(invite.link.clone()),
+                cx,
+            )),
+        ),
+        None => (tr!("This code has expired").to_owned(), None),
+    };
+    let actions = div()
+        .flex()
+        .flex_wrap()
+        .gap(px(8.0))
+        .children(copy)
+        .child(action(
+            tr!("Add a phone: New code"),
+            tr!("New code"),
+            Intent::InvitePhone,
+            cx,
+        ))
+        .child(action(
+            tr!("Add a phone: Revoke"),
+            tr!("Revoke"),
+            Intent::RevokeInvites,
+            cx,
+        ));
+    framed(div())
+        .flex()
+        .items_center()
+        .child(code(&invite.link))
+        .child(
+            div()
+                .flex_1()
+                .flex()
+                .flex_col()
+                .gap(px(8.0))
+                .child(titled(tr!("Add a phone"), expiry))
+                .child(actions),
+        )
+        .into_any_element()
+}
+
+fn adders(invite: Option<&PhoneInvite>, cx: &mut Context<Shell>) -> AnyElement {
+    let phone = match invite {
+        Some(invite) => invitation(invite, cx),
+        None => tile(tr!("Add a phone"), Intent::InvitePhone, cx)
+            .child(code("orbist://join"))
+            .child(tr!("Add a phone"))
+            .into_any_element(),
     };
     div()
         .flex()
@@ -371,15 +435,7 @@ fn adders(link: &str, cx: &mut Context<Shell>) -> AnyElement {
                 .child(icon("monitor", 24.0, theme::muted()))
                 .child(tr!("Add a computer")),
         )
-        .child(
-            tile(
-                tr!("Add a phone"),
-                Intent::Ask(tr!("Pair my phone").to_owned()),
-                cx,
-            )
-            .child(code(link))
-            .child(tr!("Add a phone")),
-        )
+        .child(phone)
         .into_any_element()
 }
 
@@ -598,7 +654,7 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let mut body = banners(&board, cx);
     body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
     body.push(section(tr!("Your devices"), yours(&board, state, cx)));
-    body.push(adders(&board.phone_link, cx));
+    body.push(adders(board.invite.as_ref(), cx));
     body.extend(pairing(board.enrollment, cx));
     body.push(section(
         tr!("Connections from other devices"),

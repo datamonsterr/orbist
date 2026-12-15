@@ -52,6 +52,7 @@ fn slot(request: &LocalRequest) -> Option<String> {
             Some(format!("draft/{}", target.conversation().0))
         }
         LocalRequest::Select { .. } => Some("view".to_owned()),
+        LocalRequest::InvitePhone => Some("invite".to_owned()),
         _ => None,
     }
 }

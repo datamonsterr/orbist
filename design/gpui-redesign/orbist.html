@@ -523,33 +523,17 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           <div class="panel pad stack" id="device-detail"></div>
         </div>
       </section>
-      <section class="settings-section" id="phone" aria-labelledby="phone-title">
-        <header class="section-head row spread wrap"><h2 id="phone-title">Pair a phone</h2><span class="quiet small">iOS and Android · Interactive demo</span></header>
-        <div class="device-layout">
-          <div class="panel pad stack">
-            <p class="eyebrow" id="phone-host"></p>
-            <p id="phone-step" class="muted" aria-live="polite"></p>
-            <button class="button" id="phone-pair" type="button"></button>
-            <label class="option" id="phone-alerts" hidden><input type="checkbox" id="phone-opt-in"><span>Connected alerts<br><span class="small muted">Only while connected · Preview only</span></span></label>
-            <p class="history-entry" id="phone-alert" role="status" hidden>Orbist needs your attention.</p>
-          </div>
-          <div class="panel pad stack">
-            <div class="row spread wrap"><strong>Orbist first mate</strong><span class="badge" id="phone-board"></span></div>
-            <div class="stack small" id="phone-turn" aria-live="polite"></div>
-            <form id="phone-ask" class="row">
-              <div class="field grow"><input aria-label="Ask Orbist first mate" placeholder="Ask first mate…" id="phone-message" maxlength="1200" required autocomplete="off"></div>
-              <button class="button primary">Send</button>
-            </form>
-            <div>
-              <p class="eyebrow">ORB-24 · Decision</p>
-              <h3>When should we offer worker pairing?</h3>
+      <section class="settings-section" id="phones" aria-labelledby="phones-title">
+        <header class="section-head row spread wrap"><h2 id="phones-title">Phones</h2><span class="quiet small">One-use link, good for 10 minutes</span></header>
+        <div class="panel pad stack">
+          <button type="button" id="add-phone">Add a phone</button>
+          <div id="phone-invite" class="row wrap" hidden>
+            <svg width="96" height="96" viewBox="-1 -1 9 9" role="img" aria-label="QR code placeholder" style="border-radius:6px;background:#e9eef8"><path d="M0 0h3v3H0zM4 0h3v3H4zM0 4h3v3H0zM4 4h1v1H4zM6 4h1v1H6zM5 5h1v1H5zM4 6h1v1H4zM6 6h1v1H6zM3 3h1v1H3z" fill="#05070d"/></svg>
+            <div class="stack">
+              <span class="small muted">Expires in 10 min</span>
+              <code class="small">orbist://join?v=1&amp;pin=…&amp;code=…</code>
+              <div class="row wrap"><button type="button" id="copy-invite">Copy link</button><button type="button" id="new-invite">New code</button><button type="button" id="revoke-invite">Revoke</button></div>
             </div>
-            <form class="stack" id="phone-card">
-              <div class="field"><label for="phone-choice">First-run setup</label><select id="phone-choice"></select></div>
-              <div class="field"><label for="phone-note">Note (optional)</label><textarea rows="2" maxlength="500" id="phone-note"></textarea></div>
-              <button class="button primary">Confirm choice</button>
-            </form>
-            <p class="muted" id="phone-result" tabindex="-1"></p>
           </div>
         </div>
       </section>
@@ -1289,6 +1273,14 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
       renderDevices();
       $(group).querySelector(`[data-device="${deviceId}"]`).focus();
     }
+    if (event.target.closest("#add-phone, #revoke-invite")) {
+      const shown = Boolean(event.target.closest("#add-phone"));
+      $("phone-invite").hidden = !shown;
+      $("add-phone").hidden = shown;
+      $(shown ? "copy-invite" : "add-phone").focus();
+    }
+    if (event.target.closest("#copy-invite")) announce("Invite link copied.", true);
+    if (event.target.closest("#new-invite")) announce("A new one-use link replaced the shown one.", true);
     if (event.target.closest("#apply-revision")) {
       state.revisionApplied = true;
       save();

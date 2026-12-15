@@ -16,7 +16,7 @@ use orbist_desktop::live::{Home, LiveWorkspace, save_copy};
 use orbist_desktop::model::Workspace;
 use orbist_desktop::pages::SettingsTab;
 use orbist_desktop::sources::{
-    AutomationSource, IntegrationSource, IntelligenceSource, ModelSource, ObserveSource,
+    AutomationSource, DeviceSource, IntegrationSource, IntelligenceSource, ModelSource, ObserveSource,
     ProjectSource, RunbookSource, SecretSource, UsageSource,
 };
 use orbist_desktop::ui::Shell;
@@ -619,4 +619,20 @@ fn a_saved_artifact_is_copied_and_never_overwrites() {
     );
     assert!(save("../secret").is_err());
     assert!(save("missing.png").is_err());
+}
+
+#[test]
+fn a_phone_invite_shows_a_link_until_it_is_revoked() {
+    let folder = tempfile::tempdir().expect("a temporary folder");
+    let first = home(folder.path());
+
+    first.invite_phone();
+    first.settle();
+    let invite = first.devices().invite.expect("an invite");
+    assert!(invite.link.starts_with("orbist://join?v=1&pin="));
+    assert_eq!(invite.minutes_left, Some(10));
+
+    first.revoke_invites();
+    first.settle();
+    assert_eq!(first.devices().invite, None);
 }

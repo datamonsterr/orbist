@@ -155,7 +155,13 @@ pub struct DeviceBoard {
     pub update: Option<(String, String)>,
     pub connections: Vec<(String, String)>,
     pub tailscale: Option<String>,
-    pub phone_link: String,
+    pub invite: Option<PhoneInvite>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PhoneInvite {
+    pub link: String,
+    pub minutes_left: Option<u64>,
 }
 
 pub trait DeviceSource {
@@ -165,6 +171,8 @@ pub trait DeviceSource {
     fn retry_move(&self);
     fn device_action(&self, name: &str, action: DeviceAction);
     fn end_connection(&self, address: &str);
+    fn invite_phone(&self);
+    fn revoke_invites(&self);
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

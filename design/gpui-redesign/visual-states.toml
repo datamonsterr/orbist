@@ -450,6 +450,17 @@ width = 1280
 height = 1580
 
 [[state]]
+name = "settings-devices-invite"
+width = 1280
+height = 1580
+design = "Settings"
+
+[[state.board]]
+file = "Set-Devices-Invite.dc.html"
+width = 1280
+height = 1580
+
+[[state]]
 name = "settings-observe"
 width = 1280
 height = 920

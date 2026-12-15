@@ -5,6 +5,8 @@ use tokio::sync::broadcast::error::TryRecvError;
 fn subscribers() -> Result<(), Box<dyn std::error::Error>> {
     assert!(!orbist_trace::enabled());
     let mut receiver = orbist_trace::subscribe();
+    orbist_trace::skip!("The draft is still private to the editor");
+    assert_eq!(receiver.try_recv(), Err(TryRecvError::Empty));
     let second = orbist_trace::subscribe();
     let thread = std::thread::spawn(|| {
         orbist_trace::event!("hello", "data": [1 + 2, null], "nested": {"password":"planted"});

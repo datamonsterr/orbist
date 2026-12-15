@@ -45,6 +45,13 @@ macro_rules! event {
     }};
 }
 
+#[macro_export]
+macro_rules! skip {
+    ($reason:literal $(,)?) => {{
+        const _: () = assert!(!$reason.trim_ascii().is_empty(), "explain the trace skip");
+    }};
+}
+
 static EVENTS: OnceLock<broadcast::Sender<Value>> = OnceLock::new();
 
 pub fn subscribe() -> broadcast::Receiver<Value> {

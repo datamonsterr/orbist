@@ -781,10 +781,14 @@ pub fn view(shell: &Shell, window: &Window, cx: &mut Context<Shell>) -> AnyEleme
             general(shell),
         ),
     });
+    let gap = match shell.pages.tab {
+        SettingsTab::PersonalCloud | SettingsTab::DeviceHealth(_) => 16.0,
+        _ => 28.0,
+    };
     let content = div()
         .flex()
         .flex_col()
-        .gap(px(28.0))
+        .gap(px(gap))
         .map(|content| {
             if narrow {
                 content.w_full().px(px(12.0))

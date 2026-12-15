@@ -283,7 +283,7 @@ impl InventoryMemory {
 
     pub fn apply_delta(&mut self, delta: &InventoryDelta) -> Result<(), InventoryError> {
         for (id, value) in &delta.upserted {
-            sanitize_value_checked(value, &VaultCatalog::default())?;
+            sanitize::validate_item(id, value, &VaultCatalog::default())?;
             if self.tombstones.contains_key(id) {
                 continue;
             }
@@ -338,7 +338,7 @@ impl InventoryMemory {
     pub fn apply_change(&mut self, change: InventoryChange) -> Result<(), InventoryError> {
         match change {
             InventoryChange::Correct(id, value) => {
-                sanitize_value_checked(&value, &VaultCatalog::default())?;
+                sanitize::validate_item(&id, &value, &VaultCatalog::default())?;
                 let rev = self.bump_revision();
                 let platform = self
                     .items
@@ -397,6 +397,15 @@ impl InventoryMemory {
         }
 
         for remote_item in remote_items {
+            if sanitize::validate_item(
+                &remote_item.id,
+                &remote_item.value,
+                &VaultCatalog::default(),
+            )
+            .is_err()
+            {
+                continue;
+            }
             if let Some(tombstone) = self.tombstones.get(&remote_item.id)
                 && tombstone.revision >= remote_item.revision
             {

@@ -467,18 +467,7 @@ fn sanitize_json_value(value: &Value, vault: &VaultCatalog) -> Option<SanitizedV
         Value::Object(map) => {
             let mut out = BTreeMap::new();
             for (key, item) in map {
-                if !matches!(
-                    key.as_str(),
-                    "theme"
-                        | "editor"
-                        | "fontSize"
-                        | "tabSize"
-                        | "formatOnSave"
-                        | "nested"
-                        | "token"
-                        | "apiKey"
-                ) || contains_secret_pattern(key, vault)
-                {
+                if !allowed_setting(key) || contains_secret_pattern(key, vault) {
                     continue;
                 }
                 if is_secret_key(key) {
@@ -568,4 +557,81 @@ pub fn sanitize_resources(
         ItemId::new(Scope::Resources, "host"),
         SanitizedValue::Fields(fields),
     ))
+}
+
+fn allowed_setting(key: &str) -> bool {
+    matches!(
+        key,
+        "theme"
+            | "editor"
+            | "fontSize"
+            | "tabSize"
+            | "formatOnSave"
+            | "nested"
+            | "token"
+            | "apiKey"
+    )
+}
+
+fn settings_safe(value: &SanitizedValue) -> bool {
+    match value {
+        SanitizedValue::Fields(map) => map.iter().all(|(key, v)| {
+            allowed_setting(key)
+                && (!is_secret_key(key) || matches!(v, SanitizedValue::VaultRef(_)))
+                && settings_safe(v)
+        }),
+        SanitizedValue::List(list) => list.iter().all(settings_safe),
+        _ => true,
+    }
+}
+
+pub(super) fn validate_item(
+    id: &ItemId,
+    value: &SanitizedValue,
+    vault: &VaultCatalog,
+) -> Result<(), InventoryError> {
+    sanitize_value_checked(value, vault)?;
+    let key = id.key.as_str();
+    let permitted = match (id.scope, value) {
+        (Scope::Variables, SanitizedValue::Text(text)) => {
+            sanitize_variable(key, text, vault).is_ok_and(|v| v == *value)
+        }
+        (Scope::Variables, SanitizedValue::VaultRef(_)) => {
+            plain(key) && key.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
+        }
+        (Scope::Dotfiles, SanitizedValue::Fields(fields))
+            if matches!(key, ".gitconfig" | "gitconfig") =>
+        {
+            fields.iter().all(|(field, v)| {
+                field
+                    .split_once('.')
+                    .is_some_and(|entry| ALLOWED_GITCONFIG_ENTRIES.contains(&entry))
+                    && matches!(v, SanitizedValue::Text(_) | SanitizedValue::VaultRef(_))
+            })
+        }
+        (Scope::Dotfiles, SanitizedValue::Fields(_)) => {
+            key == "settings.json" && settings_safe(value)
+        }
+        (Scope::Packages, SanitizedValue::Fields(fields)) => {
+            key.split_once(':').is_some_and(|(manager, name)| {
+                fields.len() == 3
+                    && matches!(fields.get("manager"),Some(SanitizedValue::Text(m)) if m==manager)
+                    && matches!(fields.get("name"),Some(SanitizedValue::Text(n)) if n==name)
+                    && matches!(fields.get("version"), Some(SanitizedValue::Text(_)))
+            })
+        }
+        (Scope::Resources, SanitizedValue::Fields(fields)) => {
+            key == "host"
+                && fields.iter().all(|(k, v)| {
+                    matches!(
+                        k.as_str(),
+                        "os" | "arch" | "memory_mb" | "disk_free_mb" | "cpu_cores"
+                    ) && matches!(v, SanitizedValue::Text(_))
+                })
+        }
+        _ => false,
+    };
+    permitted
+        .then_some(())
+        .ok_or(InventoryError::SecretDetected)
 }

@@ -5,7 +5,7 @@ use std::process::{Command, Stdio};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::sanitize::{VaultCatalog, contains_secret_pattern, plain, sanitize_value_checked};
+use super::sanitize::{VaultCatalog, contains_secret_pattern, plain, validate_item};
 use super::{DeviceId, InventoryError, InventoryItem, InventoryView, Tombstone};
 
 const MESSAGE: &str = "Update sanitized machine inventory";
@@ -22,7 +22,7 @@ impl InventorySnapshot {
     fn encode(&self, vault: &VaultCatalog) -> Result<String, InventoryError> {
         DeviceId::new(self.device.as_str())?;
         for item in &self.items {
-            sanitize_value_checked(&item.value, vault)?;
+            validate_item(&item.id, &item.value, vault)?;
         }
         for id in self
             .items

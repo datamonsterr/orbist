@@ -1290,3 +1290,33 @@ fn native_scoped_files() -> Test {
     assert_eq!(source.total_reads(), 0);
     Ok(())
 }
+
+#[test]
+fn reject_untrusted_correction() -> Test {
+    let mut memory = InventoryMemory::new(DeviceId::new("work")?);
+    for (id, value) in [
+        (
+            ItemId::new(Scope::Variables, "GITHUB_TOKEN"),
+            SanitizedValue::Text("opaque-value".into()),
+        ),
+        (
+            ItemId::new(Scope::Dotfiles, "settings.json"),
+            SanitizedValue::Fields(BTreeMap::from([(
+                "unknown".into(),
+                SanitizedValue::Text("opaque-value".into()),
+            )])),
+        ),
+        (
+            ItemId::new(Scope::Variables, "EDITOR"),
+            SanitizedValue::Text("C:\\Users\\private-user\\bin".into()),
+        ),
+    ] {
+        assert!(
+            memory
+                .apply_change(InventoryChange::Correct(id, value))
+                .is_err()
+        );
+    }
+    assert!(memory.inspect().items.is_empty());
+    Ok(())
+}

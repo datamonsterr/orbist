@@ -16,7 +16,7 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - **Ceiling**: a managed, platform or harness limit that can only make a permission stricter.
 - **Effect gate**: the single commit that spends an approval and records the effect intent before any call.
 - **Scrubbed**: content with held secrets masked; sinks accept nothing else.
-- **Attempt**: one durable execution of a task on one machine. Task and attempt identities never change on reroute.
+- **Attempt**: one durable execution of a task on one machine. Route changes preserve both IDs. A move creates a new attempt for the same task.
 - **Effect journal**: intent recorded before an external effect, confirmed outcome after it.
 - **Pairing offer**: a single-use, expiring credential scoped to one device name and role; it carries the pinned home identity.
 - **Generation**: the authority term. Devices refuse a home older than the newest they have seen.
@@ -73,3 +73,12 @@ Terms and decisions settled during implementation. The [product spec](docs/produ
 - Task commands, heavy tasks, integration calls and browser sign-ins execute through the effect gate.
 - A launch is routed once, from journaled facts, to a machine, account and model; the reservation commits with the task order.
 - The small model breaks only ties among equally ranked machines, and its valid choice is reused until the task, choices or policy change.
+
+## Remote work decisions
+
+- [Execution](docs/adr/0011-worker-authority.md) keeps one attempt through retries. Only a verified Git move creates a successor under the same task. Folder-only projects stay in one folder on one machine.
+- [Host lifecycle](docs/adr/0012-host-lifecycle.md) keeps placement in Orbist's router. Automatic sleep and wake are removed. Legacy commands are rejected.
+- [Credentials](docs/adr/0013-credential-custody.md) prefer the OS keyring with sealed-file fallback. Run at the OAuth holder instead of transferring credentials.
+- [Optional behavior](docs/adr/0014-optional-context.md) keeps less reliable alternatives opt-in. Personal learning costs tokens, defaults off and uses bounded, deduplicated context when enabled. Living specification upkeep has its own project toggle. Optional System 1 optimization requires a vault token supplied to `system1-token` on stdin.
+
+[GOAT 2 adoption](docs/goat-adoption.md) records the source of each port and which Orbist mechanisms it extends.

@@ -87,6 +87,9 @@
       padding: 3px 6px; gap: 6px; box-shadow: 0 8px 24px rgba(0, 0, 0, .45);
     }
     .sim-bar:not(.expanded) .sim-collapsible { display: none; }
+    body:has(.scrim:not([hidden])) .sim-bar:not(.expanded) { left: 50%; right: auto; transform: translateX(-50%); }
+    body:not(:has(.scrim:not([hidden]))) .sim-bar:not(.expanded) { right: 8px; }
+    .phone-frame.landscape .topbar .spacer-44 { width: 216px; }
     .sim-bar.expanded { left: 8px; right: 8px; flex-wrap: wrap; }
     .sim-bar a { min-height: 28px; font-size: 11px; }
     .sim-btn { min-height: 28px; padding: 0 7px; font-size: 11px; }
@@ -469,6 +472,7 @@
           name: "Northstar",
           lastContact: "14:32",
           offlineAt: "14:18",
+          orbistPairingId: "original",
           protocolVersion: "16.0.0",
           welcomeChanges: ["orbist-workspace-v1", "orbist-keyed-asks-v1"]
         },
@@ -564,6 +568,7 @@
           name: "Northstar",
           lastContact: "Now",
           offlineAt: "Now",
+          orbistPairingId: "new",
           protocolVersion: "16.0.0",
           welcomeChanges: ["orbist-workspace-v1", "orbist-keyed-asks-v1"]
         }
@@ -677,6 +682,9 @@
   function purgeOnRevoke() {
     state.paired = false;
     state.sampleMode = false;
+    state.projects = [];
+    state.homes = [];
+    state.kbOpen = false;
     state.rounds = [];
     state.cards = [];
     state.tasks = [];
@@ -870,7 +878,8 @@
 
   const canQueueOffline = () => {
     const home = currentHome();
-    return state.paired && !state.sampleMode && state.conn === "offline" && hasChange(home, "orbist-keyed-asks-v1");
+    return state.paired && !state.sampleMode && state.conn === "offline" && !!home.orbistPairingId
+      && hasChange(home, "orbist-workspace-v1") && hasChange(home, "orbist-keyed-asks-v1");
   };
 
   function renderComposer() {
@@ -983,16 +992,26 @@
         ${state.homeId === h.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
       </button>`).join("")}</div>`;
     body.querySelectorAll("[data-pick-proj]").forEach(b => b.onclick = () => {
+      resetConversation();
       state.projectId = b.dataset.pickProj || null;
       closeAllSheets(true);
       render();
     });
     body.querySelectorAll("[data-pick-home]").forEach(b => b.onclick = () => {
+      resetConversation();
       state.homeId = b.dataset.pickHome;
       state.projectId = null;
       closeAllSheets(true);
       render();
     });
+  }
+
+  function resetConversation() {
+    state.loadedPages = 1;
+    state.convSearch = "";
+    state.confirmDiscardId = null;
+    state.cardIndex = 0;
+    $("conv-search").value = "";
   }
 
   function openFilter(opener) {
@@ -1110,9 +1129,10 @@
       if (!item) return;
       const key = `${item.home}:${item.project || "all"}`;
       const prev = state.drafts[key] || { text: "", photos: [] };
-      const existing = (prev.text || "").trim();
-      const nextText = existing && !existing.includes(item.text) ? `${existing} — ${item.text}` : item.text;
+      const existing = prev.text || "";
+      const nextText = existing.includes(item.text) ? existing : [existing, item.text].filter(Boolean).join(" — ");
       state.drafts[key] = { text: nextText, photos: [...(prev.photos || [])] };
+      resetConversation();
       state.homeId = item.home;
       state.projectId = item.project;
       closeAllSheets(true);
@@ -1220,6 +1240,9 @@
         </form>
         ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : (!workspaceCaps ? `<div class="mono muted">This computer doesn’t support phone steer.</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`))}
       `;
+      const input = $("steer-input");
+      input.value = t.steerDraft || "";
+      input.oninput = () => { t.steerDraft = input.value; };
       const stopBtn = $("rec-stop");
       if (stopBtn) stopBtn.onclick = () => {
         if (actionUnavailable) return;
@@ -1239,7 +1262,7 @@
         const v = $("steer-input").value.trim();
         if (!v) return;
         t.timeline.push(`Now · Steered: ${v}`);
-        $("steer-input").value = "";
+        t.steerDraft = "";
         state.recordTab = "timeline";
         renderRecord();
       };
@@ -1315,7 +1338,7 @@
     render();
   };
   $("local-sample-btn").onclick = () => {
-    Object.assign(state, initialData(), { conn: "online", paired: false, sampleMode: true, tab: "home", projectId: null });
+    Object.assign(state, initialData(), { conn: "online", paired: false, sampleMode: true, tab: "home", projectId: null, pending: [] });
     $("join-note").textContent = "";
     render();
   };
@@ -1346,8 +1369,8 @@
     const targetProject = state.projectId || null; // All projects sends to Global (null)
     if (state.conn === "offline") {
       if (!canQueueOffline() || !text) return;
-      const reqKey = `req-${Math.random().toString(16).slice(2, 6)}`;
-      state.pending.unshift({
+      const reqKey = crypto.randomUUID();
+      state.pending.push({
         id: `q-${Date.now()}`,
         reqKey,
         home: state.homeId,

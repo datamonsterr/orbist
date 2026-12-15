@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 85
 Majors: 0
-Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
+Desktop tree: `c0b30f84094f8c1d06e226fe1b3c3b8a2a1d366e`
 
 1. Whole card, Crd-Attention stalled: dashed lava tile, "Crewmate stopped moving", Attention chip, "has been stuck for 1h 20m" with lava mono value, timeline with started / last activity (lava) / now, dashed lava run to the open now ring, reply row, Discard, Back to backlog, Nudge on Enter. Matches board. Severity: none.
 2. Last-activity marker is a thin lava tick; board draws a boxed pulse glyph. Severity: minor.

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 82
 Majors: 0
-Desktop tree: `58c8eee459c60b7568ba3b7247f2477a7559694c`
+Desktop tree: `c0b30f84094f8c1d06e226fe1b3c3b8a2a1d366e`
 
 1. Tasks panel (Pan-Rails, design.md Panels): header with list icon, state counts and search; groups Waiting on you, Working, Queued, Done 7d; rows with mark, mono key, title all present. Severity: none.
 2. Header counts: board shows ring marks for each state; capture uses warning, disc, dotted circle and tick. Severity: minor.

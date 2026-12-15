@@ -26,7 +26,7 @@ use crate::{
     local,
     loopback::LoopbackNode,
     mcp,
-    phone::{self, Whois},
+    phone::{self, Gate, Whois},
     service::Service,
     staged::{Batch, Staged},
     state::{self, StateError},
@@ -615,15 +615,17 @@ async fn coordinate<T: Transport>(
         batch,
     )?;
     let mut calls = local::listen(directory, service.views())?;
-    let mut phones = match agents.phone.zip(agents.whois) {
-        Some((address, whois)) => {
-            let views = service.views();
-            let started = phone::start(directory, address, views, whois, None).await?;
-            println!("phones {}", started.door.address);
-            service.open_door(started.door);
-            Some(started.jobs)
+    let gate = agents.whois.map(|whois| Gate {
+        listen: agents.phone,
+        tailnet: transport.local_address().ip(),
+        whois,
+        relay: None,
+    });
+    let mut phones = match &gate {
+        Some(gate) if agents.phone.is_some() || phone::wanted(&coordinator) => {
+            Some(gate.open(directory, &mut service).await?)
         }
-        None => None,
+        _ => None,
     };
     println!("listening {}", transport.local_address());
     let mut accepting = std::pin::pin!(transport.accept());
@@ -650,6 +652,11 @@ async fn coordinate<T: Transport>(
                 if request == LocalRequest::Shutdown {
                     reply.send(LocalReply::Done).ok();
                     return Ok(());
+                }
+                if let Some(gate) = &gate
+                    && phones.is_none()
+                {
+                    phones = gate.open_on_request(directory, &mut service, &request).await;
                 }
                 service.handle(&mut coordinator, request, reply);
                 continue;

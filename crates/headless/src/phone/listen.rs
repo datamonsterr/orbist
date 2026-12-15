@@ -7,7 +7,7 @@ use tokio::{
 };
 use tokio_rustls::{TlsAcceptor, server::TlsStream};
 
-use super::{Door, Job, Posting, greet, push, serve, tls, view_of};
+use super::{Job, Posting, greet, push, serve, tls, view_of};
 use crate::local::{read_within, write};
 
 pub(crate) type Whois =
@@ -29,7 +29,8 @@ struct Shared {
 
 pub(crate) struct Started {
     pub jobs: mpsc::Receiver<Job>,
-    pub door: Door,
+    pub address: SocketAddr,
+    pub pin: String,
 }
 
 pub(crate) async fn start(
@@ -42,10 +43,7 @@ pub(crate) async fn start(
     let identity = tls::Identity::load(directory)?;
     let acceptor = TlsAcceptor::from(Arc::new(identity.server()?));
     let listener = TcpListener::bind(address).await?;
-    let door = Door {
-        address: listener.local_addr()?,
-        pin: identity.pin,
-    };
+    let address = listener.local_addr()?;
     let (jobs, received) = mpsc::channel(QUEUE);
     let shared = Shared { jobs, views, whois };
     if let Some(relay) = relay {
@@ -58,7 +56,8 @@ pub(crate) async fn start(
     tokio::spawn(accept(listener, acceptor, shared));
     Ok(Started {
         jobs: received,
-        door,
+        address,
+        pin: identity.pin,
     })
 }
 

@@ -8,7 +8,7 @@ mod tls;
 
 use std::{
     fs, io,
-    net::SocketAddr,
+    net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket},
     path::Path,
     sync::Arc,
     time::{SystemTime, UNIX_EPOCH},
@@ -30,7 +30,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use tokio::sync::{mpsc, oneshot};
 
-pub(crate) use listen::{Whois, start};
+pub(crate) use listen::Whois;
 
 use crate::{service::Service, view};
 
@@ -58,7 +58,86 @@ struct Invite {
 
 pub(crate) struct Door {
     pub address: SocketAddr,
+    pub advertised: Vec<SocketAddr>,
     pub pin: String,
+}
+
+const PORT: u16 = 47_624;
+
+pub(crate) struct Gate {
+    pub listen: Option<SocketAddr>,
+    pub tailnet: IpAddr,
+    pub whois: Whois,
+    pub relay: Option<Posting>,
+}
+
+fn outbound() -> Option<IpAddr> {
+    let socket = UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0)).ok()?;
+    socket.connect((Ipv4Addr::new(192, 0, 2, 1), 9)).ok()?;
+    Some(socket.local_addr().ok()?.ip())
+}
+
+fn advertised(bound: SocketAddr, tailnet: IpAddr) -> Vec<SocketAddr> {
+    if !bound.ip().is_unspecified() {
+        return vec![bound];
+    }
+    let mut found: Vec<IpAddr> = Vec::new();
+    for ip in [Some(tailnet), outbound()].into_iter().flatten() {
+        if !ip.is_loopback() && !ip.is_unspecified() && !found.contains(&ip) {
+            found.push(ip);
+        }
+    }
+    found
+        .into_iter()
+        .map(|ip| SocketAddr::new(ip, bound.port()))
+        .collect()
+}
+
+impl Gate {
+    pub(crate) async fn open(
+        &self,
+        directory: &Path,
+        service: &mut Service,
+    ) -> io::Result<mpsc::Receiver<Job>> {
+        let listen = self
+            .listen
+            .unwrap_or_else(|| SocketAddr::from((Ipv4Addr::UNSPECIFIED, PORT)));
+        let started = listen::start(
+            directory,
+            listen,
+            service.views(),
+            Arc::clone(&self.whois),
+            self.relay.clone(),
+        )
+        .await?;
+        let door = Door {
+            advertised: advertised(started.address, self.tailnet),
+            address: started.address,
+            pin: started.pin,
+        };
+        println!("phones {}", door.address);
+        service.open_door(door);
+        Ok(started.jobs)
+    }
+
+    pub(crate) async fn open_on_request(
+        &self,
+        directory: &Path,
+        service: &mut Service,
+        request: &LocalRequest,
+    ) -> Option<mpsc::Receiver<Job>> {
+        if *request != LocalRequest::InvitePhone {
+            return None;
+        }
+        let opened = self.open(directory, service).await;
+        opened
+            .map_err(|error| eprintln!("phone: cannot listen: {error}"))
+            .ok()
+    }
+}
+
+pub(crate) fn wanted(home: &Coordinator) -> bool {
+    phones(home).is_ok_and(|phones| !phones.is_empty())
 }
 
 fn now() -> u64 {
@@ -123,7 +202,10 @@ fn save(home: &mut Coordinator, phone: &Phone) -> Result<(), String> {
     commit(home, &[change])
 }
 
-pub(crate) fn invite(home: &mut Coordinator, door: &Door) -> Result<String, String> {
+pub(crate) fn invite(home: &mut Coordinator, door: &Door) -> Result<(String, u64), String> {
+    if door.advertised.is_empty() {
+        return Err("this computer has no address a phone can reach".to_owned());
+    }
     let mut code = [0; 16];
     SystemRandom::new()
         .fill(&mut code)
@@ -132,10 +214,28 @@ pub(crate) fn invite(home: &mut Coordinator, door: &Door) -> Result<String, Stri
     let expires = now().saturating_add(INVITE_LIFETIME);
     let change = put(format!("{INVITES}{}", hashed(&code)), &Invite { expires })?;
     commit(home, &[change])?;
-    Ok(format!(
-        "orbist://join?v={PHONE_VERSION}&pin={}&code={code}&addr={}",
-        door.pin, door.address
-    ))
+    let mut link = format!(
+        "orbist://join?v={PHONE_VERSION}&pin={}&code={code}",
+        door.pin
+    );
+    link.extend(
+        door.advertised
+            .iter()
+            .map(|address| format!("&addr={address}")),
+    );
+    Ok((link, expires))
+}
+
+pub(crate) fn revoke_invites(home: &mut Coordinator) -> Result<(), String> {
+    let records = home
+        .records(Scope::Engine)
+        .map_err(|error| error.to_string())?;
+    let changes: Vec<Change> = records
+        .into_iter()
+        .filter(|record| record.key.starts_with(INVITES))
+        .map(|record| drop_key(record.key))
+        .collect();
+    commit(home, &changes)
 }
 
 pub(crate) fn remove(home: &mut Coordinator, pin: &str) -> Result<(), String> {

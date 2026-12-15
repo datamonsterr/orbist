@@ -1,8 +1,8 @@
 use std::{
     io,
-    net::SocketAddr,
+    net::{Ipv4Addr, SocketAddr},
     path::{Path, PathBuf},
-    sync::mpsc::channel,
+    sync::{Arc, mpsc::channel},
     thread::{self, JoinHandle},
 };
 
@@ -15,12 +15,25 @@ use tokio::sync::mpsc;
 #[cfg(test)]
 use crate::phone::{Posting, Whois};
 use crate::staged::Staged;
-use crate::{local, phone, run, service::Service};
+use crate::{local, phone, phone::Gate, run, service::Service};
 
-#[derive(Default)]
 struct Phones {
-    #[cfg(test)]
-    door: Option<(Whois, Option<Posting>)>,
+    eager: bool,
+    gate: Gate,
+}
+
+impl Default for Phones {
+    fn default() -> Self {
+        Self {
+            eager: false,
+            gate: Gate {
+                listen: Some(SocketAddr::from(([127, 0, 0, 1], 0))),
+                tailnet: Ipv4Addr::LOCALHOST.into(),
+                whois: Arc::new(|_| Box::pin(async { None })),
+                relay: None,
+            },
+        }
+    }
 }
 
 type Job = Box<dyn FnOnce(&mut Coordinator) + Send>;
@@ -52,22 +65,12 @@ async fn serve(
         Service::start(&mut home, directory.clone(), programs, actions, batch)
             .map_err(io::Error::other)?;
     let mut calls = local::listen(&directory, service.views())?;
-    #[cfg(test)]
-    let (door, mut calling) = match phones.door {
-        Some((whois, relay)) => {
-            let any = SocketAddr::from(([127, 0, 0, 1], 0));
-            let started = phone::start(&directory, any, service.views(), whois, relay).await?;
-            let door = started.door.address;
-            service.open_door(started.door);
-            (Some(door), Some(started.jobs))
-        }
-        None => (None, None),
-    };
-    #[cfg(not(test))]
-    let (door, mut calling) = {
-        let Phones {} = phones;
-        (None, None)
-    };
+    let gate = phones.gate;
+    let mut calling = None;
+    if phones.eager || phone::wanted(&home) {
+        calling = Some(gate.open(&directory, &mut service).await?);
+    }
+    let door = service.door().map(|door| door.address);
     ready.send(door).ok();
     loop {
         tokio::select! {
@@ -77,6 +80,9 @@ async fn serve(
             },
             Some(job) = phone::next(&mut calling) => job(&mut home, &mut service),
             Some((request, reply)) = calls.recv() => {
+                if calling.is_none() {
+                    calling = gate.open_on_request(&directory, &mut service, &request).await;
+                }
                 service.handle(&mut home, request, reply);
                 continue;
             }
@@ -98,9 +104,12 @@ impl Embedded {
         whois: Whois,
         relay: Option<Posting>,
     ) -> io::Result<(Self, SocketAddr)> {
-        let phones = Phones {
-            door: Some((whois, relay)),
+        let mut phones = Phones {
+            eager: true,
+            ..Phones::default()
         };
+        phones.gate.whois = whois;
+        phones.gate.relay = relay;
         let (service, door) = Self::launch(directory, programs, phones)?;
         let door = door.ok_or_else(|| io::Error::other("no phone listener"))?;
         Ok((service, door))

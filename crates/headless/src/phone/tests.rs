@@ -293,6 +293,31 @@ fn status(view: &PhoneView, task: &str) -> Option<CrewStatus> {
 }
 
 #[tokio::test]
+async fn the_listener_opens_for_the_first_invite_and_a_revoked_invite_cannot_join() {
+    let folder = tempfile::tempdir().unwrap();
+    let state = folder.path().join("state");
+    let _service = Embedded::start(&state, Programs::none()).unwrap();
+
+    let invited = call(&state, &LocalRequest::InvitePhone).await.unwrap();
+    let LocalReply::Output(output) = invited else {
+        panic!("{invited:?}");
+    };
+    let link = output["link"].as_str().unwrap();
+    assert!(output["expires"].as_u64().unwrap() > 0);
+    let part = |name: &str| {
+        link.split(['?', '&'])
+            .find_map(|part| part.strip_prefix(name))
+            .unwrap()
+    };
+    let address: SocketAddr = part("addr=").parse().unwrap();
+
+    let revoked = call(&state, &LocalRequest::RevokeInvites).await.unwrap();
+    assert_eq!(revoked, LocalReply::Done);
+    let mut guest = Handset::new().dial(address, part("pin=")).await.unwrap();
+    refused_as(&guest.ask(join(part("code="))).await, PhoneRefusal::Invite);
+}
+
+#[tokio::test]
 async fn a_phone_joins_once_and_only_over_pinned_trust() {
     let home = Home::start(None);
     let handset = Handset::new();

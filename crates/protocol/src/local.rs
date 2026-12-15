@@ -36,6 +36,7 @@ pub enum LocalRequest {
         message: String,
     },
     InvitePhone,
+    RevokeInvites,
     RemovePhone {
         device: String,
     },

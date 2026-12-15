@@ -126,6 +126,10 @@ impl Service {
         Ok((service, received))
     }
 
+    pub(crate) fn door(&self) -> Option<&Door> {
+        self.door.as_ref()
+    }
+
     pub(crate) fn open_door(&mut self, door: Door) {
         self.door = Some(door);
     }
@@ -342,10 +346,13 @@ impl Service {
             LocalRequest::InvitePhone => match &self.door {
                 Some(door) => phone::invite(home, door).map_or_else(
                     |error| refused(&error),
-                    |link| LocalReply::Output(json!({ "link": link })),
+                    |(link, expires)| {
+                        LocalReply::Output(json!({ "link": link, "expires": expires }))
+                    },
                 ),
                 None => refused(&"the phone listener is off"),
             },
+            LocalRequest::RevokeInvites => done(phone::revoke_invites(home)),
             LocalRequest::RemovePhone { device } => done(phone::remove(home, &device)),
             LocalRequest::ChooseLogin { agent, mode } => {
                 done(desktop::choose_login(home, self.setup(), &agent, &mode))

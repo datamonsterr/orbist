@@ -1,18 +1,10 @@
 # Failure and recovery journeys
 
-These 35 additions cover all 19 acceptance cases. 29 are active and 6 are pending. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
+These 35 additions cover all 19 acceptance cases. 31 are active and 4 are pending. The [edge tables](edge-cases/README.md) describe each setup and expected outcome.
 
 Run a pending case with `heavy cargo test -p orbist-sim --test i04_delivery -- --ignored scope_forge_delivery_ids_by_origin`. A failing simulation can expose a missing simulator path. Check the corresponding entry point before attributing a failure to shipped code.
 
 The [coordinator integration test](../crates/headless/tests/phone.rs) uses a Rust client on the same native transport as the Unix companion. Physical phones, a deployed relay and a live tailnet still need verification.
-
-## Priority order
-
-Prioritize unauthorized execution, data loss and disclosure, then incorrect decisions and lost work.
-
-| Rank | Pending case | Observed with ignored tests enabled | Required behavior | Start in |
-| ---: | --- | --- | --- | --- |
-| 1 | I02-E18 | Enter sends the draft to the follow-up question. | Keep typed answers bound to the card revision seen. | [`crates/desktop/src/ui/cards.rs`](../crates/desktop/src/ui/cards.rs) |
 
 ## Test index
 
@@ -20,7 +12,7 @@ Prioritize unauthorized execution, data loss and disclosure, then incorrect deci
 | --- | --- | --- | --- |
 | [I01-E18](edge-cases/i01.md) | integration | active | [`crates/headless/tests/local_api.rs`](../crates/headless/tests/local_api.rs) · `replay_ask_after_lost_reply_and_restart` |
 | [I02-E17](edge-cases/i02.md) | integration | active | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `stale_reply_cannot_overwrite_the_winner` |
-| [I02-E18](edge-cases/i02.md) | integration | pending | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `refresh_cannot_retarget_a_typed_reply` |
+| [I02-E18](edge-cases/i02.md) | integration | active | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `refresh_cannot_retarget_a_typed_reply` |
 | [I03-E22](edge-cases/i03.md) | scenario | active | [`crates/sim/tests/i03_accounts.rs`](../crates/sim/tests/i03_accounts.rs) · `duplicate_charge_after_restart_is_account_scoped` |
 | [I04-E17](edge-cases/i04.md) | scenario | pending | [`crates/sim/tests/i04_delivery.rs`](../crates/sim/tests/i04_delivery.rs) · `scope_forge_delivery_ids_by_origin` |
 | [I05-E22](edge-cases/i05.md) | scenario | active | [`crates/sim/tests/i05_tools.rs`](../crates/sim/tests/i05_tools.rs) · `return_after_restart_discards_old_browser_input` |
@@ -35,7 +27,7 @@ Prioritize unauthorized execution, data loss and disclosure, then incorrect deci
 | [I08-E22](edge-cases/i08.md) | scenario | active | [`crates/sim/tests/i08_compatibility.rs`](../crates/sim/tests/i08_compatibility.rs) · `block_dispatch_from_unrecoverable_home` |
 | [I09-E14](edge-cases/i09.md) | scenario | active | [`crates/sim/tests/i09_diagnostics.rs`](../crates/sim/tests/i09_diagnostics.rs) · `revoked_phone_cannot_flush_queued_export` |
 | [N01-E22](edge-cases/n01.md) | integration | active | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `a_project_draft_survives_service_loss_in_the_open_window` |
-| [N01-E23](edge-cases/n01.md) | integration | pending | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `a_delayed_click_does_not_open_a_replacement_question` |
+| [N01-E23](edge-cases/n01.md) | integration | active | [`crates/desktop/tests/live.rs`](../crates/desktop/tests/live.rs) · `a_delayed_click_does_not_open_a_replacement_question` |
 | [N02-E22](edge-cases/n02.md) | scenario | active | [`crates/sim/tests/n02_enrollment.rs`](../crates/sim/tests/n02_enrollment.rs) · `isolate_late_attempt_output` |
 | [N02-E23](edge-cases/n02.md) | scenario | pending | [`crates/sim/tests/n02_enrollment.rs`](../crates/sim/tests/n02_enrollment.rs) · `recheck_checkpoint_destination` |
 | [N03-E47](edge-cases/n03.md) | scenario | active | [`crates/sim/tests/n03_configuration.rs`](../crates/sim/tests/n03_configuration.rs) · `isolate_conflicted_setting_on_reconnect` |

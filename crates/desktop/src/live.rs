@@ -466,6 +466,10 @@ impl Workspace for LiveWorkspace {
         &*self.home
     }
 
+    fn card_update(&self, id: &str) -> Option<&str> {
+        self.updates.get(id).map(String::as_str)
+    }
+
     fn deck(&self, id: &str) -> Vec<Card> {
         self.cards.get(id).cloned().unwrap_or_default()
     }
@@ -622,6 +626,16 @@ impl Workspace for LiveWorkspace {
 
     fn follow(&self, notice: &str) -> Option<(String, String)> {
         let (_, mate, task) = self.notices.iter().find(|(known, ..)| known.id == notice)?;
+        self.home
+            .link
+            .mirror()
+            .view
+            .as_ref()?
+            .notices
+            .iter()
+            .find(|current| {
+                current.id == notice && current.mate == *mate && current.task == *task
+            })?;
         let request = LocalRequest::Follow {
             target: target(mate)?,
             task: task.clone(),

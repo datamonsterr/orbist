@@ -100,9 +100,16 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+          sudo apt-get install --yes weston xvfb xauth mesa-vulkan-drivers libvulkan1
 
       - name: Check the release binary has no developer tools
         run: cargo --locked xtask release-boundary
+
+      - name: Check packaged service and first frame
+        env:
+          ORBIST_PACKAGED: ${{ github.workspace }}/target/release/orbist
+          ORBIST_XVFB: '1'
+        run: xvfb-run -a cargo test --locked -p orbist-desktop --test packaged -- --ignored
 
   platform-macos:
     runs-on: macos-15

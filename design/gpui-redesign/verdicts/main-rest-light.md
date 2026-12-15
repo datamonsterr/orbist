@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 82
 Majors: 0
-Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
+Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
 
 1. Frame (Main board, dark only; no light board, so judged on layout and design.md tokens): tabs with keycaps, left rail, orbit with tesseract, pods, tether to composer, right rail with state-grouped marks, status bar all present on a pale ground. Severity: none.
 2. Colour tokens: cyan reads as deep teal, ember as burnt orange, lava as red; hairlines and orbit ring now visible. Severity: minor (no light reference).

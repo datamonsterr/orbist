@@ -13,6 +13,7 @@ pub struct FixtureWorkspace {
     quotas: Vec<Quota>,
     settings: Vec<SettingsSection>,
     needs_first_run: bool,
+    pub(crate) desktop_key: Option<String>,
     service: Option<ServiceNotice>,
     deck: Option<Vec<Card>>,
     pub settings_data: FixtureSettings,
@@ -396,6 +397,7 @@ impl FixtureWorkspace {
             ],
             settings: general(),
             needs_first_run: false,
+            desktop_key: None,
             service: None,
             deck: None,
             settings_data: FixtureSettings::default(),
@@ -513,6 +515,10 @@ impl Workspace for FixtureWorkspace {
 
     fn computer(&self) -> &'static str {
         "this computer"
+    }
+
+    fn desktop_key(&self) -> Option<String> {
+        self.desktop_key.clone()
     }
 
     fn needs_first_run(&self) -> bool {

@@ -110,7 +110,7 @@ fn headless() -> Option<ExitCode> {
     if rest.is_empty() {
         rest.push("coordinator".into());
     }
-    if rest[0] == "allow-desktop" || rest[0] == "forget-desktop" {
+    if rest[0] == "request-desktop" || rest[0] == "allow-desktop" || rest[0] == "forget-desktop" {
         target_running_window(&mut rest);
     }
     let program = std::iter::once("orbist --headless".into());

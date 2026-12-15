@@ -122,6 +122,14 @@ Rare and risky rows sit last ("Start over"), and what an organization sets folds
 
 Boards: `Set-*`.
 
+### Desktop access
+
+In the [preview](orbist.html), search for **First run** with Ctrl+K or ⌘K. Choose **Another computer** or **One already running** to open `connect-desktop`. Run `orbist --headless request-desktop KEY` on the home computer using the displayed fingerprint.
+
+On the home computer, **Settings → Devices** shows the fingerprint and requested role in `allow-desktop`. Compare the fingerprint before granting access. Alt+A allows the first request. Alt+F refuses it (lava). After approval, paste the link returned by the command on the requesting computer and choose **Connect**.
+
+The preview simulates both computers independently. Use `demo-home` as the sample link. Reload to reset the Worker request.
+
 ### Phones in Devices
 
 Start with an isolated sample on iOS and Android. The computer issues one pairing QR. Scan once and confirm the computer on the phone. The phone opens the same board under existing identity and grant checks. Work stays on the computers.

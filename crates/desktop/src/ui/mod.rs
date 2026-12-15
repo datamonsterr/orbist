@@ -81,6 +81,8 @@ pub enum Motion {
 const ROOT: &str = "Orbist";
 const IN_INPUT: &str = "Orbist > Input";
 pub(crate) const RETRY_KEY: &str = "alt-r";
+pub(crate) const ALLOW_DESKTOP_KEY: &str = "alt-a";
+pub(crate) const REFUSE_DESKTOP_KEY: &str = "alt-f";
 pub(crate) const COPY_INVITE_KEY: &str = "alt-c";
 pub(crate) const NEW_INVITE_KEY: &str = "alt-n";
 pub(crate) const REVOKE_INVITE_KEY: &str = "alt-x";
@@ -249,6 +251,7 @@ pub struct Shell {
     reply: Entity<InputState>,
     keymap: Keymap,
     pages: PageState,
+    desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
     wording: Entity<InputState>,
@@ -322,9 +325,7 @@ impl Shell {
             InputState::new(window, cx)
                 .placeholder(tr!("give your first mate a task, or hold right ⌥ to talk"))
         });
-        let query = cx.new(|cx| {
-            InputState::new(window, cx).placeholder(tr!("Search commands, cards and settings"))
-        });
+        let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
         let new_goal = hinted(tr!("What it is for"), window, cx);
         let wording = hinted(tr!("Reword it before you approve"), window, cx);
@@ -398,6 +399,7 @@ impl Shell {
             reply,
             keymap: Keymap::default(),
             pages: PageState::default(),
+            desktop_request: std::cell::Cell::default(),
             new_folder: hinted("~/work/project", window, cx),
             new_goal,
             wording,
@@ -854,7 +856,7 @@ impl Shell {
         self.sync_focus(window, cx);
     }
 
-    fn move_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
+    pub(crate) fn move_item(&mut self, delta: isize, window: &mut Window, cx: &mut Context<Self>) {
         if self.session.in_first_run() {
             self.session.move_first_run_choice(delta);
         } else if let Stage::Viewer(index) = *self.session.stage() {
@@ -1170,8 +1172,20 @@ impl Shell {
                 self.changes.insert(crew.key.clone(), change);
             }
         }
+        let reply_target = |shell: &Self| {
+            shell.current_card().map(|card| {
+                let update = shell.workspace.card_update(&card.id).map(str::to_owned);
+                (card.id, update)
+            })
+        };
+        let previous = reply_target(self);
+        self.deck
+            .retain_replies(|id| self.workspace.card_update(id) == workspace.card_update(id));
         self.workspace = workspace;
         self.session.repair_focus(self.workspace.as_ref());
+        if self.session.overlay() == Some(&Overlay::Cards) && previous != reply_target(self) {
+            self.load_reply(window, cx);
+        }
         if !self.resumed
             && let Some(resume) = self.workspace.resume()
         {
@@ -1400,7 +1414,22 @@ impl Shell {
             return;
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
-            match self.invite_intent(&spelled(keystroke)) {
+            let stroke = spelled(keystroke);
+            if self.pages.tab == SettingsTab::Devices
+                && matches!(stroke.as_str(), ALLOW_DESKTOP_KEY | REFUSE_DESKTOP_KEY)
+            {
+                if !event.is_held
+                    && let Some(request) = self.desktop_request.take()
+                {
+                    self.run_setting(
+                        &Intent::DecideDesktop(request, stroke == ALLOW_DESKTOP_KEY),
+                        window,
+                        cx,
+                    );
+                }
+                return;
+            }
+            match self.invite_intent(&stroke) {
                 Some(intent) => self.run_setting(&intent, window, cx),
                 None => self.settings_key(&keystroke.key, window, cx),
             }

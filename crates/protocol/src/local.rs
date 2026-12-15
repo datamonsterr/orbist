@@ -5,6 +5,13 @@ use serde_json::Value;
 use crate::{Command, Role};
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DesktopRequest {
+    pub id: String,
+    pub fingerprint: String,
+    pub role: Role,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", content = "body", rename_all = "snake_case")]
 pub enum LocalRequest {
     Submit(Command),
@@ -34,6 +41,14 @@ pub enum LocalRequest {
     Steer {
         task: String,
         message: String,
+    },
+    RequestDesktop {
+        fingerprint: String,
+        role: Role,
+    },
+    DecideDesktop {
+        request: DesktopRequest,
+        allow: bool,
     },
     AllowDesktop {
         fingerprint: String,

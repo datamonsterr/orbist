@@ -133,6 +133,11 @@ impl Deck {
         self.drafts.get(id).map_or("", String::as_str)
     }
 
+    pub(crate) fn retain_replies(&mut self, current: impl Fn(&str) -> bool) {
+        self.drafts.retain(|id, _| current(id));
+        self.answers.retain(|id, _| current(id));
+    }
+
     pub fn set_draft(&mut self, id: &str, draft: String) {
         self.drafts.insert(id.to_owned(), draft);
     }

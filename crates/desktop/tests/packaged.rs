@@ -11,6 +11,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use orbist_desktop::live::Home;
+use orbist_engine::execution::Programs;
 use orbist_protocol::LocalRequest;
 
 const SOCKET: &str = "wayland-orbist";
@@ -38,6 +39,15 @@ impl Drop for Service<'_> {
 }
 
 fn compositor() -> Command {
+    if std::env::var_os("ORBIST_XVFB").is_some() {
+        let mut command = Command::new("weston");
+        command.args([
+            "--backend=x11",
+            "--use-pixman",
+            &format!("--socket={SOCKET}"),
+        ]);
+        return command;
+    }
     let kwin = Command::new("kwin_wayland")
         .arg("--version")
         .output()
@@ -51,7 +61,10 @@ fn compositor() -> Command {
         command.args(["--backend=headless", &format!("--socket={SOCKET}")]);
         command
     };
-    command.stdout(Stdio::null()).stderr(Stdio::null());
+    command
+        .env_remove("DISPLAY")
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
     command
 }
 
@@ -73,7 +86,7 @@ fn the_release_binary_starts_its_service_and_draws_its_window() {
     );
     let folder = tempfile::tempdir().expect("a temporary folder");
     let at = |name: &str| folder.path().join(name);
-    for name in ["run", "home", "data", "state"] {
+    for name in ["run", "home", "data", "state", "bin"] {
         fs::create_dir(at(name)).expect("a folder");
     }
     fs::set_permissions(at("run"), fs::Permissions::from_mode(0o700)).expect("a private folder");
@@ -81,7 +94,6 @@ fn the_release_binary_starts_its_service_and_draws_its_window() {
     let _screen = Running(
         compositor()
             .env("XDG_RUNTIME_DIR", at("run"))
-            .env_remove("DISPLAY")
             .env_remove("WAYLAND_DISPLAY")
             .spawn()
             .expect("a headless compositor"),
@@ -90,11 +102,14 @@ fn the_release_binary_starts_its_service_and_draws_its_window() {
         at("run").join(SOCKET).exists()
     });
 
+    let programs = Programs::confined(at("bin"), folder.path());
     let data = at("data");
     let _service = Service(&data);
     let log = fs::File::create(at("app.log")).expect("a log");
     let mut app = Running(
         Command::new(binary)
+            .env("PATH", programs.search_path())
+            .env_remove("TS_AUTH_KEY")
             .env("XDG_RUNTIME_DIR", at("run"))
             .env("WAYLAND_DISPLAY", SOCKET)
             .env("WAYLAND_DEBUG", "1")

@@ -8,7 +8,10 @@ use qrcodegen::{QrCode, QrCodeEcc};
 
 use super::super::common::{control, dot, icon, keycap, mono, size_of};
 use super::super::draw::Brush;
-use super::super::{COPY_INVITE_KEY, NEW_INVITE_KEY, REVOKE_INVITE_KEY, Shell};
+use super::super::{
+    ALLOW_DESKTOP_KEY, COPY_INVITE_KEY, NEW_INVITE_KEY, REFUSE_DESKTOP_KEY, REVOKE_INVITE_KEY,
+    Shell,
+};
 use super::{Head, act, card, divided, item, outline, popup, row, section, segmented, titled};
 use crate::flows::{Constraint, Enrollment, Pairing, Profile};
 use crate::keys::keycap_for;
@@ -666,7 +669,40 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
     let board = shell.sources().devices();
-    let mut body = banners(&board, cx);
+    shell.desktop_request.set(board.requests.first().cloned());
+    let mut body = Vec::new();
+    if !board.requests.is_empty() {
+        let rows = board.requests.iter().enumerate().map(|(index, request)| {
+            let title = tr!(
+                "Desktop requesting {role} access",
+                role = format!("{:?}", request.role)
+            );
+            let action = |label: &str, key: &str, allow, cx: &mut Context<Shell>| {
+                outline(
+                    format!("{label} {}", request.fingerprint),
+                    label.to_owned(),
+                    Intent::DecideDesktop(request.clone(), allow),
+                    cx,
+                )
+                .gap(px(8.0))
+                .when(index == 0, |button| button.child(keycap(keycap_for(key))))
+            };
+            row(format!("{title} · {}", request.fingerprint))
+                .child(
+                    div()
+                        .flex_1()
+                        .child(title)
+                        .child(mono(request.fingerprint.clone(), 12.0).text_color(theme::muted())),
+                )
+                .child(action(tr!("Allow"), ALLOW_DESKTOP_KEY, true, cx))
+                .child(
+                    action(tr!("Refuse"), REFUSE_DESKTOP_KEY, false, cx).text_color(theme::lava()),
+                )
+                .into_any_element()
+        });
+        body.push(section(tr!("Desktops asking to connect"), divided(rows)));
+    }
+    body.extend(banners(&board, cx));
     body.push(section(tr!("Your first mates"), mates(&board.mates, cx)));
     body.push(section(tr!("Your devices"), yours(&board, state, cx)));
     body.push(adders(board.invite.as_ref(), cx));

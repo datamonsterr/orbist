@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 90
 Majors: 0
-Desktop tree: `1cc7ad89d498ff4475713475b15e45391c6b455b`
+Desktop tree: `a0223774c87a7c4745386b4d4b823436794a3317`
 
 1. Confirmation card, bottom right, x 1297-2297, y 1331-1437 (design.md "Confirmation": asks in the place it was pressed, one sentence naming what pauses, the action that goes ahead and the one that keeps things as they are): card sits in the same notice strip as the tailnet notice, ember text, hairline border, canvas unblocked. Matches.
 2. Sentence (design.md): "Retrying restarts the service and pauses this work until it is back: payments-api, release-notes" matches the specified wording and names the running work. No defect.

@@ -30,9 +30,18 @@ pub(crate) enum Command {
         #[arg(long, value_name = "TASK")]
         agent: String,
     },
+    RequestDesktop {
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(allow_hyphen_values = true)]
+        fingerprint: String,
+        #[arg(long, value_parser = role, default_value = "worker")]
+        role: Role,
+    },
     AllowDesktop {
         #[arg(long)]
         state: Option<PathBuf>,
+        #[arg(allow_hyphen_values = true)]
         fingerprint: String,
         #[arg(long, value_parser = role, default_value = "worker")]
         role: Role,
@@ -40,6 +49,7 @@ pub(crate) enum Command {
     ForgetDesktop {
         #[arg(long)]
         state: Option<PathBuf>,
+        #[arg(allow_hyphen_values = true)]
         fingerprint: String,
     },
     RemoteKey {

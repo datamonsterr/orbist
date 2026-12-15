@@ -125,8 +125,42 @@ fn as_drawn(tab: SettingsTab) -> Option<Intent> {
     })
 }
 
+fn desktop_state(name: &str) -> Option<State> {
+    const KEY: &str = "8EFWkwRUSVi7RgBFS1yFCW4IYc7WecS4kVEHjiuVShA";
+    if name == "connect-desktop" {
+        let mut workspace = FixtureWorkspace::first_run();
+        workspace.desktop_key = Some(KEY.to_owned());
+        return Some(State {
+            workspace,
+            prepare: Some(|shell, window, cx| shell.move_item(1, window, cx)),
+            ..main_state()
+        });
+    }
+    if name == "allow-desktop" {
+        let state = open(Overlay::Settings);
+        state
+            .workspace
+            .settings_data
+            .devices
+            .borrow_mut()
+            .requests
+            .push(orbist_protocol::DesktopRequest {
+                id: "sample".to_owned(),
+                fingerprint: KEY.to_owned(),
+                role: orbist_protocol::Role::Worker,
+            });
+        return Some(State {
+            prepare: Some(|shell, window, cx| {
+                shell.show_settings(SettingsTab::Devices, window, cx);
+            }),
+            ..state
+        });
+    }
+    None
+}
+
 fn state(name: &str) -> anyhow::Result<State> {
-    if let Some(state) = card_state(name) {
+    if let Some(state) = card_state(name).or_else(|| desktop_state(name)) {
         return Ok(state);
     }
     if name == "settings-appearance-light" {

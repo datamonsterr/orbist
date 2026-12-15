@@ -76,6 +76,17 @@ width = 1440
 height = 900
 
 [[state]]
+name = "connect-desktop"
+width = 1440
+height = 900
+design = "Stage views and functions"
+
+[[state.board]]
+file = "Stg-ConnectDesktop.dc.html"
+width = 1440
+height = 900
+
+[[state]]
 name = "settings-general"
 width = 1280
 height = 1560
@@ -448,6 +459,17 @@ design = "Settings"
 file = "Set-Devices.dc.html"
 width = 1280
 height = 1580
+
+[[state]]
+name = "allow-desktop"
+width = 1280
+height = 1700
+design = "Settings"
+
+[[state.board]]
+file = "Set-AllowDesktop.dc.html"
+width = 1280
+height = 1700
 
 [[state]]
 name = "settings-devices-invite"

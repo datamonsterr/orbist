@@ -112,3 +112,67 @@ fn another_computer_uses_a_home_with_the_role_it_was_given() {
     assert_eq!(listening, None);
     assert!(!proxy.0.wait().unwrap().success());
 }
+
+#[test]
+fn only_the_current_desktop_request_can_be_granted() {
+    let dir = scratch("grant");
+    let bin = agent(&dir, "");
+    let home = dir.join("home");
+    let other = dir.join("desk");
+    let (_home, _) = coordinator(&home, &bin, &["--remote-listen", "127.0.0.1:0"]);
+    let key = run(&["remote-key"], &other, &[]);
+    let mut client = Client::connect(&home);
+    let ask = |role| LocalRequest::RequestDesktop {
+        fingerprint: key.clone(),
+        role,
+    };
+    let LocalReply::Output(output) = client.call(&ask(orbist_protocol::Role::Worker)) else {
+        panic!("missing home link")
+    };
+    run(
+        &["remote-join"],
+        &other,
+        &[output["link"].as_str().unwrap()],
+    );
+    let pending = |client: &mut Client| {
+        let LocalReply::Records { records } = client.call(&LocalRequest::Records {
+            scope: "engine".into(),
+        }) else {
+            panic!("no records")
+        };
+        records
+            .into_iter()
+            .find_map(|record| {
+                serde_json::from_value::<orbist_protocol::DesktopRequest>(record["value"].clone())
+                    .ok()
+            })
+            .unwrap()
+    };
+    let previous = pending(&mut client);
+    client.call(&ask(orbist_protocol::Role::Phone));
+    let current = pending(&mut client);
+    assert_eq!(current.role, orbist_protocol::Role::Phone);
+    assert!(matches!(
+        client.call(&LocalRequest::DecideDesktop {
+            request: previous,
+            allow: true
+        }),
+        LocalReply::Refused { .. }
+    ));
+    assert_eq!(
+        client.call(&LocalRequest::DecideDesktop {
+            request: current.clone(),
+            allow: false
+        }),
+        LocalReply::Done
+    );
+    assert!(matches!(
+        client.call(&LocalRequest::DecideDesktop {
+            request: current,
+            allow: true
+        }),
+        LocalReply::Refused { .. }
+    ));
+    let (_proxy, listening) = desk(&other);
+    assert!(listening.is_none());
+}

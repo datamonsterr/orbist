@@ -490,7 +490,7 @@
    "x": 0,
    "y": 0,
    "w": 1280,
-   "h": 920,
+   "h": 1450,
    "title": "Mobile — Home, Filter, Scope & Drafts",
    "page": "mobile"
   },
@@ -498,23 +498,23 @@
    "x": 1360,
    "y": 0,
    "w": 1280,
-   "h": 920,
+   "h": 1040,
    "title": "Mobile — Conversation, Search & Cards Inbox",
    "page": "mobile"
   },
   "Mobile-Offline.dc.html": {
    "x": 0,
-   "y": 1000,
+   "y": 1530,
    "w": 1280,
-   "h": 920,
+   "h": 1040,
    "title": "Mobile — Offline Queue, Refusals & Revoked",
    "page": "mobile"
   },
   "Mobile-TaskRecord.dc.html": {
    "x": 1360,
-   "y": 1000,
+   "y": 1530,
    "w": 1280,
-   "h": 920,
+   "h": 1040,
    "title": "Mobile — Task Record, Actions & Accessibility",
    "page": "mobile"
   }

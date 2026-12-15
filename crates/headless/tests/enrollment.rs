@@ -4,11 +4,12 @@ use std::{
     collections::BTreeSet,
     fs,
     io::{BufRead, BufReader},
-    net::{Ipv4Addr, SocketAddr, TcpListener, UdpSocket},
+    net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket},
     path::{Path, PathBuf},
     process::{Child, Command, Output, Stdio},
     sync::{
         Mutex,
+        atomic::{AtomicBool, Ordering},
         mpsc::{Receiver, channel},
     },
     time::Duration,
@@ -131,7 +132,7 @@ fn free_address() -> String {
         let Ok(claim) = UdpSocket::bind(address) else {
             continue;
         };
-        if TcpListener::bind(address).is_ok() {
+        if TcpStream::connect(address).is_err() {
             claims.push(claim);
             return address.to_string();
         }
@@ -301,11 +302,27 @@ fn a_restarted_old_coordinator_rejoins_as_a_follower() {
 
 #[test]
 fn a_reserved_port_is_never_handed_out_again_while_members_start() {
+    let done = AtomicBool::new(false);
     let mut seen = BTreeSet::new();
-    for _ in 0..500 {
-        let address: SocketAddr = free_address().parse().unwrap();
-        assert!(address.port() < EPHEMERAL_START, "{address}");
-        assert!(seen.insert(address.port()), "{address}");
-        TcpListener::bind(address).unwrap();
-    }
+    std::thread::scope(|scope| {
+        for _ in 0..16 {
+            scope.spawn(|| {
+                while !done.load(Ordering::Relaxed) {
+                    headless().arg("--version").output().unwrap();
+                }
+            });
+        }
+        let outcomes: Vec<_> = (0..1500)
+            .map(|_| {
+                let address: SocketAddr = free_address().parse().unwrap();
+                (address, TcpListener::bind(address).map(drop))
+            })
+            .collect();
+        done.store(true, Ordering::Relaxed);
+        for (address, bound) in outcomes {
+            assert!(address.port() < EPHEMERAL_START, "{address}");
+            assert!(seen.insert(address.port()), "{address}");
+            assert!(bound.is_ok(), "{address}: {bound:?}");
+        }
+    });
 }

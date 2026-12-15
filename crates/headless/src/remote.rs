@@ -122,6 +122,37 @@ fn key_path(directory: &Path) -> PathBuf {
     directory.join("remote").join("key.json")
 }
 
+fn held_path(directory: &Path) -> PathBuf {
+    directory.join("remote").join("held.json")
+}
+
+fn load_held(path: &Path) -> VecDeque<LocalRequest> {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or_default()
+}
+
+fn save_held(path: &Path, queued: &VecDeque<LocalRequest>) -> io::Result<()> {
+    if queued.is_empty() {
+        return match fs::remove_file(path) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error),
+            _ => Ok(()),
+        };
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = path.with_extension("json.tmp");
+    let bytes = serde_json::to_vec(queued)?;
+    let mut options = fs::File::options();
+    options.write(true).create(true).truncate(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    options.open(&tmp)?.write_all(&bytes)?;
+    fs::rename(&tmp, path)
+}
+
 fn joined_path(directory: &Path) -> PathBuf {
     directory.join("remote.json")
 }
@@ -376,6 +407,7 @@ impl Desktops {
                         });
                     }
                     Err(NetError::RelayDisabled) => return,
+                    Err(NetError::TimedOut) => {}
                     Err(error) => {
                         eprintln!("remote relay: {error}");
                         tokio::time::sleep(RETRY).await;
@@ -739,6 +771,8 @@ pub(crate) struct RemoteClient {
     line: AsyncMutex<Option<LiveConnection>>,
     health: watch::Sender<SessionHealth>,
     held: Mutex<VecDeque<LocalRequest>>,
+    held_path: Option<PathBuf>,
+    last_cursor: Mutex<(Cursor, Option<LocalView>)>,
     next_key: AtomicU64,
     epoch: u64,
 }
@@ -759,7 +793,7 @@ impl RemoteClient {
                 .map_err(io::Error::other)?,
         );
         let target = target_from_config(&routes)?;
-        Ok(Self::connect_with(transport, home, target, config))
+        Ok(Self::connect_with(transport, home, target, config).with_held_store(held_path(directory)))
     }
 
     pub(crate) fn connect_with(
@@ -772,6 +806,7 @@ impl RemoteClient {
             || target.ssh.is_some()
             || (target.relay_enabled && target.relays.iter().any(|r| r.enabled));
         let (health, _) = watch::channel(SessionHealth::disconnected(config_ready, None));
+        let epoch = now_ms().max(1);
         Self {
             transport,
             home,
@@ -780,8 +815,25 @@ impl RemoteClient {
             line: AsyncMutex::new(None),
             health,
             held: Mutex::new(VecDeque::new()),
+            held_path: None,
+            last_cursor: Mutex::new((Cursor { epoch, seq: 0 }, None)),
             next_key: AtomicU64::new(1),
-            epoch: now_ms().max(1),
+            epoch,
+        }
+    }
+
+    pub(crate) fn with_held_store(mut self, path: PathBuf) -> Self {
+        let existing = load_held(&path);
+        *self.held.lock().unwrap_or_else(PoisonError::into_inner) = existing;
+        self.held_path = Some(path);
+        self
+    }
+
+    fn persist_held(&self, queue: &VecDeque<LocalRequest>) {
+        if let Some(path) = &self.held_path {
+            if let Err(error) = save_held(path, queue) {
+                eprintln!("remote: cannot save queued commands: {error}");
+            }
         }
     }
 
@@ -913,14 +965,16 @@ impl RemoteClient {
         &self,
         request: LocalRequest,
     ) -> Result<Option<LocalReply>, NetError> {
+        let queueable = needs_idempotency_key(&request)
+            || matches!(request, LocalRequest::Keyed { .. });
         let prepared = self.wrap_idempotent(request);
         match self.ask(prepared.clone()).await {
             Ok(reply) => Ok(Some(reply)),
-            Err(NetError::RelayDisabled) => {
-                self.held
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner)
-                    .push_back(prepared);
+            Err(NetError::RelayDisabled) if queueable => {
+                let mut guard = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+                guard.push_back(prepared);
+                self.persist_held(&guard);
+                drop(guard);
                 self.mark_failed(&NetError::RelayDisabled, true);
                 Ok(None)
             }
@@ -941,10 +995,10 @@ impl RemoteClient {
                 return Ok(replies);
             };
             let reply = self.ask(request).await?;
-            self.held
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .pop_front();
+            let mut guard = self.held.lock().unwrap_or_else(PoisonError::into_inner);
+            guard.pop_front();
+            self.persist_held(&guard);
+            drop(guard);
             replies.push(reply);
         }
     }
@@ -973,15 +1027,26 @@ impl RemoteClient {
         send(&mut live.connection, &LocalRequest::Watch)
             .await
             .map_err(NetError::Io)?;
+        let (cursor, last_view) = self
+            .last_cursor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         Ok(RemoteSubscription {
             client: Arc::clone(self),
             live,
-            last_view: None,
-            cursor: Cursor {
-                epoch: self.epoch,
-                seq: 0,
-            },
+            last_view,
+            cursor,
         })
+    }
+
+    fn record_cursor(&self, cursor: Cursor, view: &LocalView) {
+        let mut guard = self
+            .last_cursor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        guard.0 = cursor;
+        guard.1 = Some(view.clone());
     }
 }
 
@@ -1014,6 +1079,7 @@ impl RemoteSubscription {
                     }
                     self.cursor.seq += 1;
                     self.last_view = Some(view.clone());
+                    self.client.record_cursor(self.cursor, &view);
                     self.client.health.send_modify(|state| {
                         state.last_contact_ms = Some(now_ms());
                         state.stale = false;
@@ -1056,6 +1122,7 @@ impl RemoteSubscription {
             }
         };
         tokio::pin!(probe);
+        let mut live_open = true;
         loop {
             tokio::select! {
                 result = &mut probe => {
@@ -1066,6 +1133,7 @@ impl RemoteSubscription {
                     if self.last_view.as_ref() != Some(&initial_view) {
                         self.cursor.seq += 1;
                         self.last_view = Some(initial_view.clone());
+                        self.client.record_cursor(self.cursor, &initial_view);
                         self.client.health.send_modify(|state| {
                             state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
                         });
@@ -1073,18 +1141,25 @@ impl RemoteSubscription {
                     }
                     return Some(route);
                 }
-                incoming = receive::<LocalReply>(&mut self.live.connection) => {
-                    if let Ok(LocalReply::View(view)) = incoming {
-                        let view = *view;
-                        if self.last_view.as_ref() != Some(&view) {
-                            self.cursor.seq += 1;
-                            self.last_view = Some(view.clone());
-                            self.client.health.send_modify(|state| {
-                                state.last_contact_ms = Some(now_ms());
-                                state.stale = false;
-                                state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
-                            });
-                            delivered.push(view);
+                incoming = receive::<LocalReply>(&mut self.live.connection), if live_open => {
+                    match incoming {
+                        Ok(LocalReply::View(view)) => {
+                            let view = *view;
+                            if self.last_view.as_ref() != Some(&view) {
+                                self.cursor.seq += 1;
+                                self.last_view = Some(view.clone());
+                                self.client.record_cursor(self.cursor, &view);
+                                self.client.health.send_modify(|state| {
+                                    state.last_contact_ms = Some(now_ms());
+                                    state.stale = false;
+                                    state.confirmed_cursor = Some((self.cursor.epoch, self.cursor.seq));
+                                });
+                                delivered.push(view);
+                            }
+                        }
+                        Ok(_) => {}
+                        Err(_) => {
+                            live_open = false;
                         }
                     }
                 }
@@ -1102,6 +1177,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
     else {
         return Err(io::Error::other("the home sent no view"));
     };
+    remote.flush_held().await.ok();
     let (views, latest) = watch::channel(*view);
     let mut calls = local::listen(directory, latest)?.1;
     let watching = Arc::clone(&remote);
@@ -1109,6 +1185,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
         loop {
             match watching.subscribe().await {
                 Ok(mut subscription) => {
+                    watching.flush_held().await.ok();
                     let mut next_upgrade = tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL;
                     loop {
                         let relayed = subscription.active_route().is_relayed();
@@ -1128,7 +1205,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
                                 next_upgrade = tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL;
                                 let mut caught = Vec::new();
                                 if subscription.upgrade_while_delivering(&mut caught).await.is_some() {
-                                    let _ = watching.try_upgrade_command_line().await;
+                                    watching.try_upgrade_command_line().await;
                                 }
                                 for view in caught {
                                     views.send_replace(view);
@@ -1151,9 +1228,17 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
             tokio::time::sleep(Duration::from_millis(100)).await;
             break;
         }
-        match remote.ask(request).await {
-            Ok(answer) => {
+        match remote.ask_or_hold(request).await {
+            Ok(Some(answer)) => {
                 reply.send(answer).ok();
+            }
+            Ok(None) => {
+                reply
+                    .send(LocalReply::Refused {
+                        reason: "relay is disabled; command queued until a route is available"
+                            .to_owned(),
+                    })
+                    .ok();
             }
             Err(error) => {
                 eprintln!("remote: {error}");
@@ -1166,7 +1251,7 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use orbist_net::{RelayServer, RouteRacer};
+    use orbist_net::{RelayServer, RelayTap, RouteRacer};
     use orbist_protocol::cloud::{Change as CloudChange, CloudView, Id};
     use orbist_remote::paths::RouteClass;
 
@@ -1228,9 +1313,58 @@ mod tests {
         Ok(())
     }
 
-    #[tokio::test(flavor = "multi_thread")]
-    async fn live_commands_fallback_upgrade_and_dedup_over_real_relay_and_direct()
-    -> Result<(), Box<dyn std::error::Error>> {
+    struct RelayTestHarness {
+        direct_addr: SocketAddr,
+        relay_server: RelayServer,
+        relay_endpoint: RelayEndpoint,
+        relay_tap: RelayTap,
+        relay_token: String,
+        home_identity: PeerIdentity,
+        client_transport: Arc<KeyedTransport<Way>>,
+        views_tx: watch::Sender<LocalView>,
+        executed: Arc<AtomicU64>,
+        tasks: Vec<JoinHandle<()>>,
+    }
+
+    impl Drop for RelayTestHarness {
+        fn drop(&mut self) {
+            for task in &self.tasks {
+                task.abort();
+            }
+        }
+    }
+
+    fn spawn_test_service(
+        mut calls_rx: mpsc::Receiver<Call>,
+        views_driver: watch::Sender<LocalView>,
+        executed_count: Arc<AtomicU64>,
+    ) -> JoinHandle<()> {
+        tokio::spawn(async move {
+            while let Some((request, reply, _caller)) = calls_rx.recv().await {
+                match request {
+                    LocalRequest::View => {
+                        reply
+                            .send(LocalReply::View(Box::new(views_driver.borrow().clone())))
+                            .ok();
+                    }
+                    LocalRequest::Keyed { request, .. } => {
+                        if let LocalRequest::AddProject { goal, .. } = *request {
+                            let count = executed_count.fetch_add(1, Ordering::SeqCst) + 1;
+                            views_driver.send_modify(|v| {
+                                v.version = format!("goal:{goal}:{count}");
+                            });
+                        }
+                        reply.send(LocalReply::Done).ok();
+                    }
+                    _ => {
+                        reply.send(LocalReply::Done).ok();
+                    }
+                }
+            }
+        })
+    }
+
+    async fn setup_relay_harness() -> Result<RelayTestHarness, Box<dyn std::error::Error>> {
         let home_key = DeviceKey::generate()?;
         let client_key = DeviceKey::generate()?;
         let home_pin = home_key.fingerprint()?;
@@ -1254,85 +1388,52 @@ mod tests {
         );
         let direct_addr = home_transport.local_address();
 
-        let relay_server = RelayServer::bind(
+        let relay_tap = RelayTap::default();
+        let relay_token = "valid-relay-token".to_owned();
+        let relay_server = RelayServer::bind_observed(
             SocketAddr::from((Ipv4Addr::LOCALHOST, 0)),
-            ["valid-relay-token".to_owned()],
+            [(home_pin.clone(), relay_token.clone())],
+            relay_tap.clone(),
         )
         .await?;
         let relay_endpoint = RelayEndpoint {
             address: relay_server.local_address(),
-            token: "valid-relay-token".to_owned(),
+            token: relay_token.clone(),
             primary: true,
             enabled: true,
         };
 
-        let roles: Allowed = Arc::new(RwLock::new(BTreeMap::from([(
-            client_pin.clone(),
-            Role::Worker,
-        )])));
-        let (calls_tx, mut calls_rx) = mpsc::channel::<Call>(32);
-        let initial_view = LocalView {
+        let roles: Allowed = Arc::new(RwLock::new(BTreeMap::from([(client_pin, Role::Worker)])));
+        let (calls_tx, calls_rx) = mpsc::channel::<Call>(32);
+        let (views_tx, views_rx) = watch::channel(LocalView {
             version: "v1".to_owned(),
             ..LocalView::default()
-        };
-        let (views_tx, views_rx) = watch::channel(initial_view);
-        let dedup = DedupCache::default();
-
-        let executed = Arc::new(AtomicU64::new(0));
-        let executed_count = Arc::clone(&executed);
-        let views_driver = views_tx.clone();
-        let service_task = tokio::spawn(async move {
-            while let Some((request, reply, _caller)) = calls_rx.recv().await {
-                match request {
-                    LocalRequest::View => {
-                        let _ = reply.send(LocalReply::View(Box::new(views_driver.borrow().clone())));
-                    }
-                    LocalRequest::Keyed { request, .. } => {
-                        if let LocalRequest::AddProject { goal, .. } = *request {
-                            let count = executed_count.fetch_add(1, Ordering::SeqCst) + 1;
-                            views_driver.send_modify(|v| {
-                                v.version = format!("goal:{goal}:{count}");
-                            });
-                            let _ = reply.send(LocalReply::Done);
-                        } else {
-                            let _ = reply.send(LocalReply::Done);
-                        }
-                    }
-                    _ => {
-                        let _ = reply.send(LocalReply::Done);
-                    }
-                }
-            }
         });
+        let dedup = DedupCache::default();
+        let executed = Arc::new(AtomicU64::new(0));
+        let service_task = spawn_test_service(calls_rx, views_tx.clone(), Arc::clone(&executed));
 
         let desktops = Desktops {
             roster: home_roster,
             roles: Arc::clone(&roles),
-            pin: home_pin.clone(),
+            pin: home_pin,
             addresses: vec![direct_addr],
             transport: Arc::clone(&home_transport),
             calls: calls_tx.clone(),
             views: views_rx.clone(),
             dedup: Arc::clone(&dedup),
         };
-        let direct_accept = {
-            let transport = Arc::clone(&home_transport);
-            let roles = Arc::clone(&roles);
-            let calls = calls_tx.clone();
-            let views = views_rx.clone();
-            let dedup = Arc::clone(&dedup);
-            tokio::spawn(async move {
-                while let Ok(conn) = transport.accept().await {
-                    tokio::spawn(serve(
-                        conn,
-                        Arc::clone(&roles),
-                        calls.clone(),
-                        views.clone(),
-                        Arc::clone(&dedup),
-                    ));
-                }
-            })
-        };
+        let direct_accept = tokio::spawn(async move {
+            while let Ok(conn) = home_transport.accept().await {
+                tokio::spawn(serve(
+                    conn,
+                    Arc::clone(&roles),
+                    calls_tx.clone(),
+                    views_rx.clone(),
+                    Arc::clone(&dedup),
+                ));
+            }
+        });
         let relay_accept = desktops.attach_relay(relay_endpoint.clone());
 
         let client_transport = Arc::new(
@@ -1345,6 +1446,24 @@ mod tests {
             )
             .await?,
         );
+        Ok(RelayTestHarness {
+            direct_addr,
+            relay_server,
+            relay_endpoint,
+            relay_tap,
+            relay_token,
+            home_identity,
+            client_transport,
+            views_tx,
+            executed,
+            tasks: vec![relay_accept, direct_accept, service_task],
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread")]
+    async fn live_commands_fallback_upgrade_and_dedup_over_real_relay_and_direct()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let harness = setup_relay_harness().await?;
         let fast_config = RaceConfig {
             direct_head_start: Duration::from_millis(20),
             primary_head_start: Duration::from_millis(20),
@@ -1352,42 +1471,39 @@ mod tests {
             open_timeout: Duration::from_secs(3),
             upgrade_timeout: Duration::from_secs(2),
         };
-
         let unreachable_port = std::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?
             .local_addr()?;
         let relay_only_target = RouteTarget::new(vec![unreachable_port])
-            .with_relays(vec![relay_endpoint.clone()], true);
+            .with_relays(vec![harness.relay_endpoint.clone()], true);
 
-        let client = Arc::new(RemoteClient::connect_with(
-            client_transport,
-            home_identity,
-            relay_only_target,
-            fast_config,
-        ));
+        let held_dir = tempfile::tempdir()?;
+        let held_file = held_path(held_dir.path());
+        let client = Arc::new(
+            RemoteClient::connect_with(
+                Arc::clone(&harness.client_transport),
+                harness.home_identity.clone(),
+                relay_only_target,
+                fast_config,
+            )
+            .with_held_store(held_file.clone()),
+        );
 
         let secret_marker = "confidential-secret-command-marker-998877";
         let add_cmd = LocalRequest::AddProject {
             folder: "/tmp/work".to_owned(),
             goal: secret_marker.to_owned(),
         };
-        let keyed_cmd = add_cmd.clone().keyed("cmd-once-1".to_owned());
+        let keyed_cmd = add_cmd.keyed("cmd-once-1".to_owned());
         assert_eq!(client.ask(keyed_cmd.clone()).await?, LocalReply::Done);
         assert_eq!(client.ask(keyed_cmd).await?, LocalReply::Done);
-        assert_eq!(executed.load(Ordering::SeqCst), 1);
-
-        let route_after_cmd = client.active_route().await;
+        assert_eq!(harness.executed.load(Ordering::SeqCst), 1);
         assert_eq!(
-            route_after_cmd.as_ref().map(|r| r.class),
+            client.active_route().await.map(|r| r.class),
             Some(RouteClass::PrimaryRelay)
         );
-        assert!(
-            !relay_server.tap().is_empty(),
-            "relay must have carried encrypted traffic"
-        );
-        assert!(
-            !relay_server.tap().contains_slice(secret_marker.as_bytes()),
-            "relay must never observe plaintext command"
-        );
+        assert!(!harness.relay_tap.is_empty());
+        assert!(!harness.relay_tap.contains_slice(secret_marker.as_bytes()));
+        assert!(!harness.relay_tap.contains_slice(harness.relay_token.as_bytes()));
 
         let mut sub = client.subscribe().await?;
         assert_eq!(sub.active_route().class, RouteClass::PrimaryRelay);
@@ -1395,9 +1511,10 @@ mod tests {
         assert_eq!(v1.version, format!("goal:{secret_marker}:1"));
 
         client.update_target(
-            RouteTarget::new(vec![direct_addr]).with_relays(vec![relay_endpoint.clone()], true),
+            RouteTarget::new(vec![harness.direct_addr])
+                .with_relays(vec![harness.relay_endpoint.clone()], true),
         );
-        views_tx.send_modify(|v| {
+        harness.views_tx.send_modify(|v| {
             v.version = "during-upgrade-v2".to_owned();
         });
         let mut during = Vec::new();
@@ -1414,7 +1531,7 @@ mod tests {
 
         client.update_target(
             RouteTarget::new(vec![unreachable_port])
-                .with_relays(vec![relay_endpoint], false),
+                .with_relays(vec![harness.relay_endpoint.clone()], false),
         );
         *client.line.lock().await = None;
         let held_reply = client
@@ -1427,16 +1544,21 @@ mod tests {
         assert_eq!(client.held_count(), 1);
         assert_eq!(client.health().borrow().connection, ConnectionState::Held);
 
-        client.update_target(RouteTarget::new(vec![direct_addr]));
-        let flushed = client.flush_held().await?;
+        let restarted = RemoteClient::connect_with(
+            Arc::clone(&harness.client_transport),
+            harness.home_identity.clone(),
+            RouteTarget::new(vec![harness.direct_addr]),
+            fast_config,
+        )
+        .with_held_store(held_file);
+        assert_eq!(restarted.held_count(), 1);
+        let flushed = restarted.flush_held().await?;
         assert_eq!(flushed, vec![LocalReply::Done]);
-        assert_eq!(client.held_count(), 0);
-        assert_eq!(executed.load(Ordering::SeqCst), 2);
+        assert_eq!(restarted.held_count(), 0);
+        assert_eq!(harness.executed.load(Ordering::SeqCst), 2);
 
-        let _ = RouteRacer::default();
-        relay_accept.abort();
-        direct_accept.abort();
-        service_task.abort();
+        drop(RouteRacer::default());
+        drop(harness.relay_server);
         Ok(())
     }
 }

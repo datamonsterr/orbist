@@ -7,13 +7,14 @@ from pathlib import Path
 import re
 from typing import Any
 
+from .budgets import environment_fix, normalize_reason
 from .redaction import redact_structure
 
 VALID_EXPLORER_STATUSES: frozenset[str] = frozenset({"pass", "fail", "blocked"})
 VALID_FRICTION_KINDS: frozenset[str] = frozenset({"ux", "bug", "docs"})
 VALID_SEVERITIES: frozenset[str] = frozenset({"critical", "high", "medium", "low"})
 VALID_TRIAGE_KINDS: frozenset[str] = frozenset({"bug", "ux"})
-VALID_FAILURE_CLASSES: frozenset[str] = frozenset({"product", "infra"})
+VALID_FAILURE_CLASSES: frozenset[str] = frozenset({"product", "infra", "environment"})
 
 _CASE_ID_RE = re.compile(r"\b([IN]\d{2})\b")
 
@@ -48,6 +49,29 @@ def _extract_case_id(explicit: Any, expected_text: str) -> str:
     if match:
         return match.group(1).upper()
     return "UX"
+
+
+def _classification(item, source):
+    fc = str(item.get("failure_class", "product")).strip().lower()
+    if fc not in VALID_FAILURE_CLASSES:
+        raise FindingsValidationError(f"{source}: invalid failure_class {fc!r}")
+    fields = {}
+    if "harness_induced" in item:
+        if not isinstance(item["harness_induced"], bool):
+            raise FindingsValidationError(f"{source}: harness_induced must be a boolean")
+        fields["harness_induced"] = item["harness_induced"]
+    if "root_cause_key" in item:
+        key = item["root_cause_key"]
+        if not isinstance(key, str) or not re.search("[a-z0-9]", key, re.I):
+            raise FindingsValidationError(f"{source}: invalid root_cause_key")
+        fields["root_cause_key"] = re.sub("[^a-z0-9]+", "-", key.lower()).strip("-")
+    fix = environment_fix(" ".join(str(item.get(k, "")) for k in ("title", "what_happened", "root_cause")))
+    if fix or fc == "environment":
+        fields["fix"] = item.get("fix") or fix or item.get("proposed_fix") or item.get("expected")
+        if fix == "unlock thinkbook":
+            fields["root_cause_key"] = "thinkbook-session-locked"
+        fc = "environment"
+    return dict(fields, failure_class=fc)
 
 
 def validate_explorer_output(
@@ -115,11 +139,6 @@ def validate_explorer_output(
                     f"{source}: friction[{idx}].{field} must be a list of strings"
                 )
             ev.extend(refs)
-        fc = str(item.get("failure_class", "product")).strip().lower()
-        if fc not in VALID_FAILURE_CLASSES:
-            raise FindingsValidationError(
-                f"{source}: friction[{idx}].failure_class must be 'product' or 'infra'"
-            )
         validated_friction.append(
             {
                 "kind": kind,
@@ -130,7 +149,7 @@ def validate_explorer_output(
                 "expected": item["expected"].strip(),
                 "case": _extract_case_id(item.get("case"), item["expected"]),
                 "evidence": [x.strip() for x in ev if x.strip()],
-                "failure_class": fc,
+                **_classification(item, source),
             }
         )
 
@@ -189,12 +208,6 @@ def validate_triage_finding(
     if not isinstance(ev, list) or not all(isinstance(x, str) for x in ev):
         raise FindingsValidationError(f"{source}: 'evidence' must be a list of strings")
 
-    fc = str(data.get("failure_class", "product")).strip().lower()
-    if fc not in VALID_FAILURE_CLASSES:
-        raise FindingsValidationError(
-            f"{source}: 'failure_class' must be 'product' or 'infra', got '{fc}'"
-        )
-
     needs_decision = data.get("needs_decision", False)
     if not isinstance(needs_decision, bool):
         raise FindingsValidationError(f"{source}: 'needs_decision' must be a boolean")
@@ -205,7 +218,7 @@ def validate_triage_finding(
     out["journey_id"] = data["journey_id"].strip()
     out["title"] = _finding_title(data, source)
     out["evidence"] = [x.strip() for x in ev if x.strip()]
-    out["failure_class"] = fc
+    out.update(_classification(data, source))
     out["needs_decision"] = needs_decision
     out.setdefault("source", "triage")
     return out
@@ -243,13 +256,59 @@ def explorer_friction_to_findings(explorer_run: dict[str, Any]) -> list[dict[str
                 "proposed_fix": f"Match expected user behavior: {item['expected']}",
                 "verify": f"Re-run explorer goal '{goal}' and confirm friction no longer occurs.",
                 "needs_decision": False,
-                "failure_class": item.get("failure_class", "product"),
+                **_classification(item, goal),
             }
         )
     return findings
 
 
+def _error_signature(finding):
+    # Evidence can contain inline stderr or just references with the error quoted in root_cause.
+    evidence = finding.get("evidence", [])
+    if isinstance(evidence, str):
+        evidence = [evidence]
+    for text in [*evidence, finding.get("root_cause") or ""]:
+        for line in text.splitlines():
+            if "path must be shorter than sun_len" in line.lower():
+                return "path must be shorter than sun_len"
+            match = re.search(r"\b(?:stderr|error|fatal|panic)\b[:\]]?\s+(.+)", line, re.I)
+            if match:
+                detail = re.sub(r"^(?:\[hosts\] )?error:\s*", "", match[1], flags=re.I)
+                return normalize_reason(detail.strip("` ."))
+    return ""
+
+
+def _keys(finding):
+    for title in [finding.get("title"), *finding.get("titles", [])]:
+        if title:
+            yield ("title", normalize_title(title))
+    for field in ("duplicate_of", "root_cause_key"):
+        if finding.get(field):
+            yield (field, finding[field])
+    signature = _error_signature(finding)
+    if signature:
+        yield ("error", signature)
+
+
 def _merge_finding(target, finding):
+    if finding.get("duplicate_of") and target.get("duplicate_of") not in (None, finding["duplicate_of"]):
+        raise FindingsValidationError(f"Conflicting duplicate_of values for {target.get('title')!r}")
+    if finding.get("harness_induced"):
+        target["harness_induced"] = True
+    if finding.get("failure_class") == "environment":
+        target.update(failure_class="environment", fix=finding.get("fix"))
+    elif finding.get("failure_class") == "infra" and target.get("failure_class") != "environment":
+        target["failure_class"] = "infra"
+    if finding.get("root_cause_key"):
+        target.setdefault("root_cause_key", finding["root_cause_key"])
+    for field in ("title", "fingerprint"):
+        plural = field + "s"
+        values = [v for entry in (target, finding)
+                  for v in [entry.get(field), *entry.get(plural, [])] if v]
+        if len(set(values)) > 1:
+            target[plural] = list(dict.fromkeys(values))
+        elif values:
+            target.setdefault(field, values[0])
     for key in ("evidence", "evidence_refs", "artifacts", "goals"):
         values = []
         for entry in (target, finding):
@@ -296,25 +355,27 @@ def merge_into_round(
         incoming.extend(explorer_friction_to_findings(run))
 
     findings = existing + redact_structure(incoming, canaries)
-    # Resolve title aliases before grouping so a late duplicate connects earlier goals.
-    aliases = {}
-    for finding in findings:
-        title = normalize_title(finding.get("title", ""))
-        if title and finding.get("duplicate_of"):
-            if aliases.setdefault(title, finding["duplicate_of"]) != finding["duplicate_of"]:
-                raise FindingsValidationError(f"Conflicting duplicate_of values for {title!r}")
-
+    # A later record can connect two earlier groups by different aliases.
     groups = {}
-    added = 0
+    aliases = {}
     for index, finding in enumerate(findings):
-        title = normalize_title(finding.get("title", ""))
-        key = aliases.get(title) or finding.get("duplicate_of") or title or ("untitled", index)
-        if key in groups:
-            _merge_finding(groups[key], finding)
+        fields = _classification(finding, "finding")
+        if "failure_class" not in finding and fields["failure_class"] == "product":
+            del fields["failure_class"]  # Preserve implicit class for journey-based reporting.
+        finding.update(fields)
+        keys = set(_keys(finding))
+        matches = sorted({aliases[k] for k in keys if k in aliases})
+        primary = matches[0] if matches else index
+        if matches:
+            for other in matches[1:]:
+                _merge_finding(groups[primary], groups.pop(other))
+                keys.update(k for k, group in aliases.items() if group == other)
+            _merge_finding(groups[primary], finding)
         else:
-            groups[key] = finding
-            added += index >= len(existing)
+            groups[primary] = finding
+        aliases.update(dict.fromkeys(keys, primary))
 
+    added = sum(index >= len(existing) for index in groups)
     merged["findings"] = list(groups.values())
     stats = {
         "explorer_runs_merged": explorer_added,
@@ -349,4 +410,24 @@ def load_explorer_file(path: Path) -> dict[str, Any]:
                 raw["goal_title"] = ws["goal_title"]
         except (OSError, json.JSONDecodeError):
             pass
-    return validate_explorer_output(raw, source=str(path), default_goal=default_goal)
+    run = validate_explorer_output(raw, source=str(path), default_goal=default_goal)
+    if any(item.get("root_cause_key") == "thinkbook-session-locked" for item in run["friction"]):
+        return run
+    transcript = path.parent / "transcript.jsonl"
+    if transcript.is_file() and not transcript.is_symlink():
+        with transcript.open(encoding="utf-8") as lines:
+            for line in lines:
+                try:
+                    event = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if (isinstance(event, dict) and event.get("kind") == "screenshot"
+                        and event.get("failure_class") == "environment"):
+                    run["friction"].append({
+                        "kind": "ux", "severity": "low", "case": "UX", "evidence": [],
+                        "title": "Thinkbook screenshot blocked", "what_happened": "blocked: needs_human (unlock)",
+                        "expected": "unlock thinkbook", "failure_class": "environment",
+                        "root_cause_key": "thinkbook-session-locked",
+                    })
+                    break
+    return run

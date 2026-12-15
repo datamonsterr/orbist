@@ -9,6 +9,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 TESTS_DIR = Path(__file__).resolve().parent
 SKILL_DIR = TESTS_DIR.parent
@@ -265,6 +266,23 @@ class AutopilotTests(unittest.TestCase):
         data["filed_issues"] = _build_filed_issues_from_report_out(report_out)
         rpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
 
+        # Pure harness findings, including proposed journey repairs, cannot trigger fixes.
+        for finding in data["findings"]:
+            if finding.get("journey_id") == "J01":
+                finding["harness_induced"] = True
+            if finding.get("journey_id") == "J02":
+                finding["failure_class"] = "environment"
+        rpath.write_text(json.dumps(data))
+        skipped = plan_next_actions(self.round_dir, gh_prs_fn=lambda _: [])
+        self.assertFalse([a for a in skipped["actions"] if a["kind"] == "spawn"])
+
+        # Keep cap coverage with eligible product changes requiring journey updates.
+        for finding in data["findings"]:
+            finding.pop("harness_induced", None)
+            if finding.get("journey_fix"):
+                finding["failure_class"] = "product"
+        rpath.write_text(json.dumps(data))
+
         # No open PRs -> 1 product bug (#22) + 1 journey-repair (J02) = max 2 implementers
         plan = plan_next_actions(
             self.round_dir,
@@ -342,7 +360,70 @@ class AutopilotTests(unittest.TestCase):
         self.assertEqual(plan["actions"][0]["role"], "fix")
         self.assertEqual(plan["actions"][0]["issue_number"], 22)
 
-    def test_phase4_rerun_and_phase5_done(self) -> None:
+    def test_verify_groups_issues_and_journeys_per_open_fix_head(self) -> None:
+        data = {
+            "branch": "feature", "tier": "containers",
+            "filed_issues": {"round_issue_number": 21, "issues": [{"number": 22}, {"number": 23}]},
+            "findings": [
+                {"kind": "bug", "duplicate_of": number, "journey_id": jid}
+                for number, jid in [(22, "J02"), (22, "J01"), (23, "J03"), (23, "J02")]
+            ],
+        }
+        pr = {"number": 19, "headRefOid": "abc", "state": "OPEN", "baseRefName": "feature",
+              "body": "Fixes #23, fixes #22. Fixes #99"}
+        prs = [pr, dict(pr, number=20, body="Fixes #22"),
+               dict(pr, number=24, baseRefName="other"),
+               dict(pr, number=25, title="Fixes #23", body=""),
+               dict(pr, number=26, state="CLOSED"), dict(pr, number=27, body="Fixes #222")]
+
+        def plan():
+            (self.round_dir / "round.json").write_text(json.dumps(data))
+            return plan_next_actions(self.round_dir, goals=[], repo="owner/repo", gh_prs_fn=lambda _: prs)
+
+        result = plan()
+        self.assertEqual(result, plan())
+        self.assertEqual(result["phase"], "verify-fix")
+        first, report, second, report2 = result["actions"]
+        slugs = set()
+        for run, publish, number, only in [(first, report, "19", "J01,J02,J03"),
+                                            (second, report2, "20", "J01,J02")]:
+            self.assertEqual(run["kind"], "run")
+            self.assertEqual(run["depends_on"], [] if run is first else [report["name"]])
+            cmd = run["cmd"]
+            self.assertEqual(cmd[:7], [str(SCRIPTS_DIR / "run-round"), "--pr", number,
+                                      "--rerun-failed", str(self.round_dir), "--only", only])
+            slug = cmd[cmd.index("--round-id") + 1]
+            self.assertRegex(slug, r"^[a-z0-9-]+$")
+            slugs.add(slug)
+            self.assertEqual(publish["kind"], "run")
+            self.assertEqual(publish["depends_on"], [run["name"]])
+            self.assertEqual(publish["cmd"], [str(SCRIPTS_DIR / "report"), "--verify-fix", number,
+                             "--round-json", str(SKILL_DIR / "state" / "rounds" / slug / "round.json")])
+        self.assertEqual(len(slugs), 2)
+        with mock.patch.dict("os.environ", ORBIST_MDT_STATE_DIR=str(self.round_dir)):
+            output = Path(plan()["actions"][1]["cmd"][-1])
+            output.parent.mkdir(parents=True)
+            output.write_text("{}")
+            retry = plan()["actions"]
+            self.assertEqual(retry[0]["name"], report["name"])
+            self.assertEqual(retry[0]["depends_on"], [])
+        data["verified_fixes"] = {
+            "19": {"sha": "abc", "issues": [23, 22], "passed": True},
+            "20": {"sha": "abc", "issues": [22], "passed": False},
+        }
+        waiting = plan()
+        self.assertEqual(waiting["phase"], "waiting")
+        self.assertEqual(waiting["reasons"], ["PR #19 awaiting review", "PR #20 awaiting review", "PR #25 awaiting review"])
+        self.assertEqual(waiting["actions"], [])
+        pr["headRefOid"] = "def"
+        rerun, publish = plan()["actions"]
+        self.assertNotEqual(rerun["cmd"], first["cmd"])
+        self.assertNotEqual(publish["cmd"], report["cmd"])
+        pr["headRefOid"] = "abc"
+        data["verified_fixes"]["19"]["issues"] = [22]
+        self.assertEqual(plan()["phase"], "verify-fix")
+
+    def test_rerun_then_wait_for_decision_then_done(self) -> None:
         self._copy_merged()
         self._copy_triage()
         self._complete_all_explore_outputs()
@@ -371,15 +452,38 @@ class AutopilotTests(unittest.TestCase):
             gh_issues_fn=lambda _repo: [],
             gh_prs_fn=lambda _repo: merged_prs,
         )
+        data["repaired_journeys"].remove("J02")
+        rpath.write_text(json.dumps(data))
+        merged_repair = dict(merged_prs[0], number=30, body="journey-repair J02")
+        open_fix = dict(merged_prs[0], state="OPEN", number=20, headRefOid="abc")
+        verify = plan_next_actions(
+            self.round_dir,
+            tested_branch="datamonsterr/build-everything",
+            gh_prs_fn=lambda _: [merged_repair, open_fix],
+        )
+        self.assertEqual(verify["phase"], "verify-fix")
+        self.assertEqual(verify["merged_fix_prs"], ["#30"])
+        data["repaired_journeys"].append("J02")
+        run, report = verify["actions"]
+        self.assertEqual(run["cmd"][run["cmd"].index("--only") + 1], "J01")
+        self.assertEqual(report["depends_on"], [run["name"]])
+
         self.assertEqual(plan["phase"], "rerun")
         self.assertEqual(len(plan["actions"]), 1)
         self.assertEqual(plan["actions"][0]["kind"], "run")
         self.assertIn("--rerun-failed", plan["actions"][0]["cmd"])
         self.assertIn("datamonsterr/build-everything", plan["actions"][0]["cmd"])
 
-        # Mark rerun complete -> done
+        # Rerun completion still leaves a UX decision outstanding.
         data["rerun_completed"] = True
         rpath.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        waiting = plan_next_actions(self.round_dir, gh_prs_fn=lambda _: merged_prs)
+        self.assertEqual(waiting["phase"], "waiting")
+        self.assertEqual(waiting["actions"], [])
+        self.assertEqual(waiting["reasons"], ["needs-decision #23"])
+        for finding in data["findings"]:
+            finding["needs_decision"] = False
+        rpath.write_text(json.dumps(data))
         plan_done = plan_next_actions(
             self.round_dir,
             tested_branch="datamonsterr/build-everything",

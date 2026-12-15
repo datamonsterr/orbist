@@ -133,8 +133,8 @@ class HostsClient:
             args.extend(["--host", host])
         return self._invoke("reset", args, timeout=180)
 
-    def init(self, tier: str) -> dict[str, Any]:
-        return self._invoke("init", [tier], timeout=180)
+    def init(self, tier: str, host: str | None = None) -> dict[str, Any]:
+        return self._invoke("init", [tier, "--host", host] if host else [tier], timeout=180)
 
     def serve_release(self, target_checkout: Path) -> dict[str, Any]:
         return self._invoke("serve-release", [str(target_checkout)], timeout=180)

@@ -322,7 +322,7 @@ def prepare_artifacts(data, directory, repo, staging=None):
                     if clean and not any(ch.isspace() for ch in clean):
                         refs.append(clean)
         goal["links"] = []
-        for ref in dict.fromkeys(refs):
+        for ref in dict.fromkeys(root / ref for ref in refs):
             goal["links"].extend(
                 _stage_ref(ref, root, canaries, round_id, "explore", goal_id, None, repo, staging)
             )

@@ -8,7 +8,10 @@ import json
 import os
 from pathlib import Path
 import shutil
+import socket
 import stat
+import subprocess
+import time
 import sys
 from typing import Any, Callable
 
@@ -144,6 +147,8 @@ def _append_transcript(
         "ok": payload.get("ok", False),
         "bytes": payload.get("bytes", 0),
     }
+    if payload.get("failure_class"):
+        entry.update({k: payload[k] for k in ("status", "failure_class", "error", "fix")})
     if goal:
         entry["goal"] = goal
     transcript_path.parent.mkdir(parents=True, exist_ok=True)
@@ -174,6 +179,83 @@ def capture_phone(out_path: Path) -> dict[str, Any]:
     }
 
 
+def _hypr_request(endpoint: Path, command: str) -> bytes:
+    with socket.socket(socket.AF_UNIX) as sock:
+        sock.settimeout(3)
+        sock.connect(str(endpoint))
+        sock.sendall(command.encode())
+        return sock.makefile("rb").read()
+
+
+def _stop_coordinator(service: Path) -> None:
+    # The desktop starts a detached coordinator. Use its framed LocalRequest::Shutdown.
+    if not service.is_socket():
+        return
+    with socket.socket(socket.AF_UNIX) as conn:
+        conn.settimeout(5)
+        conn.connect(str(service))
+        frame = b'{"type":"shutdown"}'
+        conn.sendall(len(frame).to_bytes(4, "big") + frame)
+        while conn.recv(4096):
+            pass
+
+
+def capture_live(out_path: Path) -> dict[str, Any]:
+    env = lib.thinkbook_env()
+    runtime = Path(env.setdefault("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}"))
+    display = env.setdefault("WAYLAND_DISPLAY", "wayland-1")
+    endpoint = next((lock.parent / ".socket.sock"
+                     for lock in (runtime / "hypr").glob("*/hyprland.lock")
+                     if display in lock.read_text().splitlines()), None)
+    if not endpoint:
+        lib.fail_json(f"No Hyprland session for {display}")
+    binary = lib.thinkbook_home() / ".local/bin/orbist"
+    service = Path(env["ORBIST_DATA_DIR"]) / "local.sock"
+    already_running = service.exists()
+    with subprocess.Popen([str(binary)], env=env, stdout=subprocess.DEVNULL) as desktop:
+        window = None
+        try:
+            deadline = time.monotonic() + 15
+            while time.monotonic() < deadline:
+                if desktop.poll() is not None:
+                    lib.fail_json(f"Desktop exited before mapping a window ({desktop.returncode})")
+                clients = json.loads(_hypr_request(endpoint, "j/clients"))
+                window = next((w for w in clients if w["pid"] == desktop.pid
+                               and w["mapped"] and w.get("visible", True)), None)
+                if window and (service.is_socket() or not service.with_name("service.log").exists()):
+                    break
+                time.sleep(0.2)
+            if not window:
+                lib.fail_json("Timed out waiting for the Orbist window")
+            time.sleep(0.5)  # Let the compositor finish its opening animation.
+            x, y = window["at"]
+            width, height = window["size"]
+            geometry = f"{x},{y} {width}x{height}"
+            result = lib.run_cmd(["grim", "-g", geometry, str(out_path)], env=env, timeout=20)
+            if result["exit_code"] or not out_path.is_file() or not out_path.stat().st_size:
+                lib.fail_json(result["stderr"] or "grim did not capture the desktop")
+            return {"ok": True, "host": "thinkbook", "method": "live", "tool": "grim",
+                    "out": str(out_path), "bytes": out_path.stat().st_size}
+        finally:
+            try:
+                if window and desktop.poll() is None:
+                    reply = _hypr_request(endpoint, "dispatch closewindow address:" + window["address"])
+                    if b"lua" in reply.lower():
+                        # Lua dispatch targets the active window. Check ownership atomically.
+                        _hypr_request(endpoint, "dispatch hl.get_active_window() and "
+                                      f"hl.get_active_window().pid == {desktop.pid} and hl.dsp.window.close()")
+                    desktop.wait(timeout=5)
+            finally:
+                if desktop.poll() is None:
+                    desktop.terminate()
+                    try:
+                        desktop.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        desktop.kill()
+                if not already_running:
+                    _stop_coordinator(service)
+
+
 def capture_thinkbook(
     out_path: Path,
     *,
@@ -184,6 +266,8 @@ def capture_thinkbook(
     orbist_bin: Path | None = None,
 ) -> dict[str, Any]:
     out_path.parent.mkdir(parents=True, exist_ok=True)
+    if mode == "live":
+        return capture_live(out_path)
     errors: list[str] = []
 
     if mode in ("auto", "desktop"):
@@ -263,7 +347,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser.add_argument("out", type=Path, help="Output PNG file path")
     parser.add_argument(
         "--mode",
-        choices=("auto", "desktop", "snapshot"),
+        choices=("auto", "desktop", "snapshot", "live"),
         default="auto",
         help="Capture mode on thinkbook (default: auto = desktop then orbist --snapshot fallback)",
     )
@@ -280,6 +364,10 @@ def main(argv: list[str] | None = None) -> None:
     args = parse_args(argv)
     if args.host == "phone":
         payload = capture_phone(args.out)
+    elif args.mode != "snapshot" and lib.desktop_locked():
+        payload = {"ok": False, "host": "thinkbook", "status": "blocked",
+                   "failure_class": "environment", "fix": "unlock thinkbook",
+                   "error": "blocked: needs_human (unlock)"}
     else:
         payload = capture_thinkbook(
             args.out,
@@ -298,6 +386,8 @@ def main(argv: list[str] | None = None) -> None:
         _append_transcript(transcript, payload, goal=goal)
 
     lib.emit_json(payload)
+    if not payload["ok"]:
+        sys.exit(1)
 
 
 if __name__ == "__main__":

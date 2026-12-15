@@ -1,0 +1,328 @@
+use super::*;
+
+const MS: fn(u64) -> Duration = Duration::from_millis;
+
+#[test]
+fn retry_delay_matches_v1_for_every_edge() {
+    for huge in [
+        100.0,
+        1_024.0,
+        10_000.0,
+        9_007_199_254_740_991.0,
+        f64::MAX,
+        f64::INFINITY,
+    ] {
+        assert_eq!(retry_delay(huge, 0.0, false), MS(150_000));
+        assert_eq!(retry_delay(huge, 0.5, false), MS(225_000));
+        assert_eq!(retry_delay(huge, 1.0, false), MS(300_000));
+    }
+    assert_eq!(retry_delay(-1.0, 0.0, false), MS(1_000));
+    assert_eq!(retry_delay(-1.0, 1.0, false), MS(2_000));
+    assert_eq!(retry_delay(f64::NAN, 0.5, false), MS(1_500));
+    assert_eq!(retry_delay(0.0, -1.0, false), MS(1_000));
+    assert_eq!(retry_delay(0.0, 2.0, false), MS(2_000));
+    assert_eq!(retry_delay(0.0, f64::NAN, false), MS(1_000));
+    assert_eq!(retry_delay(0.0, f64::INFINITY, false), MS(2_000));
+    assert_eq!(retry_delay(0.0, f64::NEG_INFINITY, false), MS(1_000));
+    assert_eq!(retry_delay(3.0, 1.0, false), MS(16_000));
+    assert_eq!(retry_delay(0.0, 0.0, true), MS(125));
+    assert_eq!(retry_delay(0.0, 1.0, true), MS(250));
+    assert_eq!(retry_delay(1.0, 1.0, true), MS(4_000));
+}
+
+#[test]
+fn established_reconnect_delay_spreads_across_bounded_jitter() {
+    assert_eq!(established_reconnect_delay(0.0), ESTABLISHED_RECONNECT_MIN);
+    assert_eq!(established_reconnect_delay(1.0), ESTABLISHED_RECONNECT_MAX);
+    assert_eq!(established_reconnect_delay(0.5), MS(1_500));
+    assert_eq!(
+        established_reconnect_delay(f64::NAN),
+        ESTABLISHED_RECONNECT_MIN
+    );
+    assert_eq!(established_reconnect_delay(-1.0), ESTABLISHED_RECONNECT_MIN);
+    assert_eq!(established_reconnect_delay(2.0), ESTABLISHED_RECONNECT_MAX);
+    let spread: Vec<Duration> = (0..30)
+        .map(|i| established_reconnect_delay(i as f64 / 29.0))
+        .collect();
+    assert!(
+        spread
+            .iter()
+            .all(|d| (ESTABLISHED_RECONNECT_MIN..=ESTABLISHED_RECONNECT_MAX).contains(d))
+    );
+    assert!(spread[29] - spread[0] >= MS(1500));
+}
+use serde::Deserialize;
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PathraceFile {
+    schema: String,
+    direct_head_start_ms: u64,
+    primary_head_start_ms: u64,
+    fallback_head_start_ms: u64,
+    dedup_cases: Vec<DedupCaseVec>,
+    schedule_cases: Vec<ScheduleCaseVec>,
+    transition_cases: Vec<TransitionCaseVec>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DedupCaseVec {
+    name: String,
+    direct_in: Vec<String>,
+    relays_in: Vec<String>,
+    fallback_in: Vec<String>,
+    expected_out: Vec<DedupOutVec>,
+}
+
+#[derive(Deserialize)]
+struct DedupOutVec {
+    url: String,
+    kind: String,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ScheduleCaseVec {
+    name: String,
+    relay_won_last: bool,
+    has_direct: bool,
+    relay_count: usize,
+    has_fallback: bool,
+    direct_start_ms: u64,
+    primary_relay_start_ms: u64,
+    secondary_relay_start_ms: u64,
+    fallback_start_ms: u64,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TransitionCaseVec {
+    name: String,
+    initial_relay_won_last: bool,
+    events: Vec<RaceEvent>,
+    expected_outcome: RaceOutcome,
+    expected_relay_won_last: bool,
+    aborts_race_immediately: bool,
+}
+
+#[test]
+fn conformance_04_pathrace_selection() -> serde_json::Result<()> {
+    let f: PathraceFile = serde_json::from_str(include_str!("04-pathrace-selection.json"))?;
+    assert_eq!(f.schema, "pen-conformance/1");
+    assert_eq!(f.direct_head_start_ms, DEFAULT_DIRECT_HEAD_START_MS);
+    assert_eq!(f.primary_head_start_ms, DEFAULT_PRIMARY_HEAD_START_MS);
+    assert_eq!(f.fallback_head_start_ms, DEFAULT_FALLBACK_HEAD_START_MS);
+
+    for dc in &f.dedup_cases {
+        let got = plan_candidates(&dc.direct_in, &dc.relays_in, &dc.fallback_in);
+        assert_eq!(got.len(), dc.expected_out.len(), "{}", dc.name);
+        for (a, b) in got.iter().zip(&dc.expected_out) {
+            assert_eq!(a.url, b.url, "{}", dc.name);
+            let kind_str = match a.kind {
+                CandidateKind::Direct => "direct",
+                CandidateKind::PrimaryRelay => "primary_relay",
+                CandidateKind::SecondaryRelay => "secondary_relay",
+                CandidateKind::Fallback => "fallback",
+            };
+            assert_eq!(kind_str, b.kind, "{}", dc.name);
+        }
+    }
+
+    for sc in &f.schedule_cases {
+        let got = compute_schedule(
+            sc.relay_won_last,
+            sc.has_direct,
+            sc.relay_count,
+            sc.has_fallback,
+        );
+        assert_eq!(got.direct_start_ms, sc.direct_start_ms, "{}", sc.name);
+        assert_eq!(
+            got.primary_relay_start_ms, sc.primary_relay_start_ms,
+            "{}",
+            sc.name
+        );
+        assert_eq!(
+            got.secondary_relay_start_ms, sc.secondary_relay_start_ms,
+            "{}",
+            sc.name
+        );
+        assert_eq!(got.fallback_start_ms, sc.fallback_start_ms, "{}", sc.name);
+    }
+
+    for tc in &f.transition_cases {
+        let (outcome, relay_won, aborted) =
+            evaluate_race_events(tc.initial_relay_won_last, &tc.events);
+        assert_eq!(outcome, tc.expected_outcome, "{}", tc.name);
+        assert_eq!(relay_won, tc.expected_relay_won_last, "{}", tc.name);
+        assert_eq!(aborted, tc.aborts_race_immediately, "{}", tc.name);
+    }
+    Ok(())
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DirectHintVectors {
+    version: String,
+    go_stored_to_rust: Vec<GoStoredToRust>,
+    rust_answer_to_go: Vec<RustAnswerToGo>,
+    rust_snapshot_rejects: Vec<String>,
+    relays: Vec<RelayHandoff>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct GoStoredToRust {
+    stored: String,
+    shared: Option<String>,
+    rust_dials: bool,
+}
+
+#[derive(Deserialize)]
+struct RustAnswerToGo {
+    answer: String,
+    stored: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct RelayHandoff {
+    offered: String,
+    allowed: Option<String>,
+}
+
+#[test]
+fn conformance_direct_hint_handoff() -> serde_json::Result<()> {
+    let v: DirectHintVectors = serde_json::from_str(include_str!("06-direct-hint-handoff.json"))?;
+    assert_eq!(v.version, "pen-conformance/1");
+    for c in &v.go_stored_to_rust {
+        assert!(
+            shared_direct_candidate(&c.stored).is_none(),
+            "Rust must never take Go's stored spelling {:?}",
+            c.stored
+        );
+        match &c.shared {
+            Some(shared) => assert_eq!(
+                shared_direct_candidate(shared).is_some(),
+                c.rust_dials,
+                "shared {shared:?}"
+            ),
+            None => assert!(!c.rust_dials),
+        }
+    }
+    for c in &v.rust_answer_to_go {
+        if shared_direct_candidate(&c.answer).is_some() {
+            assert!(
+                c.stored.is_some(),
+                "Go drops {:?}, which Rust would hand it",
+                c.answer
+            );
+        }
+    }
+    for raw in &v.rust_snapshot_rejects {
+        assert!(shared_direct_candidate(raw).is_none(), "Rust took {raw:?}");
+    }
+    for c in &v.relays {
+        let got = relay_key(&c.offered)
+            .filter(|url| url == "https://goat2-pen-relay.pos090001.workers.dev");
+        assert_eq!(got, c.allowed);
+    }
+    Ok(())
+}
+
+const PEER: [u8; 32] = [3; 32];
+const AFTER: Cursor = Cursor { epoch: 1, seq: 10 };
+fn direct() -> [String; 1] {
+    ["ws://10.0.0.1:123".into()]
+}
+fn relays() -> [String; 2] {
+    [
+        "https://primary.example".into(),
+        "https://second.example".into(),
+    ]
+}
+
+fn relayed() -> Link {
+    let mut link = Link::new(PEER);
+    let a = link.race(&direct(), &relays(), &[]).remove(2);
+    assert!(link.commit(a, PEER, None, MS(250)));
+    link
+}
+
+#[test]
+fn a_relayed_link_moves_onto_a_direct_path_without_a_disconnect() {
+    let mut link = relayed();
+    assert!(link.race(&direct(), &relays(), &[]).is_empty());
+    assert!(link.caught_up(AFTER));
+    let mut attempts = link.race(&direct(), &relays(), &[]);
+    let newer = Cursor { seq: 12, ..AFTER };
+    assert!(link.caught_up(newer));
+    assert!(link.commit(attempts.remove(0), PEER, Some(AFTER), MS(30)));
+    assert!(!link.commit(attempts.remove(0), PEER, Some(AFTER), UPGRADE_TIMEOUT));
+    assert!(!link.caught_up(AFTER));
+    assert_eq!(link.resume_from(), Some(newer));
+    assert!(link.race(&direct(), &relays(), &[]).is_empty());
+    link.disconnected();
+    let mut reconnect = link.race(&direct(), &relays(), &[]);
+    assert_eq!(reconnect[1].window().0, MS(100));
+    assert_eq!(reconnect[1].after(), Some(newer));
+    assert!(link.commit(reconnect.remove(1), PEER, Some(newer), MS(100)));
+    link.disconnected();
+    assert_eq!(link.race(&direct(), &relays(), &[])[1].window().0, MS(0));
+}
+
+#[test]
+fn a_stalled_direct_open_still_lets_the_primary_relay_upgrade_run() {
+    let mut link = relayed();
+    assert!(link.caught_up(AFTER));
+    let mut attempts = link.race(&direct(), &relays(), &[]);
+    assert!(!link.commit(attempts.remove(0), PEER, Some(AFTER), UPGRADE_TIMEOUT));
+    assert!(link.commit(attempts.remove(0), PEER, Some(AFTER), UPGRADE_TIMEOUT));
+    assert_eq!(
+        link.active().map(|c| c.kind),
+        Some(CandidateKind::PrimaryRelay)
+    );
+}
+
+#[test]
+fn a_refused_commit_drops_the_candidate_and_keeps_the_relay() {
+    let mut link = relayed();
+    assert!(link.caught_up(AFTER));
+    for (peer, accepted) in [
+        ([0; 32], Some(AFTER)),
+        (PEER, None),
+        (PEER, Some(Cursor { seq: 11, ..AFTER })),
+    ] {
+        let a = link.race(&direct(), &[], &[]).remove(0);
+        assert!(!link.commit(a, peer, accepted, MS(1)));
+    }
+    let a = link.race(&direct(), &[], &[]).remove(0);
+    link.begin_replay();
+    assert!(link.caught_up(AFTER));
+    assert!(!link.commit(a, PEER, Some(AFTER), MS(1)));
+    assert_eq!(
+        link.active().map(|c| c.kind),
+        Some(CandidateKind::SecondaryRelay)
+    );
+    let a = link.race(&direct(), &[], &[]).remove(0);
+    link.disconnected();
+    assert!(!link.commit(a, PEER, Some(AFTER), MS(1)));
+    assert!(link.active().is_none());
+}
+
+#[test]
+fn relay_free_stays_relay_free_even_with_fallback() {
+    assert!(plan_candidates(&["ws://127.0.0.1:55".into()], &[], &relays()).is_empty());
+    assert!(plan_candidates(&[], &["https://bad@host".into()], &relays()).is_empty());
+}
+
+#[test]
+fn only_a_live_attempt_in_its_window_can_win() {
+    let mut link = Link::new(PEER);
+    let mut race = link.race(&direct(), &relays(), &[]);
+    assert!(!link.commit(race.remove(1), PEER, None, MS(99)));
+    assert!(!link.commit(race.remove(0), PEER, None, OPEN_TIMEOUT));
+    link.cancel();
+    assert!(!link.commit(race.remove(0), PEER, None, MS(251)));
+    assert!(link.active().is_none());
+    assert_eq!(link.race(&direct(), &relays(), &[])[1].window().0, MS(100));
+}

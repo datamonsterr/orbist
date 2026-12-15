@@ -1,1 +1,10 @@
-//! Remote execution and continuity rules adapted from GOAT 2. See notices/goat-MIT.txt.
+pub mod cards;
+pub mod context;
+pub mod control;
+pub mod drivers;
+pub mod handoff;
+pub mod launch;
+pub mod paths;
+pub mod privacy;
+pub mod retire;
+pub mod usage;

@@ -6111,6 +6111,7 @@ dependencies = [
  "orbist-fleet",
  "orbist-headless",
  "orbist-protocol",
+ "orbist-remote",
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
@@ -6152,6 +6153,7 @@ dependencies = [
  "orbist-net",
  "orbist-policy",
  "orbist-protocol",
+ "orbist-remote",
  "orbist-routing",
  "orbist-store",
  "orbist-system1",
@@ -6180,6 +6182,7 @@ dependencies = [
  "orbist-domain",
  "orbist-net",
  "orbist-protocol",
+ "orbist-remote",
  "orbist-store",
  "serde",
  "serde_json",
@@ -6213,6 +6216,7 @@ dependencies = [
  "orbist-mobile",
  "orbist-net",
  "orbist-protocol",
+ "orbist-remote",
  "orbist-store",
  "orbist-system1",
  "rcgen",
@@ -6265,6 +6269,7 @@ dependencies = [
  "hyper-util",
  "orbist-fleet",
  "orbist-protocol",
+ "orbist-remote",
  "rand 0.10.5",
  "rcgen",
  "russh",
@@ -6308,6 +6313,7 @@ dependencies = [
  "ring",
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]

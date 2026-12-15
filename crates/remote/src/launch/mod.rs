@@ -1,0 +1,260 @@
+use ring::digest::{SHA256, digest};
+use serde::{Deserialize, Serialize};
+
+pub const LEASE_MS: u64 = 5 * 60 * 1000;
+pub const FUTURE_MS: u64 = 10 * 60 * 1000;
+pub const ADMIT_WINDOW_MS: u64 = 25 * 24 * 60 * 60 * 1000;
+pub const PLACER_BOUND: usize = 4096;
+pub const DEFAULT_PENDING_LIMIT: usize = 256;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PlacementKey {
+    pub owner_key: String,
+    pub attempt: u64,
+    pub issued_at_ms: u64,
+    pub fence: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Dispatch {
+    pub key: PlacementKey,
+    pub target: String,
+    pub payload_json: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum FencedRefusal {
+    Full,
+    Cordoned,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Outcome {
+    Started {
+        thread_id: String,
+        run_id: String,
+    },
+    NotStarted {
+        reason: String,
+        refused: Option<FencedRefusal>,
+    },
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AdmitRefusal {
+    Expired,
+    Future,
+    PlacerBound,
+    WrongWorker,
+    StaleCoordinator,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TargetAnswer {
+    Settled(Outcome),
+    Refused(AdmitRefusal),
+    Conflicting,
+    Pending,
+    StoreUnavailable,
+    NoAnswer,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecordedAttempt {
+    dispatch: Dispatch,
+    outcome: Option<Outcome>,
+}
+
+impl RecordedAttempt {
+    pub fn new(dispatch: Dispatch) -> Self {
+        Self {
+            dispatch,
+            outcome: None,
+        }
+    }
+
+    pub fn settle(&mut self, sent: &Dispatch, answer: TargetAnswer) -> bool {
+        if self.outcome.is_some() || sent != &self.dispatch {
+            return false;
+        }
+        match answer {
+            TargetAnswer::Settled(outcome) => {
+                self.outcome = Some(outcome);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RecoverStep<'a> {
+    NotSent,
+    Done(&'a Outcome),
+    Send(&'a Dispatch),
+}
+
+pub fn recover(latest: Option<&RecordedAttempt>) -> RecoverStep<'_> {
+    let Some(a) = latest else {
+        return RecoverStep::NotSent;
+    };
+    match &a.outcome {
+        Some(outcome) => RecoverStep::Done(outcome),
+        None => RecoverStep::Send(&a.dispatch),
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+struct Reservation {
+    key: PlacementKey,
+    placer: String,
+    digest: [u8; 32],
+    lease_until_ms: u64,
+    outcome: Option<Outcome>,
+}
+
+impl Reservation {
+    fn answer(&self) -> TargetAnswer {
+        self.outcome
+            .clone()
+            .map_or(TargetAnswer::Pending, TargetAnswer::Settled)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AdmitContext {
+    pub now_ms: u64,
+    pub cordoned: bool,
+    pub live: usize,
+    pub max_threads: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum AdmitDecision {
+    Admitted,
+    Answer(TargetAnswer),
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Worker {
+    target: String,
+    coordinator: String,
+    term: u64,
+    watermark_ms: u64,
+    rows: Vec<Reservation>,
+}
+
+impl Worker {
+    pub fn new(target: String, coordinator: String, term: u64) -> Self {
+        Self {
+            target,
+            coordinator,
+            term,
+            watermark_ms: 0,
+            rows: Vec::new(),
+        }
+    }
+
+    pub fn handoff(&mut self, coordinator: String, term: u64) -> bool {
+        if term <= self.term {
+            return false;
+        }
+        self.coordinator = coordinator;
+        self.term = term;
+        true
+    }
+
+    pub fn prune(&mut self, through_ms: u64) {
+        self.watermark_ms = self.watermark_ms.max(through_ms);
+        self.rows
+            .retain(|row| row.outcome.is_none() || row.key.issued_at_ms > self.watermark_ms);
+    }
+
+    pub fn admit(
+        &mut self,
+        placer: &str,
+        term: u64,
+        send: &Dispatch,
+        ctx: &AdmitContext,
+    ) -> AdmitDecision {
+        use AdmitDecision::{Admitted, Answer};
+        if term != self.term || placer != self.coordinator {
+            return Answer(TargetAnswer::Refused(AdmitRefusal::StaleCoordinator));
+        }
+        if send.target != self.target {
+            return Answer(TargetAnswer::Refused(AdmitRefusal::WrongWorker));
+        }
+        let key = &send.key;
+        let hash = digest(&SHA256, send.payload_json.as_bytes());
+        if let Some(row) = self.rows.iter().find(|row| &row.key == key) {
+            return Answer(if row.digest == hash.as_ref() {
+                row.answer()
+            } else {
+                TargetAnswer::Conflicting
+            });
+        }
+        let refuse = |reason| Answer(TargetAnswer::Refused(reason));
+        if key.issued_at_ms <= self.watermark_ms {
+            return refuse(AdmitRefusal::Expired);
+        }
+        if key.issued_at_ms > ctx.now_ms.saturating_add(FUTURE_MS) {
+            return refuse(AdmitRefusal::Future);
+        }
+        if key.issued_at_ms < ctx.now_ms.saturating_sub(ADMIT_WINDOW_MS) {
+            return refuse(AdmitRefusal::Expired);
+        }
+        if self.rows.iter().filter(|row| row.placer == placer).count() >= PLACER_BOUND {
+            return refuse(AdmitRefusal::PlacerBound);
+        }
+        let pending = self.rows.iter().filter(|row| row.outcome.is_none()).count();
+        let full = match ctx.max_threads {
+            None => pending >= DEFAULT_PENDING_LIMIT,
+            Some(max) => pending.saturating_add(ctx.live) >= max as usize,
+        };
+        let refused = if ctx.cordoned {
+            Some(FencedRefusal::Cordoned)
+        } else if full {
+            Some(FencedRefusal::Full)
+        } else {
+            None
+        };
+        let outcome = refused.map(|reason| Outcome::NotStarted {
+            reason: match reason {
+                FencedRefusal::Full => "placement_full",
+                FencedRefusal::Cordoned => "placement_cordoned",
+            }
+            .into(),
+            refused: Some(reason),
+        });
+        let decision = outcome
+            .clone()
+            .map_or(Admitted, |o| Answer(TargetAnswer::Settled(o)));
+        let mut digest = [0; 32];
+        digest.copy_from_slice(hash.as_ref());
+        self.rows.push(Reservation {
+            key: key.clone(),
+            placer: placer.to_owned(),
+            digest,
+            lease_until_ms: ctx.now_ms.saturating_add(LEASE_MS),
+            outcome,
+        });
+        decision
+    }
+
+    pub fn finish(&mut self, send: &Dispatch, outcome: Outcome) -> bool {
+        let Some(row) = self.rows.iter_mut().find(|r| r.key == send.key) else {
+            return false;
+        };
+        if self.target != send.target
+            || row.outcome.is_some()
+            || row.digest != digest(&SHA256, send.payload_json.as_bytes()).as_ref()
+        {
+            return false;
+        }
+        row.outcome = Some(outcome);
+        true
+    }
+}
+
+#[cfg(test)]
+mod tests;

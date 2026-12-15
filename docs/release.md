@@ -1,6 +1,6 @@
 # Orbist release plan
 
-[Product case N08](product.md#n08) covers distribution and upgrades. The checkout builds the desktop executable, and tagged releases publish source until desktop signing is configured. There is no published binary, native phone app, deployed site or published release signing key yet. The headless node has a signed updater that stays idle until it is given a manifest and a key.
+[Product case N08](product.md#n08) covers distribution and upgrades. The checkout builds the desktop executable, and tagged releases publish source until desktop signing is configured. This checkout includes [native iOS and Android apps and a Rust companion](mobile.md). There is no published binary, deployed site or published release signing key yet. The headless node has a signed updater that stays idle until it is given a manifest and a key.
 
 Keep Infinitary's reviewed change ledger, explicit exclusions, per-release pins, staged store testing, crew drain and channel protections. Orbist uses one Python 3 standard-library generator for every audience. One Astro site serves the landing page and docs. Verified installers cover desktop and headless machines. Automatic installation requires a separate opt-in.
 
@@ -47,7 +47,7 @@ CI runs `scripts/release-notes.py whats-new-md --out site/src/content/docs/docs/
 
 ## Pillar 3 · Installation and phones
 
-After the first Pages deployment from `main`, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) will support these commands. Review the scripts before granting execution. For non-interactive automation, pipe to `sh -s -- --yes` or invoke the downloaded PowerShell script with `-Yes`. Today run the local files with `--dry-run` or `-DryRun`. For a Rust workspace build clone the repository, enter it and run `cargo build --locked --workspace`.
+After the first Pages deployment from `main`, its public copies of [install.sh](../packaging/install/install.sh) and [install.ps1](../packaging/install/install.ps1) will support these commands. Review the scripts before granting execution. For non-interactive automation, pipe to `sh -s -- --yes` or invoke the downloaded PowerShell script with `-Yes`. Today run the local files with `--dry-run` or `-DryRun`. For a library build clone the repository, enter it and run `cargo build --locked --workspace`.
 
 ```sh
 curl -fsSL https://datamonsterr.github.io/orbist/install.sh | sh
@@ -102,7 +102,7 @@ Verify provenance, digest, target, space and compatibility before interrupting w
 
 The active coordinator proposes an exact version and channel to authorized workers. Each verifies independently. Roll one machine at a time while preserving [N05](product.md#n05) authority and quorum. Gate placement on a fresh authenticated version match. Recheck offline peers on return and show mismatches, refusal or manual upgrade instructions. Never force a newer worker backward.
 
-Headless does this on its update schedule. A coordinator with standbys that runs `--update-automatic` rolls an available release onto its standbys and witness, waits for each to return with the new version, then installs itself. A member accepts only from the coordinator it follows, only with its own `--update-automatic`, and verifies the release against its own `--update-manifest` feed. In a two-machine fleet the standby keeps its version because restarting it would lose quorum, and the rollout says so. Workers are not dialed; they update on their own schedule.
+Headless does this on its update schedule. A coordinator with standbys that runs `--update-automatic` rolls an available release onto its standbys and witness, waits for each to return with the new version, then installs itself. A member accepts only from the coordinator it follows, only with its own `--update-automatic`, and verifies the release against its own `--update-manifest` feed. The coordinator installs itself only when the other voters keep quorum without it. A two-machine fleet can restart neither machine without losing quorum, so it is never rolled automatically: both keep their version and the rollout names each with the reason. Upgrade it by stopping both, replacing both and starting the coordinator first. This trades automatic updates for [N05](product.md#n05) authority.
 
 After healthy restart, compare the previous successful version with the installed version. Show one accessible, dismissible What's changed card per profile and version. Include version, channel, ordered highlight titles and bodies, docs links and a full What's New action. Fall back to a summary when highlights are empty. Persist seen state across restarts, keep history in Settings and suppress the card on fresh installation, failure or rollback.
 

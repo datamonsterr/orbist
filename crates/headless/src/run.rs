@@ -152,6 +152,7 @@ pub(crate) async fn run(
     let agents = Agents {
         programs,
         actions: actions(service_prefix, &directory)?,
+        updater,
         phone: node.phone_listen,
         whois: None,
         relay: node
@@ -642,6 +643,7 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
 struct Agents {
     programs: Programs,
     actions: ToolServer,
+    updater: Option<Arc<Updater>>,
     phone: Option<SocketAddr>,
     whois: Option<Whois>,
     relay: Option<Posting>,

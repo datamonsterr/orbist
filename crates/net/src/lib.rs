@@ -1,17 +1,21 @@
 mod address;
 mod embedded;
+mod keyed;
 mod local_api;
 mod memory;
 mod tailscale;
+mod tunnel;
 
 use std::{future::Future, io, net::SocketAddr};
 
 pub use address::{AddressBook, PathKind};
 pub use embedded::{EmbeddedConfig, EmbeddedNode};
+pub use keyed::{DeviceKey, Direct, KeyedTransport, Roster, Route, Stream};
 pub use local_api::{LocalApi, LocalApiError, LocalStatus};
 pub use memory::{MemoryConnection, MemoryNetwork, MemoryTransport};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
-pub use tailscale::{SystemNode, TailnetNode, TailscaleConnection, TailscaleTransport};
+pub use tailscale::{FramedConnection, SystemNode, TailnetNode, TailscaleTransport};
+pub use tunnel::SshTunnel;
 
 pub const MAX_FRAME_BYTES: usize = 1 << 20;
 
@@ -31,6 +35,10 @@ pub enum NetError {
     },
     #[error("connection closed")]
     Closed,
+    #[error("SSH tunnel failed: {0}")]
+    Ssh(String),
+    #[error("device key is unusable: {0}")]
+    DeviceKey(String),
     #[error("peer did not answer in time")]
     TimedOut,
     #[error("frame of {0} bytes exceeds the limit")]

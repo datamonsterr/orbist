@@ -118,9 +118,6 @@ jobs:
               exit 1
             }
             version=(--version "${GITHUB_REF_NAME#mobile-}")
-          elif [[ "${{ inputs.dry_run || false }}" != true ]]; then
-            echo "::error::Uploads run only from a mobile-vX.Y.Z tag."
-            exit 1
           fi
           python3 scripts/release-notes.py store-notes "${version[@]}" --max-chars 500 > store-notes.txt
           if [[ ! -s store-notes.txt ]]; then
@@ -137,12 +134,11 @@ jobs:
 
   ios:
     needs: preflight
-    if: ${{ !inputs.dry_run && inputs.platform != 'android' }}
-    runs-on: macos-15
     environment: mobile-release
-    defaults:
-      run:
-        working-directory: ios
+    if: ${{ !inputs.dry_run && inputs.platform != 'android' }}
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.1.app/Contents/Developer
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -185,12 +181,46 @@ jobs:
           echo "$CERT" | base64 -D > "$RUNNER_TEMP/dist.p12"
           security import "$RUNNER_TEMP/dist.p12" -k "$keychain" -P "$PASSWORD" -T /usr/bin/codesign
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain"
-          profiles="$HOME/Library/Developer/Xcode/UserData/Provisioning Profiles"
-          mkdir -p "$profiles"
-          echo "$PROFILE" | base64 -D > "$profiles/Orbist.mobileprovision"
-          bundle exec fastlane gym --project Orbist.xcodeproj --scheme Orbist \
-            --configuration Release --export_method app-store --output_name Orbist.ipa \
-            --xcargs "CURRENT_PROJECT_VERSION=$GITHUB_RUN_NUMBER MARKETING_VERSION=${GITHUB_REF_NAME#mobile-v}"
+          unset CERT PASSWORD
+          python3 - <<'PYTHON'
+          import base64, os, pathlib, plistlib, subprocess
+
+          temp = pathlib.Path(os.environ["RUNNER_TEMP"])
+          profiles = pathlib.Path.home() / "Library/Developer/Xcode/UserData/Provisioning Profiles"
+          profiles.mkdir(parents=True, exist_ok=True)
+          options = plistlib.loads(pathlib.Path("ios/ExportOptions.plist").read_bytes())
+          options.update(signingStyle="manual", teamID=os.environ["IOS_TEAM_ID"], provisioningProfiles={})
+          settings = ["PROVISIONING_PROFILE_SPECIFIER = $(PROFILE_$(TARGET_NAME))"]
+          for suffix in ("", "Widget", "Notifications"):
+              key = "IOS_" + (suffix.upper() + "_" if suffix else "") + "PROFILE_BASE64"
+              data = base64.b64decode(os.environ[key])
+              profile = plistlib.loads(subprocess.check_output(["security", "cms", "-D"], input=data))
+              bundle = "dev.orbist.ios" + ("." + suffix.lower() if suffix else "")
+              if (profile["TeamIdentifier"][0] != options["teamID"] or
+                      profile["Entitlements"]["application-identifier"].split(".", 1)[1] != bundle):
+                  raise SystemExit(f"Wrong team or bundle for {key}")
+              uuid = profile["UUID"]
+              (profiles / f"{uuid}.mobileprovision").write_bytes(data)
+              settings.append(f"PROFILE_Infinitary{suffix} = {uuid}")
+              options["provisioningProfiles"][bundle] = uuid
+          (temp / "Signing.xcconfig").write_text("\n".join(settings) + "\n")
+          (temp / "ExportOptions.plist").write_bytes(plistlib.dumps(options))
+          PYTHON
+          unset IOS_PROFILE_BASE64 IOS_WIDGET_PROFILE_BASE64 IOS_NOTIFICATIONS_PROFILE_BASE64
+          lib="$RUNNER_TEMP/libtailscale"
+          archive="$RUNNER_TEMP/Orbist.xcarchive"
+          xcodebuild archive -project ios/Infinitary/Infinitary.xcodeproj -scheme Infinitary \
+            -configuration Release -destination 'generic/platform=iOS' -archivePath "$archive" \
+            -onlyUsePackageVersionsFromResolvedFile -xcconfig "$RUNNER_TEMP/Signing.xcconfig" \
+            CODE_SIGNING_ALLOWED=YES DEVELOPMENT_TEAM="$IOS_TEAM_ID" \
+            CODE_SIGN_STYLE=Manual CODE_SIGN_IDENTITY="Apple Distribution" \
+            MARKETING_VERSION="${VERSION#mobile-v}" CURRENT_PROJECT_VERSION="$GITHUB_RUN_NUMBER" \
+            SWIFT_ACTIVE_COMPILATION_CONDITIONS="\$(inherited) INFINITARY_LIBTAILSCALE" \
+            LIBRARY_SEARCH_PATHS="\$(inherited) \"$lib\"" \
+            OTHER_LDFLAGS="\$(inherited) -ltailscale_ios -lresolv"
+          xcodebuild -exportArchive -archivePath "$archive" -exportPath "$RUNNER_TEMP/export" \
+            -exportOptionsPlist "$RUNNER_TEMP/ExportOptions.plist"
+          mv "$RUNNER_TEMP/export/"*.ipa Orbist.ipa
       - name: Upload to App Store Connect
         env:
           API_KEY: ${{ secrets.APP_STORE_CONNECT_API_KEY_BASE64 }}
@@ -213,12 +243,9 @@ jobs:
 
   android:
     needs: preflight
+    environment: mobile-release
     if: ${{ !inputs.dry_run && inputs.platform != 'ios' }}
     runs-on: ubuntu-24.04
-    environment: mobile-release
-    defaults:
-      run:
-        working-directory: android
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -260,7 +287,9 @@ jobs:
           umask 077
           export ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/upload.jks"
           echo "$KEYSTORE" | base64 --decode > "$ANDROID_KEYSTORE_PATH"
-          ./gradlew --no-daemon -PversionCode="$GITHUB_RUN_NUMBER" -PversionName="${GITHUB_REF_NAME#mobile-v}" :app:bundleRelease
+          unset KEYSTORE
+          ./gradlew --no-daemon :app:bundleRelease \
+            "-Porbist.versionCode=$GITHUB_RUN_NUMBER" "-Porbist.versionName=${VERSION#mobile-v}"
       - name: Upload to Google Play
         env:
           SERVICE_ACCOUNT: ${{ secrets.GOOGLE_PLAY_JSON_BASE64 }}

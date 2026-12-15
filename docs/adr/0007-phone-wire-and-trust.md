@@ -41,7 +41,7 @@ A phone has `Role::Phone`, which has view access. It reads cards, tasks, activit
 
 The phone wire has its own version, now 1. The computer accepts the versions in `PHONE_WINDOW` and answers `update` to any other. It is separate from the fleet wire, whose window is for computers.
 
-The fixtures under `fixtures/phone/v1` are generated from the Rust types. A test fails when they drift. The Kotlin and Swift kits replay them, and open the sealed examples with the key beside each.
+The fixtures under `fixtures/phone/v1` are generated from the Rust types. A test fails when they drift. The Kotlin and Swift kits still need to replay them and open the sealed examples with the key beside each. The [native apps](../mobile.md) currently pair with the separate Rust companion.
 
 ## Card pushes
 

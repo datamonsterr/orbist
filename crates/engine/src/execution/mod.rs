@@ -1,3 +1,4 @@
+mod actions;
 mod adapters;
 mod agents;
 mod binding;
@@ -41,6 +42,7 @@ mod vault;
 
 use orbist_protocol::Order;
 
+pub use actions::{ACTIONS, ActionError, act};
 pub use adapters::{
     Authentication, Harness, Host, Method, Probe, SignIn, SignInError, connect, sign_ins,
 };

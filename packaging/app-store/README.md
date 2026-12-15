@@ -4,9 +4,9 @@ The [mobile release workflow](../../.github/workflows/mobile-release.yml) target
 
 ## Signing and upload
 
-Register the bundle ID and create the App Store Connect record. Commit `ios/Orbist.xcodeproj`, a shared `Orbist` scheme, and `ios/Gemfile` with `gem "fastlane"` plus its Ruby 3.3 lockfile. Set Release manual signing to the Apple Developer team, Apple Distribution identity and exact provisioning profile name. CI overrides `MARKETING_VERSION` from the tag and `CURRENT_PROJECT_VERSION` with the workflow run number.
+Register `dev.orbist.ios`, `dev.orbist.ios.widget` and `dev.orbist.ios.notifications` with capabilities matching their entitlements. Create the App Store Connect record for the main app. Use a clean, disposable `xcode-27` runner with Xcode 27.1, isolated from PR jobs. CI uses Go 1.27.4, runs InfinitaryKit tests and builds embedded Tailscale. Fastlane uses Ruby 3.3 and the root `Gemfile` and `Gemfile.lock`.
 
-Set repository Actions secrets. Upload jobs use the `mobile-release` environment. Uploads run only from a `mobile-vX.Y.Z` tag. Add required reviewers and a tag rule to that environment. Encode each binary or JSON file with `base64 < file | tr -d '\n'`.
+Set repository Actions secrets on trusted release refs. Encode each binary or JSON file with `base64 < file | tr -d '\n'`.
 
 | Secret | Value |
 | --- | --- |
@@ -20,7 +20,7 @@ Set repository Actions secrets. Upload jobs use the `mobile-release` environment
 
 CI imports the distribution certificate into a temporary keychain and checks each profile against its team and bundle ID. It archives the `Infinitary` scheme in `ios/Infinitary/Infinitary.xcodeproj` with `CODE_SIGNING_ALLOWED=YES`, `DEVELOPMENT_TEAM` from `IOS_TEAM_ID` and manual per-target profiles. Xcode exports `Orbist.ipa` using the same profiles.
 
-Dry runs work on any branch. Live test runs require `main` or a `mobile-vX.Y.Z` tag. Tag pushes select both apps and internal testing. Production requires dispatch on that tag for pinned notes and version. Manual `internal`, `testflight` and `beta` use `pilot upload` for TestFlight. Configure automatic internal tester access in App Store Connect. Manual `production` runs `deliver --submit_for_review`. Complete review contact, privacy, age rating, encryption and release settings in App Store Connect first.
+Protect the `mobile-release` environment with required reviewers and restrict it to `main` and `mobile-v*` tags. Dry runs work on any branch. Live test runs require `main` or a `mobile-vX.Y.Z` tag. Tag pushes select both apps and internal testing. Production requires dispatch on that tag for pinned notes and version. Manual `internal`, `testflight` and `beta` use `pilot upload` for TestFlight. Configure automatic internal tester access in App Store Connect. Manual `production` runs `deliver --submit_for_review`. Complete review contact, privacy, age rating, encryption and release settings in App Store Connect first.
 
 ## Listing and notes
 
@@ -48,4 +48,4 @@ screenshots/
 
 Use numbered PNGs, 1–10 per supported display set. Use 1320 × 2868 px for 6.9-inch iPhone and 2064 × 2752 px for 13-inch iPad if supported. Swap dimensions for landscape. See [Apple screenshot specifications](https://developer.apple.com/help/app-store-connect/reference/app-information/screenshot-specifications/).
 
-Edit [shared changes](../../release-notes/changes/). Preflight captures stdout from `python3 scripts/release-notes.py store-notes --max-chars 500`, adding `--version vX.Y.Z` for mobile tags. A branch dry run previews unpublished entries. TestFlight receives this text as `PILOT_CHANGELOG`. Production writes it to `metadata/en-US/release_notes.txt` on the runner. Leave that generated file uncommitted.
+Edit [shared changes](../../release-notes/changes/). Preflight captures stdout from `python3 scripts/release-notes.py store-notes --max-chars 500`, adding `--version vX.Y.Z` for mobile tags. Branch dispatch uses unpublished entries. TestFlight receives this text as `PILOT_CHANGELOG`. Production writes it to `metadata/en-US/release_notes.txt` on the runner. Leave that generated file uncommitted.

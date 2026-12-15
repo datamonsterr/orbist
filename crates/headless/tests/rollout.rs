@@ -167,7 +167,7 @@ fn a_coordinator_process_rolls_a_release_onto_its_members() {
 }
 
 #[test]
-fn a_two_machine_rollout_keeps_the_standby_and_says_why() {
+fn a_two_machine_fleet_is_not_rolled_automatically() {
     let root = tempfile::tempdir().unwrap();
     let release = publish(RELEASE, false, false);
     let [desk, spare] = [free_address(), free_address()];
@@ -198,10 +198,10 @@ fn a_two_machine_rollout_keeps_the_standby_and_says_why() {
 
     assert_eq!(
         home.line_starting("rollout "),
-        "spare, lost quorum, manual upgrade"
+        "spare, lost quorum, manual upgrade, desk, restarting it would lose quorum, manual upgrade"
     );
-    home.line_starting("restarted 0.2.0");
-    assert!(home.updated());
+    home.line_starting("rollout ");
+    assert!(!home.updated());
     assert!(!standby.updated());
 }
 

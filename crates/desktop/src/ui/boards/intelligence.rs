@@ -4,7 +4,7 @@ use gpui::{
 };
 
 use super::super::Shell;
-use super::super::common::{control, heading, icon, mono, size_of};
+use super::super::common::{control, heading, icon, keycap, mono, size_of};
 use super::{
     Head, act, divided, dropdown, item, label, link, outline, popup, quiet, row, section,
     segmented, switch, titled,
@@ -12,8 +12,8 @@ use super::{
 use crate::model::Provider;
 use crate::pages::{Intent, PageState, SettingsTab};
 use crate::sources::{
-    Account, AccountChange, IMAGE_MODELS, IntelligenceBoard, MODELS, ModelBoard, ModelSlot,
-    REASONING, ROUTING_MODES, SUMMARIZE,
+    Account, AccountChange, DecisionTarget, IMAGE_MODELS, IntelligenceBoard, MODELS, ModelBoard,
+    ModelSlot, REASONING, ROUTING_MODES, SUMMARIZE, System1Config, System1Snapshot,
 };
 use crate::theme;
 
@@ -535,14 +535,180 @@ fn levels(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> Any
     divided(rows).into_any_element()
 }
 
+fn chain_name(chain: &[DecisionTarget]) -> String {
+    if chain.is_empty() {
+        return tr!("Unconfigured").to_owned();
+    }
+    chain
+        .iter()
+        .map(|target| match target {
+            DecisionTarget::Clef => tr!("Clef"),
+            DecisionTarget::Clairic => tr!("Clairic"),
+            DecisionTarget::Jev => tr!("Jev"),
+            DecisionTarget::Gemini => tr!("Google Gemini Decision 1"),
+            DecisionTarget::CheapestSlotted => tr!("Cheapest slotted"),
+        })
+        .collect::<Vec<_>>()
+        .join(" → ")
+}
+
+fn decisions(s: &System1Snapshot, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
+    use DecisionTarget::{CheapestSlotted, Clairic, Clef, Gemini, Jev};
+    let config = s.pending.as_ref().unwrap_or(&s.effective);
+    let scope = match &s.project {
+        Some(project) => tr!(
+            "Project override · {project} on {machine}",
+            project = project,
+            machine = s.machine
+        ),
+        None => tr!("Computer · {machine}", machine = s.machine),
+    };
+    let revision = if s.revision == s.applied_revision {
+        tr!("Applied revision {revision}", revision = s.applied_revision)
+    } else {
+        tr!(
+            "Applied revision {revision} · Pending revision {pending}",
+            revision = s.applied_revision,
+            pending = s.revision
+        )
+    };
+    let status = if s.outage {
+        tr!("Providers unavailable · Local rules remain active")
+    } else if s.effective.chain.is_empty() {
+        tr!("Local rules remain active")
+    } else {
+        tr!("Cloudflare Clef and Clairic · OpenRouter TypeSafe Jev · Google Gemini")
+    };
+    let options = [
+        vec![Clef, Clairic, Jev, CheapestSlotted],
+        vec![Jev, Clef, CheapestSlotted],
+        vec![Jev, CheapestSlotted],
+        vec![Gemini, CheapestSlotted],
+        vec![CheapestSlotted],
+    ]
+    .into_iter()
+    .map(|chain| {
+        (
+            chain_name(&chain),
+            Intent::System1(System1Config {
+                chain,
+                ..config.clone()
+            }),
+        )
+    })
+    .collect();
+    let title = tr!("Decision & extraction chain");
+    let choice = dropdown(title, &chain_name(&config.chain), options, state, cx);
+    let mut rows = vec![
+        row(scope.clone())
+            .child(scope)
+            .child(label(revision.clone()).child(quiet(revision)))
+            .child(div().flex_1())
+            .child(keycap(tr!("Tab")))
+            .child(keycap("⏎"))
+            .into_any_element(),
+        lined("cpu", title, status, status.to_owned(), vec![choice]),
+    ];
+    if config.chain != s.effective.chain {
+        let applied = tr!(
+            "Applied chain · {chain}",
+            chain = chain_name(&s.effective.chain)
+        );
+        rows.push(
+            row(applied.clone())
+                .child(quiet(applied))
+                .into_any_element(),
+        );
+    }
+    append_switches(&mut rows, s, config, cx);
+    divided(rows).into_any_element()
+}
+
+fn append_switches(
+    rows: &mut Vec<AnyElement>,
+    s: &System1Snapshot,
+    config: &System1Config,
+    cx: &mut Context<Shell>,
+) {
+    let coverage = if s.effective.standalone && !s.hooks.is_empty() {
+        tr!("CLI coverage · {hooks}", hooks = s.hooks.join(", "))
+    } else {
+        tr!("Orbist only").to_owned()
+    };
+    for (glyph, name, hint, on, applied, change) in [
+        (
+            "route",
+            tr!("Hidden skill routing"),
+            tr!("Append only relevant skill descriptions"),
+            config.skills,
+            s.effective.skills,
+            System1Config {
+                skills: !config.skills,
+                ..config.clone()
+            },
+        ),
+        (
+            "layers",
+            tr!("Tool-output compression"),
+            tr!("Keep diagnostics and store full output for later"),
+            config.compress,
+            s.effective.compress,
+            System1Config {
+                compress: !config.compress,
+                ..config.clone()
+            },
+        ),
+        (
+            "server",
+            tr!("MCP tool-list pruning"),
+            tr!("Trim oversized tool lists through the stdio proxy"),
+            config.prune,
+            s.effective.prune,
+            System1Config {
+                prune: !config.prune,
+                ..config.clone()
+            },
+        ),
+        (
+            "book",
+            tr!("Terse instruction preset"),
+            tr!("Ask for concise prose and reuse existing code"),
+            config.terse,
+            s.effective.terse,
+            System1Config {
+                terse: !config.terse,
+                ..config.clone()
+            },
+        ),
+        (
+            "terminal",
+            tr!("Standalone CLI hooks"),
+            coverage.as_str(),
+            config.standalone,
+            s.effective.standalone,
+            System1Config {
+                standalone: !config.standalone,
+                ..config.clone()
+            },
+        ),
+    ] {
+        let mut controls = Vec::new();
+        if on != applied {
+            controls.push(
+                quiet(if applied {
+                    tr!("Applied · On")
+                } else {
+                    tr!("Applied · Off")
+                })
+                .into_any_element(),
+            );
+        }
+        controls.push(switch(name, on, Intent::System1(change), cx));
+        rows.push(lined(glyph, name, hint, hint.to_owned(), controls));
+    }
+}
+
 fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> AnyElement {
-    let decisions = dropdown(
-        tr!("Decisions model"),
-        &board.decisions,
-        models_list(&MODELS, ModelSlot::Decisions),
-        state,
-        cx,
-    );
     let image = dropdown(
         tr!("Image model"),
         &board.image,
@@ -560,14 +726,24 @@ fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> An
     let built = mono(board.web_search.clone(), 12.0)
         .text_color(theme::quiet())
         .into_any_element();
-    divided([
-        lined(
+    let mut rows = Vec::new();
+    if board.system1.is_none() {
+        let decisions = dropdown(
+            tr!("Decisions model"),
+            &board.decisions,
+            models_list(&MODELS, ModelSlot::Decisions),
+            state,
+            cx,
+        );
+        rows.push(lined(
             "cpu",
             tr!("Decisions"),
             &board.decisions_uses,
             tr!("Helper: Decisions").to_owned(),
             vec![decisions],
-        ),
+        ));
+    }
+    rows.extend([
         lined(
             "globe",
             tr!("Web search"),
@@ -582,8 +758,8 @@ fn helpers(board: &ModelBoard, state: &PageState, cx: &mut Context<Shell>) -> An
             tr!("Helper: Image generation").to_owned(),
             vec![image],
         ),
-    ])
-    .into_any_element()
+    ]);
+    divided(rows).into_any_element()
 }
 
 fn routing(board: &ModelBoard, cx: &mut Context<Shell>) -> AnyElement {
@@ -791,6 +967,12 @@ pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head,
     let all = state.tab == SettingsTab::Models;
     if all {
         body.push(section(tr!("Levels"), levels(&board, state, cx)));
+        if let Some(snapshot) = &board.system1 {
+            body.push(section(
+                tr!("System 1 & Decisions"),
+                decisions(snapshot, state, cx),
+            ));
+        }
         body.push(section(tr!("Helpers"), helpers(&board, state, cx)));
     }
     if all || state.tab == SettingsTab::Routing {

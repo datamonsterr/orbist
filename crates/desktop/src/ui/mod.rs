@@ -1415,6 +1415,17 @@ impl Shell {
         }
         if self.session.overlay() == Some(&Overlay::Settings) {
             let stroke = spelled(keystroke);
+            if matches!(self.pages.tab, SettingsTab::Models | SettingsTab::Usage)
+                && matches!(stroke.as_str(), "tab" | "shift-tab")
+            {
+                if keystroke.modifiers.shift {
+                    window.focus_prev(cx);
+                } else {
+                    window.focus_next(cx);
+                }
+                cx.stop_propagation();
+                return;
+            }
             if self.pages.tab == SettingsTab::Devices
                 && matches!(stroke.as_str(), ALLOW_DESKTOP_KEY | REFUSE_DESKTOP_KEY)
             {

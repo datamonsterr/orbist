@@ -19,11 +19,11 @@ These are planned tests. A row describes an observable result and does not estab
 | [N04 · Projects, context and autonomy](n04.md) | 0 | 12 | 8 | 0 | 0 | 2 | 22 |
 | [N05 · One active coordinator and v1 failover](n05.md) | 1 | 8 | 18 | 0 | 0 | 1 | 28 |
 | [N06 · Checkpoints and effect recovery](n06.md) | 0 | 8 | 21 | 1 | 1 | 5 | 36 |
-| [N07 · Capacity, quotas and routing](n07.md) | 12 | 13 | 29 | 0 | 0 | 3 | 57 |
+| [N07 · Capacity, quotas and routing](n07.md) | 12 | 13 | 29 | 0 | 0 | 4 | 58 |
 | [N08 · Public site, installation, mobile release and auto-updates](n08.md) | 0 | 10 | 19 | 0 | 14 | 0 | 43 |
 | [R01 · Delivery and reuse](r01.md) | 0 | 8 | 10 | 0 | 2 | 1 | 21 |
 | [R02 · Repository checks](r02.md) | 0 | 11 | 3 | 1 | 0 | 0 | 15 |
-| **Total** | 20 | 203 | 226 | 6 | 27 | 42 | 524 |
+| **Total** | 20 | 203 | 226 | 6 | 27 | 43 | 525 |
 
 Counts include the pending [System 1](../adr/0009-system1.md) plans. The `scenario` layer denotes a multi-device simulation. A `Planned test` names a future target. Move its row into the main table under `Test` when the Rust target exists. The scenario checker resolves every `Test` reference and recognizes pending Rust tests by `#[ignore = "pending CASE-E##"]`. Neither checker mode counts documentation-only plans as executable coverage.
 

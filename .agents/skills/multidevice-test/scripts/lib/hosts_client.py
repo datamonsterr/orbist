@@ -136,6 +136,14 @@ class HostsClient:
     def init(self, tier: str, host: str | None = None) -> dict[str, Any]:
         return self._invoke("init", [tier, "--host", host] if host else [tier], timeout=180)
 
+    def release_arches(self, tier: str, *, desktop_only: bool) -> tuple[str, ...]:
+        # The real tier includes tophost, which also runs the containers.
+        args = ["containers" if tier == "containers" else "real", "--architectures"]
+        if desktop_only:
+            args.extend(["--host", "thinkbook"])
+        hosts = self._invoke("init", args, timeout=45)["architectures"]
+        return ("x86_64", "arm64") if "arm64" in hosts.values() else ("x86_64",)
+
     def serve_release(
         self, target_checkout: Path, *, from_dir: Path | None = None
     ) -> dict[str, Any]:

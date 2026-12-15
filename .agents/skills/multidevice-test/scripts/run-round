@@ -895,12 +895,14 @@ def main(argv: list[str] | None = None) -> int:
     preflight_bin_dir: Path | None = args.scp
     artifacts_meta: dict[str, Any] = {"source": artifacts_mode}
     snapshots = False
+    client = HostsClient(HOSTS_DIR)
 
     if not args.dry_run:
         if artifacts_mode == "ci":
             repo = detect_repo(repo_root)
             ci_dest = round_dir / "ci-artifacts"
             try:
+                arches = client.release_arches(args.tier, desktop_only=desktop_only)
                 _log(f"Dispatching release.yml dry run for {repo} (sha={sha[:12]})...")
                 ci_meta = fetch_ci_artifacts(
                     repo=repo,
@@ -908,6 +910,7 @@ def main(argv: list[str] | None = None) -> int:
                     pr_number=args.pr,
                     head_sha=sha,
                     dest_dir=ci_dest,
+                    arches=arches,
                 )
                 ci_artifacts_dir = Path(ci_meta["artifacts_dir"])
                 if preflight_bin_dir is None:
@@ -920,10 +923,14 @@ def main(argv: list[str] | None = None) -> int:
                     "run_id": ci_meta["run_id"],
                     "run_url": ci_meta["run_url"],
                     "digests": ci_meta["digests"],
+                    "waited_jobs": ci_meta["waited_jobs"],
+                    "ignored_jobs": ci_meta["ignored_jobs"],
                 }
                 _log(f"Downloaded CI release artifacts from {ci_meta['run_url']}")
                 if has_desktop:
                     snapshots = _build_snapshot(checkout_dir)
+            except (HostCommandError, ToolingMissingError) as exc:
+                raise CIArtifactsError(f"Cannot select CI targets: {exc}") from exc
             except DispatchNotPermittedError as exc:
                 _log(
                     f"WARNING: CI workflow_dispatch not permitted ({exc}); "
@@ -1013,7 +1020,6 @@ def main(argv: list[str] | None = None) -> int:
 
     evidence_dir.mkdir(parents=True, exist_ok=True)
 
-    client = HostsClient(HOSTS_DIR)
     tiers_to_run = ["containers", "real"] if args.tier == "both" else [args.tier]
     journey_results: list[dict[str, Any]] = []
     budget_stop_reason: str | None = None

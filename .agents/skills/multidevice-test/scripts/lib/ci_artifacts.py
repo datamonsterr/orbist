@@ -241,6 +241,30 @@ def find_run_for_sha(
     )
 
 
+def _job_progress(run: dict, arches: tuple[str, ...]) -> tuple[dict, list[str]]:
+    waited, ignored = {}, {}
+    missing = set(arches)
+    pending = []
+    for job in run.get("jobs", []):
+        name = job["name"]
+        match = re.fullmatch(r"binaries \([^,]+,\s*linux,\s*(x86_64|arm64)\)", name)
+        needed = name == "check" or (match and match[1] in arches)
+        conclusion = job.get("conclusion") or None
+        (waited if needed else ignored)[name] = {
+            "status": job["status"], "conclusion": conclusion,
+        }
+        if not needed:
+            continue
+        if match:
+            missing.discard(match[1])
+        if job["status"] != "completed":
+            pending.append(name)
+        elif conclusion != "success":
+            raise CIArtifactsError(f"{name} failed: {conclusion}")
+    pending.extend(f"linux-{arch}" for arch in sorted(missing))
+    return {"waited_jobs": waited, "ignored_jobs": ignored}, pending
+
+
 def watch_run(
     repo: str,
     run_id: str,
@@ -248,13 +272,14 @@ def watch_run(
     run_url: str = "",
     timeout_seconds: int = 1500,
     head_sha: str,
+    arches: tuple[str, ...] = ("x86_64",),
     runner: RunnerFn = _default_runner,
     sleep_fn: Callable[[float], None] = time.sleep,
-) -> None:
-    """Poll a single run, checking the dispatched ref still matches the checkout."""
+) -> dict:
+    """Wait for check and requested Linux binaries, regardless of other jobs."""
     label = f"CI release dry-run {run_url or run_id}"
     cmd = ["gh", "run", "view", run_id, "--repo", repo,
-           "--json", "status,conclusion,headSha"]
+           "--json", "status,headSha,jobs"]
     deadline = time.monotonic() + timeout_seconds
     while (remaining := deadline - time.monotonic()) > 0:
         try:
@@ -268,12 +293,16 @@ def watch_run(
                         f"{label} SHA {run.get('headSha')} differs from checkout {head_sha}"
                     )
                 status = run["status"]
-                if status == "completed":
-                    conclusion = run.get("conclusion")
-                    print(f"{label}: {conclusion}", file=sys.stderr, flush=True)
-                    if conclusion != "success":
-                        raise CIArtifactsError(f"{label} failed: {conclusion}")
-                    return
+                try:
+                    jobs, pending = _job_progress(run, arches)
+                except CIArtifactsError as exc:
+                    raise CIArtifactsError(f"{label}: {exc}") from exc
+                if not pending:
+                    print(f"{label}: required jobs succeeded", file=sys.stderr, flush=True)
+                    return jobs
+                status += f", waiting for {', '.join(pending)}"
+                if run["status"] == "completed":
+                    raise CIArtifactsError(f"{label}: missing required jobs: {', '.join(pending)}")
         except (subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
             status = f"poll failed: {exc}"
         print(f"{label}: {status} ({int(remaining)}s left)", file=sys.stderr, flush=True)
@@ -286,52 +315,27 @@ def download_run_artifacts(
     run_id: str,
     dest_dir: Path,
     *,
+    arches: tuple[str, ...] = ("x86_64",),
     runner: RunnerFn = _default_runner,
 ) -> Path:
-    """Download the assembled `release` artifact (or fallback `binary-*` artifacts) into `dest_dir`."""
+    """Download only the per-target archives produced by the required jobs."""
     if dest_dir.exists():
         shutil.rmtree(dest_dir)
     dest_dir.mkdir(parents=True, exist_ok=True)
-
-    proc = runner(
-        [
-            "gh",
-            "run",
-            "download",
-            str(run_id),
-            "--repo",
-            repo,
-            "-n",
-            "release",
-            "-D",
-            str(dest_dir),
-        ],
-        timeout=180,
-    )
-    if proc.returncode != 0:
-        if any(dest_dir.iterdir()):
-            raise CIArtifactsError(f"Incomplete release download for CI run {run_id}: {proc.stderr}")
-        # Fallback if the workflow only uploaded per-target binary-* artifacts.
-        proc_fallback = runner(
-            [
-                "gh",
-                "run",
-                "download",
-                str(run_id),
-                "--repo",
-                repo,
-                "-p",
-                "binary-*",
-                "-D",
-                str(dest_dir),
-            ],
+    for arch in arches:
+        name = f"binary-linux-{arch}"
+        target = dest_dir / name
+        target.mkdir()
+        proc = runner(
+            ["gh", "run", "download", run_id, "--repo", repo, "-n", name, "-D", str(target)],
             timeout=180,
         )
-        if proc_fallback.returncode != 0:
-            detail = (proc.stderr or proc.stdout or proc_fallback.stderr or proc_fallback.stdout).strip()
-            raise CIArtifactsError(
-                f"Failed to download artifacts for CI run {run_id}: {detail[:500]}"
-            )
+        if proc.returncode:
+            detail = (proc.stderr or proc.stdout).strip()
+            raise CIArtifactsError(f"Failed to download {name} for CI run {run_id}: {detail[:500]}")
+        if not any(ARCHIVE_RE.fullmatch(path.name).group("os", "arch") == ("linux", arch)
+                   for path in find_archives(target)):
+            raise CIArtifactsError(f"No matching archives in {name} for CI run {run_id}")
     return dest_dir
 
 
@@ -430,13 +434,14 @@ def fetch_ci_artifacts(
     head_sha: str,
     dest_dir: Path,
     pr_number: int | None = None,
+    arches: tuple[str, ...] = ("x86_64",),
     workflow: str = "release.yml",
     channel: str | None = None,
     timeout_seconds: int = 1500,
     runner: RunnerFn = _default_runner,
     sleep_fn: Callable[[float], None] = time.sleep,
 ) -> dict[str, Any]:
-    """Dispatch `release.yml` dry run, watch until completion, download, and digest artifacts."""
+    """Dispatch `release.yml` dry run, wait for required jobs, download, and digest artifacts."""
     effective_ref = ref
     if not effective_ref:
         if pr_number is None:
@@ -461,16 +466,17 @@ def fetch_ci_artifacts(
             sleep_fn=sleep_fn,
         )
 
-    watch_run(
+    jobs = watch_run(
         repo,
         run_id,
         run_url=run_url,
+        arches=arches,
         head_sha=head_sha,
         sleep_fn=sleep_fn,
         timeout_seconds=timeout_seconds,
         runner=runner,
     )
-    download_run_artifacts(repo, run_id, dest_dir, runner=runner)
+    download_run_artifacts(repo, run_id, dest_dir, arches=arches, runner=runner)
 
     digests = collect_archive_digests(dest_dir)
     if not digests:
@@ -481,6 +487,7 @@ def fetch_ci_artifacts(
     preflight_bin_dir = extract_preflight_binaries(dest_dir, dest_dir / "preflight-bin")
 
     return {
+        **jobs,
         "source": "ci",
         "workflow": workflow,
         "ref": effective_ref,

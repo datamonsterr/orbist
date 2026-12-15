@@ -31,6 +31,7 @@ from lib.ci_artifacts import (  # noqa: E402
     fetch_ci_artifacts,
     watch_run,
 )
+from lib.hosts_client import HostsClient
 from lib.reporting import (  # noqa: E402
     build_finding_body,
     build_pr_summary_comment,
@@ -71,6 +72,19 @@ def _load_serve_release():
         sys.modules.update(saved_modules)
 
 
+X86 = "binaries (ubuntu-24.04, linux, x86_64)"
+ARM = "binaries (ubuntu-24.04-arm, linux, arm64)"
+WIN = "binaries (windows-2025, windows, x86_64)"
+
+
+def _view(sha, outcomes, status="in_progress"):
+    jobs = [{"name": name, "status": "completed" if result else "in_progress",
+             "conclusion": result} for name, result in outcomes.items()]
+    return subprocess.CompletedProcess([], 0, json.dumps(
+        {"status": status, "headSha": sha, "jobs": jobs}
+    ), "")
+
+
 class CIArtifactsTests(unittest.TestCase):
     def test_poll_deadline_and_progress(self):
         runner = mock.Mock(return_value=subprocess.CompletedProcess(
@@ -88,13 +102,50 @@ class CIArtifactsTests(unittest.TestCase):
         self.assertEqual(runner.call_args.kwargs["timeout"], 10)
         sleep.assert_called_once_with(9)
 
-    def test_poll_rejects_wrong_commit_or_failed_run(self):
-        for sha, error in [("other", "differs"), ("abc", "failure")]:
-            runner = mock.Mock(return_value=subprocess.CompletedProcess(
-                [], 0, json.dumps(dict(status="completed", conclusion="failure", headSha=sha)), ""
-            ))
+    def test_poll_ignores_unrelated_failures_and_pending_jobs(self):
+        runner = mock.Mock(return_value=_view("abc", {
+            X86: "success", WIN: "failure", ARM: None, "check": "success",
+        }))
+        jobs = watch_run("owner/repo", "123", head_sha="abc", runner=runner)
+        self.assertEqual(set(jobs["waited_jobs"]), {X86, "check"})
+        self.assertEqual(jobs["ignored_jobs"][WIN]["conclusion"], "failure")
+        self.assertIsNone(jobs["ignored_jobs"][ARM]["conclusion"])
+        self.assertEqual(runner.call_args.args[0][-1], "status,headSha,jobs")
+        self.assertEqual(runner.call_args.kwargs["timeout"], 30)
+
+    def test_poll_rejects_wrong_commit_failed_or_missing_job(self):
+        for view, error in [
+            (_view("other", {X86: "success"}), "differs"),
+            (_view("abc", {X86: "failure", WIN: None}), "failure"),
+            (_view("abc", {"check": "cancelled"}), "cancelled"),
+            (_view("abc", {WIN: "success"}, "completed"), "missing required"),
+        ]:
+            runner = mock.Mock(return_value=view)
             with self.assertRaisesRegex(CIArtifactsError, error):
                 watch_run("owner/repo", "123", head_sha="abc", runner=runner)
+            runner.assert_called_once()
+
+    def test_poll_waits_for_required_targets_and_check(self):
+        runner = mock.Mock(side_effect=[
+            _view("abc", {X86: None}),
+            _view("abc", {X86: "success", ARM: None}),
+            _view("abc", {X86: "success", ARM: "success", "check": None}),
+            _view("abc", {X86: "success", ARM: "success", "check": "success"}),
+        ])
+        sleep = mock.Mock()
+        watch_run("owner/repo", "123", head_sha="abc", runner=runner,
+                  arches=("x86_64", "arm64"), sleep_fn=sleep)
+        self.assertEqual(sleep.call_args_list, [mock.call(20)] * 3)
+
+    def test_tier_arches(self):
+        client = HostsClient(HOSTS_DIR)
+        with mock.patch.object(client, "_invoke") as invoke:
+            invoke.return_value = {"architectures": {"tophost": "x86_64"}}
+            self.assertEqual(client.release_arches("containers", desktop_only=False), ("x86_64",))
+            invoke.assert_called_with("init", ["containers", "--architectures"], timeout=45)
+            invoke.return_value = {"architectures": {"dat-home": "arm64", "tophost": "x86_64"}}
+            self.assertEqual(client.release_arches("both", desktop_only=False), ("x86_64", "arm64"))
+            invoke.assert_called_with("init", ["real", "--architectures"], timeout=45)
 
     def test_fetch_ci_artifacts_parses_run_url_watches_and_downloads(self) -> None:
         calls: list[list[str]] = []
@@ -112,37 +163,12 @@ class CIArtifactsTests(unittest.TestCase):
                     "",
                 )
             if cmd[:3] == ["gh", "run", "view"]:
-                return subprocess.CompletedProcess(cmd, 0, json.dumps(dict(status="completed", conclusion="success", headSha="deadbeef1234")), "")
+                return _view("deadbeef1234", {X86: "success", WIN: "failure"})
             if cmd[:3] == ["gh", "run", "download"]:
                 dest = Path(cmd[cmd.index("-D") + 1])
-                sha_desk = _make_tar_gz(dest / "orbist-v0.0.0-linux-x86_64.tar.gz", b"desktop-bin")
-                sha_head = _make_tar_gz(dest / "orbist-v0.0.0-linux-x86_64-headless.tar.gz", b"headless-bin")
-                (dest / "update-manifest.json").write_text(
-                    json.dumps(
-                        {
-                            "schemaVersion": 1,
-                            "channel": "stable",
-                            "version": "v0.0.0",
-                            "artifacts": [
-                                {
-                                    "kind": "desktop",
-                                    "os": "linux",
-                                    "arch": "x86_64",
-                                    "url": "https://github.com/datamonsterr/orbist/releases/download/v0.0.0/orbist-v0.0.0-linux-x86_64.tar.gz",
-                                    "sha256": sha_desk,
-                                },
-                                {
-                                    "kind": "headless",
-                                    "os": "linux",
-                                    "arch": "x86_64",
-                                    "url": "https://github.com/datamonsterr/orbist/releases/download/v0.0.0/orbist-v0.0.0-linux-x86_64-headless.tar.gz",
-                                    "sha256": sha_head,
-                                },
-                            ],
-                        }
-                    ),
-                    encoding="utf-8",
-                )
+                self.assertEqual(cmd[cmd.index("-n") + 1], "binary-linux-x86_64")
+                _make_tar_gz(dest / "orbist-v0.0.0-linux-x86_64.tar.gz", b"desktop-bin")
+                _make_tar_gz(dest / "orbist-v0.0.0-linux-x86_64-headless.tar.gz", b"headless-bin")
                 return subprocess.CompletedProcess(cmd, 0, "", "")
             raise AssertionError(f"Unexpected command: {cmd}")
 
@@ -167,7 +193,8 @@ class CIArtifactsTests(unittest.TestCase):
             pbin = Path(meta["preflight_bin_dir"])
             self.assertEqual((pbin / "orbist").read_bytes(), b"desktop-bin")
             self.assertEqual((pbin / "orbist-headless").read_bytes(), b"headless-bin")
-            (dest / "orbist-v0.0.0-linux-x86_64.tar.gz").write_bytes(b"corrupt")
+            self.assertEqual(meta["ignored_jobs"][WIN]["conclusion"], "failure")
+            (dest / "update-manifest.json").write_text('{"artifacts": []}')
             with self.assertRaisesRegex(CIArtifactsError, "SHA-256"):
                 collect_archive_digests(dest)
             # gh workflow run used --ref and -f dry_run=true
@@ -182,7 +209,7 @@ class CIArtifactsTests(unittest.TestCase):
                 ],
             )
 
-    def test_fetch_ci_artifacts_polls_run_list_by_sha_and_falls_back_to_binary_glob(self) -> None:
+    def test_fetch_ci_artifacts_polls_run_list_by_sha_and_downloads_both_targets(self) -> None:
         list_calls = 0
 
         def fake_runner(cmd: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[str]:
@@ -211,12 +238,12 @@ class CIArtifactsTests(unittest.TestCase):
                     "",
                 )
             if cmd[:3] == ["gh", "run", "view"]:
-                return subprocess.CompletedProcess(cmd, 0, json.dumps(dict(status="completed", conclusion="success", headSha="cafebabe")), "")
+                return _view("cafebabe", {X86: "success", ARM: "success"})
             if cmd[:3] == ["gh", "run", "download"]:
-                if "-n" in cmd:
-                    return subprocess.CompletedProcess(cmd, 1, "", "no artifact matches name release")
+                name = cmd[cmd.index("-n") + 1]
+                self.assertIn(name, ("binary-linux-x86_64", "binary-linux-arm64"))
                 dest = Path(cmd[cmd.index("-D") + 1])
-                _make_tar_gz(dest / "binary-linux-x86_64" / "orbist-v0.0.0-linux-x86_64-headless.tar.gz", b"hl")
+                _make_tar_gz(dest / f"orbist-v0.0.0-{name[7:]}-headless.tar.gz", b"hl")
                 return subprocess.CompletedProcess(cmd, 0, "", "")
             raise AssertionError(f"Unexpected command: {cmd}")
 
@@ -225,13 +252,16 @@ class CIArtifactsTests(unittest.TestCase):
                 repo="datamonsterr/orbist",
                 ref="fix/55-headless-glibc-baseline",
                 head_sha="cafebabe",
+                arches=("x86_64", "arm64"),
                 dest_dir=Path(tmp) / "ci",
                 runner=fake_runner,
                 sleep_fn=lambda _: None,
             )
             self.assertEqual(list_calls, 2)
             self.assertEqual(meta["run_id"], "555123")
-            self.assertEqual(list(meta["digests"].keys()), ["orbist-v0.0.0-linux-x86_64-headless.tar.gz"])
+            self.assertEqual(set(meta["digests"]), {
+                "orbist-v0.0.0-linux-x86_64-headless.tar.gz", "orbist-v0.0.0-linux-arm64-headless.tar.gz",
+            })
 
     def test_dispatch_not_permitted_raises_specific_error(self) -> None:
         def denied_runner(cmd: list[str], *, timeout: int = 120) -> subprocess.CompletedProcess[str]:
@@ -413,7 +443,10 @@ class RunRoundCIArtifactsTests(unittest.TestCase):
             ci_dir.mkdir(parents=True)
             pbin = ci_dir / "preflight-bin"
             pbin.mkdir()
+            client.release_arches.return_value = ("x86_64", "arm64")
             ci_meta = {
+                "waited_jobs": {X86: {"status": "completed", "conclusion": "success"}},
+                "ignored_jobs": {WIN: {"status": "completed", "conclusion": "failure"}},
                 "source": "ci",
                 "workflow": "release.yml",
                 "ref": "fix/55-headless-glibc-baseline",
@@ -449,6 +482,7 @@ class RunRoundCIArtifactsTests(unittest.TestCase):
             ):
                 main(["--pr", "58", "--tier", "real", "--only", "J01,J12", "--round-id", "ci-round"])
 
+            self.assertEqual(fetch_mock.call_args.kwargs["arches"], ("x86_64", "arm64"))
             build_release.assert_not_called()
             build_snapshot.assert_called_once_with(root)
             client.serve_release.assert_called_once_with(root, from_dir=ci_dir)
@@ -457,6 +491,8 @@ class RunRoundCIArtifactsTests(unittest.TestCase):
             out_payload = json.loads(out.getvalue())
             round_data = json.loads(Path(out_payload["round_json"]).read_text())
             self.assertEqual(round_data["artifacts"]["source"], "ci")
+            for key in ("waited_jobs", "ignored_jobs"):
+                self.assertEqual(round_data["artifacts"][key], ci_meta[key])
             self.assertEqual(round_data["artifacts"]["run_url"], ci_meta["run_url"])
             self.assertEqual(round_data["artifacts"]["digests"], ci_meta["digests"])
 

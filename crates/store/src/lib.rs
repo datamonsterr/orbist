@@ -1,3 +1,4 @@
+mod corpus;
 mod migration;
 mod records;
 
@@ -7,6 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
+pub use corpus::{Corpus, DiagnosticEvent, EventKind};
 pub use records::{Change, Export, Record, Scope};
 use redb::{Database, ReadableDatabase};
 

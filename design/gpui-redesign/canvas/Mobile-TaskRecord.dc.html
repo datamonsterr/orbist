@@ -113,7 +113,6 @@
             <span class="tab" role="tab" aria-selected="false">Info</span>
             <span class="tab" role="tab" aria-selected="false">Timeline</span>
             <span class="tab" role="tab" aria-selected="false">Cards 2</span>
-            <span class="tab" role="tab" aria-selected="false">Files 4</span>
             <span class="tab active" role="tab" aria-selected="true">Crewmate</span>
           </div>
           <div class="tabpanel" role="tabpanel" aria-label="Crewmate">
@@ -133,7 +132,6 @@
             <span style="font-size:13.5px;color:var(--ink)">Keep caption under 2 lines</span>
             <span class="send-circle" aria-label="Send steer">↑</span>
           </div>
-          <div class="hint">Text-only steer (no photos) · does not overwrite task note</div>
         </div>
       </section>
     </div>
@@ -161,15 +159,15 @@
           <div class="tabpanel" role="tabpanel" aria-label="Info">
             <div class="update-card">
               <span class="eyebrow">Note · 13:50</span>
-              <span>Paused after exporting 14 of 18 constellation paths. Safe to resume from checkpoint 2.</span>
+              <span>Paused after exporting 14 of 18 constellation paths.</span>
             </div>
             <div class="fact-grid">
-              <div class="fact"><small>Checkpoint</small><strong>2 of 3</strong></div>
+              <div class="fact"><small>Project</small><strong>Star chart</strong></div>
               <div class="fact"><small>Host</small><strong>Northstar · 13:50</strong></div>
             </div>
             <div class="update-card" style="border-color:var(--warn);background:var(--warn-dim)">
-              <span class="eyebrow" style="color:var(--warn)">Capabilities &amp; allowlist</span>
-              <span class="reason" style="color:var(--ink)"><code>Drop task</code> is not supported on Northstar (allowlist: <code>start-task</code>, <code>continue-task</code>, <code>start-again</code>).</span>
+              <span class="eyebrow" style="color:var(--warn)">Unavailable action</span>
+              <span class="reason" style="color:var(--ink)">Northstar doesn’t support dropping tasks.</span>
             </div>
           </div>
         </div>
@@ -178,7 +176,7 @@
             <span class="btn disabled" aria-disabled="true">Drop task</span>
             <span class="btn primary">Continue</span>
           </div>
-          <div class="hint">Unavailable: Drop task is outside Northstar’s allowlist</div>
+          <div class="hint">Northstar doesn’t support dropping tasks.</div>
         </div>
       </section>
     </div>
@@ -211,8 +209,9 @@
         <div class="foot">
           <div class="action-row" style="flex-direction:column">
             <span class="btn primary" style="width:100%">Show card on Home</span>
-            <span class="btn disabled" style="width:100%" aria-disabled="true">Drop task (unsupported)</span>
+            <span class="btn disabled" style="width:100%" aria-disabled="true">Drop task</span>
           </div>
+          <div class="hint">Northstar doesn’t support dropping tasks.</div>
         </div>
       </section>
     </div>

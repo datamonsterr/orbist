@@ -130,7 +130,7 @@
         <div class="scope-line"><span>● Northstar · Moonrise</span><span>Last contact 14:18</span></div>
         <div class="banner">
           <strong>Northstar is out of reach</strong>
-          <span style="color:var(--sec)">Cached history is readable. Decisions and photos require a live connection; only text asks can be queued.</span>
+          <span style="color:var(--sec)">You can still read cached history. Only text asks can be queued while offline.</span>
         </div>
         <div class="stage">
           <div class="card">
@@ -139,7 +139,7 @@
               <div class="choice">Regular 400</div>
               <div class="choice">Medium 500</div>
             </div>
-            <div class="hint" style="padding:0">Recording a decision requires Northstar to be online. Offline decision &amp; schedule queueing are deferred to N10.</div>
+            <div class="hint" style="padding:0">You can answer when Northstar reconnects.</div>
           </div>
         </div>
         <div class="composer-wrap">
@@ -148,11 +148,11 @@
           </div>
           <div class="composer">
             <span class="comp-icon" aria-label="Open Conversation · 2 pending" style="color:var(--warn)"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg><span class="comp-badge">2</span></span>
-            <span class="comp-icon disabled" aria-label="Photos cannot be queued offline"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
+            <span class="comp-icon disabled" aria-label="Photos unavailable offline"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
             <span class="comp-text">Run contrast check on light tokens</span>
             <span class="send-pill">Queue</span>
           </div>
-          <div class="hint">Queue sends text only · IMG_0412.jpg stays in your Moonrise draft until online.</div>
+          <div class="hint">Only text can be queued. Your photo stays in the draft.</div>
         </div>
       </section>
     </div>
@@ -164,22 +164,21 @@
         <div class="grab"></div>
         <div class="sheet-head"><h2>Conversation · Pending</h2><span class="done-btn">Done</span></div>
         <div class="scroll">
-          <div class="sec-lbl">Original target kept · Auto-drains on reconnect</div>
+          <div class="sec-lbl">Moonrise · Northstar</div>
 
           <div class="q-item warn">
-            <div class="q-status"><span>QUEUED OFFLINE · MOONRISE · REQ-8F2A</span><span>14:35</span></div>
+            <div class="q-status"><span>Waiting to send · Moonrise</span><span>14:35</span></div>
             <div class="q-text">Run contrast check on light tokens</div>
-            <div class="hint" style="padding:0">Auto-drains when Northstar reconnects. Retry unavailable while offline.</div>
+            <div class="hint" style="padding:0">Sent when Northstar reconnects.</div>
             <div class="q-actions">
-              <span class="btn disabled">Retry (offline)</span>
               <span class="btn">Discard</span>
             </div>
           </div>
 
           <div class="q-item warn">
-            <div class="q-status"><span>UNCERTAIN DELIVERY · GLOBAL · REQ-3C91</span><span>14:21</span></div>
+            <div class="q-status"><span>May have been sent · All projects</span><span>14:21</span></div>
             <div class="q-text">Summarize today’s workspace status</div>
-            <div style="font-size:12px;color:var(--sec)">Connection dropped mid-send. Online Retry reuses the same key.</div>
+            <div style="font-size:12px;color:var(--sec)">Connection dropped mid-send. Retry to check without sending twice.</div>
             <div class="confirm-box">
               <span>Discard this entry locally? Work may already have started on Northstar.</span>
               <div class="q-actions">
@@ -190,9 +189,9 @@
           </div>
 
           <div class="q-item danger">
-            <div class="q-status"><span>REFUSED · EXPIRED · REQ-4B1C</span><span>14:19</span></div>
+            <div class="q-status"><span>Not accepted · Moonrise</span><span>14:19</span></div>
             <div class="q-text">Add backup target to Moonrise</div>
-            <div style="font-size:12px;color:var(--sec)">Grant expired before delivery. Terminal refusal — cannot retry.</div>
+            <div style="font-size:12px;color:var(--sec)">This request expired before Northstar could receive it.</div>
             <div class="q-actions">
               <span class="btn">Copy to draft</span>
               <span class="btn danger">Discard</span>
@@ -220,14 +219,14 @@
         </div>
         <div class="scope-line danger"><span>● Northstar · Identity changed</span><span>Blocked</span></div>
         <div class="banner danger">
-          <strong>Coordinator identity changed</strong>
-          <span style="color:var(--sec)">Verify Northstar’s key in Settings → Devices before sending or queueing. Pending items are never forwarded to a different host.</span>
+          <strong>Northstar’s identity changed</strong>
+          <span style="color:var(--sec)">Confirm Northstar in Settings → Devices on your computer before sending or queueing.</span>
         </div>
         <div class="stage">
           <div class="q-item danger">
-            <div class="q-status"><span>REFUSED · HOME CHANGED · REQ-8F2A</span><span>14:38</span></div>
+            <div class="q-status"><span>Not sent · Moonrise</span><span>14:38</span></div>
             <div class="q-text">Run contrast check on light tokens</div>
-            <div style="font-size:12px;color:var(--sec)">Home identity changed; entry will not be forwarded.</div>
+            <div style="font-size:12px;color:var(--sec)">Held because Northstar’s identity changed.</div>
             <div class="q-actions"><span class="btn danger">Discard</span></div>
           </div>
         </div>
@@ -235,9 +234,9 @@
           <div class="composer">
             <span class="comp-icon" aria-label="Open Conversation" style="color:var(--danger)"><svg class="i" viewBox="0 0 24 24"><path d="M4 5h12a2 2 0 0 1 2 2v6a2 2 0 0 1-2 2H9l-4 3v-3H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2z"/></svg></span>
             <span class="comp-icon disabled" aria-label="Photos unavailable"><svg class="i" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="14" rx="2"/><circle cx="8.5" cy="10" r="1.5"/><path d="m21 16-5-5-6 6-3-3-4 4"/></svg></span>
-            <span class="comp-text" style="color:var(--muted)">Draft kept locally · Queue disabled</span>
+            <span class="comp-text" style="color:var(--muted)">Draft kept locally</span>
           </div>
-          <div class="hint">Queue is absent until coordinator identity is verified.</div>
+          <div class="hint">Sending and queueing are paused until Northstar is confirmed.</div>
         </div>
       </section>
     </div>

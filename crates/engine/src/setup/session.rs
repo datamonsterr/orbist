@@ -528,8 +528,9 @@ impl SetupSession {
         verifier: &mut impl ReadinessVerifier,
         spec: &ReadinessSpec,
     ) -> ReadinessReport {
-        let report = evaluate_readiness(&self.workspace, verifier, spec);
-        if report.ready && self.progress().held == 0 && self.progress().pending == 0 {
+        let mut report = evaluate_readiness(&self.workspace, verifier, spec);
+        report.ready &= self.progress().completed == self.steps.len();
+        if report.ready {
             self.state = SessionState::Ready;
         } else if self.state == SessionState::Ready {
             self.state = SessionState::Failed;

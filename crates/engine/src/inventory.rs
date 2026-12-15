@@ -1,3 +1,5 @@
+mod native;
+pub use native::NativeMachine;
 pub mod git;
 pub mod sanitize;
 pub mod scanner;

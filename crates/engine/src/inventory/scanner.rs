@@ -261,12 +261,13 @@ impl MachineScanner {
             return Err(InventoryError::ConsentRequired);
         }
         let scopes = self.require_active_scopes(true)?;
-        let platform = adapter.platform();
-        self.last_platform = Some(platform);
+        if Some(adapter.platform()) != self.last_platform {
+            return Err(InventoryError::DeviceMismatch);
+        }
         let before = self.pending_batch.len();
         for change in adapter.poll_changes(&scopes)? {
             if let Some(observation) = self.observe(change, &scopes) {
-                self.pending_batch.push(observation)
+                self.pending_batch.push(observation);
             }
         }
         Ok(self.pending_batch.len() - before)
@@ -313,7 +314,9 @@ impl MachineScanner {
                     name,
                 )));
             }
-            RawChange::DotfileRemoved { path } if scopes.contains(&Scope::Dotfiles) => {
+            RawChange::DotfileRemoved { path }
+                if scopes.contains(&Scope::Dotfiles) && super::sanitize::plain(&path) =>
+            {
                 return Some(PendingObservation::Remove(ItemId::new(
                     Scope::Dotfiles,
                     path,
@@ -331,7 +334,11 @@ impl MachineScanner {
             Ok(value) => PendingObservation::Upsert(id, value),
             Err(reason) => PendingObservation::Omit(OmittedEntry {
                 scope: id.scope,
-                key: id.key,
+                key: if id.key.contains(['/', '\\']) {
+                    "omitted".into()
+                } else {
+                    id.key
+                },
                 reason,
             }),
         })
@@ -439,7 +446,11 @@ impl MachineScanner {
                     }
                     Err(reason) => omitted.push(OmittedEntry {
                         scope: Scope::Dotfiles,
-                        key: path,
+                        key: if super::sanitize::plain(&path) {
+                            path
+                        } else {
+                            "omitted".into()
+                        },
                         reason,
                     }),
                 }

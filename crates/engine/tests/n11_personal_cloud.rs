@@ -1260,3 +1260,33 @@ fn memory_inspect_correct_forget_tombstones() -> Test {
     );
     Ok(())
 }
+
+#[test]
+fn native_scoped_files() -> Test {
+    use orbist_engine::inventory::{MachineAdapter, NativeMachine};
+    let root = TempDir::new()?;
+    std::fs::write(
+        root.path().join(".gitconfig"),
+        "[init]\ndefaultBranch = main",
+    )?;
+    let mut source = fixture_adapter(Platform::Linux);
+    let mut native = NativeMachine::new(root.path(), &mut source);
+    let device = DeviceId::new("target")?;
+    let mut scanner = MachineScanner::new(device.clone(), VaultCatalog::default());
+    assert!(scanner.scan_once(&mut native).is_err());
+    scanner.set_consent(ScanConsent::new(
+        ConsentId::new("files")?,
+        device,
+        ScanMode::Once,
+        BTreeSet::from([Scope::Dotfiles]),
+    ));
+    let snapshot = scanner.scan_once(&mut native)?;
+    assert_eq!(snapshot.platform, native.platform());
+    assert!(
+        snapshot
+            .upserted
+            .contains_key(&ItemId::new(Scope::Dotfiles, ".gitconfig"))
+    );
+    assert_eq!(source.total_reads(), 0);
+    Ok(())
+}

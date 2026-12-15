@@ -8,7 +8,7 @@ use serde_json::Value;
 
 use super::{InventoryError, ItemId, SanitizedValue, Scope};
 
-const ALLOWED_ENV_VARS: &[&str] = &[
+pub(super) const ALLOWED_ENV_VARS: &[&str] = &[
     "EDITOR",
     "VISUAL",
     "SHELL",

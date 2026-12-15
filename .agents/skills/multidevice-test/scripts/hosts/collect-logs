@@ -1,0 +1,210 @@
+#!/usr/bin/env python3
+"""Collect and redact user journals and Orbist state logs from a host."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import shlex
+import sys
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lib  # noqa: E402
+
+
+REMOTE_COLLECT_STATE_PY = r"""
+import json, os, sys
+home = sys.argv[1]
+max_bytes = 512 * 1024
+roots = [
+    os.path.join(home, ".local", "state", "orbist"),
+    os.path.join(home, ".local", "share", "orbist"),
+    os.path.join(home, ".config", "orbist"),
+]
+files = {}
+for root in roots:
+    if not os.path.isdir(root):
+        continue
+    for dirpath, _, filenames in os.walk(root):
+        for name in sorted(filenames):
+            if not name.endswith((".log", ".txt", ".jsonl", ".json", ".toml")):
+                continue
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, home)
+            try:
+                with open(full, "rb") as fh:
+                    data = fh.read(max_bytes)
+                files[rel] = data.decode("utf-8", errors="replace")
+            except OSError:
+                continue
+print(json.dumps(files))
+"""
+
+
+def _write_redacted(path: Path, text: str, canaries: list[str]) -> tuple[str, int]:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    redacted, count = lib.redact_text(text, canaries)
+    path.write_text(redacted, encoding="utf-8")
+    return str(path), count
+
+
+def collect_thinkbook(outdir: Path, canaries: list[str]) -> tuple[list[str], int]:
+    home = lib.thinkbook_home()
+    written: list[str] = []
+    total_redactions = 0
+    roots = [
+        home / ".local" / "state" / "orbist",
+        home / ".local" / "share" / "orbist",
+        home / ".config" / "orbist",
+    ]
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for file_path in sorted(root.rglob("*")):
+            if not file_path.is_file():
+                continue
+            if file_path.suffix not in (".log", ".txt", ".jsonl", ".json", ".toml"):
+                continue
+            rel = file_path.relative_to(home)
+            try:
+                raw = file_path.read_bytes()[: 512 * 1024].decode("utf-8", errors="replace")
+            except OSError:
+                continue
+            dst = outdir / "state" / rel
+            p, n = _write_redacted(dst, raw, canaries)
+            written.append(p)
+            total_redactions += n
+    return written, total_redactions
+
+
+def collect_remote_real(host: str, outdir: Path, canaries: list[str], lines: int) -> tuple[list[str], int]:
+    if host == "dat-home":
+        ok, err = lib.check_dat_home_sudo()
+        if not ok:
+            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+
+    written: list[str] = []
+    total_redactions = 0
+
+    journal_script = f"""
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+if id -u {lib.TEST_USER} >/dev/null 2>&1; then
+    UID_VAL="$(id -u {lib.TEST_USER})"
+    if command -v journalctl >/dev/null 2>&1; then
+        journalctl "_UID=$UID_VAL" -n {int(lines)} --no-pager 2>&1 || true
+    fi
+fi
+"""
+    j_res = lib.ssh_run_root_script(host, journal_script, timeout=45)
+    p, n = _write_redacted(outdir / "journal.log", j_res["stdout"], canaries)
+    written.append(p)
+    total_redactions += n
+
+    state_script = (
+        f"python3 - /home/{lib.TEST_USER} <<'PY'\n{REMOTE_COLLECT_STATE_PY}\nPY\n"
+    )
+    s_res = lib.ssh_run_root_script(host, state_script, timeout=45)
+    if s_res["exit_code"] == 0 and s_res["stdout"].strip():
+        try:
+            file_map = json.loads(s_res["stdout"])
+        except json.JSONDecodeError:
+            file_map = {}
+        for rel, content in sorted(file_map.items()):
+            safe_rel = Path(rel)
+            if safe_rel.is_absolute() or ".." in safe_rel.parts:
+                continue
+            dst = outdir / "state" / safe_rel
+            p, n = _write_redacted(dst, content, canaries)
+            written.append(p)
+            total_redactions += n
+
+    return written, total_redactions
+
+
+def collect_container(host: str, outdir: Path, canaries: list[str], lines: int) -> tuple[list[str], int]:
+    cname = lib.container_name(host)
+    written: list[str] = []
+    total_redactions = 0
+
+    dlog_res = lib.ssh_run_root_script(
+        "tophost",
+        f"docker logs --tail {int(lines)} {shlex.quote(cname)} 2>&1 || true",
+        timeout=45,
+    )
+    p, n = _write_redacted(outdir / "docker.log", dlog_res["stdout"], canaries)
+    written.append(p)
+    total_redactions += n
+
+    state_script = (
+        f"docker exec -i {shlex.quote(cname)} python3 - /home/{lib.TEST_USER} <<'PY'\n"
+        f"{REMOTE_COLLECT_STATE_PY}\nPY\n"
+    )
+    s_res = lib.ssh_run_root_script("tophost", state_script, timeout=45)
+    if s_res["exit_code"] == 0 and s_res["stdout"].strip():
+        try:
+            file_map = json.loads(s_res["stdout"])
+        except json.JSONDecodeError:
+            file_map = {}
+        for rel, content in sorted(file_map.items()):
+            safe_rel = Path(rel)
+            if safe_rel.is_absolute() or ".." in safe_rel.parts:
+                continue
+            dst = outdir / "state" / safe_rel
+            p, n = _write_redacted(dst, content, canaries)
+            written.append(p)
+            total_redactions += n
+
+    return written, total_redactions
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="hosts/collect-logs",
+        description="Collect user journals and Orbist state logs from a host, redacted.",
+    )
+    parser.add_argument("host", help=f"Target host ({', '.join(lib.ALL_HOSTS)})")
+    parser.add_argument("outdir", type=Path, help="Output directory for collected logs")
+    parser.add_argument("--lines", type=int, default=1000, help="Max journal/docker log lines")
+    parser.add_argument(
+        "--canary",
+        action="append",
+        default=[],
+        help="Additional canary secret string to redact (repeatable)",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    try:
+        host = lib.normalize_host(args.host)
+    except ValueError as exc:
+        lib.fail_json(str(exc))
+
+    outdir = args.outdir.resolve()
+    outdir.mkdir(parents=True, exist_ok=True)
+    canaries = lib.collect_canaries(args.canary)
+
+    if host == "thinkbook":
+        files, redactions = collect_thinkbook(outdir, canaries)
+    elif lib.is_container(host):
+        files, redactions = collect_container(host, outdir, canaries, args.lines)
+    else:
+        files, redactions = collect_remote_real(host, outdir, canaries, args.lines)
+
+    lib.emit_json(
+        {
+            "ok": True,
+            "host": host,
+            "outdir": str(outdir),
+            "files": files,
+            "redactions": redactions,
+        }
+    )
+
+
+if __name__ == "__main__":
+    main()

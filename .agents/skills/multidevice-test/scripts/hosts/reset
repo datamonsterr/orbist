@@ -1,0 +1,420 @@
+#!/usr/bin/env python3
+"""Reset multidevice-test hosts (real or containers) to a verified clean state."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import sys
+import time
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lib  # noqa: E402
+
+
+REMOTE_RESET_SCRIPT = r"""
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+
+USER_NAME="orbist-test"
+NFT_TABLE="orbist_test"
+
+# 1. Remove nft table orbist_test if present (never touch other tables)
+if command -v nft >/dev/null 2>&1; then
+    for fam in inet ip ip6; do
+        if nft list table "$fam" "$NFT_TABLE" >/dev/null 2>&1; then
+            nft delete table "$fam" "$NFT_TABLE" || true
+        fi
+    done
+fi
+
+# 2. Stop any netfault rollback timer units
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop 'orbist-test-netfault-rollback.timer' 'orbist-test-netfault-rollback.service' 2>/dev/null || true
+    systemctl reset-failed 'orbist-test-netfault-rollback.timer' 'orbist-test-netfault-rollback.service' 2>/dev/null || true
+fi
+
+# 3. Remove orbist-test user, linger, systemd user units, processes, home
+if id -u "$USER_NAME" >/dev/null 2>&1; then
+    OLD_UID="$(id -u "$USER_NAME")"
+    if command -v loginctl >/dev/null 2>&1; then
+        loginctl disable-linger "$USER_NAME" 2>/dev/null || true
+    fi
+    if command -v systemctl >/dev/null 2>&1; then
+        systemctl stop "user@${OLD_UID}.service" 2>/dev/null || true
+    fi
+    for _ in 1 2 3 4 5; do
+        if ! pgrep -u "$USER_NAME" >/dev/null 2>&1; then
+            break
+        fi
+        pkill -9 -u "$USER_NAME" 2>/dev/null || true
+        sleep 0.3
+    done
+    userdel -r -f "$USER_NAME" 2>/dev/null || true
+    rm -rf "/home/$USER_NAME" "/run/user/$OLD_UID" "/var/lib/systemd/linger/$USER_NAME" 2>/dev/null || true
+fi
+
+# 4. Recreate clean orbist-test user
+useradd -m -s /bin/bash "$USER_NAME"
+mkdir -p \
+    "/home/$USER_NAME/.local/bin" \
+    "/home/$USER_NAME/.config/orbist" \
+    "/home/$USER_NAME/.local/share/orbist" \
+    "/home/$USER_NAME/.local/state/orbist" \
+    "/home/$USER_NAME/.cache"
+chown -R "$USER_NAME:$USER_NAME" "/home/$USER_NAME"
+
+# 5. Verify no residue and emit JSON fingerprint
+NEW_UID="$(id -u "$USER_NAME")"
+PROC_COUNT="$({ ps -u "$USER_NAME" -o pid= 2>/dev/null || true; } | wc -l | tr -d ' ')"
+
+PORT_COUNT=0
+if command -v ss >/dev/null 2>&1; then
+    PORT_COUNT="$({ ss -tulnpe 2>/dev/null || true; } | grep -c "uid:${NEW_UID}\b" || true)"
+fi
+
+NFT_PRESENT=false
+if command -v nft >/dev/null 2>&1; then
+    if nft list tables 2>/dev/null | grep -qw "$NFT_TABLE"; then
+        NFT_PRESENT=true
+    fi
+fi
+
+LINGER_PRESENT=false
+if [ -f "/var/lib/systemd/linger/$USER_NAME" ]; then
+    LINGER_PRESENT=true
+fi
+
+python3 - "$NEW_UID" "$PROC_COUNT" "$PORT_COUNT" "$NFT_PRESENT" "$LINGER_PRESENT" <<'PY'
+import json, os, sys
+uid = int(sys.argv[1])
+procs = int(sys.argv[2])
+ports = int(sys.argv[3])
+nft_present = sys.argv[4] == "true"
+linger_present = sys.argv[5] == "true"
+home = "/home/orbist-test"
+extra_files = []
+for root, dirs, files in os.walk(home):
+    for f in files:
+        rel = os.path.relpath(os.path.join(root, f), home)
+        if not rel.startswith("."):
+            extra_files.append(rel)
+residue_free = (procs == 0 and ports == 0 and not nft_present and not linger_present and len(extra_files) == 0)
+print(json.dumps({
+    "uid": uid,
+    "processes_count": procs,
+    "ports_count": ports,
+    "nft_table_present": nft_present,
+    "linger_present": linger_present,
+    "unexpected_home_files": sorted(extra_files),
+    "residue_free": residue_free,
+}))
+PY
+"""
+
+
+def _kill_thinkbook_scoped_procs(home: Path) -> int:
+    """Kill only processes whose environ or cmdline references the isolated thinkbook home."""
+    marker = str(home.resolve())
+    my_pid = os.getpid()
+    parent_pid = os.getppid()
+    killed = 0
+    proc_root = Path("/proc")
+    if not proc_root.is_dir():
+        return 0
+    for entry in proc_root.iterdir():
+        if not entry.name.isdigit():
+            continue
+        pid = int(entry.name)
+        if pid in (my_pid, parent_pid, 1):
+            continue
+        try:
+            env_raw = (entry / "environ").read_bytes().decode("utf-8", errors="ignore")
+            cmd_raw = (entry / "cmdline").read_bytes().decode("utf-8", errors="ignore")
+        except OSError:
+            continue
+        if marker in env_raw or marker in cmd_raw:
+            try:
+                os.kill(pid, signal.SIGKILL)
+                killed += 1
+            except OSError:
+                pass
+    if killed:
+        time.sleep(0.2)
+    return killed
+
+
+def _cleanup_our_tailscale_serve() -> dict[str, Any]:
+    """Remove only the tailscale serve mount created by serve-release."""
+    removed = False
+    # Stop local fallback HTTP server if we started one
+    pid_file = lib.state_dir() / "serve-http.pid"
+    if pid_file.is_file():
+        try:
+            pid = int(pid_file.read_text(encoding="utf-8").strip())
+            os.kill(pid, signal.SIGTERM)
+        except (ValueError, OSError):
+            pass
+        try:
+            pid_file.unlink()
+        except OSError:
+            pass
+
+    # Check if our specific serve path is configured; never call `tailscale serve reset`.
+    status_res = lib.run_cmd(["tailscale", "serve", "status", "--json"], timeout=10)
+    if status_res["exit_code"] == 0 and lib.SERVE_PATH in status_res["stdout"]:
+        off_res = lib.run_cmd(
+            [
+                "tailscale",
+                "serve",
+                f"--https={lib.SERVE_HTTPS_PORT}",
+                f"--set-path={lib.SERVE_PATH}",
+                "off",
+            ],
+            timeout=15,
+        )
+        removed = off_res["exit_code"] == 0
+    return {"serve_removed": removed}
+
+
+def reset_thinkbook() -> dict[str, Any]:
+    lib.log("Resetting local thinkbook isolated state")
+    home = lib.thinkbook_home()
+    killed = _kill_thinkbook_scoped_procs(home)
+    serve_info = _cleanup_our_tailscale_serve()
+    if home.exists():
+        shutil.rmtree(home)
+    lib.ensure_thinkbook_home()
+
+    # Verify no processes remain referencing thinkbook-home
+    remaining = 0
+    marker = str(home.resolve())
+    my_pid = os.getpid()
+    parent_pid = os.getppid()
+    if Path("/proc").is_dir():
+        for entry in Path("/proc").iterdir():
+            if not entry.name.isdigit():
+                continue
+            pid = int(entry.name)
+            if pid in (my_pid, parent_pid, 1):
+                continue
+            try:
+                env_raw = (entry / "environ").read_bytes().decode("utf-8", errors="ignore")
+                if marker in env_raw:
+                    remaining += 1
+            except OSError:
+                continue
+
+    fp = {
+        "host": "thinkbook",
+        "tier": "real",
+        "timestamp": lib.utc_now(),
+        "isolated_home": str(home),
+        "killed_processes": killed,
+        "processes_count": remaining,
+        "ports_count": 0,
+        "nft_table_present": False,
+        "serve_removed": serve_info["serve_removed"],
+        "residue_free": remaining == 0,
+    }
+    fp_path = lib.write_fingerprint("real-thinkbook", fp)
+    fp["fingerprint_path"] = str(fp_path)
+    return fp
+
+
+def reset_remote_real(host: str) -> dict[str, Any]:
+    lib.log(f"Resetting remote host {host}")
+    if host == "dat-home":
+        ok, err = lib.check_dat_home_sudo()
+        if not ok:
+            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+
+    res = lib.ssh_run_root_script(host, REMOTE_RESET_SCRIPT, timeout=90)
+    if res["exit_code"] != 0:
+        lib.fail_json(
+            f"Reset failed on {host}: {(res['stderr'] or res['stdout']).strip()}",
+            extra={"host": host, "exit_code": res["exit_code"]},
+        )
+
+    lines = [ln for ln in res["stdout"].strip().splitlines() if ln.strip()]
+    try:
+        remote_fp = json.loads(lines[-1])
+    except (IndexError, json.JSONDecodeError) as exc:
+        lib.fail_json(
+            f"Failed to parse reset fingerprint from {host}: {exc}",
+            extra={"host": host, "stdout": res["stdout"], "stderr": res["stderr"]},
+        )
+
+    fp = {
+        "host": host,
+        "tier": "real",
+        "timestamp": lib.utc_now(),
+        **remote_fp,
+    }
+    fp_path = lib.write_fingerprint(f"real-{host}", fp)
+    fp["fingerprint_path"] = str(fp_path)
+    if not fp.get("residue_free"):
+        lib.fail_json(f"Residue detected on {host} after reset", extra={"fingerprint": fp})
+    return fp
+
+
+def reset_containers(target_host: str | None) -> dict[str, Any]:
+    lib.log(f"Resetting containers on tophost (target={target_host or 'all'})")
+    container_filter = ""
+    if target_host and target_host in lib.CONTAINERS:
+        cname = lib.container_name(target_host)
+        container_filter = f"--filter name=^{cname}$"
+
+    script = f"""
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+LABEL="{lib.DOCKER_LABEL}"
+
+if ! command -v docker >/dev/null 2>&1; then
+    echo '{{"docker_installed": false, "removed_containers": 0, "removed_volumes": 0, "removed_networks": 0, "remaining_containers": 0, "remaining_volumes": 0, "remaining_networks": 0, "residue_free": true}}'
+    exit 0
+fi
+
+# Stop any container netfault rollback timers on tophost
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop 'orbist-test-netfault-*' 2>/dev/null || true
+    systemctl reset-failed 'orbist-test-netfault-*' 2>/dev/null || true
+fi
+
+CIDS="$(docker ps -aq --filter "label=$LABEL" {container_filter})"
+REMOVED_C=0
+if [ -n "$CIDS" ]; then
+    REMOVED_C="$(printf '%s\n' "$CIDS" | wc -l | tr -d ' ')"
+    docker rm -f $CIDS >/dev/null
+fi
+
+REMOVED_V=0
+REMOVED_N=0
+if [ -z "{container_filter}" ]; then
+    VIDS="$(docker volume ls -q --filter "label=$LABEL")"
+    if [ -n "$VIDS" ]; then
+        REMOVED_V="$(printf '%s\n' "$VIDS" | wc -l | tr -d ' ')"
+        docker volume rm -f $VIDS >/dev/null || true
+    fi
+    NIDS="$(docker network ls -q --filter "label=$LABEL")"
+    if [ -n "$NIDS" ]; then
+        REMOVED_N="$(printf '%s\n' "$NIDS" | wc -l | tr -d ' ')"
+        docker network rm $NIDS >/dev/null || true
+    fi
+fi
+
+REM_C="$(docker ps -aq --filter "label=$LABEL" {container_filter} | wc -l | tr -d ' ')"
+if [ -z "{container_filter}" ]; then
+    REM_V="$(docker volume ls -q --filter "label=$LABEL" | wc -l | tr -d ' ')"
+    REM_N="$(docker network ls -q --filter "label=$LABEL" | wc -l | tr -d ' ')"
+else
+    REM_V=0
+    REM_N=0
+fi
+
+python3 - "$REMOVED_C" "$REMOVED_V" "$REMOVED_N" "$REM_C" "$REM_V" "$REM_N" <<'PY'
+import json, sys
+rc, rv, rn, rem_c, rem_v, rem_n = [int(x) for x in sys.argv[1:7]]
+print(json.dumps({{
+    "docker_installed": True,
+    "removed_containers": rc,
+    "removed_volumes": rv,
+    "removed_networks": rn,
+    "remaining_containers": rem_c,
+    "remaining_volumes": rem_v,
+    "remaining_networks": rem_n,
+    "residue_free": (rem_c == 0 and rem_v == 0 and rem_n == 0),
+}}))
+PY
+"""
+    res = lib.ssh_run_root_script("tophost", script, timeout=120)
+    if res["exit_code"] != 0:
+        lib.fail_json(
+            f"Container reset failed on tophost: {(res['stderr'] or res['stdout']).strip()}",
+            extra={"exit_code": res["exit_code"]},
+        )
+
+    lines = [ln for ln in res["stdout"].strip().splitlines() if ln.strip()]
+    try:
+        remote_fp = json.loads(lines[-1])
+    except (IndexError, json.JSONDecodeError) as exc:
+        lib.fail_json(
+            f"Failed to parse container reset output: {exc}",
+            extra={"stdout": res["stdout"], "stderr": res["stderr"]},
+        )
+
+    fp = {
+        "host": target_host or "containers",
+        "tier": "containers",
+        "timestamp": lib.utc_now(),
+        **remote_fp,
+    }
+    fp_name = f"containers-{target_host}" if target_host else "containers"
+    fp_path = lib.write_fingerprint(fp_name, fp)
+    fp["fingerprint_path"] = str(fp_path)
+    if not fp.get("residue_free"):
+        lib.fail_json("Residue detected in labelled docker objects after reset", extra={"fingerprint": fp})
+    return fp
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="hosts/reset",
+        description="Reset real hosts or containers to a verified clean state.",
+    )
+    parser.add_argument("tier", choices=("containers", "real"))
+    parser.add_argument("--host", help="Limit reset to one host (e.g. thinkbook, dat-home, tophost, c1)")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.tier == "real":
+        if args.host:
+            host = lib.normalize_host(args.host)
+            if host not in lib.REAL_HOSTS:
+                lib.fail_json(f"Host '{host}' is not a real host (expected one of {', '.join(lib.REAL_HOSTS)})")
+            targets = [host]
+        else:
+            targets = list(lib.REAL_HOSTS)
+
+        fingerprints = []
+        for host in targets:
+            if host == "thinkbook":
+                fingerprints.append(reset_thinkbook())
+            else:
+                fingerprints.append(reset_remote_real(host))
+
+        lib.emit_json(
+            {
+                "ok": True,
+                "tier": "real",
+                "residue_free": all(fp["residue_free"] for fp in fingerprints),
+                "fingerprints": fingerprints,
+            }
+        )
+    else:
+        target = None
+        if args.host:
+            host = lib.normalize_host(args.host)
+            if host not in (*lib.CONTAINERS, "tophost"):
+                lib.fail_json(f"Host '{host}' is not valid for containers tier")
+            target = None if host == "tophost" else host
+        fp = reset_containers(target)
+        lib.emit_json(
+            {
+                "ok": True,
+                "tier": "containers",
+                "residue_free": fp["residue_free"],
+                "fingerprints": [fp],
+            }
+        )
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,304 @@
+#!/usr/bin/env python3
+"""Initialize real hosts or container tier on tophost."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import json
+from pathlib import Path
+import platform
+import sys
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lib  # noqa: E402
+
+
+REMOTE_REAL_INIT_SCRIPT = r"""
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+USER_NAME="orbist-test"
+
+if ! id -u "$USER_NAME" >/dev/null 2>&1; then
+    useradd -m -s /bin/bash "$USER_NAME"
+fi
+mkdir -p \
+    "/home/$USER_NAME/.local/bin" \
+    "/home/$USER_NAME/.config/orbist" \
+    "/home/$USER_NAME/.local/share/orbist" \
+    "/home/$USER_NAME/.local/state/orbist" \
+    "/home/$USER_NAME/.cache"
+chown -R "$USER_NAME:$USER_NAME" "/home/$USER_NAME"
+
+if command -v loginctl >/dev/null 2>&1; then
+    loginctl enable-linger "$USER_NAME" 2>/dev/null || true
+fi
+
+TS_IP=""
+TS_DNS=""
+if command -v tailscale >/dev/null 2>&1; then
+    TS_IP="$(tailscale ip -4 2>/dev/null | head -n1 || true)"
+    TS_DNS="$(tailscale status --json 2>/dev/null | python3 -c 'import json,sys; d=json.load(sys.stdin); print((d.get("Self",{}).get("DNSName") or "").rstrip("."))' 2>/dev/null || true)"
+fi
+
+OS_NAME="$(uname -s | tr '[:upper:]' '[:lower:]')"
+ARCH_NAME="$(uname -m)"
+UID_VAL="$(id -u "$USER_NAME")"
+
+python3 - "$UID_VAL" "$TS_IP" "$TS_DNS" "$OS_NAME" "$ARCH_NAME" <<'PY'
+import json, sys
+print(json.dumps({
+    "uid": int(sys.argv[1]),
+    "tailscale_ip": sys.argv[2] or None,
+    "tailscale_dns": sys.argv[3] or None,
+    "os": f"{sys.argv[4]}/{sys.argv[5]}",
+}))
+PY
+"""
+
+
+def init_thinkbook() -> dict[str, Any]:
+    lib.log("Initializing local thinkbook isolated state")
+    home = lib.ensure_thinkbook_home()
+    ts = lib.local_tailscale_info()
+    addr = ts["dns_name"] or (ts["ips"][0] if ts["ips"] else "127.0.0.1")
+    os_str = f"{platform.system().lower()}/{platform.machine()}"
+    return {
+        "name": "thinkbook",
+        "addr": addr,
+        "tailscale_dns": ts["dns_name"],
+        "tailscale_ips": ts["ips"],
+        "isolated_home": str(home),
+        "role_capable": ["desktop", "coordinator", "standby", "worker", "witness"],
+        "os": os_str,
+    }
+
+
+def init_remote_real(host: str) -> dict[str, Any]:
+    lib.log(f"Initializing remote host {host}")
+    if host == "dat-home":
+        ok, err = lib.check_dat_home_sudo()
+        if not ok:
+            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+
+    res = lib.ssh_run_root_script(host, REMOTE_REAL_INIT_SCRIPT, timeout=60)
+    if res["exit_code"] != 0:
+        lib.fail_json(
+            f"Init failed on {host}: {(res['stderr'] or res['stdout']).strip()}",
+            extra={"host": host, "exit_code": res["exit_code"]},
+        )
+
+    lines = [ln for ln in res["stdout"].strip().splitlines() if ln.strip()]
+    try:
+        info = json.loads(lines[-1])
+    except (IndexError, json.JSONDecodeError) as exc:
+        lib.fail_json(
+            f"Failed to parse init output from {host}: {exc}",
+            extra={"host": host, "stdout": res["stdout"]},
+        )
+
+    roles = (
+        ["coordinator", "standby", "worker", "witness"]
+        if host == "tophost"
+        else ["coordinator", "standby", "worker", "witness"]
+    )
+    addr = info.get("tailscale_dns") or info.get("tailscale_ip") or lib.SSH_TARGETS[host]
+    return {
+        "name": host,
+        "addr": addr,
+        "uid": info["uid"],
+        "tailscale_ip": info.get("tailscale_ip"),
+        "tailscale_dns": info.get("tailscale_dns"),
+        "role_capable": roles,
+        "os": info["os"],
+    }
+
+
+def init_containers() -> dict[str, Any]:
+    lib.log("Initializing container tier on tophost")
+    dockerfile_path = lib.docker_dir() / "Dockerfile"
+    entrypoint_path = lib.docker_dir() / "entrypoint.sh"
+    if not dockerfile_path.is_file() or not entrypoint_path.is_file():
+        lib.fail_json(f"Missing docker build context files in {lib.docker_dir()}")
+
+    df_b64 = base64.b64encode(dockerfile_path.read_bytes()).decode("ascii")
+    ep_b64 = base64.b64encode(entrypoint_path.read_bytes()).decode("ascii")
+    ts_authkey = lib.load_ts_authkey() or ""
+    ts_b64 = base64.b64encode(ts_authkey.encode("utf-8")).decode("ascii")
+
+    # Never log ts_b64 or ts_authkey.
+    script = f"""
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+export DEBIAN_FRONTEND=noninteractive
+
+# 1. Ensure docker is installed and running
+if ! command -v docker >/dev/null 2>&1; then
+    echo "[tophost] Installing docker.io from Debian apt..." >&2
+    apt-get update -qq
+    apt-get install -y -qq docker.io
+fi
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl enable --now docker >/dev/null 2>&1 || true
+fi
+docker info >/dev/null
+
+# 2. Write build context to /var/cache/orbist-test-docker (not /tmp) and build image
+CTX="/var/cache/orbist-test-docker"
+mkdir -p "$CTX"
+printf '%s' '{df_b64}' | base64 -d > "$CTX/Dockerfile"
+printf '%s' '{ep_b64}' | base64 -d > "$CTX/entrypoint.sh"
+chmod 755 "$CTX/entrypoint.sh"
+
+echo "[tophost] Building image {lib.DOCKER_IMAGE}..." >&2
+docker build -q --label "{lib.DOCKER_LABEL}" -t "{lib.DOCKER_IMAGE}" "$CTX" >&2
+
+# 3. Ensure network {lib.DOCKER_NETWORK} exists with label
+if ! docker network inspect "{lib.DOCKER_NETWORK}" >/dev/null 2>&1; then
+    docker network create --label "{lib.DOCKER_LABEL}" "{lib.DOCKER_NETWORK}" >/dev/null
+fi
+
+# 4. Start c1 c2 c3
+TS_KEY="$(printf '%s' '{ts_b64}' | base64 -d)"
+TUN_ARGS=()
+if [ -n "$TS_KEY" ] && [ -c /dev/net/tun ]; then
+    TUN_ARGS+=(--device /dev/net/tun:/dev/net/tun)
+fi
+
+for NODE in c1 c2 c3; do
+    CNAME="{lib.CONTAINER_PREFIX}${{NODE}}"
+    if docker inspect "$CNAME" >/dev/null 2>&1; then
+        STATE="$(docker inspect -f '{{{{.State.Running}}}}' "$CNAME")"
+        if [ "$STATE" != "true" ]; then
+            docker start "$CNAME" >/dev/null
+        fi
+    else
+        if [ -n "$TS_KEY" ]; then
+            docker run -d \
+                --name "$CNAME" \
+                --hostname "$CNAME" \
+                --label "{lib.DOCKER_LABEL}" \
+                --label "orbist-test-node=$NODE" \
+                --network "{lib.DOCKER_NETWORK}" \
+                --cap-add NET_ADMIN \
+                "${{TUN_ARGS[@]}}" \
+                -e "TS_AUTHKEY=$TS_KEY" \
+                "{lib.DOCKER_IMAGE}" >/dev/null
+        else
+            docker run -d \
+                --name "$CNAME" \
+                --hostname "$CNAME" \
+                --label "{lib.DOCKER_LABEL}" \
+                --label "orbist-test-node=$NODE" \
+                --network "{lib.DOCKER_NETWORK}" \
+                --cap-add NET_ADMIN \
+                "{lib.DOCKER_IMAGE}" >/dev/null
+        fi
+    fi
+done
+
+if [ -n "$TS_KEY" ]; then
+    # Wait briefly for tailscale join
+    sleep 3
+fi
+
+# 5. Collect container metadata as JSON
+python3 - "$TS_KEY" <<'PY'
+import json, subprocess, sys
+has_ts = bool(sys.argv[1])
+hosts = []
+any_ts = False
+for node in ("c1", "c2", "c3"):
+    cname = "orbist-test-" + node
+    lan_ip = subprocess.check_output(
+        ["docker", "inspect", "-f", "{{{{range .NetworkSettings.Networks}}}}{{{{.IPAddress}}}}{{{{end}}}}", cname],
+        text=True,
+    ).strip()
+    ts_ip = None
+    if has_ts:
+        p = subprocess.run(
+            ["docker", "exec", cname, "tailscale", "--socket=/var/run/tailscale/tailscaled.sock", "ip", "-4"],
+            capture_output=True, text=True, timeout=10,
+        )
+        if p.returncode == 0 and p.stdout.strip():
+            ts_ip = p.stdout.strip().splitlines()[0]
+            any_ts = True
+    arch = subprocess.check_output(["docker", "exec", cname, "uname", "-m"], text=True).strip()
+    hosts.append({{
+        "name": node,
+        "container": cname,
+        "addr": ts_ip or lan_ip,
+        "lan_ip": lan_ip,
+        "tailscale_ip": ts_ip,
+        "role_capable": ["coordinator", "standby", "worker", "witness"],
+        "os": "linux/" + arch,
+    }})
+print(json.dumps({{
+    "tailscale": ("connected" if any_ts else "attempted") if has_ts else "skipped",
+    "hosts": hosts,
+}}))
+PY
+"""
+    res = lib.ssh_run_root_script("tophost", script, timeout=lib.DEFAULT_BUILD_TIMEOUT)
+    if res["exit_code"] != 0:
+        lib.fail_json(
+            f"Container init failed on tophost: {(res['stderr'] or res['stdout']).strip()}",
+            extra={"exit_code": res["exit_code"]},
+        )
+
+    lines = [ln for ln in res["stdout"].strip().splitlines() if ln.strip()]
+    try:
+        info = json.loads(lines[-1])
+    except (IndexError, json.JSONDecodeError) as exc:
+        lib.fail_json(
+            f"Failed to parse container init output: {exc}",
+            extra={"stdout": res["stdout"], "stderr": res["stderr"]},
+        )
+
+    return {
+        "ok": True,
+        "tier": "containers",
+        "network": lib.DOCKER_NETWORK,
+        "image": lib.DOCKER_IMAGE,
+        "tailscale": info["tailscale"],
+        "hosts": info["hosts"],
+    }
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="hosts/init",
+        description="Initialize real hosts or containers for multidevice testing.",
+    )
+    parser.add_argument("tier", choices=("containers", "real"))
+    parser.add_argument("--host", help="Optional single real host to initialize")
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    if args.tier == "real":
+        if args.host:
+            host = lib.normalize_host(args.host)
+            if host not in lib.REAL_HOSTS:
+                lib.fail_json(f"Host '{host}' is not a real host")
+            targets = [host]
+        else:
+            targets = list(lib.REAL_HOSTS)
+
+        hosts = []
+        for host in targets:
+            if host == "thinkbook":
+                hosts.append(init_thinkbook())
+            else:
+                hosts.append(init_remote_real(host))
+
+        lib.emit_json({"ok": True, "tier": "real", "hosts": hosts})
+    else:
+        payload = init_containers()
+        lib.emit_json(payload)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,318 @@
+#!/usr/bin/env python3
+"""Package built release binaries and serve them over HTTPS via tailscale serve."""
+
+from __future__ import annotations
+
+import argparse
+import gzip
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import socket
+import subprocess
+import sys
+import tarfile
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lib  # noqa: E402
+
+
+def _host_os_arch() -> tuple[str, str]:
+    sys_name = platform.system().lower()
+    os_name = "macos" if sys_name == "darwin" else sys_name
+    machine = platform.machine().lower()
+    if machine in ("x86_64", "amd64"):
+        arch = "x86_64"
+    elif machine in ("arm64", "aarch64"):
+        arch = "arm64"
+    else:
+        arch = machine
+    return os_name, arch
+
+
+def archive_name(version: str, os_name: str, arch: str) -> str:
+    ext = "zip" if os_name == "windows" else "tar.gz"
+    return f"orbist-{version}-{os_name}-{arch}.{ext}"
+
+
+def package_binary(
+    target_checkout: Path,
+    binary: Path,
+    out_dir: Path,
+    *,
+    version: str,
+    os_name: str,
+    arch: str,
+) -> Path:
+    """Package `binary` into a compliant single-entry archive, reusing scripts/package.py if present."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    package_py = target_checkout / "scripts" / "package.py"
+    expected = out_dir / archive_name(version, os_name, arch)
+
+    if package_py.is_file():
+        lib.log(f"Packaging via {package_py}")
+        res = lib.run_cmd(
+            [
+                sys.executable,
+                str(package_py),
+                "archive",
+                "--version",
+                version,
+                "--os",
+                os_name,
+                "--arch",
+                arch,
+                "--binary",
+                str(binary),
+                "--out",
+                str(out_dir),
+            ],
+            timeout=120,
+        )
+        if res["exit_code"] != 0:
+            lib.fail_json(
+                f"package.py archive failed: {(res['stderr'] or res['stdout']).strip()}",
+                extra={"exit_code": res["exit_code"]},
+            )
+        if not expected.is_file():
+            lib.fail_json(f"Expected archive was not produced: {expected}")
+        return expected
+
+    lib.log("scripts/package.py not found; using built-in deterministic tar.gz packager")
+    body = binary.read_bytes()
+    with expected.open("wb") as raw, gzip.GzipFile(
+        fileobj=raw, mode="wb", filename="", mtime=0
+    ) as packed:
+        with tarfile.open(fileobj=packed, mode="w", format=tarfile.USTAR_FORMAT) as tar:
+            entry = tarfile.TarInfo("orbist")
+            entry.size = len(body)
+            entry.mode = 0o755
+            tar.addfile(entry, io.BytesIO(body))
+    return expected
+
+
+def build_manifest(
+    *,
+    version: str,
+    channel: str,
+    base_url: str,
+    archives: list[tuple[str, str, Path]],
+) -> dict[str, Any]:
+    artifacts = []
+    for os_name, arch, path in archives:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+        artifacts.append(
+            {
+                "os": os_name,
+                "arch": arch,
+                "url": f"{base_url.rstrip('/')}/{path.name}",
+                "sha256": digest,
+            }
+        )
+    return {
+        "schemaVersion": 1,
+        "channel": channel,
+        "version": version,
+        "artifacts": artifacts,
+    }
+
+
+def _find_free_port() -> int:
+    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _stop_old_http_server() -> None:
+    pid_file = lib.state_dir() / "serve-http.pid"
+    if not pid_file.is_file():
+        return
+    try:
+        pid = int(pid_file.read_text(encoding="utf-8").strip())
+        os.kill(pid, 15)
+    except (ValueError, OSError):
+        pass
+    try:
+        pid_file.unlink()
+    except OSError:
+        pass
+
+
+def start_tailscale_serve(serve_dir: Path) -> str:
+    ts = lib.local_tailscale_info()
+    dns = ts.get("dns_name")
+    if not dns:
+        lib.fail_json(
+            "Unable to determine local Tailscale DNSName via `tailscale status --json`. "
+            "Ensure tailscaled is running and logged in on thinkbook."
+        )
+
+    _stop_old_http_server()
+
+    # Try direct directory serving first
+    direct_res = lib.run_cmd(
+        [
+            "tailscale",
+            "serve",
+            "--bg",
+            f"--https={lib.SERVE_HTTPS_PORT}",
+            f"--set-path={lib.SERVE_PATH}",
+            str(serve_dir),
+        ],
+        timeout=20,
+    )
+    if direct_res["exit_code"] != 0:
+        lib.log(
+            f"Direct tailscale serve dir failed ({direct_res['stderr'].strip()}); "
+            "falling back to local 127.0.0.1 http.server"
+        )
+        port = _find_free_port()
+        log_path = lib.state_dir() / "serve-http.log"
+        log_path.parent.mkdir(parents=True, exist_ok=True)
+        with log_path.open("ab") as log_fh:
+            proc = subprocess.Popen(
+                [
+                    sys.executable,
+                    "-m",
+                    "http.server",
+                    str(port),
+                    "--bind",
+                    "127.0.0.1",
+                    "--directory",
+                    str(serve_dir),
+                ],
+                stdout=log_fh,
+                stderr=log_fh,
+                start_new_session=True,
+            )
+        (lib.state_dir() / "serve-http.pid").write_text(f"{proc.pid}\n", encoding="utf-8")
+        proxy_res = lib.run_cmd(
+            [
+                "tailscale",
+                "serve",
+                "--bg",
+                f"--https={lib.SERVE_HTTPS_PORT}",
+                f"--set-path={lib.SERVE_PATH}",
+                f"http://127.0.0.1:{port}",
+            ],
+            timeout=20,
+        )
+        if proxy_res["exit_code"] != 0:
+            lib.fail_json(
+                f"tailscale serve failed: {(proxy_res['stderr'] or proxy_res['stdout']).strip()}"
+            )
+
+    return f"https://{dns}:{lib.SERVE_HTTPS_PORT}{lib.SERVE_PATH}"
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    default_os, default_arch = _host_os_arch()
+    parser = argparse.ArgumentParser(
+        prog="hosts/serve-release",
+        description="Package release artifacts and serve update-manifest.json via tailscale serve.",
+    )
+    parser.add_argument("target_checkout", type=Path, help="Path to target Orbist checkout")
+    parser.add_argument("--version", default="v0.0.0", help="Release version string (default: v0.0.0)")
+    parser.add_argument("--channel", choices=("stable", "alpha"), default="stable")
+    parser.add_argument("--os", dest="os_name", default=default_os)
+    parser.add_argument("--arch", default=default_arch)
+    parser.add_argument(
+        "--binary",
+        type=Path,
+        help="Explicit path to orbist binary (default: <target>/target/release/orbist)",
+    )
+    parser.add_argument(
+        "--base-url",
+        help="Override base URL (implies --no-serve when set for offline/test packaging)",
+    )
+    parser.add_argument(
+        "--no-serve",
+        action="store_true",
+        help="Package artifacts and write manifest without calling tailscale serve",
+    )
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    target = args.target_checkout.resolve()
+    if not target.is_dir():
+        lib.fail_json(f"Target checkout directory does not exist: {target}")
+
+    release_dir = target / "target" / "release"
+    if args.binary:
+        binary = args.binary.resolve()
+    else:
+        binary = release_dir / "orbist"
+        if not binary.is_file():
+            fallback = release_dir / "orbist-headless"
+            if fallback.is_file():
+                binary = fallback
+
+    if not binary.is_file():
+        lib.fail_json(
+            f"No built release binary found at {binary}. Build the target checkout first."
+        )
+
+    serve_dir = lib.state_dir() / "release-serve"
+    if serve_dir.exists():
+        shutil.rmtree(serve_dir)
+    serve_dir.mkdir(parents=True, exist_ok=True)
+
+    archive_path = package_binary(
+        target,
+        binary,
+        serve_dir,
+        version=args.version,
+        os_name=args.os_name,
+        arch=args.arch,
+    )
+
+    # Also copy orbist-headless binary & sha256 if built, for headless-capable installs
+    extras: dict[str, Any] = {}
+    headless_bin = release_dir / "orbist-headless"
+    if headless_bin.is_file():
+        dst = serve_dir / "orbist-headless"
+        shutil.copy2(headless_bin, dst)
+        extras["orbist_headless_sha256"] = hashlib.sha256(dst.read_bytes()).hexdigest()
+
+    # Copy install.sh if present in target checkout
+    install_sh = target / "packaging" / "install" / "install.sh"
+    if install_sh.is_file():
+        shutil.copy2(install_sh, serve_dir / "install.sh")
+
+    if args.no_serve or args.base_url:
+        base_url = (args.base_url or f"file://{serve_dir}").rstrip("/")
+    else:
+        base_url = start_tailscale_serve(serve_dir).rstrip("/")
+
+    manifest = build_manifest(
+        version=args.version,
+        channel=args.channel,
+        base_url=base_url,
+        archives=[(args.os_name, args.arch, archive_path)],
+    )
+    manifest_path = serve_dir / "update-manifest.json"
+    manifest_path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+
+    payload: dict[str, Any] = {
+        "ok": True,
+        "manifest_url": f"{base_url}/update-manifest.json",
+        "install_script_url": f"{base_url}/install.sh" if (serve_dir / "install.sh").is_file() else None,
+        "serve_dir": str(serve_dir),
+        "version": args.version,
+        "channel": args.channel,
+        "artifacts": manifest["artifacts"],
+    }
+    if extras:
+        payload["extras"] = extras
+    lib.emit_json(payload)
+
+
+if __name__ == "__main__":
+    main()

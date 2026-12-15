@@ -7,7 +7,8 @@ mod release;
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use orbist_engine::execution::{
-    Installation, Phase, ReleaseHost, offer_release, register_install, update_now, update_state,
+    Installation, Phase, ReleaseHost, UpdateHost, offer_release, register_install, update_now,
+    update_state,
 };
 use orbist_store::Store;
 use release::{Published, publish, script};
@@ -73,4 +74,15 @@ fn a_release_that_fails_its_health_check_is_rolled_back() {
     let (_, _, installed) = run(&release, scratch().path());
 
     assert_eq!(installed, script("0.1.0", 0));
+}
+
+#[test]
+fn the_swap_check_reads_the_free_space_of_the_install_volume() {
+    let release = publish(&script("0.2.0", 0), false, false);
+    let directory = scratch();
+    let host = ReleaseHost::new(&directory.path().join("orbist"), &release.key).unwrap();
+
+    let free = UpdateHost::free_bytes(&host);
+
+    assert!(free > 0 && free < u64::MAX);
 }

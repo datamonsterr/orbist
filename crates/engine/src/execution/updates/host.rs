@@ -236,14 +236,8 @@ impl UpdateHost for ReleaseHost {
     }
 }
 
-#[cfg(unix)]
 fn free_bytes(directory: Option<&Path>) -> u64 {
     directory
-        .and_then(|directory| rustix::fs::statvfs(directory).ok())
-        .map_or(0, |stats| stats.f_bavail.saturating_mul(stats.f_frsize))
-}
-
-#[cfg(not(unix))]
-fn free_bytes(_directory: Option<&Path>) -> u64 {
-    u64::MAX
+        .and_then(|directory| fs4::available_space(directory).ok())
+        .unwrap_or_default()
 }

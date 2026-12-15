@@ -599,7 +599,21 @@ impl Shell {
     }
 
     pub fn retry_service(&mut self, cx: &mut Context<Self>) {
-        self.workspace.retry_service();
+        let pauses = self
+            .workspace
+            .service()
+            .is_some_and(|service| !service.pauses.is_empty());
+        if pauses && !self.pages.confirming_retry {
+            self.pages.confirming_retry = true;
+        } else {
+            self.pages.confirming_retry = false;
+            self.workspace.retry_service();
+        }
+        cx.notify();
+    }
+
+    pub fn keep_running(&mut self, cx: &mut Context<Self>) {
+        self.pages.confirming_retry = false;
         cx.notify();
     }
 

@@ -461,6 +461,31 @@ fn event_rail(events: Vec<Event>) -> gpui::Div {
         .children(rows)
 }
 
+fn service_actions(asking: bool, cx: &mut Context<Shell>) -> Vec<AnyElement> {
+    let action = |id: &'static str, label: &'static str| {
+        button(id, label)
+            .text_size(size_of(12.5))
+            .text_color(theme::ember())
+            .child(label)
+    };
+    let retry = cx.listener(|shell, _, _, cx| shell.retry_service(cx));
+    if !asking {
+        return vec![
+            action("retry-service", tr!("Retry"))
+                .on_click(retry)
+                .into_any_element(),
+        ];
+    }
+    vec![
+        action("confirm-retry", tr!("Pause and retry"))
+            .on_click(retry)
+            .into_any_element(),
+        action("keep-running", tr!("Keep running"))
+            .on_click(cx.listener(|shell, _, _, cx| shell.keep_running(cx)))
+            .into_any_element(),
+    ]
+}
+
 pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     let mut lines: Vec<(String, gpui::Hsla)> = shell
         .inbox
@@ -476,17 +501,28 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
     }
     lines.extend(shell.notice.clone().map(|text| (text, theme::ember())));
     let service = shell.workspace.service();
-    let retry = service
+    let actions = service
         .as_ref()
-        .is_some_and(|service| service.retry)
-        .then(|| {
-            button("retry-service", tr!("Retry"))
-                .text_size(size_of(12.5))
-                .text_color(theme::ember())
-                .child(tr!("Retry"))
-                .on_click(cx.listener(|shell, _, _, cx| shell.retry_service(cx)))
+        .filter(|service| service.retry)
+        .map_or_default(|service| {
+            service_actions(
+                shell.pages.confirming_retry && !service.pauses.is_empty(),
+                cx,
+            )
         });
-    lines.extend(service.map(|service| (service.text, theme::ember())));
+    lines.extend(service.map(|service| {
+        let asking = shell.pages.confirming_retry && !service.pauses.is_empty();
+        let text = if asking {
+            tr!(
+                "Retrying restarts the service and pauses this work until it is back: {work}",
+                work = service.pauses.join(", ")
+            )
+            .to_owned()
+        } else {
+            service.text
+        };
+        (text, theme::ember())
+    }));
     let waiting = shell.workspace.notices();
     if lines.is_empty() && waiting.is_empty() {
         return None;
@@ -522,7 +558,7 @@ pub fn notices(shell: &Shell, cx: &mut Context<Shell>) -> Option<AnyElement> {
             .gap(px(6.0))
             .children(rows)
             .children(followable)
-            .children(retry)
+            .child(div().flex().gap(px(12.0)).children(actions))
             .into_any_element(),
     )
 }

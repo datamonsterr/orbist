@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
+Desktop tree: `5a008be4e549822b8b88b79a8f856252461ee86f`
 
 1. Top bar and status bar (Stg-FirstRun: project menu, search, board, settings; status bar with branch, computer, meters): both present, with tabs and keycaps per design.md The main screen. The earlier major is resolved. None.
 2. Hero and heading (board: two-square mark with glow, Welcome aboard Orbist, Captain): tesseract mark with glow and heading present, sizing and position close. Minor.

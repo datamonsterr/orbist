@@ -12,6 +12,7 @@ use crate::cases;
 use crate::deck::CardView;
 use crate::fixture::FixtureWorkspace;
 use crate::keys::Command;
+use crate::model::ServiceNotice;
 use crate::pages::{Intent, SettingsTab};
 use crate::session::{Overlay, Panel, Stage};
 use crate::ui::{self, Motion, Shell};
@@ -144,6 +145,18 @@ fn state(name: &str) -> anyhow::Result<State> {
     Ok(match name {
         "main-rest" => main_state(),
         "main-rest-light" => prepared(light),
+        "service-notice" => State {
+            workspace: FixtureWorkspace::every_state().with_service(ServiceNotice {
+                text: tr!(
+                    "Could not join your tailnet: {reason}. Running on this computer only.",
+                    reason = "tailscale is logged out"
+                )
+                .to_owned(),
+                retry: true,
+                pauses: Vec::new(),
+            }),
+            ..main_state()
+        },
         "main-reduced-motion" => State {
             motion: Motion::Live,
             reduce_motion: true,

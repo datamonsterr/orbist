@@ -26,6 +26,7 @@ use crate::settings::SettingsSection;
 use crate::sources::SettingsSources;
 
 mod link;
+mod outbox;
 mod prefs;
 mod runs;
 pub mod service;
@@ -157,7 +158,7 @@ impl Home {
             .transpose()
             .context("the saved desktop settings are unreadable")?
             .unwrap_or_default();
-        let link = Link::new(start);
+        let link = Link::new(start, folder.join("outbox.json"));
         let coordinator = restore(link.records())?;
         Ok(Rc::new(Self {
             link,
@@ -260,13 +261,27 @@ impl LiveWorkspace {
             let mirror = home.link.mirror();
             let service = match (mirror.state, &mirror.fallback) {
                 (State::Connecting, _) => Some((tr!("Connecting to the Orbist service…"), None)),
+                (State::Restarting, _) => Some((tr!("Restarting the Orbist service…"), None)),
                 (State::Lost, _) => Some((tr!("The Orbist service stopped. Reconnecting…"), None)),
                 (State::Connected, reason) => {
                     reason.as_ref().map(|reason| ("", Some(reason.clone())))
                 }
             };
+            let pauses = mirror.view.as_ref().map_or_else(Vec::new, |view| {
+                view.mates
+                    .iter()
+                    .flat_map(|mate| &mate.crew)
+                    .filter(|crew| {
+                        view.runs
+                            .iter()
+                            .any(|run| run.task == crew.task && run.status == CrewStatus::Working)
+                    })
+                    .map(|crew| crew.title.clone())
+                    .collect()
+            });
             let service = service.map(|(text, reason)| ServiceNotice {
                 retry: reason.is_some(),
+                pauses,
                 text: reason.map_or_else(
                     || text.to_owned(),
                     |reason| {

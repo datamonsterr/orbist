@@ -339,6 +339,15 @@
    "page": "stage",
    "is_interactive": true
   },
+  "Stg-Service.dc.html": {
+   "x": 0,
+   "y": 7470,
+   "w": 1440,
+   "h": 900,
+   "title": "Service notice",
+   "page": "stage",
+   "is_interactive": true
+  },
   "Stg-Viewer.dc.html": {
    "x": 0,
    "y": 6490,
@@ -439,6 +448,7 @@
   "Stg-Knowledge.dc.html",
   "Stg-Stack.dc.html",
   "Stg-Viewer.dc.html",
+  "Stg-Service.dc.html",
   "Set-Integrations.dc.html",
   "Set-Secrets.dc.html",
   "Set-Devices.dc.html",

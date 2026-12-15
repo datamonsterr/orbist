@@ -153,6 +153,19 @@ In the device detail show the active coordinator, standby readiness, last confir
 | Stack, list, conversation | One card shape in three views behind one switch; the card tools in one row. |
 | File and picture viewer | A full-window overlay with zoom controls and a filmstrip. |
 
+### Service notice
+
+The window reads from the Orbist service on this computer and says when it cannot. The notice sits in the notice strip, above the status bar at the right, in ember, and never blocks the window.
+
+| State | Words | Actions |
+| --- | --- | --- |
+| Starting | Connecting to the Orbist service… | none |
+| Disconnected | The Orbist service stopped. Reconnecting… | none; it reconnects or restarts on its own |
+| Restarting | Restarting the Orbist service… | none |
+| Tailnet fallback | Could not join your tailnet: the reason. Running on this computer only. | Retry |
+
+**Confirmation.** An action that would interrupt running work asks first, in the place it was pressed: one sentence that names what will pause, the action that goes ahead and the one that keeps things as they are. With no work running it acts at once. Retry with work running reads "Retrying restarts the service and pauses this work until it is back: …" with Pause and retry and Keep running.
+
 Boards: `Stg-*`.
 
 ## Cards and notes

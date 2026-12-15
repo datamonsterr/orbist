@@ -217,6 +217,7 @@
   .scenario { display: grid; gap: 10px; padding: 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--void); }
   .toast { position: fixed; bottom: 41px; right: 14px; max-width: min(380px, calc(100% - 28px)); padding: 10px 14px; border-radius: 8px; border: 1px solid var(--edge); background: var(--raised); color: var(--ink); z-index: 5; box-shadow: 0 10px 30px #0008; }
   body:has(dialog[open]) .toast { display: none; }
+  .service-notice { position: fixed; right: 72px; bottom: 44px; max-width: min(520px, calc(100% - 86px)); display: grid; gap: 6px; padding: 12px; border-radius: 12px; border: 1px solid var(--edge); background: var(--raised); color: var(--ember); z-index: 4; }
 
   @media (min-width: 1000px) and (min-height: 850px) {
     .stage { padding-bottom: 34px; }
@@ -607,6 +608,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   <div id="overlay-content"></div>
 </dialog>
 <p class="toast small" id="toast" aria-hidden="true" hidden></p>
+<div class="service-notice small" id="service-notice" hidden></div>
 <p class="sr-only" id="announcer" role="status"></p>
 <noscript><p class="pad">Enable JavaScript to explore the offline Orbist prototype.</p></noscript>
 <script>
@@ -981,12 +983,38 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   function renderSearch() {
     const list = [
       ...state.projects.map(item => [item.name + " first mate", "switch", item.id, item.id === "global" ? "pin" : "folder"]),
-      ["Add project", "add", "", "plus"], ["Crew board", "board", "", "board"], ["Conversation", "history", "", "history"], ["Devices", "devices", "", "devices"], ["Settings", "settings", "", "settings"]
+      ["Add project", "add", "", "plus"], ["Crew board", "board", "", "board"], ["Conversation", "history", "", "history"], ["Devices", "devices", "", "devices"], ["Settings", "settings", "", "settings"],
+      ["Simulate service loss", "service-lost", "", "devices"], ["Simulate tailnet failure", "service-fallback", "", "devices"]
     ];
     const query = $("search-input").value.trim().toLowerCase();
     $("search-results").innerHTML = list.filter(([name]) => name.toLowerCase().includes(query)).map(([name, action, id, mark]) =>
       `<button class="list-row" type="button" data-action="${action}" data-id="${id}">${icon(mark)}<span class="grow">${escape(name)}</span>${icon("arrow")}</button>`
     ).join("") || '<p class="quiet">No matches.</p>';
+  }
+
+  const serviceTexts = {
+    lost: "The Orbist service stopped. Reconnecting…",
+    restarting: "Restarting the Orbist service…",
+    fallback: "Could not join your tailnet: tailscale is logged out. Running on this computer only."
+  };
+  let serviceState = "", serviceConfirming = false, serviceTimer = 0;
+  function showService(next, confirming = false) {
+    clearTimeout(serviceTimer);
+    serviceState = next;
+    serviceConfirming = confirming;
+    const working = Object.values(team).filter(item => item.state === "working").map(item => item.name);
+    const text = confirming ? "Retrying restarts the service and pauses this work until it is back: " + working.join(", ") : serviceTexts[next];
+    const button = (action, label) => `<button class="button" type="button" data-action="${action}">${label}</button>`;
+    const actions = next !== "fallback" ? "" : confirming ? button("service-retry", "Pause and retry") + button("service-keep", "Keep running") : button("service-retry", "Retry");
+    $("service-notice").hidden = !next;
+    $("service-notice").innerHTML = next ? `<p>${escape(text)}</p>${actions ? `<div class="row">${actions}</div>` : ""}` : "";
+    if (text) announce(text);
+    if (next === "lost") serviceTimer = setTimeout(() => showService("restarting"), 2000);
+    if (next === "restarting") serviceTimer = setTimeout(() => showService(""), 2000);
+  }
+  function retryService() {
+    const working = Object.values(team).some(item => item.state === "working");
+    showService(working && !serviceConfirming ? "fallback" : "restarting", working && !serviceConfirming);
   }
 
   const choices = ["Pair later", "Pair during first run"];
@@ -1226,6 +1254,10 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     focusAfterClose(compose ? $("composer") : $("tab-" + state.active));
   }
   const actions = {
+    "service-lost": () => { $("overlay").close(); showService("lost"); },
+    "service-fallback": () => { $("overlay").close(); showService("fallback"); },
+    "service-retry": retryService,
+    "service-keep": () => showService("fallback"),
     close: () => overlay.close(),
     add: openAdd, board: openBoard, history: openHistory, settings: openSettings,
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },

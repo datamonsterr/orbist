@@ -10,6 +10,8 @@ The desktop is a client. It connects to the service on this computer and otherwi
 
 One thread in the desktop owns the socket calls and keeps a copy of the view and records, so the window never waits for the service. When the service stops answering, the window says so and the thread reconnects or starts it again with backoff, which also lets a service manager bring it back first. `Shutdown` stops the service so a retry can start it on the tailnet again.
 
+The desktop keeps each write in `outbox.json` until the service has answered it, so quitting loses none. A write that is not idempotent goes as `Keyed`, and the service applies a key at most once.
+
 Pending approvals are stored with the home. A restarted agent that asks for the same thing gets the same approval, and a decision made while no agent waits applies once to the next matching ask.
 
 Windows uses a named pipe with a random name that the service writes to `local.pipe` in the state directory, so another user cannot claim the name in advance. The pipe grants access to its owner only and refuses remote clients. Safe bindings for the security descriptor come from [`interprocess`](https://crates.io/crates/interprocess) (Apache-2.0; its `doctest-file` and `recvmsg` dependencies are 0BSD exceptions in `deny.toml`). The Windows path is compile-checked and has never run.

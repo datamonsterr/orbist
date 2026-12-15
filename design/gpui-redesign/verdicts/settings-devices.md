@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
+Desktop tree: `5a008be4e549822b8b88b79a8f856252461ee86f`
 
 1. Banner stack: update banner, then an extra move-stalled warning with Retry the move above the lists; icon plus text, not colour alone. Severity: minor.
 2. Your first mates rows use agent-mark glyphs and a two-line layout with mono subtitle; board uses a box glyph; matches intent. Severity: minor.

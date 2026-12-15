@@ -63,3 +63,34 @@ fn no_request_writes_a_named_record() {
         assert_eq!(records(&mut client, scope), held);
     }
 }
+
+#[test]
+fn a_keyed_request_applies_once_however_often_it_is_sent() {
+    let dir = scratch("settings-keyed");
+    let bin = agent(&dir, "exit 0");
+    let state = dir.join("home");
+    let notes = dir.join("notes");
+    std::fs::create_dir_all(&notes).unwrap();
+    let add = LocalRequest::Keyed {
+        key: "first".into(),
+        request: Box::new(LocalRequest::AddProject {
+            folder: notes.to_string_lossy().into_owned(),
+            goal: "Keep notes".into(),
+        }),
+    };
+    let projects = |client: &mut Client| {
+        let mut held = records(client, "engine");
+        held.retain(|record| record["key"] != "recovery/starts");
+        held
+    };
+    let held = {
+        let (_home, _) = coordinator(&state, &bin, &[]);
+        let mut client = Client::connect(&state);
+        assert_eq!(client.call(&add), LocalReply::Done);
+        projects(&mut client)
+    };
+    let (_home, _) = coordinator(&state, &bin, &[]);
+    let mut client = Client::connect(&state);
+    assert_eq!(client.call(&add), LocalReply::Done);
+    assert_eq!(projects(&mut client), held);
+}

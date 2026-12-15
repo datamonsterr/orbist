@@ -577,7 +577,10 @@ where
         others,
         declared,
     } = cluster;
-    confirm_authority(&replica, remotes(&relay, &transport, &others)).await?;
+    tokio::select! {
+        confirmed = confirm_authority(&replica, remotes(&relay, &transport, &others)) => confirmed?,
+        () = serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others)) => return Ok(()),
+    }
     if let Some(updater) = agents.updater.clone() {
         rollouts(updater, &transport, &relay, &replica, &others);
     }

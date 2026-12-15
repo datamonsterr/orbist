@@ -1,3 +1,5 @@
+mod trace;
+
 use std::{
     io::{self, Read, Write},
     os::unix::net::UnixStream,
@@ -166,6 +168,7 @@ struct Worker {
     outbox: Arc<Mutex<Outbox>>,
     tries: u32,
     socket: Option<PathBuf>,
+    trace: Option<trace::Subscription>,
     wait: Duration,
 }
 
@@ -181,7 +184,7 @@ impl Worker {
                         .as_ref()
                         .is_some_and(|socket| socket.parent() != Some(&own))
                     {
-                        self.socket = None;
+                        self.disconnect();
                     }
                     self.restart();
                 }
@@ -196,6 +199,7 @@ impl Worker {
                     continue;
                 }
                 Ok(Job::Stop(done)) => {
+                    self.trace = None;
                     done.send(()).ok();
                     return;
                 }
@@ -204,7 +208,10 @@ impl Worker {
                     continue;
                 }
                 Err(RecvTimeoutError::Timeout) => {}
-                Err(RecvTimeoutError::Disconnected) => return,
+                Err(RecvTimeoutError::Disconnected) => {
+                    self.trace = None;
+                    return;
+                }
             }
             pause = self.step();
         }
@@ -234,7 +241,7 @@ impl Worker {
                 Ok(reply)
             }
             Err(error) => {
-                self.socket = None;
+                self.disconnect();
                 let mut mirror = held(&self.mirror);
                 if mirror.state != State::Lost {
                     mirror.state = State::Lost;
@@ -292,7 +299,13 @@ impl Worker {
         }
     }
 
+    fn disconnect(&mut self) {
+        self.trace = None;
+        self.socket = None;
+    }
+
     fn restart(&mut self) {
+        self.trace = None;
         if let Some(socket) = self.socket.take() {
             stop(&socket);
         }
@@ -309,6 +322,7 @@ impl Worker {
                 Ok(found) => {
                     let socket = found.directory.join(SOCKET);
                     self.watch(socket.clone());
+                    self.trace = trace::attach(&socket);
                     self.socket = Some(socket);
                     let mut mirror = held(&self.mirror);
                     mirror.fallback = found.fallback;
@@ -333,7 +347,7 @@ impl Worker {
             }
             Err(error) => {
                 eprintln!("Lost the Orbist service: {error}");
-                self.socket = None;
+                self.disconnect();
                 let mut mirror = held(&self.mirror);
                 if mirror.state != State::Lost {
                     mirror.state = State::Lost;
@@ -479,6 +493,7 @@ impl Link {
             outbox: Arc::clone(&outbox),
             tries: 0,
             socket: None,
+            trace: None,
             wait: FIRST_WAIT,
         };
         thread::spawn(move || worker.run());

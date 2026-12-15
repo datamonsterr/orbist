@@ -1,3 +1,4 @@
+mod trace;
 #[cfg(unix)]
 mod unix;
 #[cfg(unix)]
@@ -41,7 +42,16 @@ pub(crate) async fn read_within<T: serde::de::DeserializeOwned>(
     stream: &mut (impl AsyncRead + Unpin),
     limit: usize,
 ) -> io::Result<T> {
-    let length = usize::try_from(stream.read_u32().await?).map_err(io::Error::other)?;
+    let length = stream.read_u32().await?;
+    read_body(stream, length, limit).await
+}
+
+async fn read_body<T: serde::de::DeserializeOwned>(
+    stream: &mut (impl AsyncRead + Unpin),
+    length: u32,
+    limit: usize,
+) -> io::Result<T> {
+    let length = usize::try_from(length).map_err(io::Error::other)?;
     if length > limit {
         return Err(io::Error::from(io::ErrorKind::InvalidData));
     }
@@ -89,10 +99,17 @@ async fn serve(
     calls: mpsc::Sender<Call>,
     mut views: Option<watch::Receiver<LocalView>>,
 ) {
+    let Ok(first_length) = stream.read_u32().await else {
+        return;
+    };
+    if first_length == trace::HANDSHAKE_SENTINEL {
+        trace::serve(stream, calls).await;
+        return;
+    }
+    let Ok(mut request) = read_body::<LocalRequest>(&mut stream, first_length, LIMIT).await else {
+        return;
+    };
     loop {
-        let Ok(request) = read::<LocalRequest>(&mut stream).await else {
-            return;
-        };
         if request == LocalRequest::Watch
             && let Some(views) = &mut views
         {
@@ -114,5 +131,9 @@ async fn serve(
         if write(&mut stream, &reply).await.is_err() {
             return;
         }
+        let Ok(next) = read::<LocalRequest>(&mut stream).await else {
+            return;
+        };
+        request = next;
     }
 }

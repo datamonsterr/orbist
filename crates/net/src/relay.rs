@@ -126,9 +126,9 @@ fn random_nonce() -> Result<[u8; 32], ProofError> {
 fn valid_pin(pin: &str) -> bool {
     !pin.is_empty()
         && pin.len() <= 128
-        && pin.bytes().all(|c| {
-            c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':')
-        })
+        && pin
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_' | b'.' | b':'))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -311,12 +311,7 @@ fn relay_peer_answer(
     format!("{} {} {}\n", encode_key32(ng), claim, encode_key32(&proof)).into_bytes()
 }
 
-fn relay_server_answer(
-    key: &RelayKey,
-    nd: &[u8; 32],
-    ng: &[u8; 32],
-    claim: &str,
-) -> Vec<u8> {
+fn relay_server_answer(key: &RelayKey, nd: &[u8; 32], ng: &[u8; 32], claim: &str) -> Vec<u8> {
     let proof: [u8; 32] = hmac_tag(key, SERVER_MAC_LABEL, &[nd, ng, claim.as_bytes()])
         .finalize()
         .into_bytes()
@@ -418,9 +413,7 @@ fn verify_ready_line(
     claim: &str,
 ) -> Result<(), RelayLineError> {
     let text = ascii(line, PAIR_LINE_CAP)?;
-    let proof_text = text
-        .strip_prefix("READY ")
-        .ok_or(RelayLineError::BadPair)?;
+    let proof_text = text.strip_prefix("READY ").ok_or(RelayLineError::BadPair)?;
     let proof = decode_key32(proof_text).ok_or(RelayLineError::BadPair)?;
     hmac_tag(key, READY_MAC_LABEL, &[nd, ng, claim.as_bytes()])
         .verify_slice(&proof)
@@ -764,14 +757,8 @@ impl RelayState {
     fn insert_allocation(&mut self, host_pin: String, key: RelayKey) -> u64 {
         let id = self.next_allocation_id;
         self.next_allocation_id += 1;
-        self.allocations.insert(
-            id,
-            Allocation {
-                id,
-                host_pin,
-                key,
-            },
-        );
+        self.allocations
+            .insert(id, Allocation { id, host_pin, key });
         id
     }
 
@@ -910,7 +897,7 @@ impl RelayServer {
                 let state = Arc::clone(&loop_state);
                 let tap = loop_tap.clone();
                 let task = tokio::spawn(async move {
-                    handle_relay_peer(stream, accepted, state, tap).await;
+                    Box::pin(handle_relay_peer(stream, accepted, state, tap)).await;
                 });
                 let mut guard = loop_state.lock().unwrap_or_else(PoisonError::into_inner);
                 guard.prune_active();
@@ -942,11 +929,11 @@ impl RelayServer {
         self.tap.clone()
     }
 
-    pub fn authorize_host(&self, host_pin: String, token: String) -> Result<u64, NetError> {
+    pub fn authorize_host(&self, host_pin: String, token: &str) -> Result<u64, NetError> {
         if !valid_pin(&host_pin) {
             return Err(NetError::Relay("invalid host pin".to_owned()));
         }
-        let key = RelayKey::from_secret(&token)?;
+        let key = RelayKey::from_secret(token)?;
         let id = self
             .state
             .lock()
@@ -1043,7 +1030,10 @@ async fn handle_relay_peer(
     }
     match verified.role {
         RelayRole::Serve => {
-            handle_serve(stream, buf, nd, deadline, verified, state, tap).await;
+            Box::pin(handle_serve(
+                stream, buf, nd, deadline, verified, state, tap,
+            ))
+            .await;
         }
         RelayRole::Dial => {
             handle_dial(stream, buf, nd, verified, state).await;
@@ -1129,9 +1119,8 @@ async fn wait_for_paired_dialer(
                     return None;
                 }
                 match stream.try_read(&mut probe) {
-                    Ok(_) => return None,
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
-                    Err(_) => return None,
+                    Ok(_) | Err(_) => return None,
                 }
             }
         }
@@ -1179,7 +1168,11 @@ async fn handle_serve(
         return;
     }
     if !matches!(
-        timeout(PROOF_DEADLINE, dialer_stream.write_all(&paired.server_line3)).await,
+        timeout(
+            PROOF_DEADLINE,
+            dialer_stream.write_all(&paired.server_line3)
+        )
+        .await,
         Ok(Ok(()))
     ) {
         return;
@@ -1190,7 +1183,14 @@ async fn handle_serve(
     ) {
         return;
     }
-    splice_streams(stream, host_rest, dialer_stream, paired.rest, tap).await;
+    Box::pin(splice_streams(
+        stream,
+        host_rest,
+        dialer_stream,
+        paired.rest,
+        tap,
+    ))
+    .await;
 }
 
 async fn handle_dial(
@@ -1280,10 +1280,7 @@ async fn splice_streams(
             }
         }
         let mut buf = [0u8; 8192];
-        loop {
-            let Ok(n) = host_r.read(&mut buf).await else {
-                break;
-            };
+        while let Ok(n) = host_r.read(&mut buf).await {
             if n == 0 {
                 break;
             }
@@ -1307,10 +1304,7 @@ async fn splice_streams(
             }
         }
         let mut buf = [0u8; 8192];
-        loop {
-            let Ok(n) = client_r.read(&mut buf).await else {
-                break;
-            };
+        while let Ok(n) = client_r.read(&mut buf).await {
             if n == 0 {
                 break;
             }
@@ -1394,7 +1388,10 @@ mod tests {
             PROOF_DEADLINE,
         )
         .await;
-        assert!(matches!(err, Err(ProofError::Line(RelayLineError::OverCap))));
+        assert!(matches!(
+            err,
+            Err(ProofError::Line(RelayLineError::OverCap))
+        ));
 
         let (mut server, mut client) = tokio::io::duplex(4096);
         server.write_all(b"ORBRELAY/1 bad\n").await.ok();
@@ -1408,11 +1405,14 @@ mod tests {
             PROOF_DEADLINE,
         )
         .await;
-        assert!(matches!(err, Err(ProofError::Line(RelayLineError::BadHello))));
+        assert!(matches!(
+            err,
+            Err(ProofError::Line(RelayLineError::BadHello))
+        ));
         drop(client);
         let mut sent = Vec::new();
         server.read_to_end(&mut sent).await.ok();
-        assert!(sent.is_empty());
+        assert_eq!(sent, [] as [u8; 0]);
 
         let nd = [4u8; 32];
         let ng = [5u8; 32];
@@ -1422,19 +1422,20 @@ mod tests {
         assert!(matches!(res, Err(RelayLineError::WrongProof)));
 
         let non_canonical_claim = r#"{"pin":"host-a","role":"dial","v":1}"#;
-        let proof: [u8; 32] =
-            hmac_tag(&key, PEER_MAC_LABEL, &[&nd, &ng, non_canonical_claim.as_bytes()])
-                .finalize()
-                .into_bytes()
-                .into();
+        let proof: [u8; 32] = hmac_tag(
+            &key,
+            PEER_MAC_LABEL,
+            &[&nd, &ng, non_canonical_claim.as_bytes()],
+        )
+        .finalize()
+        .into_bytes()
+        .into();
         let non_canon_line = format!(
             "{} {non_canonical_claim} {}\n",
             encode_key32(&ng),
             encode_key32(&proof)
         );
-        let res = verify_peer_proof(non_canon_line.as_bytes(), &nd, |_| {
-            vec![(1, key.clone())]
-        });
+        let res = verify_peer_proof(non_canon_line.as_bytes(), &nd, |_| vec![(1, key.clone())]);
         assert!(matches!(res, Err(RelayLineError::NotCanonical)));
     }
 
@@ -1474,6 +1475,6 @@ mod tests {
         drop(client);
         let mut sent = Vec::new();
         server.read_to_end(&mut sent).await.ok();
-        assert!(sent.is_empty());
+        assert_eq!(sent, [] as [u8; 0]);
     }
 }

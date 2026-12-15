@@ -16,7 +16,9 @@ pub use keyed::{DeviceKey, Direct, KeyedTransport, Roster, Route, Stream};
 pub use local_api::{LocalApi, LocalApiError, LocalStatus};
 pub use memory::{MemoryConnection, MemoryNetwork, MemoryTransport};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
-pub use race::{ActiveRoute, DialGate, DialSlot, LiveConnection, RaceConfig, RouteRacer, RouteTarget};
+pub use race::{
+    ActiveRoute, DialGate, DialSlot, LiveConnection, RaceConfig, RouteRacer, RouteTarget,
+};
 pub use relay::{RelayEndpoint, RelayListener, RelayRoute, RelayServer, RelayTap};
 pub use tailscale::{FramedConnection, SystemNode, TailnetNode, TailscaleTransport};
 pub use tunnel::SshTunnel;

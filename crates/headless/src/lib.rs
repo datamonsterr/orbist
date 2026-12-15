@@ -1,6 +1,6 @@
 pub mod access;
 mod args;
-pub mod enroll;
+mod enroll;
 mod local;
 mod loopback;
 mod mcp;

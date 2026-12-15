@@ -22,8 +22,8 @@ use tokio::{
 };
 
 use crate::{
-    Direct, FramedConnection, KeyedTransport, NetError, RelayEndpoint, RelayRoute, Route, SshTunnel,
-    Stream,
+    Direct, FramedConnection, KeyedTransport, NetError, RelayEndpoint, RelayRoute, Route,
+    SshTunnel, Stream,
 };
 
 #[derive(Clone)]
@@ -149,6 +149,7 @@ impl DialGate {
         self.lock().in_flight
     }
 
+    #[must_use]
     pub fn tick(&self) -> u64 {
         let mut s = self.lock();
         s.order += 1;
@@ -484,15 +485,14 @@ impl RouteRacer {
             return None;
         }
         let direct = self.plan_direct_and_ssh(target);
-        if !direct.is_empty() {
-            if let Ok(live) = self
+        if !direct.is_empty()
+            && let Ok(live) = self
                 .race_candidates(transport, pinned, direct, self.config.upgrade_timeout)
                 .await
-            {
-                self.relay_won_last
-                    .store(live.route.is_relayed(), Ordering::Release);
-                return Some(live);
-            }
+        {
+            self.relay_won_last
+                .store(live.route.is_relayed(), Ordering::Release);
+            return Some(live);
         }
         if target.relay_enabled && current.class != RouteClass::PrimaryRelay {
             let primary: Vec<PlannedCandidate> = target
@@ -506,14 +506,13 @@ impl RouteRacer {
                     start: Duration::ZERO,
                 })
                 .collect();
-            if !primary.is_empty() {
-                if let Ok(live) = self
+            if !primary.is_empty()
+                && let Ok(live) = self
                     .race_candidates(transport, pinned, primary, self.config.upgrade_timeout)
                     .await
-                {
-                    self.relay_won_last.store(true, Ordering::Release);
-                    return Some(live);
-                }
+            {
+                self.relay_won_last.store(true, Ordering::Release);
+                return Some(live);
             }
         }
         None
@@ -587,10 +586,10 @@ impl RouteRacer {
         } else {
             primary_start
         };
-        let fallback_start = if !primary_relays.is_empty() {
-            head + self.config.fallback_head_start
-        } else {
+        let fallback_start = if primary_relays.is_empty() {
             primary_start
+        } else {
+            head + self.config.fallback_head_start
         };
         for (index, relay) in primary_relays.into_iter().enumerate() {
             let (class, start) = if index == 0 {

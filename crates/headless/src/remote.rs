@@ -49,18 +49,10 @@ const MAX_DEDUP_ENTRIES: usize = 256;
 type Allowed = Arc<RwLock<BTreeMap<String, Role>>>;
 type DedupCache = Arc<Mutex<DedupStore>>;
 
+#[derive(Default)]
 struct DedupStore {
     entries: BTreeMap<(String, String), LocalReply>,
     order: VecDeque<(String, String)>,
-}
-
-impl Default for DedupStore {
-    fn default() -> Self {
-        Self {
-            entries: BTreeMap::new(),
-            order: VecDeque::new(),
-        }
-    }
 }
 
 impl DedupStore {
@@ -73,10 +65,10 @@ impl DedupStore {
     fn insert(&mut self, peer: String, key: String, reply: LocalReply) {
         let id = (peer, key);
         if !self.entries.contains_key(&id) {
-            if self.order.len() >= MAX_DEDUP_ENTRIES {
-                if let Some(oldest) = self.order.pop_front() {
-                    self.entries.remove(&oldest);
-                }
+            if self.order.len() >= MAX_DEDUP_ENTRIES
+                && let Some(oldest) = self.order.pop_front()
+            {
+                self.entries.remove(&oldest);
             }
             self.order.push_back(id.clone());
         }
@@ -168,7 +160,9 @@ fn create_private(path: &Path, bytes: &[u8]) -> io::Result<()> {
 fn now_ms() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |duration| u64::try_from(duration.as_millis()).unwrap_or(u64::MAX))
+        .map_or(0, |duration| {
+            u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 pub(crate) fn device_key(directory: &Path) -> io::Result<DeviceKey> {
@@ -497,7 +491,7 @@ impl Desktops {
         if self.addresses.is_empty() {
             return Err("this computer has no address another can reach".to_owned());
         }
-        let mut link = format!("{SCHEME}pin={}", self.pin);
+        let mut link = format!("{SCHEME}pin={}", self.pin());
         link.extend(
             self.addresses
                 .iter()
@@ -539,6 +533,7 @@ fn saved(home: &Coordinator) -> Vec<(String, Role)> {
 pub(crate) struct Gate {
     pub listen: Option<SocketAddr>,
     pub tailnet: IpAddr,
+    pub relays: Vec<RelayEndpoint>,
 }
 
 impl Gate {
@@ -613,7 +608,10 @@ impl Gate {
         for (fingerprint, role) in saved(home) {
             desktops.trust(&fingerprint, role);
         }
-        println!("desktops {}", transport.local_address());
+        for endpoint in self.relays.iter().filter(|endpoint| endpoint.enabled) {
+            let _relay_task = desktops.attach_relay(endpoint.clone());
+        }
+        println!("desktops {}", desktops.local_address());
         let roles = Arc::clone(&desktops.roles);
         tokio::spawn(async move {
             loop {
@@ -705,10 +703,11 @@ async fn serve(
             view.cloud = None;
         }
         if let Some(key) = idempotency_key {
-            dedup
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .insert(fingerprint.clone(), key, reply.clone());
+            dedup.lock().unwrap_or_else(PoisonError::into_inner).insert(
+                fingerprint.clone(),
+                key,
+                reply.clone(),
+            );
         }
         if send(&mut connection, &reply).await.is_err() {
             return;
@@ -742,11 +741,7 @@ fn target_from_config(config: &RouteConfig) -> io::Result<RouteTarget> {
     let mut target = RouteTarget::new(order_direct_addresses(&config.addresses))
         .with_relays(config.relays.clone(), config.relay_enabled);
     if let Some(ssh) = &config.ssh {
-        let ssh_target = config
-            .addresses
-            .first()
-            .copied()
-            .unwrap_or(ssh.server);
+        let ssh_target = config.addresses.first().copied().unwrap_or(ssh.server);
         target = target.with_ssh(ssh_target, Arc::new(tunnel(ssh.clone())?));
     }
     Ok(target)
@@ -793,7 +788,8 @@ impl RemoteClient {
                 .map_err(io::Error::other)?,
         );
         let target = target_from_config(&routes)?;
-        Ok(Self::connect_with(transport, home, target, config).with_held_store(held_path(directory)))
+        Ok(Self::connect_with(transport, home, target, config)
+            .with_held_store(held_path(directory)))
     }
 
     pub(crate) fn connect_with(
@@ -830,10 +826,10 @@ impl RemoteClient {
     }
 
     fn persist_held(&self, queue: &VecDeque<LocalRequest>) {
-        if let Some(path) = &self.held_path {
-            if let Err(error) = save_held(path, queue) {
-                eprintln!("remote: cannot save queued commands: {error}");
-            }
+        if let Some(path) = &self.held_path
+            && let Err(error) = save_held(path, queue)
+        {
+            eprintln!("remote: cannot save queued commands: {error}");
         }
     }
 
@@ -915,7 +911,11 @@ impl RemoteClient {
 
     async fn dial(&self) -> Result<LiveConnection, NetError> {
         let target = self.current_target();
-        match self.racer.connect(&self.transport, &self.home, &target).await {
+        match self
+            .racer
+            .connect(&self.transport, &self.home, &target)
+            .await
+        {
             Ok(live) => {
                 self.mark_connected(&live.route);
                 Ok(live)
@@ -965,8 +965,8 @@ impl RemoteClient {
         &self,
         request: LocalRequest,
     ) -> Result<Option<LocalReply>, NetError> {
-        let queueable = needs_idempotency_key(&request)
-            || matches!(request, LocalRequest::Keyed { .. });
+        let queueable =
+            needs_idempotency_key(&request) || matches!(request, LocalRequest::Keyed { .. });
         let prepared = self.wrap_idempotent(request);
         match self.ask(prepared.clone()).await {
             Ok(reply) => Ok(Some(reply)),
@@ -1168,24 +1168,23 @@ impl RemoteSubscription {
     }
 }
 
-pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
-    let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
-    let first = remote.ask(LocalRequest::View).await;
-    let LocalReply::View(view) = first.map_err(|error| {
-        io::Error::other(format!("the home did not accept this computer: {error}"))
-    })?
-    else {
-        return Err(io::Error::other("the home sent no view"));
-    };
-    remote.flush_held().await.ok();
-    let (views, latest) = watch::channel(*view);
-    let mut calls = local::listen(directory, latest)?.1;
-    let watching = Arc::clone(&remote);
+fn spawn_watch_loop(
+    watching: Arc<RemoteClient>,
+    routes_dir: PathBuf,
+    views: watch::Sender<LocalView>,
+) {
     tokio::spawn(async move {
         loop {
+            if let Ok(routes) = saved_routes(&routes_dir)
+                && let Ok(target) = target_from_config(&routes)
+            {
+                watching.update_target(target);
+            }
             match watching.subscribe().await {
                 Ok(mut subscription) => {
-                    watching.flush_held().await.ok();
+                    if watching.held_count() > 0 {
+                        watching.flush_held().await.ok();
+                    }
                     let mut next_upgrade = tokio::time::Instant::now() + DIRECT_UPGRADE_INTERVAL;
                     loop {
                         let relayed = subscription.active_route().is_relayed();
@@ -1196,7 +1195,11 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
                                         views.send_replace(view);
                                     }
                                     Err(error) => {
-                                        eprintln!("remote: {error}");
+                                        let cursor = subscription.confirmed_cursor();
+                                        eprintln!(
+                                            "remote: {error} (cursor {}:{})",
+                                            cursor.epoch, cursor.seq
+                                        );
                                         break;
                                     }
                                 }
@@ -1221,6 +1224,24 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
             tokio::time::sleep(RETRY).await;
         }
     });
+}
+
+pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
+    let remote = Arc::new(RemoteClient::open(directory, RaceConfig::default()).await?);
+    let health = remote.health();
+    let first = remote.ask(LocalRequest::View).await;
+    let LocalReply::View(view) = first.map_err(|error| {
+        io::Error::other(format!("the home did not accept this computer: {error}"))
+    })?
+    else {
+        return Err(io::Error::other("the home sent no view"));
+    };
+    if remote.held_count() > 0 {
+        remote.flush_held().await.ok();
+    }
+    let (views, latest) = watch::channel(*view);
+    let mut calls = local::listen(directory, latest)?.1;
+    spawn_watch_loop(Arc::clone(&remote), directory.to_path_buf(), views);
     println!("listening {}", directory.display());
     while let Some((request, reply, _)) = calls.recv().await {
         if request == LocalRequest::Shutdown {
@@ -1228,15 +1249,24 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
             tokio::time::sleep(Duration::from_millis(100)).await;
             break;
         }
+        if let Ok(routes) = saved_routes(directory)
+            && let Ok(target) = target_from_config(&routes)
+        {
+            remote.update_target(target);
+        }
         match remote.ask_or_hold(request).await {
             Ok(Some(answer)) => {
                 reply.send(answer).ok();
             }
             Ok(None) => {
+                let held = remote.held_count();
+                let route_state = health.borrow().connection;
+                let active = remote.active_route().await.map(|route| route.class);
                 reply
                     .send(LocalReply::Refused {
-                        reason: "relay is disabled; command queued until a route is available"
-                            .to_owned(),
+                        reason: format!(
+                            "relay is disabled ({route_state:?}, route {active:?}); {held} command(s) queued until a route is available"
+                        ),
                     })
                     .ok();
             }
@@ -1251,9 +1281,38 @@ pub(crate) async fn proxy(directory: &Path) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use orbist_domain::projects::NavigationTarget;
     use orbist_net::{RelayServer, RelayTap, RouteRacer};
-    use orbist_protocol::cloud::{Change as CloudChange, CloudView, Id};
+    use orbist_protocol::{
+        MachineView,
+        cloud::{Change as CloudChange, CloudView, Id},
+        fleet::View as FleetView,
+    };
     use orbist_remote::paths::RouteClass;
+
+    fn test_view(marker: &str) -> LocalView {
+        LocalView {
+            fleet: FleetView::default(),
+            cloud: None,
+            selected: NavigationTarget::Global,
+            mates: Vec::new(),
+            cards: Vec::new(),
+            notices: Vec::new(),
+            runs: Vec::new(),
+            approvals: Vec::new(),
+            turns: Vec::new(),
+            decisions: Vec::new(),
+            logins: Vec::new(),
+            machines: vec![MachineView {
+                name: marker.to_owned(),
+                drivers: Vec::new(),
+            }],
+        }
+    }
+
+    fn view_marker(view: &LocalView) -> Option<&str> {
+        view.machines.first().map(|machine| machine.name.as_str())
+    }
 
     #[test]
     fn remote_roles_cannot_inherit_local_cloud_authority() {
@@ -1288,7 +1347,7 @@ mod tests {
         fs::write(joined_path(dir.path()), serde_json::to_vec(&legacy)?)?;
         let loaded = saved_routes(dir.path())?;
         assert_eq!(loaded.pin, "test-pin");
-        assert!(loaded.relays.is_empty());
+        assert_eq!(loaded.relays, [] as [RelayEndpoint; 0]);
         assert!(loaded.relay_enabled);
         assert_eq!(
             loaded.addresses,
@@ -1315,7 +1374,7 @@ mod tests {
 
     struct RelayTestHarness {
         direct_addr: SocketAddr,
-        relay_server: RelayServer,
+        _relay_server: RelayServer,
         relay_endpoint: RelayEndpoint,
         relay_tap: RelayTap,
         relay_token: String,
@@ -1351,7 +1410,7 @@ mod tests {
                         if let LocalRequest::AddProject { goal, .. } = *request {
                             let count = executed_count.fetch_add(1, Ordering::SeqCst) + 1;
                             views_driver.send_modify(|v| {
-                                v.version = format!("goal:{goal}:{count}");
+                                *v = test_view(&format!("goal:{goal}:{count}"));
                             });
                         }
                         reply.send(LocalReply::Done).ok();
@@ -1405,10 +1464,7 @@ mod tests {
 
         let roles: Allowed = Arc::new(RwLock::new(BTreeMap::from([(client_pin, Role::Worker)])));
         let (calls_tx, calls_rx) = mpsc::channel::<Call>(32);
-        let (views_tx, views_rx) = watch::channel(LocalView {
-            version: "v1".to_owned(),
-            ..LocalView::default()
-        });
+        let (views_tx, views_rx) = watch::channel(test_view("v1"));
         let dedup = DedupCache::default();
         let executed = Arc::new(AtomicU64::new(0));
         let service_task = spawn_test_service(calls_rx, views_tx.clone(), Arc::clone(&executed));
@@ -1448,7 +1504,7 @@ mod tests {
         );
         Ok(RelayTestHarness {
             direct_addr,
-            relay_server,
+            _relay_server: relay_server,
             relay_endpoint,
             relay_tap,
             relay_token,
@@ -1471,8 +1527,9 @@ mod tests {
             open_timeout: Duration::from_secs(3),
             upgrade_timeout: Duration::from_secs(2),
         };
-        let unreachable_port = std::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?
-            .local_addr()?;
+        let unreachable_port =
+            std::net::TcpListener::bind(SocketAddr::from((Ipv4Addr::LOCALHOST, 0)))?
+                .local_addr()?;
         let relay_only_target = RouteTarget::new(vec![unreachable_port])
             .with_relays(vec![harness.relay_endpoint.clone()], true);
 
@@ -1503,26 +1560,36 @@ mod tests {
         );
         assert!(!harness.relay_tap.is_empty());
         assert!(!harness.relay_tap.contains_slice(secret_marker.as_bytes()));
-        assert!(!harness.relay_tap.contains_slice(harness.relay_token.as_bytes()));
+        assert!(
+            !harness
+                .relay_tap
+                .contains_slice(harness.relay_token.as_bytes())
+        );
 
         let mut sub = client.subscribe().await?;
         assert_eq!(sub.active_route().class, RouteClass::PrimaryRelay);
         let v1 = sub.next_view().await?;
-        assert_eq!(v1.version, format!("goal:{secret_marker}:1"));
+        assert_eq!(
+            view_marker(&v1),
+            Some(format!("goal:{secret_marker}:1").as_str())
+        );
 
         client.update_target(
             RouteTarget::new(vec![harness.direct_addr])
                 .with_relays(vec![harness.relay_endpoint.clone()], true),
         );
         harness.views_tx.send_modify(|v| {
-            v.version = "during-upgrade-v2".to_owned();
+            *v = test_view("during-upgrade-v2");
         });
         let mut during = Vec::new();
         let upgraded = sub.upgrade_while_delivering(&mut during).await;
         assert_eq!(upgraded.map(|r| r.class), Some(RouteClass::DirectLan));
         assert_eq!(sub.active_route().class, RouteClass::DirectLan);
         assert_eq!(
-            during.iter().filter(|v| v.version == "during-upgrade-v2").count(),
+            during
+                .iter()
+                .filter(|v| view_marker(v) == Some("during-upgrade-v2"))
+                .count(),
             1
         );
 
@@ -1558,7 +1625,7 @@ mod tests {
         assert_eq!(harness.executed.load(Ordering::SeqCst), 2);
 
         drop(RouteRacer::default());
-        drop(harness.relay_server);
+        drop(harness);
         Ok(())
     }
 }

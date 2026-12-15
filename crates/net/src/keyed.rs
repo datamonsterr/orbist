@@ -7,7 +7,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
-use orbist_protocol::PeerIdentity;
+use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 use rustls::{
     ClientConfig, DigitallySignedStruct, DistinguishedName, ServerConfig, SignatureScheme,
     client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier},
@@ -348,6 +348,29 @@ impl<R: Route> KeyedTransport<R> {
             let peer = self
                 .roster
                 .known(stream.get_ref().1.peer_certificates(), address)?;
+            Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
+        };
+        timeout(self.patience, handshake)
+            .await
+            .map_err(|_| NetError::TimedOut)?
+    }
+
+    pub async fn accept_unverified(&self) -> Result<FramedConnection<Stream>, NetError> {
+        let (stream, address) = self.listener.accept().await?;
+        let handshake = async {
+            let stream = self.acceptor.accept(Box::new(stream) as Stream).await?;
+            let certificate = stream
+                .get_ref()
+                .1
+                .peer_certificates()
+                .and_then(<[CertificateDer<'_>]>::first)
+                .ok_or(NetError::UnknownPeer(address))?;
+            let fingerprint = fingerprint_of(certificate)?;
+            let peer = PeerIdentity {
+                node_key: NodeKey(fingerprint),
+                tailnet_id: TailnetId("unverified".to_owned()),
+                device_name: String::new(),
+            };
             Ok(FramedConnection::new(peer, Box::new(stream) as Stream))
         };
         timeout(self.patience, handshake)

@@ -134,51 +134,85 @@ pub fn valid_home_pin(pin: &str) -> bool {
         .is_ok_and(|bytes| bytes.len() == 32)
 }
 
+fn assess_direct(address: SocketAddr) -> RouteAssessment {
+    let scope = classify_ip(address.ip());
+    if address.port() == 0 || scope == NetworkScope::Unusable {
+        return RouteAssessment {
+            kind: RouteKind::DirectLan,
+            scope: NetworkScope::Unusable,
+            allowed: false,
+            reason: "direct address is not routable".to_owned(),
+            guidance: "Provide a reachable private LAN address with a non-zero port, or use Tailscale, pinned SSH, or an authorized encrypted relay.".to_owned(),
+        };
+    }
+    match scope {
+        NetworkScope::Loopback | NetworkScope::PrivateLan => RouteAssessment {
+            kind: RouteKind::DirectLan,
+            scope,
+            allowed: true,
+            reason: "pinned direct LAN route".to_owned(),
+            guidance: "Direct LAN enrollment is allowed with home fingerprint pinning.".to_owned(),
+        },
+        NetworkScope::Tailscale => RouteAssessment {
+            kind: RouteKind::Tailscale,
+            scope,
+            allowed: true,
+            reason: "pinned Tailscale route".to_owned(),
+            guidance: "Tailscale enrollment is allowed with home fingerprint pinning.".to_owned(),
+        },
+        NetworkScope::Public => RouteAssessment {
+            kind: RouteKind::PublicDirect,
+            scope,
+            allowed: false,
+            reason: "direct public IP exposure is disallowed by default".to_owned(),
+            guidance: "Do not expose a direct home port on a public IP. Use an authorized encrypted relay, Tailscale, or a pinned SSH tunnel (--ssh with --ssh-host-key) instead.".to_owned(),
+        },
+        NetworkScope::Unusable => RouteAssessment {
+            kind: RouteKind::DirectLan,
+            scope,
+            allowed: false,
+            reason: "direct address is unusable".to_owned(),
+            guidance: "Choose a private LAN, Tailscale, pinned SSH, or encrypted relay route."
+                .to_owned(),
+        },
+    }
+}
+
+fn assess_ssh(server: SocketAddr, host_key: &str) -> RouteAssessment {
+    let scope = classify_ip(server.ip());
+    if server.port() == 0 || scope == NetworkScope::Unusable {
+        return RouteAssessment {
+            kind: RouteKind::SshTunnel,
+            scope: NetworkScope::Unusable,
+            allowed: false,
+            reason: "SSH server address is not usable".to_owned(),
+            guidance:
+                "Specify a reachable SSH server address and port together with its pinned host key."
+                    .to_owned(),
+        };
+    }
+    if host_key.trim().is_empty() {
+        return RouteAssessment {
+            kind: RouteKind::SshTunnel,
+            scope,
+            allowed: false,
+            reason: "SSH route is missing a pinned host key".to_owned(),
+            guidance: "Pin the SSH server host key before enrolling over SSH so the worker cannot be redirected on a public network.".to_owned(),
+        };
+    }
+    RouteAssessment {
+        kind: RouteKind::SshTunnel,
+        scope,
+        allowed: true,
+        reason: "pinned SSH tunnel route".to_owned(),
+        guidance: "SSH tunnel enrollment is allowed on private and public networks with both the SSH host key and home fingerprint pinned.".to_owned(),
+    }
+}
+
 #[must_use]
 pub fn assess_route(candidate: &RouteCandidate) -> RouteAssessment {
     match candidate {
-        RouteCandidate::Direct { address } => {
-            let scope = classify_ip(address.ip());
-            if address.port() == 0 || scope == NetworkScope::Unusable {
-                return RouteAssessment {
-                    kind: RouteKind::DirectLan,
-                    scope: NetworkScope::Unusable,
-                    allowed: false,
-                    reason: "direct address is not routable".to_owned(),
-                    guidance: "Provide a reachable private LAN address with a non-zero port, or use Tailscale, pinned SSH, or an authorized encrypted relay.".to_owned(),
-                };
-            }
-            match scope {
-                NetworkScope::Loopback | NetworkScope::PrivateLan => RouteAssessment {
-                    kind: RouteKind::DirectLan,
-                    scope,
-                    allowed: true,
-                    reason: "pinned direct LAN route".to_owned(),
-                    guidance: "Direct LAN enrollment is allowed with home fingerprint pinning.".to_owned(),
-                },
-                NetworkScope::Tailscale => RouteAssessment {
-                    kind: RouteKind::Tailscale,
-                    scope,
-                    allowed: true,
-                    reason: "pinned Tailscale route".to_owned(),
-                    guidance: "Tailscale enrollment is allowed with home fingerprint pinning.".to_owned(),
-                },
-                NetworkScope::Public => RouteAssessment {
-                    kind: RouteKind::PublicDirect,
-                    scope,
-                    allowed: false,
-                    reason: "direct public IP exposure is disallowed by default".to_owned(),
-                    guidance: "Do not expose a direct home port on a public IP. Use an authorized encrypted relay, Tailscale, or a pinned SSH tunnel (--ssh with --ssh-host-key) instead.".to_owned(),
-                },
-                NetworkScope::Unusable => RouteAssessment {
-                    kind: RouteKind::DirectLan,
-                    scope,
-                    allowed: false,
-                    reason: "direct address is unusable".to_owned(),
-                    guidance: "Choose a private LAN, Tailscale, pinned SSH, or encrypted relay route.".to_owned(),
-                },
-            }
-        }
+        RouteCandidate::Direct { address } => assess_direct(*address),
         RouteCandidate::Tailscale { address } => {
             let scope = classify_ip(address.ip());
             if address.port() == 0 || scope != NetworkScope::Tailscale {
@@ -200,34 +234,7 @@ pub fn assess_route(candidate: &RouteCandidate) -> RouteAssessment {
                 }
             }
         }
-        RouteCandidate::Ssh { server, host_key } => {
-            let scope = classify_ip(server.ip());
-            if server.port() == 0 || scope == NetworkScope::Unusable {
-                return RouteAssessment {
-                    kind: RouteKind::SshTunnel,
-                    scope: NetworkScope::Unusable,
-                    allowed: false,
-                    reason: "SSH server address is not usable".to_owned(),
-                    guidance: "Specify a reachable SSH server address and port together with its pinned host key.".to_owned(),
-                };
-            }
-            if host_key.trim().is_empty() {
-                return RouteAssessment {
-                    kind: RouteKind::SshTunnel,
-                    scope,
-                    allowed: false,
-                    reason: "SSH route is missing a pinned host key".to_owned(),
-                    guidance: "Pin the SSH server host key before enrolling over SSH so the worker cannot be redirected on a public network.".to_owned(),
-                };
-            }
-            RouteAssessment {
-                kind: RouteKind::SshTunnel,
-                scope,
-                allowed: true,
-                reason: "pinned SSH tunnel route".to_owned(),
-                guidance: "SSH tunnel enrollment is allowed on private and public networks with both the SSH host key and home fingerprint pinned.".to_owned(),
-            }
-        }
+        RouteCandidate::Ssh { server, host_key } => assess_ssh(*server, host_key),
         RouteCandidate::EncryptedRelay { url } => {
             if valid_relay_url(url) {
                 RouteAssessment {
@@ -242,7 +249,8 @@ pub fn assess_route(candidate: &RouteCandidate) -> RouteAssessment {
                     kind: RouteKind::EncryptedRelay,
                     scope: NetworkScope::Unusable,
                     allowed: false,
-                    reason: "relay URL must use https:// or wss:// with a valid hostname".to_owned(),
+                    reason: "relay URL must use https:// or wss:// with a valid hostname"
+                        .to_owned(),
                     guidance: "Configure an authorized https:// or wss:// relay endpoint without embedded credentials.".to_owned(),
                 }
             }

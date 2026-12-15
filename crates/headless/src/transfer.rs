@@ -39,7 +39,7 @@ fn directory(root: &Path, name: &str) -> io::Result<PathBuf> {
     if !fs::symlink_metadata(&dir)?.is_dir() {
         return Err(io::Error::other("Expected a private handoff directory"));
     }
-    Ok(dir.canonicalize()?)
+    dir.canonicalize()
 }
 
 fn save(path: &Path, body: &impl Serialize) -> io::Result<()> {
@@ -162,7 +162,9 @@ fn receive(
     let id = binding.manifest.handoff_id.clone();
     let path = binding_path(root, &id)?;
     let now = SystemTime::now();
-    if !binding.restored {
+    if binding.restored {
+        checkout(root, &binding)?;
+    } else {
         let mut stage = DiskStaging::open(&staging_root(root), binding.manifest.clone(), now)?;
         if let Some((index, body)) = chunk {
             let i = usize::try_from(index)?;
@@ -211,8 +213,6 @@ fn receive(
         checkout(root, &binding)?;
         save(&path, &binding)?;
         drop(stage.abort());
-    } else {
-        checkout(root, &binding)?;
     }
     Ok(Transfer::Restored {
         id,
@@ -412,7 +412,7 @@ mod tests {
             bail!("Expected manifest")
         };
         assert_eq!(changes, ["file", "notes"]);
-        assert!(manifest.transcript.lines.is_empty());
+        assert_eq!(manifest.transcript.lines, [] as [String; 0]);
         let transfer = Transfer::Import {
             attempt: to.clone(),
             profile: profile.clone(),

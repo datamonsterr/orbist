@@ -168,11 +168,22 @@ async fn prefers_direct_falls_back_to_authorized_relay_and_preserves_confidentia
         .connection
         .send(b"still-direct".to_vec())
         .await?;
-    assert_eq!(live_direct_only.connection.receive().await?, b"still-direct");
+    assert_eq!(
+        live_direct_only.connection.receive().await?,
+        b"still-direct"
+    );
 
     direct_task.abort();
     relay_task.abort();
     Ok(())
+}
+
+fn assert_redacted_debug(endpoint: &RelayEndpoint, pin: &str, secret: &str) {
+    assert!(!format!("{endpoint:?}").contains(secret));
+    assert!(!format!("{:?}", RelayRoute::new(endpoint.clone(), pin.to_owned())).contains(secret));
+    assert!(
+        !format!("{:?}", RelayListener::new(endpoint.clone(), pin.to_owned())).contains(secret)
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -195,9 +206,8 @@ async fn refuses_unauthorized_cross_allocation_impostor_and_rogue_relay_without_
 
     let relay = RelayServer::bind(loopback(), Vec::new()).await?;
     assert!(relay.tap().is_none());
-    let home_alloc = relay.authorize_host(home_id.node_key.0.clone(), "good-token-home".to_owned())?;
-    let _other_alloc =
-        relay.authorize_host(other_id.node_key.0.clone(), "good-token-other".to_owned())?;
+    let home_alloc = relay.authorize_host(home_id.node_key.0.clone(), "good-token-home")?;
+    let _other_alloc = relay.authorize_host(other_id.node_key.0.clone(), "good-token-other")?;
 
     let good_ep = RelayEndpoint {
         address: relay.local_address(),
@@ -217,18 +227,7 @@ async fn refuses_unauthorized_cross_allocation_impostor_and_rogue_relay_without_
         primary: true,
         enabled: true,
     };
-    assert!(!format!("{bad_ep:?}").contains("wrong-token-never-print"));
-    assert!(
-        !format!("{:?}", RelayRoute::new(bad_ep.clone(), home_id.node_key.0.clone()))
-            .contains("wrong-token-never-print")
-    );
-    assert!(
-        !format!(
-            "{:?}",
-            RelayListener::new(bad_ep.clone(), home_id.node_key.0.clone())
-        )
-        .contains("wrong-token-never-print")
-    );
+    assert_redacted_debug(&bad_ep, &home_id.node_key.0, "wrong-token-never-print");
 
     let impostor_task = spawn_echo_relay(
         Arc::clone(&impostor_transport),
@@ -249,7 +248,9 @@ async fn refuses_unauthorized_cross_allocation_impostor_and_rogue_relay_without_
     let racer = RouteRacer::new(fast_config(), DialGate::default());
 
     let bad_target = RouteTarget::new(Vec::new()).with_relays(vec![bad_ep], true);
-    let bad_err = racer.connect(&worker_transport, &home_id, &bad_target).await;
+    let bad_err = racer
+        .connect(&worker_transport, &home_id, &bad_target)
+        .await;
     assert!(matches!(bad_err, Err(NetError::Relay(_))));
     if let Err(err) = bad_err {
         assert!(!err.to_string().contains("wrong-token-never-print"));
@@ -320,7 +321,7 @@ async fn refuses_rogue_relay_server_and_never_sends_token_on_wire()
         .await;
     assert!(matches!(rogue_res, Err(NetError::Relay(_))));
     let wire_bytes = rogue_task.await?;
-    assert!(!wire_bytes.is_empty());
+    assert_ne!(wire_bytes, [] as [u8; 0]);
     assert!(
         !wire_bytes
             .windows(rogue_token.len())
@@ -350,8 +351,8 @@ async fn delayed_revocation_and_wait_timeout_do_not_delete_newer_allocations()
 
     let relay = RelayServer::bind(loopback(), Vec::new()).await?;
     relay.set_host_wait(Duration::from_millis(120));
-    let old_alloc = relay.authorize_host(home_id.node_key.0.clone(), "token-v1".to_owned())?;
-    let new_alloc = relay.authorize_host(home_id.node_key.0.clone(), "token-v2".to_owned())?;
+    let old_alloc = relay.authorize_host(home_id.node_key.0.clone(), "token-v1")?;
+    let new_alloc = relay.authorize_host(home_id.node_key.0.clone(), "token-v2")?;
 
     let old_ep = RelayEndpoint {
         address: relay.local_address(),
@@ -369,7 +370,10 @@ async fn delayed_revocation_and_wait_timeout_do_not_delete_newer_allocations()
     let expiring = RelayListener::new(old_ep, home_id.node_key.0.clone())
         .with_wait_timeout(Duration::from_millis(250));
     let expired_res = expiring.accept_stream().await;
-    assert!(matches!(expired_res, Err(NetError::Relay(_) | NetError::TimedOut)));
+    assert!(matches!(
+        expired_res,
+        Err(NetError::Relay(_) | NetError::TimedOut)
+    ));
     tokio::time::sleep(Duration::from_millis(30)).await;
     assert_eq!(relay.waiting_hosts(&home_id.node_key.0), 0);
 
@@ -432,18 +436,30 @@ async fn stalled_direct_keeps_relay_alive_and_upgrade_moves_to_direct_or_primary
         primary: false,
         enabled: true,
     };
-    let fallback_task = spawn_echo_relay(Arc::clone(&home_transport), fallback_ep.clone(), pin.clone());
+    let fallback_task = spawn_echo_relay(
+        Arc::clone(&home_transport),
+        fallback_ep.clone(),
+        pin.clone(),
+    );
     let (silent_addr, silent_task) = spawn_silent_listener().await?;
 
     let worker_transport = Arc::new(
-        KeyedTransport::bind(Direct, identity("worker"), worker_key, worker_roster, loopback())
-            .await?
-            .patient_for(Duration::from_millis(120)),
+        KeyedTransport::bind(
+            Direct,
+            identity("worker"),
+            worker_key,
+            worker_roster,
+            loopback(),
+        )
+        .await?
+        .patient_for(Duration::from_millis(120)),
     );
     let racer = RouteRacer::new(fast_config(), DialGate::default());
 
     let start_target = RouteTarget::new(Vec::new()).with_relays(vec![fallback_ep.clone()], true);
-    let mut live = racer.connect(&worker_transport, &home_id, &start_target).await?;
+    let mut live = racer
+        .connect(&worker_transport, &home_id, &start_target)
+        .await?;
     assert_eq!(live.route.class, RouteClass::FallbackRelay);
 
     let stalled_target =
@@ -454,7 +470,9 @@ async fn stalled_direct_keeps_relay_alive_and_upgrade_moves_to_direct_or_primary
             .await
             .is_none()
     );
-    live.connection.send(b"still-alive-on-relay".to_vec()).await?;
+    live.connection
+        .send(b"still-alive-on-relay".to_vec())
+        .await?;
     assert_eq!(live.connection.receive().await?, b"still-alive-on-relay");
 
     let primary_task = spawn_echo_relay(Arc::clone(&home_transport), primary_ep.clone(), pin);
@@ -473,7 +491,12 @@ async fn stalled_direct_keeps_relay_alive_and_upgrade_moves_to_direct_or_primary
     let direct_target =
         RouteTarget::new(vec![direct_addr]).with_relays(vec![primary_ep, fallback_ep], true);
     let Some(mut on_direct) = racer
-        .probe_upgrade(&worker_transport, &home_id, &on_primary.route, &direct_target)
+        .probe_upgrade(
+            &worker_transport,
+            &home_id,
+            &on_primary.route,
+            &direct_target,
+        )
         .await
     else {
         return Err("expected upgrade from primary relay to direct".into());

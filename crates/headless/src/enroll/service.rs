@@ -1,23 +1,23 @@
-use std::{
-    io,
-    net::SocketAddr,
-    path::Path,
-    sync::{Arc, Mutex, PoisonError},
-};
+#[cfg(test)]
+use std::sync::{Arc, Mutex, PoisonError};
+use std::{io, net::SocketAddr, path::Path};
 
+#[cfg(test)]
+use orbist_fleet::enrollment::EnrollmentHandoff;
 use orbist_fleet::{
     Coordinator,
     enrollment::{
-        DEFAULT_ENROLLMENT_TTL_MS, EnrollmentDraft, EnrollmentError, EnrollmentHandoff,
-        EnrollmentRequest, EnrollmentResponse, EnrollmentRetrieval, EnrollmentRetrievalOp,
-        EnrollmentStatus, WorkerProfile, generate_request_id,
+        DEFAULT_ENROLLMENT_TTL_MS, EnrollmentDraft, EnrollmentError, EnrollmentRequest,
+        EnrollmentResponse, EnrollmentRetrieval, EnrollmentRetrievalOp, EnrollmentStatus,
+        WorkerProfile, generate_request_id,
     },
 };
 use orbist_net::{Connection, MAX_FRAME_BYTES};
+#[cfg(test)]
 use orbist_protocol::{
-    Advertisement, Message, NodeKey, PairingAccept, PeerIdentity, ProtocolVersion, Refusal, Role,
-    TailnetId, Timestamp, Transcript,
+    Advertisement, Message, PairingAccept, ProtocolVersion, Refusal, Transcript,
 };
+use orbist_protocol::{NodeKey, PeerIdentity, Role, TailnetId, Timestamp};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 
 use super::{
@@ -103,10 +103,13 @@ pub enum EnrollFlowError {
     Enrollment(#[from] EnrollmentError),
     #[error("device state error: {0}")]
     DeviceState(String),
+    #[cfg(test)]
     #[error("pairing refused: {0}")]
     PairingRefused(#[from] Refusal),
+    #[cfg(test)]
     #[error("home identity pin mismatch")]
     HomePinMismatch,
+    #[cfg(test)]
     #[error("worker identity mismatch")]
     WorkerMismatch,
     #[error("remote service rejected enrollment ({code:?}): {message}")]
@@ -125,15 +128,6 @@ pub enum PreparedEnrollment {
         request: Box<EnrollmentRequest>,
     },
     Resumed(PendingEnrollment),
-}
-
-impl PreparedEnrollment {
-    #[must_use]
-    pub const fn state(&self) -> &PendingEnrollment {
-        match self {
-            Self::Created { state, .. } | Self::Resumed(state) => state,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -228,6 +222,7 @@ pub async fn recv_enroll_frame<T: DeserializeOwned>(
     }
 }
 
+#[cfg(test)]
 pub async fn serve_enrollment_connection(
     mut connection: impl Connection,
     coordinator: Arc<Mutex<Coordinator>>,
@@ -373,6 +368,7 @@ pub fn apply_status_update(
     Err(EnrollFlowError::UnexpectedReply)
 }
 
+#[cfg(test)]
 pub fn build_pairing_accept(
     state_dir: &Path,
     pending: &PendingEnrollment,
@@ -410,6 +406,7 @@ pub fn build_pairing_accept(
     }))
 }
 
+#[cfg(test)]
 pub fn complete_pinned_pairing(
     state_dir: &Path,
     pending: &mut PendingEnrollment,

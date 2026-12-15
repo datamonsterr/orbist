@@ -3,7 +3,7 @@ pub mod contract;
 mod control;
 mod error;
 mod identity;
-mod local;
+pub mod local;
 mod message;
 mod order;
 mod pairing;
@@ -18,7 +18,7 @@ pub use identity::{DeviceKey, IdentityProof, NodeKey, PeerIdentity, TailnetId, T
 pub use local::{
     AccountAction, ApprovalView, CardKind, CardView, CrewStatus, CrewView, DecisionView,
     DesktopRequest, LocalReply, LocalRequest, LocalView, LoginView, MachineView, MateView,
-    NoticeView, ProjectEdit, RuleEdit, RunView, TurnView,
+    NoticeView, ProjectEdit, RecoveryView, RuleEdit, RunView, TurnView,
 };
 pub use message::{
     AttemptReport, AttemptState, DriverReport, Envelope, Heartbeat, Message, PairingAccept,

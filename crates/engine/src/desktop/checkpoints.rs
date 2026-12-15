@@ -59,6 +59,81 @@ fn latest(home: &mut Coordinator, run: &Run) -> Result<Option<Checkpoint>, Repli
     Checkpoint::latest(&Journal(home), &attempt(run))
 }
 
+#[derive(Serialize, Deserialize)]
+pub(super) enum Restart {
+    Pending {
+        at: u64,
+        session: String,
+        account: String,
+    },
+    Restored(u64),
+}
+
+pub(super) fn restart_key(task: &str) -> String {
+    format!("desktop/restart/{task}")
+}
+
+pub(super) fn restart_source(
+    home: &mut Coordinator,
+    run: &Run,
+) -> Result<Option<Restart>, ReplicaError> {
+    Ok(latest(home, run)?.and_then(|last| {
+        let session = last.evidence.provider_session.filter(|id| !id.is_empty())?;
+        Some(Restart::Pending {
+            at: last.captured_at,
+            session,
+            account: run.account.clone(),
+        })
+    }))
+}
+
+pub(super) fn confirm_restart(
+    home: &mut Coordinator,
+    run: &Run,
+    resumed: Option<&str>,
+) -> Result<(), ReplicaError> {
+    let key = restart_key(&run.task);
+    if let Some(Restart::Pending {
+        at,
+        session,
+        account,
+    }) = journal::get(home, &key)?
+    {
+        let change = if Some(session.as_str()) == resumed && account == run.account {
+            journal::put(key, &Restart::Restored(at))?
+        } else {
+            journal::delete(key)
+        };
+        Journal(home).record(&[change])?;
+    }
+    Ok(())
+}
+
+pub fn recovery_summary(
+    home: &mut Coordinator,
+    run: &Run,
+    now: u64,
+) -> Result<orbist_protocol::RecoveryView, CaptureError> {
+    let last = latest(home, run)?;
+    let lag: Lag = journal::get(home, &format!("{LAGS}{}", run.task))?.unwrap_or_default();
+    let restored_from = match journal::get(home, &restart_key(&run.task))? {
+        Some(Restart::Restored(at)) => Some(at),
+        _ => None,
+    };
+    let behind_ms = if run.state == RunState::Working {
+        oldest_age(&unsent(&run.directory, last.as_ref())?, now)
+    } else {
+        0
+    };
+    Ok(orbist_protocol::RecoveryView {
+        confirmed_at: last.map(|last| last.captured_at),
+        behind_ms,
+        lag_ms: lag.last,
+        misses: u64::from(lag.misses),
+        restored_from,
+    })
+}
+
 fn oldest_age(changes: &[Unsent], now: u64) -> u64 {
     changes
         .iter()

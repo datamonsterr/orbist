@@ -1,11 +1,13 @@
-# Desktop UI/UX Review Checklist (Agent Judgment)
+# Desktop & Mobile UI/UX Review Checklist (Agent Judgment)
 
-Compare desktop snapshots/screenshots from `J12` (`state/rounds/<ts>/evidence/`)
-and live service interactions against `design/gpui-redesign/design.md` and
-`docs/product.md` (`I02`, `N01`).
+Compare desktop snapshots/screenshots from `J12` (`hosts/screenshot thinkbook ...`),
+phone screencaps (`hosts/screenshot phone ...`), and explorer screenshots
+(`state/rounds/<ts>/explore/*/screenshots/`) against `design/gpui-redesign/design.md`
+and `docs/product.md` (`I02`, `N01`).
 
-Log friction as `"kind": "ux"` entries in `round.json` -> `"findings"` (include
-screenshot paths in `evidence`).
+Write UX findings as JSON objects (`"kind": "ux"`, `"failure_class": "product"`,
+screenshot paths in `"evidence"`) and merge them into `round.json` via
+`scripts/merge-findings --triage <ux-findings.json>`.
 
 ## Checklist
 

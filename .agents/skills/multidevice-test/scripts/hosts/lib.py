@@ -25,7 +25,21 @@ DOCKER_LABEL = f"{DOCKER_LABEL_KEY}={DOCKER_LABEL_VAL}"
 DOCKER_NETWORK = "orbist-test-lan"
 DOCKER_IMAGE = "orbist-test-node:latest"
 CONTAINER_PREFIX = "orbist-test-"
-CONTAINERS = ("c1", "c2", "c3")
+CLUSTER_CONTAINERS = ("c1", "c2", "c3")
+STOCK_CONTAINERS = ("s1", "s2")
+STOCK_CONTAINER_SPECS: dict[str, dict[str, str]] = {
+    "s1": {
+        "image": "orbist-test-stock-debian12:latest",
+        "dockerfile": "Dockerfile.stock-debian12",
+        "base_image": "debian:12-slim",
+    },
+    "s2": {
+        "image": "orbist-test-stock-ubuntu2204:latest",
+        "dockerfile": "Dockerfile.stock-ubuntu2204",
+        "base_image": "ubuntu:22.04",
+    },
+}
+CONTAINERS = CLUSTER_CONTAINERS + STOCK_CONTAINERS
 REAL_HOSTS = ("thinkbook", "dat-home", "tophost")
 ALL_HOSTS = REAL_HOSTS + CONTAINERS
 
@@ -125,6 +139,10 @@ def fail_json(
 
 def is_container(host: str) -> bool:
     return host in CONTAINERS
+
+
+def is_stock_container(host: str) -> bool:
+    return host in STOCK_CONTAINERS
 
 
 def container_name(host: str) -> str:

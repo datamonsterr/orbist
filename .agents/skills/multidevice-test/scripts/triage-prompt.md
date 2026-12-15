@@ -1,37 +1,48 @@
-# Failure Triage Prompt (Agent Judgment)
+# Failure Triage Prompt Template (SO `spawn_agent`)
 
-Fill one entry per failing journey in `state/rounds/<ts>/round.json` under `"findings"`.
-Do NOT create findings for `infra_error`, `blocked`, `not-implemented`, or `stale` steps
-(log those in `NOTES.md` or report as round-level status instead).
-Exception — If triage confirms a product bug behind an infra failure, set `"failure_class": "product"` on the finding to file it.
+Dispatch one read-only triage subagent per unique failed fingerprint in `round.json`
+via SO `spawn_agent`. Replace `<ROUND_DIR>`, `<JOURNEY_ID>`, `<FINGERPRINT>`,
+`<SOURCE_DIR>`, and `<OUT_JSON>` before spawning.
 
-## Instructions
+---
 
-1. Read the failing step's `command`, `stdout`, `stderr`, and collected logs under
-   `state/rounds/<ts>/evidence/<host>/<step_id>/`.
-2. Inspect the target checkout (`round.json` -> `source_dir`) to identify the exact
-   root cause with `file:line` citations.
-3. Check `docs/product.md` and `docs/acceptance.md` for the relevant case ID.
-   - If the product spec is ambiguous or two reasonable behaviors conflict, set
-     `"needs_decision": true` and do NOT dispatch a fix agent.
-4. Scrub any secret, token, or canary value before writing `evidence`.
-5. Append the JSON object below to `round.json` -> `"findings"`:
+```text
+Triage one multi-device test failure and write a single JSON finding to `<OUT_JSON>`.
 
-```json
+Inputs:
+- Round directory: `<ROUND_DIR>` (read `round.json` and `evidence/` for `<JOURNEY_ID>`)
+- Journey ID: `<JOURNEY_ID>`
+- Failure fingerprint: `<FINGERPRINT>`
+- Target checkout (read-only): `<SOURCE_DIR>`
+
+Rules:
+1. Read the failing step's input context, command, stdout/stderr, and collected logs under
+   `<ROUND_DIR>/evidence/`.
+2. Inspect `<SOURCE_DIR>` to pinpoint the exact root cause with `file:line` citations.
+3. Check `<SOURCE_DIR>/docs/product.md` and `<SOURCE_DIR>/docs/acceptance.md` for the case ID.
+   - If the spec is ambiguous or two reasonable behaviors conflict, set `"needs_decision": true`.
+4. Classify `"failure_class"`:
+   - `"product"` for product defects (including confirmed product bugs behind an infra failure,
+     e.g., glibc baseline or GUI-lib linkage on headless/stock hosts).
+   - `"infra"` for pure test-harness / network / host-setup failures (do not file a bug).
+5. Scrub any secret, token, or canary value before writing `evidence`.
+6. Write ONE JSON object to `<OUT_JSON>` (to be merged via `scripts/merge-findings --triage <OUT_JSON>`):
+
 {
   "kind": "bug",
   "case": "N02",
-  "journey_id": "J03",
+  "journey_id": "<JOURNEY_ID>",
+  "failure_class": "product",
   "title": "Short imperative summary of the defect",
   "what_was_tested": "Step and topology exercised (tier, coordinator, fault injected).",
   "repro": "Exact deterministic command sequence or run-round --only invocation.",
   "evidence": [
-    "Key redacted log line 1",
-    "Key redacted log line 2"
+    "Key redacted log line or evidence path 1",
+    "Key redacted log line or evidence path 2"
   ],
   "root_cause": "crates/<crate>/src/<file>.rs:<line> — concise explanation of why it failed.",
   "proposed_fix": "Smallest change to fix the defect while preserving existing behavior.",
-  "verify": "Exact unit test + `scripts/run-round --only <JID>` check to confirm the fix.",
+  "verify": "Exact unit test + `scripts/run-round --only <JOURNEY_ID>` check to confirm the fix.",
   "needs_decision": false
 }
 ```

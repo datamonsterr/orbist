@@ -73,7 +73,8 @@ fn node(
         fs::set_permissions(copy, fs::Permissions::from_mode(0o755)).unwrap();
     }
     let port = address.rsplit(':').next().unwrap();
-    let mut child = Command::new(&program)
+    let mut launch = Command::new(&program);
+    launch
         .args([command, "--node", "loopback", "--name", name])
         .args(["--tailnet", "acme", "--port", port, "--state"])
         .arg(directory.join("state"))
@@ -82,9 +83,8 @@ fn node(
         .args(["--update-manifest", &release.url])
         .args(["--update-key", &release.key])
         .args(flags)
-        .stdout(Stdio::piped())
-        .spawn()
-        .unwrap();
+        .stdout(Stdio::piped());
+    let mut child = spawn_copied(&mut launch);
     let output = BufReader::new(child.stdout.take().unwrap());
     let (sender, lines) = channel();
     std::thread::spawn(move || {
@@ -303,4 +303,16 @@ fn a_worker_that_did_not_opt_in_is_named_for_manual_upgrade() {
         "updates are not automatic on this computer, manual upgrade"
     );
     assert!(!worker.updated());
+}
+
+fn spawn_copied(launch: &mut Command) -> std::process::Child {
+    for _ in 0..50 {
+        match launch.spawn() {
+            Err(error) if error.kind() == std::io::ErrorKind::ExecutableFileBusy => {
+                std::thread::sleep(std::time::Duration::from_millis(20));
+            }
+            result => return result.unwrap(),
+        }
+    }
+    launch.spawn().unwrap()
 }

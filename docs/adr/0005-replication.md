@@ -32,6 +32,7 @@ A two-machine takeover relies on the operator's statement that the old home is o
 - Replication, votes, fencing and handoff travel as request and reply frames over `orbist_net::Transport`: memory in simulation, the Tailscale or loopback backends headless. A replica answers only admitted peer names in its own tailnet.
 - A standby that hears no leader for 15 seconds, plus 5 per place in the data voter order, campaigns only after a majority of voters answers. The witness never campaigns and two machines alone never elect.
 - A standby that takes over headless restores the home from its log and serves device sessions, local requests and runs until it is deposed. Workers learn the standbys from the coordinator's `Welcome`. A restarted old coordinator does not yet rejoin as a follower.
+- A restarted headless node that still believes it leads asks its peers first. A newer generation makes it follow until it is elected again; a coordinator deposed while serving follows the same way.
 - A home move carries project files through the replicated log, and the receiver restores and verifies them in a staging directory before the handoff. A replication request larger than a transport frame is sent in parts, up to 512 MiB.
 - The log is never compacted and checkpoint content is replicated through it.
 - Every write scans its scope's records. This fits current fleet sizes.

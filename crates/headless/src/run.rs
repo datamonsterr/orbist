@@ -289,6 +289,9 @@ fn appoint<T: Transport + 'static>(
     standbys: &[Peer],
     witness: Option<&Peer>,
 ) {
+    if home.lock().authority().is_none() {
+        return;
+    }
     for standby in standbys {
         let mut replica = home.lock();
         if !replica.topology().data_voters.contains(&standby.name)
@@ -355,34 +358,24 @@ where
     let link = replica.clone();
     let mut peers = remotes(&relay, &transport, &followers);
     let (standbys_now, witness_now) = (standbys.clone(), witness.clone());
-    let peers = tokio::task::spawn_blocking(move || {
+    tokio::task::spawn_blocking(move || {
         appoint(&link, &mut peers, &standbys_now, witness_now.as_ref());
-        peers
     })
     .await
     .map_err(io::Error::other)?;
-    let durable = Replicated::new(replica.clone(), peers);
-    let coordinator = restore(transport.as_ref(), durable)?;
-    let pinned = standbys.clone();
     tokio::spawn(beat(
         replica.clone(),
         remotes(&relay, &transport, &followers),
-        standbys,
+        standbys.clone(),
         witness,
     ));
-    let admits = admitted(&followers);
-    let home = Home {
-        coordinator,
-        directory,
-        agents,
-        standbys: pinned,
+    let cluster = Cluster {
+        relay,
+        replica,
+        others: followers,
+        declared: standbys,
     };
-    let role = Replicating {
-        link: &replica,
-        admits: &admits,
-        term: None,
-    };
-    coordinate(transport.as_ref(), home, offers, Some(role)).await
+    lead_or_follow(transport, directory, agents, cluster, offers).await
 }
 
 async fn follow<T>(
@@ -400,23 +393,87 @@ where
     let replica = open_replica(transport.as_ref(), directory, &home.name)?;
     others.push(home);
     let peers = remotes(&relay, &transport, &others);
-    println!("listening {}", transport.local_address());
     tokio::spawn(beat(replica.clone(), peers, Vec::new(), None));
+    let cluster = Cluster {
+        relay,
+        replica,
+        others,
+        declared: Vec::new(),
+    };
+    lead_or_follow(transport, directory, agents, cluster, Vec::new()).await
+}
+
+struct Cluster {
+    relay: Relay,
+    replica: Link,
+    others: Vec<Peer>,
+    declared: Vec<Peer>,
+}
+
+async fn confirm_authority<T: Transport + 'static>(
+    replica: &Link,
+    mut peers: Vec<Remote<T>>,
+) -> Result<(), RunError> {
+    let link = replica.clone();
+    tokio::task::spawn_blocking(move || {
+        let mut replica = link.lock();
+        if replica.authority().is_some()
+            && let Err(error) = replica.replicate(&mut peers)
+        {
+            eprintln!("{error}");
+        }
+    })
+    .await
+    .map_err(io::Error::other)?;
+    Ok(())
+}
+
+async fn lead_or_follow<T>(
+    transport: Arc<T>,
+    directory: &Path,
+    agents: Agents,
+    cluster: Cluster,
+    mut offers: Vec<Offer>,
+) -> Result<(), RunError>
+where
+    T: Transport + 'static,
+    T::Connection: 'static,
+{
+    let Cluster {
+        relay,
+        replica,
+        others,
+        declared,
+    } = cluster;
+    confirm_authority(&replica, remotes(&relay, &transport, &others)).await?;
+    if replica.lock().authority().is_none() {
+        println!("listening {}", transport.local_address());
+    }
     let admits = admitted(&others);
     loop {
-        let replication = serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
-        let term = tokio::select! {
-            () = replication => return Ok(()),
-            term = elected(&replica) => term,
+        let held = replica.lock().authority();
+        let term = if let Some(term) = held {
+            term
+        } else {
+            let generation = replica.lock().generation();
+            println!("following generation {generation}");
+            let replication =
+                serve_replica(Arc::clone(&transport), replica.clone(), admitted(&others));
+            tokio::select! {
+                () = replication => return Ok(()),
+                term = elected(&replica) => term,
+            }
         };
         let voters = replica.lock().topology().data_voters.clone();
         let standbys = others
             .iter()
-            .filter(|peer| voters.contains(&peer.name))
+            .filter(|peer| {
+                voters.contains(&peer.name) || declared.iter().any(|one| one.name == peer.name)
+            })
             .cloned()
             .collect();
         let durable = Replicated::new(replica.clone(), remotes(&relay, &transport, &others));
-        let promoted = Home {
+        let home = Home {
             coordinator: restore(transport.as_ref(), durable)?,
             directory,
             agents: agents.clone(),
@@ -425,9 +482,15 @@ where
         let role = Replicating {
             link: &replica,
             admits: &admits,
-            term: Some(term),
+            term,
         };
-        coordinate(transport.as_ref(), promoted, Vec::new(), Some(role)).await?;
+        coordinate(
+            transport.as_ref(),
+            home,
+            std::mem::take(&mut offers),
+            Some(role),
+        )
+        .await?;
     }
 }
 
@@ -444,13 +507,12 @@ async fn elected(replica: &Link) -> u64 {
 struct Replicating<'a> {
     link: &'a Link,
     admits: &'a dyn Fn(&str) -> bool,
-    term: Option<u64>,
+    term: u64,
 }
 
 impl Replicating<'_> {
     fn deposed(&self) -> bool {
-        self.term
-            .is_some_and(|term| self.link.lock().authority() != Some(term))
+        self.link.lock().authority() != Some(self.term)
     }
 }
 

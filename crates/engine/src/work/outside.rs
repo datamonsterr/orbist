@@ -51,11 +51,28 @@ pub fn receive_event(
     home.confirms(source)
         .map_err(|_| OutsideError::Unverified)?;
     let ruled = journal::get::<bool>(home, &rule_key(event.target, event.kind))?;
-    let seen = format!("intake-event/{}", event.id);
+    let origin = (&source.tailnet_id, &source.node_key, event.target, event.id);
+    let key = serde_json::to_string(&origin).map_err(ReplicaError::from)?;
+    let seen = format!("intake-origin/{key}");
     if !ruled.unwrap_or_default() || journal::get::<bool>(home, &seen)?.is_some() {
         return Ok(false);
     }
-    let task = TaskId(event.id.to_owned());
+    let tasks = journal::list::<intake::Task>(home, "task/")?;
+    let legacy = format!("intake-event/{}", event.id);
+    if journal::get::<bool>(home, &legacy)?.is_some()
+        && tasks
+            .iter()
+            .any(|task| task.id.0 == event.id && task.target == event.target)
+    {
+        return Ok(false);
+    }
+    let used: BTreeSet<_> = tasks.into_iter().map(|task| task.id.0).collect();
+    let mut task = TaskId(event.id.to_owned());
+    let mut suffix = 1;
+    while used.contains(&task.0) {
+        task = TaskId(format!("{}-{suffix}", event.id));
+        suffix += 1;
+    }
     let mut changes = intake::queued_task(home, &task, event.target, event.text)?;
     changes.push(journal::put(seen, &true)?);
     commit(home, &changes)?;

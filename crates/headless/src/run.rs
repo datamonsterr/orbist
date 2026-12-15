@@ -1,3 +1,5 @@
+mod keyed;
+
 use std::{
     env, io,
     net::SocketAddr,
@@ -144,6 +146,15 @@ pub(crate) async fn run(
             (node, Task::Work { offer, once })
         }
     };
+    start_node(node, task, service_prefix, restart).await
+}
+
+async fn start_node(
+    node: NodeArgs,
+    mut task: Task,
+    service_prefix: &[&str],
+    restart: Restart,
+) -> Result<(), RunError> {
     let (role, default_port) = match task {
         Task::Coordinate { .. } => ("coordinator", DEFAULT_PORT),
         Task::Follow { .. } => ("replica", DEFAULT_PORT),
@@ -163,17 +174,28 @@ pub(crate) async fn run(
         updater,
         phone: node.phone_listen,
         remote: node.remote_listen,
-        whois: None,
+        whois: Some(Arc::new(|_| Box::pin(async { None }))),
         relay: node
             .phone_relay
             .as_deref()
             .map(|base| Arc::new(Hosted::new(base)) as Posting),
     };
     let port = node.port.unwrap_or(default_port);
+    if matches!(node.kind, NodeKind::Lan | NodeKind::Ssh) {
+        if node.tailnet.is_some() {
+            return Err(io::Error::other("LAN and SSH do not use --tailnet").into());
+        }
+    } else if node.bind.is_some() || !node.pins.is_empty() || node.ssh.server.is_some() {
+        return Err(io::Error::other("--bind, --pin and --ssh require --node lan or ssh").into());
+    }
     match node.kind {
+        NodeKind::Lan | NodeKind::Ssh => {
+            let transport = keyed::bind(node, port, &directory, &mut task).await?;
+            perform(Arc::new(transport), &directory, agents, task).await
+        }
         NodeKind::System => {
             let system = SystemNode::bind(LocalApi::system(), port).await?;
-            perform(TailscaleTransport::new(system), &directory, agents, task).await
+            tailnet(TailscaleTransport::new(system), &directory, agents, task).await
         }
         NodeKind::Embedded => {
             let embedded = EmbeddedNode::start(EmbeddedConfig {
@@ -183,11 +205,11 @@ pub(crate) async fn run(
                 port: if port == 0 { DEFAULT_PORT } else { port },
             })
             .await?;
-            perform(TailscaleTransport::new(embedded), &directory, agents, task).await
+            tailnet(TailscaleTransport::new(embedded), &directory, agents, task).await
         }
         NodeKind::Loopback => {
             let loopback = LoopbackNode::bind(loopback_identity(&node), port).await?;
-            perform(TailscaleTransport::new(loopback), &directory, agents, task).await
+            tailnet(TailscaleTransport::new(loopback), &directory, agents, task).await
         }
     }
 }
@@ -214,7 +236,7 @@ fn loopback_identity(node: &NodeArgs) -> PeerIdentity {
     }
 }
 
-async fn perform<N>(
+async fn tailnet<N>(
     transport: TailscaleTransport<N>,
     directory: &Path,
     agents: Agents,
@@ -229,6 +251,18 @@ where
         whois: Some(whois(Arc::clone(&transport))),
         ..agents
     };
+    perform(transport, directory, agents, task).await
+}
+
+async fn perform<T: Transport + 'static>(
+    transport: Arc<T>,
+    directory: &Path,
+    agents: Agents,
+    task: Task,
+) -> Result<(), RunError>
+where
+    T::Connection: 'static,
+{
     match task {
         Task::Coordinate {
             offers,
@@ -701,7 +735,7 @@ fn issue_offers(coordinator: &mut Coordinator, offers: Vec<Offer>) -> Result<(),
         let lifetime = u64::try_from(OFFER_LIFETIME.as_millis()).unwrap_or(u64::MAX);
         let expires_at = Timestamp(now().0.saturating_add(lifetime));
         let token = coordinator
-            .issue_offer(&offer.name, offer.role, expires_at)?
+            .issue_offer_to(&offer.name, offer.role, expires_at, offer.pin)?
             .to_token()?;
         println!("offer {} {token}", offer.name);
     }

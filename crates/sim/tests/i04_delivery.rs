@@ -174,7 +174,6 @@ async fn reject_unsupported_rule() -> Result<(), Box<dyn std::error::Error>> {
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending I04-E17"]
 async fn scope_forge_delivery_ids_by_origin() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("east", Role::Worker), ("west", Role::Worker)]).await?;
     for project in ["app", "site"] {
@@ -190,5 +189,29 @@ async fn scope_forge_delivery_ids_by_origin() -> Result<(), Box<dyn std::error::
     let site = sim.history("home", Record::Tasks("site"))?;
     assert_eq!((app.len(), site.len()), (1, 1));
     assert_ne!(app, site);
+    Ok(())
+}
+
+#[tokio::test(start_paused = true)]
+async fn replay_two_forges_in_one_project() -> Result<(), Box<dyn std::error::Error>> {
+    let mut sim = support::fleet(&[("east", Role::Worker), ("west", Role::Worker)]).await?;
+    sim.act("home", Action::IntakeRule("app", "issue"))?;
+    for forge in ["east", "west"] {
+        sim.partition("home", forge);
+        sim.act(forge, Action::Emit("issue", "app", "repair app"))?;
+    }
+    for forge in ["east", "west"] {
+        sim.heal("home", forge);
+        sim.act(forge, Action::Replay("issue"))?;
+    }
+    let tasks = sim.history("home", Record::Tasks("app"))?;
+    assert_eq!(tasks.len(), 2);
+    assert_ne!(tasks.first(), tasks.last());
+    sim.kill("home");
+    sim.restart("home");
+    for forge in ["west", "east"] {
+        sim.act(forge, Action::Replay("issue"))?;
+    }
+    assert_eq!(sim.history("home", Record::Tasks("app"))?, tasks);
     Ok(())
 }

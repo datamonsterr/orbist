@@ -6,7 +6,7 @@ use std::{
 
 use orbist_domain::tasks::TaskId;
 use orbist_engine::{
-    execution::{interrupted_point, save_point},
+    execution::{Blocked, interrupted_point, save_point},
     work,
 };
 use orbist_fleet::{
@@ -171,7 +171,9 @@ impl Sim {
                 let mut journal = self.world.journal(&self.world.home)?;
                 save_point(&mut journal, task, "checkpoint").map_err(|_| FAILED)?;
                 let point = interrupted_point(&journal, task).map_err(|_| FAILED)?;
-                self.move_task_to(task, worker)?;
+                if !self.move_task_to(task, worker)? {
+                    return Ok(());
+                }
                 self.world
                     .devices
                     .resumes
@@ -183,14 +185,21 @@ impl Sim {
         Ok(())
     }
 
-    fn move_task_to(&mut self, task: &str, worker: &str) -> Result<(), Unsupported> {
+    fn move_task_to(&mut self, task: &str, worker: &str) -> Result<bool, Unsupported> {
         let key = self.node_key(worker)?;
-        work::move_task(&mut self.coordinator, &TaskId(task.to_owned()), &key)
-            .map_err(|_| FAILED)?;
-        self.world
-            .assigned
-            .insert(task.to_owned(), worker.to_owned());
-        Ok(())
+        match work::move_task(&mut self.coordinator, &TaskId(task.to_owned()), &key) {
+            Ok(()) => {
+                self.world
+                    .assigned
+                    .insert(task.to_owned(), worker.to_owned());
+                Ok(true)
+            }
+            Err(reason @ Blocked::Held(_)) => {
+                self.world.refuse(&self.home, &reason.to_string())?;
+                Ok(false)
+            }
+            Err(_) => Err(FAILED),
+        }
     }
 
     fn refuse_install(&mut self, worker: &str) -> Result<(), Unsupported> {
@@ -256,7 +265,9 @@ impl Sim {
     }
 
     fn move_live(&mut self, task: &str, worker: &str) -> Result<(), Unsupported> {
-        self.move_task_to(task, worker)?;
+        if !self.move_task_to(task, worker)? {
+            return Ok(());
+        }
         let directory = Scratch::new()?;
         self.restore_kept(directory.path())?;
         self.world

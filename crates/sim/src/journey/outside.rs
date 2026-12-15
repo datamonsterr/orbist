@@ -20,27 +20,32 @@ impl Sim {
                 work::set_intake_rule(&mut self.coordinator, target, kind).map_err(|_| FAILED)?;
             }
             Action::Emit(kind, project, text) => {
-                let event = (device.to_owned(), project.to_owned(), text.to_owned());
-                self.world.outbox.insert(kind.to_owned(), event);
-                self.send_event(kind)?;
+                let event = (project.to_owned(), text.to_owned());
+                self.world
+                    .outbox
+                    .insert((device.to_owned(), kind.to_owned()), event);
+                self.send_event(device, kind)?;
             }
-            Action::Replay(kind) if self.world.outbox.contains_key(kind) => {
-                self.send_event(kind)?;
-            }
+            Action::Replay(kind) if self.send_event(device, kind)? => {}
             Action::Launch(rule) if rule.starts_with("rule:") => self.launch_rule()?,
             _ => return Ok(false),
         }
         Ok(true)
     }
 
-    fn send_event(&mut self, kind: &str) -> Result<(), Unsupported> {
-        let Some((device, project, text)) = self.world.outbox.get(kind).cloned() else {
-            return Ok(());
+    fn send_event(&mut self, device: &str, kind: &str) -> Result<bool, Unsupported> {
+        let Some((project, text)) = self
+            .world
+            .outbox
+            .get(&(device.to_owned(), kind.to_owned()))
+            .cloned()
+        else {
+            return Ok(false);
         };
-        if !self.world.connected(&device, &self.home) {
-            return Ok(());
+        if !self.world.connected(device, &self.home) {
+            return Ok(true);
         }
-        let peer = self.claimed(&device)?;
+        let peer = self.claimed(device)?;
         let event = OutsideEvent {
             id: kind,
             kind,
@@ -48,7 +53,7 @@ impl Sim {
             text: &text,
         };
         work::receive_event(&mut self.coordinator, &peer, &event)
-            .map(drop)
+            .map(|_| true)
             .map_err(|_| FAILED)
     }
 

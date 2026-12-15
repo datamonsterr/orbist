@@ -186,10 +186,9 @@ fn confirm(
 ) -> Result<(), ReplicaError> {
     record.trail.push(EffectPhase::Confirmed);
     record.result = Some(result);
-    journal.record(&[journal::delete(unknown_key(id))])?;
     save(journal, id, &record)
 }
 
 fn save(journal: &mut impl Durable, id: &str, record: &EffectRecord) -> Result<(), ReplicaError> {
-    journal.record(&[put(id, record)?])
+    journal.record(&[put(id, record)?, journal::delete(unknown_key(id))])
 }

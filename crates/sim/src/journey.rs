@@ -463,7 +463,9 @@ impl Sim {
                 self.remember(subject, outcome)?;
             }
             Action::Resolve(task, decision) if self.is_task(task) => {
-                self.remember(decision, "decision")?;
+                let id = TaskId(task.to_owned());
+                orbist_engine::work::remember_decision(&mut self.coordinator, &id, decision)
+                    .map_err(|_| FAILED)?;
             }
             Action::Suggest(tab, preference) => self.suggest(device, tab, preference)?,
             Action::PromotePreference(preference) => {

@@ -152,7 +152,6 @@ async fn separate_project_evidence_after_restart() -> Result<(), Box<dyn std::er
 }
 
 #[tokio::test(start_paused = true)]
-#[ignore = "pending N04-E22"]
 async fn remember_late_decision_in_original_project() -> Result<(), Box<dyn std::error::Error>> {
     let mut sim = support::fleet(&[("view", Role::Phone), ("worker", Role::Worker)]).await?;
     sim.act("home", Action::Dispatch("A", "one"))?;

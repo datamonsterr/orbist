@@ -6099,6 +6099,7 @@ dependencies = [
  "image",
  "jiff 0.2.46",
  "notify-rust",
+ "orbist-cloud",
  "orbist-domain",
  "orbist-engine",
  "orbist-fleet",

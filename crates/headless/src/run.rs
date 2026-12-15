@@ -100,6 +100,7 @@ pub(crate) async fn run(
     cli: Cli,
     service_prefix: &[&str],
     restart: Restart,
+    open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
     let (node, task) = match cli.command {
         Command::ServiceUnit {
@@ -146,7 +147,7 @@ pub(crate) async fn run(
             (node, Task::Work { offer, once })
         }
     };
-    start_node(node, task, service_prefix, restart).await
+    start_node(node, task, service_prefix, restart, open_cloud).await
 }
 
 async fn start_node(
@@ -154,6 +155,7 @@ async fn start_node(
     mut task: Task,
     service_prefix: &[&str],
     restart: Restart,
+    open_cloud: crate::OpenCloud,
 ) -> Result<(), RunError> {
     let (role, default_port) = match task {
         Task::Coordinate { .. } => ("coordinator", DEFAULT_PORT),
@@ -169,6 +171,7 @@ async fn start_node(
             Programs::confined(root.as_os_str(), root)
         });
     let agents = Agents {
+        open_cloud,
         programs,
         actions: actions(service_prefix, &directory)?,
         updater,
@@ -682,6 +685,7 @@ async fn pin<T: Transport>(transport: &T, unpinned: &mut Vec<Peer>, pins: &mut V
 
 #[derive(Clone)]
 struct Agents {
+    open_cloud: crate::OpenCloud,
     programs: Programs,
     actions: ToolServer,
     updater: Option<Arc<Updater>>,
@@ -770,6 +774,7 @@ async fn coordinate<T: Transport>(
         agents.programs,
         agents.actions,
         batch,
+        (agents.open_cloud)(directory)?,
     )?;
     let (callers, mut calls) = local::listen(directory, service.views())?;
     let desktops = remote::Gate {

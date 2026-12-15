@@ -435,6 +435,36 @@ impl DeviceSource for Home {
         self.link.mirror().view.as_ref()?.cloud.as_deref().cloned()
     }
 
+    fn cloud_details(&self) -> crate::cloud::Details {
+        use orbist_protocol::cloud::{Id, ProviderKind, Resource};
+        let Some(view) = self.cloud() else {
+            return crate::cloud::Details::default();
+        };
+        let mut details = crate::cloud::Details {
+            proof: view.proof,
+            devices: vec![(self.computer.clone(), Id::default())],
+            ..crate::cloud::Details::default()
+        };
+        if view.routes.primary.kind == ProviderKind::OrbistManaged {
+            let (phones, computers): (Vec<_>, Vec<_>) = self
+                .devices()
+                .devices
+                .into_iter()
+                .partition(|device| device.phone);
+            details.lists = vec![
+                (
+                    Resource::Computers,
+                    computers.into_iter().map(|device| device.name).collect(),
+                ),
+                (
+                    Resource::Phones,
+                    phones.into_iter().map(|device| device.name).collect(),
+                ),
+            ];
+        }
+        details
+    }
+
     fn cloud_request(&self, request: LocalRequest) -> Result<LocalReply, String> {
         if !request.is_cloud() {
             return Err(tr!("The Orbist service sent an unexpected reply").to_owned());

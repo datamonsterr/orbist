@@ -321,7 +321,7 @@
         <div class="spec-grid">
           <div class="spec-box">
             <strong>1 · Reconnect drain (trusted only)</strong>
-            When Northstar reconnects with the pinned identity, <code>queued_offline</code> asks drain in FIFO order using <code>(homeId, projectId | null, key)</code>. Held <code>home_changed</code> items never drain or retry.
+            With the original pin and pairing, send queued asks in order using the original project and key. Never forward or retry <code>home_changed</code> entries.
           </div>
           <div class="spec-box">
             <strong>2 · Online Retry (ADR 0006)</strong>
@@ -333,7 +333,7 @@
           </div>
           <div class="spec-box">
             <strong>4 · Planned capabilities (step B) &amp; N10</strong>
-            <code>orbist-workspace-v1</code> and <code>orbist-keyed-asks-v1</code> are planned capabilities at step B; non-advertising hosts omit Queue with “This computer doesn’t support queued asks.” N10 decision/schedule queueing is tracked in <code>acceptance.md</code>.
+            Step B needs <code>orbist-workspace-v1</code>, <code>orbist-keyed-asks-v1</code> and <code>orbistPairingId</code>. Hide Queue without them. See <code>acceptance.md</code> for the N10 decision and schedule gaps.
           </div>
         </div>
       </section>

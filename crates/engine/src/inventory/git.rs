@@ -5,21 +5,49 @@ use std::process::{Command, Stdio};
 use serde::{Deserialize, Serialize};
 use tempfile::NamedTempFile;
 
-use super::sanitize::{
-    OmittedEntry, VaultCatalog, contains_secret_pattern, sanitize_commit_message,
-    sanitize_value_checked,
-};
-use super::{
-    DeviceId, HistoryRetention, InventoryError, InventoryItem, InventoryView, Tombstone,
-};
+use super::sanitize::{VaultCatalog, contains_secret_pattern, plain, validate_item};
+use super::{DeviceId, InventoryError, InventoryItem, InventoryView, Tombstone};
 
-#[derive(Serialize)]
-struct InventorySnapshot<'a> {
-    device: &'a DeviceId,
-    items: Vec<&'a InventoryItem>,
-    tombstones: Vec<&'a Tombstone>,
-    omitted: &'a [OmittedEntry],
-    retention: &'a HistoryRetention,
+const MESSAGE: &str = "Update sanitized machine inventory";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct InventorySnapshot {
+    device: DeviceId,
+    items: Vec<InventoryItem>,
+    tombstones: Vec<Tombstone>,
+}
+
+impl InventorySnapshot {
+    fn encode(&self, vault: &VaultCatalog) -> Result<String, InventoryError> {
+        DeviceId::new(self.device.as_str())?;
+        for item in &self.items {
+            validate_item(&item.id, &item.value, vault)?;
+        }
+        for id in self
+            .items
+            .iter()
+            .map(|i| &i.id)
+            .chain(self.tombstones.iter().map(|t| &t.id))
+        {
+            if !id.key.split(':').all(plain) {
+                return Err(InventoryError::SecretDetected);
+            }
+        }
+        if self
+            .tombstones
+            .iter()
+            .any(|t| t.reason != "forgotten by owner")
+        {
+            return Err(InventoryError::SecretDetected);
+        }
+        let payload =
+            serde_json::to_string_pretty(self).map_err(|_| InventoryError::SecretDetected)?;
+        if contains_secret_pattern(&payload, vault) {
+            return Err(InventoryError::SecretDetected);
+        }
+        Ok(payload)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
@@ -130,26 +158,14 @@ impl GitInventory {
         view: &InventoryView,
         vault: &VaultCatalog,
         expected_base: Option<&str>,
-        message: &str,
+        _message: &str,
     ) -> Result<CommitOutcome, InventoryError> {
-        for item in view.items.values() {
-            sanitize_value_checked(&item.value, vault)?;
+        let payload = InventorySnapshot {
+            device: view.device.clone(),
+            items: view.items.values().cloned().collect(),
+            tombstones: view.tombstones.values().cloned().collect(),
         }
-
-        let snapshot = InventorySnapshot {
-            device: &view.device,
-            items: view.items.values().collect(),
-            tombstones: view.tombstones.values().collect(),
-            omitted: &view.omitted,
-            retention: &view.retention,
-        };
-        let payload = serde_json::to_string_pretty(&snapshot)
-            .map_err(|err| InventoryError::InvalidInput(err.to_string()))?;
-        if contains_secret_pattern(&payload, vault) {
-            return Err(InventoryError::SecretDetected);
-        }
-
-        let safe_message = sanitize_commit_message(message, vault);
+        .encode(vault)?;
         let current_head = self.head_commit()?;
         let actual_str = current_head.as_ref().map(|id| id.as_str().to_owned());
         let expected_owned = expected_base.map(ToOwned::to_owned);
@@ -163,8 +179,10 @@ impl GitInventory {
         let head_ref = run_git(&self.root, &["symbolic-ref", "HEAD"], None, None)?;
         let rel_path = format!("{}/{}.json", self.prefix, view.device.as_str());
 
-        let temp_index =
-            NamedTempFile::new().map_err(|err| InventoryError::Io(err.to_string()))?;
+        let target_file =
+            crate::setup::ensure_inside_workspace(&self.root, Path::new(&rel_path))
+                .map_err(|_| InventoryError::InvalidInput("unsafe inventory path".into()))?;
+        let temp_index = NamedTempFile::new().map_err(|err| InventoryError::Io(err.to_string()))?;
         let index_path = temp_index.path().to_path_buf();
         std::fs::remove_file(&index_path).map_err(|err| InventoryError::Io(err.to_string()))?;
 
@@ -192,8 +210,7 @@ impl GitInventory {
         )?;
         let new_tree = run_git(&self.root, &["write-tree"], Some(&index_path), None)?;
         if index_path.exists() {
-            std::fs::remove_file(&index_path)
-                .map_err(|err| InventoryError::Io(err.to_string()))?;
+            std::fs::remove_file(&index_path).map_err(|err| InventoryError::Io(err.to_string()))?;
         }
 
         if let Some(head) = &current_head {
@@ -208,39 +225,30 @@ impl GitInventory {
             }
         }
 
-        let new_commit = if let Some(head) = &current_head {
-            run_git(
-                &self.root,
-                &["commit-tree", &new_tree, "-p", head.as_str(), "-m", &safe_message],
-                None,
-                None,
-            )?
-        } else {
-            run_git(
-                &self.root,
-                &["commit-tree", &new_tree, "-m", &safe_message],
-                None,
-                None,
-            )?
-        };
-
+        let mut args = vec!["commit-tree", &new_tree, "-m", MESSAGE];
         if let Some(head) = &current_head {
-            let _ = run_git(
-                &self.root,
-                &["update-ref", &head_ref, &new_commit, head.as_str()],
-                None,
-                None,
-            )?;
-        } else {
-            let _ = run_git(&self.root, &["update-ref", &head_ref, &new_commit], None, None)?;
+            args.extend(["-p", head.as_str()]);
         }
-
-        let target_file = self.root.join(&rel_path);
-        if let Some(parent) = target_file.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| InventoryError::Io(err.to_string()))?;
-        }
-        std::fs::write(&target_file, payload.as_bytes())
+        let new_commit = run_git(&self.root, &args, None, None)?;
+        let previous = current_head.as_ref().map_or("", CommitId::as_str);
+        run_git(
+            &self.root,
+            &["update-ref", &head_ref, &new_commit, previous],
+            None,
+            None,
+        )?;
+        let parent = target_file
+            .parent()
+            .ok_or_else(|| InventoryError::InvalidInput("invalid path".into()))?;
+        std::fs::create_dir_all(parent).map_err(|err| InventoryError::Io(err.to_string()))?;
+        let mut staged =
+            NamedTempFile::new_in(parent).map_err(|err| InventoryError::Io(err.to_string()))?;
+        staged
+            .write_all(payload.as_bytes())
             .map_err(|err| InventoryError::Io(err.to_string()))?;
+        staged
+            .persist(&target_file)
+            .map_err(|err| InventoryError::Io(err.error.to_string()))?;
         let _ = run_git(
             &self.root,
             &["update-index", "--add", "--cacheinfo", &cacheinfo],
@@ -287,18 +295,20 @@ impl GitInventory {
         let prefix_slash = format!("{}/", self.prefix);
 
         for oid in rev_list.lines().filter(|line| !line.is_empty()) {
-            let message = run_git(
-                &self.root,
-                &["show", "-s", "--format=%B", oid],
-                None,
-                None,
-            )?;
-            if contains_secret_pattern(&message, vault) {
+            let message = run_git(&self.root, &["show", "-s", "--format=%B", oid], None, None)?;
+            if message != MESSAGE || contains_secret_pattern(&message, vault) {
                 return Err(InventoryError::SecretDetected);
             }
             let files_raw = run_git(
                 &self.root,
-                &["diff-tree", "--root", "--no-commit-id", "--name-only", "-r", oid],
+                &[
+                    "diff-tree",
+                    "--root",
+                    "--no-commit-id",
+                    "--name-only",
+                    "-r",
+                    oid,
+                ],
                 None,
                 None,
             )?;
@@ -315,7 +325,11 @@ impl GitInventory {
             for path in &paths {
                 let spec = format!("{oid}:{path}");
                 let blob = run_git(&self.root, &["show", &spec], None, None)?;
-                if contains_secret_pattern(&blob, vault) {
+                let snapshot: InventorySnapshot =
+                    serde_json::from_str(&blob).map_err(|_| InventoryError::SecretDetected)?;
+                if snapshot.encode(vault)? != blob
+                    || *path != format!("{prefix_slash}{}.json", snapshot.device.as_str())
+                {
                     return Err(InventoryError::SecretDetected);
                 }
             }
@@ -351,10 +365,20 @@ impl GitInventory {
             return Err(InventoryError::ReviewRequired);
         }
 
-        let refspec = format!("HEAD:refs/heads/{}", opt_in.destination.branch);
+        let refspec = format!(
+            "{}:refs/heads/{}",
+            review.head.as_str(),
+            opt_in.destination.branch
+        );
         let output = Command::new("git")
             .current_dir(&self.root)
-            .args(["push", &opt_in.destination.name, &refspec])
+            .args([
+                "push",
+                "--no-follow-tags",
+                "--",
+                &opt_in.destination.url,
+                &refspec,
+            ])
             .output()
             .map_err(|err| InventoryError::Io(err.to_string()))?;
 
@@ -366,7 +390,7 @@ impl GitInventory {
             {
                 return Err(InventoryError::NonFastForward);
             }
-            return Err(InventoryError::GitFailed(stderr.into_owned()));
+            return Err(InventoryError::GitFailed("push refused".into()));
         }
         Ok(())
     }
@@ -375,7 +399,14 @@ impl GitInventory {
         &self,
         destination: &RemoteDestination,
     ) -> Result<(), InventoryError> {
-        if !destination.is_private {
+        if !destination.is_private
+            || destination.name.starts_with('-')
+            || !plain(&destination.name)
+            || !plain(&destination.branch)
+            || destination.url.is_empty()
+            || destination.url.starts_with('-')
+            || destination.url.chars().any(char::is_control)
+        {
             return Err(InventoryError::DestinationNotPrivate);
         }
         let actual_url = run_git(
@@ -384,11 +415,14 @@ impl GitInventory {
             None,
             None,
         )?;
-        if actual_url != destination.url {
-            return Err(InventoryError::RemoteChanged {
-                expected: destination.url.clone(),
-                actual: actual_url,
-            });
+        let push_url = run_git(
+            &self.root,
+            &["remote", "get-url", "--push", "--all", &destination.name],
+            None,
+            None,
+        )?;
+        if actual_url != destination.url || push_url != destination.url {
+            return Err(InventoryError::RemoteChanged {});
         }
         Ok(())
     }
@@ -416,6 +450,9 @@ impl GitInventory {
 fn normalize_prefix(prefix: &str) -> Result<String, InventoryError> {
     let trimmed = prefix.trim().trim_matches('/');
     if trimmed.is_empty()
+        || !trimmed
+            .split('/')
+            .all(|part| plain(part) && part != "." && !part.eq_ignore_ascii_case(".git"))
         || trimmed.contains("..")
         || trimmed.contains('\\')
         || trimmed.chars().any(char::is_control)
@@ -463,7 +500,7 @@ fn run_git(
         .map_err(|err| InventoryError::Io(err.to_string()))?;
     if !output.status.success() {
         return Err(InventoryError::GitFailed(
-            String::from_utf8_lossy(&output.stderr).trim().to_owned(),
+            "inventory operation failed".into(),
         ));
     }
     String::from_utf8(output.stdout)

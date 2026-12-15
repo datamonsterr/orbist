@@ -1,4 +1,4 @@
-#![allow(clippy::unwrap_used, clippy::panic)]
+#![allow(clippy::unwrap_used, clippy::panic, clippy::too_many_lines)]
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -72,7 +72,9 @@ fn template_layers() {
     let mut template = LayerSpec::default();
     template.settings.insert("editor".into(), "vim".into());
     template.settings.insert("shell".into(), "bash".into());
-    template.permissions.insert("system_install".into(), Permission::Allow);
+    template
+        .permissions
+        .insert("system_install".into(), Permission::Allow);
     template.tools.insert(
         "fmt".into(),
         ToolSpec {
@@ -104,7 +106,9 @@ fn template_layers() {
     let mut project = LayerSpec::default();
     project.settings.insert("editor".into(), "zed".into());
     project.settings.insert("unsafe_mode".into(), "on".into());
-    project.permissions.insert("system_install".into(), Permission::Allow);
+    project
+        .permissions
+        .insert("system_install".into(), Permission::Allow);
     project.tools.insert(
         "forbidden-tool".into(),
         ToolSpec {
@@ -177,36 +181,36 @@ fn template_layers() {
         ));
 
         let pkg = &resolved.tools["pkg-mgr"];
-        match expected_pkg {
-            Some(native) => {
-                assert_eq!(pkg.native_name.as_deref(), Some(native));
-                assert_eq!(pkg.held, None);
-                assert_eq!(
-                    pkg.substitution,
-                    Some(PlatformSubstitution {
-                        logical: "pkg-mgr".into(),
-                        native: native.into(),
-                        os,
-                    })
-                );
-            }
-            None => {
-                assert_eq!(pkg.native_name, None);
-                assert!(matches!(
-                    pkg.held,
-                    Some(HoldReason::UnsupportedPlatform { os: TargetOs::Windows, .. })
-                ));
-                assert!(resolved.held_steps.iter().any(|(name, reason)| {
-                    name == "pkg-mgr"
-                        && matches!(
-                            reason,
-                            HoldReason::UnsupportedPlatform {
-                                os: TargetOs::Windows,
-                                ..
-                            }
-                        )
-                }));
-            }
+        if let Some(native) = expected_pkg {
+            assert_eq!(pkg.native_name.as_deref(), Some(native));
+            assert_eq!(pkg.held, None);
+            assert_eq!(
+                pkg.substitution,
+                Some(PlatformSubstitution {
+                    logical: "pkg-mgr".into(),
+                    native: native.into(),
+                    os,
+                })
+            );
+        } else {
+            assert_eq!(pkg.native_name, None);
+            assert!(matches!(
+                pkg.held,
+                Some(HoldReason::UnsupportedPlatform {
+                    os: TargetOs::Windows,
+                    ..
+                })
+            ));
+            assert!(resolved.held_steps.iter().any(|(name, reason)| {
+                name == "pkg-mgr"
+                    && matches!(
+                        reason,
+                        HoldReason::UnsupportedPlatform {
+                            os: TargetOs::Windows,
+                            ..
+                        }
+                    )
+            }));
         }
     }
 }
@@ -245,7 +249,10 @@ fn isolate_install() {
     assert_eq!(progress.completed, 2);
     assert_eq!(progress.held, 1);
     assert_eq!(session.state, SessionState::Paused);
-    assert!(host.calls.is_empty());
+    assert_eq!(
+        host.calls,
+        [] as [(std::string::String, std::string::String); 0]
+    );
 
     let fmt_path = workspace.path().join(".orbist/tools/fmt-1.2.0");
     let lint_path = workspace.path().join(".orbist/tools/lint-2.0.0");
@@ -449,9 +456,13 @@ fn rollback_owned() {
     );
 
     let mut bad_perm = StubVerifier::passing(base_versions.clone());
-    bad_perm
-        .deny_permission_for
-        .insert(workspace.path().canonicalize().unwrap().join("bin/check.sh"));
+    bad_perm.deny_permission_for.insert(
+        workspace
+            .path()
+            .canonicalize()
+            .unwrap()
+            .join("bin/check.sh"),
+    );
     let r3 = session.verify_readiness(&mut bad_perm, &base_spec);
     assert!(!r3.ready);
     assert_ne!(session.state, SessionState::Ready);
@@ -474,24 +485,18 @@ fn rollback_owned() {
 
     let report = session.rollback().unwrap();
     assert_ne!(session.state, SessionState::Ready);
-    assert!(
-        report.outcomes.iter().any(|o| matches!(
-            o,
-            RollbackOutcome::Conflict { relative_path, .. } if relative_path == Path::new("config.toml")
-        ))
-    );
-    assert!(
-        report.outcomes.iter().any(|o| matches!(
-            o,
-            RollbackOutcome::Reverted { relative_path } if relative_path == Path::new("profile.env")
-        ))
-    );
-    assert!(
-        report.outcomes.iter().any(|o| matches!(
-            o,
-            RollbackOutcome::Reverted { relative_path } if relative_path == Path::new("bin/check.sh")
-        ))
-    );
+    assert!(report.outcomes.iter().any(|o| matches!(
+        o,
+        RollbackOutcome::Conflict { relative_path, .. } if relative_path == Path::new("config.toml")
+    )));
+    assert!(report.outcomes.iter().any(|o| matches!(
+        o,
+        RollbackOutcome::Reverted { relative_path } if relative_path == Path::new("profile.env")
+    )));
+    assert!(report.outcomes.iter().any(|o| matches!(
+        o,
+        RollbackOutcome::Reverted { relative_path } if relative_path == Path::new("bin/check.sh")
+    )));
     assert!(
         report.outcomes.iter().any(|o| matches!(
             o,
@@ -625,7 +630,7 @@ fn fixture_adapter(platform: Platform) -> SimulatedAdapter {
         arch: "x86_64".to_owned(),
         cpu_cores: 8,
         memory_mb: 16384,
-        disk_free_mb: 120000,
+        disk_free_mb: 120_000,
     };
 
     SimulatedAdapter::new(platform, variables, dotfiles, packages, resources)
@@ -807,6 +812,7 @@ fn sanitized_history() -> Test {
 
     let mut variables = BTreeMap::new();
     variables.insert("EDITOR".to_owned(), "nvim".to_owned());
+    variables.insert("VISUAL".to_owned(), "/home/private-user/editor".to_owned());
     variables.insert("OPENAI_API_KEY".to_owned(), planted_direct.to_owned());
     variables.insert("GITHUB_TOKEN".to_owned(), planted_nested.to_owned());
     variables.insert("UNLISTED_CUSTOM".to_owned(), "should-not-appear".to_owned());
@@ -825,10 +831,11 @@ fn sanitized_history() -> Test {
             "[user]\nname = Grace Hopper\n[init]\ndefaultBranch = main\n[url \"https://user:{planted_url_pass}@github.com/\"]\ninsteadOf = git@github.com:\n[credential]\nhelper = store\n"
         ),
     );
+    dotfiles.insert("/home/private-user/script".to_owned(), "bad".to_owned());
     dotfiles.insert(
         "settings.json".to_owned(),
         serde_json::json!({
-            "theme": "quiet",
+            "theme": "quiet","unknown":"opaque-fake-credential","editor":"/home/private-user/bin",
             "nested": {
                 "token": planted_nested,
                 "pem": planted_multiline,
@@ -860,13 +867,8 @@ fn sanitized_history() -> Test {
         disk_free_mb: 64000,
     };
 
-    let mut adapter = SimulatedAdapter::new(
-        Platform::Linux,
-        variables,
-        dotfiles,
-        packages,
-        resources,
-    );
+    let mut adapter =
+        SimulatedAdapter::new(Platform::Linux, variables, dotfiles, packages, resources);
     let mut scanner = MachineScanner::new(device.clone(), vault.clone());
     scanner.set_consent(ScanConsent::new(
         ConsentId::new("consent-sanitize")?,
@@ -898,10 +900,26 @@ fn sanitized_history() -> Test {
             .map(|i| &i.value),
         Some(&SanitizedValue::VaultRef("vault://github/pat".to_owned()))
     );
-    assert!(!view.items.contains_key(&ItemId::new(Scope::Variables, "UNLISTED_CUSTOM")));
-    assert!(!view.items.contains_key(&ItemId::new(Scope::Variables, "CARGO_HOME")));
-    assert!(!view.items.contains_key(&ItemId::new(Scope::Dotfiles, "ambiguous.sh")));
-    assert!(!view.items.contains_key(&ItemId::new(Scope::Dotfiles, ".zsh_history")));
+    assert!(
+        !view
+            .items
+            .contains_key(&ItemId::new(Scope::Variables, "UNLISTED_CUSTOM"))
+    );
+    assert!(
+        !view
+            .items
+            .contains_key(&ItemId::new(Scope::Variables, "CARGO_HOME"))
+    );
+    assert!(
+        !view
+            .items
+            .contains_key(&ItemId::new(Scope::Dotfiles, "ambiguous.sh"))
+    );
+    assert!(
+        !view
+            .items
+            .contains_key(&ItemId::new(Scope::Dotfiles, ".zsh_history"))
+    );
     assert!(view.omitted.iter().any(|entry| entry.key == "ambiguous.sh"));
     assert!(view.omitted.iter().any(|entry| entry.key == ".zsh_history"));
 
@@ -935,6 +953,8 @@ fn sanitized_history() -> Test {
         "canary-hex",
         planted_pct,
         "should-not-appear",
+        "opaque-fake-credential",
+        "private-user",
     ] {
         assert!(
             !corpus.contains(secret),
@@ -992,7 +1012,13 @@ fn preserve_repository() -> Test {
 
     let changed_in_commit = run_git(
         dir.path(),
-        &["diff-tree", "--no-commit-id", "--name-only", "-r", first_commit.as_str()],
+        &[
+            "diff-tree",
+            "--no-commit-id",
+            "--name-only",
+            "-r",
+            first_commit.as_str(),
+        ],
     )?;
     assert_eq!(changed_in_commit, "machines/workstation-1.json");
 
@@ -1083,7 +1109,10 @@ fn push_consent() -> Test {
         repo.push_guarded(&denied_opt_in, &VaultCatalog::default()),
         Err(InventoryError::PushDenied)
     );
-    assert!(run_git(private_gh_remote.path(), &["rev-list", "--all"])?.is_empty());
+    assert_eq!(
+        run_git(private_gh_remote.path(), &["rev-list", "--all"])?,
+        ""
+    );
 
     let approved_opt_in = PushOptIn {
         destination: destination.clone(),
@@ -1092,13 +1121,25 @@ fn push_consent() -> Test {
     };
     run_git(
         local_dir.path(),
+        &["remote", "set-url", "--push", "origin", &switched_url],
+    )?;
+    assert!(matches!(
+        repo.push_guarded(&approved_opt_in, &VaultCatalog::default()),
+        Err(InventoryError::RemoteChanged { .. })
+    ));
+    run_git(
+        local_dir.path(),
+        &["config", "--unset", "remote.origin.pushurl"],
+    )?;
+    run_git(
+        local_dir.path(),
         &["remote", "set-url", "origin", &switched_url],
     )?;
     assert!(matches!(
         repo.push_guarded(&approved_opt_in, &VaultCatalog::default()),
         Err(InventoryError::RemoteChanged { .. })
     ));
-    assert!(run_git(switched_remote.path(), &["rev-list", "--all"])?.is_empty());
+    assert_eq!(run_git(switched_remote.path(), &["rev-list", "--all"])?, "");
     assert_eq!(repo.head_commit()?, Some(head.clone()));
 
     let reauthorized_destination = RemoteDestination {
@@ -1119,10 +1160,7 @@ fn push_consent() -> Test {
         head.as_str()
     );
 
-    run_git(
-        peer_clone.path(),
-        &["clone", &switched_url, "."],
-    )?;
+    run_git(peer_clone.path(), &["clone", &switched_url, "."])?;
     std::fs::write(peer_clone.path().join("other.txt"), "divergent peer\n")?;
     run_git(peer_clone.path(), &["add", "other.txt"])?;
     run_git(peer_clone.path(), &["commit", "-m", "remote divergence"])?;
@@ -1194,7 +1232,7 @@ fn memory_inspect_correct_forget_tombstones() -> Test {
     assert!(!view.items.contains_key(&pkg_id));
     assert!(view.tombstones.contains_key(&pkg_id));
     assert!(view.retention.retained_commits > 0);
-    assert!(!view.retention.explanation.is_empty());
+    assert_ne!(view.retention.explanation, "");
 
     let stale_rescan = scanner.scan_once(&mut adapter)?;
     memory.apply_delta(&stale_rescan)?;
@@ -1213,8 +1251,72 @@ fn memory_inspect_correct_forget_tombstones() -> Test {
     assert!(!peer_memory.inspect().items.contains_key(&pkg_id));
     assert!(peer_memory.inspect().tombstones.contains_key(&pkg_id));
     assert_eq!(
-        peer_memory.inspect().items.get(&editor_id).map(|i| &i.value),
+        peer_memory
+            .inspect()
+            .items
+            .get(&editor_id)
+            .map(|i| &i.value),
         Some(&SanitizedValue::Text("hx".to_owned()))
     );
+    Ok(())
+}
+
+#[test]
+fn native_scoped_files() -> Test {
+    use orbist_engine::inventory::{MachineAdapter, NativeMachine};
+    let root = TempDir::new()?;
+    std::fs::write(
+        root.path().join(".gitconfig"),
+        "[init]\ndefaultBranch = main",
+    )?;
+    let mut source = fixture_adapter(Platform::Linux);
+    let mut native = NativeMachine::new(root.path(), &mut source);
+    let device = DeviceId::new("target")?;
+    let mut scanner = MachineScanner::new(device.clone(), VaultCatalog::default());
+    assert!(scanner.scan_once(&mut native).is_err());
+    scanner.set_consent(ScanConsent::new(
+        ConsentId::new("files")?,
+        device,
+        ScanMode::Once,
+        BTreeSet::from([Scope::Dotfiles]),
+    ));
+    let snapshot = scanner.scan_once(&mut native)?;
+    assert_eq!(snapshot.platform, native.platform());
+    assert!(
+        snapshot
+            .upserted
+            .contains_key(&ItemId::new(Scope::Dotfiles, ".gitconfig"))
+    );
+    assert_eq!(source.total_reads(), 0);
+    Ok(())
+}
+
+#[test]
+fn reject_untrusted_correction() -> Test {
+    let mut memory = InventoryMemory::new(DeviceId::new("work")?);
+    for (id, value) in [
+        (
+            ItemId::new(Scope::Variables, "GITHUB_TOKEN"),
+            SanitizedValue::Text("opaque-value".into()),
+        ),
+        (
+            ItemId::new(Scope::Dotfiles, "settings.json"),
+            SanitizedValue::Fields(BTreeMap::from([(
+                "unknown".into(),
+                SanitizedValue::Text("opaque-value".into()),
+            )])),
+        ),
+        (
+            ItemId::new(Scope::Variables, "EDITOR"),
+            SanitizedValue::Text("C:\\Users\\private-user\\bin".into()),
+        ),
+    ] {
+        assert!(
+            memory
+                .apply_change(InventoryChange::Correct(id, value))
+                .is_err()
+        );
+    }
+    assert!(memory.inspect().items.is_empty());
     Ok(())
 }

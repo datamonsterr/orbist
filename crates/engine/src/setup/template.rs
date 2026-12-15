@@ -150,7 +150,8 @@ fn resolve_settings(
         } else {
             for (source, layer) in layers {
                 if let Some(value) = layer.settings.get(&key)
-                    && let Some((prev_source, prev_value)) = winner.replace((*source, value.clone()))
+                    && let Some((prev_source, prev_value)) =
+                        winner.replace((*source, value.clone()))
                 {
                     overrides.push(OverriddenLayer {
                         source: prev_source,

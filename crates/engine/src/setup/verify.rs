@@ -102,7 +102,9 @@ pub(crate) fn evaluate_readiness(
 
     for relative in &spec.required_paths {
         match ensure_inside_workspace(workspace, relative) {
-            Ok(path) if fs::symlink_metadata(&path).is_ok_and(|meta| !meta.file_type().is_symlink()) => {}
+            Ok(path)
+                if fs::symlink_metadata(&path).is_ok_and(|meta| !meta.file_type().is_symlink()) => {
+            }
             _ => failures.push(ReadinessFailure::MissingOrEscapingPath(relative.clone())),
         }
     }

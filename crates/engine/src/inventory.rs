@@ -1,3 +1,5 @@
+mod native;
+pub use native::NativeMachine;
 pub mod git;
 pub mod sanitize;
 pub mod scanner;
@@ -35,8 +37,8 @@ pub enum InventoryError {
     DestinationNotPrivate,
     #[error("push was not approved")]
     PushDenied,
-    #[error("remote URL changed from {expected} to {actual}; reauthorization required")]
-    RemoteChanged { expected: String, actual: String },
+    #[error("remote URL changed; reauthorization required")]
+    RemoteChanged {},
     #[error("outgoing history changed since review; re-review required")]
     ReviewRequired,
     #[error("outgoing history contains unrelated commits: {0:?}")]
@@ -138,12 +140,7 @@ pub struct ScanConsent {
 
 impl ScanConsent {
     #[must_use]
-    pub fn new(
-        id: ConsentId,
-        device: DeviceId,
-        mode: ScanMode,
-        scopes: BTreeSet<Scope>,
-    ) -> Self {
+    pub fn new(id: ConsentId, device: DeviceId, mode: ScanMode, scopes: BTreeSet<Scope>) -> Self {
         let active = mode != ScanMode::Off && !scopes.is_empty();
         Self {
             id,
@@ -286,7 +283,7 @@ impl InventoryMemory {
 
     pub fn apply_delta(&mut self, delta: &InventoryDelta) -> Result<(), InventoryError> {
         for (id, value) in &delta.upserted {
-            sanitize_value_checked(value, &VaultCatalog::default())?;
+            sanitize::validate_item(id, value, &VaultCatalog::default())?;
             if self.tombstones.contains_key(id) {
                 continue;
             }
@@ -334,14 +331,14 @@ impl InventoryMemory {
             }
         }
 
-        self.omitted = delta.omitted.clone();
+        self.omitted.clone_from(&delta.omitted);
         Ok(())
     }
 
     pub fn apply_change(&mut self, change: InventoryChange) -> Result<(), InventoryError> {
         match change {
             InventoryChange::Correct(id, value) => {
-                sanitize_value_checked(&value, &VaultCatalog::default())?;
+                sanitize::validate_item(&id, &value, &VaultCatalog::default())?;
                 let rev = self.bump_revision();
                 let platform = self
                     .items
@@ -377,14 +374,19 @@ impl InventoryMemory {
         }
     }
 
-    pub fn merge_remote(&mut self, remote_items: &[InventoryItem], remote_tombstones: &[Tombstone]) {
+    pub fn merge_remote(
+        &mut self,
+        remote_items: &[InventoryItem],
+        remote_tombstones: &[Tombstone],
+    ) {
         for tombstone in remote_tombstones {
             let replace_tombstone = self
                 .tombstones
                 .get(&tombstone.id)
                 .is_none_or(|local| tombstone.revision >= local.revision);
             if replace_tombstone {
-                self.tombstones.insert(tombstone.id.clone(), tombstone.clone());
+                self.tombstones
+                    .insert(tombstone.id.clone(), tombstone.clone());
             }
             if let Some(local_item) = self.items.get(&tombstone.id)
                 && tombstone.revision >= local_item.revision
@@ -395,6 +397,15 @@ impl InventoryMemory {
         }
 
         for remote_item in remote_items {
+            if sanitize::validate_item(
+                &remote_item.id,
+                &remote_item.value,
+                &VaultCatalog::default(),
+            )
+            .is_err()
+            {
+                continue;
+            }
             if let Some(tombstone) = self.tombstones.get(&remote_item.id)
                 && tombstone.revision >= remote_item.revision
             {
@@ -409,7 +420,9 @@ impl InventoryMemory {
                 self.items
                     .insert(remote_item.id.clone(), remote_item.clone());
             }
-            self.next_revision = self.next_revision.max(remote_item.revision.saturating_add(1));
+            self.next_revision = self
+                .next_revision
+                .max(remote_item.revision.saturating_add(1));
         }
     }
 

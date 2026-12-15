@@ -389,6 +389,7 @@ pub struct Power {
     pub hours: Option<(u8, u8)>,
 }
 
+#[derive(Clone, Copy)]
 pub struct PowerCommand {
     pub attempt: Attempt,
     pub revision: u64,

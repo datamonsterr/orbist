@@ -48,7 +48,18 @@ pub enum Confirmation {
 pub struct Store {
     database: Database,
     migrations: &'static [Migration],
-    _lease: File,
+    _lease: Lease,
+}
+
+#[derive(Debug)]
+struct Lease(File);
+
+impl Drop for Lease {
+    fn drop(&mut self) {
+        if let Err(error) = self.0.unlock() {
+            eprintln!("cannot release the store: {error}");
+        }
+    }
 }
 
 impl Store {
@@ -135,14 +146,14 @@ fn sibling(path: &Path, suffix: &str) -> PathBuf {
     PathBuf::from(name)
 }
 
-fn acquire(path: &Path) -> Result<File, StoreError> {
+fn acquire(path: &Path) -> Result<Lease, StoreError> {
     let file = File::options()
         .create(true)
         .truncate(false)
         .write(true)
         .open(path)?;
     match file.try_lock() {
-        Ok(()) => Ok(file),
+        Ok(()) => Ok(Lease(file)),
         Err(TryLockError::WouldBlock) => Err(StoreError::Locked),
         Err(TryLockError::Error(error)) => Err(error.into()),
     }
@@ -152,5 +163,22 @@ fn remove_if_present(path: &Path) -> Result<(), StoreError> {
     match fs::remove_file(path) {
         Err(error) if error.kind() != io::ErrorKind::NotFound => Err(error.into()),
         _ => Ok(()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_closed_store_reopens_while_a_spawning_child_still_holds_its_descriptor() {
+        let folder = tempfile::tempdir().unwrap();
+        let path = folder.path().join("orbist.redb");
+        let store = Store::open(&path).unwrap();
+        let Store { _lease: held, .. } = &store;
+        let inherited = held.0.try_clone().unwrap();
+        drop(store);
+        Store::open(&path).unwrap();
+        drop(inherited);
     }
 }

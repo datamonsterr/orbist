@@ -5,122 +5,277 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import tarfile
 import tempfile
 import unittest
+import zipfile
 
-INSTALLER = Path(__file__).resolve().parent.parent / "packaging/install/install.sh"
-SYSTEMS = {"Linux": "linux", "Darwin": "macos"}
+WINDOWS = os.name == "nt"
+NAME = "orbist.exe" if WINDOWS else "orbist"
+INSTALLER = Path(__file__).resolve().parents[1] / "packaging/install" / (
+    "install.ps1" if WINDOWS else "install.sh"
+)
+SYSTEMS = {"Linux": "linux", "Darwin": "macos", "Windows": "windows"}
 MACHINES = {"x86_64": "x86_64", "amd64": "x86_64", "aarch64": "arm64", "arm64": "arm64"}
+POWERSHELL = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass"]
 
 
 def archive(path, entries):
-    with tarfile.open(path, "w:gz") as made:
-        for name, body in entries:
-            info = tarfile.TarInfo(name)
-            info.size = len(body)
-            made.addfile(info, io.BytesIO(body))
+    if WINDOWS:
+        with zipfile.ZipFile(path, "w") as made:
+            for name, body in entries:
+                made.writestr(name, body)
+    else:
+        with tarfile.open(path, "w:gz") as made:
+            for name, body in entries:
+                info = tarfile.TarInfo(name)
+                info.size = len(body)
+                made.addfile(info, io.BytesIO(body))
 
 
-@unittest.skipUnless(platform.system() in SYSTEMS, "shell installer")
-class InstallTest(unittest.TestCase):
+class Installer(unittest.TestCase):
     def setUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
-        self.root = Path(folder.name)
-        self.prefix = self.root / "prefix"
-        self.target = self.prefix / "bin/orbist"
+        self.root = Path(folder.name).resolve()
+        self.prefix = self.root / "selected prefix"
+        self.target = self.prefix / "bin" / NAME
+        self.env = dict(os.environ, HOME=str(self.root), LOCALAPPDATA=str(self.root))
+        self.env.pop("ORBIST_MANIFEST_URL", None)
 
-    def release(self, entries=(("orbist", b"new build"),), digest=None, version="v1.2.3"):
-        artifact = self.root / "orbist.tar.gz"
-        archive(artifact, entries)
-        manifest = self.root / "update-manifest.json"
-        manifest.write_text(json.dumps({
+    def release(self, body=b"new build", version="v1.2.3", channel="stable", extra=(), name=NAME):
+        self.artifact = self.root / ("orbist.zip" if WINDOWS else "orbist.tar.gz")
+        archive(self.artifact, [(name, body), *extra])
+        cpu = os.environ.get("PROCESSOR_ARCHITEW6432") or platform.machine()
+        return {
             "schemaVersion": 1,
-            "channel": "stable",
+            "channel": channel,
             "version": version,
             "artifacts": [{
                 "os": SYSTEMS[platform.system()],
-                "arch": MACHINES[platform.machine().lower()],
-                "url": artifact.as_uri(),
-                "sha256": digest or hashlib.sha256(artifact.read_bytes()).hexdigest(),
+                "arch": MACHINES[cpu.lower()],
+                "url": self.artifact.as_uri(),
+                "sha256": hashlib.sha256(self.artifact.read_bytes()).hexdigest(),
             }],
-        }))
-        return manifest.as_uri()
+        }
 
-    def install(self, manifest, *arguments):
+    def manifest(self, data, path="trusted.json"):
+        file = self.root / path
+        file.parent.mkdir(parents=True, exist_ok=True)
+        file.write_text(json.dumps(data))
+        return file.as_uri()
+
+    def command(self, *args, manifest=None, default=False):
+        if not default:
+            args = ("--prefix", str(self.prefix), *args)
+        env = self.env.copy()
+        if manifest:
+            env["ORBIST_MANIFEST_URL"] = manifest
+        if WINDOWS:
+            options = ["-" + a[2:].replace("-", "") if a.startswith("--") else a for a in args]
+            cmd = [*POWERSHELL, "-File", INSTALLER, *options]
+        else:
+            cmd = [shutil.which("sh"), INSTALLER, *args]
+        return dict(args=cmd, env=env, cwd=self.root, start_new_session=not WINDOWS)
+
+    def install(self, *args, **kwargs):
         return subprocess.run(
-            ["sh", str(INSTALLER), "--prefix", str(self.prefix), *arguments],
-            env={**os.environ, "ORBIST_MANIFEST_URL": manifest},
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            start_new_session=True,
-            timeout=60,
+            **self.command(*args, **kwargs), stdin=subprocess.DEVNULL,
+            capture_output=True, text=True, timeout=60,
         )
 
-    def working_copy(self):
+    def installed(self, result, body=b"new build", target=None):
+        self.assertEqual(result.returncode, 0, result)
+        target = target or self.target
+        self.assertEqual(target.read_bytes(), body)
+        self.assertEqual(list(target.parent.iterdir()), [target])
+
+
+class CleanHost(Installer):
+    def test_consent(self):
+        manifest = self.manifest(self.release())
+        dry = self.install("--dry-run", "--headless", manifest=manifest)
+        self.assertEqual(dry.returncode, 0, dry)
+        self.assertIn("Dry run", dry.stdout)
+        self.assertFalse(self.prefix.exists())
+        command = self.command(manifest=manifest)
+        if WINDOWS:
+            declined = subprocess.run(**command, input="n\n", capture_output=True, text=True, timeout=60)
+        else:
+            import pty
+            master, slave = pty.openpty()
+            self.addCleanup(os.close, master)
+            self.addCleanup(os.close, slave)
+            os.write(master, b"n\n")
+            declined = subprocess.run(**command, stdin=slave, capture_output=True, text=True, timeout=60)
+        self.assertNotEqual(declined.returncode, 0, declined)
+        self.assertIn("Cancelled", declined.stderr)
+        self.assertFalse(self.prefix.exists())
+
+    def test_one_line_install(self):
+        env = dict(self.env, ORBIST_MANIFEST_URL=self.manifest(self.release()))
+        if WINDOWS:
+            env["INSTALLER"] = str(INSTALLER)
+            command = [*POWERSHELL, "-Command", "Get-Content -Raw -LiteralPath $env:INSTALLER | iex"]
+            result = subprocess.run(command, env=env, input="yes\n", capture_output=True, text=True, timeout=60)
+            self.installed(result, target=self.root / "Orbist/bin/orbist.exe")
+        else:
+            script = subprocess.check_output(["curl", "-fsSL", INSTALLER.as_uri()], timeout=10)
+            for mode in [[], ["--headless"]]:
+                result = subprocess.run(
+                    ["sh", "-s", "--", "--yes", *mode], env=env, input=script.decode(),
+                    capture_output=True, text=True, timeout=60, start_new_session=True,
+                )
+                self.installed(result, target=self.root / ".local/bin/orbist")
+                self.assertEqual("--headless" in result.stdout, bool(mode))
+            refused = subprocess.run(
+                ["sh"], env=env, input=script.decode(), capture_output=True, text=True,
+                timeout=60, start_new_session=True,
+            )
+            self.assertNotEqual(refused.returncode, 0, refused)
+            self.assertIn("--yes", refused.stderr)
+
+    def test_missing_prerequisite(self):
+        if WINDOWS:
+            self.env["PROCESSOR_ARCHITECTURE"] = "x86"
+            self.env.pop("PROCESSOR_ARCHITEW6432", None)
+            expected = "Requires Windows"
+        else:
+            (self.root / "uname").symlink_to(shutil.which("uname"))
+            self.env["PATH"] = str(self.root)
+            expected = "Install Python 3"
+        result = self.install("--yes", manifest=self.manifest(self.release()))
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertIn(expected, result.stderr)
+        self.assertFalse(self.prefix.exists())
+
+    def test_default_and_selected_prefix(self):
+        if WINDOWS:
+            body = (Path(os.environ["SystemRoot"]) / "System32/hostname.exe").read_bytes()
+        else:
+            body = b"#!/bin/sh\necho orbist\n"
+        manifest = self.manifest(self.release(body))
+        default = self.root / ("Orbist" if WINDOWS else ".local") / "bin" / NAME
+        desktop = self.install("--yes", manifest=manifest, default=True)
+        self.installed(desktop, body, default)
+        self.assertNotIn("--headless", desktop.stdout)
+        headless = self.install("--yes", "--headless", manifest=manifest)
+        self.installed(headless, body)
+        for result, target in [(desktop, default), (headless, self.target)]:
+            self.assertIn("PATH", result.stdout)
+            self.assertIn(str(target.parent), result.stdout)
+            env = dict(self.env, PATH=str(target.parent))
+            subprocess.run(["cmd.exe", "/c", "orbist"] if WINDOWS else ["orbist"],
+                           env=env, cwd=self.root, check=True, capture_output=True, timeout=10)
+        self.assertIn(f"'{self.target}' --headless", headless.stdout)
+        self.assertIn("pair separately", headless.stdout.lower())
+        if platform.system() == "Linux":
+            self.assertIn(f"systemd-run --user --unit=orbist '{self.target}' --headless", headless.stdout)
+            self.assertIn("systemctl --user status orbist.service", headless.stdout)
+
+
+class Resolution(Installer):
+    def test_release_routes(self):
+        root = self.root.as_uri() + "/releases/"
+        dry = self.install("--dry-run")
+        self.assertEqual(dry.returncode, 0, dry)
+        self.assertIn("https://github.com/datamonsterr/orbist/releases/latest/download/update-manifest.json", dry.stdout)
+        mirror = os.environ.get("ORBIST_INSTALLER_MIRROR")
+        for version, channel in [("", "stable"), ("v1.2.3", "stable"), ("v1.3.0-alpha.1", "alpha")]:
+            route = f"download/{version}" if version else "latest/download"
+            path = f"{route}/update-manifest.json"
+            options = ["--channel", channel]
+            if version:
+                options += ["--version", version]
+            data = self.release(route.encode(), version or "v2.0.0", channel)
+            data["artifacts"].insert(0, {"os": "other", "arch": "other"})
+            url = self.manifest(data, "releases/" + path)
+            result = self.install("--yes", "--base-url", root, *options)
+            self.installed(result, route.encode())
+            self.assertIn("Manifest: " + url, result.stdout)
+            if mirror:
+                self.assertTrue(mirror.startswith("https://"))
+                self.target.unlink()
+                live = self.install("--yes", "--base-url", mirror, *options)
+                self.assertEqual(live.returncode, 0, live)
+                self.assertIn(f"Manifest: {mirror.rstrip('/')}/{path}", live.stdout)
+                self.assertGreater(self.target.stat().st_size, 0)
+
+    def test_exact_override_and_refusals(self):
+        data = self.release()
+        result = self.install("--yes", "--base-url", self.root.as_uri(), manifest=self.manifest(data))
+        self.installed(result)
+        self.target.unlink()
+        for artifacts, args, reason in [
+            ([], [], "exactly one matching artifact"),
+            ([dict(data["artifacts"][0], arch="other")], [], "exactly one matching artifact"),
+            (data["artifacts"], ["--version", "v1.2.4"], "schema, channel or version"),
+            (data["artifacts"], ["--channel", "alpha", "--version", "v1.2.3"], "schema, channel or version"),
+        ]:
+            result = self.install("--yes", *args, manifest=self.manifest(dict(data, artifacts=artifacts)))
+            self.assertNotEqual(result.returncode, 0, result)
+            self.assertIn(reason, result.stderr)
+            self.assertFalse(self.target.exists())
+
+
+class Replacement(Installer):
+    def setUp(self):
+        super().setUp()
         self.target.parent.mkdir(parents=True)
         self.target.write_bytes(b"old build")
 
     def assert_kept(self, result):
-        self.assertNotEqual(result.returncode, 0, result.stdout)
+        self.assertNotEqual(result.returncode, 0, result)
         self.assertEqual(self.target.read_bytes(), b"old build")
-        self.assertEqual(os.listdir(self.target.parent), ["orbist"])
+        self.assertEqual(list(self.target.parent.iterdir()), [self.target])
 
-    def test_dry_run_and_missing_consent_leave_disk_intact(self):
-        manifest = self.release()
-        self.assertEqual(self.install(manifest, "--dry-run").returncode, 0)
-        self.assertNotEqual(self.install(manifest).returncode, 0)
-        self.assertFalse(self.prefix.exists())
+    def test_checksum_precedes_extraction(self):
+        for size in [None, 20]:
+            manifest = self.manifest(self.release())
+            content = self.artifact.read_bytes()
+            self.artifact.write_bytes(content[:size] if size else content + b"tampered")
+            result = self.install("--yes", manifest=manifest)
+            self.assert_kept(result)
+            self.assertIn("SHA256 mismatch", result.stderr)
 
-    def test_consented_install_places_one_executable(self):
-        result = self.install(self.release(), "--yes")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(self.target.read_bytes(), b"new build")
-        self.assertTrue(os.access(self.target, os.X_OK))
+    def test_archive_entries(self):
+        for name, extra in [(NAME, [("extra", b"no")]), (NAME, [("../escaped", b"no")]),
+                            (NAME, [("other/" + NAME, b"two")]), ("../" + NAME, [])]:
+            with self.subTest(name=name, extra=extra):
+                manifest = self.manifest(self.release(name=name, extra=extra))
+                self.assert_kept(self.install("--yes", manifest=manifest))
+                self.assertFalse(list(self.root.rglob("escaped")))
+                self.assertEqual(list(self.root.rglob(NAME)), [self.target])
 
-    def test_tampered_digest_and_truncated_download_keep_the_working_copy(self):
-        self.working_copy()
-        self.assert_kept(self.install(self.release(digest="0" * 64), "--yes"))
-        manifest = self.release()
-        artifact = self.root / "orbist.tar.gz"
-        artifact.write_bytes(artifact.read_bytes()[:20])
-        self.assert_kept(self.install(manifest, "--yes"))
+    def test_interrupted_replacement(self):
+        manifest = self.manifest(self.release())
+        if WINDOWS:
+            with self.target.open("rb"):
+                result = self.install("--yes", manifest=manifest)
+            self.assertIn("Replace", result.stderr)
+        else:
+            interrupt = self.root / "mv"
+            interrupt.write_text('#!/bin/sh\ntouch interrupted\nkill -TERM "$PPID"\nexit 1\n')
+            interrupt.chmod(0o755)
+            self.env["PATH"] = str(self.root) + os.pathsep + self.env["PATH"]
+            result = self.install("--yes", manifest=manifest)
+            self.assertTrue((self.root / "interrupted").exists())
+        self.assert_kept(result)
 
-    def test_escaping_entries_write_nothing_outside(self):
-        result = self.install(
-            self.release(entries=(("../escaped", b"no"), ("orbist", b"new build"))), "--yes"
-        )
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(os.listdir(self.target.parent), ["orbist"])
-        self.assertEqual(list(self.root.rglob("escaped")), [])
-
-    def test_two_named_executables_are_refused(self):
-        self.working_copy()
-        self.assert_kept(self.install(
-            self.release(entries=(("orbist", b"one"), ("other/orbist", b"two"))), "--yes"
-        ))
-
-    def test_a_pinned_version_must_match_the_manifest(self):
-        self.working_copy()
-        self.assert_kept(self.install(self.release(), "--yes", "--version", "v1.2.4"))
-
-    def test_racing_installers_leave_one_complete_binary(self):
-        manifest = self.release(entries=(("orbist", b"new build" * 100_000),))
-        command = ["sh", str(INSTALLER), "--prefix", str(self.prefix), "--yes"]
-        racers = [
-            subprocess.Popen(
-                command,
-                env={**os.environ, "ORBIST_MANIFEST_URL": manifest},
-                stdout=subprocess.DEVNULL,
-            )
-            for _ in range(3)
-        ]
+    def test_racing_installers(self):
+        bodies = [bytes([i]) * 1_000_000 for i in range(1, 4)]
+        commands = []
+        for i, body in enumerate(bodies):
+            data = self.release(body)
+            path = self.artifact.rename(self.root / f"archive-{i}")
+            data["artifacts"][0]["url"] = path.as_uri()
+            commands.append(self.command("--yes", manifest=self.manifest(data, f"{i}.json")))
+        racers = [subprocess.Popen(**command, stdout=subprocess.DEVNULL) for command in commands]
         self.assertEqual([racer.wait(timeout=60) for racer in racers], [0, 0, 0])
-        self.assertEqual(self.target.read_bytes(), b"new build" * 100_000)
-        self.assertEqual(os.listdir(self.target.parent), ["orbist"])
+        self.assertTrue(self.target.read_bytes() in bodies)
+        self.assertEqual(list(self.target.parent.iterdir()), [self.target])
 
 
 if __name__ == "__main__":

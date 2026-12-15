@@ -90,8 +90,8 @@ try {
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     $zip = [IO.Compression.ZipFile]::OpenRead($archive)
     try {
-        $entries = @($zip.Entries | Where-Object { $_.Name -eq 'orbist.exe' })
-        if ($entries.Count -ne 1 -or !$entries[0].Length) { throw 'Expected one nonempty orbist.exe' }
+        $entries = $zip.Entries
+        if ($entries.Count -ne 1 -or $entries[0].FullName -cne 'orbist.exe' -or !$entries[0].Length) { throw 'Expected one nonempty orbist.exe' }
         $dir = [IO.Directory]::CreateDirectory($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($bin))
         $stage = Join-Path $dir.FullName ([IO.Path]::GetRandomFileName())
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $stage)
@@ -105,7 +105,8 @@ try {
         [IO.File]::Move($stage, $target)
     }
     Write-Output "Installed $target"
-    if ($Headless) { Write-Output "Run & '$($target.Replace("'", "''"))' --headless" }
+    Write-Output "Add $($dir.FullName) to PATH to run orbist from your shell."
+    if ($Headless) { Write-Output "Run & '$($target.Replace("'", "''"))' --headless" "Pair separately after startup." }
 } finally {
     [Net.ServicePointManager]::SecurityProtocol = $protocol
     if ($stage) { [IO.File]::Delete($stage) }

@@ -1,6 +1,7 @@
 use orbist_fleet::Coordinator;
 use orbist_headless::access::Invite;
 use orbist_protocol::{NodeKey, PeerIdentity, Role, TailnetId, Timestamp};
+use orbist_store::{Scope, Store};
 
 fn peer(name: &str) -> PeerIdentity {
     PeerIdentity {
@@ -12,7 +13,12 @@ fn peer(name: &str) -> PeerIdentity {
 
 #[test]
 fn scoped_invite() -> anyhow::Result<()> {
-    let mut home = Coordinator::new(peer("home"), ([127, 0, 0, 1], 0).into());
+    let tmp = tempfile::tempdir()?;
+    let mut home = Coordinator::restore(
+        peer("home"),
+        ([127, 0, 0, 1], 0).into(),
+        Store::open(&tmp.path().join("home"))?,
+    )?;
     let target = peer("worker");
     let issue = |home: &Coordinator| Invite::new(home, target.clone(), Role::Worker, Timestamp(10));
     let first = issue(&home)?;
@@ -57,6 +63,7 @@ fn scoped_invite() -> anyhow::Result<()> {
         );
     }
     assert!(home.confirms(&target).is_err());
+    assert!(home.records(Scope::Credentials)?.is_empty());
     let pending = issue(&home)?;
     let phrase = pending.phrase();
     let offer = pending.confirm(
@@ -67,6 +74,7 @@ fn scoped_invite() -> anyhow::Result<()> {
         true,
         Timestamp(9),
     )?;
+    assert_eq!(home.records(Scope::Credentials)?.len(), 1);
     assert_eq!(offer.device_name, target.device_name);
     assert_eq!(offer.role, Role::Worker);
     assert_eq!(offer.expires_at, Timestamp(10));

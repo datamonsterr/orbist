@@ -1,6 +1,8 @@
 use aws_lc_rs::signature::{Ed25519KeyPair, KeyPair};
-use orbist_engine::execution::{lease, login};
-use orbist_headless::access::{Flow, RemoteLogin};
+use orbist_engine::execution::{begin_refresh, finish_refresh, import_login, lease, login};
+use orbist_headless::access::{
+    Delegation, Flow, Outcome, Placement, RemoteLogin, current, reconcile, revoke, transfer,
+};
 use orbist_store::Store;
 
 #[test]
@@ -56,11 +58,6 @@ fn trusted_login() -> anyhow::Result<()> {
     Ok(())
 }
 
-use orbist_engine::execution::{begin_refresh, finish_refresh, import_login};
-use orbist_headless::access::{
-    Delegation, Outcome, Placement, current, reconcile, revoke, transfer,
-};
-
 #[test]
 fn delegated_access() -> anyhow::Result<()> {
     let tmp = tempfile::tempdir()?;
@@ -82,9 +79,12 @@ fn delegated_access() -> anyhow::Result<()> {
     );
     revoke(&mut db, &holder, "worker")?;
     drop(db);
-    let db = Store::open(&path)?;
+    let mut db = Store::open(&path)?;
     assert!(grant.authorize(&db, "worker", "task:read", 7).is_err());
     assert!(current(&db, &holder).is_err());
+    let rotated = reconcile(&mut db, "alice", holder.epoch + 1, "home")?;
+    assert!(Delegation::issue(&db, &rotated, "worker", "task:read", 5, 12, 8).is_err());
+    assert!(grant.authorize(&db, "worker", "task:read", 7).is_err());
     Ok(())
 }
 
@@ -106,8 +106,9 @@ fn single_holder() -> anyhow::Result<()> {
     drop(db);
     let mut db = Store::open(&path)?;
     assert!(current(&db, &kept).is_err());
-    assert!(reconcile(&mut db, "alice", "other").is_err());
-    let moved = reconcile(&mut db, "alice", "worker")?;
+    assert!(reconcile(&mut db, "alice", kept.epoch + 1, "other").is_err());
+    assert!(reconcile(&mut db, "alice", kept.epoch, "worker").is_err());
+    let moved = reconcile(&mut db, "alice", kept.epoch + 1, "worker")?;
     assert!(moved.epoch > kept.epoch);
     current(&db, &moved)?;
     assert!(transfer(&mut db, &kept, "other", unreachable).is_err());

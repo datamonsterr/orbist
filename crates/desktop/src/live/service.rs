@@ -109,6 +109,10 @@ fn spawn(
     Ok(id)
 }
 
+fn node_label<'a>(node: &[&'a str]) -> &'a str {
+    node.get(1).copied().unwrap_or("default")
+}
+
 pub fn launch(
     program: &Path,
     prefix: &[&str],
@@ -119,9 +123,11 @@ pub fn launch(
     fs::create_dir_all(folder).with_context(|| format!("cannot create {}", folder.display()))?;
     let marker = folder.join(FALLBACK);
     if link::answers(folder) {
+        let fallback = fs::read_to_string(marker).ok();
+        orbist_trace::event!("service.already_running", "fallback": fallback.is_some());
         return Ok(Launched {
             started: None,
-            fallback: fs::read_to_string(marker).ok(),
+            fallback,
         });
     }
     adopt(folder).context("cannot carry the saved data over")?;
@@ -130,6 +136,12 @@ pub fn launch(
         match spawn(program, prefix, folder, node, extra) {
             Ok(id) => {
                 let fallback = failure.map(|error| format!("{error:#}"));
+                orbist_trace::event!(
+                    "service.started",
+                    "pid": id,
+                    "node": node_label(node),
+                    "fallback": fallback.is_some()
+                );
                 let kept = match &fallback {
                     Some(reason) => fs::write(&marker, reason),
                     None => fs::remove_file(&marker),
@@ -145,6 +157,11 @@ pub fn launch(
                 });
             }
             Err(error) => {
+                orbist_trace::event!(
+                    "service.start_failed",
+                    "node": node_label(node),
+                    "error": format!("{error:#}")
+                );
                 eprintln!("Cannot start the service: {error:#}");
                 failure.get_or_insert(error);
             }
@@ -160,6 +177,7 @@ pub fn find_or_start(folder: &Path) -> anyhow::Result<Found> {
 
 pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found> {
     if orbist_headless::joined_home(folder) {
+        orbist_trace::event!("service.launch", "mode": "remote");
         link::stop(&folder.join(link::SOCKET));
         launch(program, &["--headless", "remote"], folder, &[&[]], &[])?;
         return Ok(Found {
@@ -174,6 +192,7 @@ pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found
         && let Some(installed) = installed_state()
         && link::answers(&installed)
     {
+        orbist_trace::event!("service.attached", "mode": "installed");
         return Ok(Found {
             directory: installed,
             fallback: None,
@@ -181,6 +200,7 @@ pub fn find_or_start_with(program: &Path, folder: &Path) -> anyhow::Result<Found
         });
     }
     let embedded = folder.join("tailscale.json").exists() || env::var_os("TS_AUTH_KEY").is_some();
+    orbist_trace::event!("service.launch", "mode": "coordinator", "embedded": embedded);
     let launched = launch(
         program,
         &["--headless", "coordinator"],

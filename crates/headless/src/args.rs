@@ -12,6 +12,8 @@ use crate::remote::Ssh;
 #[derive(Parser)]
 #[command(name = "orbist-headless", version)]
 pub(crate) struct Cli {
+    #[arg(long, help = "Write a local debug trace to ~/.orbist/traces")]
+    pub debug: bool,
     #[command(subcommand)]
     pub command: Command,
 }

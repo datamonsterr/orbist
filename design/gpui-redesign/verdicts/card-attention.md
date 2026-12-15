@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 86
 Majors: 0
-Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
+Desktop tree: `5a008be4e549822b8b88b79a8f856252461ee86f`
 
 1. Whole card, Crd-Attention out of allowance: lava Attention chip, Claude tile, Allowance bars (Claude lava 100% resets in 2h 10m, Codex ice 38% has room), reply row, Open settings (Ctrl+,) and Make Codex active on Enter. Matches board and design.md Attention (one figure, fix on Enter). Severity: none.
 2. Figure sits inside a framed Allowance box with a heading; board draws bare rows with agent marks and no frame. Severity: minor.

@@ -3,7 +3,7 @@
 Verdict: pass
 Score: 88
 Majors: 0
-Desktop tree: `33fb17eb114d9c6e8cd82251395b2070e039d0be`
+Desktop tree: `5a008be4e549822b8b88b79a8f856252461ee86f`
 
 1. View chips: Board, Backlog, Done 7d, By tag are separate chips, not one segmented pill as on the board. Severity: minor.
 2. Header: project chips (All, Global 0, Orbist 5, Fieldnotes 3), tag row, Find with slash keycap and close are present; counts are sample data. Severity: none.

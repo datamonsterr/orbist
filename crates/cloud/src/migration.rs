@@ -62,6 +62,14 @@ impl Default for Access {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WriteReceipt {
+    pub workspace: Id,
+    pub operation: Id,
+    pub epoch: u64,
+    pub digest: [u8; 32],
+}
+
 #[derive(Serialize, Deserialize)]
 struct Move {
     plan: MovePlan,
@@ -84,6 +92,8 @@ struct State {
     verified: Vec<Id>,
     #[serde(default)]
     pins: Vec<Id>,
+    #[serde(default)]
+    receipts: Vec<WriteReceipt>,
 }
 fn head(log: &[Chunk]) -> Head {
     let mut h = Sha256::new();
@@ -98,6 +108,35 @@ fn head(log: &[Chunk]) -> Head {
     }
 }
 impl State {
+    fn bind(&mut self, operation: Id, epoch: u64, bytes: &[u8]) -> Result<(), Reason> {
+        let receipt = WriteReceipt {
+            workspace: self.workspace,
+            operation,
+            epoch,
+            digest: Sha256::digest(bytes).into(),
+        };
+        match self.receipts.iter().find(|r| r.operation == operation) {
+            Some(prior)
+                if prior.workspace == receipt.workspace
+                    && prior.digest == receipt.digest
+                    && prior.epoch <= epoch =>
+            {
+                Ok(())
+            }
+            Some(_) => Err(Reason::Conflict),
+            None => {
+                self.receipts.push(receipt);
+                Ok(())
+            }
+        }
+    }
+    fn epoch_for(&self, p: &MovePlan) -> bool {
+        self.epoch == p.epoch
+            || (p.epoch.checked_add(1) == Some(self.epoch)
+                && self.journal.as_ref().is_some_and(|j| {
+                    j.plan == *p && matches!(j.phase, Phase::Fenced | Phase::Active)
+                }))
+    }
     fn append(&mut self, id: Id, bytes: &[u8], buffer: bool) -> Result<(), Reason> {
         check(bytes)?;
         if let Some(c) = self
@@ -123,6 +162,29 @@ impl State {
         });
         Ok(())
     }
+    fn activate(
+        &mut self,
+        verified: &[Id],
+        buffer: &mut Vec<Chunk>,
+        receipts: &[WriteReceipt],
+        p: &MovePlan,
+    ) -> Result<(), Reason> {
+        self.epoch = p.epoch.checked_add(1).ok_or(Reason::Stale)?;
+        self.log = self.staging.take().ok_or(Reason::Corrupt)?.1;
+        self.verified = verified.to_vec();
+        self.log.append(buffer);
+        self.receipts = receipts
+            .iter()
+            .filter(|r| r.workspace == self.workspace)
+            .copied()
+            .collect();
+        self.writable = true;
+        self.activated = Some(*p);
+        if let Some(old) = self.journal.take() {
+            self.retired.push(old.plan.id);
+        }
+        Ok(())
+    }
     fn can_move(&self) -> bool {
         self.writable
             && self
@@ -136,7 +198,7 @@ impl State {
             || p.from == p.to
             || self.workspace != p.workspace
             || target.workspace != p.workspace
-            || self.epoch != p.epoch
+            || !self.epoch_for(p)
             || self.retired.contains(&p.id)
         {
             return Err(Reason::Stale);
@@ -144,7 +206,7 @@ impl State {
         Ok(())
     }
     fn preflight(&mut self, t: &Self, p: &MovePlan, access: &Access) -> Result<(), Reason> {
-        if t.writable || t.epoch >= p.epoch || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
+        if t.writable || t.epoch > p.epoch || t.staging.as_ref().is_some_and(|(plan, _)| plan != p)
         {
             return Err(Reason::Locked);
         }
@@ -215,6 +277,7 @@ impl Store {
                 retired: vec![],
                 verified: vec![],
                 pins: vec![],
+                receipts: vec![],
             },
         )?;
         tx.commit()?;
@@ -269,8 +332,19 @@ impl Store {
             if !s.writable || epoch != s.epoch {
                 return Err(Reason::Stale);
             }
+            s.bind(id, epoch, sealed)?;
             s.append(id, sealed, false)
         })
+    }
+    pub fn epoch(&self) -> Result<u64, Reason> {
+        Ok(self.load()?.epoch)
+    }
+    pub fn write_receipt(&self, operation: Id) -> Result<Option<WriteReceipt>, Reason> {
+        Ok(self
+            .load()?
+            .receipts
+            .into_iter()
+            .find(|r| r.operation == operation))
     }
     pub fn buffer(&self, id: Id, sealed: &[u8]) -> Result<(), Reason> {
         self.edit(|s| {
@@ -342,6 +416,7 @@ impl Store {
                 .is_some_and(|j| j.plan == *p && matches!(j.phase, Phase::Fenced | Phase::Active))
         {
             s.journal.as_mut().ok_or(Reason::Stale)?.phase = Phase::Active;
+            s.epoch = s.epoch.max(p.epoch.checked_add(1).ok_or(Reason::Stale)?);
             s.buffer.clear();
             Self::save(&source_tx, &s)?;
             source_tx.commit()?;
@@ -397,17 +472,10 @@ impl Store {
                 }
                 if journal.phase == Phase::Verified {
                     transfer.fence()?;
+                    s.epoch = p.epoch.checked_add(1).ok_or(Reason::Stale)?;
                     Phase::Fenced
                 } else {
-                    t.epoch = p.epoch.checked_add(1).ok_or(Reason::Stale)?;
-                    t.log = t.staging.take().ok_or(Reason::Corrupt)?.1;
-                    t.verified.clone_from(&s.verified);
-                    t.log.append(&mut s.buffer);
-                    t.writable = true;
-                    t.activated = Some(*p);
-                    if let Some(old) = t.journal.take() {
-                        t.retired.push(old.plan.id);
-                    }
+                    t.activate(&s.verified, &mut s.buffer, &s.receipts, p)?;
                     Phase::Active
                 }
             }
@@ -565,6 +633,7 @@ impl Store {
             if latest != previous && latest != Some(operation) {
                 return Err(Reason::Stale);
             }
+            s.bind(operation, authority, sealed)?;
             s.append(operation, sealed, false)?;
             if latest != Some(operation) {
                 if s.verified.contains(&operation) {

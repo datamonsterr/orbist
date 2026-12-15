@@ -5,7 +5,8 @@ use chacha20poly1305::{
 };
 use crypto_box::{PublicKey, SecretKey};
 use ed25519_dalek::{Signature, Signer, SigningKey, VerifyingKey};
-use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
+use hkdf::Hkdf;
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeSet, path::Path};
@@ -62,10 +63,14 @@ impl PrivateKey {
 pub struct Custody {
     workspace: Id,
     key: Zeroizing<[u8; 32]>,
-    signer: SigningKey,
+    signer: Option<SigningKey>,
+    verifier: VerifyingKey,
+    local: Zeroizing<[u8; 32]>,
+    legacy: Option<Zeroizing<[u8; 32]>>,
     epoch: u64,
     recovery: Recipient,
     devices: BTreeSet<Recipient>,
+    writers: BTreeSet<Recipient>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -97,21 +102,60 @@ struct Header {
 impl Custody {
     #[must_use]
     pub fn new(workspace: Id, recovery: Recipient) -> Self {
+        let signer = SigningKey::from_bytes(&Zeroizing::new(random()));
         Self {
             workspace,
             recovery,
             key: Zeroizing::new(random()),
-            signer: SigningKey::from_bytes(&Zeroizing::new(random())),
+            verifier: signer.verifying_key(),
+            signer: Some(signer),
+            local: Zeroizing::new(random()),
+            legacy: None,
             epoch: 1,
             devices: BTreeSet::new(),
+            writers: BTreeSet::new(),
         }
     }
     #[must_use]
     pub fn pin(&self) -> Pin {
         Pin {
             workspace: self.workspace,
-            signer: self.signer.verifying_key(),
+            signer: self.verifier,
         }
+    }
+    #[must_use]
+    pub fn can_sign(&self) -> bool {
+        self.signer.is_some()
+    }
+    pub fn authorize_writer(&mut self, device: Recipient) -> Result<(), Reason> {
+        if self.signer.is_none() || device == self.recovery {
+            return Err(Reason::Denied);
+        }
+        if !self.devices.contains(&device) {
+            self.authorize(device)?;
+        }
+        self.writers.insert(device);
+        Ok(())
+    }
+    pub fn signer_grant(&self, device: Recipient) -> Result<Vec<u8>, Reason> {
+        let signer = self.signer.as_ref().ok_or(Reason::Denied)?;
+        if !self.writers.contains(&device) {
+            return Err(Reason::Denied);
+        }
+        device.wrap(signer.as_bytes())
+    }
+    pub fn accept_signer(&mut self, proof: &PrivateKey, grant: &[u8]) -> Result<(), Reason> {
+        if !self.writers.contains(&proof.public()) {
+            return Err(Reason::Denied);
+        }
+        let seed = proof.unwrap_secret(grant)?;
+        let signer =
+            SigningKey::from_bytes(seed.as_slice().try_into().map_err(|_| Reason::Corrupt)?);
+        if signer.verifying_key() != self.verifier {
+            return Err(Reason::Denied);
+        }
+        self.signer = Some(signer);
+        Ok(())
     }
     #[must_use]
     pub fn epoch(&self) -> u64 {
@@ -131,6 +175,7 @@ impl Custody {
         if !self.devices.remove(&device) {
             return Err(Reason::Denied);
         }
+        self.writers.remove(&device);
         self.rotate();
         Ok(())
     }
@@ -174,6 +219,7 @@ impl Custody {
         Ok(())
     }
     pub fn seal(&self, revision: u64, parent: u64, plain: &[u8]) -> Result<Vec<u8>, Reason> {
+        let signer = self.signer.as_ref().ok_or(Reason::Denied)?;
         check(plain)?;
         if parent.checked_add(1) != Some(revision) {
             return Err(Reason::Stale);
@@ -209,7 +255,7 @@ impl Custody {
             )
             .map_err(|_| Reason::Corrupt)?;
         out.extend(body);
-        out.extend(self.signer.sign(&out).to_bytes());
+        out.extend(signer.sign(&out).to_bytes());
         check(&out)?;
         Ok(out)
     }
@@ -277,12 +323,67 @@ impl Pin {
 }
 
 pub struct HighWater(Connection);
+
+impl std::fmt::Debug for HighWater {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("HighWater")
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Forward {
+    Chain,
+    Any,
+}
+
 impl HighWater {
     pub fn open(path: &Path) -> Result<Self, Reason> {
         let db = Connection::open(path)?;
         db.execute_batch("CREATE TABLE IF NOT EXISTS marks(workspace INTEGER PRIMARY KEY,revision INTEGER,epoch INTEGER,digest BLOB)")?;
         Ok(Self(db))
     }
+
+    fn judge(
+        tx: &rusqlite::Transaction<'_>,
+        header: &Header,
+        digest: &[u8],
+        forward: Forward,
+    ) -> Result<(), Reason> {
+        let mark = tx
+            .query_row(
+                "SELECT revision,epoch,digest FROM marks WHERE workspace=?",
+                [header.workspace.0],
+                |row| {
+                    Ok((
+                        row.get::<_, u64>(0)?,
+                        row.get::<_, u64>(1)?,
+                        row.get::<_, Vec<u8>>(2)?,
+                    ))
+                },
+            )
+            .optional()?;
+        let Some((rev, epoch, previous)) = mark else {
+            return Ok(());
+        };
+        let same = rev == header.revision && previous == digest;
+        let ordered = match forward {
+            Forward::Chain => header.parent == rev,
+            Forward::Any => header.revision > rev,
+        };
+        if header.epoch < epoch || !(same || ordered) {
+            return Err(Reason::Stale);
+        }
+        Ok(())
+    }
+
+    fn commit(tx: rusqlite::Transaction<'_>, header: &Header, digest: &[u8]) -> Result<(), Reason> {
+        tx.execute(
+            "INSERT OR REPLACE INTO marks VALUES(?,?,?,?)",
+            params![header.workspace.0, header.revision, header.epoch, digest],
+        )?;
+        Ok(tx.commit()?)
+    }
+
     pub fn accept(
         &mut self,
         pin: Pin,
@@ -294,32 +395,44 @@ impl HighWater {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let mark = tx
-            .query_row(
-                "SELECT revision,epoch,digest FROM marks WHERE workspace=?",
-                [h.workspace.0],
-                |row| {
-                    Ok((
-                        row.get::<_, u64>(0)?,
-                        row.get::<_, u64>(1)?,
-                        row.get::<_, Vec<u8>>(2)?,
-                    ))
-                },
-            )
-            .optional()?;
-        if let Some((rev, epoch, previous)) = mark
-            && (h.epoch < epoch
-                || (h.parent != rev && (rev != h.revision || previous != digest.as_slice())))
-        {
-            return Err(Reason::Stale);
-        }
+        Self::judge(&tx, &h, &digest, Forward::Chain)?;
         let data = pin.open(proof, h.revision, bytes)?;
-        tx.execute(
-            "INSERT OR REPLACE INTO marks VALUES(?,?,?,?)",
-            params![h.workspace.0, h.revision, h.epoch, digest.as_slice()],
-        )?;
-        tx.commit()?;
+        Self::commit(tx, &h, &digest)?;
         Ok(data)
+    }
+
+    pub fn check(&self, pin: Pin, bytes: &[u8]) -> Result<(), Reason> {
+        let (h, _) = pin.verify(bytes)?;
+        let digest = Sha256::digest(bytes);
+        let tx = Transaction::new_unchecked(&self.0, TransactionBehavior::Deferred)?;
+        Self::judge(&tx, &h, &digest, Forward::Any)
+    }
+
+    pub fn restore(
+        &mut self,
+        pin: Pin,
+        proof: &PrivateKey,
+        bytes: &[u8],
+    ) -> Result<Zeroizing<Vec<u8>>, Reason> {
+        let (h, _) = pin.verify(bytes)?;
+        let digest = Sha256::digest(bytes);
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::judge(&tx, &h, &digest, Forward::Any)?;
+        let data = pin.open(proof, h.revision, bytes)?;
+        Self::commit(tx, &h, &digest)?;
+        Ok(data)
+    }
+
+    pub fn record(&mut self, pin: Pin, bytes: &[u8]) -> Result<(), Reason> {
+        let (h, _) = pin.verify(bytes)?;
+        let digest = Sha256::digest(bytes);
+        let tx = self
+            .0
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        Self::judge(&tx, &h, &digest, Forward::Any)?;
+        Self::commit(tx, &h, &digest)
     }
 }
 
@@ -333,58 +446,163 @@ impl Custody {
     }
 }
 
+const VAULT: &[u8; 16] = b"orbist-custody-2";
+const WRITER: u8 = 1;
+const LEGACY: u8 = 2;
+const LEGACY_LABEL: &[u8] = b"orbist-sync-local-key-v1";
+const LEGACY_AAD: &[u8] = b"orbist-sync-state-v1";
+const LOCAL_AAD: &[u8] = b"orbist-sync-state-v2";
+
+type Metadata = (
+    Id,
+    u64,
+    Recipient,
+    BTreeSet<Recipient>,
+    BTreeSet<Recipient>,
+    [u8; 32],
+);
+
+fn take<const N: usize>(bytes: &mut &[u8]) -> Result<[u8; N], Reason> {
+    let (head, rest) = bytes.split_at_checked(N).ok_or(Reason::Locked)?;
+    *bytes = rest;
+    head.try_into().map_err(|_| Reason::Locked)
+}
+
 impl Custody {
-    pub fn vault_record(&self) -> Result<Zeroizing<Vec<u8>>, Reason> {
-        let metadata =
-            serde_json::to_vec(&(self.workspace, self.epoch, self.recovery, &self.devices))
-                .map_err(|_| Reason::Invalid)?;
-        let mut bytes = Zeroizing::new(Vec::with_capacity(64 + metadata.len()));
-        bytes.extend_from_slice(self.signer.as_bytes());
+    fn record(&self, writer: bool) -> Result<Zeroizing<Vec<u8>>, Reason> {
+        let signer = self.signer.as_ref().filter(|_| writer);
+        let metadata = serde_json::to_vec(&(
+            self.workspace,
+            self.epoch,
+            self.recovery,
+            &self.devices,
+            &self.writers,
+            self.verifier.to_bytes(),
+        ))
+        .map_err(|_| Reason::Invalid)?;
+        let mut bytes = Zeroizing::new(Vec::with_capacity(144 + metadata.len()));
+        bytes.extend_from_slice(VAULT);
+        bytes.push(
+            (u8::from(signer.is_some()) * WRITER)
+                | (u8::from(self.legacy.is_some() && signer.is_some()) * LEGACY),
+        );
+        bytes.extend_from_slice(signer.map_or(&[0; 32], |s| s.as_bytes()));
         bytes.extend_from_slice(self.key.as_ref());
+        if writer {
+            bytes.extend_from_slice(self.local.as_ref());
+        } else {
+            bytes.extend_from_slice(&random::<32>());
+        }
+        if let Some(old) = self.legacy.as_ref().filter(|_| signer.is_some()) {
+            bytes.extend_from_slice(old.as_ref());
+        }
         bytes.extend(metadata);
         Ok(bytes)
     }
 
+    pub fn vault_record(&self) -> Result<Zeroizing<Vec<u8>>, Reason> {
+        self.record(true)
+    }
+
+    pub fn reader_record(&self) -> Result<Zeroizing<Vec<u8>>, Reason> {
+        self.record(false)
+    }
+
     pub fn from_vault(pin: Pin, bytes: &[u8]) -> Result<Self, Reason> {
-        let (keys, metadata) = bytes.split_at_checked(64).ok_or(Reason::Locked)?;
-        let (workspace, epoch, recovery, devices): (Id, u64, Recipient, BTreeSet<Recipient>) =
-            serde_json::from_slice(metadata).map_err(|_| Reason::Corrupt)?;
-        let signer = SigningKey::from_bytes(keys[..32].try_into().map_err(|_| Reason::Locked)?);
-        if workspace != pin.workspace
-            || signer.verifying_key() != pin.signer
-            || epoch == 0
-            || devices.len() > 256
-            || devices.contains(&recovery)
+        let custody = match bytes.strip_prefix(VAULT.as_slice()) {
+            Some(rest) => Self::current(rest)?,
+            None => Self::legacy_record(bytes)?,
+        };
+        if custody.workspace != pin.workspace
+            || custody.verifier != pin.signer
+            || custody
+                .signer
+                .as_ref()
+                .is_some_and(|s| s.verifying_key() != pin.signer)
+            || custody.epoch == 0
+            || custody.devices.len() > 256
+            || custody.devices.contains(&custody.recovery)
+            || !custody.writers.is_subset(&custody.devices)
         {
             return Err(Reason::Denied);
         }
+        Ok(custody)
+    }
+
+    fn current(mut rest: &[u8]) -> Result<Self, Reason> {
+        let [flags] = take::<1>(&mut rest)?;
+        let signer: [u8; 32] = take(&mut rest)?;
+        let key: [u8; 32] = take(&mut rest)?;
+        let local: [u8; 32] = take(&mut rest)?;
+        let legacy = if flags & LEGACY != 0 {
+            Some(Zeroizing::new(take::<32>(&mut rest)?))
+        } else {
+            None
+        };
+        let (workspace, epoch, recovery, devices, writers, verifier): Metadata =
+            serde_json::from_slice(rest).map_err(|_| Reason::Corrupt)?;
         Ok(Self {
             workspace,
             epoch,
             recovery,
             devices,
-            signer,
-            key: Zeroizing::new(keys[32..].try_into().map_err(|_| Reason::Locked)?),
+            writers,
+            verifier: VerifyingKey::from_bytes(&verifier).map_err(|_| Reason::Corrupt)?,
+            signer: (flags & WRITER != 0).then(|| SigningKey::from_bytes(&signer)),
+            key: Zeroizing::new(key),
+            local: Zeroizing::new(local),
+            legacy,
         })
     }
 
-    fn local_cipher(&self) -> XChaCha20Poly1305 {
-        let key = Sha256::new()
-            .chain_update(b"orbist-sync-local-key-v1")
-            .chain_update(self.signer.as_bytes())
-            .finalize();
-        XChaCha20Poly1305::new((&key[..]).into())
+    fn legacy_record(bytes: &[u8]) -> Result<Self, Reason> {
+        let (keys, metadata) = bytes.split_at_checked(64).ok_or(Reason::Locked)?;
+        let (workspace, epoch, recovery, devices): (Id, u64, Recipient, BTreeSet<Recipient>) =
+            serde_json::from_slice(metadata).map_err(|_| Reason::Corrupt)?;
+        let signer = SigningKey::from_bytes(keys[..32].try_into().map_err(|_| Reason::Locked)?);
+        Ok(Self {
+            workspace,
+            epoch,
+            recovery,
+            devices,
+            writers: BTreeSet::new(),
+            verifier: signer.verifying_key(),
+            legacy: Some(Zeroizing::new(legacy_key(&signer))),
+            signer: Some(signer),
+            key: Zeroizing::new(keys[32..].try_into().map_err(|_| Reason::Locked)?),
+            local: Zeroizing::new(random()),
+        })
     }
+
+    #[must_use]
+    pub fn migrating(&self) -> bool {
+        self.legacy.is_some()
+    }
+
+    pub fn retire_legacy(&mut self) {
+        self.legacy = None;
+    }
+
+    fn local_cipher(&self) -> Result<XChaCha20Poly1305, Reason> {
+        let mut okm = Zeroizing::new([0_u8; 32]);
+        let mut info = b"orbist-sync-local-key-v2".to_vec();
+        info.extend(self.workspace.0.to_be_bytes());
+        Hkdf::<Sha256>::new(Some(VAULT.as_slice()), self.local.as_ref())
+            .expand(&info, okm.as_mut_slice())
+            .map_err(|_| Reason::Corrupt)?;
+        Ok(XChaCha20Poly1305::new((&*okm).into()))
+    }
+
     pub fn protect_local(&self, bytes: &[u8]) -> Result<Vec<u8>, Reason> {
         let nonce: [u8; 24] = random();
         let mut record = nonce.to_vec();
         record.extend(
-            self.local_cipher()
+            self.local_cipher()?
                 .encrypt(
                     (&nonce).into(),
                     Payload {
                         msg: bytes,
-                        aad: b"orbist-sync-state-v1",
+                        aad: LOCAL_AAD,
                     },
                 )
                 .map_err(|_| Reason::Corrupt)?,
@@ -393,16 +611,72 @@ impl Custody {
     }
 
     pub fn read_local(&self, record: &[u8]) -> Result<Zeroizing<Vec<u8>>, Reason> {
+        self.open_local(record).map(|(plain, _)| plain)
+    }
+
+    pub fn open_local(&self, record: &[u8]) -> Result<(Zeroizing<Vec<u8>>, bool), Reason> {
         let (nonce, msg) = record.split_at_checked(24).ok_or(Reason::Corrupt)?;
-        self.local_cipher()
+        let current = self.local_cipher()?.decrypt(
+            nonce.into(),
+            Payload {
+                msg,
+                aad: LOCAL_AAD,
+            },
+        );
+        if let Ok(plain) = current {
+            return Ok((Zeroizing::new(plain), false));
+        }
+        let old = self.legacy.as_ref().ok_or(Reason::Corrupt)?;
+        XChaCha20Poly1305::new((&**old).into())
             .decrypt(
                 nonce.into(),
                 Payload {
                     msg,
-                    aad: b"orbist-sync-state-v1",
+                    aad: LEGACY_AAD,
                 },
             )
-            .map(Zeroizing::new)
+            .map(|plain| (Zeroizing::new(plain), true))
             .map_err(|_| Reason::Corrupt)
+    }
+}
+
+fn legacy_key(signer: &SigningKey) -> [u8; 32] {
+    Sha256::new()
+        .chain_update(LEGACY_LABEL)
+        .chain_update(signer.as_bytes())
+        .finalize()
+        .into()
+}
+
+#[cfg(any(test, feature = "legacy-fixtures"))]
+impl Custody {
+    pub fn legacy_protect_local(&self, bytes: &[u8]) -> Result<Vec<u8>, Reason> {
+        let signer = self.signer.as_ref().ok_or(Reason::Denied)?;
+        let nonce: [u8; 24] = random();
+        let mut record = nonce.to_vec();
+        record.extend(
+            XChaCha20Poly1305::new((&legacy_key(signer)).into())
+                .encrypt(
+                    (&nonce).into(),
+                    Payload {
+                        msg: bytes,
+                        aad: LEGACY_AAD,
+                    },
+                )
+                .map_err(|_| Reason::Corrupt)?,
+        );
+        Ok(record)
+    }
+
+    pub fn legacy_vault_record(&self) -> Result<Zeroizing<Vec<u8>>, Reason> {
+        let signer = self.signer.as_ref().ok_or(Reason::Denied)?;
+        let metadata =
+            serde_json::to_vec(&(self.workspace, self.epoch, self.recovery, &self.devices))
+                .map_err(|_| Reason::Invalid)?;
+        let mut bytes = Zeroizing::new(Vec::new());
+        bytes.extend_from_slice(signer.as_bytes());
+        bytes.extend_from_slice(self.key.as_ref());
+        bytes.extend(metadata);
+        Ok(bytes)
     }
 }

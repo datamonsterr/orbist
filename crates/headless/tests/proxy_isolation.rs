@@ -25,7 +25,8 @@ fn mcp_proxy_relay_strips_ambient_provider_env() -> Result {
             "mcp_proxy_relay_strips_ambient_provider_env",
             "--nocapture",
         ])
-        .env("ORBIST_PROXY_POISON_CHILD", "1");
+        .env("ORBIST_PROXY_POISON_CHILD", "1")
+        .env("PATH", ".:/usr/bin::relative:/bin");
         for &(k, v) in POISON {
             cmd.env(k, v);
         }
@@ -62,6 +63,7 @@ fn mcp_proxy_relay_strips_ambient_provider_env() -> Result {
     assert_eq!(code, 0);
 
     let captured = fs::read_to_string(&dump)?;
+    assert!(captured.lines().any(|line| line == "PATH=/usr/bin:/bin"));
     for &(k, v) in POISON {
         assert!(
             !captured.lines().any(|l| l.starts_with(&format!("{k}="))),
@@ -69,5 +71,31 @@ fn mcp_proxy_relay_strips_ambient_provider_env() -> Result {
         );
         assert!(!captured.contains(v), "leaked value {v}");
     }
+    Ok(())
+}
+
+#[tokio::test]
+async fn malformed_response_stops_server_descendants() -> Result {
+    let temp = tempfile::tempdir()?;
+    let marker = temp.path().join("survived");
+    let result = orbist_headless::proxy::relay(
+        &[
+            "/bin/sh".into(),
+            "-c".into(),
+            r#"(/bin/sleep 1; echo survived > "$1") & echo invalid; wait"#.into(),
+            "server".into(),
+            marker.clone().into_os_string(),
+        ],
+        || None,
+        |_, _| None,
+        |_| {},
+    )
+    .await;
+    assert_eq!(
+        result.err().ok_or("expected proxy failure")?.to_string(),
+        "invalid MCP JSON"
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(1200)).await;
+    assert!(!marker.exists());
     Ok(())
 }

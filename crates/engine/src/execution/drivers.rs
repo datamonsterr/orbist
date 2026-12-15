@@ -13,6 +13,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{
     Harness, NativeLaunch, Offer, Programs,
+    native::Driver,
     routing::{Doubt, identified},
 };
 use crate::journal;
@@ -74,42 +75,37 @@ fn version_of(program: &Path, programs: &Programs) -> Option<String> {
     if let Some(path) = programs.launch_path() {
         command.env("PATH", path);
     }
-    let mut child = command
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .ok()?;
-    let stdout = child.stdout.take()?;
+    let mut driver = Driver::spawn(
+        command
+            .arg("--version")
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .ok()?;
+    let stdout = driver.0.stdout.take()?;
     let (tx, rx) = mpsc::channel();
-    let _reader = thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _read = stdout.take(PROBE_MAX_BYTES).read_to_end(&mut buffer);
-        let _sent = tx.send(buffer);
-    });
-    let deadline = Instant::now() + PROBE_TIMEOUT;
-    let status = loop {
-        match child.try_wait().ok()? {
-            Some(status) => break status,
-            None if Instant::now() >= deadline => {
-                let _killed = child.kill();
-                let _reaped = child.wait();
-                return None;
+    let _reader = thread::Builder::new()
+        .spawn(move || {
+            let mut buffer = String::new();
+            if let Ok(size) = stdout.take(PROBE_MAX_BYTES + 1).read_to_string(&mut buffer)
+                && size as u64 <= PROBE_MAX_BYTES
+            {
+                let _sent = tx.send(buffer);
             }
-            None => thread::sleep(PROBE_POLL),
+        })
+        .ok()?;
+    let deadline = Instant::now() + PROBE_TIMEOUT;
+    loop {
+        match driver.success().ok()? {
+            Some(true) => break,
+            None if Instant::now() < deadline => thread::sleep(PROBE_POLL),
+            _ => return None,
         }
-    };
-    if !status.success() {
-        return None;
     }
-    let remaining = deadline.saturating_duration_since(Instant::now());
-    let bytes = rx.recv_timeout(remaining.max(PROBE_POLL)).ok()?;
-    let line = String::from_utf8_lossy(&bytes)
-        .lines()
-        .next()?
-        .trim()
-        .to_owned();
+    drop(driver);
+    let output = rx.recv_timeout(PROBE_POLL * 10).ok()?;
+    let line = output.split_once('\n')?.0.trim().to_owned();
     (!line.is_empty()).then_some(line)
 }
 

@@ -312,12 +312,20 @@ pub async fn relay(
     for name in orbist_engine::execution::NativeLaunch::operational_env()
         .iter()
         .chain(orbist_engine::execution::NativeLaunch::system_home_env())
-        .chain(["PATH"].iter())
     {
         if let Some(value) = std::env::var_os(name) {
             command.env(name, value);
         }
     }
+    if let Some(path) = std::env::var_os("PATH") {
+        let dirs = std::env::split_paths(&path).filter(|dir| dir.is_absolute());
+        let path = std::env::join_paths(dirs)?;
+        if !path.is_empty() {
+            command.env("PATH", path);
+        }
+    }
+    #[cfg(unix)]
+    command.process_group(0);
     let mut child = command
         .args(arguments)
         .stdin(Stdio::piped())
@@ -342,7 +350,16 @@ pub async fn relay(
     }
     .await;
     if result.is_err() {
-        child.kill().await?;
+        #[cfg(unix)]
+        if let Some(pid) = child.id() {
+            let _group = std::process::Command::new("/bin/kill")
+                .args(["-KILL", "--", &format!("-{pid}")])
+                .env_clear()
+                .stdin(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        let _reaped = child.kill().await;
     }
     Ok(result?.code().unwrap_or(1))
 }

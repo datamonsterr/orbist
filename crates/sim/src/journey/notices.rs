@@ -6,11 +6,34 @@ use super::Unsupported;
 use crate::{Sim, world::FAILED};
 
 impl Sim {
-    pub(super) fn start(&mut self, task: &str, worker: &str) -> Result<(), Unsupported> {
-        if worker != self.home {
+    pub(super) fn start(
+        &mut self,
+        device: &str,
+        task: &str,
+        worker: &str,
+    ) -> Result<(), Unsupported> {
+        if worker != device {
             let key = self.node_key(worker)?;
-            work::start_task(&mut self.coordinator, &TaskId(task.to_owned()), &key)
-                .map_err(|_| FAILED)?;
+            let mut local;
+            let home = if device == self.home && !self.world.deposed(device) {
+                &mut self.coordinator
+            } else {
+                let node = self.nodes.get(device).ok_or(FAILED)?;
+                local = crate::replica_coordinator(&node.transport, &self.world)?;
+                &mut local
+            };
+            match work::start_task(home, &TaskId(task.to_owned()), &key) {
+                Ok(()) => {}
+                Err(orbist_fleet::ReplicaError::NotLeader) => {
+                    self.world
+                        .refusals
+                        .entry(device.to_owned())
+                        .or_default()
+                        .push("fenced".to_owned());
+                    return Ok(());
+                }
+                Err(_) => return Err(FAILED),
+            }
         }
         self.world
             .assigned

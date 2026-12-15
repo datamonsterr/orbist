@@ -245,7 +245,10 @@ pub fn start_task(
         attempt_id: AttemptId("1".to_owned()),
     };
     home.commit_with(Some((worker, attempt)), &changes)
-        .map_err(|_| ReplicaError::Unreplicated)
+        .map_err(|error| match error {
+            Refusal::StaleGeneration => ReplicaError::NotLeader,
+            _ => ReplicaError::Unreplicated,
+        })
 }
 
 pub fn move_task(home: &mut Coordinator, task: &TaskId, worker: &NodeKey) -> Result<(), Refusal> {

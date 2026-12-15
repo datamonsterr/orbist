@@ -71,6 +71,17 @@ fn coordinator(home: &PeerIdentity, world: &world::World) -> Coordinator {
         .unwrap_or_else(|| Coordinator::new(home.clone(), address(1)))
 }
 
+fn replica_coordinator(
+    transport: &MemoryTransport,
+    world: &world::World,
+) -> Result<Coordinator, journey::Unsupported> {
+    let identity = transport.local_identity();
+    let name = &identity.device_name;
+    let journal = orbist_fleet::Replicated::new(world.replica(name)?, world.peers(name));
+    Coordinator::restore(identity.clone(), transport.local_address(), journal)
+        .map_err(|_| world::FAILED)
+}
+
 impl Sim {
     #[must_use]
     pub fn new(home: &str, tailnet: &str) -> Self {
@@ -129,31 +140,63 @@ impl Sim {
         Ok(())
     }
 
+    async fn sync_device(&mut self, name: &str, device: &mut Device) -> Result<(), SimError> {
+        let now = Timestamp(self.now);
+        let mut servers = Vec::new();
+        let mut standbys = Vec::new();
+        for (id, node) in &self.nodes {
+            if self.role(id) != Some(Role::Standby) || self.world.replica(id).is_err() {
+                continue;
+            }
+            let transport = &node.transport;
+            standbys.push(orbist_protocol::HomePin {
+                identity: transport.local_identity().clone(),
+                address: transport.local_address(),
+            });
+            let world = &self.world;
+            servers.push(Box::pin(async move {
+                while let Ok(mut connection) = transport.accept().await {
+                    let Ok(mut home) = replica_coordinator(transport, world) else {
+                        continue;
+                    };
+                    let _ended = orbist_fleet::serve(&mut home, &mut connection, now).await;
+                }
+            }));
+        }
+        let home = &self.nodes.get(&self.home).ok_or(world::FAILED)?.transport;
+        let transport = &self.nodes.get(name).ok_or(world::FAILED)?.transport;
+        let mut former;
+        let coordinator = if self.world.deposed(&self.home) {
+            former = replica_coordinator(home, &self.world)?;
+            &mut former
+        } else {
+            &mut self.coordinator
+        };
+        coordinator.set_standbys(standbys);
+        let mut client = std::pin::pin!(exchange(coordinator, home, device, transport, now));
+        std::future::poll_fn(|cx| {
+            for server in &mut servers {
+                let _ended = server.as_mut().poll(cx);
+            }
+            client.as_mut().poll(cx)
+        })
+        .await?;
+        Ok(())
+    }
+
     pub async fn sync(&mut self, name: &str) -> Result<(), SimError> {
-        let unknown = || SimError::UnknownDevice(name.to_owned());
+        if self.world.replica(name).is_ok() || self.world.deposed(&self.home) {
+            self.world.replicate();
+        }
+        if self.world.deposed(&self.home) && self.role(name) != Some(Role::Worker) {
+            return Ok(());
+        }
         let mut device = self
             .nodes
             .get_mut(name)
             .and_then(|node| node.device.take())
-            .ok_or_else(unknown)?;
-        if self.world.replica(name).is_ok() || self.world.deposed(&self.home) {
-            self.world.replicate();
-        }
-        if self.world.deposed(&self.home) {
-            return Ok(());
-        }
-        let result = match (self.nodes.get(&self.home), self.nodes.get(name)) {
-            (Some(home), Some(node)) => exchange(
-                &mut self.coordinator,
-                &home.transport,
-                &mut device,
-                &node.transport,
-                Timestamp(self.now),
-            )
-            .await
-            .map_err(SimError::from),
-            _ => Err(unknown()),
-        };
+            .ok_or_else(|| SimError::UnknownDevice(name.to_owned()))?;
+        let result = self.sync_device(name, &mut device).await;
         if let Some(node) = self.nodes.get_mut(name) {
             node.device = Some(device);
         }

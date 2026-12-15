@@ -176,3 +176,67 @@ async fn a_sleeping_standby_does_not_refuse_worker_heartbeats() {
         .assign(&transport.local_identity().node_key, attempt())
         .unwrap_err();
 }
+
+#[test]
+fn handoff_fences_duplicate_assignments_and_open_sessions() -> Result<(), Box<dyn std::error::Error>>
+{
+    use orbist_protocol::{
+        Advertisement, Heartbeat, Message, PairingAccept, ProtocolVersion, Transcript,
+    };
+
+    let voters = topology(&["a", "b"], None);
+    let [a, mut b] = ["a", "b"].map(|id| Link::new(replica(id, &voters)));
+    let mut old = Coordinator::restore(
+        identity("a"),
+        address(1),
+        Replicated::new(a.clone(), links(&[&b])),
+    )?;
+    let peer = identity("box");
+    let key = DeviceKey::from_secret(&[7; 32]);
+    let offer = old.issue_offer("box", Role::Worker, Timestamp(1000))?;
+    let mut connect = || {
+        let mut session = old.open(peer.clone())?;
+        let Message::Challenge { nonce } = session.challenge() else {
+            return Err::<_, Box<dyn std::error::Error>>("missing challenge".into());
+        };
+        let proof = key.prove(&Transcript {
+            nonce: &nonce,
+            identity: &peer,
+            role: Role::Worker,
+        })?;
+        let accept = Message::PairingAccept(PairingAccept {
+            offer_id: offer.offer_id,
+            secret: offer.secret,
+            role: Role::Worker,
+            advertisement: Advertisement::new(
+                ProtocolVersion::CURRENT,
+                &["assignment", "heartbeat"],
+            ),
+            proof,
+        });
+        old.receive(&mut session, accept, Timestamp(1))?;
+        Ok(session)
+    };
+    let mut first = connect()?;
+    let mut second = connect()?;
+    old.assign(&peer.node_key, attempt())?;
+    let beat = Message::Heartbeat(Heartbeat {
+        sequence: 1,
+        free_slots: 1,
+        running: Vec::new(),
+    });
+    assert!(matches!(
+        old.receive(&mut first, beat.clone(), Timestamp(2))?,
+        Message::AssignmentOffer { .. }
+    ));
+    a.lock().hand_off(&mut b)?;
+    assert_eq!(
+        old.assign(&peer.node_key, attempt()),
+        Err(Refusal::StaleGeneration)
+    );
+    assert!(matches!(
+        old.receive(&mut second, beat, Timestamp(3)),
+        Err(Refusal::StaleGeneration)
+    ));
+    Ok(())
+}

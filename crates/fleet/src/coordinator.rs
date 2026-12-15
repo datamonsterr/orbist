@@ -109,16 +109,18 @@ impl Coordinator {
         self.standbys = standbys;
     }
 
-    fn welcome(&self, advertisement: Advertisement, role: Role) -> Result<Message, Refusal> {
-        let generation = self
-            .store
+    fn generation(&self) -> Result<u64, Refusal> {
+        self.store
             .as_ref()
             .map_or(Some(0), |store| store.authority())
-            .ok_or(Refusal::StaleGeneration)?;
+            .ok_or(Refusal::StaleGeneration)
+    }
+
+    fn welcome(&self, advertisement: Advertisement, role: Role) -> Result<Message, Refusal> {
         Ok(Message::Welcome {
             advertisement,
             role,
-            generation,
+            generation: self.generation()?,
             standbys: self.standbys.clone(),
         })
     }
@@ -173,6 +175,7 @@ impl Coordinator {
         message: Message,
         now: Timestamp,
     ) -> Result<Message, Refusal> {
+        self.generation()?;
         self.clock = self.clock.max(now);
         match message {
             Message::PairingAccept(accept) => self.enroll(session, &accept, now),
@@ -366,6 +369,7 @@ impl Coordinator {
         node: &NodeKey,
         attempt: AttemptRef,
     ) -> Result<Vec<(AttemptRef, Assignment)>, Refusal> {
+        self.generation()?;
         let member = self.members.get(node).ok_or(Refusal::NotEnrolled)?;
         if member.revoked {
             return Err(Refusal::Revoked);

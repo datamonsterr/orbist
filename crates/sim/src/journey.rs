@@ -512,7 +512,7 @@ impl Sim {
                 self.grant_subject(subject, capability)?;
                 return Ok(false);
             }
-            Action::Start(task, worker) => self.start(task, worker)?,
+            Action::Start(task, worker) => self.start(device, task, worker)?,
             Action::Publish(id, _) => {
                 self.publish(device, id);
             }

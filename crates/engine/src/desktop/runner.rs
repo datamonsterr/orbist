@@ -58,7 +58,9 @@ pub fn pause_runner_rule(
     paused: bool,
 ) -> Result<(), ReplicaError> {
     let change = journal::put(format!("{PAUSES}{rule}"), &paused)?;
-    commit(home, &[change])
+    commit(home, &[change])?;
+    orbist_trace::event!("rule.paused", "rule": rule, "paused": paused);
+    Ok(())
 }
 
 fn run_key(rule: u64, occurrence: &str) -> String {
@@ -179,6 +181,12 @@ pub fn run_rules(
                     occurrence,
                 };
                 changes.push(journal::put(run_key(rule.id, &run.occurrence), &run)?);
+                orbist_trace::event!(
+                    "rule.triggered",
+                    "rule": rule.id,
+                    "occurrence": run.occurrence,
+                    "task": run.task.as_ref().map(|t| t.0.as_str()),
+                );
                 ran.push(run);
             }
         }

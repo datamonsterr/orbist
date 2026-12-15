@@ -12,11 +12,14 @@ use crate::remote::Ssh;
 #[derive(Parser)]
 #[command(name = "orbist-headless", version)]
 pub(crate) struct Cli {
+    #[arg(long, help = "Write a local debug trace to ~/.orbist/traces")]
+    pub debug: bool,
     #[command(subcommand)]
     pub command: Command,
 }
 
-#[derive(Subcommand)]
+#[derive(Subcommand, strum_macros::IntoStaticStr)]
+#[strum(serialize_all = "kebab-case")]
 pub(crate) enum Command {
     Coordinator {
         #[command(flatten)]
@@ -205,7 +208,8 @@ pub(crate) struct UpdateArgs {
     pub installed: Option<String>,
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, ValueEnum)]
+#[derive(Clone, Copy, PartialEq, Eq, ValueEnum, strum_macros::AsRefStr)]
+#[strum(serialize_all = "snake_case")]
 pub(crate) enum NodeKind {
     System,
     Embedded,

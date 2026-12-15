@@ -488,6 +488,11 @@ impl Shell {
             Overlay::Settings => self.pages.tab = SettingsTab::General,
             Overlay::TaskDetail(_) => {}
         }
+        orbist_trace::event!(
+            "desktop.overlay_opened",
+            "overlay": overlay.as_ref(),
+            "task": if let Overlay::TaskDetail(task) = &overlay { Some(task) } else { None }
+        );
         self.session.open(overlay);
         self.sync_focus(window, cx);
     }
@@ -522,12 +527,21 @@ impl Shell {
             cx.notify();
             return;
         }
+        if let Some(overlay) = self.session.overlay() {
+            orbist_trace::event!(
+                "desktop.overlay_dismissed",
+                "overlay": overlay.as_ref()
+            );
+        }
         self.session.dismiss();
         self.session.repair_focus(self.workspace.as_ref());
         self.sync_focus(window, cx);
     }
 
     pub fn activate(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        if self.session.active() != id {
+            orbist_trace::event!("desktop.mate_selected", "mate": id);
+        }
         self.session.activate(id);
         self.remember_view();
         self.show_first_mate(window, cx);
@@ -590,6 +604,7 @@ impl Shell {
     }
 
     pub fn tray(&mut self, action: TrayAction, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.tray_action", "action": action.id());
         match action {
             TrayAction::Open => {
                 window.activate_window();
@@ -644,6 +659,7 @@ impl Shell {
             self.refresh(window, cx);
         }
         if self.session.in_first_run() && self.workspace.home_reached() {
+            orbist_trace::event!("desktop.first_run_home_reached");
             self.session.finish_first_run();
             self.workspace.finish_first_run();
             self.sync_focus(window, cx);
@@ -861,6 +877,7 @@ impl Shell {
         cx: &mut Context<Self>,
     ) {
         let skip = choice == SignInChoice::Skip;
+        orbist_trace::event!("desktop.first_run_choice", "skip": skip);
         self.pages
             .cloud
             .apply(&CloudAction::SignIn(choice), self.workspace.sources());
@@ -1036,6 +1053,7 @@ impl Shell {
             return;
         }
         let cards = self.cards();
+        orbist_trace::event!("desktop.cards_all_aside", "count": cards.len());
         self.deck.put_all_aside(&cards);
         self.load_reply(window, cx);
         self.root_focus.focus(window, cx);
@@ -1058,6 +1076,12 @@ impl Shell {
         let Some(chosen) = card.actions.get(action) else {
             return;
         };
+        orbist_trace::event!(
+            "desktop.card_action",
+            "card": &card.id,
+            "action": chosen.label,
+            "primary": chosen.primary
+        );
         if chosen.hotkey == Hotkey::Escape {
             self.dismiss(window, cx);
         } else if chosen.primary && !card.evidence.is_empty() {
@@ -1097,6 +1121,7 @@ impl Shell {
             return;
         }
         if let Some(card) = self.current_card() {
+            orbist_trace::event!("desktop.card_aside", "card": &card.id);
             self.deck.put_aside(&card.id);
         }
         self.load_reply(window, cx);
@@ -1104,6 +1129,7 @@ impl Shell {
     }
 
     pub fn restore_card(&mut self, id: &str, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.card_restored", "card": id);
         self.deck.restore(id);
         self.load_reply(window, cx);
         cx.notify();
@@ -1113,6 +1139,7 @@ impl Shell {
         if self.session.in_first_run() {
             return;
         }
+        orbist_trace::event!("desktop.stage_changed", "stage": stage.as_ref());
         if matches!(stage, Stage::Record(_)) {
             self.views.record_tab = 0;
         }
@@ -1135,6 +1162,11 @@ impl Shell {
 
     pub fn toggle_panel(&mut self, panel: Panel, cx: &mut Context<Self>) {
         self.session.toggle_panel(panel);
+        orbist_trace::event!(
+            "desktop.panel_toggled",
+            "panel": panel.as_ref(),
+            "open": self.session.panel() == Some(panel)
+        );
         cx.notify();
     }
 
@@ -1325,6 +1357,7 @@ impl Shell {
     }
 
     pub fn show_settings(&mut self, tab: SettingsTab, window: &mut Window, cx: &mut Context<Self>) {
+        orbist_trace::event!("desktop.settings_opened", "tab": tab.as_ref());
         if self.session.overlay() != Some(&Overlay::Settings) {
             self.open_overlay(Overlay::Settings, window, cx);
         }
@@ -1344,6 +1377,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        orbist_trace::event!("desktop.setting_action", "action": intent.as_ref());
         if matches!(
             intent,
             Intent::Cloud(CloudAction::Select(_) | CloudAction::Cancel)

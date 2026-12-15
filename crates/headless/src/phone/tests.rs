@@ -458,7 +458,12 @@ async fn phone_changes_apply_once_and_drive_the_run() {
     assert_eq!(line.ask(stop("last")).await, PhoneReply::Done);
     line.until(|view| status(view, &task) == Some(CrewStatus::Failed))
         .await;
+    let mut events = orbist_trace::subscribe();
     assert_eq!(line.ask(PhoneRequest::Leave).await, PhoneReply::Done);
+    assert!(
+        std::iter::from_fn(|| events.try_recv().ok())
+            .any(|event| { event["event"] == "phone.leave" && event["fields"]["success"] == true })
+    );
 }
 
 fn registration(key: u8) -> PushRegistration {
@@ -509,6 +514,7 @@ async fn a_card_is_pushed_sealed_and_withdrawn_when_it_leaves() {
     let home = Home::start(Some("read line\nexec /bin/sleep 30\n"));
     let handset = Handset::new();
     let mut line = handset.joined(&home).await;
+    let mut events = orbist_trace::subscribe();
     let short = PushRegistration {
         key: "short".to_owned(),
         ..registration(7)
@@ -516,6 +522,24 @@ async fn a_card_is_pushed_sealed_and_withdrawn_when_it_leaves() {
     refused_as(&register(&mut line, short).await, PhoneRefusal::Request);
     let kept = register(&mut line, registration(7)).await;
     assert_eq!(kept, PhoneReply::PushKept { kept: true });
+    let pushes: Vec<_> = std::iter::from_fn(|| events.try_recv().ok())
+        .filter(|event| event["event"] == "phone.push")
+        .collect();
+    drop(events);
+    for success in [false, true] {
+        assert!(pushes.iter().any(
+            |event| event["fields"]["success"] == success && event["fields"]["kept"] == success
+        ));
+    }
+    for event in pushes {
+        assert!(
+            event["fields"]
+                .as_object()
+                .unwrap()
+                .keys()
+                .all(|field| matches!(field.as_str(), "site" | "thread" | "success" | "kept"))
+        );
+    }
 
     let PhoneReply::Accepted { task } = line.ask(message("m", "secret words", Vec::new())).await
     else {

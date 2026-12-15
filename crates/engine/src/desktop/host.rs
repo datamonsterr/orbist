@@ -1,7 +1,10 @@
 use std::{
     path::{Path, PathBuf},
-    sync::{Arc, atomic::AtomicBool},
-    time::{SystemTime, UNIX_EPOCH},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    },
+    time::{Instant, SystemTime, UNIX_EPOCH},
 };
 
 use orbist_domain::{projects::NavigationTarget, tasks::TaskId};
@@ -173,6 +176,7 @@ fn requeue(
     source: Option<checkpoints::Restart>,
 ) -> Result<(), ReplicaError> {
     let key = checkpoints::restart_key(task);
+    let restart_pending = source.is_some();
     let restart = match source {
         Some(source) => journal::put(key, &source)?,
         None => journal::delete(key),
@@ -183,7 +187,9 @@ fn requeue(
             journal::put(format!("{RUNS}{task}"), &Run::waiting(task))?,
             restart,
         ],
-    )
+    )?;
+    orbist_trace::event!("run.queued", "task": task, "restart": restart_pending);
+    Ok(())
 }
 
 pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), ReplicaError> {
@@ -197,7 +203,15 @@ pub fn recover_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<(), Repl
         execution::dispatch_recovery(&mut Journal(home), &run.task)?;
         release(home, setup, &run.task)?;
         let source = checkpoints::restart_source(home, &run)?;
+        let has_checkpoint = source.is_some();
         requeue(home, &run.task, source)?;
+        orbist_trace::event!(
+            "run.recovered",
+            "task": run.task,
+            "account": run.account,
+            "provider": run.provider,
+            "has_checkpoint": has_checkpoint,
+        );
     }
     Ok(())
 }
@@ -268,6 +282,7 @@ pub fn choose_login(
     let held = execution::agent_session(&Journal(home), agent)?;
     if held.is_some_and(|session| session.confirmed.is_some()) {
         execution::switch_login(&mut Journal(home), agent, mode)?;
+        orbist_trace::event!("login.selected", "agent": agent, "mode": mode, "switched": true);
         return Ok(());
     }
     let login = execution::resolve_mode(&Journal(home), mode)?;
@@ -277,6 +292,7 @@ pub fn choose_login(
         ..execution::AgentSession::default()
     };
     execution::keep_session(&mut Journal(home), agent, &session)?;
+    orbist_trace::event!("login.selected", "agent": agent, "mode": mode, "switched": false);
     Ok(())
 }
 
@@ -327,15 +343,25 @@ pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, Repli
 
 fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
     let detail = scrubbed(reason);
-    save(
-        home,
-        &Run {
-            state: RunState::Failed,
-            detail,
-            ended: now(),
-            ..run
-        },
-    )
+    let ended = now();
+    let failed = Run {
+        state: RunState::Failed,
+        detail,
+        ended,
+        ..run
+    };
+    save(home, &failed)?;
+    orbist_trace::event!(
+        "run.failed",
+        "task": failed.task,
+        "account": failed.account,
+        "provider": failed.provider,
+        "stage": if failed.started == 0 { "prepare" } else { "drive" },
+        "stopped": reason == "stopped",
+        "reason": (failed.started == 0).then_some(&failed.detail),
+        "duration_s": (failed.started > 0).then(|| ended.saturating_sub(failed.started)),
+    );
+    Ok(())
 }
 
 pub(super) fn scrubbed(text: &str) -> String {
@@ -364,6 +390,8 @@ pub fn prepare_runs(home: &mut Coordinator, setup: Setup<'_>) -> Result<Vec<Orde
     let mut orders = Vec::new();
     for run in waiting {
         if let Some(order) = prepare(home, setup, &installed, run)? {
+            orbist_trace::event!("run.started", "task": order.task, "harness": order.harness,
+                "resumed": order.resume.is_some(), "has_instructions": order.instructions.is_some());
             orders.push(order);
         }
     }
@@ -573,16 +601,50 @@ fn prepare(
 }
 
 pub fn drive(order: &Order, client: &dyn Client) -> Result<Turn, DriveError> {
-    let mut process = Process::spawn(&order.launch, &order.programs, &order.directory)?;
-    process.stop_on(order.stop_switch());
-    let opening = Opening {
-        resume: order.resume.as_deref(),
-        instructions: order.instructions.as_deref(),
-        client: Some(client),
-        servers: &order.servers,
-        ..Opening::in_directory(&order.directory)
-    };
-    converse(order.harness, &mut process, &opening, &order.prompt)
+    let started = Instant::now();
+    orbist_trace::event!(
+        "driver.start",
+        "task": order.task,
+        "harness": order.harness,
+        "resumed": order.resume.is_some(),
+    );
+    let outcome = (|| {
+        let mut process = Process::spawn(&order.launch, &order.programs, &order.directory)?;
+        process.stop_on(order.stop_switch());
+        let opening = Opening {
+            resume: order.resume.as_deref(),
+            instructions: order.instructions.as_deref(),
+            client: Some(client),
+            servers: &order.servers,
+            ..Opening::in_directory(&order.directory)
+        };
+        converse(order.harness, &mut process, &opening, &order.prompt)
+    })();
+    let elapsed_ms = started.elapsed().as_millis();
+    match &outcome {
+        Ok(turn) => orbist_trace::event!(
+            "driver.done",
+            "task": order.task,
+            "harness": order.harness,
+            "session": turn.session,
+            "tokens": turn.tokens,
+            "elapsed_ms": elapsed_ms,
+        ),
+        Err(error) => orbist_trace::event!(
+            "driver.error",
+            "task": order.task,
+            "harness": order.harness,
+            "error": match error {
+                DriveError::Refused(_) => "provider refused".to_owned(),
+                DriveError::Io(error) => error.kind().to_string(),
+                other => other.to_string(),
+            },
+            "stop_requested": order.stop.load(Ordering::SeqCst),
+            "stopped": matches!(error, DriveError::Io(error) if error.to_string() == "stopped"),
+            "elapsed_ms": elapsed_ms,
+        ),
+    }
+    outcome
 }
 
 pub fn note_session(home: &mut Coordinator, task: &str, session: &str) -> Result<(), ReplicaError> {
@@ -599,7 +661,15 @@ pub fn note_session(home: &mut Coordinator, task: &str, session: &str) -> Result
     held.account = run.account;
     session.clone_into(&mut held.session);
     held.confirmed = Some(session.to_owned());
-    execution::keep_session(&mut Journal(home), task, &held)
+    execution::keep_session(&mut Journal(home), task, &held)?;
+    orbist_trace::event!(
+        "run.session",
+        "task": task,
+        "session": session,
+        "account": held.account,
+        "resumed": resumed,
+    );
+    Ok(())
 }
 
 fn forget_session(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError> {
@@ -607,7 +677,9 @@ fn forget_session(home: &mut Coordinator, task: &str) -> Result<(), ReplicaError
         return Ok(());
     };
     held.confirmed = None;
-    execution::keep_session(&mut Journal(home), task, &held)
+    execution::keep_session(&mut Journal(home), task, &held)?;
+    orbist_trace::event!("run.session_cleared", "task": task);
+    Ok(())
 }
 
 pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<(), ReplicaError> {
@@ -616,7 +688,14 @@ pub fn publish_report(home: &mut Coordinator, task: &str, body: &str) -> Result<
         tokens: 0,
         calls: Vec::new(),
     };
-    record_turn(home, task, &observed)
+    record_turn(home, task, &observed)?;
+    orbist_trace::event!(
+        "chat.assistant",
+        "task": task,
+        "kind": "report",
+        "text": observed.message,
+    );
+    Ok(())
 }
 
 pub fn settle_run(
@@ -650,13 +729,29 @@ pub fn settle_run(
         calls: Vec::new(),
     };
     record_turn(home, task, &observed)?;
-    save(
-        home,
-        &Run {
-            state: RunState::Done,
-            detail: reply,
-            ended: now(),
-            ..run
-        },
-    )
+    let ended = now();
+    orbist_trace::event!(
+        "chat.assistant",
+        "task": task,
+        "session": turn.session,
+        "text": reply,
+        "tokens": turn.tokens,
+    );
+    let done = Run {
+        state: RunState::Done,
+        detail: reply,
+        ended,
+        ..run
+    };
+    save(home, &done)?;
+    orbist_trace::event!(
+        "run.done",
+        "task": task,
+        "account": done.account,
+        "provider": done.provider,
+        "session": turn.session,
+        "tokens": turn.tokens,
+        "duration_s": ended.saturating_sub(done.started),
+    );
+    Ok(())
 }

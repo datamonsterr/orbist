@@ -42,7 +42,21 @@ pub fn agent(dir: &Path, body: &str) -> PathBuf {
 }
 
 pub fn coordinator(state: &Path, programs: &Path, extra: &[&str]) -> (Running, Vec<String>) {
-    let mut child = Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
+    start_coordinator(
+        &mut Command::new(env!("CARGO_BIN_EXE_orbist-headless")),
+        state,
+        programs,
+        extra,
+    )
+}
+
+pub fn start_coordinator(
+    command: &mut Command,
+    state: &Path,
+    programs: &Path,
+    extra: &[&str],
+) -> (Running, Vec<String>) {
+    let mut child = command
         .args(["coordinator", "--node", "loopback", "--name", "desk"])
         .args(["--tailnet", "acme", "--port", "0", "--state"])
         .arg(state)

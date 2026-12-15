@@ -29,6 +29,7 @@ pub fn require_grant(
     note(journal, task, "held")?;
     let held = journal::put(format!("{PREFIX}{effect}"), &effect)?;
     journal.record(&[held])?;
+    orbist_trace::event!("grant.held", "task": task, "effect": effect);
     Err(GrantError::Missing)
 }
 

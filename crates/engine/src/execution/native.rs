@@ -581,6 +581,12 @@ fn codex_approval(
         tool: tool.to_owned(),
         detail,
     });
+    orbist_trace::event!(
+        "driver.approval",
+        "harness": "codex",
+        "tool": tool,
+        "allowed": allowed,
+    );
     let decision = if allowed { "accept" } else { "decline" };
     wire.send(&json!({ "id": message["id"], "result": { "decision": decision } }))?;
     Ok(true)
@@ -600,7 +606,14 @@ fn claude_control(
                 .or_else(|| words(&input["file_path"]))
                 .unwrap_or_else(|| input.to_string()),
         };
-        let behavior = if client.is_some_and(|client| client.allow(&ask)) {
+        let allowed = client.is_some_and(|client| client.allow(&ask));
+        orbist_trace::event!(
+            "driver.approval",
+            "harness": "claude",
+            "tool": ask.tool,
+            "allowed": allowed,
+        );
+        let behavior = if allowed {
             json!({ "behavior": "allow", "updatedInput": input })
         } else {
             json!({ "behavior": "deny", "message": "Denied in Orbist" })
@@ -625,10 +638,17 @@ fn acp_permission(
         return Ok(false);
     };
     let call = &message["params"]["toolCall"];
+    let tool = call["kind"].as_str().unwrap_or("tool");
     let allowed = client.allow(&Ask {
-        tool: call["kind"].as_str().unwrap_or("tool").to_owned(),
+        tool: tool.to_owned(),
         detail: words(&call["title"]).unwrap_or_else(|| call["rawInput"].to_string()),
     });
+    orbist_trace::event!(
+        "driver.approval",
+        "harness": "antigravity",
+        "tool": tool,
+        "allowed": allowed,
+    );
     let wanted = if allowed { "allow_once" } else { "reject_once" };
     let option = message["params"]["options"]
         .as_array()
@@ -782,7 +802,10 @@ fn codex(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn
         params["developerInstructions"] = json!(instructions);
     }
     wire.send(&json!({ "id": 2, "method": method, "params": params }))?;
-    let session = text_of(&answer(wire, 2)?["thread"]["id"])?;
+    let started = answer(wire, 2)?;
+    let session = text_of(&started["thread"]["id"])?;
+    orbist_trace::event!("driver.model", "harness": "codex", "session": session,
+        "model": started["model"].as_str(), "effort": started["reasoningEffort"].as_str());
     wire.send(&json!({
         "id": 3,
         "method": "turn/start",
@@ -868,7 +891,10 @@ fn claude(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Tur
             continue;
         }
         if message["type"] == "system" && message["subtype"] == "init" {
-            opening.started(&text_of(&message["session_id"])?);
+            let session = text_of(&message["session_id"])?;
+            orbist_trace::event!("driver.model", "harness": "claude", "session": session,
+                "model": message["model"].as_str());
+            opening.started(&session);
         }
         if message["type"] != "result" {
             continue;
@@ -882,18 +908,32 @@ fn claude(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Tur
         }
         let reply = text_of(&message["result"])?;
         let usage = &message["usage"];
+        let session = text_of(&message["session_id"])?;
+        let input_tokens = usage["input_tokens"].as_u64().unwrap_or_default();
+        let output_tokens = usage["output_tokens"].as_u64().unwrap_or_default();
+        let cache_creation = usage["cache_creation_input_tokens"]
+            .as_u64()
+            .unwrap_or_default();
+        let cache_read = usage["cache_read_input_tokens"]
+            .as_u64()
+            .unwrap_or_default();
+        let tokens = [input_tokens, output_tokens, cache_creation, cache_read]
+            .into_iter()
+            .fold(0, u64::saturating_add);
+        orbist_trace::event!(
+            "driver.usage",
+            "harness": "claude",
+            "session": session,
+            "input_tokens": input_tokens,
+            "output_tokens": output_tokens,
+            "cache_creation_tokens": cache_creation,
+            "cache_read_tokens": cache_read,
+            "total_tokens": tokens,
+        );
         return Ok(Turn {
-            session: text_of(&message["session_id"])?,
+            session,
             reply,
-            tokens: [
-                "input_tokens",
-                "output_tokens",
-                "cache_creation_input_tokens",
-                "cache_read_input_tokens",
-            ]
-            .iter()
-            .filter_map(|field| usage[*field].as_u64())
-            .fold(0, u64::saturating_add),
+            tokens,
         });
     }
 }
@@ -911,15 +951,20 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
     )?;
     answer(wire, 1)?;
     let mut params = opening.acp_params();
-    let session = if let Some(session) = opening.resume {
+    let method = if let Some(session) = opening.resume {
         params["sessionId"] = json!(session);
-        call(wire, 2, "session/load", &params)?;
-        answer(wire, 2)?;
-        session.to_owned()
+        "session/load"
     } else {
-        call(wire, 2, "session/new", &params)?;
-        text_of(&answer(wire, 2)?["sessionId"])?
+        "session/new"
     };
+    call(wire, 2, method, &params)?;
+    let started = answer(wire, 2)?;
+    let session = match opening.resume {
+        Some(session) => session.to_owned(),
+        None => text_of(&started["sessionId"])?,
+    };
+    orbist_trace::event!("driver.model", "harness": "antigravity", "session": session,
+        "model": started["models"]["currentModelId"].as_str());
     drive_prompts(wire, opening, session, text)
 }
 
@@ -1011,6 +1056,7 @@ fn drive_prompts(
                     && matches!(reason, DriveError::Refused(_))
                     && concurrent_unsupported(error)
                 {
+                    orbist_trace::event!("driver.steer_fallback", "harness": "antigravity", "session": session);
                     concurrent = false;
                     replacement = Some(rejected);
                     if !open.is_empty() {
@@ -1042,6 +1088,8 @@ fn drive_prompts(
             && steer.is_none()
             && let Some(text) = opening.steering.and_then(|steering| steering())
         {
+            orbist_trace::event!("driver.steer", "harness": "antigravity",
+                "session": session, "concurrent": concurrent);
             if concurrent {
                 prompt(wire, next_id, &session, &text)?;
                 steer = Some((next_id, text));
@@ -1062,7 +1110,10 @@ fn drive_prompts(
 
 fn pi(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, DriveError> {
     wire.send(&json!({ "id": "state", "type": "get_state" }))?;
-    let session = text_of(&response(wire, "state")?["sessionId"])?;
+    let state = response(wire, "state")?;
+    let session = text_of(&state["sessionId"])?;
+    orbist_trace::event!("driver.model", "harness": "pi", "session": session,
+        "model": state["model"]["id"].as_str(), "provider": state["model"]["provider"].as_str());
     wire.send(&json!({ "id": "prompt", "type": "prompt", "message": text }))?;
     response(wire, "prompt")?;
     opening.started(&session);
@@ -1249,6 +1300,7 @@ impl Process {
         let deadline = Instant::now() + SILENCE;
         while Instant::now() < deadline {
             if self.stop.load(Ordering::SeqCst) {
+                orbist_trace::event!("driver.interrupted", "reason": "stopped");
                 return Err(io::Error::other("stopped"));
             }
             match channel(self).recv_timeout(GLANCE) {
@@ -1261,6 +1313,7 @@ impl Process {
                 }
             }
         }
+        orbist_trace::event!("driver.interrupted", "reason": "timeout");
         Err(io::ErrorKind::TimedOut.into())
     }
 }

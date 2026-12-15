@@ -422,13 +422,14 @@ impl Gate {
         for (fingerprint, role) in saved(home) {
             desktops.trust(&fingerprint, role);
         }
+        orbist_trace::event!("desktop.listening", "loopback": self.tailnet.is_loopback());
         println!("desktops {}", transport.local_address());
         let roles = Arc::clone(&desktops.roles);
         tokio::spawn(async move {
             loop {
                 match transport.accept().await {
                     Ok(connection) => {
-                        tokio::spawn(serve(
+                        tokio::spawn(desktop_session(
                             connection,
                             Arc::clone(&roles),
                             calls.clone(),
@@ -447,6 +448,17 @@ impl Gate {
     }
 }
 
+async fn desktop_session(
+    connection: impl Connection,
+    roles: Allowed,
+    calls: mpsc::Sender<Call>,
+    views: watch::Receiver<LocalView>,
+) {
+    orbist_trace::event!("desktop.connected");
+    serve(connection, roles, calls, views).await;
+    orbist_trace::event!("desktop.disconnected");
+}
+
 async fn serve(
     mut connection: impl Connection,
     roles: Allowed,
@@ -462,6 +474,7 @@ async fn serve(
             return;
         };
         if !allowed(role, &request) {
+            orbist_trace::event!("desktop.refused", "role": role);
             let refused = LocalReply::Refused {
                 reason: "this device may not do that".to_owned(),
             };
@@ -482,14 +495,8 @@ async fn serve(
             return;
         }
         let (reply, answered) = oneshot::channel();
-        if calls
-            .send((request, reply, Caller::remote(&fingerprint, role)))
-            .await
-            .is_err()
-        {
-            return;
-        }
-        let Ok(mut reply) = answered.await else {
+        let call = (request, reply, Caller::remote(&fingerprint, role));
+        let Some(mut reply) = local::dispatch(&calls, call, answered).await else {
             return;
         };
         if let LocalReply::View(view) = &mut reply {

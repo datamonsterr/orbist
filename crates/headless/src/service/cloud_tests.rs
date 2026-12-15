@@ -533,6 +533,28 @@ fn sensed(folder: &std::path::Path) -> (orbist_fleet::Coordinator, crate::servic
 }
 
 #[test]
+fn reading_health_does_not_propose_writes_while_the_other_replica_is_offline() {
+    use orbist_fleet::{Coordinator, Link, Replica, Replicated, Topology};
+    use orbist_store::{Scope, Store};
+
+    let folder = tempfile::tempdir().unwrap();
+    let (desk, service) = sensed(folder.path());
+    let topology = Topology {
+        data_voters: vec!["desk".into(), "spare".into()],
+        witness: Some("judge".into()),
+    };
+    let store = Store::open(&folder.path().join("replica.redb")).unwrap();
+    let replica = Link::new(Replica::open("desk", store, topology).unwrap());
+    let durable = Replicated::new(replica.clone(), Vec::<Link>::new());
+    let address = ([127, 0, 0, 1], 0).into();
+    let mut home = Coordinator::restore(desk.identity().clone(), address, durable).unwrap();
+    let before = replica.lock().records(Scope::Log).unwrap();
+    let view = service.cloud.read(&mut home).unwrap();
+    assert_eq!(view.health[0].last_contact, None);
+    assert_eq!(replica.lock().records(Scope::Log).unwrap(), before);
+}
+
+#[test]
 fn health_is_sampled_from_the_host_and_reclaim_removes_only_owned_caches() {
     let folder = tempfile::tempdir().unwrap();
     let (mut home, mut service) = sensed(folder.path());

@@ -57,11 +57,7 @@ pub(super) fn entries(home: &mut Coordinator, view: &CloudView, id: Id) -> Resul
         .collect())
 }
 
-pub(super) fn refresh(
-    home: &mut Coordinator,
-    view: &mut CloudView,
-    source: &dyn HostSource,
-) -> Result<()> {
+pub(super) fn refresh(home: &mut Coordinator, view: &mut CloudView) -> Result<()> {
     let local = home.identity().node_key.clone();
     view.device_names.clear();
     view.device_names.insert(Id::default(), local.0.clone());
@@ -76,7 +72,6 @@ pub(super) fn refresh(
             return Err(UNKNOWN);
         }
     }
-    ingest(home, &local, source)?;
     view.health.clear();
     for (&id, name) in &view.device_names {
         let target = NodeKey(name.clone());
@@ -97,7 +92,6 @@ pub(super) fn refresh(
     Ok(())
 }
 
-const SAMPLE_GAP_SECS: u64 = 5;
 const WAKE_LEAD_SECS: u64 = 60;
 
 fn boot() -> u64 {
@@ -105,17 +99,11 @@ fn boot() -> u64 {
     *BOOT.get_or_init(now)
 }
 
-fn ingest(home: &mut Coordinator, local: &NodeKey, source: &dyn HostSource) -> Result<()> {
+pub(super) fn ingest(home: &mut Coordinator, source: &dyn HostSource) -> Result<()> {
     static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let device = health::Device::authorized(local, std::slice::from_ref(local)).ok_or(UNKNOWN)?;
+    let local = home.identity().node_key.clone();
+    let device = health::Device::authorized(&local, std::slice::from_ref(&local)).ok_or(UNKNOWN)?;
     let at = now();
-    let history = device.history(&Journal(home), at).map_err(|_| UNKNOWN)?;
-    if history
-        .last_contact()
-        .is_some_and(|last| at.saturating_sub(last) < SAMPLE_GAP_SECS)
-    {
-        return Ok(());
-    }
     let Ok(reading) = health::host::read_pressure(host_os(), source) else {
         return Ok(());
     };
@@ -463,7 +451,7 @@ pub(super) fn change(
             {
                 return Err("Check the device and local time window");
             }
-            refresh(home, view, runtime.host().as_ref())?;
+            refresh(home, view)?;
             Ok(Reply::Health(device(view, power.device)?.clone()))
         }
         Request::Maintain(change) => maintain(home, view, change, runtime.host().as_ref(), data),

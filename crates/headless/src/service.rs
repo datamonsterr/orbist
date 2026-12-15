@@ -68,6 +68,7 @@ type Waiter = Box<dyn FnOnce(bool)>;
 const STOPPED: &str = "stopped";
 const KEPT_KEYS: usize = 256;
 const CAPTURE_EVERY: Duration = Duration::from_secs(2);
+const SAMPLE_EVERY: Duration = Duration::from_secs(5);
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 
 #[cfg(test)]
@@ -94,6 +95,7 @@ pub(crate) struct Service {
     door: Option<Door>,
     desktops: Option<Desktops>,
     captured: Instant,
+    sampled: Instant,
     swept: Instant,
     recovery: view::Recovery,
     cloud: cloud::Runtime,
@@ -130,6 +132,7 @@ impl Service {
             eprintln!("cannot carry the selected conversation over: {error}");
         }
         let mut recovery = view::Recovery::default();
+        cloud.sample_health(home);
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let service = Self {
             data,
@@ -145,6 +148,7 @@ impl Service {
             door: None,
             desktops: None,
             captured: Instant::now(),
+            sampled: Instant::now(),
             swept: Instant::now(),
             recovery,
             cloud,
@@ -210,6 +214,10 @@ impl Service {
         }
         if self.captured.elapsed() >= CAPTURE_EVERY {
             self.capture(home);
+        }
+        if self.sampled.elapsed() >= SAMPLE_EVERY {
+            self.cloud.sample_health(home);
+            self.sampled = Instant::now();
         }
         if self.swept.elapsed() >= SWEEP_EVERY {
             self.swept = Instant::now();

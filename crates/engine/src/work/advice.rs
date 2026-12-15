@@ -4,7 +4,7 @@ use orbist_domain::projects::ProjectId;
 use orbist_fleet::{Coordinator, ReplicaError};
 use serde::{Deserialize, Serialize};
 
-use super::{MemoryError, preferences};
+use super::{MemoryError, preference_learning, preferences};
 use crate::journal;
 
 const REPEATS: usize = 2;
@@ -80,10 +80,19 @@ fn note(
     kind: Advice,
     subject: &str,
     evidence: &str,
-) -> Result<(), MemoryError> {
+) -> Result<bool, MemoryError> {
+    if subject.trim().is_empty()
+        || evidence.trim().is_empty()
+        || (kind == Advice::Preference && !preference_learning(home)?)
+    {
+        return Ok(false);
+    }
     let mut known = observed(home, project, kind, subject)?;
-    known.evidence.insert(evidence.to_owned());
-    store(home, project, &known)
+    if !known.evidence.insert(evidence.to_owned()) {
+        return Ok(false);
+    }
+    store(home, project, &known)?;
+    Ok(true)
 }
 
 pub fn note_correction(
@@ -92,7 +101,8 @@ pub fn note_correction(
     correction: &str,
     evidence: &str,
 ) -> Result<(), MemoryError> {
-    note(home, project, Advice::Preference, correction, evidence)
+    note(home, project, Advice::Preference, correction, evidence)?;
+    Ok(())
 }
 
 pub fn note_failure(
@@ -103,10 +113,9 @@ pub fn note_failure(
     reproducible: bool,
 ) -> Result<(), MemoryError> {
     if reproducible {
-        note(home, project, Advice::Guard, failure, evidence)
-    } else {
-        Ok(())
+        note(home, project, Advice::Guard, failure, evidence)?;
     }
+    Ok(())
 }
 
 pub fn correct(
@@ -116,8 +125,10 @@ pub fn correct(
     correction: &str,
     evidence: &str,
 ) -> Result<(), MemoryError> {
-    interaction.corrections.push(correction.to_owned());
-    note_correction(home, project, correction, evidence)
+    if note(home, project, Advice::Preference, correction, evidence)? {
+        interaction.corrections.push(correction.to_owned());
+    }
+    Ok(())
 }
 
 pub fn dismiss(
@@ -127,6 +138,9 @@ pub fn dismiss(
     subject: &str,
 ) -> Result<(), MemoryError> {
     let mut known = observed(home, project, kind, subject)?;
+    if known.evidence == known.dismissed {
+        return Ok(());
+    }
     known.dismissed.clone_from(&known.evidence);
     store(home, project, &known)
 }
@@ -135,14 +149,19 @@ pub fn suggestions(
     home: &Coordinator,
     project: ProjectId,
 ) -> Result<Vec<Suggestion>, ReplicaError> {
-    let known = journal::list::<Observed>(home, &prefix(project))?;
-    let lasting = preferences(home, project)?;
+    let (scope, lasting) = if preference_learning(home)? {
+        (prefix(project), preferences(home, project)?)
+    } else {
+        (key(project, Advice::Guard, ""), Vec::new())
+    };
+    let known = journal::list::<Observed>(home, &scope)?;
     Ok(known
         .into_iter()
         .filter(|observed| {
             observed.evidence.len() >= REPEATS
                 && !observed.evidence.is_subset(&observed.dismissed)
-                && !(observed.kind == Advice::Preference && lasting.contains(&observed.subject))
+                && !(observed.kind == Advice::Preference
+                    && lasting.binary_search(&observed.subject).is_ok())
         })
         .map(|observed| Suggestion {
             kind: observed.kind,

@@ -1,3 +1,8 @@
+#![allow(
+    clippy::manual_assert_eq,
+    reason = "Keep trace values out of assertion failures"
+)]
+
 use serde_json::{Value, json};
 use std::{env, fs, path::PathBuf};
 

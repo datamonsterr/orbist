@@ -64,11 +64,9 @@ fn skip_legacy_stores() -> Result {
             .set_times(fs::FileTimes::new().set_accessed(std::time::UNIX_EPOCH))?;
     }
     let fresh = Store::open(&dir.path().join("orbist.redb"))?;
-    assert!(
-        fresh
-            .export(&[Scope::Engine, Scope::Credentials])?
-            .records
-            .is_empty()
+    assert_eq!(
+        fresh.export(&[Scope::Engine, Scope::Credentials])?.records,
+        Vec::<Record>::new()
     );
     #[cfg(target_os = "linux")]
     for path in &legacy {
@@ -264,7 +262,7 @@ fn scope_destructive_actions() -> Result {
     assert_eq!(store.retain(Scope::Engine, 5, retention)?, 1);
     assert_eq!(store.records(Scope::Engine)?[0].key, "task");
     store.reset(&engine, Confirmation::Reset(&engine))?;
-    assert!(store.records(Scope::Engine)?.is_empty());
+    assert_eq!(store.records(Scope::Engine)?, Vec::<Record>::new());
     assert_eq!(store.records(Scope::Credentials)?.len(), 1);
     Ok(())
 }

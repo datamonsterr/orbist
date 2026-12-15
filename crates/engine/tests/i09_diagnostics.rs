@@ -76,7 +76,7 @@ fn compare_extractors() {
     let supervision = corpus.compare(Event::Supervision, &[2, 9]);
     assert_eq!(supervision.found, [2]);
     assert_eq!(supervision.missing, [9]);
-    assert!(supervision.duplicates.is_empty());
+    assert_eq!(supervision.duplicates, [0_u64; 0]);
 }
 
 #[test]

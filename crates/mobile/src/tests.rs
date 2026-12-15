@@ -10,7 +10,10 @@ use tokio_rustls::{
     client::TlsStream,
     rustls::{ClientConfig, RootCertStore, pki_types::PrivatePkcs8KeyDer},
 };
-use tokio_tungstenite::{WebSocketStream, client_async, tungstenite::Message};
+use tokio_tungstenite::{
+    WebSocketStream, client_async,
+    tungstenite::{Error, Message},
+};
 
 type Socket = WebSocketStream<TlsStream<TcpStream>>;
 
@@ -66,16 +69,45 @@ async fn request_on(mut stream: TlsStream<TcpStream>, route: &str, body: Value) 
     Ok(reply)
 }
 
-async fn socket(host: &Host, key: &KeyPair) -> Result<Socket> {
-    let (mut ws, _) = client_async(
+async fn upgrade(host: &Host, key: &KeyPair) -> Result<Socket> {
+    let (ws, _) = client_async(
         format!("wss://{}/connection", host.addr),
         connect(host, Some(key)).await?,
     )
     .await?;
+    Ok(ws)
+}
+
+async fn refused(host: &Host, key: &KeyPair) -> Result<()> {
+    let Err(error) = upgrade(host, key).await else {
+        anyhow::bail!("unexpected upgrade");
+    };
+    ensure!(
+        matches!(error.downcast_ref::<Error>(), Some(Error::Http(reply)) if reply.status() == 401),
+        "expected HTTP 401, got {error}"
+    );
+    Ok(())
+}
+
+async fn hello(ws: &mut Socket, system: &str) -> Result<()> {
     ws.send(Message::text(
-        json!({"t":"hello","as":"view","system":"android","protocolVersion":"16.0.0"}).to_string(),
+        json!({"t":"hello","as":"view","system":system,"protocolVersion":"16.0.0"}).to_string(),
     ))
     .await?;
+    Ok(())
+}
+
+async fn expect_close(ws: &mut Socket, code: u16) -> Result<()> {
+    let frame = tokio::time::timeout(Duration::from_secs(3), ws.next())
+        .await?
+        .context("missing close")??;
+    assert!(matches!(frame, Message::Close(Some(c)) if u16::from(c.code) == code));
+    Ok(())
+}
+
+async fn socket(host: &Host, key: &KeyPair, system: &str) -> Result<Socket> {
+    let mut ws = upgrade(host, key).await?;
+    hello(&mut ws, system).await?;
     assert_eq!(receive(&mut ws).await?["t"], "welcome");
     Ok(ws)
 }
@@ -150,9 +182,12 @@ async fn native_roundtrip() -> Result<()> {
         serde_json::from_str::<Value>(data)?,
         json!({"refused":"used"})
     );
-    assert!(socket(&host, &stranger).await.is_err());
-    let mut ws = socket(&host, &phone).await?;
-    let mut second = socket(&host, &phone).await?;
+    refused(&host, &stranger).await?;
+    let mut mismatch = upgrade(&host, &phone).await?;
+    hello(&mut mismatch, "ios").await?;
+    expect_close(&mut mismatch, 1008).await?;
+    let mut ws = socket(&host, &phone, "android").await?;
+    let mut second = socket(&host, &phone, "android").await?;
     ws.send(Message::text(
         json!({"t":"invoke","channel":"inf:converse","id":1,"args":[{"text":"Hello","images":[]}]})
             .to_string(),
@@ -198,9 +233,12 @@ async fn native_roundtrip() -> Result<()> {
         .as_str()
         .context("id")?
         .to_string();
+    let mut pending = upgrade(&host, &phone).await?;
     host.command(&format!("remove {device}"))?;
-    assert!(matches!(ws.next().await,Some(Ok(Message::Close(Some(c)))) if u16::from(c.code)==4401));
-    assert!(socket(&host, &phone).await.is_err());
+    hello(&mut pending, "android").await?;
+    expect_close(&mut pending, 4401).await?;
+    expect_close(&mut ws, 4401).await?;
+    refused(&host, &phone).await?;
     task.abort();
     Ok(())
 }
@@ -280,15 +318,18 @@ async fn one_invitation_race_then_offline_removal() -> Result<()> {
         request(&host, Some(&phones[0]), "POST /pair", pair("ios")),
         request(&host, Some(&phones[1]), "POST /pair", pair("android"))
     )?;
-    let (winner, loser) = if ios.starts_with("HTTP/1.1 201 ") {
-        (0, android)
+    let (winner, system, loser) = if ios.starts_with("HTTP/1.1 201 ") {
+        (0, "ios", android)
     } else {
         assert!(android.starts_with("HTTP/1.1 201 "));
-        (1, ios)
+        (1, "android", ios)
     };
     assert!(loser.starts_with("HTTP/1.1 410 "));
-    assert!(socket(&host, &phones[1 - winner]).await.is_err());
-    socket(&host, &phones[winner]).await?.close(None).await?;
+    refused(&host, &phones[1 - winner]).await?;
+    socket(&host, &phones[winner], system)
+        .await?
+        .close(None)
+        .await?;
     let devices = host.command("list")?;
     assert_eq!(devices.as_array().context("phones")?.len(), 1);
     let id = devices[0]["id"].as_str().context("id")?;
@@ -307,7 +348,7 @@ async fn one_invitation_race_then_offline_removal() -> Result<()> {
     let (again, listener) = Host::bind(&dir, addr).await?;
     let task = tokio::spawn(again.clone().serve(listener));
     for key in &phones {
-        assert!(socket(&again, key).await.is_err());
+        refused(&again, key).await?;
     }
     assert_eq!(again.command("list")?, json!([]));
     assert_eq!(again.command("history")?, history);

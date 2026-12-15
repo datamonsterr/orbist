@@ -149,19 +149,18 @@ async fn session<B: Backend>(
         return Ok(());
     };
     let hello: Value = serde_json::from_str(&text)?;
-    ensure!(
-        hello["t"] == "hello"
-            && hello["as"] == "view"
-            && hello["system"] == system
-            && hello["protocolVersion"] == VERSION,
-        "wrong role or version"
-    );
+    if hello["t"] != "hello"
+        || hello["as"] != "view"
+        || hello["system"] != system
+        || hello["protocolVersion"] != VERSION
+    {
+        return close(&mut ws, 1008, "invalid hello").await;
+    }
 
     let (mut changes, seq) = host.subscribe()?;
-    ensure!(
-        host.authorize(&pin).await.as_ref() == Some(&system),
-        "removed"
-    );
+    if host.authorize(&pin).await.as_ref() != Some(&system) {
+        return close(&mut ws, 4401, "removed").await;
+    }
     let welcome = json!({
         "t":"welcome", "epoch":host.host_pin(), "seq":seq, "catchUp":"reload",
         "access":"full", "protocolVersion":VERSION, "name":"Orbist",
@@ -170,33 +169,35 @@ async fn session<B: Backend>(
     send(&mut ws, welcome).await?;
     loop {
         let outgoing = tokio::select! {
-            change = host.change(pin.clone(), &mut changes) => change?,
+            change = host.change(pin.clone(), &mut changes) => change,
             incoming = ws.recv() => match incoming.transpose()? {
                 Some(Message::Text(text)) => {
                     let request: Value = serde_json::from_str(&text)?;
                     ensure!(shallow(&request, 16), "frame too deeply nested");
 
-                    respond(&host, &pin, request).await?
+                    respond(&host, &pin, request).await
                 }
                 Some(Message::Ping(_) | Message::Pong(_)) => continue,
                 _ => break,
             },
         };
         if host.authorize(&pin).await.as_ref() != Some(&system) {
-            timeout(
-                TIMEOUT,
-                ws.send(Message::Close(Some(CloseFrame {
-                    code: 4401,
-                    reason: "removed".into(),
-                }))),
-            )
-            .await??;
-            break;
+            return close(&mut ws, 4401, "removed").await;
         }
+        let outgoing = outgoing?;
         if !outgoing.is_null() {
             send(&mut ws, outgoing).await?;
         }
     }
+    Ok(())
+}
+
+async fn close(ws: &mut WebSocket, code: u16, reason: &'static str) -> Result<()> {
+    let frame = CloseFrame {
+        code,
+        reason: reason.into(),
+    };
+    timeout(TIMEOUT, ws.send(Message::Close(Some(frame)))).await??;
     Ok(())
 }
 

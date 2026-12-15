@@ -12,6 +12,7 @@ use handset::exchange;
 use orbist_protocol::{LocalReply, LocalRequest};
 use serde_json::{Value, json};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio_tungstenite::tungstenite::{Error, Message};
 
 #[tokio::test]
 async fn apps_join_write_once_and_lose_access_on_removal() -> Result<()> {
@@ -77,10 +78,15 @@ async fn apps_join_write_once_and_lose_access_on_removal() -> Result<()> {
         local.call(&LocalRequest::RemovePhone { device }),
         LocalReply::Done
     );
-    assert!(phone.connect(address, pin).await.is_err());
+    let error = phone.connect(address, pin).await.unwrap_err();
+    assert!(
+        matches!(error.downcast_ref::<Error>(), Some(Error::Http(reply)) if reply.status() == 401)
+    );
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
-        while let Some(Ok(frame)) = ws.next().await {
-            if frame.is_close() {
+        loop {
+            let frame = ws.next().await.context("missing removal notice")??;
+            if let Message::Close(Some(close)) = frame {
+                assert_eq!(u16::from(close.code), 4401);
                 break;
             }
             anyhow::ensure!(

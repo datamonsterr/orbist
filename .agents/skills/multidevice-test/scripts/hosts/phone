@@ -1,0 +1,212 @@
+#!/usr/bin/env python3
+"""Drive the Redmi Android phone over Tailscale via adb."""
+
+from __future__ import annotations
+
+import argparse
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lib  # noqa: E402
+
+
+def phone_addr() -> str:
+    return os.environ.get("ORBIST_PHONE_ADDR", lib.PHONE_ADDR_DEFAULT).strip()
+
+
+def _require_adb() -> str:
+    adb = lib.find_adb()
+    if not adb:
+        lib.fail_json(
+            "adb binary not found in PATH or Android SDK. Install android-tools-adb / platform-tools."
+        )
+    return adb
+
+
+def _is_offline_error(stdout: str, stderr: str) -> bool:
+    combined = f"{stdout}\n{stderr}".lower()
+    markers = (
+        "unable to connect",
+        "cannot connect",
+        "no route to host",
+        "connection refused",
+        "timed out",
+        "device offline",
+        "not found",
+        "no devices",
+        "failed to connect",
+    )
+    return any(m in combined for m in markers)
+
+
+def _adb_run(adb: str, args: list[str], *, timeout: int = 30) -> dict:
+    res = lib.run_cmd([adb, *args], timeout=timeout)
+    if res["exit_code"] != 0 or _is_offline_error(res["stdout"], res["stderr"]):
+        if _is_offline_error(res["stdout"], res["stderr"]) or res["timed_out"]:
+            lib.fail_json(
+                lib.PHONE_OFFLINE_MSG,
+                extra={
+                    "addr": phone_addr(),
+                    "adb_stdout": res["stdout"].strip(),
+                    "adb_stderr": res["stderr"].strip(),
+                },
+            )
+        lib.fail_json(
+            f"adb command failed: {(res['stderr'] or res['stdout']).strip()}",
+            code=res["exit_code"] or 1,
+            extra={"addr": phone_addr(), "args": args},
+        )
+    return res
+
+
+def escape_adb_text(text: str) -> str:
+    """Escape text for `adb shell input text`."""
+    # adb `input text` treats %s as space and requires shell-safe escaping
+    escaped = text.replace("\\", "\\\\")
+    for ch in ('"', "'", "`", "$", "&", "|", ";", "<", ">", "(", ")", "*", "?", "~"):
+        escaped = escaped.replace(ch, f"\\{ch}")
+    escaped = escaped.replace(" ", "%s")
+    return escaped
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="hosts/phone",
+        description="Control Android test phone over Tailscale via adb.",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    sub.add_parser("connect", help="Connect to phone over Tailscale adb")
+    sub.add_parser("disconnect", help="Disconnect from phone")
+
+    p_inst = sub.add_parser("install", help="Install an APK on the phone")
+    p_inst.add_argument("apk", type=Path, help="Path to APK file")
+
+    p_tap = sub.add_parser("tap", help="Tap screen coordinates X Y")
+    p_tap.add_argument("x", type=int)
+    p_tap.add_argument("y", type=int)
+
+    p_text = sub.add_parser("text", help="Type text into focused input")
+    p_text.add_argument("text", help="Text string to input")
+
+    p_dump = sub.add_parser("dump", help="Dump UI hierarchy XML via uiautomator")
+    p_dump.add_argument("--out", type=Path, help="Optional file path to save XML")
+
+    p_cap = sub.add_parser("screencap", help="Capture PNG screenshot to OUT")
+    p_cap.add_argument("out", type=Path)
+
+    p_log = sub.add_parser("logcat", help="Capture redacted logcat to OUT")
+    p_log.add_argument("out", type=Path)
+    p_log.add_argument("--lines", type=int, default=500)
+
+    return parser.parse_args(argv)
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    adb = _require_adb()
+    addr = phone_addr()
+
+    if args.command == "connect":
+        res = _adb_run(adb, ["connect", addr], timeout=15)
+        state = _adb_run(adb, ["-s", addr, "get-state"], timeout=10)
+        if state["stdout"].strip() != "device":
+            lib.fail_json(
+                lib.PHONE_OFFLINE_MSG,
+                extra={"addr": addr, "state": state["stdout"].strip()},
+            )
+        lib.emit_json({"ok": True, "command": "connect", "addr": addr, "output": res["stdout"].strip()})
+
+    elif args.command == "disconnect":
+        res = lib.run_cmd([adb, "disconnect", addr], timeout=10)
+        lib.emit_json(
+            {
+                "ok": res["exit_code"] == 0,
+                "command": "disconnect",
+                "addr": addr,
+                "output": (res["stdout"] or res["stderr"]).strip(),
+            }
+        )
+        if res["exit_code"] != 0:
+            sys.exit(res["exit_code"])
+
+    elif args.command == "install":
+        apk = args.apk.resolve()
+        if not apk.is_file():
+            lib.fail_json(f"APK file not found: {apk}")
+        res = _adb_run(adb, ["-s", addr, "install", "-r", str(apk)], timeout=120)
+        lib.emit_json(
+            {"ok": True, "command": "install", "addr": addr, "apk": str(apk), "output": res["stdout"].strip()}
+        )
+
+    elif args.command == "tap":
+        _adb_run(adb, ["-s", addr, "shell", "input", "tap", str(args.x), str(args.y)], timeout=15)
+        lib.emit_json({"ok": True, "command": "tap", "addr": addr, "x": args.x, "y": args.y})
+
+    elif args.command == "text":
+        escaped = escape_adb_text(args.text)
+        _adb_run(adb, ["-s", addr, "shell", "input", "text", escaped], timeout=15)
+        lib.emit_json({"ok": True, "command": "text", "addr": addr, "length": len(args.text)})
+
+    elif args.command == "dump":
+        _adb_run(
+            adb,
+            ["-s", addr, "shell", "uiautomator", "dump", "/sdcard/orbist-ui-dump.xml"],
+            timeout=20,
+        )
+        xml_res = _adb_run(
+            adb,
+            ["-s", addr, "shell", "cat", "/sdcard/orbist-ui-dump.xml"],
+            timeout=15,
+        )
+        xml = xml_res["stdout"]
+        out_path = None
+        if args.out:
+            args.out.parent.mkdir(parents=True, exist_ok=True)
+            args.out.write_text(xml, encoding="utf-8")
+            out_path = str(args.out)
+        lib.emit_json({"ok": True, "command": "dump", "addr": addr, "out": out_path, "xml": xml})
+
+    elif args.command == "screencap":
+        out = args.out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            proc = subprocess.run(
+                [adb, "-s", addr, "exec-out", "screencap", "-p"],
+                capture_output=True,
+                timeout=30,
+            )
+        except subprocess.TimeoutExpired:
+            lib.fail_json(lib.PHONE_OFFLINE_MSG, extra={"addr": addr})
+        if proc.returncode != 0 or not proc.stdout:
+            err = proc.stderr.decode("utf-8", errors="replace")
+            if _is_offline_error("", err):
+                lib.fail_json(lib.PHONE_OFFLINE_MSG, extra={"addr": addr, "adb_stderr": err.strip()})
+            lib.fail_json(f"screencap failed: {err.strip() or 'empty output'}", extra={"addr": addr})
+        out.write_bytes(proc.stdout)
+        lib.emit_json({"ok": True, "command": "screencap", "addr": addr, "out": str(out), "bytes": len(proc.stdout)})
+
+    elif args.command == "logcat":
+        out = args.out
+        out.parent.mkdir(parents=True, exist_ok=True)
+        res = _adb_run(adb, ["-s", addr, "logcat", "-d", "-t", str(args.lines)], timeout=30)
+        canaries = lib.collect_canaries()
+        redacted, count = lib.redact_text(res["stdout"], canaries)
+        out.write_text(redacted, encoding="utf-8")
+        lib.emit_json(
+            {
+                "ok": True,
+                "command": "logcat",
+                "addr": addr,
+                "out": str(out),
+                "lines": len(redacted.splitlines()),
+                "redactions": count,
+            }
+        )
+
+
+if __name__ == "__main__":
+    main()

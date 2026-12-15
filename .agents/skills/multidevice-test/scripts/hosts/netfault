@@ -1,0 +1,269 @@
+#!/usr/bin/env python3
+"""Inject or clear scoped network faults with mandatory SSH/Tailscale safety and auto-rollback."""
+
+from __future__ import annotations
+
+import argparse
+import base64
+import ipaddress
+from pathlib import Path
+import sys
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lib  # noqa: E402
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="hosts/netfault",
+        description="Apply or clear scoped network faults on a host or container.",
+    )
+    parser.add_argument("host", help=f"Target host ({', '.join(lib.ALL_HOSTS)})")
+    parser.add_argument(
+        "action",
+        choices=("block-direct", "drop-peer", "latency", "clear"),
+        help="Fault action to apply",
+    )
+    parser.add_argument("value", nargs="?", help="Peer IP (for drop-peer) or latency in ms (for latency)")
+    parser.add_argument(
+        "--ttl",
+        type=int,
+        default=600,
+        help="Auto-rollback TTL in seconds (default: 600, max: 3600)",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="Generate and output rules/commands without applying them",
+    )
+    args = parser.parse_args(argv)
+    if args.ttl < 1 or args.ttl > 3600:
+        parser.error("--ttl must be between 1 and 3600 seconds")
+    if args.action == "drop-peer":
+        if not args.value:
+            parser.error("drop-peer requires a PEER IP address")
+        try:
+            ipaddress.ip_address(args.value)
+        except ValueError:
+            parser.error(f"Invalid peer IP address: {args.value}")
+    elif args.action == "latency":
+        if not args.value:
+            parser.error("latency requires MS (integer milliseconds)")
+        try:
+            ms = int(args.value)
+        except ValueError:
+            parser.error(f"Invalid latency ms: {args.value}")
+        if ms < 1 or ms > 10000:
+            parser.error("latency MS must be between 1 and 10000")
+    elif args.value is not None:
+        parser.error(f"Unexpected extra argument for {args.action}: {args.value}")
+    return args
+
+
+def _apply_container_fault(host: str, action: str, value: str | None, ttl: int) -> dict[str, Any]:
+    cname = lib.container_name(host)
+    unit = f"orbist-test-netfault-{host}"
+    nft_rules = ""
+    if action in ("block-direct", "drop-peer"):
+        nft_rules = lib.build_nft_rules(action, uid=None, peer=value if action == "drop-peer" else None)
+    nft_b64 = base64.b64encode(nft_rules.encode("utf-8")).decode("ascii")
+
+    clear_cmd = (
+        f"docker exec {cname} sh -c '"
+        f"nft delete table inet {lib.NFT_TABLE} 2>/dev/null || true; "
+        f"tc qdisc del dev eth0 root 2>/dev/null || true'"
+    )
+
+    script = f"""
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+CNAME="{cname}"
+UNIT="{unit}"
+
+# Cancel any previous rollback timer for this container
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop "${{UNIT}}.timer" "${{UNIT}}.service" 2>/dev/null || true
+    systemctl reset-failed "${{UNIT}}.timer" "${{UNIT}}.service" 2>/dev/null || true
+fi
+
+# Always clear previous fault state first (idempotent)
+{clear_cmd}
+
+ACTION="{action}"
+if [ "$ACTION" = "clear" ]; then
+    echo "cleared"
+    exit 0
+fi
+
+if [ "$ACTION" = "latency" ]; then
+    docker exec "$CNAME" tc qdisc replace dev eth0 root netem delay "{value}ms"
+else
+    printf '%s' '{nft_b64}' | base64 -d | docker exec -i "$CNAME" nft -f -
+fi
+
+# Schedule auto-rollback on tophost
+if command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --unit="$UNIT" --on-active="{ttl}s" -- /bin/sh -c "{clear_cmd}" >/dev/null
+    ROLLBACK="systemd-run:${{UNIT}}:${{ttl}}s"
+else
+    nohup /bin/sh -c "sleep {ttl}; {clear_cmd}" >/dev/null 2>&1 &
+    ROLLBACK="nohup-sleep:{ttl}s"
+fi
+echo "$ROLLBACK"
+"""
+    res = lib.ssh_run_root_script("tophost", script, timeout=60)
+    if res["exit_code"] != 0:
+        lib.fail_json(
+            f"netfault {action} failed on {host}: {(res['stderr'] or res['stdout']).strip()}",
+            extra={"host": host, "action": action, "exit_code": res["exit_code"]},
+        )
+    rollback = res["stdout"].strip().splitlines()[-1] if res["stdout"].strip() else ""
+    return {
+        "ok": True,
+        "host": host,
+        "container": cname,
+        "action": action,
+        "value": value,
+        "ttl": None if action == "clear" else ttl,
+        "rollback": None if action == "clear" else rollback,
+        "nft_rules": nft_rules or None,
+    }
+
+
+def _apply_real_fault(host: str, action: str, value: str | None, ttl: int) -> dict[str, Any]:
+    if host == "thinkbook":
+        lib.fail_json(
+            "Direct nftables/tc netfault on local thinkbook is not supported without root; "
+            "run netfault on dat-home, tophost, or containers c1..c3."
+        )
+    if host == "dat-home":
+        ok, err = lib.check_dat_home_sudo()
+        if not ok:
+            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+
+    # Query orbist-test uid on remote host
+    uid_res = lib.ssh_run_root_script(host, f"id -u {lib.TEST_USER}", timeout=15)
+    if uid_res["exit_code"] != 0:
+        lib.fail_json(
+            f"User {lib.TEST_USER} not found on {host}. Run hosts/init real first.",
+            extra={"host": host},
+        )
+    uid = int(uid_res["stdout"].strip())
+
+    nft_rules = ""
+    if action in ("block-direct", "drop-peer"):
+        nft_rules = lib.build_nft_rules(action, uid=uid, peer=value if action == "drop-peer" else None)
+    nft_b64 = base64.b64encode(nft_rules.encode("utf-8")).decode("ascii")
+
+    unit = "orbist-test-netfault-rollback"
+    clear_inner = (
+        f"nft delete table inet {lib.NFT_TABLE} 2>/dev/null || true; "
+        "IFACE=$(ip route show default 2>/dev/null | awk '{print $5; exit}'); "
+        'if [ -n "$IFACE" ]; then tc qdisc del dev "$IFACE" root 2>/dev/null || true; fi'
+    )
+
+    script = f"""
+set -euo pipefail
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"
+UNIT="{unit}"
+
+if command -v systemctl >/dev/null 2>&1; then
+    systemctl stop "${{UNIT}}.timer" "${{UNIT}}.service" 2>/dev/null || true
+    systemctl reset-failed "${{UNIT}}.timer" "${{UNIT}}.service" 2>/dev/null || true
+fi
+
+# Clear previous orbist_test table / netem
+nft delete table inet {lib.NFT_TABLE} 2>/dev/null || true
+IFACE="$(ip route show default 2>/dev/null | awk '{{print $5; exit}}')"
+if [ -n "$IFACE" ] && tc qdisc show dev "$IFACE" 2>/dev/null | grep -q netem; then
+    tc qdisc del dev "$IFACE" root 2>/dev/null || true
+fi
+
+ACTION="{action}"
+if [ "$ACTION" = "clear" ]; then
+    echo "cleared"
+    exit 0
+fi
+
+if [ "$ACTION" = "latency" ]; then
+    if [ -z "$IFACE" ]; then
+        echo "No default interface found for tc netem" >&2
+        exit 1
+    fi
+    tc qdisc replace dev "$IFACE" root netem delay "{value}ms"
+else
+    printf '%s' '{nft_b64}' | base64 -d | nft -f -
+fi
+
+if command -v systemd-run >/dev/null 2>&1; then
+    systemd-run --unit="$UNIT" --on-active="{ttl}s" -- /bin/sh -c '{clear_inner}' >/dev/null
+    ROLLBACK="systemd-run:${{UNIT}}:{ttl}s"
+elif command -v at >/dev/null 2>&1; then
+    printf '%s\n' '{clear_inner}' | at "now + $(( ( {ttl} + 59 ) / 60 )) minutes" >/dev/null 2>&1
+    ROLLBACK="at:{ttl}s"
+else
+    nohup /bin/sh -c "sleep {ttl}; {clear_inner}" >/dev/null 2>&1 &
+    ROLLBACK="nohup-sleep:{ttl}s"
+fi
+echo "$ROLLBACK"
+"""
+    res = lib.ssh_run_root_script(host, script, timeout=60)
+    if res["exit_code"] != 0:
+        lib.fail_json(
+            f"netfault {action} failed on {host}: {(res['stderr'] or res['stdout']).strip()}",
+            extra={"host": host, "action": action, "exit_code": res["exit_code"]},
+        )
+    rollback = res["stdout"].strip().splitlines()[-1] if res["stdout"].strip() else ""
+    return {
+        "ok": True,
+        "host": host,
+        "uid": uid,
+        "action": action,
+        "value": value,
+        "ttl": None if action == "clear" else ttl,
+        "rollback": None if action == "clear" else rollback,
+        "nft_rules": nft_rules or None,
+    }
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    try:
+        host = lib.normalize_host(args.host)
+    except ValueError as exc:
+        lib.fail_json(str(exc))
+
+    if args.dry_run:
+        uid = None if lib.is_container(host) else 9999
+        rules = (
+            lib.build_nft_rules(
+                args.action,
+                uid=uid,
+                peer=args.value if args.action == "drop-peer" else None,
+            )
+            if args.action in ("block-direct", "drop-peer", "clear")
+            else None
+        )
+        lib.emit_json(
+            {
+                "ok": True,
+                "dry_run": True,
+                "host": host,
+                "action": args.action,
+                "value": args.value,
+                "ttl": None if args.action == "clear" else args.ttl,
+                "nft_rules": rules,
+            }
+        )
+        return
+
+    if lib.is_container(host):
+        payload = _apply_container_fault(host, args.action, args.value, args.ttl)
+    else:
+        payload = _apply_real_fault(host, args.action, args.value, args.ttl)
+    lib.emit_json(payload)
+
+
+if __name__ == "__main__":
+    main()

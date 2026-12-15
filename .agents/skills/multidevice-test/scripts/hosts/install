@@ -1,0 +1,254 @@
+#!/usr/bin/env python3
+"""Install Orbist on a host via the real install.sh one-liner or --scp fast path."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import shlex
+import shutil
+import sys
+from typing import Any
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import lib  # noqa: E402
+
+
+def _scp_install(host: str, src_dir: Path) -> dict[str, Any]:
+    if not src_dir.is_dir():
+        lib.fail_json(f"--scp directory does not exist: {src_dir}")
+
+    bins = [src_dir / name for name in ("orbist", "orbist-headless") if (src_dir / name).is_file()]
+    if not bins:
+        lib.fail_json(f"No orbist or orbist-headless binaries found in {src_dir}")
+
+    installed: list[str] = []
+    if host == "thinkbook":
+        home = lib.ensure_thinkbook_home()
+        dest_dir = home / ".local" / "bin"
+        for b in bins:
+            dst = dest_dir / b.name
+            shutil.copy2(b, dst)
+            dst.chmod(0o755)
+            installed.append(str(dst))
+        return {"ok": True, "host": host, "mode": "scp", "installed": installed}
+
+    if lib.is_container(host):
+        cname = lib.container_name(host)
+        stage_dir = f"/var/cache/orbist-test-scp-{host}"
+        lib.ssh_run_root_script("tophost", f"mkdir -p {shlex.quote(stage_dir)}", timeout=20)
+        for b in bins:
+            scp_res = lib.run_cmd(
+                [*lib.scp_base_args(), str(b), f"{lib.SSH_TARGETS['tophost']}:{stage_dir}/{b.name}"],
+                timeout=120,
+            )
+            if scp_res["exit_code"] != 0:
+                lib.fail_json(
+                    f"scp to tophost failed for {b.name}: {scp_res['stderr'].strip()}",
+                    extra={"host": host},
+                )
+            copy_script = f"""
+set -euo pipefail
+docker exec {shlex.quote(cname)} mkdir -p /home/{lib.TEST_USER}/.local/bin
+docker cp {shlex.quote(stage_dir + '/' + b.name)} {shlex.quote(cname + ':/home/' + lib.TEST_USER + '/.local/bin/' + b.name)}
+docker exec {shlex.quote(cname)} chown {lib.TEST_USER}:{lib.TEST_USER} /home/{lib.TEST_USER}/.local/bin/{b.name}
+docker exec {shlex.quote(cname)} chmod 755 /home/{lib.TEST_USER}/.local/bin/{b.name}
+rm -f {shlex.quote(stage_dir + '/' + b.name)}
+"""
+            res = lib.ssh_run_root_script("tophost", copy_script, timeout=60)
+            if res["exit_code"] != 0:
+                lib.fail_json(
+                    f"docker cp failed for {b.name} on {host}: {(res['stderr'] or res['stdout']).strip()}"
+                )
+            installed.append(f"/home/{lib.TEST_USER}/.local/bin/{b.name}")
+        return {"ok": True, "host": host, "mode": "scp", "installed": installed}
+
+    if host == "dat-home":
+        ok, err = lib.check_dat_home_sudo()
+        if not ok:
+            lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+
+    target = lib.SSH_TARGETS[host]
+    stage_dir = ".cache/orbist-test-scp" if host == "dat-home" else "/var/cache/orbist-test-scp"
+    lib.ssh_run(host, f"mkdir -p {shlex.quote(stage_dir)}", timeout=15)
+
+    for b in bins:
+        scp_res = lib.run_cmd(
+            [*lib.scp_base_args(), str(b), f"{target}:{stage_dir}/{b.name}"],
+            timeout=120,
+        )
+        if scp_res["exit_code"] != 0:
+            lib.fail_json(f"scp to {host} failed for {b.name}: {scp_res['stderr'].strip()}")
+        move_script = f"""
+set -euo pipefail
+SRC="{stage_dir}/{b.name}"
+if [ "{host}" = "dat-home" ]; then
+    SRC="/home/dat/{stage_dir}/{b.name}"
+fi
+mkdir -p /home/{lib.TEST_USER}/.local/bin
+install -o {lib.TEST_USER} -g {lib.TEST_USER} -m 755 "$SRC" "/home/{lib.TEST_USER}/.local/bin/{b.name}"
+rm -f "$SRC"
+"""
+        res = lib.ssh_run_root_script(host, move_script, timeout=30)
+        if res["exit_code"] != 0:
+            lib.fail_json(f"install binary on {host} failed: {(res['stderr'] or res['stdout']).strip()}")
+        installed.append(f"/home/{lib.TEST_USER}/.local/bin/{b.name}")
+
+    return {"ok": True, "host": host, "mode": "scp", "installed": installed}
+
+
+def _manifest_install(
+    host: str,
+    manifest_url: str,
+    *,
+    install_script: Path | None,
+    headless: bool,
+) -> dict[str, Any]:
+    flags = ["--yes"]
+    if headless:
+        flags.append("--headless")
+    flags_str = " ".join(flags)
+
+    local_script_text: str | None = None
+    if install_script is not None:
+        if not install_script.is_file():
+            lib.fail_json(f"Install script not found: {install_script}")
+        local_script_text = install_script.read_text(encoding="utf-8")
+    elif manifest_url.startswith("file://"):
+        # Look for install.sh next to the manifest or in repo
+        candidate = Path(manifest_url[len("file://"):]).parent / "install.sh"
+        if candidate.is_file():
+            local_script_text = candidate.read_text(encoding="utf-8")
+        else:
+            repo_install = lib.repo_root() / "packaging" / "install" / "install.sh"
+            if repo_install.is_file():
+                local_script_text = repo_install.read_text(encoding="utf-8")
+
+    if local_script_text is not None:
+        # Run install.sh piped on stdin as orbist-test
+        if host == "thinkbook":
+            lib.ensure_thinkbook_home()
+            env = lib.thinkbook_env()
+            env["ORBIST_MANIFEST_URL"] = manifest_url
+            res = lib.run_cmd(
+                ["sh", "-s", "--", *flags],
+                timeout=180,
+                env=env,
+                input_text=local_script_text,
+            )
+        else:
+            if host == "dat-home":
+                ok, err = lib.check_dat_home_sudo()
+                if not ok:
+                    lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+            inner = f"ORBIST_MANIFEST_URL={shlex.quote(manifest_url)} sh -s -- {flags_str}"
+            if lib.is_container(host):
+                cname = lib.container_name(host)
+                remote = (
+                    f"docker exec -i -u {lib.TEST_USER} -e HOME=/home/{lib.TEST_USER} "
+                    f"-e ORBIST_MANIFEST_URL={shlex.quote(manifest_url)} "
+                    f"{shlex.quote(cname)} sh -s -- {flags_str}"
+                )
+                res = lib.ssh_run("tophost", remote, timeout=180, input_text=local_script_text)
+            elif host == "dat-home":
+                remote = f"sudo -n -u {lib.TEST_USER} -H sh -c {shlex.quote(inner)}"
+                res = lib.ssh_run("dat-home", remote, timeout=180, input_text=local_script_text)
+            else:
+                remote = f"runuser -u {lib.TEST_USER} -- sh -c {shlex.quote(inner)}"
+                res = lib.ssh_run("tophost", remote, timeout=180, input_text=local_script_text)
+    else:
+        # Real one-liner fetching install.sh alongside update-manifest.json over HTTPS
+        base_url = manifest_url.rsplit("/", 1)[0]
+        script_url = f"{base_url}/install.sh"
+        one_liner = (
+            f"ORBIST_MANIFEST_URL={shlex.quote(manifest_url)} "
+            f"sh -c 'curl -fsSL --proto \"=https\" {shlex.quote(script_url)} | sh -s -- {flags_str}'"
+        )
+        if host == "thinkbook":
+            lib.ensure_thinkbook_home()
+            env = lib.thinkbook_env()
+            env["ORBIST_MANIFEST_URL"] = manifest_url
+            res = lib.run_cmd(["sh", "-c", one_liner], timeout=180, env=env)
+        elif lib.is_container(host):
+            cname = lib.container_name(host)
+            remote = (
+                f"docker exec -u {lib.TEST_USER} -e HOME=/home/{lib.TEST_USER} "
+                f"{shlex.quote(cname)} sh -c {shlex.quote(one_liner)}"
+            )
+            res = lib.ssh_run("tophost", remote, timeout=180)
+        elif host == "dat-home":
+            ok, err = lib.check_dat_home_sudo()
+            if not ok:
+                lib.fail_json(err, extra={"host": host, "fix": lib.DAT_HOME_SUDO_FIX})
+            remote = f"sudo -n -u {lib.TEST_USER} -H sh -c {shlex.quote(one_liner)}"
+            res = lib.ssh_run("dat-home", remote, timeout=180)
+        else:
+            remote = f"runuser -u {lib.TEST_USER} -- sh -c {shlex.quote(one_liner)}"
+            res = lib.ssh_run("tophost", remote, timeout=180)
+
+    if res["exit_code"] != 0:
+        lib.fail_json(
+            f"Install failed on {host} (exit {res['exit_code']}): {(res['stderr'] or res['stdout']).strip()}",
+            code=res["exit_code"],
+            extra={
+                "host": host,
+                "mode": "manifest",
+                "manifest_url": manifest_url,
+                "stdout": res["stdout"],
+                "stderr": res["stderr"],
+            },
+        )
+
+    bin_path = (
+        str(lib.thinkbook_home() / ".local" / "bin" / "orbist")
+        if host == "thinkbook"
+        else f"/home/{lib.TEST_USER}/.local/bin/orbist"
+    )
+    return {
+        "ok": True,
+        "host": host,
+        "mode": "manifest",
+        "manifest_url": manifest_url,
+        "installed": [bin_path],
+        "stdout": res["stdout"],
+        "stderr": res["stderr"],
+    }
+
+
+def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="hosts/install",
+        description="Install Orbist as orbist-test via manifest one-liner or --scp fast path.",
+    )
+    parser.add_argument("host", help=f"Target host ({', '.join(lib.ALL_HOSTS)})")
+    parser.add_argument("manifest_url", nargs="?", default="", help="HTTPS (or file://) manifest URL")
+    parser.add_argument("--scp", type=Path, help="Fast path: copy binaries directly from DIR")
+    parser.add_argument("--install-script", type=Path, help="Optional local path to install.sh")
+    parser.add_argument("--headless", action="store_true", help="Pass --headless to install.sh")
+    args = parser.parse_args(argv)
+    if not args.scp and not args.manifest_url:
+        parser.error("Provide manifest_url or --scp DIR")
+    return args
+
+
+def main(argv: list[str] | None = None) -> None:
+    args = parse_args(argv)
+    try:
+        host = lib.normalize_host(args.host)
+    except ValueError as exc:
+        lib.fail_json(str(exc))
+
+    if args.scp:
+        payload = _scp_install(host, args.scp.resolve())
+    else:
+        payload = _manifest_install(
+            host,
+            args.manifest_url,
+            install_script=args.install_script,
+            headless=args.headless,
+        )
+    lib.emit_json(payload)
+
+
+if __name__ == "__main__":
+    main()

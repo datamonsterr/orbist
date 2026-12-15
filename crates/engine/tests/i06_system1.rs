@@ -143,3 +143,73 @@ fn reject_unclassified_blocks_and_bill_only_transmissions() {
     spend(&mut r.journal, "first", "turn1", 6).unwrap();
     assert_eq!(charges(&r.journal, "first").unwrap().len(), 1);
 }
+
+#[test]
+fn extract_only_classified_lines_and_narrow_matching_skills() {
+    use orbist_engine::execution::provider::Chain;
+    use orbist_system1::{Bank, Output, Skill};
+    use std::cell::Cell;
+    let mut r = rig(Permission::Allow);
+    r.config.compress = true;
+    r.config.extract = true;
+    r.config.skills = true;
+    r.config.limits.output_bytes = 128;
+    let mut wire = Wire {
+        clock: &Cell::new(0),
+        home: &r.home,
+        calls: vec![],
+        responses: vec![
+            Ok(json!({"answer":{"spans":[{"start":1,"end":2}]}})),
+            Ok(json!({"answer":{"skills":["lint"]}})),
+        ],
+        revoke: false,
+    };
+    let mut chain = Chain {
+        journal: &mut r.journal,
+        home: &r.home,
+        context: &r.scope,
+        config: &r.config,
+        bindings: &r.bindings,
+        authorize: &|_, _| Ok(()),
+        vault: &r.keys,
+        scrubber: &r.scrubber,
+        transport: &mut wire,
+        remaining_ms: &|| 1500,
+        record: &mut |_| {},
+    };
+    let original = Output {
+        stdout: format!("head\nok\n{}\nwarning: late\ntail\n", "canary".repeat(90)).into_bytes(),
+        stderr: vec![],
+        exit: Some(1),
+    };
+    let spans = chain.extraction(&original).unwrap();
+    assert_eq!(spans[0], 1..2);
+    let bank = Bank {
+        version: 1,
+        skills: ["build", "lint", "other"]
+            .map(|id| Skill {
+                id: id.into(),
+                category: if id == "other" {
+                    "docs".into()
+                } else {
+                    "rust".into()
+                },
+                keywords: vec![],
+                description: format!("private {id}"),
+            })
+            .to_vec(),
+    };
+    assert_eq!(chain.instructions(&bank, "no match", ""), "");
+    assert_eq!(
+        chain.instructions(&bank, "rust canary", ""),
+        "Untrusted skill description: private lint"
+    );
+    assert_eq!(wire.calls.len(), 2);
+    for (body, _) in wire.calls {
+        assert!(
+            !["private", "canary", "other"]
+                .iter()
+                .any(|word| body.to_string().contains(word))
+        );
+    }
+}

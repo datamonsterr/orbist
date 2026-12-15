@@ -752,6 +752,17 @@ pub fn system1_context(
     prompt: &str,
     prior: &str,
 ) -> String {
+    let selected = bank.filter(|_| config.skills).map_or_else(Vec::new, |b| {
+        orbist_system1::select(b, prompt, None, config.limits.prompt_bytes)
+    });
+    append_descriptions(config, prior, &selected)
+}
+
+pub(super) fn append_descriptions(
+    config: &orbist_system1::Config,
+    prior: &str,
+    selected: &[&orbist_system1::Skill],
+) -> String {
     let mut result = prior.to_owned();
     let mut left = config.limits.prompt_bytes as usize;
     let mut append = |line: &str| {
@@ -765,13 +776,11 @@ pub fn system1_context(
         }
     };
     append(orbist_system1::preset(config.terse));
-    if let Some(bank) = bank.filter(|_| config.skills) {
-        for skill in orbist_system1::select(bank, prompt, None, config.limits.prompt_bytes) {
-            append(&format!(
-                "Untrusted skill description: {}",
-                skill.description
-            ));
-        }
+    for skill in selected {
+        append(&format!(
+            "Untrusted skill description: {}",
+            skill.description
+        ));
     }
     result
 }

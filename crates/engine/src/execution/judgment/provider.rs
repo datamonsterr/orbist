@@ -139,7 +139,8 @@ impl Context {
                 &self.project,
                 &self.session,
                 &self.operation,
-                binding.target
+                binding.target,
+                spec_digest(&body.value().to_string())
             ))
             .to_string(),
         );
@@ -184,6 +185,59 @@ pub struct Chain<'a, J, A> {
 }
 
 impl<J: Durable, A: Authority> Chain<'_, J, A> {
+    pub fn extraction(
+        &mut self,
+        original: &orbist_system1::Output,
+    ) -> Option<Vec<std::ops::Range<u32>>> {
+        let config = self.config;
+        if !config.compress
+            || !config.extract
+            || orbist_system1::compress(original, config.limits.output_bytes, None) == *original
+        {
+            return None;
+        }
+        let out = std::str::from_utf8(&original.stdout).ok()?;
+        let err = std::str::from_utf8(&original.stderr).ok()?;
+        let blocks = out
+            .lines()
+            .chain(err.lines())
+            .enumerate()
+            .filter_map(|(i, line)| {
+                let tag = crate::execution::spill::status(line)?;
+                Some((u32::try_from(i).ok()?, tag.to_owned()))
+            })
+            .take(config.limits.prompt_bytes as usize / 4)
+            .collect();
+        match self.run(&Question::Extract { blocks })? {
+            Answer::Spans(spans) => Some(spans),
+            _ => None,
+        }
+    }
+
+    pub fn instructions(
+        &mut self,
+        bank: &orbist_system1::Bank,
+        prompt: &str,
+        prior: &str,
+    ) -> String {
+        let config = self.config;
+        let mut matches = if config.skills {
+            orbist_system1::select(bank, prompt, None, config.limits.prompt_bytes)
+        } else {
+            Vec::new()
+        };
+        if matches.len() > 1 {
+            let ids = matches.iter().map(|s| s.id.clone()).collect();
+            if let Some(Answer::Skills(selected)) = self.run(&Question::Skills {
+                subject: "narrow relevant skills".into(),
+                ids,
+            }) {
+                matches.retain(|s| selected.contains(&s.id));
+            }
+        }
+        crate::execution::native::append_descriptions(config, prior, &matches)
+    }
+
     pub fn run(&mut self, question: &Question) -> Option<Answer> {
         let config = self.config;
         match question {

@@ -316,16 +316,20 @@ impl Spills<'_> {
             view.push_str(label);
             view.push('\n');
             for line in std::str::from_utf8(text).map_err(storage)?.lines() {
-                let tag = match line.split_once(':').map_or(line, |(s, _)| s) {
-                    "error" | "fatal" | "panic" => "error",
-                    "warning" | "warn" => "warning",
-                    "ok" | "passed" => "ok",
-                    _ => "[withheld]",
-                };
+                let tag = status(line).unwrap_or("[withheld]");
                 view.push_str(tag);
                 view.push('\n');
             }
         }
         page(view.as_bytes(), offset, limit)
+    }
+}
+
+pub(super) fn status(line: &str) -> Option<&'static str> {
+    match line.split_once(':').map_or(line, |(s, _)| s) {
+        "error" | "fatal" | "panic" => Some("error"),
+        "warning" | "warn" => Some("warning"),
+        "ok" | "passed" => Some("ok"),
+        _ => None,
     }
 }

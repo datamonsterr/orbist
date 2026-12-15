@@ -88,7 +88,7 @@ pub enum Category {
     RawEdits,
 }
 
-#[derive(Default)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Routes {
     pub primary: Destination,
     pub overrides: BTreeMap<Capability, Destination>,
@@ -120,6 +120,31 @@ impl Routes {
             );
         offer.inherited = route.is_none();
         offer
+    }
+    pub fn set_relay(&mut self, destination: Destination) {
+        self.overrides.insert(Capability::Relay, destination);
+    }
+    pub fn clear_relay(&mut self) {
+        self.overrides.remove(&Capability::Relay);
+    }
+    #[must_use]
+    pub fn relay_destination(&self) -> Destination {
+        self.overrides
+            .get(&Capability::Relay)
+            .copied()
+            .unwrap_or(self.primary)
+    }
+    pub fn relay_availability(
+        &self,
+        enabled: bool,
+        providers: &[&dyn Provider],
+    ) -> Result<Destination, Reason> {
+        if !enabled {
+            return Err(Reason::Denied);
+        }
+        let effective = self.resolve(Capability::Relay, providers);
+        effective.status?;
+        Ok(effective.destination)
     }
 }
 

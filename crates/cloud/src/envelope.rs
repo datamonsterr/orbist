@@ -30,6 +30,14 @@ impl Recipient {
             .seal(&mut OsRng, bytes)
             .map_err(|_| Reason::Corrupt)
     }
+    #[must_use]
+    pub(crate) fn to_bytes(self) -> [u8; 32] {
+        self.0
+    }
+    #[must_use]
+    pub(crate) fn from_bytes(bytes: [u8; 32]) -> Self {
+        Self(bytes)
+    }
 }
 
 pub struct PrivateKey(SecretKey);

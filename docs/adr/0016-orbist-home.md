@@ -19,3 +19,7 @@ A second writable sync store needs cross-store conflict resolution and weakens r
 ## Consequences
 
 Offline operation requires retained snapshots and separate release and application records. Rollback restores local managed files and leaves Git history intact. A permanent reversal uses a reviewed revert. A changed user file blocks replacement. Imported scripts remain inert until separately authorized.
+
+## Trust scope
+
+`--trusted-home` and `--trust` grant executables in one step. That covers hooks, MCP servers and tool installs resolved through `PATH`. The grant also covers every later follow or sync revision. Anyone who can push to the home's `main` controls hooks and MCP for every managed account, so protect that branch like a release branch. The agy SHA-512 comes from the same vendor manifest as the download. It detects corruption only and does not defend against a compromised vendor.

@@ -25,7 +25,9 @@ pub(crate) struct Cli {
 pub(crate) enum Command {
     #[command(about = "Inspect, migrate or reconcile an inherited Orbist home")]
     Config(Box<crate::config::Options>),
-    #[command(about = "Run the coordinator that issues pairing offers and assigns work; submit tasks from the desktop app or MCP")]
+    #[command(
+        about = "Run the coordinator that issues pairing offers and assigns work; submit tasks from the desktop app or MCP"
+    )]
     Coordinator {
         #[command(flatten)]
         node: NodeArgs,
@@ -41,7 +43,9 @@ pub(crate) enum Command {
         #[arg(long, value_name = "NAME=ADDRESS")]
         witness: Option<Peer>,
     },
-    #[command(about = "Serve Orbist actions to a coding agent over MCP on stdio; this and the desktop app are how tasks are submitted")]
+    #[command(
+        about = "Serve Orbist actions to a coding agent over MCP on stdio; this and the desktop app are how tasks are submitted"
+    )]
     Mcp {
         #[arg(
             help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
@@ -188,7 +192,9 @@ pub(crate) enum Command {
     },
     #[command(about = "Request enrollment with a home computer and claim it once approved")]
     Enroll(EnrollArgs),
-    #[command(about = "Retire a worker or other machine from the fleet, removing its access, or revoke a lost one at once")]
+    #[command(
+        about = "Retire a worker or other machine from the fleet, removing its access, or revoke a lost one at once"
+    )]
     Retire {
         #[command(subcommand)]
         action: RetireAction,
@@ -512,7 +518,9 @@ pub(crate) enum RetireAction {
         #[arg(help = "Node key of the machine")]
         node: String,
     },
-    #[command(about = "Start or resume retiring a worker or other machine, removing it from the fleet")]
+    #[command(
+        about = "Start or resume retiring a worker or other machine, removing it from the fleet"
+    )]
     Start {
         #[arg(
             help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
@@ -557,7 +565,9 @@ pub(crate) enum RetireAction {
         #[arg(help = "Node key of the machine")]
         node: String,
     },
-    #[command(about = "Remove a lost or compromised worker or machine and revoke its access immediately")]
+    #[command(
+        about = "Remove a lost or compromised worker or machine and revoke its access immediately"
+    )]
     EmergencyRevoke {
         #[arg(
             help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"

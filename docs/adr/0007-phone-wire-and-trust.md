@@ -22,7 +22,7 @@ On a tailnet the coordinator records the joining node ID from `whois` and reject
 
 ## Scope and offline delivery
 
-Use the [protocol 16 extensions](../mobile-plan.md#connecting-the-engine) only when the authenticated welcome advertises them. A protocol version, a computer name or an address cannot establish support. Keep the companion's conversation shared. For a scoped coordinator, reject an invalid project instead of widening the read or moving a write to Global.
+Use the [protocol 16 extensions](../mobile-plan.md#connecting-the-engine) only when the authenticated welcome advertises them. A protocol version, a computer name or an address cannot establish support. Keep the companion's conversation shared. For a scoped coordinator, reject malformed IDs. A saved project can disappear before the next board arrives. Return idle state and no last turn for that project so the phone can finish reconnecting. Refuse requests for its history and writes. Never widen a read or redirect work to Global.
 
 One phone can rejoin the same computer with both TLS keys unchanged. The coordinator must bind `orbistPairingId` to the grant it checked for this socket. Give a new grant a different opaque ID. Never accept a client-supplied pairing ID as authorization, disclose the grant or use the ID to authenticate another connection.
 
@@ -34,7 +34,7 @@ A changed identity stops the drain. Hold affected entries for local recovery wit
 
 The native welcome uses `access: full` to enable the composer. The [coordinator allowlist](../../crates/headless/src/phone/channels.rs) limits every handset to `Role::Phone` view data and fixed actions. A phone can inspect projects, tasks, activity, cards and move progress, send a message, answer a question, record a decision, steer, interrupt or continue a task, and manage its own push registration. Unknown channels fail closed. A phone cannot submit arbitrary local requests, manage workers or install updates.
 
-The coordinator validates all photos before saving any under `phone/photos`. A message may include eight JPEG or PNG images of at most 4 MiB each. The keyed local request and engine ask receipt both include the paired phone’s pin. [ADR 0006](0006-headless-local-api.md) describes the transaction and receipt retention. Explicit message keys and card submission IDs survive reconnect. For requests without a durable key the host scopes the invoke ID to the socket. A fresh session can reuse numbers, so a newly composed identical message counts as a new action.
+The coordinator validates all photos before saving any under `phone/photos`. A message may include eight JPEG or PNG images of at most 4 MiB each. Scope both the keyed local request and the engine ask receipt to the phone pin and the authenticated grant. A new grant can reuse a key without inheriting the previous grant’s receipt. [ADR 0006](0006-headless-local-api.md) describes the transaction and receipt retention. Explicit message keys and card submission IDs survive reconnect. For requests without a durable key the host scopes the invoke ID to the socket. A fresh session can reuse numbers, so a newly composed identical message counts as a new action.
 
 The [process test](../../crates/headless/tests/phone.rs) exercises the native join, access checks, read, write, replay and removal. The [drift gate](../../crates/headless/src/phone/fixtures.rs) consumes the kits’ shared [home, task and push fixtures](../../ios/Infinitary/InfinitaryKit/Tests/InfinitaryKitTests/Fixtures). See [I07](../acceptance.md) for outstanding device journeys.
 

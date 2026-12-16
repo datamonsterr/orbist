@@ -271,7 +271,7 @@ class CleanHost(Installer):
             subprocess.run(["cmd.exe", "/c", "orbist"] if WINDOWS else ["orbist"],
                            env=env, cwd=self.root, check=True, capture_output=True, timeout=10)
         self.assertIn(f"'{self.target}' --headless coordinator", headless.stdout)
-        self.assertIn(f"'{self.target}' --headless worker --join <PAIRING_TOKEN>", headless.stdout)
+        self.assertIn(f"'{self.target}' --headless worker --join-file <PAIRING_TOKEN_FILE>", headless.stdout)
         self.assertIn("pair separately", headless.stdout.lower())
         if platform.system() == "Linux":
             self.assertIn(f"systemd-run --user --unit=orbist '{self.target}' --headless coordinator", headless.stdout)

@@ -8,7 +8,7 @@ A headless machine runs without the desktop window. Run `orbist --headless <SUBC
 | Subcommand | What it does |
 | --- | --- |
 | `coordinator` | Run the coordinator that issues pairing offers and assigns work. |
-| `worker` | Run a worker that joins a coordinator with `--join PAIRING_TOKEN`. |
+| `worker` | Run a worker that joins a coordinator with a pairing token from `--join-file PATH`, `--join -` (stdin) or `ORBIST_JOIN`. |
 | `standby` | Run a standby replica that follows the home coordinator. |
 | `witness` | Run a witness replica that follows the home coordinator. |
 | `service-unit` | Print a service unit that starts a headless command at boot. |

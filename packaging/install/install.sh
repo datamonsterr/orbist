@@ -70,7 +70,7 @@ headless_help() {
     "$headless" || return 0
     quoted=$(printf '%s' "$target" | sed "s/'/'\\\\''/g")
     printf "Start the coordinator with '%s' --headless coordinator\\n" "$quoted"
-    printf "Start a worker with '%s' --headless worker --join <PAIRING_TOKEN>\\n" "$quoted"
+    printf "Start a worker with '%s' --headless worker --join-file <PAIRING_TOKEN_FILE>\\n" "$quoted"
     echo 'Pair separately after startup.'
     if [ "$os" = linux ]; then
         echo "With systemd, start a transient user service with"

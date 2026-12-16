@@ -362,6 +362,40 @@ impl Coordinator {
         self.put_assignments(changed, records)
     }
 
+    #[must_use]
+    pub fn copy_status(&self) -> (Option<u64>, bool) {
+        orbist_trace::skip!("Read-only replica status for the fleet view");
+        self.store
+            .as_ref()
+            .map_or((None, false), |store| store.copy_status())
+    }
+
+    #[must_use]
+    pub fn may_publish(&self, term: Option<u64>) -> bool {
+        orbist_trace::skip!("Frequent dual-clock check before releasing output");
+        let Some(term) = term else { return false };
+        let Some(store) = &self.store else {
+            return term == 0;
+        };
+        let sent = std::time::Instant::now();
+        let Ok(wall) = crate::device::wall_ms() else {
+            return false;
+        };
+        let permit = orbist_remote::control::permit_of(
+            Some(term),
+            HEARTBEAT_TIMEOUT.as_secs() * 1000,
+            0,
+            sent,
+            wall,
+        );
+        store.confirms_authority(term)
+            && permit.is_some_and(|permit| {
+                crate::device::wall_ms().is_ok_and(|now| {
+                    permit.valid_at(store.authority(), std::time::Instant::now(), now)
+                })
+            })
+    }
+
     pub fn lookup(&self, scope: Scope, key: &str) -> Result<Option<Record>, ReplicaError> {
         orbist_trace::skip!("Read-only store lookup");
         self.store

@@ -720,7 +720,10 @@ pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Res
 
 pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of the fleet view");
+    let (last_confirmed_ms, waiting_for_copy) = home.copy_status();
     let mut result = fleet::View {
+        last_confirmed_ms,
+        waiting_for_copy,
         learning: work::preference_learning(home)?,
         workers: workers(home, now)?,
         attempts: attempts(home)?,

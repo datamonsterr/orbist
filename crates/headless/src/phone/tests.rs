@@ -16,12 +16,18 @@ use std::{
 use base64::{Engine as _, engine::general_purpose::STANDARD};
 use mdns_sd::{IfKind, ServiceDaemon, ServiceEvent};
 use orbist_domain::projects::NavigationTarget;
-use orbist_engine::{execution::Programs, work};
-use orbist_fleet::Coordinator;
-use orbist_protocol::{
-    CrewStatus, LocalReply, LocalRequest, PhoneRefusal, PhoneReply, PhoneRequest, PhoneView, Photo,
-    PushEnvironment, PushPayload, PushRegistration, PushService, RelayPost,
+use orbist_engine::{
+    desktop,
+    execution::{Programs, ToolServer},
+    work,
 };
+use orbist_fleet::{Coordinator, Link, Replica, Replicated, Topology};
+use orbist_protocol::{
+    CrewStatus, LocalReply, LocalRequest, NodeKey, PeerIdentity, PhoneRefusal, PhoneReply,
+    PhoneRequest, PhoneSystem, PhoneView, Photo, PushEnvironment, PushPayload, PushRegistration,
+    PushService, RelayPost, TailnetId,
+};
+use orbist_store::Store;
 #[path = "../../tests/support/handset.rs"]
 mod handset;
 use super::{
@@ -30,7 +36,7 @@ use super::{
     push::{Relay, RelayPath, open},
     relay::{Hosted, relay_url},
 };
-use crate::{local::call, testing::Embedded};
+use crate::{local::call, service::Service, staged::Staged, testing::Embedded};
 use handset::{Handset, Socket, exchange};
 use orbist_mobile::tls;
 use serde_json::{Value, json};
@@ -899,4 +905,201 @@ async fn unkeyed_native_message_replays_only_in_its_own_session() -> anyhow::Res
     assert_eq!(exchange(&mut again, frame).await?["value"]["ok"], true);
     assert_eq!(board(&mut again).await.len(), 2);
     Ok(())
+}
+
+fn voters(dir: &std::path::Path) -> [Link; 3] {
+    let topology = Topology {
+        data_voters: vec!["a".into(), "b".into()],
+        witness: Some("w".into()),
+    };
+    ["a", "b", "w"].map(|id| {
+        let store = Store::open(&dir.join(id)).unwrap();
+        Link::new(Replica::open(id, store, topology.clone()).unwrap())
+    })
+}
+
+fn leading(dir: &std::path::Path, node: &Link, peers: [&Link; 2]) -> (Coordinator, Service) {
+    let id = node.lock().id().to_owned();
+    let identity = PeerIdentity {
+        node_key: NodeKey(id.clone()),
+        tailnet_id: TailnetId("local".into()),
+        device_name: id.clone(),
+    };
+    let store = Staged::new(Replicated::new(
+        node.clone(),
+        peers.into_iter().cloned().collect(),
+    ));
+    let batch = store.batch();
+    let mut home =
+        Coordinator::restore(identity, SocketAddr::from(([127, 0, 0, 1], 0)), store).unwrap();
+    let actions = ToolServer {
+        program: "true".into(),
+        arguments: Vec::new(),
+    };
+    let (service, _) = Service::start(
+        &mut home,
+        dir.join(format!("{id}-data")),
+        Programs::none(),
+        actions,
+        batch,
+        Default::default(),
+    )
+    .unwrap();
+    (home, service)
+}
+
+fn paired(home: &mut Coordinator) {
+    super::save(
+        home,
+        &super::Phone {
+            pin: "mobile".into(),
+            grant: "first".into(),
+            name: "phone".into(),
+            system: PhoneSystem::Android,
+            node: None,
+            push: None,
+        },
+    )
+    .unwrap();
+}
+
+fn ask_from_phone(home: &mut Coordinator, service: &mut Service) -> String {
+    let PhoneReply::Accepted { task } =
+        super::serve(home, service, "mobile", message("ask", "plan", vec![]))
+    else {
+        panic!("expected a task")
+    };
+    task
+}
+
+#[test]
+fn takeover_keeps_phone_question_until_a_data_copy_confirms_the_answer() {
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, w] = voters(dir.path());
+    let (mut home, mut service) = leading(dir.path(), &a, [&b, &w]);
+    paired(&mut home);
+    let task = ask_from_phone(&mut home, &mut service);
+    work::block(&mut home, &task, "continue?").unwrap();
+    let answer = || PhoneRequest::Answer {
+        key: "reply".into(),
+        task: task.clone(),
+        question: "continue?".into(),
+        answer: "yes".into(),
+    };
+    let pending = |home: &mut Coordinator| {
+        super::view_of(home, None)
+            .unwrap()
+            .cards
+            .iter()
+            .any(|card| card.task == task && card.update == "continue?")
+    };
+    assert!(pending(&mut home));
+    let (confirmed, held) = b.lock().copy_status();
+    assert!(confirmed.is_some() && !held);
+    a.sever();
+    assert_eq!(b.lock().campaign(&mut [w.clone()]).unwrap(), 2);
+    let (mut next, mut successor) = leading(dir.path(), &b, [&a, &w]);
+    assert!(pending(&mut next));
+    refused_as(
+        &super::serve(&mut next, &mut successor, "mobile", answer()),
+        PhoneRefusal::Request,
+    );
+    let view = desktop::fleet::view(&next, 0).unwrap();
+    assert_eq!(view.authority, Some(2));
+    assert_eq!(view.last_confirmed_ms, confirmed);
+    assert!(view.waiting_for_copy);
+    assert!(pending(&mut next));
+    a.restore();
+    b.lock().replicate(&mut [a.clone(), w]).unwrap();
+    assert_eq!(home.authority_generation(), None);
+    refused_as(
+        &super::serve(&mut home, &mut service, "mobile", answer()),
+        PhoneRefusal::Request,
+    );
+    assert_eq!(
+        super::serve(&mut next, &mut successor, "mobile", answer()),
+        PhoneReply::Done
+    );
+    assert!(!pending(&mut next));
+    assert_eq!(desktop::decisions(&next).unwrap().len(), 1);
+    assert!(!desktop::fleet::view(&next, 0).unwrap().waiting_for_copy);
+}
+
+#[tokio::test]
+async fn suspended_home_fences_replies_streams_push_approvals_and_actions() {
+    use crate::service::Report;
+    use orbist_engine::execution::Ask;
+    use orbist_protocol::Refusal;
+    use std::sync::mpsc::channel;
+
+    let dir = tempfile::tempdir().unwrap();
+    let [a, b, w] = voters(dir.path());
+    let (mut home, mut service) = leading(dir.path(), &a, [&b, &w]);
+    paired(&mut home);
+    assert_eq!(
+        super::serve(
+            &mut home,
+            &mut service,
+            "mobile",
+            PhoneRequest::Push {
+                registration: Some(registration(2))
+            }
+        ),
+        PhoneReply::PushKept { kept: true }
+    );
+    let relay = Arc::new(Recording::default());
+    let (jobs, mut pending) = tokio::sync::mpsc::channel(1);
+    let notify = tokio::spawn(super::push::notify(jobs, service.views(), relay.clone()));
+    pending.recv().await.unwrap()(&mut home, &mut service);
+    let task = ask_from_phone(&mut home, &mut service);
+    pending.recv().await.unwrap()(&mut home, &mut service);
+    let push = tokio::time::timeout(Duration::from_secs(10), pending.recv())
+        .await
+        .unwrap()
+        .unwrap();
+    let (permit, allowed) = channel();
+    service.take(&mut home, Report::Authorize(task.clone(), permit));
+    assert_eq!(allowed.try_recv(), Ok(Ok(())));
+    let views = service.views();
+    let term = views.borrow().fleet.authority;
+    assert_eq!(term, Some(1));
+    work::block(&mut home, &task, "late question").unwrap();
+    let (reply, mut received) = tokio::sync::oneshot::channel();
+    let (decision, approval) = channel();
+    let ask = Report::Ask(
+        task.clone(),
+        Ask {
+            tool: "write".into(),
+            detail: "late".into(),
+        },
+        decision,
+    );
+    let (effect, result) = channel();
+    let action = Report::Authorize(task, effect);
+    a.sever();
+    assert_eq!(b.lock().campaign(&mut [w]).unwrap(), 2);
+    assert_eq!(home.authority_generation(), Some(1));
+    let (calls, mut queue) = tokio::sync::mpsc::channel(1);
+    let queued = crate::local::confirm_output(&calls, term, crate::service::cloud::Caller::owner());
+    let (confirmation, ()) = tokio::join!(queued, async {
+        let (request, answer, caller) = queue.recv().await.unwrap();
+        service.handle_as(&mut home, request, answer, &caller);
+    });
+    assert!(confirmation.is_err());
+    push(&mut home, &mut service);
+    drop(pending);
+    notify.await.unwrap();
+    assert!(relay.posts.lock().unwrap().is_empty());
+    service.take(&mut home, action);
+    assert_eq!(result.try_recv(), Ok(Err(Refusal::StaleGeneration)));
+    service.take(&mut home, ask);
+    assert_eq!(approval.try_recv(), Ok(false));
+    assert!(desktop::pending_approvals(&home).unwrap().is_empty());
+    service.handle(&mut home, LocalRequest::View, reply);
+    assert!(matches!(
+        received.try_recv(),
+        Ok(LocalReply::Refused { .. })
+    ));
+    service.advance(&mut home);
+    assert!(!views.has_changed().unwrap());
 }

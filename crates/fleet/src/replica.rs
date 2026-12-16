@@ -61,6 +61,7 @@ pub struct Replica {
     node: Node<Vec<Change>>,
     store: Store,
     persisted: Vec<u64>,
+    confirmed_ms: u64,
     heard: u64,
     staging: Option<PathBuf>,
     election: Option<Election>,
@@ -75,6 +76,8 @@ pub struct Election {
 
 impl Replica {
     pub fn open(id: &str, store: Store, topology: Topology) -> Result<Self, ReplicaError> {
+        orbist_trace::skip!("Reads replica state and the time of its last committed data");
+        let mut confirmed_ms = 0;
         let log: Vec<Entry<Vec<Change>>> = store
             .records(Scope::Log)?
             .into_iter()
@@ -82,6 +85,7 @@ impl Replica {
             .collect::<Result<_, _>>()?;
         let node = match store.records(Scope::Consensus)?.pop() {
             Some(record) => {
+                confirmed_ms = record.updated_at;
                 let state: State = serde_json::from_value(record.value)?;
                 Node::restore(id, state, log)
             }
@@ -92,6 +96,7 @@ impl Replica {
             node,
             store,
             persisted,
+            confirmed_ms,
             heard: 0,
             staging: None,
             election: None,
@@ -388,7 +393,24 @@ impl Replica {
         Ok(result)
     }
 
+    #[must_use]
+    pub fn copy_status(&self) -> (Option<u64>, bool) {
+        orbist_trace::skip!("Read-only committed copy time and pending log tail");
+        let waiting = self.authority().is_some()
+            && self
+                .node
+                .log()
+                .last()
+                .is_some_and(|entry| entry.index > self.node.commit());
+        (
+            (self.confirmed_ms != 0).then_some(self.confirmed_ms),
+            waiting,
+        )
+    }
+
     fn persist(&mut self, applied: u64) -> Result<(), ReplicaError> {
+        orbist_trace::skip!("Replica step records authority changes after atomic persistence");
+        let mut confirmed_ms = self.confirmed_ms;
         let log = self.node.log();
         let kept = log
             .iter()
@@ -410,10 +432,17 @@ impl Replica {
                 && entry.index <= self.node.commit()
             {
                 changes.extend(data.iter().cloned());
+                confirmed_ms = crate::device::wall_ms().unwrap_or(confirmed_ms);
             }
         }
-        changes.push(put(Scope::Consensus, STATE_KEY, self.node.state(), 0)?);
+        changes.push(put(
+            Scope::Consensus,
+            STATE_KEY,
+            self.node.state(),
+            confirmed_ms,
+        )?);
         self.store.apply(&changes)?;
+        self.confirmed_ms = confirmed_ms;
         self.persisted = generations(&self.node);
         Ok(())
     }

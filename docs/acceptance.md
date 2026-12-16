@@ -40,6 +40,8 @@ Offline decision replies and schedule changes remain open on both native clients
 
 For [N08](product.md#n08), [Linux release smoke tests](../.github/workflows/release.yml) run [display-free `orbist --version`](../crates/desktop/tests/headless_flag.rs) for desktop and [`orbist --headless --help`](../crates/headless/src/lib.rs) for headless on Debian 11 (glibc 2.31), Debian 12 and Ubuntu 22.04 for x86_64 and arm64.
 
+[Every headless subcommand and argument has help](../crates/headless/src/args/help_tests.rs), and [`orbist --help` lists `--headless` and points at `orbist --headless --help`](../crates/desktop/tests/headless_flag.rs).
+
 When adding a capability, link the owning tests here. Include the exact exercised scenario and its results in the pull request. Require the relevant journey before claiming the feature is shipped. Keep credentials, real user data and session transcripts out of fixtures.
 
 The six [platform drills](../crates/engine/tests/platform_drills.rs) skip without `ORBIST_PLATFORM_TRACES`. Set it to a directory outside the checkout containing scrubbed observation files at `<case>/<platform>.json` for each required host (`linux`, `macos`, `windows`) or phone (`ios`, `android`). Each file identifies its `case` (for example `I07-E19`) and `platform`. Use the fields in the corresponding test, replacing identities with stable aliases and omitting secrets and transcripts. Run `heavy cargo test -p orbist-engine --test platform_drills` after the manual drills. A default run establishes no device evidence.

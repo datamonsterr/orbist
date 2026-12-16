@@ -17,6 +17,7 @@ pub(super) async fn bind(
     directory: &Path,
     task: &mut Task,
 ) -> Result<KeyedTransport<remote::Way>, RunError> {
+    orbist_trace::skip!("The caller records node.bind_failed with the address and error kind");
     let name = node
         .name
         .filter(|name| !name.trim().is_empty())
@@ -89,14 +90,15 @@ pub(super) async fn bind(
         }
         roster.trust(fingerprint.to_owned(), remote::keyed(fingerprint, peer));
     }
-    Ok(KeyedTransport::bind(
+    KeyedTransport::bind(
         remote::Way::new(ssh)?,
         own,
         key,
         roster,
         SocketAddr::new(ip, port),
     )
-    .await?)
+    .await
+    .map_err(|error| super::listening(error, "--port"))
 }
 
 fn required<'a>(pins: &BTreeMap<&str, &'a str>, name: &str) -> io::Result<&'a str> {

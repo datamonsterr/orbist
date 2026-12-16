@@ -263,6 +263,7 @@ impl<R: Route> KeyedTransport<R> {
         roster: Roster,
         address: SocketAddr,
     ) -> Result<Self, NetError> {
+        orbist_trace::skip!("The caller records node.bind_failed with the address and error kind");
         let provider = Arc::new(aws_lc_rs::default_provider());
         let verifier = Arc::new(ProvenKey(Arc::clone(&provider)));
         let (chain, secret) = key.chain();
@@ -280,7 +281,9 @@ impl<R: Route> KeyedTransport<R> {
             .with_client_cert_verifier(verifier)
             .with_single_cert(chain, secret)
             .map_err(unusable)?;
-        let listener = TcpListener::bind(address).await?;
+        let listener = TcpListener::bind(address)
+            .await
+            .map_err(|source| NetError::Bind { address, source })?;
         Ok(Self {
             route,
             identity,

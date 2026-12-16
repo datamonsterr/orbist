@@ -69,11 +69,12 @@ printf 'Orbist %s %s/%s headless=%s\nManifest: %s\nInstall to: %s\n' "$channel" 
 headless_help() {
     "$headless" || return 0
     quoted=$(printf '%s' "$target" | sed "s/'/'\\\\''/g")
-    printf "Run '%s' --headless\\n" "$quoted"
+    printf "Start the coordinator with '%s' --headless coordinator\\n" "$quoted"
+    printf "Start a worker with '%s' --headless worker --join <PAIRING_TOKEN>\\n" "$quoted"
     echo 'Pair separately after startup.'
     if [ "$os" = linux ]; then
         echo "With systemd, start a transient user service with"
-        printf "systemd-run --user --unit=orbist '%s' --headless\n" "$quoted"
+        printf "systemd-run --user --unit=orbist '%s' --headless coordinator\n" "$quoted"
         echo "Check with systemctl --user status orbist.service"
     fi
 }
@@ -96,7 +97,26 @@ if ! "$yes"; then
     case $answer in y|Y|yes|YES) ;; *) fail "Cancelled" ;; esac
 fi
 
-command -v python3 >/dev/null || fail "Install Python 3 to read the manifest and archive."
+if ! command -v python3 >/dev/null; then
+    hint="Use your package manager."
+    if [ "$os" = macos ]; then
+        hint="On macOS, run: brew install python"
+    else
+        release_file=${ORBIST_OS_RELEASE:-/etc/os-release}
+        [ -r "$release_file" ] || release_file=/usr/lib/os-release
+        if [ -r "$release_file" ]; then
+            ids=$(sed -n 's/^ID=//p; s/^ID_LIKE=//p' < "$release_file" | tr "\"'\n\t" ' ')
+            case " $ids " in
+                *" debian "*|*" ubuntu "*) hint="On Debian or Ubuntu, run: sudo apt-get install -y python3" ;;
+                *" fedora "*|*" rhel "*|*" centos "*) hint="On Fedora or RHEL, run: sudo dnf install -y python3" ;;
+                *" alpine "*) hint="On Alpine, run: sudo apk add python3" ;;
+                *" arch "*) hint="On Arch, run: sudo pacman -S --needed python" ;;
+            esac
+        fi
+    fi
+    fail "Install Python 3 to read the manifest and archive. $hint
+Then rerun the installer."
+fi
 command -v curl >/dev/null || fail "Install curl to download Orbist."
 work=$(mktemp -d)
 stage=

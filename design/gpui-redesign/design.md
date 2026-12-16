@@ -253,7 +253,7 @@ Interface text comes from `crates/desktop/locales` through `tr!`, keyed by the E
 
 ## Mobile (iOS & Android)
 
-The seventh [canvas page](canvas/canvas.json) has four mobile boards. Try the [interactive preview](mobile.html) with the keyboard up, at 360 × 720 and 640 × 360, and at 1.35× text size. It uses fictional data and simulates the capabilities planned in [step B](../../docs/mobile-plan.md). [I07](../../docs/product.md#i07), [N10](../../docs/product.md#n10) and [the phone grant](../../docs/adr/0007-phone-wire-and-trust.md) govern what a phone can do.
+The seventh [canvas page](canvas/canvas.json) has four mobile boards. Try the [interactive preview](mobile.html) with the keyboard up, at 360 × 720 and 640 × 360, and at 1.35× text size. It uses fictional data and simulates the [coordinator capabilities](../../docs/mobile-plan.md#connecting-the-engine). [I07](../../docs/product.md#i07), [N10](../../docs/product.md#n10) and [the phone grant](../../docs/adr/0007-phone-wire-and-trust.md) govern what a phone can do.
 
 ### Home and scope
 
@@ -269,7 +269,7 @@ In Cards, put Waiting on you above Answered. Open the exact current card on Home
 
 ### Offline delivery
 
-[Pending asks](canvas/Mobile-Offline.dc.html) appear in Everything and count toward the composer badge. Require a verified pairing with full access and the planned welcome capabilities `orbist-workspace-v1` and `orbist-keyed-asks-v1`. The authenticated welcome also identifies the pairing with an opaque `orbistPairingId` that changes on re-pair. Protocol version alone cannot establish support. Hide Queue and explain why if the host lacks support or the identity cannot be verified.
+[Pending asks](canvas/Mobile-Offline.dc.html) appear in Everything and count toward the composer badge. Require a verified pairing with full access and the welcome capabilities `orbist-workspace-v1` and `orbist-keyed-asks-v1`. The authenticated welcome also identifies the pairing with an opaque `orbistPairingId` that changes on re-pair. Protocol version alone cannot establish support. Hide Queue and explain why if the host lacks support or the identity cannot be verified.
 
 - Queue requires an explicit tap. Save only text, leaving photos intact in the draft. Drain queued entries in order on a verified reconnect to the original computer, with the original phone identity, project and key. Ordinary drafts stay unsent.
 - Order first attempts by queue time. A missing reply leaves that entry uncertain. Later queued asks can proceed on reconnect. Only an uncertain delivery can offer Retry, online and with the same key. Confirm before removing one locally. “Discard this entry locally? Work may already have started.”

@@ -40,7 +40,9 @@ In **Tasks**, search for the title and open the record. Read the original reques
 
 With full access to a supported coordinator, choose **Queue** to send your words later. Photos stay in the draft. Only an explicit tap queues text. Keep the app open or return to it when the computer is reachable. The phone checks the connection, access and destination again before sending.
 
-Open **Conversation → Everything** to check pending requests. If the connection dropped before confirmation, the computer might already have started the task. **Retry** reuses the original request key. For a refused request, check the reason and use **Copy to draft** to recover the text. Check the destination before sending a new request. **Discard** removes a local entry and cannot cancel work already running.
+Open **Conversation → Everything** to check pending requests. The phone sends queued requests in order. If the connection dropped before confirmation, the computer might already have started the task. That request waits for you to choose **Retry**, which reuses the original request key. Other queued requests can still go through.
+
+For a refused request, check the reason and use **Copy to draft** to recover the text. Check the destination before sending a new request. **Discard** removes a local entry and cannot cancel work already running. If the computer changes your access to read-only, the phone stops trying to send the old requests, even if you regain write access later.
 
 If the computer’s identity changes, the phone stops sending those requests, even after the original computer reconnects. Check the computer and recover any text you need before pairing again. Use **Add a phone** for a new invitation. Removing the phone or pairing again clears the old connection’s local history and pending requests. A computer that lacks queue support, including the standalone companion, still accepts ordinary online messages.
 

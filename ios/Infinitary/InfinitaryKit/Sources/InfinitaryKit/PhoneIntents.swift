@@ -43,6 +43,7 @@ public struct PhoneIntent: Sendable, Equatable, Identifiable {
     public let id: Int
     public internal(set) var kind: Kind
     public internal(set) var state: State
+    public let scope: String?
     public let at: Date
 }
 
@@ -96,9 +97,9 @@ public struct PhoneIntentLedger: Sendable {
     public var isEmpty: Bool { intents.isEmpty }
 
     @discardableResult
-    public mutating func add(_ kind: PhoneIntent.Kind, at: Date = Date()) -> Int {
+    public mutating func add(_ kind: PhoneIntent.Kind, scope: String? = nil, at: Date = Date()) -> Int {
         lastID += 1
-        intents.append(PhoneIntent(id: lastID, kind: kind, state: .sent, at: at))
+        intents.append(PhoneIntent(id: lastID, kind: kind, state: .sent, scope: scope, at: at))
         return lastID
     }
 
@@ -284,9 +285,11 @@ public enum PhoneIntentFold {
 
     /// The message sent is the newest round, with no reply yet; the round it follows becomes the older one. A message
     /// taken back reads taken back wherever it stands.
-    public static func lastTurn(_ synced: PhoneLastTurn?, _ intents: [PhoneIntent]) -> PhoneLastTurn? {
+    public static func lastTurn(_ synced: PhoneLastTurn?, _ intents: [PhoneIntent],
+                                scope: String? = nil, scoped: Bool = false) -> PhoneLastTurn? {
         var turn = synced
         for intent in intents {
+            if scoped, intent.scope != scope { continue }
             switch intent.kind {
             case let .send(text, _): turn = PhoneLastTurn(you: text, reply: nil, previous: turn?.round)
             case let .takeBack(ask): turn = turn?.marking(ask)

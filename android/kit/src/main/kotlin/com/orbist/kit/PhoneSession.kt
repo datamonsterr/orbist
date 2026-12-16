@@ -193,6 +193,8 @@ class PhoneSession(
     val homeHasKeyedAsksV1: StateFlow<Boolean> = _homeHasKeyedAsksV1.asStateFlow()
     private val _orbistPairingId = MutableStateFlow<String?>(null)
     val orbistPairingId: StateFlow<String?> = _orbistPairingId.asStateFlow()
+    private val _boardFresh = MutableStateFlow(false)
+    val boardFresh: StateFlow<Boolean> = _boardFresh.asStateFlow()
     private val _projectFocus = MutableStateFlow<String?>(null)
     val projectFocus: StateFlow<String?> = _projectFocus.asStateFlow()
     private val pendingScopes = HashMap<Int, String?>()
@@ -246,6 +248,8 @@ class PhoneSession(
     var homeTakesWithdrawals = false; private set
     /** Called each time the computer comes in reach, once its first reads answered. */
     var onReached: (() -> Unit)? = null
+    /** Called when a pinned key mismatch, stale homeNumber, or takeover is detected. */
+    var onIdentityChanged: (() -> Unit)? = null
     var cardNotes = false; private set
     private var homeKeepsDrafts = false
     /** The computer's contract major is below this phone's, so a reads-only phone names the computer as the side to update. */
@@ -605,6 +609,7 @@ class PhoneSession(
                 if (!alive(current)) break
                 if (dialed != null) { won = dialed; continue }
                 if (error is CancellationException) throw error
+                if (error is PhoneError.WrongMac) onIdentityChanged?.invoke()
                 if (recordDialFailure((error as? PhoneDialStatus)?.status)) return null
             }
         } finally {
@@ -710,6 +715,7 @@ class PhoneSession(
             }
         } catch (error: Throwable) {
             if (error is CancellationException && current != generation) { socket.cancel(1001); throw error }
+            if (error is PhoneError.WrongMac) onIdentityChanged?.invoke()
             if (current == generation) {
                 lastCut = cutting ?: Cut.Failed; cutting = null
                 if (socket.closeCode == 4401) becomeRemoved() else finishLeave(PhoneError.Unavailable)
@@ -758,6 +764,7 @@ class PhoneSession(
     private fun setContact(value: PhoneReach) {
         val was = contact
         contact = value
+        if (value != PhoneReach.InReach) _boardFresh.value = false
         if (value == PhoneReach.InReach || value == PhoneReach.Removed) _homeLost.value = false
         refreshChangesOff()
         settleReach()
@@ -883,7 +890,7 @@ class PhoneSession(
         hear(); framed = now()
         PhoneTakeOver.welcomed(_mac.value, frame)?.let(::updateMac)
         if (number != null && number != known) updateMac(_mac.value.copy(homeNumber = number))
-        if (catchUp == "reload") { sequence = seq; caughtUp = false; owed.clear(); unprime() }
+        if (catchUp == "reload") { sequence = seq; caughtUp = false; owed.clear(); unprime(); _boardFresh.value = false }
         _access.value = if (frame["access"].text == "full") "full" else "read"
         this.epoch = epoch
         welcomeSeq = seq
@@ -1218,6 +1225,7 @@ class PhoneSession(
         if (!reachReads.all { it in ready }) return
         val reached = contact != PhoneReach.InReach
         setContact(PhoneReach.InReach)
+        _boardFresh.value = caughtUp && PhoneRequest.`board`.raw in ready
         if (missed) { missed = false; _taps.tryEmit(Unit) }
         if (reached) {
             reaches += 1
@@ -1482,6 +1490,14 @@ class PhoneSession(
     private fun readTurn() {
         val live = socket ?: return
         scope.launch { runCatching { refresh(PhoneRequest.`lastTurn`.raw, live) }.onFailure { if (it is CancellationException) throw it } }
+    }
+
+    /** Refreshes the board and last turn on the current in-reach socket (used after outbox delivery). */
+    suspend fun refreshWorkspace() {
+        val live = socket ?: return
+        if (contact != PhoneReach.InReach) return
+        runCatching { refresh(PhoneRequest.`board`.raw, live) }.onFailure { if (it is CancellationException) throw it }
+        runCatching { refresh(PhoneRequest.`lastTurn`.raw, live) }.onFailure { if (it is CancellationException) throw it }
     }
 
     /**

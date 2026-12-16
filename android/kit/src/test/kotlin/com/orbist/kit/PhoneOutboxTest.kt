@@ -541,4 +541,58 @@ class PhoneOutboxTest {
         assertFalse(err.message.contains("/data/user/0"))
         assertFalse(err.message.contains("ENOSPC"))
     }
+
+    @Test fun identityChangeFenceWriteFailureDurablyErasesSoRestartCannotForward() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox1 = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val authA = authority(pairing = pairingId, projects = listOf(projA))
+        val authB = authority(pairing = newPairingId, projects = listOf(projB))
+        outbox1.recordVerifiedSession(authA)
+        outbox1.enqueue("do not forward after restart", OutboxScope.Global)
+
+        storage.failWriteMessage = "disk full"
+        val failedFence = outbox1.recordVerifiedSession(authB)
+        assertTrue(failedFence.lockedOrCorrupt)
+
+        // Restart over same storage with writes healthy again: old queued ask must NOT be forwarded!
+        storage.failWriteMessage = null
+        val outbox2 = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        assertTrue(outbox2.pending().isEmpty())
+        assertTrue(outbox2.beginNextSend(authA) is BeginSendResult.NotAllowed)
+        outbox2.recordVerifiedSession(authA)
+        assertTrue(outbox2.beginNextSend(authA) is BeginSendResult.None)
+    }
+
+    @Test fun cacheRoundsEnforcesAggregateCapAcrossManyScopesWithoutEvictingPendingAndPreservesSurrogatePairs() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        val manyProjects = (1..10).map { OutboxProject("project/$it", "P$it", "Project $it") }
+        outbox.recordVerifiedSession(authority(projects = manyProjects))
+
+        // Pending ask must never be evicted by optional cache growth.
+        val queued = (outbox.enqueue("keep this pending ask", OutboxScope.Global) as EnqueueResult.Queued).entry
+
+        // Cache 25 rounds across 10 scopes = 250 rounds; aggregate cap must keep at most MAX_TOTAL_CACHED_ROUNDS.
+        var ts = 1_000L
+        for (p in manyProjects) {
+            val rounds = (1..25).map { idx ->
+                ts += 1L
+                CachedConversationRound("r-${p.id}-$idx", ts, "user $idx", "reply $idx")
+            }
+            outbox.cacheRounds(OutboxScope.Project(p.id), rounds)
+        }
+        val totalCached = manyProjects.sumOf { outbox.cachedRounds(OutboxScope.Project(it.id)).size }
+        assertTrue("Expected total cached <= ${PhoneOutbox.MAX_TOTAL_CACHED_ROUNDS}, got $totalCached", totalCached <= PhoneOutbox.MAX_TOTAL_CACHED_ROUNDS)
+        assertEquals(listOf(queued), outbox.pending())
+
+        // Surrogate pair straddling MAX_ROUND_TEXT_LENGTH must not leave a dangling high surrogate.
+        val boundaryText = "a".repeat(PhoneOutbox.MAX_ROUND_TEXT_LENGTH - 1) + "\uD83D\uDE00"
+        val cached = outbox.cacheRounds(
+            OutboxScope.Global,
+            listOf(CachedConversationRound("surrogate", ts + 100L, boundaryText, boundaryText)),
+        ).single()
+        assertFalse(cached.userText.last().isHighSurrogate())
+        assertFalse(cached.replyText!!.last().isHighSurrogate())
+        assertEquals(PhoneOutbox.MAX_ROUND_TEXT_LENGTH - 1, cached.userText.length)
+    }
 }

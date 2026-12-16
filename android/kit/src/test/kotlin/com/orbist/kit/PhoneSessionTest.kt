@@ -874,6 +874,70 @@ class PhoneSessionTest {
         job.cancel()
     }
 
+    @Test fun boardFreshIsFalseUntilBothWelcomeAndFreshBoardCompleteAndResetsOnDisconnect() = runTest {
+        val h = harness()
+        val computer = h.computer()
+        h.session.start()
+        runCurrent()
+        h.welcome(computer, seq = 0, catchUp = "reload")
+        assertFalse(h.session.boardFresh.value)
+
+        // Answer all initial reads EXCEPT board: reach becomes InReach, but boardFresh must stay false!
+        val boardInvoke = computer.invokes.first { it["channel"].text == PhoneRequest.`board`.raw }
+        for (inv in computer.invokes) {
+            if (inv["id"].whole == boardInvoke["id"].whole) continue
+            val value: JsonElement = when (inv["channel"].text) {
+                PhoneContract.cards -> home
+                PhoneContract.feed -> JsonArray(emptyList())
+                PhoneRequest.`firstRun`.raw -> PhoneJson.obj("done" to JsonPrimitive(true))
+                else -> JsonNull
+            }
+            computer.frame("t" to "result", "id" to inv["id"].whole, "ok" to true, "value" to value)
+        }
+        runCurrent()
+        assertEquals(PhoneReach.InReach, h.session.reach.value)
+        assertFalse("boardFresh must wait for fresh board", h.session.boardFresh.value)
+
+        // Now board arrives -> boardFresh becomes true.
+        computer.frame(
+            "t" to "result",
+            "id" to boardInvoke["id"].whole,
+            "ok" to true,
+            "value" to PhoneJson.obj("seq" to JsonPrimitive(1), "tasks" to JsonArray(emptyList()), "projects" to JsonArray(emptyList())),
+        )
+        runCurrent()
+        assertTrue(h.session.boardFresh.value)
+
+        // Disconnect resets boardFresh to false.
+        computer.cancel(1001)
+        runCurrent()
+        assertFalse(h.session.boardFresh.value)
+    }
+
+    @Test fun onIdentityChangedFiresOnWrongMacInDialOrWelcome() = runTest {
+        var identityChanges = 0
+        val h = harness()
+        h.session.onIdentityChanged = { identityChanges += 1 }
+        h.dials += { throw PhoneError.WrongMac }
+        val computer = h.computer()
+        h.session.start()
+        runCurrent()
+        assertEquals(1, identityChanges)
+
+        // Also fires when welcome rejects homeNumber / takeover.
+        advanceTimeBy(30_000)
+        runCurrent()
+        computer.frame("t" to "welcome", "epoch" to "e1", "seq" to 0, "catchUp" to "reload", "access" to "full", "homeNumber" to 2, "protocolVersion" to PhoneContract.version)
+        runCurrent()
+        h.answer(computer)
+        val computer2 = h.computer()
+        computer.cancel(1001)
+        runCurrent()
+        computer2.frame("t" to "welcome", "epoch" to "e1", "seq" to 0, "catchUp" to "reload", "access" to "full", "homeNumber" to 1, "protocolVersion" to PhoneContract.version)
+        runCurrent()
+        assertEquals(2, identityChanges)
+    }
+
     private companion object {
         /** A card picture's minted name, as the computer's `cardPictures.ts` mints it. */
         const val PICTURE = "8e3f395c-0f9a1c2e4b6d8f00a1b2c3d4e5f60718.png"

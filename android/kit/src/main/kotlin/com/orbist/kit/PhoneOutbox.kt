@@ -445,7 +445,8 @@ class PhoneOutbox(
             pending = updated,
         )
         if (commit(next) != null) {
-            // Fail closed in memory if the fence cannot be persisted.
+            // Fail closed and durably erase any unfenced persisted record so restart cannot forward it.
+            deletePersistedRecord()
             lockedOrCorrupt = true
             snapshot = next
         }
@@ -504,8 +505,8 @@ class PhoneOutbox(
         val sanitized = rounds.mapNotNull { round ->
             if (round.id.isBlank() || round.id.length > MAX_ROUND_ID_LENGTH || round.atMs < 0L) return@mapNotNull null
             round.copy(
-                userText = round.userText.take(MAX_ROUND_TEXT_LENGTH),
-                replyText = round.replyText?.take(MAX_ROUND_TEXT_LENGTH),
+                userText = truncateSurrogateSafe(round.userText, MAX_ROUND_TEXT_LENGTH),
+                replyText = round.replyText?.let { truncateSurrogateSafe(it, MAX_ROUND_TEXT_LENGTH) },
             )
         }
 
@@ -522,7 +523,8 @@ class PhoneOutbox(
         val nextMap = snapshot.cachedRounds.toMutableMap().apply {
             if (bounded.isEmpty()) remove(key) else put(key, bounded)
         }
-        commit(snapshot.copy(cachedRounds = nextMap))
+        val cappedMap = capTotalCachedRounds(nextMap, MAX_TOTAL_CACHED_ROUNDS)
+        commit(snapshot.copy(cachedRounds = cappedMap))
         snapshot.cachedRounds[key].orEmpty()
     }
 
@@ -606,6 +608,31 @@ class PhoneOutbox(
         return out
     }
 
+    private fun truncateSurrogateSafe(value: String, maxChars: Int): String {
+        if (value.length <= maxChars) return value
+        var end = maxChars
+        if (end > 0 && value[end - 1].isHighSurrogate()) {
+            end -= 1
+        }
+        return value.substring(0, end)
+    }
+
+    private fun capTotalCachedRounds(
+        scopes: Map<String, List<CachedConversationRound>>,
+        maxTotal: Int,
+    ): Map<String, List<CachedConversationRound>> {
+        val total = scopes.values.sumOf { it.size }
+        if (total <= maxTotal) return scopes
+        val keepers = scopes.entries
+            .flatMap { (scopeKey, list) -> list.map { scopeKey to it } }
+            .sortedWith(compareByDescending<Pair<String, CachedConversationRound>> { it.second.atMs }.thenByDescending { it.second.id })
+            .take(maxTotal)
+            .groupBy({ it.first }, { it.second })
+        return scopes.keys.mapNotNull { scopeKey ->
+            keepers[scopeKey]?.takeIf { it.isNotEmpty() }?.let { scopeKey to it }
+        }.toMap()
+    }
+
     private fun OutboxSnapshot.toState() = OutboxState(
         hostPin = hostPin,
         phonePin = phonePin,
@@ -626,6 +653,7 @@ class PhoneOutbox(
         const val MAX_PENDING_COUNT = 50
         const val MAX_PENDING_UTF8_BYTES = 256 * 1024
         const val MAX_ROUNDS_PER_SCOPE = 60
+        const val MAX_TOTAL_CACHED_ROUNDS = 120
         const val MAX_PROJECTS = 200
         const val MAX_PIN_LENGTH = 256
         const val MAX_PAIRING_ID_LENGTH = 256

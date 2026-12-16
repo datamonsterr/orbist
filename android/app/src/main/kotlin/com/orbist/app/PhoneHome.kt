@@ -16,6 +16,9 @@ import com.orbist.kit.PhoneKeptMacs
 import com.orbist.kit.PhoneCard
 import com.orbist.kit.PhoneMessages
 import com.orbist.kit.PhoneOnScreen
+import com.orbist.kit.PhoneOutbox
+import com.orbist.kit.PhoneOutboxCoordinator
+import com.orbist.kit.PhonePin
 import com.orbist.kit.PhonePushes
 import com.orbist.kit.PhoneReach
 import com.orbist.kit.PhoneSecrets
@@ -42,9 +45,12 @@ import com.orbist.kit.SshHostKey
 import com.orbist.kit.SshJoin
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.asSharedFlow
@@ -52,6 +58,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
@@ -131,6 +139,48 @@ class PhoneHome(
     val problem: StateFlow<String?> = _problem.asStateFlow()
     private val sessions = mutableMapOf<String, PhoneSession>()
     private val draftStores = java.util.IdentityHashMap<PhoneSession, MessageDraftStore>()
+    private val outboxStore = PhoneOutboxStore(File(context.noBackupFilesDir, "outbox"))
+    private val phonePinDeferred: Deferred<String?> = scope.async(Dispatchers.IO) {
+        runCatching { PhonePin.of(keys.certificate) }.getOrNull()
+    }
+    private val outboxes = MutableStateFlow<Map<String, PhoneOutboxCoordinator>>(emptyMap())
+
+    fun outbox(session: PhoneSession): PhoneOutboxCoordinator? =
+        if (session.isSample) null else outboxes.value[session.mac.value.pin]
+
+    fun outboxFlow(session: PhoneSession): Flow<PhoneOutboxCoordinator?> =
+        if (session.isSample) flowOf(null) else outboxes.map { it[session.mac.value.pin] }
+
+    private fun ensureOutbox(mac: JoinedMac, session: PhoneSession) {
+        if (session.isSample) return
+        val existing = outboxes.value[mac.pin]
+        if (existing != null) {
+            existing.bind(session)
+            return
+        }
+        scope.launch {
+            val phonePin = phonePinDeferred.await() ?: return@launch
+            val current = outboxes.value[mac.pin]
+            val coordinator = current ?: PhoneOutboxCoordinator(
+                PhoneOutbox(mac.pin, phonePin, outboxStore),
+                scope,
+            ).also { created ->
+                outboxes.value = outboxes.value + (mac.pin to created)
+            }
+            coordinator.bind(session)
+        }
+    }
+
+    private suspend fun purgeOutbox(pin: String) {
+        val coordinator = outboxes.value[pin]
+        if (coordinator != null) {
+            outboxes.value = outboxes.value - pin
+            coordinator.purge()
+        } else {
+            val phonePin = phonePinDeferred.await() ?: return
+            runCatching { outboxStore.delete(pin, phonePin) }
+        }
+    }
 
     fun draftStore(session: PhoneSession): MessageDraftStore =
         draftStores.getOrPut(session) { MessageDraftStore() }
@@ -278,6 +328,7 @@ class PhoneHome(
         val phoneSecrets = PhoneSecrets(session.secretsHome, deviceName(), approvals, scope)
         secrets[session] = phoneSecrets
         session.onSecretsChanged = { phoneSecrets.changed() }
+        ensureOutbox(mac, session)
         return session
     }
 
@@ -313,8 +364,10 @@ class PhoneHome(
     private fun removed(session: PhoneSession) {
         val mac = session.mac.value
         session.stop()
+        session.clearConversationCache()
         draftStores.remove(session)
         sessions.remove(mac.pin)?.let(secrets::remove)
+        scope.launch { purgeOutbox(mac.pin) }
         if (google?.first === session) closeGoogle()
         alerts?.setLive(mac.pin, false)
         val next = _kept.value.forget(mac.pin)
@@ -509,8 +562,9 @@ class PhoneHome(
                 val next = _kept.value.joined(mac)
                 withContext(Dispatchers.IO) { store.write(next) }
                 _kept.value = next
-                // A computer joined again starts a new session on its new record.
-                sessions.remove(mac.pin)?.let { it.stop(); secrets.remove(it); draftStores.remove(it) }
+                // A computer joined again starts a new session on its new record and purges any prior grant's outbox/history.
+                sessions.remove(mac.pin)?.let { it.stop(); it.clearConversationCache(); secrets.remove(it); draftStores.remove(it) }
+                purgeOutbox(mac.pin)
                 nearby.stop()
                 // The first character a person sees after joining greets them, as on the iPhone.
                 CharacterReactions.greetOnNextSight()
@@ -557,7 +611,8 @@ class PhoneHome(
         val next = _kept.value.forget(pin)
         runCatching { store.write(next) }
         _kept.value = next
-        sessions.remove(pin)?.let { it.stop(); secrets.remove(it); draftStores.remove(it) }
+        sessions.remove(pin)?.let { it.stop(); it.clearConversationCache(); secrets.remove(it); draftStores.remove(it) }
+        scope.launch { purgeOutbox(pin) }
         if (google?.first?.mac?.value?.pin == pin) closeGoogle()
         val shown = (_screen.value as? Screen.Joined)?.session
         if (shown == null || shown.isSample || shown.mac.value.pin == pin) {

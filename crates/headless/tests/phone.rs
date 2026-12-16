@@ -3,6 +3,9 @@
 
 #[path = "support/handset.rs"]
 mod handset;
+#[path = "support/ports.rs"]
+#[allow(dead_code)]
+mod ports;
 mod support;
 
 use anyhow::{Context, Result};
@@ -609,5 +612,105 @@ async fn keyed_ask_is_not_repeated_across_reconnects_or_moved_by_its_key() -> Re
     assert_eq!(titles.iter().filter(|t| **t == SKY[1]).count(), 1);
     assert!(!titles.contains(&"point at the moon"));
     assert_eq!(titles.len(), GARDEN.len() + SKY.len() + 1);
+    Ok(())
+}
+
+#[tokio::test]
+async fn unread_text_ask_survives_restart_and_its_retry_lands_once_in_its_project() -> Result<()> {
+    const TEXT: &str = "repot the basil before the frost";
+    const KEY: &str = "restart-outbox-1";
+    let folder = tempfile::tempdir()?;
+    let state = folder.path().join("state");
+    let listen = ports::free_address();
+    let flags = ["--phone-listen", listen.as_str()];
+    let (home, _) = support::coordinator(&state, folder.path(), &flags);
+    let mut local = support::Client::connect(&state);
+    let (address, pin, code) = invite(&mut local)?;
+    let phone = Handset::new();
+    let paired = phone.pair(address, &pin, &code).await?;
+    anyhow::ensure!(paired.starts_with("HTTP/1.1 201"), "pairing failed");
+    let (mut line, welcome) = join(&phone, address, &pin).await?;
+    let pairing = welcome["orbistPairingId"]
+        .as_str()
+        .context("welcome carries no orbistPairingId string")?
+        .to_owned();
+    let garden = project(&mut local, &mut line, folder.path(), "garden").await?;
+    let sky = project(&mut local, &mut line, folder.path(), "observatory").await?;
+    let ask = json!([{"text":TEXT,"focusedProjectId":garden,"key":KEY}]);
+    let frame = json!({"t":"invoke","id":99,"channel":"inf:converse","args":ask.clone()});
+    futures_util::SinkExt::send(&mut line.ws, Message::text(frame.to_string())).await?;
+    let crew = |view: &orbist_protocol::LocalView| -> Vec<String> {
+        view.mates
+            .iter()
+            .flat_map(|mate| mate.crew.iter().map(|c| c.title.clone()))
+            .collect()
+    };
+    let witnessed = local.until(|view| !crew(view).is_empty());
+    assert_eq!(
+        crew(&witnessed),
+        [TEXT],
+        "the unread ask made exactly one task"
+    );
+    drop(line);
+    let (mut reader, _) = join(&phone, address, &pin).await?;
+    let before = reader.read("inf:tasks:board", json!([])).await?["tasks"].clone();
+    let before = before.as_array().context("no tasks")?;
+    assert_eq!(before.len(), 1, "the second reader sees the one task");
+    let held = before[0].clone();
+    assert_eq!(held["title"], TEXT);
+    assert_eq!(held["projectId"], json!(garden), "the ask went to Garden");
+    drop(reader);
+    drop(local);
+    drop(home);
+
+    let (_home, _) = support::coordinator(&state, folder.path(), &flags);
+    let mut local = support::Client::connect(&state);
+    let (mut line, welcome) = join(&phone, address, &pin).await?;
+    assert!(
+        welcome["orbistPairingId"].as_str() == Some(pairing.as_str()),
+        "the pairing id changed across a coordinator restart"
+    );
+    let retried = line.call("inf:converse", ask).await?;
+    assert_eq!(retried["ok"], true, "the retry is answered");
+    assert_eq!(retried["value"]["ok"], true, "the retry is accepted");
+    let after = line.read("inf:tasks:board", json!([])).await?["tasks"].clone();
+    let after = after.as_array().context("no tasks")?;
+    assert_eq!(
+        after.len(),
+        1,
+        "the retry after restart made no second task"
+    );
+    for field in ["id", "projectId", "title", "createdAt"] {
+        assert_eq!(
+            after[0][field], held[field],
+            "{field} changed across restart"
+        );
+    }
+    let view = local.view_after(&LocalRequest::View);
+    assert_eq!(crew(&view), [TEXT], "the coordinator holds one task");
+    let garden_rounds = said(&line.thread(json!({"projectId":garden,"limit":50})).await?);
+    assert_eq!(garden_rounds, [TEXT], "Garden's history holds the ask once");
+    let sky_rounds = said(&line.thread(json!({"projectId":sky,"limit":50})).await?);
+    assert!(
+        sky_rounds.is_empty(),
+        "Observatory's history holds no Garden ask"
+    );
+    let garden_turn = line
+        .read(
+            "inf:conversation:last-turn",
+            json!([{"focusedProjectId":garden}]),
+        )
+        .await?;
+    assert_eq!(garden_turn["you"], TEXT, "Garden's last turn is the ask");
+    let sky_turn = line
+        .read(
+            "inf:conversation:last-turn",
+            json!([{"focusedProjectId":sky}]),
+        )
+        .await?;
+    assert!(
+        !sky_turn.to_string().contains(TEXT),
+        "Observatory's last turn leaks Garden's text"
+    );
     Ok(())
 }

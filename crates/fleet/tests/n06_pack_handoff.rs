@@ -679,6 +679,7 @@ fn checkpoint_switch_checks_canonical_checkout_and_allows_linked_worktree() -> T
         .ok_or("expected busy fresh worktree")?;
     assert_eq!(blocked.refusal, HandoffRefusal::WorkspaceBusy);
     assert!(blocked.detail.contains("nested"));
+    assert_eq!(blocked.busy, ["nested"]);
     assert!(!missing.exists());
     drop(nested);
     let turn = Reservation::turn(&alias.join("nested/../nested"), "task-42")?;
@@ -687,6 +688,7 @@ fn checkpoint_switch_checks_canonical_checkout_and_allows_linked_worktree() -> T
         .ok_or("expected busy")?;
     assert_eq!(refusal.refusal, HandoffRefusal::WorkspaceBusy);
     assert!(refusal.detail.contains("task-42"));
+    assert_eq!(refusal.busy, ["task-42"]);
     assert!(
         refusal
             .detail

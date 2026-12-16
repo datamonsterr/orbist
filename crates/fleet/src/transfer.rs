@@ -175,8 +175,17 @@ impl Move {
                 }
                 self.stage = Stage::Restored;
             }
-            Transfer::Blocked { .. } => {
-                self.stage=Stage::Blocked(if source {"Source export failed. Check the Git checkout and exclusions."} else {"Destination could not verify the import. Check its project, storage and permissions."}.into());
+            Transfer::Blocked { busy, .. } => {
+                self.stage = Stage::Blocked(if source {
+                    "Source export failed. Check the Git checkout and exclusions.".into()
+                } else if busy.is_empty() {
+                    "Destination could not verify the import. Check its project, storage and permissions.".into()
+                } else {
+                    format!(
+                        "Destination checkout is in use by {}. Wait for those runs to finish, then move again.",
+                        busy.join(", ")
+                    )
+                });
             }
             _ => return denied(),
         }
@@ -249,4 +258,80 @@ pub(crate) fn exchange(
         return Ok(Some(Transfer::Confirmed { id: id.to_owned() }));
     }
     Ok(moves.iter().find_map(|m| m.outbound(peer)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use orbist_domain::tasks::{AttemptId, TaskId};
+    use orbist_protocol::workload::Profile;
+
+    fn importing() -> Move {
+        let attempt = AttemptRef {
+            task_id: TaskId("ORB-7".into()),
+            attempt_id: AttemptId("1".into()),
+        };
+        Move {
+            id: "move".into(),
+            source: attempt.clone(),
+            from: NodeKey("source".into()),
+            successor: Order {
+                attempt,
+                origin: "first-mate".into(),
+                worker: NodeKey("target".into()),
+                profile: Profile {
+                    project: 1,
+                    repository: "repo".into(),
+                    revision: 1,
+                    driver: "codex".into(),
+                    account: "a".into(),
+                    grants: vec![],
+                },
+                prompt: String::new(),
+                instructions: vec![],
+                handoff: None,
+            },
+            stage: Stage::Import,
+            manifest: None,
+            changes: vec![],
+            revision: String::new(),
+        }
+    }
+
+    #[test]
+    fn a_busy_destination_names_the_runs_holding_its_checkout() -> Result<(), Refusal> {
+        let old = r#"{"op":"blocked","id":"move","reason":"workspace_busy"}"#;
+        let parsed: Transfer = serde_json::from_str(old).map_err(|_| Refusal::OutOfScope)?;
+        assert_eq!(
+            serde_json::to_string(&parsed).map_err(|_| Refusal::OutOfScope)?,
+            old
+        );
+        let target = NodeKey("target".into());
+        let mut plain = importing();
+        plain.accept(&target, &parsed)?;
+        assert_eq!(
+            plain.stage,
+            Stage::Blocked(
+                "Destination could not verify the import. Check its project, storage and permissions."
+                    .into()
+            )
+        );
+        let mut busy = importing();
+        busy.accept(
+            &target,
+            &Transfer::Blocked {
+                id: "move".into(),
+                reason: "workspace_busy".into(),
+                busy: vec!["ORB-3/1".into(), "ORB-4/2".into()],
+            },
+        )?;
+        assert_eq!(
+            busy.stage,
+            Stage::Blocked(
+                "Destination checkout is in use by ORB-3/1, ORB-4/2. Wait for those runs to finish, then move again."
+                    .into()
+            )
+        );
+        Ok(())
+    }
 }

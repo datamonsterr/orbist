@@ -12,6 +12,7 @@ use std::{
 };
 
 use base64::{Engine as _, engine::general_purpose::URL_SAFE_NO_PAD};
+use orbist_engine::setup::inherited::Shared;
 use orbist_fleet::Coordinator;
 use orbist_net::{
     ActiveRoute, Connection, DeviceKey, DialGate, Direct, FramedConnection, KeyedTransport,
@@ -785,7 +786,7 @@ const SNAPSHOT_TIMEOUT: Duration = Duration::from_secs(30);
 
 #[derive(Serialize, Deserialize)]
 enum SnapshotRequest {
-    #[serde(rename = "orbist.home.v1")]
+    #[serde(rename = "orbist.home.v2")]
     Pull,
 }
 
@@ -813,7 +814,7 @@ async fn share_snapshot(
     send(connection, &snapshot).await
 }
 
-pub(crate) async fn pull_home(directory: &Path) -> io::Result<BTreeMap<String, String>> {
+pub(crate) async fn pull_home(directory: &Path) -> io::Result<(String, Shared)> {
     orbist_trace::event!("home.sync_requested");
     tokio::time::timeout(SNAPSHOT_TIMEOUT, async {
         RemoteClient::open(directory, RaceConfig::default())
@@ -838,6 +839,9 @@ async fn serve(
         let Ok(payload) = receive_bytes(&mut connection).await else {
             return;
         };
+        let Some(role) = role_of(&roles, &fingerprint) else {
+            return;
+        };
         let request = match serde_json::from_slice::<LocalRequest>(&payload) {
             Ok(request) => request,
             Err(_) if serde_json::from_slice::<SnapshotRequest>(&payload).is_ok() => {
@@ -852,9 +856,6 @@ async fn serve(
             Err(_) => return,
         };
         drop(payload);
-        let Some(role) = role_of(&roles, &fingerprint) else {
-            return;
-        };
         if !allowed(role, &request) {
             orbist_trace::event!("desktop.refused", "role": role);
             let refused = LocalReply::Refused {
@@ -980,18 +981,19 @@ pub(crate) struct RemoteClient {
 }
 
 impl RemoteClient {
-    async fn pull_snapshot(&self) -> io::Result<BTreeMap<String, String>> {
+    async fn pull_snapshot(&self) -> io::Result<(String, Shared)> {
         orbist_trace::skip!("Snapshots bypass the offline mutation queue and reply cache");
         let mut live = self.dial().await.map_err(io::Error::other)?;
         send(&mut live.connection, &SnapshotRequest::Pull).await?;
-        receive::<Option<BTreeMap<String, String>>>(&mut live.connection)
+        let snapshot = receive::<Option<Shared>>(&mut live.connection)
             .await?
             .ok_or_else(|| {
                 io::Error::new(
                     io::ErrorKind::PermissionDenied,
                     "no snapshot shared with this device",
                 )
-            })
+            })?;
+        Ok((live.connection.peer().node_key.0.clone(), snapshot))
     }
 
     pub(crate) async fn open(directory: &Path, config: RaceConfig) -> io::Result<Self> {
@@ -2325,6 +2327,44 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn approved_snapshot_closes_revoked_session_without_reply() -> TestResult {
+        let home = setup_relay_harness().await?;
+        let client = direct_client(&home);
+        let mut live = client.dial().await?;
+        send(&mut live.connection, &LocalRequest::View).await?;
+        assert!(matches!(
+            receive::<LocalReply>(&mut live.connection).await?,
+            LocalReply::View(_)
+        ));
+        home.roles.write().unwrap().clear();
+        send(&mut live.connection, &SnapshotRequest::Pull).await?;
+        assert!(
+            tokio::time::timeout(Duration::from_secs(5), receive_bytes(&mut live.connection))
+                .await?
+                .is_err()
+        );
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn approved_snapshot_rejects_unsequenced_files() -> TestResult {
+        let (home, mut incoming) = scripted_home().await?;
+        let client = direct_client(&home);
+        let pull = tokio::spawn(async move { client.pull_snapshot().await });
+        let mut line = tokio::time::timeout(Duration::from_secs(5), incoming.recv())
+            .await?
+            .ok_or("missing snapshot request")?;
+        let _: SnapshotRequest = receive(&mut line).await?;
+        send(
+            &mut line,
+            &BTreeMap::from([(".orbist/config.toml", "version=1")]),
+        )
+        .await?;
+        assert_eq!(pull.await?.unwrap_err().kind(), io::ErrorKind::InvalidData);
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn approved_snapshot_uses_private_transport_and_checks_live_roles() -> TestResult {
         let home = setup_relay_harness().await?;
         let direct = direct_client(&home);
@@ -2345,7 +2385,10 @@ mod tests {
         );
         orbist_engine::setup::inherited::approve(data, "two", &files, std::slice::from_ref(&pin))?;
         for client in [direct.as_ref(), &relay] {
-            assert_eq!(client.pull_snapshot().await?[".orbist/config.toml"], marker);
+            let (fingerprint, snapshot) = client.pull_snapshot().await?;
+            assert_eq!(fingerprint, home.home_identity.node_key.0);
+            assert!(snapshot.sequence > 0);
+            assert_eq!(snapshot.files[".orbist/config.toml"], marker);
         }
         assert!(!home.relay_tap.is_empty());
         assert!(

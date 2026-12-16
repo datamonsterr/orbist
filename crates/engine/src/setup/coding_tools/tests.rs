@@ -59,6 +59,18 @@ fn vendor_artifact_must_match_approved_release() {
     assert!(release.verify("1.5.32", b"valid").is_ok());
     assert!(release.verify("1.5.31", b"valid").is_err());
     assert!(release.verify("1.5.32", b"other").is_err());
+    for path in [
+        "../agy.exe",
+        "a/%2E%2e/agy",
+        "a/.%2E/agy",
+        "..%2fagy",
+        "a/%252e%252e/agy",
+        r"..\agy",
+    ] {
+        release.url =
+            format!("https://storage.googleapis.com/antigravity-public/antigravity-cli/{path}");
+        assert!(release.verify("latest", b"valid").is_err(), "{path}");
+    }
     release.url = "https://unapproved.example/agy.exe".into();
     assert!(release.verify("latest", b"valid").is_err());
 }

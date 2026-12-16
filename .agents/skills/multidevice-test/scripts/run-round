@@ -55,6 +55,7 @@ from lib.journeys import (  # noqa: E402
     extract_captures,
     filter_journeys,
     find_unresolved_placeholders,
+    human_tiers,
     load_journeys,
     resolve_journey,
 )
@@ -832,6 +833,18 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         help="Run preflight + journey resolution and print plan without touching hosts or GitHub.",
     )
     parser.add_argument("--round-id", help="Unique output directory name for linked verification actions.")
+    parser.add_argument(
+        "--rotations",
+        type=int,
+        choices=(1, 2, 3),
+        default=3,
+        help="Container coordinator rotations to run (default: 3).",
+    )
+    parser.add_argument(
+        "--strict",
+        action="store_true",
+        help="Exit non-zero unless every selected journey passed (for CI).",
+    )
     args = parser.parse_args(argv)
     if args.artifacts == "ci" and args.scp is not None:
         parser.error("--scp bypasses CI archives and requires local artifacts")
@@ -968,6 +981,7 @@ def main(argv: list[str] | None = None) -> int:
                 "spec_cases": journey["spec_cases"],
                 "tiers": journey["tiers"],
                 "needs_human": journey["needs_human"],
+                "human_tiers": human_tiers(journey),
                 "timeout_seconds": journey["timeout_seconds"],
                 "resolution": res["status"],
                 "missing_commands": res["missing_commands"],
@@ -1097,11 +1111,11 @@ def main(argv: list[str] | None = None) -> int:
             ]
             if tier_name == "containers"
             else [real_rotation]
-        )
+        )[: args.rotations]
 
         tier_journeys = [p for p in planned if tier_name in p["tiers"]]
-        auto_journeys = [p for p in tier_journeys if not p["needs_human"]]
-        human_journeys = [p for p in tier_journeys if p["needs_human"]]
+        auto_journeys = [p for p in tier_journeys if tier_name not in p["human_tiers"]]
+        human_journeys = [p for p in tier_journeys if tier_name in p["human_tiers"]]
 
         for rot_idx, rot in enumerate(rotations):
             rotation_start = len(journey_results)
@@ -1173,6 +1187,8 @@ def main(argv: list[str] | None = None) -> int:
                 non_blocking_candidate = False
                 try:
                     for step in p["_resolved_steps"]:
+                        if tier_name not in step.get("tiers", [tier_name]):
+                            continue
                         role = step.get("host", "coordinator")
                         host = journey_rot.get(role, role)
                         if not snapshots and "{snapshot_bin}" in step.get("command", []):
@@ -1360,7 +1376,7 @@ def main(argv: list[str] | None = None) -> int:
             indent=2,
         )
     )
-    return 0 if overall in ("pass", "partial") else 1
+    return 0 if overall == "pass" or (overall == "partial" and not args.strict) else 1
 
 
 if __name__ == "__main__":

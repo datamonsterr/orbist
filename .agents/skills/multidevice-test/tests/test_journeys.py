@@ -15,6 +15,7 @@ from lib.journeys import (  # noqa: E402
     extract_captures,
     filter_journeys,
     find_unresolved_placeholders,
+    human_tiers,
     load_journeys,
     resolve_journey,
     validate_journey,
@@ -175,6 +176,35 @@ class JourneyTests(unittest.TestCase):
                     ],
                 }
             )
+
+
+    def test_human_tiers_limit_human_steps_to_their_tiers(self) -> None:
+        shipped = {j["id"]: j for j in load_journeys(SKILL_DIR / "journeys")}
+        self.assertEqual(human_tiers(shipped["J05"]), ["real"])
+        self.assertEqual(human_tiers(shipped["J11"]), ["real"])
+        self.assertEqual(human_tiers(shipped["J02"]), [])
+        human_steps = [s for s in shipped["J05"]["steps"] if s["action"] == "human"]
+        self.assertTrue(human_steps)
+        self.assertTrue(all(s.get("tiers") == ["real"] for s in human_steps))
+
+        base = {
+            "id": "J98",
+            "title": "Tiered",
+            "spec_cases": ["N02"],
+            "tiers": ["containers", "real"],
+            "required_commands": [],
+            "needs_human": True,
+            "timeout_seconds": 60,
+            "steps": [{"id": "ask", "action": "human", "description": "ask", "tiers": ["real"]}],
+        }
+        self.assertEqual(human_tiers(validate_journey(dict(base, human_tiers=["real"]))), ["real"])
+        for bad in (
+            dict(base, human_tiers=["phone"]),
+            dict(base, human_tiers=["real"], needs_human=False),
+            dict(base, steps=[{"id": "ask", "action": "human", "description": "ask", "tiers": []}]),
+        ):
+            with self.assertRaises(JourneyValidationError):
+                validate_journey(bad)
 
 
 if __name__ == "__main__":

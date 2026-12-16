@@ -249,8 +249,15 @@ jobs:
       - name: Search the fleet model to its extended bounds
         run: cargo test --locked --release -p orbist-fleet --test model -- --ignored --nocapture
 
+  journeys:
+    needs: gates
+    if: needs.gates.outputs.run_heavy == 'true'
+    uses: ./.github/workflows/journeys.yml
+    with:
+      set: ${{ github.event_name == 'pull_request' && 'fast' || 'full' }}
+
   check:
-    needs: [gates, linux, licenses, release-boundary, platform-macos, platform-windows, model-sweep]
+    needs: [gates, linux, licenses, release-boundary, platform-macos, platform-windows, model-sweep, journeys]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -269,3 +276,4 @@ jobs:
           test "${{ needs.platform-macos.result }}" = "$expected"
           test "${{ needs.platform-windows.result }}" = "$expected"
           test "${{ needs.model-sweep.result }}" = "$expected"
+          test "${{ needs.journeys.result }}" = "$expected"

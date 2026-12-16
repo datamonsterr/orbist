@@ -73,6 +73,15 @@ def validate_journey(data: dict[str, Any], source: str = "<memory>") -> dict[str
         )
     if not isinstance(data["needs_human"], bool):
         raise JourneyValidationError(f"{source}: 'needs_human' must be a boolean")
+    if "human_tiers" in data and (
+        not data["needs_human"]
+        or not isinstance(data["human_tiers"], list)
+        or not data["human_tiers"]
+        or not all(t in data["tiers"] for t in data["human_tiers"])
+    ):
+        raise JourneyValidationError(
+            f"{source}: 'human_tiers' needs needs_human and a non-empty subset of the journey tiers"
+        )
     if not isinstance(data["timeout_seconds"], int) or data["timeout_seconds"] <= 0:
         raise JourneyValidationError(
             f"{source}: 'timeout_seconds' must be a positive integer"
@@ -88,6 +97,14 @@ def validate_journey(data: dict[str, Any], source: str = "<memory>") -> dict[str
                 raise JourneyValidationError(
                     f"{source}: step[{idx}] missing non-empty '{req}'"
                 )
+        if "tiers" in step and (
+            not isinstance(step["tiers"], list)
+            or not step["tiers"]
+            or not all(t in data["tiers"] for t in step["tiers"])
+        ):
+            raise JourneyValidationError(
+                f"{source}: step[{idx}] 'tiers' must be a non-empty subset of the journey tiers"
+            )
         if step["action"] not in VALID_STEP_ACTIONS:
             raise JourneyValidationError(
                 f"{source}: step[{idx}] invalid action '{step['action']}'"
@@ -347,3 +364,10 @@ def extract_captures(
             val = match.group(0)
         captured[name] = val.strip()
     return captured, errors
+
+
+def human_tiers(journey: dict[str, Any]) -> list[str]:
+    """Tiers on which the journey waits for a person; other tiers run its automated steps."""
+    if not journey["needs_human"]:
+        return []
+    return list(journey.get("human_tiers", journey["tiers"]))

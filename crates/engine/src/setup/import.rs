@@ -298,6 +298,15 @@ impl Selection {
     }
 }
 
+fn git_command() -> Command {
+    orbist_trace::skip!("Builds a process description and records nothing");
+    let mut git = Command::new("git");
+    crate::execution::NativeLaunch::apply_base_env(&mut git, false);
+    git.env("GIT_ALLOW_PROTOCOL", "https:ssh:file")
+        .env("GIT_TERMINAL_PROMPT", "0");
+    git
+}
+
 pub fn migrate(
     source: &Path,
     destination: &Path,
@@ -336,8 +345,7 @@ pub fn migrate(
         {
             return Err("expected a Git agent-home checkout".into());
         }
-        let mut git = Command::new("git");
-        crate::execution::NativeLaunch::apply_base_env(&mut git, false);
+        let mut git = git_command();
         if let Some(path) = crate::execution::Programs::installed().launch_path() {
             git.env("PATH", path);
         }

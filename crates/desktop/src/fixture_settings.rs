@@ -125,6 +125,7 @@ fn computers() -> Vec<Device> {
 }
 
 fn devices() -> DeviceBoard {
+    orbist_trace::skip!("Fixture data for previews");
     let mut configuration = Configuration::machine_default("Studio");
     configuration.override_in_project("Harness", "codex");
     let pair = |one: &str, two: &str| (one.to_owned(), two.to_owned());

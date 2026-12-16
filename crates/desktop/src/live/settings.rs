@@ -531,6 +531,7 @@ impl DeviceSource for Home {
     }
 
     fn devices(&self) -> DeviceBoard {
+        orbist_trace::skip!("Per-render board builder; the probe thread records Tailscale changes");
         let members = report(desktop::members(&self.coordinator()), "list the computers");
         let mut devices = vec![device(
             self.computer.clone(),
@@ -1539,6 +1540,7 @@ impl ObserveSource for Home {
 
 #[must_use]
 pub(crate) fn tailscale_state(probe: &TailscaleProbe, fallback: Option<&str>) -> TailscaleState {
+    orbist_trace::skip!("Pure mapping; the probe thread records Tailscale changes");
     match probe {
         TailscaleProbe::Up(address) if fallback.is_none() => {
             TailscaleState::Joined(address.clone())

@@ -43,6 +43,7 @@ pub(crate) enum TailscaleProbe {
 pub(crate) fn probe_from_status(
     result: Result<orbist_net::LocalStatus, orbist_net::LocalApiError>,
 ) -> TailscaleProbe {
+    orbist_trace::skip!("Pure mapping; the probe thread records state changes");
     match result {
         Ok(status) => TailscaleProbe::Up(status.address.to_string()),
         Err(
@@ -55,6 +56,7 @@ pub(crate) fn probe_from_status(
 }
 
 fn probe_system_tailscale(runtime: &tokio::runtime::Runtime) -> TailscaleProbe {
+    orbist_trace::skip!("Polled every 5s; spawn_tailscale_probe records state changes");
     let Some(socket) = orbist_net::system_socket() else {
         return TailscaleProbe::Missing;
     };
@@ -80,6 +82,12 @@ fn spawn_tailscale_probe(mirror: Arc<Mutex<Mirror>>, stop: Receiver<()>) {
             {
                 let mut guard = held(&mirror);
                 if guard.tailscale != probe {
+                    let state = match &probe {
+                        TailscaleProbe::Up(_) => "up",
+                        TailscaleProbe::SignedOut => "signed_out",
+                        TailscaleProbe::Missing => "missing",
+                    };
+                    orbist_trace::event!("desktop.tailscale_probe", "state": state);
                     guard.tailscale = probe;
                     guard.version += 1;
                 }
@@ -679,6 +687,7 @@ impl Link {
 
 impl Drop for Link {
     fn drop(&mut self) {
+        orbist_trace::skip!("Stopping the worker detaches the trace subscription");
         self.stop_tailscale.send(()).ok();
         let (done, stopped) = channel();
         if self.jobs.send(Job::Stop(done)).is_ok() {

@@ -28,6 +28,7 @@ const SYSTEM_SOCKETS: &[&str] = &[r"\\.\pipe\ProtectedPrefix\Administrators\Tail
 const LOCAL_HOST: &str = "local-tailscaled.sock";
 
 fn resolve_socket<P: AsRef<Path>>(candidates: &[P]) -> Option<PathBuf> {
+    orbist_trace::skip!("Pure socket path lookup; callers record connection outcomes");
     candidates
         .iter()
         .map(AsRef::as_ref)
@@ -37,6 +38,7 @@ fn resolve_socket<P: AsRef<Path>>(candidates: &[P]) -> Option<PathBuf> {
 
 #[must_use]
 pub fn system_socket() -> Option<PathBuf> {
+    orbist_trace::skip!("Socket path helper; callers record Tailscale status changes");
     resolve_socket(SYSTEM_SOCKETS)
 }
 
@@ -114,6 +116,7 @@ impl LocalApi {
 
     #[must_use]
     pub fn system() -> Self {
+        orbist_trace::skip!("Client constructor; callers record Tailscale status changes");
         Self::new(system_socket().unwrap_or_else(|| PathBuf::from(SYSTEM_SOCKETS[0])))
     }
 

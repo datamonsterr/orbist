@@ -608,6 +608,7 @@ fn connections(board: &DeviceBoard, cx: &mut Context<Shell>) -> AnyElement {
 
 #[must_use]
 pub fn tailscale_presentation(state: &TailscaleState) -> (&'static str, &str, bool) {
+    orbist_trace::skip!("Pure presentation helper; the probe thread records state changes");
     match state {
         TailscaleState::Joined(address) => (tr!("Connected"), address.as_str(), true),
         TailscaleState::Unused(address) => (
@@ -621,6 +622,7 @@ pub fn tailscale_presentation(state: &TailscaleState) -> (&'static str, &str, bo
 }
 
 fn tailscale(state: &TailscaleState) -> AnyElement {
+    orbist_trace::skip!("Render only; the probe thread records state changes");
     let (label, address, connected) = tailscale_presentation(state);
     card()
         .child(
@@ -722,6 +724,7 @@ fn in_effect(board: &DeviceBoard) -> AnyElement {
 }
 
 pub fn view(shell: &Shell, state: &PageState, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
+    orbist_trace::skip!("Render only; device actions and probes record state changes");
     let board = shell.sources().devices();
     shell.desktop_request.set(board.requests.first().cloned());
     let mut body = Vec::new();

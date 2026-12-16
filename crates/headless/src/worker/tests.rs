@@ -34,6 +34,13 @@ use super::{Lifecycle, Worker, configure};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
+#[test]
+fn suspended_worker_reports_blocked() {
+    let (_, status, summary, _) = super::classify_outcome(false, Err(DriveError::Suspended));
+    assert_eq!(status, Status::Blocked);
+    assert!(summary.contains("suspended"));
+}
+
 static HANDOFF_PATH: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn identity(name: &str) -> PeerIdentity {

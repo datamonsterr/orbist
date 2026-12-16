@@ -27,6 +27,8 @@ jobs:
     timeout-minutes: 15
     outputs:
       run_heavy: ${{ steps.scope.outputs.run_heavy }}
+      linux: ${{ steps.tests.outputs.linux }}
+      platform: ${{ steps.tests.outputs.platform }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -50,10 +52,19 @@ jobs:
           python3 -B scripts/pr_cycle_test.py
           python3 scripts/check-spec
 
+      - name: Check test shard coverage
+        id: tests
+        run: |
+          python3 -B -m unittest scripts.ci_tests_test
+          python3 scripts/ci_tests.py --matrix >> "$GITHUB_OUTPUT"
+
       - name: Check Rust formatting
         run: cargo fmt --all --check
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: gates
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Run cheap xtask gates
         run: |
@@ -62,7 +73,7 @@ jobs:
           cargo --locked xtask scenarios --require-all
           cargo --locked xtask verdicts
 
-  linux:
+  lint:
     needs: gates
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -74,13 +85,51 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: lint
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
-        run: |
+        run: &install-libraries |
           sudo apt-get update
           sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
 
+      - name: Check workspace except the separate test matrix
+        run: scripts/check --ci-lint
+
+  linux:
+    needs: gates
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        suite: ${{ fromJSON(needs.gates.outputs.linux) }}
+    steps: &test-steps
+      - name: Keep line endings as committed
+        if: runner.os == 'Windows'
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: tests
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.suite == 'docs' }}
+
+      - name: Install desktop build libraries
+        if: runner.os == 'Linux' && (startsWith(matrix.suite, 'desktop-') || matrix.suite == 'docs')
+        run: *install-libraries
+
+      - uses: taiki-e/install-action@062d82859d20a0f57c83c675991076a8024f2d02 # v2.91.1
+        if: matrix.suite != 'docs'
+        with:
+          tool: cargo-nextest@0.9.152
+
       - name: Account, enrollment and update platform journeys
+        if: matrix.suite == 'docs'
         env:
           ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
           ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
@@ -88,13 +137,64 @@ jobs:
         run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
 
       - name: Live worker enrollment
-        if: github.event_name == 'workflow_dispatch' && vars.ORBIST_TAILNET == '1'
+        if: runner.os == 'Linux' && matrix.suite == 'docs' && github.event_name == 'workflow_dispatch' && vars.ORBIST_TAILNET == '1'
         env:
           ORBIST_TAILNET: '1'
         run: cargo test --locked -p orbist-sim --test n02_enrollment -- --test-threads=1
 
-      - name: Check workspace
-        run: scripts/check
+      - name: Exercise native installers
+        if: runner.os != 'Linux' && matrix.suite == 'docs'
+        run: cargo test --locked -p xtask --test n08_installers
+
+      - name: Exercise the shell installer in WSL
+        if: runner.os == 'Windows' && matrix.suite == 'docs' && github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
+        run: wsl.exe --exec python3 -B scripts/install_test.py
+
+      - name: Test
+        shell: bash
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} scripts/ci_tests.py "$SUITE"
+        env:
+          SUITE: ${{ matrix.suite }}
+
+  platform:
+    needs: gates
+    if: needs.gates.outputs.run_heavy == 'true'
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, windows-2025]
+        suite: ${{ fromJSON(needs.gates.outputs.platform) }}
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: ${{ matrix.os == 'windows-2025' && '1' || '' }}
+    steps: *test-steps
+
+  windows-desktop:
+    needs: gates
+    if: needs.gates.outputs.run_heavy == 'true'
+    runs-on: windows-2025
+    timeout-minutes: 60
+    env:
+      AWS_LC_SYS_PREBUILT_NASM: '1'
+    steps:
+      - name: Keep line endings as committed
+        run: git config --global core.autocrlf false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: windows-desktop
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Check desktop
+        run: cargo check --locked -p orbist-desktop --all-targets
+
+      - name: Desktop pipe timeouts
+        run: cargo test --locked -p orbist-desktop --lib live::link
 
   licenses:
     needs: gates
@@ -113,7 +213,7 @@ jobs:
         run: cargo deny --locked --all-features check licenses
 
   package:
-    needs: [linux, licenses]
+    needs: [lint, linux, licenses]
     if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -142,7 +242,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-  release-boundary:
+  release-build:
     needs: gates
     if: needs.gates.outputs.run_heavy == 'true'
     runs-on: ubuntu-24.04
@@ -153,15 +253,54 @@ jobs:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-build
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install desktop build libraries
-        run: |
-          sudo apt-get update
-          sudo apt-get install --yes libfontconfig-dev libfreetype-dev libwayland-dev libx11-xcb-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
-          sudo apt-get install --yes weston xvfb xauth mesa-vulkan-drivers libvulkan1
+        run: *install-libraries
+
+      - name: Build the production binary
+        run: cargo build --locked -p orbist-desktop --bin orbist --profile release
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-orbist
+          path: target/release/orbist
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 1
+
+  release-boundary:
+    needs: [gates, release-build]
+    if: needs.gates.outputs.run_heavy == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: release-boundary-dev
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install desktop build libraries
+        run: *install-libraries
+
+      - name: Install display dependencies
+        run: sudo apt-get install --yes weston xvfb xauth mesa-vulkan-drivers libvulkan1
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: release-orbist
+          path: target/release
 
       - name: Check the release binary has no developer tools
-        run: cargo --locked xtask release-boundary
+        run: |
+          chmod +x target/release/orbist
+          cargo --locked xtask release-boundary --release-bin target/release/orbist
 
       - name: Check packaged service and first frame
         env:
@@ -169,88 +308,34 @@ jobs:
           ORBIST_XVFB: '1'
         run: xvfb-run -a cargo test --locked -p orbist-desktop --test packaged -- --ignored
 
-  platform-macos:
-    needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
-    runs-on: macos-15
-    timeout-minutes: 45
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Account, enrollment and update platform journeys
-        env:
-          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
-          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
-          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
-        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
-
-      - name: Exercise native installers
-        run: cargo test --locked -p xtask --test n08_installers
-
-      - name: Test
-        run: cargo test --locked --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
-
-  platform-windows:
-    needs: gates
-    if: needs.gates.outputs.run_heavy == 'true'
-    runs-on: windows-2025
-    timeout-minutes: 60
-    env:
-      AWS_LC_SYS_PREBUILT_NASM: '1'
-    steps:
-      - name: Keep line endings as committed
-        run: git config --global core.autocrlf false
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - name: Account, enrollment and update platform journeys
-        env:
-          ORBIST_ACCOUNT_FIXTURE: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_ACCOUNT_FIXTURE || '' }}
-          ORBIST_UI_SESSION: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_UI_SESSION || '' }}
-          ORBIST_KEYRING: ${{ github.event_name == 'workflow_dispatch' && vars.ORBIST_KEYRING || '' }}
-        run: cargo test --locked -p orbist-engine --test n03_accounts -- --test-threads=1
-
-      - name: Exercise native installers
-        run: cargo test --locked -p xtask --test n08_installers
-
-      - name: Exercise the shell installer in WSL
-        if: github.event_name == 'workflow_dispatch' && vars.ORBIST_WSL == '1'
-        run: wsl.exe --exec python3 -B scripts/install_test.py
-
-      - name: Test
-        run: cargo test --locked --no-fail-fast -p orbist-net -p orbist-engine -p orbist-headless -p orbist-fleet -p orbist-protocol -p orbist-store
-
-      - name: Check desktop
-        run: cargo check --locked -p orbist-desktop --all-targets
-
-      - name: Desktop pipe timeouts
-        run: cargo test --locked -p orbist-desktop --lib live::link
-
   model-sweep:
     needs: gates
     if: needs.gates.outputs.run_heavy == 'true'
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cluster: [three_data_voters, two_data_voters_and_a_witness, two_machines, equal_generation_claimants]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: model
+          save-if: ${{ github.ref == 'refs/heads/main' && matrix.cluster == 'three_data_voters' }}
 
       - name: Search the fleet model to its extended bounds
-        run: cargo test --locked --release -p orbist-fleet --test model -- --ignored --nocapture
+        run: |
+          test_name=extended_bounds_keep_the_safety_properties_for_${{ matrix.cluster }}
+          cargo test --locked --release -p orbist-fleet --test model -- --ignored --exact "$test_name" --nocapture | tee result
+          grep -q '^test result: ok. 1 passed;' result
+        shell: bash
 
   check:
-    needs: [gates, linux, licenses, release-boundary, platform-macos, platform-windows, model-sweep]
+    needs: [gates, lint, linux, licenses, release-build, release-boundary, platform, windows-desktop, model-sweep]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -258,6 +343,7 @@ jobs:
       - name: Verify required job results
         run: |
           test "${{ needs.gates.result }}" = success
+          test "${{ needs.lint.result }}" = success
           test "${{ needs.linux.result }}" = success
           test "${{ needs.licenses.result }}" = success
           case "${{ needs.gates.outputs.run_heavy }}" in
@@ -266,6 +352,7 @@ jobs:
             *) exit 1 ;;
           esac
           test "${{ needs.release-boundary.result }}" = "$expected"
-          test "${{ needs.platform-macos.result }}" = "$expected"
-          test "${{ needs.platform-windows.result }}" = "$expected"
+          test "${{ needs.release-build.result }}" = "$expected"
+          test "${{ needs.windows-desktop.result }}" = "$expected"
+          test "${{ needs.platform.result }}" = "$expected"
           test "${{ needs.model-sweep.result }}" = "$expected"

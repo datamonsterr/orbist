@@ -477,6 +477,13 @@ fn protect_release_boundaries() {
     run(&mut boundary, true);
     write(root, "release/orbist", "production orbist-developer-tools");
     assert!(run(&mut boundary, false).contains("still has"));
+    boundary.arg("--release-bin").arg(root.join("artifact"));
+    write(root, "artifact", "production");
+    run(&mut boundary, true);
+    write(root, "artifact", "production orbist-developer-tools");
+    assert!(run(&mut boundary, false).contains("still has"));
+    write(root, "debug/orbist", "missing marker");
+    assert!(run(&mut boundary, false).contains("lost its marker"));
 }
 
 const ORIGIN: &str = "https://example.invalid/origin";

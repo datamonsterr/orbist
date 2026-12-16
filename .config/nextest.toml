@@ -1,0 +1,15 @@
+[profile.ci]
+fail-fast = false
+retries = 0
+slow-timeout = "60s"
+
+[test-groups.accounts]
+max-threads = 1
+
+[[profile.ci.overrides]]
+filter = 'binary(=n03_accounts)'
+test-group = "accounts"
+
+[[profile.ci.overrides]]
+filter = 'binary(=enrollment)'
+priority = 100

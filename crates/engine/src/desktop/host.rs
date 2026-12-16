@@ -567,7 +567,7 @@ pub fn task_of(home: &Coordinator, id: &str) -> Result<Option<work::Task>, Repli
     Ok(None)
 }
 
-fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
+pub(super) fn refuse(home: &mut Coordinator, run: Run, reason: &str) -> Result<(), ReplicaError> {
     let detail = scrubbed(reason);
     let ended = now();
     let failed = Run {
@@ -1221,6 +1221,17 @@ pub fn settle_run(
     release(home, setup, task)?;
     let turn = match outcome {
         Ok(turn) => turn,
+        Err(reason @ DriveError::Suspended) => {
+            save(
+                home,
+                &Run {
+                    state: RunState::WaitingOnUser,
+                    detail: reason.to_string(),
+                    ..run
+                },
+            )?;
+            return super::approvals::forget_approvals(home, task);
+        }
         Err(reason) => {
             forget_session(home, task)?;
             refuse(home, run, &reason.to_string())?;

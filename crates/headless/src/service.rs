@@ -85,6 +85,7 @@ fn crash_point() {
 }
 
 pub(crate) struct Service {
+    term: Option<u64>,
     data: PathBuf,
     programs: Programs,
     actions: ToolServer,
@@ -124,6 +125,7 @@ impl Service {
         batch: Batch,
         cloud: cloud::Runtime,
     ) -> Result<(Self, mpsc::UnboundedReceiver<Report>), ReplicaError> {
+        let term = home.authority_generation();
         let (reports, received) = mpsc::unbounded_channel();
         let setup = Setup {
             data: &data,
@@ -142,6 +144,7 @@ impl Service {
         let mut recovery = view::Recovery::default();
         let (views, _) = watch::channel(view::read_with(home, Some(&mut recovery), Some(&cloud))?);
         let service = Self {
+            term,
             data,
             programs,
             actions,
@@ -182,6 +185,31 @@ impl Service {
 
     pub(crate) fn directory(&self) -> &Path {
         &self.data
+    }
+
+    pub(crate) fn may_publish(&self, home: &Coordinator) -> bool {
+        orbist_trace::skip!(
+            "Check the generation that opened this service at each output boundary"
+        );
+        home.may_publish(self.term)
+    }
+
+    fn publish_reply(
+        &self,
+        home: &Coordinator,
+        reply: oneshot::Sender<LocalReply>,
+        answer: LocalReply,
+    ) {
+        orbist_trace::skip!(
+            "Reply payloads are sensitive and already covered by service request traces"
+        );
+        reply
+            .send(if self.may_publish(home) {
+                answer
+            } else {
+                refused(&Refusal::StaleGeneration)
+            })
+            .ok();
     }
 
     pub(crate) fn views(&self) -> watch::Receiver<LocalView> {
@@ -271,17 +299,15 @@ impl Service {
     fn refresh(&mut self, home: &mut Coordinator) {
         match view::read_with(home, Some(&mut self.recovery), Some(&self.cloud)) {
             Ok(latest) => {
-                self.views.send_if_modified(|held| {
-                    let changed = *held != latest;
-                    if changed
-                        && orbist_trace::enabled()
-                        && let Some(cloud) = &latest.cloud
-                    {
-                        trace::cloud(held.cloud.as_deref(), cloud);
-                    }
-                    *held = latest;
-                    changed
-                });
+                if *self.views.borrow() == latest || !self.may_publish(home) {
+                    return;
+                }
+                if orbist_trace::enabled()
+                    && let Some(cloud) = &latest.cloud
+                {
+                    trace::cloud(self.views.borrow().cloud.as_deref(), cloud);
+                }
+                self.views.send_replace(latest);
             }
             Err(error) => {
                 orbist_trace::event!("service.view_error");
@@ -311,6 +337,19 @@ impl Service {
     }
 
     pub(crate) fn take(&mut self, home: &mut Coordinator, report: Report) {
+        if !self.may_publish(home) {
+            orbist_trace::event!("service.report_fenced");
+            match report {
+                Report::Authorize(_, answer) => {
+                    answer.send(Err(Refusal::StaleGeneration)).ok();
+                }
+                Report::Ask(_, _, answer) => {
+                    answer.send(false).ok();
+                }
+                pending => self.deferred.push(pending),
+            }
+            return;
+        }
         let authority = match &report {
             Report::Authorize(task, _) | Report::Ask(task, ..) | Report::Done(task, ..) => {
                 home.check_caller(task)
@@ -344,7 +383,9 @@ impl Service {
                         ));
                     }
                     ruled => {
-                        answer.send(matches!(ruled, Ruled::Allowed)).ok();
+                        answer
+                            .send(matches!(ruled, Ruled::Allowed) && self.may_publish(home))
+                            .ok();
                     }
                 })
             }
@@ -397,6 +438,16 @@ impl Service {
         caller: &cloud::Caller,
     ) {
         orbist_trace::skip!("Per-request dispatch on the service hot path");
+        if !self.may_publish(home) {
+            reply.send(refused(&Refusal::StaleGeneration)).ok();
+            return;
+        }
+        if request == LocalRequest::Watch && self.term.is_some_and(|term| term > 0) {
+            reply
+                .send(LocalReply::View(Box::new(self.views.borrow().clone())))
+                .ok();
+            return;
+        }
         if request.is_cloud()
             || matches!(&request,LocalRequest::Keyed{request,..} if request.is_cloud())
         {
@@ -414,7 +465,7 @@ impl Service {
             {
                 self.refresh(home);
             }
-            reply.send(answered).ok();
+            self.publish_reply(home, reply, answered);
             return;
         }
         let answered = match request {
@@ -446,6 +497,7 @@ impl Service {
                 Ok(_) if name == tools::APPROVAL => {
                     return self.request(home, &agent, &arguments, reply);
                 }
+                Ok(_) if !self.may_publish(home) => refused(&Refusal::StaleGeneration),
                 Ok(_) => tools::act(home, &agent, &name, arguments)
                     .map_or_else(|error| refused(&error), LocalReply::Output),
                 Err(error) => refused(&error),
@@ -461,7 +513,7 @@ impl Service {
             request => self.answer(home, request),
         };
         self.advance(home);
-        reply.send(answered).ok();
+        self.publish_reply(home, reply, answered);
     }
 
     fn request(
@@ -471,6 +523,9 @@ impl Service {
         arguments: &Value,
         reply: oneshot::Sender<LocalReply>,
     ) {
+        orbist_trace::skip!(
+            "Approval requests are traced by desktop::request_approval and may contain private summaries"
+        );
         let decided = |allowed: bool| LocalReply::Output(json!({ "allowed": allowed }));
         let Some(summary) = arguments["summary"].as_str() else {
             reply.send(refused(&"summary is missing")).ok();
@@ -491,7 +546,11 @@ impl Service {
                 self.advance(home);
             }
             Ok(ruled) => {
-                reply.send(decided(matches!(ruled, Ruled::Allowed))).ok();
+                reply
+                    .send(decided(
+                        matches!(ruled, Ruled::Allowed) && self.may_publish(home),
+                    ))
+                    .ok();
             }
             Err(error) => {
                 reply.send(refused(&error)).ok();
@@ -726,7 +785,7 @@ impl Service {
             Some(waiters) => done(desktop::decide_approval(home, &approval, allow).map(
                 |allowed| {
                     for waiter in waiters {
-                        waiter(allowed);
+                        waiter(allowed && self.may_publish(home));
                     }
                 },
             )),

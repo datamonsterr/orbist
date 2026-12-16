@@ -74,7 +74,7 @@ pub struct Device {
     drivers_known_by: Option<HomePin>,
 }
 
-fn wall_ms() -> Result<u64, SessionError> {
+pub(crate) fn wall_ms() -> Result<u64, SessionError> {
     orbist_trace::skip!("Pure wall clock reading");
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

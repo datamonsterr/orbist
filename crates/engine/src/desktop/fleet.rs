@@ -1,3 +1,5 @@
+mod moves;
+
 use std::{
     collections::{BTreeMap, BTreeSet},
     path::PathBuf,
@@ -20,7 +22,7 @@ use orbist_routing::{
 use orbist_store::Change;
 use serde::{Deserialize, Serialize};
 
-use super::{Run, RunState, Turn, host, projects, records};
+use super::{Journal, Run, RunState, Turn, host, projects, records};
 use crate::{
     execution, journal,
     personal_cloud::{
@@ -223,10 +225,36 @@ fn origin(home: &Coordinator, task: &str) -> Result<Option<Origin>, ReplicaError
 fn effective_grants(home: &Coordinator, task: &work::Task) -> Result<Vec<String>, ReplicaError> {
     orbist_trace::skip!("Pure grant intersection; delegate and task_order record the outcome");
     let mut grants = work::grants(home, &task.target.conversation().0)?;
-    if let Some(inherited) = origin(home, &task.id.0)? {
+    let mut seen = BTreeSet::from([task.id.0.clone()]);
+    let mut link = origin(home, &task.id.0)?;
+    while let Some(inherited) = link {
         grants.retain(|g| inherited.grants.contains(g));
+        if !seen.insert(inherited.parent.clone()) {
+            break;
+        }
+        if let Some(parent) = super::task_of(home, &inherited.parent)? {
+            let current = work::grants(home, &parent.target.conversation().0)?;
+            grants.retain(|g| current.contains(g));
+        }
+        link = origin(home, &inherited.parent)?;
     }
     Ok(grants)
+}
+
+fn lease_holders(home: &mut Coordinator) -> Result<BTreeMap<String, String>, ReplicaError> {
+    orbist_trace::skip!("Read-only lease lookup; place records the placement or hold");
+    let accounts: BTreeSet<String> = home
+        .worker_profiles()
+        .flat_map(|(_, profiles, _, _)| profiles.iter().map(|p| p.account.clone()))
+        .collect();
+    let journal = Journal(home);
+    let mut holders = BTreeMap::new();
+    for account in accounts {
+        if let Some(held) = execution::lease(&journal, &account)? {
+            holders.insert(account, held.holder);
+        }
+    }
+    Ok(holders)
 }
 
 fn task_order(
@@ -386,6 +414,7 @@ pub(super) fn place(
     }
     let mode = super::login_mode(home, &task.target.conversation().0)?;
     let workers = workers(home, now)?;
+    let holders = lease_holders(home)?;
     let mut choices = BTreeMap::new();
     for worker in &workers {
         if pin.is_some_and(|id| *id != worker.id)
@@ -400,6 +429,19 @@ pub(super) fn place(
             continue;
         }
         if let Some(profile) = candidate(home, worker, project, &repository, &mode) {
+            if holders
+                .get(&profile.account)
+                .is_some_and(|holder| *holder != worker.id.0 && *holder != worker.name)
+            {
+                if pin.is_some() {
+                    return hold(
+                        home,
+                        run,
+                        "The account lease is held by another computer. Move the account to this computer in Devices or choose its holder.",
+                    );
+                }
+                continue;
+            }
             choices.insert(worker.id.0.as_str(), profile);
         }
     }
@@ -528,8 +570,30 @@ pub fn stop(home: &mut Coordinator, id: &AttemptRef, tree: bool) -> Result<(), S
                 .map(|(child, _)| child.clone()),
         );
     }
-    for attempt in ids {
-        home.stop_order(&attempt).map_err(text)?;
+    for attempt in &ids {
+        home.stop_order(attempt).map_err(text)?;
+    }
+    if tree {
+        stop_pending_descendants(home, &id.task_id.0, &ids).map_err(text)?;
+    }
+    Ok(())
+}
+
+fn stop_pending_descendants(
+    home: &mut Coordinator,
+    root: &str,
+    stopped: &[AttemptRef],
+) -> Result<(), ReplicaError> {
+    orbist_trace::event!("attempt.subtree_pending_stopped", "task": root);
+    for task in children(home, root)? {
+        if task == root || stopped.iter().any(|a| a.task_id.0 == task) {
+            continue;
+        }
+        if let Some(run) = host::run_of(home, &task)?
+            && matches!(run.state, RunState::Waiting | RunState::WaitingOnUser)
+        {
+            host::refuse(home, run, "Stopped with its parent task before it started.")?;
+        }
     }
     Ok(())
 }
@@ -636,20 +700,34 @@ pub fn apply(home: &mut Coordinator, action: &fleet::Action, now_ms: u64) -> Res
             Ok(())
         }
         fleet::Action::Cancel { id } => {
+            if let Some(mut moving) = orbist_fleet::transfer::Move::list(home)
+                .map_err(text)?
+                .into_iter()
+                .find(|m| m.id == *id && m.open())
+            {
+                moving.stage = orbist_fleet::transfer::Stage::Cancelled;
+                return moving.save(home).map_err(text);
+            }
             commit(home, journal::delete(retire_preview_key(id))).map_err(text)
         }
-        fleet::Action::PreviewMove { .. }
-        | fleet::Action::ConfirmMove { .. }
-        | fleet::Action::ReviewHost { .. } => Err("Action not supported on this host.".into()),
+        fleet::Action::PreviewMove { attempt, worker } => {
+            moves::preview(home, attempt, worker, now_ms)
+        }
+        fleet::Action::ConfirmMove { id } => moves::confirm(home, id, now_ms),
+        fleet::Action::ReviewHost { .. } => Err("Action not supported on this host.".into()),
     }
 }
 
 pub fn view(home: &Coordinator, now: u64) -> Result<fleet::View, ReplicaError> {
     orbist_trace::skip!("Read-only assembly of the fleet view");
+    let (last_confirmed_ms, waiting_for_copy) = home.copy_status();
     let mut result = fleet::View {
+        last_confirmed_ms,
+        waiting_for_copy,
         learning: work::preference_learning(home)?,
         workers: workers(home, now)?,
         attempts: attempts(home)?,
+        proposals: moves::proposals(home, now)?,
         authority: home.authority_generation(),
         ..fleet::View::default()
     };
@@ -781,6 +859,7 @@ fn turn_key(task: &str, id: &AttemptRef) -> String {
 
 pub(super) fn reconcile(home: &mut Coordinator, now_ms: u64) -> Result<(), ReplicaError> {
     orbist_trace::event!("fleet.reconciled", "now_ms": now_ms);
+    moves::activate(home, now_ms)?;
     let ended: Vec<_> = home
         .assignments()
         .filter(|(_, a)| {

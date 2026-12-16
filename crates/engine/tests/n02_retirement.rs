@@ -459,3 +459,102 @@ async fn refusals_and_abort_preserve_safety_guarantees() -> TestResult {
     ));
     Ok(())
 }
+
+#[tokio::test]
+async fn retirement_resumes_after_lease_edit_schedule_and_witness_resolution() -> TestResult {
+    use orbist_engine::work;
+    use orbist_fleet::consensus::Node;
+
+    let dir = TempDir::new()?;
+    let mut home = open_coordinator(dir.path())?;
+    let (worker, _) = enroll_worker(&mut home, "worker-b").await?;
+    let _ = enroll_worker(&mut home, "worker-c").await?;
+    let mut local = Coordinator::restore(
+        peer_identity("worker-b"),
+        ([100, 64, 0, 9], 4100).into(),
+        Store::open(&dir.path().join("worker.redb"))?,
+    )?;
+    work::schedule(&mut local, "nightly", 100, 0)?;
+    let topology = Topology {
+        data_voters: vec!["home".into(), "worker-c".into()],
+        witness: Some(worker.0.clone()),
+    };
+    let mut leader = Node::<u8>::new("home", topology.clone());
+    let mut standby = Node::<u8>::new("worker-c", topology);
+    let set_edits = |home: &mut Coordinator, local_files| {
+        execution::set_context(
+            &mut Journal(home),
+            "task",
+            "worker-b",
+            Context {
+                authorized: true,
+                local_files,
+            },
+        )
+    };
+    set_edits(&mut home, true)?;
+    let _ = execution::import_login(
+        &mut Journal(&mut home),
+        "portable",
+        "anthropic",
+        "worker-b",
+        "user",
+    )?;
+    let retire = |home: &mut Coordinator, local: &Coordinator, leader: &Node<u8>, now| {
+        retire_machine(
+            home,
+            &worker,
+            RetirementOptions::default(),
+            &FleetProfile {
+                schedules: preview_retirement(local, &worker, &FleetProfile::default())?.schedules,
+                topology: Some(leader.topology().clone()),
+                ..FleetProfile::default()
+            },
+            false,
+            now,
+        )
+    };
+    let waiting = retire(&mut home, &local, &leader, 100)?;
+    assert_eq!(waiting.state, RetirementState::Waiting);
+    assert_eq!(waiting.preview.unique_edits, 1);
+    assert_eq!(waiting.preview.account_leases, 1);
+    assert_eq!(waiting.preview.schedules, 1);
+    assert_eq!(waiting.preview.voter_roles, 1);
+    assert_eq!(
+        execution::capacity(&Journal(&mut home), "worker-b")?.preset,
+        Preset::Paused
+    );
+    drop(home);
+    let mut home = open_coordinator(dir.path())?;
+    assert_eq!(retirement_status(&home, &worker)?.as_ref(), Some(&waiting));
+    let moved = execution::transfer_lease(&mut Journal(&mut home), "portable", "worker-c", 1)?;
+    assert_eq!(moved.holder, "worker-c");
+    set_edits(&mut home, false)?;
+    let remaining = retire(&mut home, &local, &leader, 200)?;
+    assert_eq!(remaining.preview.account_leases, 0);
+    assert_eq!(remaining.preview.unique_edits, 0);
+    assert_eq!(remaining.preview.schedules, 1);
+    assert_eq!(remaining.state, RetirementState::Waiting);
+    work::pause_rule(&mut local, "nightly", true)?;
+    leader
+        .appoint_witness("replacement")
+        .map_err(|_| "witness proposal")?;
+    let uncommitted = retire(&mut home, &local, &leader, 300)?;
+    assert_eq!(uncommitted.state, RetirementState::Waiting);
+    assert_eq!(uncommitted.preview.schedules, 0);
+    assert_eq!(uncommitted.preview.voter_roles, 1);
+    assert!(!is_machine_forgotten(&home, &worker)?);
+    let reply = standby.on_append(leader.append_for("worker-c").ok_or("missing proposal")?);
+    leader
+        .on_append_reply(&reply)
+        .map_err(|_| "witness commit")?;
+    let done = retire(&mut home, &local, &leader, 400)?;
+    assert_eq!(done.state, RetirementState::Done);
+    assert_eq!(done.blockers(), []);
+    assert_eq!(
+        done.stage(RetirementStage::Drain),
+        waiting.stage(RetirementStage::Drain)
+    );
+    assert!(is_machine_forgotten(&home, &worker)?);
+    Ok(())
+}

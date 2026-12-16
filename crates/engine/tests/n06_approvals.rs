@@ -147,6 +147,31 @@ mod recovery {
     }
 
     #[test]
+    fn suspension_stays_paused_across_restart() {
+        with_run("suspended", |setup, mut coord, task| {
+            desktop::settle_run(
+                &mut coord,
+                setup,
+                task,
+                Err(execution::DriveError::Suspended),
+            )
+            .unwrap();
+            drop(coord);
+            let mut coord = reopen(setup);
+            desktop::resume_pools(&mut coord, u64::MAX).unwrap();
+            assert!(desktop::prepare_runs(&mut coord, setup).unwrap().is_empty());
+            let run = desktop::runs(&coord)
+                .unwrap()
+                .into_iter()
+                .find(|run| run.task == task)
+                .unwrap();
+            assert_eq!(run.state, RunState::WaitingOnUser);
+            assert!(run.detail.contains("suspended"));
+            assert_eq!(attempt(&mut coord, task).consecutive_recoveries, 0);
+        });
+    }
+
+    #[test]
     fn recorded_auth_hold_requeues_once_after_restart_and_reset() {
         let data = scratch("native-cutoff");
         orbist_fleet::checkpoint::checkout::configure(data.join("leases"));

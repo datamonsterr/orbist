@@ -714,3 +714,94 @@ fn checkpoint_switch_checks_canonical_checkout_and_allows_linked_worktree() -> T
     );
     Ok(())
 }
+
+#[test]
+fn divergent_linked_worktrees_keep_their_branches_and_edits() -> TestResult {
+    let fx = RepoFixture::new("divergent")?;
+    let src = fx.root.join("left");
+    let dst = fx.root.join("right");
+    for (repo, name) in [(&fx.src, "left"), (&fx.dst, "right")] {
+        run_git(
+            repo,
+            &["worktree", "add", "-b", "topic", &format!("../{name}")],
+        )?;
+        let linked = fx.root.join(name);
+        fs::write(linked.join("tracked.txt"), name)?;
+        run_git(&linked, &["commit", "-am", name])?;
+        fs::write(linked.join("tracked.txt"), format!("dirty {name}"))?;
+    }
+    let tip = |repo: &Path| run_git(repo, &["rev-parse", "HEAD"]);
+    let before = tip(&dst)?;
+    assert_ne!(tip(&src)?, before);
+    let policy = SensitivePathPolicy::default();
+    let offer = capture_pack(&CaptureRequest {
+        source: &src,
+        destination_haves: &fx.haves()?,
+        transcript: &[],
+        policy: &policy,
+    })?;
+    assert_eq!(offer.manifest().source_branch.as_deref(), Some("topic"));
+    let verified = fx.transfer(&offer)?;
+    let conflict = RestoreTarget::FreshWorktree {
+        repository: fx.dst.clone(),
+        path: fx.root.join("conflict"),
+        branch: "topic".into(),
+    };
+    let error = restore_pack(&verified, &conflict, &policy)
+        .err()
+        .ok_or("reused branch")?;
+    assert!(error.detail.contains("already exists"));
+    assert!(!fx.root.join("conflict").exists());
+    let restored = restore_pack(&verified, &fx.fresh_target("new"), &policy)?;
+    assert_eq!(tip(&restored.worktree)?, tip(&src)?);
+    assert_eq!(
+        fs::read(restored.worktree.join("tracked.txt"))?,
+        b"dirty left"
+    );
+    assert_eq!(tip(&dst)?, before);
+    assert_eq!(run_git(&fx.dst, &["rev-parse", "topic"])?, before);
+    assert_eq!(fs::read(dst.join("tracked.txt"))?, b"dirty right");
+    Ok(())
+}
+
+#[test]
+fn negotiated_pack_skips_shared_blob_and_sweep_preserves_live_copy() -> TestResult {
+    let fx = RepoFixture::new("missing")?;
+    let base = fx.haves()?;
+    fs::write(fx.src.join("shared"), noise(HANDOFF_CHUNK_BYTES, 23))?;
+    run_git(&fx.src, &["add", "shared"])?;
+    run_git(&fx.src, &["commit", "-qm", "shared"])?;
+    run_git(&fx.dst, &["fetch", "origin"])?;
+    fs::write(fx.src.join("new"), "missing")?;
+    let policy = SensitivePathPolicy::default();
+    let capture = |haves: &[String]| {
+        capture_pack(&CaptureRequest {
+            source: &fx.src,
+            destination_haves: haves,
+            transcript: &[],
+            policy: &policy,
+        })
+    };
+    let full = capture(&base)?;
+    let small = capture(&fx.haves()?)?;
+    assert!(full.pack_bytes() > HANDOFF_CHUNK_BYTES);
+    assert!(small.pack_bytes() < 4096);
+    let mut abandoned = DiskStaging::open(&fx.staging, full.manifest().clone(), t0())?;
+    abandoned.accept(&full.chunk(0).ok_or("first")?, t0())?;
+    drop(abandoned);
+    let now = t0() + HANDOFF_STAGING_TTL - Duration::from_secs(1);
+    let mut live = DiskStaging::open(&fx.staging, small.manifest().clone(), now)?;
+    live.accept(&small.chunk(0).ok_or("delta")?, now)?;
+    drop(live);
+    let now = now + Duration::from_secs(2);
+    assert_eq!(sweep_expired(&fx.staging, now)?, 1);
+    assert!(!fx.staging.join(&full.manifest().handoff_id).exists());
+    let pack = DiskStaging::resume(&fx.staging, &small.manifest().handoff_id, now)?.finish(now)?;
+    let restored = restore_pack(&pack, &fx.fresh_target("delta"), &policy)?;
+    assert_eq!(
+        fs::read(restored.worktree.join("shared"))?,
+        fs::read(fx.src.join("shared"))?
+    );
+    assert_eq!(fs::read(restored.worktree.join("new"))?, b"missing");
+    Ok(())
+}

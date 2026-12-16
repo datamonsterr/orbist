@@ -47,6 +47,18 @@ Once a host owns an ask, editing, holding or reordering it requires a [queue rev
 
 ### Connecting the engine
 
+Keep the following behavior when replacing the coordinator's local projections. The [Android](../android/kit/src/main/kotlin/com/orbist/kit/PhoneConversation.kt) and [iOS](../ios/Infinitary/InfinitaryKit/Sources/InfinitaryKit/PhoneConversation.swift) readers already agree on how to merge pages. Adapt the engine at the phone boundary. Leave the legacy companion's welcome and shared conversation intact.
+
+| Operation | Request and result |
+| --- | --- |
+| Negotiate on every new socket | On an authenticated protocol 16 connection, read the welcome's `changes` and `laterChanges`. Require `orbist-workspace-v1` for scoped reads. Queue also requires `orbist-keyed-asks-v1`, full access and the original opaque `orbistPairingId`. Only the host can derive it from the current grant. It identifies a pairing and conveys no authority. |
+| Open a project | For `inf:conversation:state` and `inf:conversation:last-turn`, send `[{"projectId":"project/1"}]` for a focused read. Busy and last turn must use the same scope. Omit the project for All projects. Global has its own ID, `global`. An unknown ID must fail closed. |
+| Read more | Send `[{"projectId":"project/1","limit":30}]` to `inf:conversation:thread`. Return `rounds` newest first and a boolean `more`. A subsequent request adds `before` with the oldest round's `at` in milliseconds and `id`. Exclude that tuple and all newer ones. For equal times the lexically greater ID comes first. Keep both fields stable across retries, status changes and restart. |
+| Deliver queued text | Send `[{"text":"Check the seeds","focusedProjectId":"project/1","key":"…"}]` to `inf:converse`. Omit `focusedProjectId` to address Global. Trim text and enforce 16,384 UTF-8 bytes. Send neither photos nor an edit. Only a successful reply with `value.ok` true confirms delivery. A dropped reply leaves delivery uncertain. |
+| Locate a task | Send one string of up to 200 UTF-16 units to `inf:tasks:search`. Read an array, including an empty array for no match. Apply project focus to the returned tasks. Resolve a selected task by its stable ID and recheck current actions before writing. |
+
+The pairing ID, local request key, task ID and delivery ID have different lifetimes. On a verified reconnect read current permissions and project membership before draining. Never manufacture a new key for an uncertain retry, and never infer permission to drain from a board restored from disk.
+
 | Phone boundary | Engine data to supply | Test at cutover |
 | --- | --- | --- |
 | Conversation and task updates | [Reply deliveries](https://github.com/goat-si/goat/blob/a577131011d3105ca2d8063fe3b2497cd123938b/crates/goat2-contracts/src/thread_reply.rs) carry a delivery ID, the original input ID, thread and optional run and reply sequence. Keep the last delivery cursor per pairing. A missed delivery triggers a fresh read. | Lose a push, reload the thread, then redeliver the push. The reply appears once against the correct ask. |

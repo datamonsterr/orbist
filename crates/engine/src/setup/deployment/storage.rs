@@ -1,4 +1,5 @@
 use std::{
+    fmt::Write as _,
     fs::{self, File},
     io::{self, ErrorKind, Write},
     path::{Component, Path, PathBuf},
@@ -9,7 +10,6 @@ use tempfile::NamedTempFile;
 
 pub(super) fn digest(bytes: &[u8]) -> String {
     orbist_trace::skip!("File hashes are private to the local deployment receipt");
-    use std::fmt::Write as _;
     Sha256::digest(bytes)
         .iter()
         .fold(String::with_capacity(64), |mut hex, byte| {
@@ -52,9 +52,7 @@ pub(in crate::setup) fn validate(name: &str) -> io::Result<()> {
                         | "id_ed25519"
                 )
                 || lower.starts_with(".env.")
-                || lower.ends_with(".env")
-                || lower.ends_with(".pem")
-                || lower.ends_with(".key")
+                || matches!(lower.rsplit_once('.'), Some((_, "env" | "pem" | "key")))
         })
     {
         return Err(io::Error::other("invalid or private account path"));

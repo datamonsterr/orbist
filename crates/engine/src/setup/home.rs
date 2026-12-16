@@ -13,6 +13,7 @@ use super::{ensure_inside_workspace, validate_relative_path};
 use crate::inventory::sanitize::{VaultCatalog, contains_secret_pattern, is_secret_key};
 
 mod render;
+pub(crate) use render::INDEX;
 pub use render::render;
 #[cfg(test)]
 mod tests;

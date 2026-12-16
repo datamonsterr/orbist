@@ -80,6 +80,14 @@ pub(super) fn directory(path: &Path, create: bool) -> io::Result<PathBuf> {
         if matches!(part, Component::Prefix(_)) {
             continue;
         }
+        #[cfg(target_os = "macos")]
+        if matches!(folder.to_str(), Some("/var" | "/tmp"))
+            && fs::read_link(&folder).is_ok_and(|link| {
+                link == Path::new("private").join(folder.file_name().unwrap_or_default())
+            })
+        {
+            continue;
+        }
         match metadata(&folder)? {
             Some(m) if !m.is_dir() => {
                 return Err(io::Error::other("expected an unlinked directory"));

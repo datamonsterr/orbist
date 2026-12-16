@@ -23,14 +23,9 @@ fn command(root: &Path, program: &str, args: &[&str]) -> Result<String, String> 
         .map_err(|e| e.to_string())
 }
 
-fn checkout(repo: &Path) -> Result<tempfile::TempDir, String> {
+fn checkout(repo: &Path, url: &str) -> Result<tempfile::TempDir, String> {
     orbist_trace::skip!("Disposable checkout of the approved main branch");
     let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
-    let url = command(repo, "git", &["remote", "get-url", "origin"]).or_else(|_| {
-        repo.canonicalize()
-            .map(|p| p.display().to_string())
-            .map_err(|e| e.to_string())
-    })?;
     command(
         repo,
         "git",
@@ -44,7 +39,7 @@ fn checkout(repo: &Path) -> Result<tempfile::TempDir, String> {
             "--depth",
             "1",
             "--",
-            &url,
+            url,
             temp.path().to_str().ok_or("invalid temporary path")?,
         ],
     )?;
@@ -57,8 +52,40 @@ pub(super) fn follow(
     apply: impl Fn(&Path) -> Result<Value, String>,
 ) -> Result<Value, String> {
     orbist_trace::event!("config.follow");
+    let url = if command(repo, "git", &["remote"])?
+        .lines()
+        .any(|line| line == "origin")
+    {
+        command(repo, "git", &["remote", "get-url", "origin"])?
+    } else {
+        repo.canonicalize()
+            .map_err(|e| e.to_string())?
+            .display()
+            .to_string()
+    };
+    let mut current: Option<tempfile::TempDir> = None;
     loop {
-        let result = checkout(repo).and_then(|tree| apply(tree.path()));
+        let result = (|| {
+            let tree = if let Some(tree) = &current {
+                let path = tree.path();
+                command(
+                    path,
+                    "git",
+                    &[
+                        "fetch",
+                        "--quiet",
+                        "--update-shallow",
+                        "origin",
+                        "refs/heads/main",
+                    ],
+                )?;
+                command(path, "git", &["merge", "--ff-only", "FETCH_HEAD"])?;
+                path
+            } else {
+                current.insert(checkout(repo, &url)?).path()
+            };
+            apply(tree)
+        })();
         if once {
             return result;
         }
@@ -97,8 +124,8 @@ fn stage(root: &Path, inputs: &Files) -> Result<(), String> {
 
 pub(super) fn propose(repo: &Path, revision: &str, inputs: &Files) -> Result<String, String> {
     orbist_trace::event!("config.propose");
-    command(repo, "git", &["remote", "get-url", "origin"])?;
-    let tree = checkout(repo)?;
+    let url = command(repo, "git", &["remote", "get-url", "origin"])?;
+    let tree = checkout(repo, &url)?;
     let root = tree.path();
     if command(repo, "git", &["rev-parse", "HEAD"])?
         != command(root, "git", &["rev-parse", "HEAD"])?

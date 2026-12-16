@@ -672,13 +672,17 @@ fn append_context(
     instructions: &mut Option<String>,
 ) -> Option<Box<(execution::Operation, execution::System1Receipt)>> {
     use orbist_system1::Scope;
+    orbist_trace::skip!("Delivery records savings without exposing skill metadata");
     let config = &snapshot.effective;
     if !config.skills && !config.terse {
         return None;
     }
     let bank = config
         .skills
-        .then(|| execution::system1::bank(setup.data, &snapshot.scope))
+        .then(|| {
+            crate::setup::inherited::bank(setup.data, &run.account)
+                .or_else(|| execution::system1::bank(setup.data, &snapshot.scope))
+        })
         .flatten();
     let prior = instructions.as_deref().unwrap_or_default();
     let operation_id = format!("{}/{}", task.id.0, home.now().0);

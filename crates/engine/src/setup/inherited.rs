@@ -105,3 +105,18 @@ pub fn prepare(data: &Path, target: &home::Target, harness: &str) -> Result<(), 
     orbist_trace::skip!("Account preparation records any resulting deployment");
     inspect(data, target, harness, "auto").map(|_| ())
 }
+
+pub(crate) fn bank(data: &Path, account: &str) -> Option<orbist_system1::Bank> {
+    orbist_trace::skip!("Only verified metadata is available for prompt routing");
+    if account.contains('/') || deployment::validate(account).is_err() {
+        return None;
+    }
+    let files = deployment::current(
+        &data.join("deployments"),
+        &data.join("logins").join(account),
+    )
+    .ok()??;
+    let bank: orbist_system1::Bank = serde_json::from_slice(files.get(home::INDEX)?).ok()?;
+    bank.validate().ok()?;
+    Some(bank)
+}

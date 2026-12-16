@@ -147,3 +147,38 @@ fn a_new_account_inherits_from_the_approved_copy_only() {
             .contains("approved")
     );
 }
+
+#[test]
+fn managed_routing_uses_native_skill_metadata_and_restores_native_discovery() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join(".orbist");
+    fs::create_dir(&dir).unwrap();
+    fs::write(
+        root.path().join("guide.md"),
+        "---\nname: lint\ndescription: Check formatting\n---\nPrivate instructions",
+    )
+    .unwrap();
+    for enabled in [true, false] {
+        fs::write(dir.join("config.toml"),format!("version=1\n[defaults]\nsystem1={enabled}\n[defaults.assets]\n'skills/lint/SKILL.md'='guide.md'")).unwrap();
+        let result = Command::new(env!("CARGO_BIN_EXE_orbist-headless"))
+            .current_dir(root.path())
+            .args(["config", "apply", "--trust", "--store", "state"])
+            .output()
+            .unwrap();
+        assert!(
+            result.status.success(),
+            "{}",
+            String::from_utf8_lossy(&result.stderr)
+        );
+        let login = root.path().join("state/logins/default");
+        let index = login.join(".orbist/skills.json");
+        assert_eq!(index.exists(), enabled);
+        assert!(login.join("skills/lint/SKILL.md").exists());
+        if enabled {
+            let bank: orbist_system1::Bank =
+                serde_json::from_slice(&fs::read(index).unwrap()).unwrap();
+            let selected = orbist_system1::select(&bank, "lint this", None, 1024);
+            assert_eq!(selected[0].description, "Check formatting");
+        }
+    }
+}

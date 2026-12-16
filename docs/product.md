@@ -172,7 +172,7 @@ Resolve drivers from absolute search directories. After a driver change refresh 
 - Run Antigravity through `agy acp` with a separate `.gemini` per account. Set `--gemini_dir` on every run and `AGY_CLI_FORCE_FILE_TOKEN_STORAGE=1`. Verify concurrent accounts avoid Keychain collisions on all three platforms.
 - Keep Pi for providers without native drivers, API-key providers and custom endpoints. Exercise Grok, Kimi Code, Copilot, OpenCode Go, OpenRouter and Amazon Bedrock.
 
-Run the global first mate, per-project first mates and crewmates on unmodified `agy acp`. Append instructions through `_meta.antigravity.systemPrompt.append` and expose Orbist actions through MCP tools.
+Run the global first mate, per-project first mates and crewmates on unmodified `agy acp`. Append instructions through `_meta.antigravity.systemPrompt.append` only when ACP `initialize` explicitly reports boolean `true`; otherwise refuse before opening a session or sending a prompt. Runs without configured instructions remain available. Expose Orbist actions through MCP tools.
 Show the tool budget and runtime limits. Check the full first-mate tool set before launch. If it exceeds a limit, report the excess and hold without silently dropping tools.
 Steer mid-turn with a concurrent `session/prompt`. If unavailable, issue `session/cancel` and continue with the steering input.
 

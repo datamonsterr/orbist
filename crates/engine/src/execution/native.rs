@@ -949,7 +949,15 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
         "initialize",
         &json!({ "protocolVersion": 1, "clientCapabilities": {} }),
     )?;
-    answer(wire, 1)?;
+    let initialized = answer(wire, 1)?;
+    if opening.instructions.is_some()
+        && initialized["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]["append"]
+            != true
+    {
+        return Err(DriveError::Refused(
+            "Antigravity ACP does not support required system prompt instructions".to_owned(),
+        ));
+    }
     let mut params = opening.acp_params();
     let method = if let Some(session) = opening.resume {
         params["sessionId"] = json!(session);

@@ -183,6 +183,7 @@ pub(crate) async fn run(
 ) -> Result<(), RunError> {
     orbist_trace::skip!("CLI dispatch that hands off to the traced command handlers");
     let (node, task) = match cli.command {
+        Command::Config(options) => return crate::config::run(*options).await.map_err(Into::into),
         Command::System1Token {
             state,
             name,

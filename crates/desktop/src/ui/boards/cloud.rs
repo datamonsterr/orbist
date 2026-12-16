@@ -800,6 +800,82 @@ fn session_row(
         .into_any_element()
 }
 
+fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option<AnyElement> {
+    use crate::configuration::Operation;
+    orbist_trace::skip!("Render only health for the connected local coordinator");
+    let state = &shell.configuration;
+    let local = shell.sources().local_configuration()?;
+    if local.logins.is_empty() {
+        return None;
+    }
+    let mut rows = vec![];
+    if state.busy {
+        rows.push(text(tr!("Checking configuration…")));
+    } else {
+        if state.local.as_ref() == Some(&local) {
+            for reading in &state.rows {
+                let account = &reading.account;
+                let Some(report) = &reading.report else {
+                    rows.push(text(tr!("Could not inspect {account}", account = account)));
+                    continue;
+                };
+                let status = if reading.failed {
+                    tr!("Change failed. Check local edits.")
+                } else {
+                    report.status()
+                };
+                let desired = report.desired_revision.chars().take(10).collect::<String>();
+                let applied = if report.applied_revision.is_empty() {
+                    "—".to_owned()
+                } else {
+                    report.applied_revision.chars().take(10).collect()
+                };
+                let revisions = tr!(
+                    "Desired {desired} · Applied {applied}",
+                    desired = desired,
+                    applied = applied
+                );
+                let title = format!("{account} · {status}");
+                let mut line =
+                    row(format!("{title} · {revisions}")).child(titled(title, revisions));
+                for op in report.actions() {
+                    let label = match op {
+                        Operation::Apply => tr!("Apply"),
+                        Operation::Repair => tr!("Repair"),
+                        Operation::Rollback => tr!("Roll back"),
+                    };
+                    line = line.child(outline(
+                        format!("{label} · {account}"),
+                        label,
+                        Intent::Configuration(account.clone(), op),
+                        cx,
+                    ));
+                }
+                rows.push(line.into_any_element());
+            }
+        }
+        let hint = if state.local.as_ref() == Some(&local) && rows.is_empty() {
+            tr!("No approved configuration")
+        } else if local.project.is_empty() {
+            tr!("Global")
+        } else {
+            tr!("Current project")
+        };
+        rows.push(
+            row(hint)
+                .child(titled(hint, ""))
+                .child(outline(
+                    tr!("Check configuration"),
+                    tr!("Check configuration"),
+                    Intent::Open(SettingsTab::DeviceHealth(index)),
+                    cx,
+                ))
+                .into_any_element(),
+        );
+    }
+    Some(section(tr!("Configuration"), divided(rows)))
+}
+
 const STEPS: usize = 5;
 
 pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Vec<AnyElement>) {
@@ -865,6 +941,9 @@ pub fn health(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> (Head, Ve
         rows.push(text(tr!("No health readings available")));
     }
     body.push(section(tr!("Health"), divided(rows)));
+    if id == Id::default() {
+        body.extend(configuration(shell, index, cx));
+    }
     let mut rows = vec![];
     if let Some(history) = history {
         rows.extend(history_entries(history, cx));

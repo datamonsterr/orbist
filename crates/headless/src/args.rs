@@ -23,6 +23,8 @@ pub(crate) struct Cli {
 #[derive(Subcommand, strum_macros::IntoStaticStr)]
 #[strum(serialize_all = "kebab-case")]
 pub(crate) enum Command {
+    #[command(about = "Inspect, migrate or reconcile an inherited Orbist home")]
+    Config(Box<crate::config::Options>),
     #[command(about = "Run the coordinator that issues pairing offers and assigns work; submit tasks from the desktop app or MCP")]
     Coordinator {
         #[command(flatten)]

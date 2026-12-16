@@ -253,6 +253,7 @@ pub struct Shell {
     reply: Entity<InputState>,
     keymap: Keymap,
     pages: PageState,
+    configuration: crate::configuration::State,
     desktop_request: std::cell::Cell<Option<orbist_protocol::DesktopRequest>>,
     new_folder: Entity<InputState>,
     new_goal: Entity<InputState>,
@@ -322,6 +323,7 @@ impl Shell {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        orbist_trace::skip!("Shell construction initializes view state before user actions");
         crate::locale::choose(&workspace.sources().appearance().language);
         let composer = cx.new(|cx| {
             InputState::new(window, cx)
@@ -329,8 +331,6 @@ impl Shell {
         });
         let query = hinted(tr!("Search commands, cards and settings"), window, cx);
         let reply = hinted(tr!("Reply to your first mate…"), window, cx);
-        let new_goal = hinted(tr!("What it is for"), window, cx);
-        let wording = hinted(tr!("Reword it before you approve"), window, cx);
         let forms = Forms::new(window, cx);
         let mut subscriptions = forms.watch(window, cx);
         subscriptions.extend([
@@ -401,10 +401,11 @@ impl Shell {
             reply,
             keymap: Keymap::default(),
             pages: PageState::default(),
+            configuration: crate::configuration::State::default(),
             desktop_request: std::cell::Cell::default(),
             new_folder: hinted("~/work/project", window, cx),
-            new_goal,
-            wording,
+            new_goal: hinted(tr!("What it is for"), window, cx),
+            wording: hinted(tr!("Reword it before you approve"), window, cx),
             forms,
             recording: None,
             collision: None,
@@ -1362,6 +1363,7 @@ impl Shell {
             self.open_overlay(Overlay::Settings, window, cx);
         }
         self.pages.open(tab, self.workspace.sources());
+        self.check_configuration(&Intent::Open(tab), cx);
         self.fill_forms(window, cx);
         cx.notify();
     }
@@ -1369,6 +1371,48 @@ impl Shell {
     #[must_use]
     pub fn sources(&self) -> &dyn SettingsSources {
         self.workspace.sources()
+    }
+
+    fn check_configuration(&mut self, intent: &Intent, cx: &mut Context<Self>) {
+        orbist_trace::skip!("The background check records the operation without account names");
+        if self.configuration.busy {
+            return;
+        }
+        let SettingsTab::DeviceHealth(index) = self.pages.tab else {
+            return;
+        };
+        if crate::cloud::device_id(self.sources(), index)
+            != Some(orbist_protocol::cloud::Id::default())
+        {
+            return;
+        }
+        let Some(local) = self.sources().local_configuration() else {
+            return;
+        };
+        let action = match intent {
+            Intent::Configuration(name, op)
+                if self.configuration.local.as_ref() == Some(&local) =>
+            {
+                Some((name.clone(), *op))
+            }
+            Intent::Open(SettingsTab::DeviceHealth(_)) => None,
+            _ => return,
+        };
+        self.configuration.busy = true;
+        self.configuration.rows.clear();
+        self.configuration.local = Some(local.clone());
+        let check = cx.background_spawn(async move {
+            local.check(action.as_ref().map(|(name, op)| (name.as_str(), *op)))
+        });
+        cx.spawn(async move |shell, cx| {
+            let rows = check.await;
+            let _updated = shell.update(cx, |shell, cx| {
+                shell.configuration.rows = rows;
+                shell.configuration.busy = false;
+                cx.notify();
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn run_setting(
@@ -1419,6 +1463,12 @@ impl Shell {
             Effect::Size(scale) => self.set_scale(scale, window, cx),
             Effect::ReduceMotion(reduced) => cx.set_reduce_motion(reduced),
             Effect::None => {}
+        }
+        if matches!(
+            intent,
+            Intent::Open(SettingsTab::DeviceHealth(_)) | Intent::Configuration(..)
+        ) {
+            self.check_configuration(intent, cx);
         }
         if let Intent::CyclePanel(name) | Intent::RemovePanel(name) = intent {
             self.follow_panel(name, cx);

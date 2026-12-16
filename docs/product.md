@@ -69,6 +69,8 @@ Deduplicate issue and PR events by authenticated source, project and event ID ac
 <a id="i05"></a>
 ### I05 · Tools, knowledge and integrations
 
+Maintain a single skill bank. Harness adapters expose eligible skills, MCP definitions and hooks to each account. Integrate OtherSkill into System 1. One toggle enables routing after any required credential setup. Disabling it or losing the router restores native discovery automatically. First Mate always has the built-in `orbist-config` skill, including during offline recovery.
+
 Exercise shell and task commands, per-task browsers with human take/return and sign-in rules, file reads and copies, artifacts, web search, image generation, integration actions, personal instructions and skills, saved knowledge/references and user and built-in panels.
 Verify tool/panel enablement, skill precedence, browser session isolation, viewer handoff, and a sandboxed agent-authored preview.
 Verify an MCP row distinguishes a program on the coordinator from an addressed server. Reveal the command on demand and omit unknown locations for earlier peers.
@@ -77,6 +79,8 @@ Verify supported hooks and reporting for heavy tasks and macOS background servic
 
 <a id="i06"></a>
 ### I06 · Permission, consent and privacy
+
+Treat discovery, import, deployment, code execution, publishing and privilege escalation as separate grants. Validate repository identity, revision, paths, hashes and executable content before use. Reject escaping links, unexpected commands, embedded credentials and credentials disguised as configuration. Recheck grants at execution. Never inherit credentials through shared assets or grant a repository authority to raise its own privileges.
 
 Exercise the action gate on local and remote tools, built-in and externally supplied integrations, local MCP commands, browser sign-ins and secret access.
 Verify managed policy strictest-wins, upstream harness limits, pre/post hooks, exact-operation consent and revocation.
@@ -145,6 +149,8 @@ Use the design's typography, state cues, sizing and figures.
 <a id="n02"></a>
 ### N02 · Transparent horizontal scale without a required VPN
 
+Converge one-line installation, authorized SSH, expiring one-time codes, LAN and Tailscale discovery on the same enrollment and [setup](#n11) flow. Pair an existing machine without reinstalling it. Discovery conveys no trust.
+
 Test both desktop discovery with explicit pairing and headless enrollment. After the user authorizes the target and chooses its profile, install, enroll and verify capabilities without manual configuration edits. From one coordinator with active work, start a headless worker with one command on another network and connect it without a VPN. Complete pairing with a single-use credential scoped to the intended device and role. Reject reuse and attempts outside its scope. An unattended request survives terminal closure. Compare code and key fingerprint on a trusted device before approval. Refuse expired, revoked or mismatched requests.
 Pair a second worker on the LAN. Prefer native direct peer-to-peer connections over LAN or private addresses, with optional Tailscale. Block direct connectivity and verify fallback to an authorized end-to-end encrypted relay. Restore the direct path without repeating work or pairing. With relay disabled, queue unreachable work and show why.
 
@@ -163,6 +169,12 @@ Explain blocked placement under [N07](#n07). See [#52 coverage and remaining int
 
 <a id="n03"></a>
 ### N03 · Effective configuration per computer
+
+Configure once and override only differences. [Git-backed Orbist home](adr/0016-orbist-home.md) uses one versioned `.orbist/config.toml` entrypoint with optional relative modules. Migrate older schemas automatically while preserving the original. Reject unknown future versions. Resolve shared defaults, platform, profile, device, account and project in that order. Later layers override individual keys. Explain the winning source, execution target, policy limits and desired and applied revisions. Desktop, CLI and First Mate use the same engine.
+
+On sign-in provision each account automatically. Generate private writable configuration, state and credential paths. Share eligible immutable assets from independently owned, verified local snapshots. Select links or copies automatically. Never link a live checkout or depend on another login directory. Opt in separately to manage standalone harness homes. Preserve local edits on upgrade, repair, removal and rollback.
+
+Expose `validate`, `explain`, `diff`, `apply`, `doctor`, `repair` and `rollback` with machine-readable output. One instruction to First Mate previews affected settings and targets and produces one PR. A single device override changes only that machine. Permit a one-device trial before fleet rollout.
 
 From one Devices or project surface, inspect and change machine defaults and per-project settings for harness/account references, credentials, environment, MCP servers, skills, tool versions, permission rules and routing constraints.
 Show each effective setting, its source, where it executes and whether the worker has applied its revision.
@@ -259,6 +271,8 @@ In strict `Pinned`, hold and offer one switch action naming the eligible sibling
 <a id="n08"></a>
 ### N08 · Public site, installation, mobile release and auto-updates
 
+On each supported desktop platform, one installation command can request enrollment, provision approved dependencies and reconcile the selected profile. Work out of the box with built-in defaults, without a custom repository, GitHub login or model. Report pending approval and verification failures separately from installation success.
+
 Reach the landing page, documentation and generated What's New on one GitHub Pages site.
 Install desktop or headless Orbist in one line on macOS, Linux, WSL and Windows. The Unix installer requires `curl`, `tar`, `awk` and either `sha256sum` or `shasum`. It uses the JSON manifest when `python3` is available and `update-manifest.txt` otherwise. Older releases without this file require `python3`. Windows requires PowerShell 5.1+. On Linux, WSL and macOS, `install.sh --headless` selects a dedicated build without GUI dependencies and keeps the same `orbist --headless` command and installation path. Verify the platform archive checksum before extraction and preserve the installed copy on failure.
 Scan a mobile QR code and reach the correct verified store listing. Deliver the same release ledger through automated App Store and Google Play test and production tracks with changelogs.
@@ -290,11 +304,13 @@ Interrupt before and after cutover. Reject stale writers and resume or roll back
 <a id="n10"></a>
 ### N10 · Identity, sync and recovery
 
+Git owns persistent desired configuration. Distribute approved revisions and runtime state through encrypted sync to authorized targets, including workers without GitHub access. Never turn a synced observation into a competing configuration edit. On reconnect catch up to the newest authorized revision and reject replay or revoked grants. Replace a lost machine by enrolling, restoring and verifying it before resuming work.
+
 At launch explain discovery, sync and recovery. Offer optional GitHub or Google SSO and Skip. After Skip, prompt again only when a requested feature needs sign-in. Sign in through GitHub and Google with the same email and verify distinct accounts with no automatic linking. Keep integration grants separate. On a new computer, SSO discovers encrypted workspaces only. Verify no content unlocks until a trusted device, including an opted-in phone, approves the new identity or the owner uses the recovery kit.
 
 Give each workspace an independent key. By default wrap each key for recovery with the account recovery key. Lose every trusted device and use the account recovery kit to restore both default workspaces. Explicitly isolate a third workspace with its own kit and verify account recovery leaves it locked until that kit is supplied. Isolate keys, membership, policies, history and memory per workspace. Explicitly share a provider account reference with limited grants under [N03](#n03).
 
-Use automatic end-to-end encrypted sync between authorized peers for preferences, tools, instructions, skills, MCP configuration, account references, projects, policies, history, checkpoints and usage. Require separate opt-ins for eligible secrets and Cloud backup of uncommitted work. Exclude raw edits from Cloud checkpoints unless backup is enabled. Keep browser cookies, machine capacity limits and caches local. Show synced categories, destinations, last revision, failures and configurable retention. Keep the last confirmed copy visible during a stall and offer retry. After proof, preview the workspace, copy time, destination and local changes at risk. Confirm replacement separately.
+Use automatic end-to-end encrypted sync between authorized peers for approved snapshots of preferences, tools, instructions, skills and MCP configuration, plus account references, projects, policies, history, checkpoints and usage. Require separate opt-ins for eligible secrets and Cloud backup of uncommitted work. Exclude raw edits from Cloud checkpoints unless backup is enabled. Keep browser cookies, machine capacity limits and caches local. Show synced categories, destinations, last revision, failures and configurable retention. Keep the last confirmed copy visible during a stall and offer retry. After proof, preview the workspace, copy time, destination and local changes at risk. Confirm replacement separately.
 
 Edit different fields offline and merge both on reconnect. Surface incompatible edits for resolution and hold dependent actions. Never broaden grants on conflict. Revoke a device, rotate affected keys and revalidate identity, authority, scope and revision before accepting queued changes. Recheck the caller's authority for the task right before each effect leaves the host, not only when the connection opens. After preparing a workspace, confirm the order with the coordinator before launch. Removing or re-pairing a phone stops its work on the desktop and on each worker at the next poll. Reject stale writes.
 
@@ -307,9 +323,15 @@ Take all computers offline. From an authorized phone revoke a lost device, opt i
 <a id="n11"></a>
 ### N11 · Environment onboarding
 
+Orbist owns schema, platform and harness adapters, credential custody, installation, enrollment, skill discovery, First Mate skills, MCP and hook lifecycle, synchronization, deployment and recovery. Agent-home selects tool versions, values and secret references, templates, skills, MCP definitions, custom hooks, setup recipes, instructions and device overrides.
+
+Import an existing Git agent-home into an Orbist home without reorganizing the source. Preserve manifests, skills, templates and scripts as data. For a mixed local installation warn about private data and ambiguous ownership, preview exclusions and require acknowledgment before writing. Preserve the source and reject destination collisions. Import grants no execution rights.
+
+Detect, reuse, pin, install, update and verify selected coding tools with native adapters. Selecting a new agent provisions it within grants. Reconcile only changed inputs after merge and reconnect. Skip verified steps. Surface drift and preserve the last working snapshot on failure.
+
 Ask First Mate to recreate a computer. Verify delegation to a dedicated Environment agent with setup skills and a persistent onboarding session. On macOS, Linux and Windows, consent to continuous incremental inventory, change a package and run a manual scan. Inspect, correct or forget machine memory covering environment variables, dotfiles, packages and resources. Stop collection and verify changes stay unobserved.
 
-Default to a synced local Git repository for sanitized configuration. Optionally select private GitHub or an existing agent-home or repository. Preserve its layout, conventions and unrelated edits. Batch sanitized changes into automatic commits. Require opt-in for push. Inspect history for secrets, including values embedded in dotfiles. Store references only.
+Default to a synced local Git repository for sanitized configuration. Optionally select private GitHub or an existing agent-home or repository. Preserve its layout, conventions and unrelated edits. Adopt observed inventory only through an explicit PR. Preview impact before publishing and deploy approved changes after merge. Require opt-in for push. Inspect history for secrets, including values embedded in dotfiles. Store references only.
 
 Apply a reusable template with layered project and machine overrides. Explain effective values and platform substitutions. On a clean headless host, bootstrap approved settings natively without a model. Recreate repositories, worktrees and checkpoints under [N06](#n06). Verify paths, versions, permissions and a project check before marking ready.
 
@@ -317,6 +339,8 @@ Proceed within grants without upfront plan approval. Pause only affected steps f
 
 <a id="n12"></a>
 ### N12 · Fleet health and maintenance
+
+Show each machine’s desired and applied revision, deployment progress, conflicts, drift and last verified status. Distinguish offline, blocked and failed deployments. Automatically repair safe drift within grants. Offer one-click repair or rollback and show protected edits that need review.
 
 In desktop Devices, select a computer to open its setup session from history. Inspect current and historical health, last contact, resource pressure, optimization recommendations and maintenance outcomes per computer. Disconnect a worker and distinguish stale observations from live readings. Separate service limits from shared provider usage. Apply physical headroom, user ceilings and reservations before ranking, including pinned work. Explain every automatic adjustment and honor overrides under [N07](#n07).
 

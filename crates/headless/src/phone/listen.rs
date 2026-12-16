@@ -572,7 +572,7 @@ mod tests {
         assert_eq!(board_frame["seq"], 2);
     }
 
-        #[allow(clippy::too_many_lines)]
+    #[allow(clippy::too_many_lines)]
     #[tokio::test]
     async fn closed_job_queue_refuses_http_handshake_with_503_and_unknown_with_401() {
         use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};

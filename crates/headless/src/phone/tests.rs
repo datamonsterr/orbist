@@ -942,7 +942,7 @@ fn leading(dir: &std::path::Path, node: &Link, peers: [&Link; 2]) -> (Coordinato
         Programs::none(),
         actions,
         batch,
-        Default::default(),
+        crate::service::cloud::Runtime::default(),
     )
     .unwrap();
     (home, service)
@@ -1094,7 +1094,7 @@ async fn suspended_home_fences_replies_streams_push_approvals_and_actions() {
     assert_eq!(result.try_recv(), Ok(Err(Refusal::StaleGeneration)));
     service.take(&mut home, ask);
     assert_eq!(approval.try_recv(), Ok(false));
-    assert!(desktop::pending_approvals(&home).unwrap().is_empty());
+    assert_eq!(desktop::pending_approvals(&home).unwrap(), []);
     service.handle(&mut home, LocalRequest::View, reply);
     assert!(matches!(
         received.try_recv(),

@@ -550,7 +550,7 @@ async fn retirement_resumes_after_lease_edit_schedule_and_witness_resolution() -
         .map_err(|_| "witness commit")?;
     let done = retire(&mut home, &local, &leader, 400)?;
     assert_eq!(done.state, RetirementState::Done);
-    assert!(done.blockers().is_empty());
+    assert_eq!(done.blockers(), []);
     assert_eq!(
         done.stage(RetirementStage::Drain),
         waiting.stage(RetirementStage::Drain)

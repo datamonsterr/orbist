@@ -995,11 +995,16 @@ async fn attempt_placement_and_start_stamp_survive_worker_upgrade_and_restart() 
             stamp.revision = 2;
             stamp.at_ms = now;
         }
-        let mut poll = async |coord: &mut Coordinator, at, event| {
-            let request = poll_with(vec![profile.clone()], 2, at, event);
-            poll(&mut coord, at, Some(event)).await?;
-        };
-        poll(&mut coord, now, None).await?;
+        let request = |at, event| poll_with(vec![profile.clone()], 2, at, event);
+        poll_worker(
+            &mut coord,
+            &home,
+            &mut device,
+            &worker,
+            &request(now, None),
+            now,
+        )
+        .await?;
         let id = AttemptRef {
             task_id: task.clone(),
             attempt_id: AttemptId(number.to_string()),
@@ -1012,10 +1017,17 @@ async fn attempt_placement_and_start_stamp_survive_worker_upgrade_and_restart() 
         )?;
         desktop::queue_run(&mut coord, &task.0)?;
         assert!(desktop::prepare_runs(&mut coord, setup_empty(dir.path(), &programs))?.is_empty());
-        let order = poll(&mut coord, now + 1, None)
-            .await?
-            .order
-            .ok_or("missing order")?;
+        let order = poll_worker(
+            &mut coord,
+            &home,
+            &mut device,
+            &worker,
+            &request(now + 1, None),
+            now + 1,
+        )
+        .await?
+        .order
+        .ok_or("missing order")?;
         assert_eq!(order.attempt, id);
         assert_eq!(order.worker, target);
         let start = make_event(
@@ -1034,7 +1046,7 @@ async fn attempt_placement_and_start_stamp_survive_worker_upgrade_and_restart() 
                 &home,
                 &mut device,
                 &worker,
-                &poll(at, Some(event)),
+                &request(at, Some(event)),
                 at,
             )
             .await?;

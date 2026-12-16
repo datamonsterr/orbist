@@ -32,6 +32,15 @@ private final class CoordinatorMemoryStore: PhoneOutboxBackingStore, @unchecked 
 struct PhoneOutboxCoordinatorTests {
     private let identityA = PhoneOutboxIdentity(hostPin: "host-a", phonePin: "phone-1")!
 
+    private func poll(_ condition: @MainActor () -> Bool) async -> Bool {
+        let deadline = ContinuousClock.now.advanced(by: .seconds(5))
+        while !condition() {
+            if Task.isCancelled || ContinuousClock.now >= deadline { return false }
+            try? await Task.sleep(for: .milliseconds(1))
+        }
+        return true
+    }
+
     private func makeGrant(
         pairingID: String = "pair-1",
         fullAccess: Bool = true,
@@ -456,6 +465,248 @@ struct PhoneOutboxCoordinatorTests {
         await #expect(throws: PhoneOutboxError.purged) {
             _ = try await coordinator.enqueue(text: "late", scope: .global, nowMs: 2_000)
         }
+    }
+
+    @Test func lateDrainDeferDoesNotClearReplacementDrainAndPurgeDuringHeldSaveNeverSends() async throws {
+        final class BlockingStore: PhoneOutboxBackingStore, @unchecked Sendable {
+            private let condition = NSCondition()
+            private var data: Data?
+            private var holdPredicate: (@Sendable (Data) -> Bool)?
+            private var holding = false
+            private var released = true
+
+            func load() throws -> Data? { condition.withLock { data } }
+            func save(_ data: Data) throws {
+                condition.lock()
+                defer { condition.unlock() }
+                if let holdPredicate, holdPredicate(data) {
+                    self.holdPredicate = nil
+                    holding = true
+                    let deadline = Date().addingTimeInterval(10)
+                    while !released, condition.wait(until: deadline) {}
+                    holding = false
+                }
+                self.data = data
+            }
+            func erase() throws { condition.withLock { data = nil } }
+            func hold(when predicate: @escaping @Sendable (Data) -> Bool) {
+                condition.withLock {
+                    holdPredicate = predicate
+                    released = false
+                }
+            }
+            var isHolding: Bool { condition.withLock { holding } }
+            func release() {
+                condition.withLock {
+                    holdPredicate = nil
+                    released = true
+                    condition.broadcast()
+                }
+            }
+        }
+
+        final class TokenBox {}
+        let store = BlockingStore()
+        defer { store.release() }
+        let outbox = PhoneOutbox(store: store)
+        let coordinator = PhoneOutboxSessionCoordinator(identity: identityA, outbox: outbox)
+        let t1 = TokenBox()
+        let t2 = TokenBox()
+        var t1BoardFresh = false
+        var sends: [String] = []
+        let firstSendStarted = AsyncStream<Void>.makeStream()
+        let releaseSecondSend = AsyncStream<Void>.makeStream()
+        defer { releaseSecondSend.continuation.finish() }
+
+        coordinator.bindTransport(
+            token: ObjectIdentifier(t1),
+            inReach: { true },
+            boardFresh: { t1BoardFresh },
+            pairingID: { "pair-1" },
+            hasBoard: { true },
+            sendAsk: { _, _, key in
+                sends.append("t1:\(key)")
+                return PhoneAnswer(ok: true, text: nil)
+            }
+        )
+        await coordinator.restore()
+        await coordinator.handleVerifiedGrant(makeGrant(), boardFresh: false, sessionToken: ObjectIdentifier(t1))
+        _ = try await coordinator.enqueue(text: "first", scope: .global, nowMs: 1_000)
+        let ask2 = try await coordinator.enqueue(text: "second", scope: .global, nowMs: 1_001)
+
+        // Hold drain 1's beginNextSend save, then unbind and start drain 2 on replacement transport.
+        store.hold { data in
+            String(data: data, encoding: .utf8)?.contains("\"uncertain\"") == true
+        }
+        t1BoardFresh = true
+        await coordinator.handleVerifiedGrant(makeGrant(), boardFresh: true, sessionToken: ObjectIdentifier(t1))
+        let firstHeld = await poll { store.isHolding }
+        try #require(firstHeld, "drain 1 never reached its held save")
+
+        coordinator.unbind()
+        coordinator.bindTransport(
+            token: ObjectIdentifier(t2),
+            inReach: { true },
+            boardFresh: { true },
+            pairingID: { "pair-1" },
+            hasBoard: { true },
+            sendAsk: { _, _, key in
+                sends.append("t2:\(key)")
+                firstSendStarted.continuation.yield()
+                for await _ in releaseSecondSend.stream { break }
+                return PhoneAnswer(ok: true, text: nil)
+            }
+        )
+        let reconnect = Task { @MainActor in
+            await coordinator.handleVerifiedGrant(makeGrant(), boardFresh: true, sessionToken: ObjectIdentifier(t2))
+        }
+        // Release drain 1's held save; drain 1 aborts while drain 2 picks up ask2.
+        store.release()
+        await reconnect.value
+        let secondStarted = await poll { !sends.isEmpty }
+        try #require(secondStarted, "drain 2 never sent")
+        #expect(coordinator.isDraining)
+        releaseSecondSend.continuation.yield()
+        releaseSecondSend.continuation.finish()
+        let secondDrained = await poll { !coordinator.isDraining }
+        try #require(secondDrained, "drain 2 never finished")
+        #expect(sends == ["t2:\(ask2.id)"])
+
+        // Purge during held save never sends and clears active dispatch.
+        let store2 = BlockingStore()
+        defer { store2.release() }
+        let outbox2 = PhoneOutbox(store: store2)
+        let coord2 = PhoneOutboxSessionCoordinator(identity: identityA, outbox: outbox2)
+        let t3 = TokenBox()
+        var t3BoardFresh = false
+        var purgedSends = 0
+        coord2.bindTransport(
+            token: ObjectIdentifier(t3),
+            inReach: { true },
+            boardFresh: { t3BoardFresh },
+            pairingID: { "pair-1" },
+            hasBoard: { true },
+            sendAsk: { _, _, _ in
+                purgedSends += 1
+                return PhoneAnswer(ok: true, text: nil)
+            }
+        )
+        await coord2.restore()
+        await coord2.handleVerifiedGrant(makeGrant(), boardFresh: false, sessionToken: ObjectIdentifier(t3))
+        _ = try await coord2.enqueue(text: "before purge", scope: .global, nowMs: 2_000)
+        store2.hold { data in
+            String(data: data, encoding: .utf8)?.contains("\"uncertain\"") == true
+        }
+        t3BoardFresh = true
+        await coord2.handleVerifiedGrant(makeGrant(), boardFresh: true, sessionToken: ObjectIdentifier(t3))
+        let purgeHeld = await poll { store2.isHolding }
+        try #require(purgeHeld, "drain never reached its held save before purge")
+        let purgeTask = Task { @MainActor in await coord2.purge() }
+        store2.release()
+        await purgeTask.value
+        #expect(coord2.isPurged)
+        #expect(purgedSends == 0)
+    }
+
+    @Test func lateGrantCannotReplaceNewerGrantAndEnqueueAfterConnectivityDrains() async throws {
+        final class DelayedGrantStore: PhoneOutboxBackingStore, @unchecked Sendable {
+            private let condition = NSCondition()
+            private var data: Data?
+            private var holdSaves = false
+            private var holding = false
+            private var released = true
+
+            func load() throws -> Data? { condition.withLock { data } }
+            func save(_ data: Data) throws {
+                condition.lock()
+                defer { condition.unlock() }
+                if holdSaves {
+                    holdSaves = false
+                    holding = true
+                    let deadline = Date().addingTimeInterval(10)
+                    while !released, condition.wait(until: deadline) {}
+                    holding = false
+                }
+                self.data = data
+            }
+            func erase() throws { condition.withLock { data = nil } }
+            func holdNextSave() {
+                condition.withLock {
+                    holdSaves = true
+                    released = false
+                }
+            }
+            var isHolding: Bool { condition.withLock { holding } }
+            func release() {
+                condition.withLock {
+                    holdSaves = false
+                    released = true
+                    condition.broadcast()
+                }
+            }
+        }
+
+        final class TransportState {
+            var inReach = false
+            var boardFresh = false
+            var sentKeys: [String] = []
+        }
+
+        let store = DelayedGrantStore()
+        defer { store.release() }
+        let outbox = PhoneOutbox(store: store)
+        let coordinator = PhoneOutboxSessionCoordinator(identity: identityA, outbox: outbox)
+        let state = TransportState()
+        let token = ObjectIdentifier(state)
+        coordinator.bindTransport(
+            token: token,
+            inReach: { state.inReach },
+            boardFresh: { state.boardFresh },
+            pairingID: { "pair-1" },
+            hasBoard: { true },
+            sendAsk: { _, _, key in
+                state.sentKeys.append(key)
+                return PhoneAnswer(ok: true, text: nil)
+            }
+        )
+        await coordinator.restore()
+
+        // Hold first grant save (fullAccess: true), then apply newer grant (fullAccess: false).
+        store.holdNextSave()
+        let staleGrant = Task { @MainActor in
+            await coordinator.handleVerifiedGrant(makeGrant(fullAccess: true), boardFresh: false, sessionToken: token)
+        }
+        let staleHeld = await poll { store.isHolding }
+        try #require(staleHeld, "stale grant never reached its held save")
+        let newerGrant = Task { @MainActor in
+            await coordinator.handleVerifiedGrant(makeGrant(fullAccess: false), boardFresh: true, sessionToken: token)
+        }
+        store.release()
+        await staleGrant.value
+        await newerGrant.value
+        #expect(coordinator.offlineReason == .readOnly)
+        #expect(!coordinator.canQueueOffline)
+
+        // Restore fullAccess, then hold enqueue save while connectivity returns.
+        await coordinator.handleVerifiedGrant(makeGrant(fullAccess: true), boardFresh: false, sessionToken: token)
+        store.holdNextSave()
+        let enqueueTask = Task { @MainActor in
+            try await coordinator.enqueue(text: "queued during reconnect", scope: .global, nowMs: 5_000)
+        }
+        let enqueueHeld = await poll { store.isHolding }
+        try #require(enqueueHeld, "enqueue never reached its held save")
+        state.inReach = true
+        state.boardFresh = true
+        let reconnectGrant = Task { @MainActor in
+            await coordinator.handleVerifiedGrant(makeGrant(fullAccess: true), boardFresh: true, sessionToken: token)
+        }
+        store.release()
+        await reconnectGrant.value
+        let ask = try await enqueueTask.value
+        let drained = await poll { !coordinator.isDraining }
+        try #require(drained, "reconnect drain never finished")
+        #expect(state.sentKeys == [ask.id])
+        #expect(coordinator.pending.isEmpty)
     }
 }
 

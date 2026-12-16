@@ -84,6 +84,44 @@ public struct PhoneOutboxStoreLayout: Equatable, Sendable {
         }
     }
 
+    /// Loads the existing per-install identifier inside `folder`, or `nil` if none has been created yet.
+    public static func existingInstallID(in folder: URL) throws -> String? {
+        try installIDLock.withLock {
+            var installFile = folder.appendingPathComponent(".outbox-install-id")
+            return try readExistingInstallID(from: &installFile)
+        }
+    }
+
+    /// Removes sealed outbox files and staging directories in `folder` whose layout is not in `keepingLayouts`.
+    /// Preserves `.outbox-install-id` and any unrelated files.
+    public static func eraseUnkeptFiles(in folder: URL, keepingLayouts: [PhoneOutboxStoreLayout]) throws {
+        let fm = FileManager.default
+        let entries: [URL]
+        do {
+            entries = try fm.contentsOfDirectory(at: folder, includingPropertiesForKeys: nil)
+        } catch {
+            if isNoSuchFileError(error) {
+                return
+            }
+            throw PhoneOutboxError.storageUnavailable
+        }
+        let keptFiles = Set(keepingLayouts.map { $0.fileURL.lastPathComponent })
+        let keptStagings = Set(keepingLayouts.map { $0.stagingURL.lastPathComponent })
+        for url in entries {
+            let name = url.lastPathComponent
+            let isOutboxFile = name.hasPrefix("outbox-") && name.hasSuffix(".sealed") && !keptFiles.contains(name)
+            let isStagingDir = name.hasPrefix(".outbox-") && name.hasSuffix(".sealed.staging") && !keptStagings.contains(name)
+            guard isOutboxFile || isStagingDir else { continue }
+            do {
+                try fm.removeItem(at: url)
+            } catch {
+                if !isNoSuchFileError(error) {
+                    throw PhoneOutboxError.storageUnavailable
+                }
+            }
+        }
+    }
+
     private static func readExistingInstallID(from installFile: inout URL) throws -> String? {
         let raw: Data
         do {
@@ -322,6 +360,37 @@ public struct PhoneOutboxKeychainKeyProvider: PhoneOutboxKeyProvider, Sendable {
         }
         #endif
     }
+
+    /// Deletes Keychain keys belonging to `installID` whose account is not in `keepingAccounts`.
+    /// Queries attributes only so secret key material is never read.
+    public static func deleteUnkeptKeys(installID: String, keepingAccounts: Set<String>) throws {
+        #if os(iOS)
+        let prefix = "install-\(installID):pair-"
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: Self.service,
+            kSecAttrSynchronizable as String: false,
+            kSecMatchLimit as String: kSecMatchLimitAll,
+            kSecReturnAttributes as String: true,
+        ]
+        var result: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        if status == errSecItemNotFound {
+            return
+        }
+        guard status == errSecSuccess, let items = result as? [[String: Any]] else {
+            throw PhoneOutboxError.storageUnavailable
+        }
+        for item in items {
+            guard let account = item[kSecAttrAccount as String] as? String,
+                  account.hasPrefix(prefix),
+                  !keepingAccounts.contains(account) else {
+                continue
+            }
+            try PhoneOutboxKeychainKeyProvider(account: account).deleteKey()
+        }
+        #endif
+    }
 }
 
 private struct PhoneOutboxAESGCMSealer: PhoneOutboxSealer {
@@ -363,6 +432,34 @@ public struct PhoneOutboxStore: PhoneOutboxBackingStore, Sendable {
     public static func openPerInstall(folder: URL, identity: PhoneOutboxIdentity) throws -> PhoneOutboxStore {
         let installID = try PhoneOutboxStoreLayout.loadOrCreateInstallID(in: folder)
         return PhoneOutboxStore(folder: folder, identity: identity, installID: installID)
+    }
+
+    /// Erases any sealed outbox file, staging directory, and Keychain key for `(folder, identity)`
+    /// without creating an install ID or Keychain key when none exist.
+    public static func erase(folder: URL, identity: PhoneOutboxIdentity) throws {
+        guard let installID = try PhoneOutboxStoreLayout.existingInstallID(in: folder) else {
+            return
+        }
+        try PhoneOutboxStore(folder: folder, identity: identity, installID: installID).erase()
+    }
+
+    /// Erases outbox files, staging directories, and per-install Keychain keys in `folder`
+    /// whose host pin is not in `keepingHostPins` for `phonePin`.
+    public static func eraseUnkept(
+        folder: URL,
+        phonePin: String,
+        keeping keepingHostPins: Set<String>
+    ) throws {
+        guard let installID = try PhoneOutboxStoreLayout.existingInstallID(in: folder) else {
+            return
+        }
+        let keptLayouts = keepingHostPins.compactMap { hostPin -> PhoneOutboxStoreLayout? in
+            guard let identity = PhoneOutboxIdentity(hostPin: hostPin, phonePin: phonePin) else { return nil }
+            return PhoneOutboxStoreLayout.forPairing(folder: folder, identity: identity, installID: installID)
+        }
+        try PhoneOutboxStoreLayout.eraseUnkeptFiles(in: folder, keepingLayouts: keptLayouts)
+        let keptAccounts = Set(keptLayouts.map(\.keyAccount))
+        try PhoneOutboxKeychainKeyProvider.deleteUnkeptKeys(installID: installID, keepingAccounts: keptAccounts)
     }
 
     public init(folder: URL, identity: PhoneOutboxIdentity, installID: String) {

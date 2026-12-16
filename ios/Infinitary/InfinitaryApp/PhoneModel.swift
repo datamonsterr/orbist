@@ -33,6 +33,7 @@ struct AddressJoin: Equatable {
     let drafts = PhoneDraftOwner()
     private var knownPairingIds: [String: String] = [:]
     private var outboxCoordinators: [String: PhoneOutboxSessionCoordinator] = [:]
+    private var outboxLifecycleTasks: [String: (id: UUID, task: Task<Void, Never>)] = [:]
     private let outboxFolder: URL
     var connection: ReadOnlySession?
     /// The made-up computer the first screen offers (docs/ios.md, "The sample"), while it shows. It keeps nothing: no
@@ -195,6 +196,7 @@ struct AddressJoin: Equatable {
             // A list saved with none shown shows the one shown most recently.
             if kept.shown == nil, !kept.others.isEmpty { kept.forgetShown(); try? files.save(kept) }
             restored = true
+            sweepUnkeptOutboxes()
             keptPushes()
             if let mac = kept.shown {
                 guard Self.usable(mac) else { return discardDamagedMac() }
@@ -239,8 +241,14 @@ struct AddressJoin: Equatable {
             problem = PhoneMessages.phoneModelReadSavedUnlock()
             return false
         }
+        let damagedPin = kept.shown?.pin
         do {
             try forget()
+            if let damagedPin {
+                drafts.store.purgeHome(damagedPin)
+                knownPairingIds.removeValue(forKey: damagedPin)
+                scheduleOutboxPurge(for: damagedPin)
+            }
             keptPushes()
             glance.none()
             problem = PhoneMessages.phoneModelForgotDamaged()
@@ -298,12 +306,12 @@ struct AddressJoin: Equatable {
                     failedTailscaleJoinLink = link
                     throw PhoneError.unavailable
                 }
+                try await purgeOutbox(for: mac.pin)
                 var next = kept; next.joined(mac)
                 try files.save(next)
                 kept = next
                 drafts.store.purgeHome(mac.pin)
                 knownPairingIds.removeValue(forKey: mac.pin)
-                await purgeOutbox(for: mac.pin)
                 keptPushes()
                 proposal = nil; removed = false; failedTailscaleJoinLink = nil; CharacterCues.greetOnNextSight(); showKept()
                 connection?.noteUsage(.ftueJoined)
@@ -482,14 +490,17 @@ struct AddressJoin: Equatable {
         if let pin, pin != kept.shown?.pin {
             guard kept.others.contains(where: { $0.pin == pin }) else { return }
             var next = kept; next.forget(other: pin)
-            do { try files.save(next) } catch {
+            do {
+                try eraseUnloadedOutboxIfIdle(for: pin)
+                try files.save(next)
+            } catch {
                 problem = needsUnlock(error) ? PhoneMessages.phoneModelForgetUnlock() : PhoneMessages.phoneModelForgetRetry()
                 return
             }
             kept = next
             drafts.store.purgeHome(pin)
             knownPairingIds.removeValue(forKey: pin)
-            Task { await self.purgeOutbox(for: pin) }
+            scheduleOutboxPurge(for: pin)
             forgotPushes(pin)
             glance.forgot(computer: pin)
             lookAtOthers()
@@ -497,12 +508,15 @@ struct AddressJoin: Equatable {
         }
         let pin = kept.shown?.pin
         do {
+            if let pin {
+                try eraseUnloadedOutboxIfIdle(for: pin)
+            }
             try forget()
             close()
             if let pin {
                 drafts.store.purgeHome(pin)
                 knownPairingIds.removeValue(forKey: pin)
-                Task { await self.purgeOutbox(for: pin) }
+                scheduleOutboxPurge(for: pin)
             }
             forgotPushes(pin)
             glance.none()
@@ -660,16 +674,89 @@ struct AddressJoin: Equatable {
         }
         let coordinator = PhoneOutboxSessionCoordinator(identity: id, outbox: PhoneOutbox(store: store))
         outboxCoordinators[mac.pin] = coordinator
-        Task { @MainActor in
+        enqueueOutboxWork(for: mac.pin) {
             await coordinator.restore()
         }
         return coordinator
     }
 
-    private func purgeOutbox(for pin: String) async {
-        if let coordinator = outboxCoordinators.removeValue(forKey: pin) {
-            await coordinator.purge()
+    private func outboxIdentity(for hostPin: String) -> PhoneOutboxIdentity? {
+        guard let identity,
+              let phonePin = PhoneIdentity.pin(of: identity.certificate) else { return nil }
+        return PhoneOutboxIdentity(hostPin: hostPin, phonePin: phonePin)
+    }
+
+    @discardableResult
+    private func enqueueOutboxWork(for pin: String, _ work: @escaping @MainActor () async -> Void) -> Task<Void, Never> {
+        let previous = outboxLifecycleTasks[pin]?.task
+        let token = UUID()
+        let task = Task { @MainActor [weak self] in
+            await previous?.value
+            guard let self else { return }
+            await work()
+            if self.outboxLifecycleTasks[pin]?.id == token {
+                self.outboxLifecycleTasks[pin] = nil
+            }
         }
+        outboxLifecycleTasks[pin] = (token, task)
+        return task
+    }
+
+    private func eraseUnloadedOutboxIfIdle(for pin: String) throws {
+        guard outboxCoordinators[pin] == nil, outboxLifecycleTasks[pin] == nil else { return }
+        guard let outboxID = outboxIdentity(for: pin) else { return }
+        try PhoneOutboxStore.erase(folder: outboxFolder, identity: outboxID)
+    }
+
+    private func scheduleOutboxPurge(for pin: String) {
+        let coordinator = outboxCoordinators.removeValue(forKey: pin)
+        coordinator?.beginPurge()
+        let outboxFolder = self.outboxFolder
+        let outboxID = outboxIdentity(for: pin)
+        guard coordinator != nil || outboxLifecycleTasks[pin] != nil || outboxID != nil else { return }
+        enqueueOutboxWork(for: pin) {
+            if let coordinator {
+                try? await coordinator.purgeThrowing()
+            }
+            if let outboxID {
+                try? PhoneOutboxStore.erase(folder: outboxFolder, identity: outboxID)
+            }
+        }
+    }
+
+    private func purgeOutbox(for pin: String) async throws {
+        let coordinator = outboxCoordinators.removeValue(forKey: pin)
+        coordinator?.beginPurge()
+        let outboxFolder = self.outboxFolder
+        let outboxID = outboxIdentity(for: pin)
+        var failure: Error?
+        let task = enqueueOutboxWork(for: pin) {
+            do {
+                if let coordinator {
+                    try await coordinator.purgeThrowing()
+                }
+                if let outboxID {
+                    try PhoneOutboxStore.erase(folder: outboxFolder, identity: outboxID)
+                }
+            } catch {
+                failure = error
+            }
+        }
+        await task.value
+        if let failure {
+            throw failure
+        }
+    }
+
+    private func sweepUnkeptOutboxes() {
+        guard restored, protectedDataAvailable(),
+              let identity,
+              let phonePin = PhoneIdentity.pin(of: identity.certificate) else { return }
+        try? PhoneOutboxStore.eraseUnkept(
+            folder: outboxFolder,
+            phonePin: phonePin,
+            keeping: Set(kept.all.map(\.pin))
+        )
     }
 
     func notePairingId(_ pairingId: String?, for pin: String) {
@@ -709,7 +796,7 @@ struct AddressJoin: Equatable {
             let pin = session.mac.pin
             drafts.store.purgeHome(pin)
             knownPairingIds.removeValue(forKey: pin)
-            Task { await self.purgeOutbox(for: pin) }
+            scheduleOutboxPurge(for: pin)
             LiveCardAlerts.disable(pin)
             do { try forget(); glance.none() } catch {
                 // Not forgotten: the removed screen stays on this computer, and its Forget tries again.

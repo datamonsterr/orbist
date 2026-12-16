@@ -27,7 +27,9 @@ public final class PhoneOutboxSessionCoordinator {
 
     #if canImport(Observation) && !os(Linux)
     @ObservationIgnored private var drainTask: Task<Void, Never>?
+    @ObservationIgnored private var drainToken: UUID?
     @ObservationIgnored private var sessionEpoch: UInt64 = 0
+    @ObservationIgnored private var grantSequence: UInt64 = 0
     @ObservationIgnored private var boundGrant: PhoneOutboxGrant?
     @ObservationIgnored private var restoreTask: Task<Void, Never>?
 
@@ -48,7 +50,9 @@ public final class PhoneOutboxSessionCoordinator {
     @ObservationIgnored private var onClearOfflineState: (@MainActor () -> Void)?
     #else
     private var drainTask: Task<Void, Never>?
+    private var drainToken: UUID?
     private var sessionEpoch: UInt64 = 0
+    private var grantSequence: UInt64 = 0
     private var boundGrant: PhoneOutboxGrant?
     private var restoreTask: Task<Void, Never>?
     private var verifiedLiveProjectIDs: Set<String>?
@@ -197,9 +201,7 @@ public final class PhoneOutboxSessionCoordinator {
 
     public func unbind() {
         sessionEpoch &+= 1
-        drainTask?.cancel()
-        drainTask = nil
-        isDraining = false
+        cancelDrain()
         boundGrant = nil
         verifiedLiveProjectIDs = nil
         isSessionBound = false
@@ -242,12 +244,12 @@ public final class PhoneOutboxSessionCoordinator {
                     self.onApplyOfflineProjects?(snap.projects)
                 }
             } catch let error as PhoneOutboxError {
-                guard !self.isPurged else { return }
+                guard !self.isPurged, self.sessionEpoch == epoch else { return }
                 self.storageError = error
                 self.isRestored = false
                 self.offlineReason = .storageUnavailable
             } catch {
-                guard !self.isPurged else { return }
+                guard !self.isPurged, self.sessionEpoch == epoch else { return }
                 self.storageError = .storageUnavailable
                 self.isRestored = false
                 self.offlineReason = .storageUnavailable
@@ -271,30 +273,41 @@ public final class PhoneOutboxSessionCoordinator {
         let next = try? await outbox.snapshot()
         guard !isPurged else { throw PhoneOutboxError.purged }
         snapshot = next
+        if let token = sessionIdentifier,
+           canDispatch(sessionToken: token, epoch: sessionEpoch) != nil,
+           next?.canQueueOffline == true,
+           next?.identityBlocked == false {
+            startDrainIfNeeded(sessionToken: token, epoch: sessionEpoch)
+        }
         return ask
     }
 
     public func retryUncertain(askID: String, nowMs: Int64? = nil) async throws {
         guard !isPurged else { throw PhoneOutboxError.purged }
-        guard isSessionBound,
-              let token = sessionIdentifier,
-              isSessionInReach(),
-              isSessionBoardFresh(),
-              let grant = boundGrant,
-              grant.supportsOfflineQueue,
-              grant.identity == identity,
-              grant.normalizedPairingID == sessionPairingID()
+        let epoch = sessionEpoch
+        guard let token = sessionIdentifier,
+              let grant = canDispatch(sessionToken: token, epoch: epoch)
         else {
             throw PhoneOutboxError.offlineQueueUnsupported
         }
-        let epoch = sessionEpoch
         let stamp = nowMs ?? Int64(Date().timeIntervalSince1970 * 1000)
         let dispatch = try await outbox.retryUncertain(askID: askID, verified: grant, nowMs: stamp)
-        guard !isPurged, isSessionBound, sessionIdentifier == token, sessionEpoch == epoch else {
-            throw PhoneOutboxError.purged
+        guard canDispatch(sessionToken: token, epoch: epoch) != nil else {
+            await abortDispatch(dispatch)
+            throw isPurged ? PhoneOutboxError.purged : PhoneOutboxError.offlineQueueUnsupported
         }
-        snapshot = try? await outbox.snapshot()
-        await performSend(dispatch: dispatch, sessionToken: token, epoch: epoch)
+        let nextSnapshot = try? await outbox.snapshot()
+        if !isPurged {
+            snapshot = nextSnapshot
+        }
+        guard canDispatch(sessionToken: token, epoch: epoch) != nil else {
+            await abortDispatch(dispatch)
+            throw isPurged ? PhoneOutboxError.purged : PhoneOutboxError.offlineQueueUnsupported
+        }
+        let outcome = await performSend(dispatch: dispatch, sessionToken: token, epoch: epoch)
+        if outcome == .abortedBeforeSend {
+            throw isPurged ? PhoneOutboxError.purged : PhoneOutboxError.offlineQueueUnsupported
+        }
     }
 
     public func recoverTextToDraft(askID: String) async throws -> PhoneOutboxDraftRecovery {
@@ -349,67 +362,112 @@ public final class PhoneOutboxSessionCoordinator {
         return cached.map(PhoneConversationRound.init(cached:))
     }
 
-    public func purge() async {
+    /// Synchronously fences all coordinator callbacks, cancels active drain tasks, and unbinds the session.
+    public func beginPurge() {
         isPurged = true
         sessionEpoch &+= 1
-        drainTask?.cancel()
-        drainTask = nil
-        isDraining = false
+        cancelDrain()
         boundGrant = nil
         onClearOfflineState?()
         unbind()
-        try? await outbox.purge()
         snapshot = nil
         storageError = .purged
         offlineReason = .storageUnavailable
+    }
+
+    public func purge() async {
+        beginPurge()
+        try? await outbox.purge()
+    }
+
+    /// Purges the coordinator and propagates backing-store erase failures so callers can fail closed.
+    public func purgeThrowing() async throws {
+        beginPurge()
+        try await outbox.purge()
     }
 
     // MARK: - Session Event Handlers
 
     public func handleVerifiedGrant(_ grant: PhoneOutboxGrant, boardFresh: Bool, sessionToken: ObjectIdentifier) async {
         guard !isPurged, isSessionBound, sessionIdentifier == sessionToken, grant.identity == identity else { return }
+        grantSequence &+= 1
+        let seq = grantSequence
+        let epoch = sessionEpoch
         if !isRestored && storageError == nil {
             await restore()
         }
-        guard !isPurged, isSessionBound, sessionIdentifier == sessionToken, storageError == nil else { return }
+        guard !isPurged,
+              isSessionBound,
+              sessionIdentifier == sessionToken,
+              self.sessionEpoch == epoch,
+              self.grantSequence == seq,
+              storageError == nil
+        else { return }
 
-        let epoch = sessionEpoch
         do {
             let next = try await outbox.recordVerifiedSession(grant)
-            guard !isPurged, isSessionBound, sessionIdentifier == sessionToken, self.sessionEpoch == epoch else { return }
+            guard !isPurged,
+                  isSessionBound,
+                  sessionIdentifier == sessionToken,
+                  self.sessionEpoch == epoch,
+                  self.grantSequence == seq
+            else { return }
             snapshot = next
             storageError = nil
             boundGrant = grant
             verifiedLiveProjectIDs = boardFresh ? Set(grant.projects.map(\.id)) : nil
+            if !grant.fullAccess {
+                cancelDrain()
+            }
             updateOfflineReason(grant: grant, snapshot: next)
             if !next.identityBlocked, !next.projects.isEmpty, !hasLiveBoard() {
                 onApplyOfflineProjects?(next.projects)
             }
             if boardFresh,
-               isSessionInReach(),
-               isSessionBoardFresh(),
+               canDispatch(sessionToken: sessionToken, epoch: epoch) != nil,
                next.canQueueOffline,
                !next.identityBlocked {
                 startDrainIfNeeded(sessionToken: sessionToken, epoch: epoch)
             }
         } catch PhoneOutboxError.identityMismatch {
-            guard !isPurged, sessionIdentifier == sessionToken else { return }
-            snapshot = try? await outbox.snapshot()
+            guard !isPurged,
+                  sessionIdentifier == sessionToken,
+                  self.sessionEpoch == epoch,
+                  self.grantSequence == seq
+            else { return }
+            let nextSnapshot = try? await outbox.snapshot()
+            guard !isPurged,
+                  sessionIdentifier == sessionToken,
+                  self.sessionEpoch == epoch,
+                  self.grantSequence == seq
+            else { return }
+            snapshot = nextSnapshot
             boundGrant = nil
-            drainTask?.cancel()
-            drainTask = nil
-            isDraining = false
+            verifiedLiveProjectIDs = nil
+            cancelDrain()
             onClearOfflineState?()
             offlineReason = .identityChanged
         } catch let error as PhoneOutboxError {
-            guard !isPurged, sessionIdentifier == sessionToken else { return }
+            guard !isPurged,
+                  sessionIdentifier == sessionToken,
+                  self.sessionEpoch == epoch,
+                  self.grantSequence == seq
+            else { return }
             storageError = error
             boundGrant = nil
+            verifiedLiveProjectIDs = nil
+            cancelDrain()
             offlineReason = .storageUnavailable
         } catch {
-            guard !isPurged, sessionIdentifier == sessionToken else { return }
+            guard !isPurged,
+                  sessionIdentifier == sessionToken,
+                  self.sessionEpoch == epoch,
+                  self.grantSequence == seq
+            else { return }
             storageError = .storageUnavailable
             boundGrant = nil
+            verifiedLiveProjectIDs = nil
+            cancelDrain()
             offlineReason = .storageUnavailable
         }
     }
@@ -417,9 +475,7 @@ public final class PhoneOutboxSessionCoordinator {
     public func handleDisconnected(sessionToken: ObjectIdentifier) {
         guard sessionIdentifier == sessionToken else { return }
         sessionEpoch &+= 1
-        drainTask?.cancel()
-        drainTask = nil
-        isDraining = false
+        cancelDrain()
         boundGrant = nil
         verifiedLiveProjectIDs = nil
     }
@@ -427,94 +483,163 @@ public final class PhoneOutboxSessionCoordinator {
     public func handleIdentityChanged(sessionToken: ObjectIdentifier) async {
         guard !isPurged, sessionIdentifier == sessionToken else { return }
         sessionEpoch &+= 1
-        drainTask?.cancel()
-        drainTask = nil
-        isDraining = false
+        let epoch = sessionEpoch
+        cancelDrain()
         boundGrant = nil
         verifiedLiveProjectIDs = nil
         onClearOfflineState?()
         if let next = try? await outbox.markIdentityChanged() {
-            guard !isPurged, sessionIdentifier == sessionToken else { return }
+            guard !isPurged, sessionIdentifier == sessionToken, sessionEpoch == epoch else { return }
             snapshot = next
         }
-        guard !isPurged, sessionIdentifier == sessionToken else { return }
+        guard !isPurged, sessionIdentifier == sessionToken, sessionEpoch == epoch else { return }
         offlineReason = .identityChanged
     }
 
+    private enum SendAttemptOutcome {
+        case continueDrain
+        case stopDrain
+        case abortedBeforeSend
+    }
+
+    private func cancelDrain() {
+        drainTask?.cancel()
+        drainTask = nil
+        drainToken = nil
+        isDraining = false
+    }
+
+    private func canDispatch(sessionToken: ObjectIdentifier, epoch: UInt64) -> PhoneOutboxGrant? {
+        guard !isPurged,
+              isSessionBound,
+              sessionIdentifier == sessionToken,
+              sessionEpoch == epoch,
+              isSessionInReach(),
+              isSessionBoardFresh(),
+              let grant = boundGrant,
+              grant.fullAccess,
+              grant.supportsOfflineQueue,
+              grant.identity == identity,
+              grant.normalizedPairingID == sessionPairingID()
+        else {
+            return nil
+        }
+        return grant
+    }
+
+    private func abortDispatch(_ dispatch: PhoneOutboxDispatch) async {
+        try? await outbox.markTransportLost(dispatch: dispatch)
+        if !isPurged {
+            snapshot = try? await outbox.snapshot()
+        }
+    }
+
     private func startDrainIfNeeded(sessionToken: ObjectIdentifier, epoch: UInt64) {
-        guard !isDraining, !isPurged, isSessionBound, sessionIdentifier == sessionToken, sessionEpoch == epoch else { return }
+        guard !isDraining, canDispatch(sessionToken: sessionToken, epoch: epoch) != nil else { return }
         guard pending.contains(where: { $0.status == .queued }) else { return }
 
+        let token = UUID()
+        drainToken = token
         isDraining = true
         drainTask = Task { @MainActor [weak self] in
             defer {
-                if let self {
+                if let self, self.drainToken == token {
                     self.isDraining = false
                     self.drainTask = nil
+                    self.drainToken = nil
                 }
             }
+            var dispatchInProgressRetries = 0
             while let self,
                   !Task.isCancelled,
-                  !self.isPurged,
-                  self.isSessionBound,
-                  self.sessionIdentifier == sessionToken,
-                  self.sessionEpoch == epoch,
-                  self.isSessionInReach(),
-                  self.isSessionBoardFresh(),
-                  let grant = self.boundGrant,
-                  grant.supportsOfflineQueue,
-                  grant.identity == self.identity,
-                  grant.normalizedPairingID == self.sessionPairingID() {
+                  self.drainToken == token,
+                  let grant = self.canDispatch(sessionToken: sessionToken, epoch: epoch) {
                 let nowMs = Int64(Date().timeIntervalSince1970 * 1000)
                 let dispatch: PhoneOutboxDispatch?
                 do {
                     dispatch = try await self.outbox.beginNextSend(verified: grant, nowMs: nowMs)
+                    dispatchInProgressRetries = 0
+                } catch PhoneOutboxError.dispatchInProgress where dispatchInProgressRetries < 100 {
+                    dispatchInProgressRetries += 1
+                    try? await Task.sleep(for: .milliseconds(1))
+                    continue
                 } catch {
-                    self.snapshot = try? await self.outbox.snapshot()
+                    if !self.isPurged {
+                        self.snapshot = try? await self.outbox.snapshot()
+                    }
                     break
                 }
-                self.snapshot = try? await self.outbox.snapshot()
-                guard let dispatch else { break }
+                guard let dispatch else {
+                    if !self.isPurged {
+                        self.snapshot = try? await self.outbox.snapshot()
+                    }
+                    break
+                }
 
-                let keepGoing = await self.performSend(dispatch: dispatch, sessionToken: sessionToken, epoch: epoch)
-                if !keepGoing { break }
+                guard !Task.isCancelled,
+                      self.drainToken == token,
+                      self.canDispatch(sessionToken: sessionToken, epoch: epoch) != nil
+                else {
+                    await self.abortDispatch(dispatch)
+                    break
+                }
+                let nextSnapshot = try? await self.outbox.snapshot()
+                if !self.isPurged {
+                    self.snapshot = nextSnapshot
+                }
+                guard !Task.isCancelled,
+                      self.drainToken == token,
+                      self.canDispatch(sessionToken: sessionToken, epoch: epoch) != nil
+                else {
+                    await self.abortDispatch(dispatch)
+                    break
+                }
+
+                let outcome = await self.performSend(dispatch: dispatch, sessionToken: sessionToken, epoch: epoch)
+                if outcome != .continueDrain { break }
             }
         }
     }
 
     @discardableResult
-    private func performSend(dispatch: PhoneOutboxDispatch, sessionToken: ObjectIdentifier, epoch: UInt64) async -> Bool {
-        guard let sendAsk else { return false }
+    private func performSend(dispatch: PhoneOutboxDispatch, sessionToken: ObjectIdentifier, epoch: UInt64) async -> SendAttemptOutcome {
+        guard canDispatch(sessionToken: sessionToken, epoch: epoch) != nil,
+              let sendAsk else {
+            await abortDispatch(dispatch)
+            return .abortedBeforeSend
+        }
         do {
             let answer = try await sendAsk(dispatch.text, dispatch.scope.wireFocusedProjectId, dispatch.key)
-            guard !isPurged, isSessionBound, sessionIdentifier == sessionToken, sessionEpoch == epoch else { return false }
-            if answer.ok {
-                try? await outbox.confirmSent(dispatch: dispatch)
-                guard !isPurged, isSessionBound, sessionIdentifier == sessionToken, sessionEpoch == epoch else { return false }
-                snapshot = try? await outbox.snapshot()
-                guard !isPurged else { return false }
-                onRefreshAfterDelivery?()
-                return true
-            } else {
-                let reason = Self.refusalReason(from: answer.text)
-                try? await outbox.failSend(dispatch: dispatch, reason: reason)
-                guard !isPurged, isSessionBound, sessionIdentifier == sessionToken, sessionEpoch == epoch else { return false }
-                snapshot = try? await outbox.snapshot()
-                return true
+            if !isPurged {
+                if answer.ok {
+                    try? await outbox.confirmSent(dispatch: dispatch)
+                } else {
+                    let reason = Self.refusalReason(from: answer.text)
+                    try? await outbox.failSend(dispatch: dispatch, reason: reason)
+                }
             }
+            guard !isPurged else { return .stopDrain }
+            snapshot = try? await outbox.snapshot()
+            guard canDispatch(sessionToken: sessionToken, epoch: epoch) != nil else { return .stopDrain }
+            if answer.ok {
+                onRefreshAfterDelivery?()
+            }
+            return .continueDrain
         } catch PhoneError.refused(let message) {
-            guard !isPurged, isSessionBound, sessionIdentifier == sessionToken, sessionEpoch == epoch else { return false }
-            let reason = Self.refusalReason(from: message)
-            try? await outbox.failSend(dispatch: dispatch, reason: reason)
-            guard !isPurged, isSessionBound, sessionIdentifier == sessionToken, sessionEpoch == epoch else { return false }
+            if !isPurged {
+                let reason = Self.refusalReason(from: message)
+                try? await outbox.failSend(dispatch: dispatch, reason: reason)
+            }
+            guard !isPurged else { return .stopDrain }
             snapshot = try? await outbox.snapshot()
-            return true
+            return canDispatch(sessionToken: sessionToken, epoch: epoch) != nil ? .continueDrain : .stopDrain
         } catch {
-            guard !isPurged else { return false }
-            try? await outbox.markTransportLost(dispatch: dispatch)
-            guard !isPurged else { return false }
+            if !isPurged {
+                try? await outbox.markTransportLost(dispatch: dispatch)
+            }
+            guard !isPurged else { return .stopDrain }
             snapshot = try? await outbox.snapshot()
-            return isSessionInReach() && isSessionBoardFresh() && sessionIdentifier == sessionToken && sessionEpoch == epoch
+            return canDispatch(sessionToken: sessionToken, epoch: epoch) != nil ? .continueDrain : .stopDrain
         }
     }
 

@@ -90,7 +90,7 @@ pub(super) async fn bind(
         }
         roster.trust(fingerprint.to_owned(), remote::keyed(fingerprint, peer));
     }
-    Ok(KeyedTransport::bind(
+    KeyedTransport::bind(
         remote::Way::new(ssh)?,
         own,
         key,
@@ -98,7 +98,7 @@ pub(super) async fn bind(
         SocketAddr::new(ip, port),
     )
     .await
-    .map_err(|error| super::listening(error, "--port"))?)
+    .map_err(|error| super::listening(error, "--port"))
 }
 
 fn required<'a>(pins: &BTreeMap<&str, &'a str>, name: &str) -> io::Result<&'a str> {

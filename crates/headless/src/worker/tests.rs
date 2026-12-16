@@ -121,7 +121,32 @@ echo '{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"sess-block\"}'\
 while read -r _block; do :; done\n"
 }
 
+struct Term(Store, std::sync::Arc<AtomicU64>);
+
+impl orbist_fleet::Durable for Term {
+    fn records(&self, scope: Scope) -> Result<Vec<Record>, orbist_fleet::ReplicaError> {
+        Ok(self.0.records(scope)?)
+    }
+
+    fn lookup(
+        &self,
+        scope: Scope,
+        key: &str,
+    ) -> Result<Option<Record>, orbist_fleet::ReplicaError> {
+        Ok(self.0.lookup(scope, key)?)
+    }
+
+    fn record(&mut self, changes: &[Change]) -> Result<(), orbist_fleet::ReplicaError> {
+        Ok(self.0.apply(changes)?)
+    }
+
+    fn authority(&self) -> Option<u64> {
+        Some(self.1.load(Ordering::Relaxed))
+    }
+}
+
 struct TestFleet {
+    term: std::sync::Arc<AtomicU64>,
     coordinator: Coordinator,
     home: MemoryTransport,
     transport: MemoryTransport,
@@ -137,13 +162,15 @@ impl TestFleet {
         let network = MemoryNetwork::new();
         let home = network.bind(identity("home"), address(1));
         let transport = network.bind(identity("box"), address(2));
+        let term = std::sync::Arc::new(AtomicU64::new(0));
         let mut coordinator = Coordinator::restore(
             identity("home"),
             address(1),
-            Store::open(&root.join("home.redb"))?,
+            Term(Store::open(&root.join("home.redb"))?, term.clone()),
         )?;
         let offer = coordinator.issue_offer("box", Role::Worker, Timestamp(1000))?;
         Ok(Self {
+            term,
             coordinator,
             home,
             transport,
@@ -949,6 +976,31 @@ async fn a_restarted_run_without_a_session_fails_instead_of_relaunching() -> Tes
             .iter()
             .any(|(_, summary)| summary.starts_with("resumed")),
         "{summaries:?}"
+    );
+    assert!(matches!(
+        device.attempt(&crash.order.attempt),
+        Some(AttemptState::Failed { .. })
+    ));
+    crash.launched(1)?;
+    Ok(())
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_restart_after_coordinator_failover_fails_the_run_without_relaunching() -> TestResult {
+    let mut crash = CrashLoop::started().await?;
+    crash.fleet.term.store(1, Ordering::Relaxed);
+    let (device, worker) = crash.restart().await?;
+    assert_eq!(device.authenticated_generation(), Some(1));
+    let run = &worker.runs[&crash.order.attempt];
+    assert_eq!(run.recoveries, 0);
+    assert_eq!(run.lifecycle, Lifecycle::Finished);
+    assert!(
+        run.control
+            .pending()
+            .iter()
+            .any(|report| report.status == Status::Failed
+                && report.summary == "worker restarted before run completed")
     );
     assert!(matches!(
         device.attempt(&crash.order.attempt),

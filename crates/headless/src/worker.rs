@@ -40,6 +40,8 @@ use workspace::{
 };
 
 const STATE_FILE: &str = "worker-state.json";
+const RESTARTED: &str = "worker restarted before run completed";
+const RESUME_FAILED: &str = "worker restarted and could not resume the run";
 const RESUME_WAIT_MS: u64 = 60_000;
 
 type HandoffResolver = fn(&Path, &str, &Profile, &AttemptRef) -> io::Result<PathBuf>;
@@ -69,6 +71,8 @@ struct RunEntry {
     instructions: Vec<String>,
     #[serde(default)]
     recoveries: u8,
+    #[serde(default)]
+    generation: Option<u64>,
     #[serde(skip)]
     orphaned_at: Option<u64>,
     #[serde(skip)]
@@ -379,6 +383,7 @@ impl Worker {
                             profile: None,
                             instructions: Vec::new(),
                             recoveries: 0,
+                            generation: None,
                             orphaned_at: None,
                             prepared: None,
                         },
@@ -416,6 +421,7 @@ impl Worker {
                 profile: Some(order.profile.clone()),
                 instructions: order.instructions.clone(),
                 recoveries: 0,
+                generation: device.authenticated_generation(),
                 orphaned_at: None,
                 prepared: None,
             },
@@ -619,19 +625,24 @@ impl Worker {
         device: &Device,
         attempt: &AttemptRef,
         digest: [u8; 32],
-    ) -> io::Result<bool> {
+    ) -> io::Result<Option<&'static str>> {
         let Some(entry) = self.runs.get_mut(attempt) else {
-            return Ok(false);
+            return Ok(Some(RESTARTED));
         };
-        let (Some(profile), Some(session), Some(_)) = (
+        let current = entry.generation.is_some()
+            && device.authenticated_generation() == entry.generation
+            && matches!(device.attempt(attempt), Some(AttemptState::Running))
+            && !device.withdrawal_requested(attempt);
+        let (true, Some(profile), Some(session), Some(_)) = (
+            current,
             entry.profile.clone(),
             entry.session.clone(),
             entry.workspace.as_ref(),
         ) else {
-            return Ok(false);
+            return Ok(Some(RESTARTED));
         };
         if !may_auto_recover(RecoveryState::Interrupted, entry.recoveries) {
-            return Ok(false);
+            return Ok(Some(RESTARTED));
         }
         let order = Order {
             attempt: attempt.clone(),
@@ -648,19 +659,19 @@ impl Worker {
         self.save()?;
         let Ok((repository, harness)) = config::authorize_profile(&self.directory, &order.profile)
         else {
-            return Ok(false);
+            return Ok(Some(RESUME_FAILED));
         };
         let key = format!("{}#recovery-{recovery}", serde_json::to_string(attempt)?);
         let scope = format!("{digest:x?}");
         if orbist_fleet::reserve_launch(&mut self.pools, &key, &scope, (self.launch_time)()?)
             .is_err()
         {
-            return Ok(false);
+            return Ok(Some(RESUME_FAILED));
         }
         let Ok((pid, active_run)) =
             self.launch(device, &order, (harness, &repository), &key, Some(&session))
         else {
-            return Ok(false);
+            return Ok(Some(RESUME_FAILED));
         };
         if let Some(entry) = self.runs.get_mut(attempt) {
             drop(entry.control.record(
@@ -671,7 +682,7 @@ impl Worker {
             ));
         }
         self.active.insert(attempt.clone(), active_run);
-        Ok(true)
+        Ok(None)
     }
 
     fn prepare_workspace(&self, repository: &Path, order: &Order) -> io::Result<PathBuf> {
@@ -772,36 +783,30 @@ impl Worker {
                     )?;
                 }
                 Lifecycle::Running => {
-                    let kept = !stop_requested
-                        && match device.authenticated_generation() {
-                            None => self.awaiting_authority(&attempt),
-                            Some(_) => self.resume_orphan(device, &attempt, digest)?,
-                        };
-                    if kept {
-                        continue;
-                    }
-                    let (attempt_state, status, summary) = if stop_requested {
-                        (
-                            AttemptState::Failed {
-                                reason: "stopped before worker restart".to_owned(),
-                            },
-                            Status::Cancelled,
-                            "stopped before worker restart".to_owned(),
-                        )
+                    let failure = if stop_requested {
+                        Some("stopped before worker restart")
                     } else {
-                        let reason = "worker restarted before run completed".to_owned();
-                        (
-                            AttemptState::Failed {
-                                reason: reason.clone(),
-                            },
-                            Status::Failed,
-                            reason,
-                        )
+                        match device.authenticated_generation() {
+                            None if self.awaiting_authority(&attempt) => None,
+                            None => Some(RESTARTED),
+                            Some(_) => self.resume_orphan(device, &attempt, digest)?,
+                        }
+                    };
+                    let Some(reason) = failure else {
+                        continue;
+                    };
+                    let status = if stop_requested {
+                        Status::Cancelled
+                    } else {
+                        Status::Failed
+                    };
+                    let attempt_state = AttemptState::Failed {
+                        reason: reason.to_owned(),
                     };
                     self.finish_order(device, &attempt, digest, attempt_state)?;
                     if let Some(entry) = self.runs.get_mut(&attempt) {
                         entry.lifecycle = Lifecycle::Finished;
-                        drop(entry.control.record(status, summary));
+                        drop(entry.control.record(status, reason.to_owned()));
                     }
                 }
                 Lifecycle::Finished => {}

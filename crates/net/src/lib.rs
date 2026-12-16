@@ -13,7 +13,7 @@ use std::{future::Future, io, net::SocketAddr};
 pub use address::{AddressBook, PathKind};
 pub use embedded::{EmbeddedConfig, EmbeddedNode};
 pub use keyed::{DeviceKey, Direct, KeyedTransport, Roster, Route, Stream};
-pub use local_api::{LocalApi, LocalApiError, LocalStatus};
+pub use local_api::{LocalApi, LocalApiError, LocalStatus, system_socket};
 pub use memory::{MemoryConnection, MemoryNetwork, MemoryTransport};
 use orbist_protocol::{NodeKey, PeerIdentity, TailnetId};
 pub use race::{

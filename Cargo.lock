@@ -6112,6 +6112,7 @@ dependencies = [
  "orbist-engine",
  "orbist-fleet",
  "orbist-headless",
+ "orbist-net",
  "orbist-protocol",
  "orbist-remote",
  "orbist-routing",
@@ -6126,6 +6127,7 @@ dependencies = [
  "serde_json",
  "strum_macros",
  "tempfile",
+ "tokio",
  "tray-icon",
 ]
 

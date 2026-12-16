@@ -129,6 +129,49 @@ class Installer(unittest.TestCase):
         self.assertEqual(list(target.parent.iterdir()), [target])
 
 
+@unittest.skipUnless(os.environ.get("ORBIST_TEST_BINARY"), "run via headless enrollment test")
+class PinnedEnrollment(Installer):
+    def test_wrong_pin_refuses_trust(self):
+        binary = Path(os.environ["ORBIST_TEST_BINARY"])
+        home = os.environ["ORBIST_TEST_ADDRESS"]
+        pin = os.environ["ORBIST_TEST_PIN"]
+        wrong = ("B" if pin.startswith("A") else "A") + pin[1:]
+        self.env["XDG_STATE_HOME"] = str(self.root)
+        repo = self.root / "repo"
+        (repo / ".orbist").mkdir(parents=True)
+        (repo / ".orbist/config.toml").write_text('version=1\n[defaults.settings]\nmodel="private"\n')
+        release = self.release()
+        with zipfile.ZipFile(self.artifact, "w") as made:
+            made.write(binary, NAME)
+        digest = hashlib.sha256()
+        with self.artifact.open("rb") as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b""):
+                digest.update(block)
+        release["artifacts"][0]["sha256"] = digest.hexdigest()
+        result = self.install("--yes", "--trusted-home", str(repo), "--enroll-home", home,
+                              "--pin", wrong, manifest=self.manifest(release))
+        self.assertNotEqual(result.returncode, 0, result)
+        self.assertIn("home fingerprint mismatch", result.stderr)
+        self.assertNotIn("compare_code", result.stdout)
+        pending = self.root / "orbist/worker/enroll-request.json"
+        self.assertFalse(pending.exists())
+        self.assertFalse((self.root / "orbist/coordinator").exists())
+
+        def enroll(fingerprint):
+            return subprocess.run(
+                [self.target, "--headless", "enroll", "--home", home, "--pin=" + fingerprint],
+                capture_output=True, text=True, env=self.env, timeout=30,
+            )
+
+        accepted = enroll(pin)
+        self.assertEqual(accepted.returncode, 0, accepted)
+        self.assertEqual(json.loads(accepted.stdout)["response"]["status"], "pending")
+        saved = pending.read_bytes()
+        self.assertEqual(json.loads(saved)["home_fingerprint"], pin)
+        self.assertNotEqual(enroll(wrong).returncode, 0)
+        self.assertEqual(pending.read_bytes(), saved)
+
+
 class CleanHost(Installer):
     @unittest.skipIf(WINDOWS, "Unix executable fixture")
     def test_trusted_home_and_enrollment(self):
@@ -139,9 +182,9 @@ class CleanHost(Installer):
         self.assertFalse(self.target.exists())
         self.installed(self.install(*args, "--pin", "fingerprint", manifest=manifest), body)
         self.assertEqual((self.root / "calls").read_text().splitlines(), [
+            "--headless", "enroll", "--home", "127.0.0.1:1201", "--pin=fingerprint",
             "--headless", "config", "apply", "--repo", "a path", "--trust", "--inherit",
-            "--install-tools", "--headless", "enroll", "--home", "127.0.0.1:1201",
-            "--pin", "fingerprint",
+            "--install-tools",
         ])
 
 

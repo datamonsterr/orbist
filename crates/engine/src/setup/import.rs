@@ -50,6 +50,7 @@ struct Selection {
     files: BTreeMap<String, String>,
     assets: BTreeMap<String, String>,
     profiles: BTreeMap<String, Value>,
+    tools: BTreeMap<String, String>,
     omitted: usize,
     tracked: Option<BTreeSet<String>>,
     bytes: usize,
@@ -96,7 +97,7 @@ fn text_file(path: &Path) -> io::Result<Option<String>> {
 }
 
 impl Selection {
-    fn visit(&mut self, root: &Path, path: &str, skill: Option<&str>) -> io::Result<()> {
+    fn visit(&mut self, root: &Path, path: &str) -> io::Result<()> {
         orbist_trace::skip!("The migration reports aggregate counts without tracing filenames");
         let source = root.join(path);
         let metadata = match source.symlink_metadata() {
@@ -155,7 +156,7 @@ impl Selection {
                     self.omitted += 1;
                     continue;
                 }
-                self.visit(root, &format!("{path}/{name}"), skill)?;
+                self.visit(root, &format!("{path}/{name}"))?;
             }
         } else if metadata.is_file()
             && self
@@ -170,17 +171,6 @@ impl Selection {
             if self.bytes > 12 * 1024 * 1024 {
                 return Err(io::Error::other("import exceeds 12 MiB"));
             }
-            if let Some(prefix) = skill
-                && let Some(relative) = path.strip_prefix(prefix)
-                && path.ends_with("/SKILL.md")
-            {
-                let target = format!("skills{relative}");
-                if self.assets.insert(target, path.into()).is_some() {
-                    return Err(io::Error::other(
-                        "duplicate native skill; resolve the conflict before importing",
-                    ));
-                }
-            }
             self.files.insert(path.into(), text);
         } else {
             self.omitted += 1;
@@ -192,7 +182,7 @@ impl Selection {
         orbist_trace::skip!("Native profiles are read without exposing their settings");
         for &(profile, settings, skills) in NATIVE {
             if super::ensure_inside_workspace(root, Path::new(skills)).is_ok() {
-                self.visit(root, skills, Some(skills))?;
+                self.visit(root, skills)?;
             }
             let Ok(path) = super::ensure_inside_workspace(root, Path::new(settings)) else {
                 continue;
@@ -235,6 +225,56 @@ impl Selection {
         Ok(())
     }
 
+    fn index(&mut self) -> Result<(), String> {
+        orbist_trace::skip!("Only safe pins and declarative skill content are indexed");
+        if let Some(text) = self.files.get("manifest/tools.json")
+            && let Ok(manifest) = serde_json::from_str::<Value>(text)
+            && let Some(tools) = manifest["tools"].as_array()
+        {
+            for item in tools {
+                if let (Some(name), Some(version)) =
+                    (item["name"].as_str(), item["version"].as_str())
+                    && version != "latest"
+                    && super::coding_tools::validate(&BTreeMap::from([(
+                        name.to_owned(),
+                        version.to_owned(),
+                    )]))
+                    .is_ok()
+                {
+                    self.tools.insert(name.to_owned(), version.to_owned());
+                }
+            }
+        }
+        for path in self.files.keys() {
+            let Some(directory) = path.strip_suffix("/SKILL.md") else {
+                continue;
+            };
+            let Some(name) = directory
+                .strip_prefix("skills/bank/")
+                .or_else(|| directory.strip_prefix("skills/"))
+                .or_else(|| {
+                    NATIVE.iter().find_map(|(_, _, skills)| {
+                        directory.strip_prefix(skills)?.strip_prefix('/')
+                    })
+                })
+            else {
+                continue;
+            };
+            for (source, _) in self.files.range(directory.to_owned()..) {
+                let Some(relative) = source.strip_prefix(directory) else {
+                    break;
+                };
+                if relative == "/SKILL.md" || relative.starts_with("/references/") {
+                    let target = format!("skills/{name}{relative}");
+                    if self.assets.insert(target, source.clone()).is_some() {
+                        return Err("duplicate skill; resolve the conflict before importing".into());
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     fn write(&self, parent: &Path, destination: &Path) -> io::Result<()> {
         orbist_trace::skip!("Only a fully staged home is published by migrate");
         let staging = tempfile::tempdir_in(parent)?;
@@ -246,8 +286,7 @@ impl Selection {
             fs::File::create_new(target)
                 .and_then(|mut file| io::Write::write_all(&mut file, text.as_bytes()))?;
         }
-        let config =
-            json!({"version": 1, "defaults": {"assets": self.assets}, "profile": self.profiles});
+        let config = json!({"version": 1, "defaults": {"assets": self.assets, "tools":self.tools}, "profile": self.profiles});
         fs::create_dir(staging.path().join(".orbist"))?;
         fs::write(
             staging.path().join(".orbist/config.toml"),
@@ -328,11 +367,10 @@ pub fn migrate(
                 .collect(),
         );
         for &root in GIT_ROOTS {
-            selection
-                .visit(&source, root, (root == "skills").then_some(root))
-                .map_err(|e| e.to_string())?;
+            selection.visit(&source, root).map_err(|e| e.to_string())?;
         }
     }
+    selection.index()?;
     if apply {
         selection
             .write(&parent, destination)
@@ -345,5 +383,6 @@ pub fn migrate(
         "profiles": selection.profiles.keys().collect::<Vec<_>>(),
         "omitted": selection.omitted,
         "assets": selection.assets,
+        "tools": selection.tools,
     }))
 }

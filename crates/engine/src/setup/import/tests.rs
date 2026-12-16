@@ -1,6 +1,19 @@
 use super::migrate;
 use std::{fs, process::Command};
 
+fn track(source: &std::path::Path) {
+    for args in [vec!["init", "-q"], vec!["add", "."]] {
+        assert!(
+            Command::new("git")
+                .args(args)
+                .current_dir(source)
+                .status()
+                .unwrap()
+                .success()
+        );
+    }
+}
+
 #[test]
 fn local_import_warns_and_only_adopts_safe_settings() {
     let tmp = tempfile::tempdir().unwrap();
@@ -45,16 +58,7 @@ fn agent_home_keeps_layout_without_links_scripts_running_or_overwrites() {
     fs::write(source.join("scripts/setup.sh"), "exit 1").unwrap();
     #[cfg(unix)]
     std::os::unix::fs::symlink("../manifest", source.join("skills/link")).unwrap();
-    for args in [vec!["init", "-q"], vec!["add", "."]] {
-        assert!(
-            Command::new("git")
-                .args(args)
-                .current_dir(&source)
-                .status()
-                .unwrap()
-                .success()
-        );
-    }
+    track(&source);
     fs::write(source.join("templates/untracked.txt"), "private-note").unwrap();
     let preview = migrate(&source, &destination, false, false, false).unwrap();
     assert!(!destination.exists());
@@ -108,4 +112,55 @@ fn local_linked_sources_and_skill_runtime_do_not_cross_the_boundary() {
             .join(".claude/skills/test/activity.jsonl")
             .exists()
     );
+}
+
+#[test]
+fn agent_home_bank_and_tool_pins_use_native_locations_without_install_recipes() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    let destination = tmp.path().join("new");
+    let skill = "skills/bank/demo";
+    for dir in [
+        "manifest",
+        "config/codex",
+        "skills/bank/demo/references",
+        "skills/bank/demo/scripts",
+    ] {
+        fs::create_dir_all(source.join(dir)).unwrap();
+    }
+    for (name, content) in [
+        ("manifest/mcp.json", "{}"),
+        (
+            "manifest/tools.json",
+            r#"{"tools":[{"name":"codex","version":"1.2.3","install":"echo do-not-run"},{"name":"curl","version":"2.3.4"},{"name":"agy","version":"; echo unsafe"}]}"#,
+        ),
+        ("config/codex/config.toml.tmpl", "model = '${MODEL}'"),
+        ("skills/manifest.json", "{}"),
+        ("skills/bank/demo/SKILL.md", "read references/help.md"),
+        ("skills/bank/demo/references/help.md", "help"),
+        ("skills/bank/demo/scripts/run.sh", "exit 1"),
+    ] {
+        fs::write(source.join(name), content).unwrap();
+    }
+    track(&source);
+    migrate(&source, &destination, false, true, false).unwrap();
+    assert!(destination.join("config/codex/config.toml.tmpl").is_file());
+    assert!(destination.join("skills/manifest.json").is_file());
+    assert!(destination.join("manifest/mcp.json").is_file());
+    assert!(destination.join(skill).join("scripts/run.sh").is_file());
+    let plan =
+        crate::setup::home::load(&destination, &crate::setup::home::Target::default()).unwrap();
+    assert_eq!(
+        plan.tools,
+        std::collections::BTreeMap::from([("codex".into(), "1.2.3".into())])
+    );
+    assert_eq!(
+        plan.assets["skills/demo/SKILL.md"],
+        "skills/bank/demo/SKILL.md"
+    );
+    assert_eq!(
+        plan.assets["skills/demo/references/help.md"],
+        "skills/bank/demo/references/help.md"
+    );
+    assert_eq!(plan.assets.len(), 2);
 }

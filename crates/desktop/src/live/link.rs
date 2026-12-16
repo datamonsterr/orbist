@@ -200,6 +200,7 @@ pub(super) struct Failure {
 }
 
 pub(super) struct Mirror {
+    pub local_data: Option<PathBuf>,
     pub view: Option<LocalView>,
     pub cards: CardProjection,
     records: Vec<(Scope, Vec<Record>)>,
@@ -811,6 +812,7 @@ impl Worker {
                     mirror.cards.reconnect();
                     mirror.fallback = found.fallback;
                     mirror.remote = found.remote;
+                    mirror.local_data = (!found.remote).then_some(found.directory);
                     mirror.refused = None;
                     mirror.version += 1;
                 }
@@ -972,6 +974,7 @@ impl Link {
         let outbox = Arc::new(Mutex::new(Outbox::load(unsent)));
         let cards = CardProjection::new()?;
         let mirror = Arc::new(Mutex::new(Mirror {
+            local_data: None,
             view: None,
             cards,
             records: Vec::new(),
@@ -1112,6 +1115,7 @@ mod tests {
 
     fn worker(start: Start, directory: &Path) -> anyhow::Result<Worker> {
         let mirror = Arc::new(Mutex::new(Mirror {
+            local_data: None,
             view: None,
             cards: CardProjection::new()?,
             records: Vec::new(),

@@ -1,5 +1,6 @@
 pub mod access;
 mod args;
+mod config;
 mod enroll;
 mod local;
 mod loopback;

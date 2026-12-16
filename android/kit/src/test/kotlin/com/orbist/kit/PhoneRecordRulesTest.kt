@@ -236,7 +236,7 @@ class PhoneRecordRulesTest {
         assertEquals(false, PhoneRecord.canContinue(working, coordinator = true))
 
         val asking = coordinatorTask("active", activity = "idle", waitingCardId = "c1", needsYou = true, blocked = true)
-        assertTrue(PhoneRecord.canSteer(asking, coordinator = true))
+        assertEquals(false, PhoneRecord.canSteer(asking, coordinator = true))
         assertEquals(false, PhoneRecord.canStop(asking, live = null, coordinator = true))
         assertEquals(false, PhoneRecord.canContinue(asking, coordinator = true))
 
@@ -261,16 +261,24 @@ class PhoneRecordRulesTest {
         val unrecognized = coordinatorTask("active", activity = "mystery", needsYou = true)
         assertEquals(false, PhoneRecord.canSteer(unrecognized, coordinator = true))
 
-        val unstartedAsking = coordinatorTask("active", activity = "idle", startedAt = null, needsYou = true, waitingCardId = "c1")
-        assertEquals(false, PhoneRecord.canSteer(unstartedAsking, coordinator = true))
+        val runningMissingStartedAt = coordinatorTask("active", activity = "running", startedAt = null)
+        assertEquals(false, PhoneRecord.canSteer(runningMissingStartedAt, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(runningMissingStartedAt, live = null, coordinator = true))
+
+        val runningZeroStartedAt = coordinatorTask("active", activity = "running", startedAt = 0L)
+        assertEquals(false, PhoneRecord.canSteer(runningZeroStartedAt, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(runningZeroStartedAt, live = null, coordinator = true))
 
         val stopping = coordinatorTask("active", activity = "stopping")
         assertEquals(false, PhoneRecord.canSteer(stopping, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(stopping, live = null, coordinator = true))
 
         val starting = coordinatorTask("active", activity = "starting")
-        assertTrue(PhoneRecord.canSteer(starting, coordinator = true))
+        assertEquals(false, PhoneRecord.canSteer(starting, coordinator = true))
+        assertEquals(false, PhoneRecord.canStop(starting, live = null, coordinator = true))
 
         // Non-coordinator preserves existing steer behavior.
+        assertTrue(PhoneRecord.canSteer(asking, coordinator = false))
         assertTrue(PhoneRecord.canSteer(inactiveIdle, coordinator = false))
     }
 }

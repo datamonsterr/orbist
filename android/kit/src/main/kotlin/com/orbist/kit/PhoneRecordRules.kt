@@ -632,18 +632,14 @@ object PhoneRecord {
         CrewState.closed -> null
     }
 
-    /** Whether Steer is allowed on this task (coordinator: active Working or active Asking with startedAt and needsYou). */
-    fun canSteer(task: PhoneTask, coordinator: Boolean = false): Boolean {
-        if (!coordinator) return task.status != "done" && task.status != "dropped"
-        if (task.status != "active" || task.startedAt == null) return false
-        val working = task.activity == "running" || task.activity == "starting"
-        val asking = (task.activity == "idle" || task.activity == null) && task.flags?.needsYou == true
-        return working || asking
-    }
+    /** Whether Steer is allowed on this task (coordinator: active Working with startedAt > 0). */
+    fun canSteer(task: PhoneTask, coordinator: Boolean = false): Boolean =
+        if (coordinator) task.status == "active" && task.activity == "running" && (task.startedAt ?: 0.0) > 0.0
+        else task.status != "done" && task.status != "dropped"
 
-    /** Whether Crew Stop (interrupt) is allowed on this task (coordinator: active Working). */
+    /** Whether Crew Stop (interrupt) is allowed on this task (coordinator: active Working with startedAt > 0). */
     fun canStop(task: PhoneTask, live: PhoneCrewLive? = null, coordinator: Boolean = false): Boolean =
-        if (coordinator) task.status == "active" && task.activity == "running"
+        if (coordinator) task.status == "active" && task.activity == "running" && (task.startedAt ?: 0.0) > 0.0
         else crewState(task, live) == CrewState.working
 
     /** Whether Continue is allowed on this task (coordinator: active interrupted with continue-task move ok). */

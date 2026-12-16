@@ -370,7 +370,16 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
                 notice?.let { Text(it.words, style = PhoneFonts.callout, color = palette.warning, modifier = Modifier.testTag("task-change-notice")) }
                 if (crewmate) {
                     val state = PhoneRecord.crewState(task, live)
-                    val steerReason = if (isCoordinator && !canSteerTask && !isRemoved) context.getString(R.string.task_control_steer_inactive) else null
+                    val steerReason = when {
+                        !isCoordinator || isRemoved -> null
+                        !session.canChange -> context.getString(R.string.task_control_read_only)
+                        canSteerTask -> null
+                        canContinueTask -> context.getString(R.string.task_control_steer_inactive)
+                        gatedTask?.activity == "starting" -> context.getString(R.string.task_control_steer_starting)
+                        gatedTask != null && (gatedTask.waitingCardId != null || gatedTask.flags?.needsYou == true) ->
+                            context.getString(R.string.task_control_steer_waiting)
+                        else -> context.getString(R.string.task_control_steer_unavailable)
+                    }
                     val continueAction = {
                         val current = if (isCoordinator) liveBoardTask() else task
                         if (current != null && session.canChange && !isRemoved && PhoneRecord.canContinue(current, coordinator = isCoordinator)) {
@@ -381,6 +390,8 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
                         val current = if (isCoordinator) liveBoardTask() else task
                         if (current != null && session.canChange && !isRemoved && PhoneRecord.canSteer(current, coordinator = isCoordinator)) {
                             change(kind, args, "steer-task", PhoneRequest.`steer`, restore)
+                        } else {
+                            restore()
                         }
                     }
                     if (compactLandscape && state != PhoneRecord.CrewState.closed) {
@@ -445,7 +456,8 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
                             when (next) {
                                 PhoneRecord.Next.starting -> {}
                                 PhoneRecord.Next.showCard -> if (isCoordinator) {
-                                    val card = task.waitingCardId?.takeIf { cid -> liveCards.any { it.id == cid } }
+                                    val current = liveBoardTask()
+                                    val card = current?.waitingCardId?.takeIf { cid -> liveCards.any { it.id == cid } }
                                     if (card != null) {
                                         if (liveCards.firstOrNull { it.id == card }?.minimized == true) scope.launch { attempt { session.bringBack(card) } }
                                         session.show(card); onClose()
@@ -463,7 +475,12 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
                                 PhoneRecord.Next.startAgain -> if (!isCoordinator) run("start-again", listOf(JsonPrimitive(task.id), JsonPrimitive("start-again")))
                                 else -> {
                                     val move = next.move ?: "start-task"
-                                    if (isCoordinator && !canContinueTask) return@RecordBar
+                                    if (isCoordinator) {
+                                        val current = liveBoardTask()
+                                        if (move != "continue-task" || current == null || !session.canChange || isRemoved ||
+                                            !PhoneRecord.canContinue(current, coordinator = true)
+                                        ) return@RecordBar
+                                    }
                                     change(PhoneIntent.Kind.Start(task.id, move), listOf(JsonPrimitive(task.id), JsonPrimitive(move)), move)
                                 }
                             }

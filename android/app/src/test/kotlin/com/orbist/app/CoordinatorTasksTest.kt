@@ -111,7 +111,7 @@ class CoordinatorTasksTest {
         "moves" to emptyMap<String, Any>(),
     ))
 
-    private fun startCoordinator(served: MutableMap<String, JsonElement>): Pair<StandInComputer, PhoneSession> {
+    private fun startCoordinator(served: MutableMap<String, JsonElement>, access: String = "full"): Pair<StandInComputer, PhoneSession> {
         val computer = StandInComputer(served)
         val session = PhoneSession(mac, { computer }, scope, "1.0.0", decoding = Dispatchers.Default)
         val content = @Composable {
@@ -122,7 +122,7 @@ class CoordinatorTasksTest {
         compose.setContent(content)
         session.start()
         until { computer.sent.isNotEmpty() }
-        computer.welcome(seq = 0, catchUp = "reload", changes = listOf("orbist-workspace-v1", "orbist-keyed-asks-v1"), orbistPairingId = "pair-1")
+        computer.welcome(seq = 0, catchUp = "reload", access = access, changes = listOf("orbist-workspace-v1", "orbist-keyed-asks-v1"), orbistPairingId = "pair-1")
         until { computer.answer(StandInComputer.json(emptyList<Any>())); session.reach.value == PhoneReach.InReach }
         return computer to session
     }
@@ -305,8 +305,13 @@ class CoordinatorTasksTest {
         imeUp = true
         compose.waitForIdle()
         compose.onNodeWithTag("steer-box").assertIsDisplayed()
-        compose.onNodeWithTag("steer-task").assertIsDisplayed()
-        compose.onNodeWithTag("crew-stop").assertIsDisplayed()
+        compose.onNodeWithTag("steer-task").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        compose.onNodeWithTag("crew-stop").assertIsDisplayed().assertHeightIsAtLeast(48.dp)
+        val footBounds = compose.onNodeWithTag("record-foot").fetchSemanticsNode().boundsInRoot
+        val stopBounds = compose.onNodeWithTag("crew-stop").fetchSemanticsNode().boundsInRoot
+        val steerBounds = compose.onNodeWithTag("steer-task").fetchSemanticsNode().boundsInRoot
+        assertTrue(stopBounds.top >= footBounds.top && stopBounds.bottom <= footBounds.bottom)
+        assertTrue(steerBounds.top >= footBounds.top && steerBounds.bottom <= footBounds.bottom)
     }
 
     @Test fun coordinatorTasksPaneControlsMeet48dpMinimum() {
@@ -409,5 +414,101 @@ class CoordinatorTasksTest {
         }
         compose.waitForIdle()
         assertFalse(computer.invokes.drop(before).any { it["channel"].text == PhoneRequest.`run`.raw })
+    }
+
+    @Test fun coordinatorAskingAndStartingRefuseSteerAndStopWithPlainReasons() {
+        val asking = taskJson(id = "t1", status = "active", activity = "idle", waitingCardId = "c1")
+        val starting = taskJson(id = "t1", status = "active", activity = "starting")
+        val zeroStart = taskJson(id = "t1", status = "active", activity = "running", startedAt = 0L)
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(asking)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(asking),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag("steer-box").performTextInput("Follow up")
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+        assertEquals(0, compose.onAllNodesWithTag("crew-stop").fetchSemanticsNodes().size)
+        compose.onNodeWithText(context.getString(R.string.task_control_steer_waiting)).assertIsDisplayed()
+
+        // Ctrl+Enter on asking must send nothing.
+        val beforeAsk = computer.invokes.size
+        compose.onNodeWithTag("steer-box").performKeyInput {
+            withKeyDown(Key.CtrlLeft) { pressKey(Key.Enter) }
+        }
+        compose.waitForIdle()
+        assertFalse(computer.invokes.drop(beforeAsk).any { it["channel"].text == PhoneRequest.`steer`.raw })
+
+        // Transition to starting: still not steerable or stoppable.
+        served[PhoneRequest.`board`.raw] = boardJson(listOf(starting))
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(starting)))
+        until { computer.answer(); compose.onAllNodesWithText(context.getString(R.string.task_control_steer_starting)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+        compose.onNodeWithTag("crew-stop").assertIsNotEnabled()
+
+        // Running with zero startedAt: not steerable or stoppable.
+        served[PhoneRequest.`board`.raw] = boardJson(listOf(zeroStart))
+        computer.frame("t" to "push", "seq" to 2, "channel" to "inf:tasks", "payload" to boardJson(listOf(zeroStart)))
+        until { computer.answer(); compose.onAllNodesWithText(context.getString(R.string.task_control_steer_unavailable)).fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+        compose.onNodeWithTag("crew-stop").assertIsNotEnabled()
+    }
+
+    @Test fun coordinatorReadOnlyDisablesCrewmateAndInfoControlsAndSurfacesReason() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val failed = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true)
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+        )
+        val (computer, _) = startCoordinator(served, access = "read")
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag("steer-box").performTextInput("Try steering")
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+        compose.onNodeWithTag("crew-stop").assertIsNotEnabled()
+        compose.onNodeWithText(context.getString(R.string.task_control_read_only)).assertIsDisplayed()
+        val before = computer.invokes.size
+        compose.onNodeWithTag("task-record").performKeyInput {
+            withKeyDown(Key.CtrlLeft) { pressKey(Key.C) }
+        }
+        compose.waitForIdle()
+        assertFalse(computer.invokes.drop(before).any { it["channel"].text == PhoneRequest.`interrupt`.raw })
+
+        // Switch to Info tab on an interrupted task in read-only: Continue must be disabled.
+        served[PhoneRequest.`board`.raw] = boardJson(listOf(failed))
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(failed)))
+        compose.onNodeWithTag("record-tab-info").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("continue-task").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("continue-task").assertIsNotEnabled()
+    }
+
+    @Test fun coordinatorInfoContinueRechecksLiveBoardAndDisablesOnStaleDetail() {
+        val failed = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true)
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(failed)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(failed),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("continue-task").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("continue-task").assertIsEnabled()
+
+        // Push working to board while detail still serves stale failed: Info Continue must disappear/disable.
+        served[PhoneRequest.`board`.raw] = boardJson(listOf(working))
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(working)))
+        until { computer.answer(); compose.onAllNodesWithTag("continue-task").fetchSemanticsNodes().isEmpty() }
     }
 }

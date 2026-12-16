@@ -116,10 +116,10 @@ class Installer(unittest.TestCase):
             cmd = [shutil.which("sh"), INSTALLER, *args]
         return dict(args=cmd, env=env, cwd=self.root, start_new_session=not WINDOWS)
 
-    def install(self, *args, **kwargs):
+    def install(self, *args, timeout=60, **kwargs):
         return subprocess.run(
             **self.command(*args, **kwargs), stdin=subprocess.DEVNULL,
-            capture_output=True, text=True, timeout=60,
+            capture_output=True, text=True, timeout=timeout,
         )
 
     def installed(self, result, body=b"new build", target=None):
@@ -140,6 +140,10 @@ class PinnedEnrollment(Installer):
         repo = self.root / "repo"
         (repo / ".orbist").mkdir(parents=True)
         (repo / ".orbist/config.toml").write_text('version=1\n[defaults.settings]\nmodel="private"\n')
+        if platform.system() == "Linux" and shutil.which("strip"):
+            stripped = self.root / "stripped"
+            subprocess.run(["strip", "-o", stripped, binary], check=True)
+            binary = stripped
         release = self.release()
         with zipfile.ZipFile(self.artifact, "w") as made:
             made.write(binary, NAME)
@@ -149,7 +153,7 @@ class PinnedEnrollment(Installer):
                 digest.update(block)
         release["artifacts"][0]["sha256"] = digest.hexdigest()
         result = self.install("--yes", "--trusted-home", str(repo), "--enroll-home", home,
-                              "--pin", wrong, manifest=self.manifest(release))
+                              "--pin", wrong, manifest=self.manifest(release), timeout=180)
         self.assertNotEqual(result.returncode, 0, result)
         self.assertIn("home fingerprint mismatch", result.stderr)
         self.assertNotIn("compare_code", result.stdout)

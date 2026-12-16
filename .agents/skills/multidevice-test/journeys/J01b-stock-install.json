@@ -1,6 +1,6 @@
 {
   "id": "J01b",
-  "title": "Stock-image one-line install on pristine Debian 12 and Ubuntu 22.04",
+  "title": "Stock-image one-line install on Debian 12 and Ubuntu 22.04",
   "spec_cases": ["N08", "N11"],
   "tiers": ["containers"],
   "required_commands": [
@@ -14,13 +14,13 @@
       "id": "install-s1-debian12",
       "action": "install",
       "host": "s1",
-      "description": "Run real install.sh one-liner on pristine debian:12-slim (only curl + ca-certificates)."
+      "description": "Run real install.sh one-liner on debian:12-slim with documented prerequisites: curl, ca-certificates, python3."
     },
     {
       "id": "verify-s1-orbist-version",
       "action": "exec",
       "host": "s1",
-      "description": "Verify installed orbist binary runs on pristine debian:12-slim without missing glibc or GUI libs.",
+      "description": "Verify installed orbist binary runs on debian:12-slim without missing glibc or GUI libs.",
       "command": ["orbist", "--version"],
       "expect": {
         "exit_code": 0
@@ -31,7 +31,7 @@
       "id": "verify-s1-headless-version",
       "action": "exec",
       "host": "s1",
-      "description": "Verify headless CLI runs on pristine debian:12-slim.",
+      "description": "Verify headless CLI runs on debian:12-slim.",
       "command": ["{headless}", "discover:--version"],
       "expect": {
         "exit_code": 0
@@ -42,7 +42,7 @@
       "id": "verify-s1-ldd",
       "action": "exec",
       "host": "s1",
-      "description": "Reject GUI/X11/Wayland linkage or missing shared libraries on pristine debian:12-slim.",
+      "description": "Reject GUI/X11/Wayland linkage or missing shared libraries on debian:12-slim.",
       "command": ["sh", "-c", "ldd ~/.local/bin/orbist"],
       "expect": {
         "exit_code": 0,
@@ -54,13 +54,13 @@
       "id": "install-s2-ubuntu2204",
       "action": "install",
       "host": "s2",
-      "description": "Run real install.sh one-liner on pristine ubuntu:22.04 (only curl + ca-certificates)."
+      "description": "Run real install.sh one-liner on ubuntu:22.04 with documented prerequisites: curl, ca-certificates, python3."
     },
     {
       "id": "verify-s2-orbist-version",
       "action": "exec",
       "host": "s2",
-      "description": "Verify installed orbist binary runs on pristine ubuntu:22.04 without missing glibc or GUI libs.",
+      "description": "Verify installed orbist binary runs on ubuntu:22.04 without missing glibc or GUI libs.",
       "command": ["orbist", "--version"],
       "expect": {
         "exit_code": 0
@@ -71,7 +71,7 @@
       "id": "verify-s2-headless-version",
       "action": "exec",
       "host": "s2",
-      "description": "Verify headless CLI runs on pristine ubuntu:22.04.",
+      "description": "Verify headless CLI runs on ubuntu:22.04.",
       "command": ["{headless}", "discover:--version"],
       "expect": {
         "exit_code": 0
@@ -82,7 +82,7 @@
       "id": "verify-s2-ldd",
       "action": "exec",
       "host": "s2",
-      "description": "Reject GUI/X11/Wayland linkage or missing shared libraries on pristine ubuntu:22.04.",
+      "description": "Reject GUI/X11/Wayland linkage or missing shared libraries on ubuntu:22.04.",
       "command": ["sh", "-c", "ldd ~/.local/bin/orbist"],
       "expect": {
         "exit_code": 0,

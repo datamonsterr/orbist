@@ -258,7 +258,7 @@ struct PhoneSessionScopeTests {
         try await waitUntil { refusedTurnCount == 1 }
         // Round-trip a read after the refusal to prove the socket stayed open and processed the refusal.
         let stateAfterRefusal = try await session.request(.conversationState, args: [["projectId": "p-1"]], as: PhoneJSON.self)
-        #expect(stateAfterRefusal["busy"].bool == true)
+        #expect(stateAfterRefusal["busy"].flag == true)
         #expect(session.lastTurn == nil)
         #expect(session.contact == "in-reach")
 

@@ -111,6 +111,36 @@
         }
       }
     },
+    "outboxCopyDestinationAllProjects": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy restores its text locally to the All projects draft (which sends to Global only after you send)."
+          }
+        }
+      }
+    },
+    "outboxCopyDestinationGlobal": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy restores its text locally to the Global draft."
+          }
+        }
+      }
+    },
+    "outboxCopyDestinationProject": {
+      "localizations": {
+        "en": {
+          "stringUnit": {
+            "state": "translated",
+            "value": "Copy restores its text locally to the %@ draft."
+          }
+        }
+      }
+    },
     "outboxCopyToDraftButton": {
       "localizations": {
         "en": {

@@ -18,8 +18,10 @@ public struct PhoneComposerDraft<Photo: Sendable>: Sendable {
     public var replacing: String?
     public var problem: String?
     public var loadingCount: Int = 0
+    public var queueingCount: Int = 0
 
     public var isLoading: Bool { loadingCount > 0 }
+    public var isQueueing: Bool { queueingCount > 0 }
 
     public init() {}
 }
@@ -36,6 +38,12 @@ public struct PhoneComposerDrafts<Photo: Sendable>: Sendable {
 
     public struct PhotoLoadTicket: Sendable {
         public let key: PhoneComposerDraftKey
+        fileprivate let homeGeneration: Int
+    }
+
+    public struct QueueTicket: Sendable {
+        public let key: PhoneComposerDraftKey
+        public let expectedText: String
         fileprivate let homeGeneration: Int
     }
 
@@ -143,6 +151,67 @@ public struct PhoneComposerDrafts<Photo: Sendable>: Sendable {
             entry.problem = problem
         }
         drafts[ticket.key] = entry
+    }
+
+    public mutating func beginQueue(for key: PhoneComposerDraftKey) -> QueueTicket? {
+        var entry = drafts[key] ?? PhoneComposerDraft<Photo>()
+        guard !entry.isQueueing, !entry.isLoading else { return nil }
+        guard !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return nil }
+        entry.queueingCount += 1
+        entry.problem = nil
+        drafts[key] = entry
+        return QueueTicket(key: key, expectedText: entry.text, homeGeneration: generation(for: key.homeId))
+    }
+
+    public func isValid(_ ticket: QueueTicket) -> Bool {
+        ticket.homeGeneration == generation(for: ticket.key.homeId)
+    }
+
+    @discardableResult
+    public mutating func finishQueue(_ ticket: QueueTicket, succeeded: Bool, problem: String? = nil) -> Bool {
+        guard isValid(ticket) else { return false }
+        var entry = drafts[ticket.key] ?? PhoneComposerDraft<Photo>()
+        entry.queueingCount = max(0, entry.queueingCount - 1)
+        if succeeded {
+            if entry.text == ticket.expectedText {
+                entry.text = ""
+            }
+            entry.problem = nil
+        } else if let problem {
+            entry.problem = problem
+        }
+        drafts[ticket.key] = entry
+        return true
+    }
+
+    public func allowsSend(for key: PhoneComposerDraftKey, canMessage: Bool, canChange: Bool) -> Bool {
+        let entry = draft(for: key)
+        let hasContent = !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !entry.photos.isEmpty
+        return canMessage
+            && !entry.isLoading
+            && !entry.isQueueing
+            && hasContent
+            && (canChange || entry.photos.isEmpty)
+            && Self.allowsSend(canChange: canChange, projectId: key.projectId)
+    }
+
+    public func allowsQueue(for key: PhoneComposerDraftKey, showQueueButton: Bool, replaces: String?) -> Bool {
+        let entry = draft(for: key)
+        return showQueueButton
+            && !entry.isQueueing
+            && !entry.isLoading
+            && replaces == nil
+            && !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
+    public mutating func recoverText(_ text: String, to key: PhoneComposerDraftKey) {
+        var entry = drafts[key] ?? PhoneComposerDraft<Photo>()
+        if entry.text.isEmpty {
+            entry.text = text
+        } else if !("\n" + entry.text + "\n").contains("\n" + text + "\n") {
+            entry.text = entry.text + "\n" + text
+        }
+        drafts[key] = entry
     }
 
     public mutating func purgeHome(_ homeId: String) {

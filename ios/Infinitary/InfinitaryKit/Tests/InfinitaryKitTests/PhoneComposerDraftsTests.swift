@@ -173,4 +173,87 @@ struct PhoneComposerDraftsTests {
         #expect(PhoneComposerDrafts<StubPhoto>.allowsSend(canChange: false, projectId: nil))
         #expect(PhoneComposerDrafts<StubPhoto>.allowsSend(canChange: true, projectId: "p-sample"))
     }
+
+    @Test func queueingBlocksBothQueueAndSendIncludingOnlineTransitionAndAllowsEditingAndUnrelatedDrafts() throws {
+        var store = PhoneComposerDrafts<StubPhoto>()
+        let sample = PhoneComposerDraftKey(homeId: "home-a", projectId: "p-sample")
+        let observatory = PhoneComposerDraftKey(homeId: "home-a", projectId: "p-observatory")
+
+        store.setText("original ask", for: sample)
+        store.setPhotos([StubPhoto(id: "photo-1", bytes: 100)], for: sample)
+        store.setText("other draft", for: observatory)
+
+        let maybeTicket = store.beginQueue(for: sample)
+        let ticket = try #require(maybeTicket)
+        #expect(store.draft(for: sample).isQueueing)
+        #expect(!store.allowsQueue(for: sample, showQueueButton: true, replaces: nil))
+        // Even if the connection becomes online while enqueue is still writing, send (and keyboard shortcut) must stay blocked for this draft.
+        #expect(!store.allowsSend(for: sample, canMessage: true, canChange: true))
+        // Unrelated drafts remain unblocked.
+        #expect(store.allowsQueue(for: observatory, showQueueButton: true, replaces: nil))
+        #expect(store.allowsSend(for: observatory, canMessage: true, canChange: true))
+
+        // Editing the same draft while queueing is allowed and newer words + photo are preserved on success.
+        store.setText("original ask\nnewer words", for: sample)
+        #expect(store.draft(for: sample).isQueueing)
+        let finished1 = store.finishQueue(ticket, succeeded: true)
+        #expect(finished1)
+        #expect(!store.draft(for: sample).isQueueing)
+        #expect(store.draft(for: sample).text == "original ask\nnewer words")
+        #expect(store.draft(for: sample).photos == [StubPhoto(id: "photo-1", bytes: 100)])
+        #expect(store.allowsSend(for: sample, canMessage: true, canChange: true))
+
+        // Unedited draft clears text on success while keeping photos.
+        store.setText("unchanged ask", for: sample)
+        let maybeTicket2 = store.beginQueue(for: sample)
+        let ticket2 = try #require(maybeTicket2)
+        let finished2 = store.finishQueue(ticket2, succeeded: true)
+        #expect(finished2)
+        #expect(store.draft(for: sample).text.isEmpty)
+        #expect(store.draft(for: sample).photos == [StubPhoto(id: "photo-1", bytes: 100)])
+
+        // Failure releases queueing, keeps text and photo, and surfaces the problem.
+        store.setText("retry me", for: sample)
+        let maybeTicket3 = store.beginQueue(for: sample)
+        let ticket3 = try #require(maybeTicket3)
+        let finished3 = store.finishQueue(ticket3, succeeded: false, problem: "save failed")
+        #expect(finished3)
+        #expect(!store.draft(for: sample).isQueueing)
+        #expect(store.draft(for: sample).text == "retry me")
+        #expect(store.draft(for: sample).photos == [StubPhoto(id: "photo-1", bytes: 100)])
+        #expect(store.draft(for: sample).problem == "save failed")
+    }
+
+    @Test func lateQueueCallbackAfterPurgeDoesNotClearNewDraftOrReactivateUI() throws {
+        var store = PhoneComposerDrafts<StubPhoto>()
+        let sample = PhoneComposerDraftKey(homeId: "home-a", projectId: "p-sample")
+        store.setText("before purge", for: sample)
+
+        let maybeStaleTicket = store.beginQueue(for: sample)
+        let staleTicket = try #require(maybeStaleTicket)
+        store.purgeHome("home-a")
+
+        store.setText("fresh draft", for: sample)
+        #expect(!store.isValid(staleTicket))
+        let finished = store.finishQueue(staleTicket, succeeded: true)
+        #expect(!finished)
+        #expect(store.draft(for: sample).text == "fresh draft")
+        #expect(!store.draft(for: sample).isQueueing)
+    }
+
+    @Test func recoverTextPreservesExistingTextAndPhotosAndAvoidsDuplicatesOnRepeatedTaps() {
+        var store = PhoneComposerDrafts<StubPhoto>()
+        let allProjects = PhoneComposerDraftKey(homeId: "home-a", projectId: nil)
+
+        store.setText("existing", for: allProjects)
+        store.setPhotos([StubPhoto(id: "p1", bytes: 42)], for: allProjects)
+
+        store.recoverText("refused ask", to: allProjects)
+        #expect(store.draft(for: allProjects).text == "existing\nrefused ask")
+        #expect(store.draft(for: allProjects).photos == [StubPhoto(id: "p1", bytes: 42)])
+
+        // Repeated tap must not append duplicate text.
+        store.recoverText("refused ask", to: allProjects)
+        #expect(store.draft(for: allProjects).text == "existing\nrefused ask")
+    }
 }

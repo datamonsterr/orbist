@@ -303,6 +303,160 @@ struct PhoneOutboxCoordinatorTests {
         #expect(restartedCoord.offlineReason == .identityChanged)
         #expect(state2.clearedOffline)
     }
+
+    @Test func scopeAppropriatePendingCountMatchesVisibleFilter() async throws {
+        final class TransportToken {}
+        let store = CoordinatorMemoryStore()
+        let outbox = PhoneOutbox(store: store)
+        let coordinator = PhoneOutboxSessionCoordinator(identity: identityA, outbox: outbox)
+        let state = TransportToken()
+        let token = ObjectIdentifier(state)
+        coordinator.bindTransport(
+            token: token,
+            inReach: { false },
+            boardFresh: { false },
+            pairingID: { "pair-1" },
+            hasBoard: { false },
+            sendAsk: { _, _, _ in PhoneAnswer(ok: true, text: nil) }
+        )
+        await coordinator.restore()
+        await coordinator.handleVerifiedGrant(makeGrant(pairingID: "pair-1", fullAccess: true), boardFresh: true, sessionToken: token)
+
+        _ = try await coordinator.enqueue(text: "all", scope: .allProjects, nowMs: 1_000)
+        _ = try await coordinator.enqueue(text: "global", scope: .global, nowMs: 1_001)
+        _ = try await coordinator.enqueue(text: "p1", scope: .project(id: "project/1"), nowMs: 1_002)
+        _ = try await coordinator.enqueue(text: "p2", scope: .project(id: "project/2"), nowMs: 1_003)
+
+        #expect(coordinator.pendingCount(for: nil) == 4)
+        #expect(coordinator.pendingCount(for: "global") == 2)
+        #expect(coordinator.pendingCount(for: "project/1") == 1)
+        #expect(coordinator.pendingCount(for: "project/2") == 1)
+        #expect(coordinator.pendingCount(for: "project/missing") == 0)
+    }
+
+    @Test func removedProjectRefusedRecoveryTargetsAllProjectsWithoutTreatingOfflineMissingBoardAsDeletion() async throws {
+        final class TransportState: @unchecked Sendable {
+            var inReach = true
+            var boardFresh = true
+            var hasBoard = true
+        }
+        let store = CoordinatorMemoryStore()
+        let outbox = PhoneOutbox(store: store)
+        let coordinator = PhoneOutboxSessionCoordinator(identity: identityA, outbox: outbox)
+        let state = TransportState()
+        let token = ObjectIdentifier(state)
+        coordinator.bindTransport(
+            token: token,
+            inReach: { state.inReach },
+            boardFresh: { state.boardFresh },
+            pairingID: { "pair-1" },
+            hasBoard: { state.hasBoard },
+            sendAsk: { _, _, _ in PhoneAnswer(ok: true, text: nil) }
+        )
+        await coordinator.restore()
+        await coordinator.handleVerifiedGrant(makeGrant(pairingID: "pair-1", fullAccess: true), boardFresh: true, sessionToken: token)
+
+        // Go offline and enqueue a project-scoped ask.
+        state.inReach = false
+        state.boardFresh = false
+        state.hasBoard = false
+        let askP1 = try await coordinator.enqueue(text: "Fix removed project", scope: .project(id: "project/1"), nowMs: 2_000)
+        let askP2 = try await coordinator.enqueue(text: "Fix kept project", scope: .project(id: "project/2"), nowMs: 2_001)
+
+        // Welcome with boardFresh: false and empty projects while downgraded to read-only must NOT treat missing board as project deletion.
+        await coordinator.handleVerifiedGrant(
+            PhoneOutboxGrant(
+                identity: identityA,
+                pairingID: "pair-1",
+                fullAccess: false,
+                capabilities: [PhoneOutboxGrant.workspaceCapability, PhoneOutboxGrant.keyedAsksCapability],
+                projects: [],
+                contactAtMs: 2_500
+            ),
+            boardFresh: false,
+            sessionToken: token
+        )
+        let refusedP1Offline = try #require(coordinator.pending.first(where: { $0.id == askP1.id }))
+        #expect(refusedP1Offline.status == .refused(.revoked))
+        #expect(!coordinator.isProjectVerifiedMissing(for: refusedP1Offline))
+
+        // Reconnect with fresh live board where project/1 disappeared and project/2 remains.
+        state.inReach = true
+        state.boardFresh = true
+        state.hasBoard = true
+        await coordinator.handleVerifiedGrant(
+            PhoneOutboxGrant(
+                identity: identityA,
+                pairingID: "pair-1",
+                fullAccess: false,
+                capabilities: [PhoneOutboxGrant.workspaceCapability, PhoneOutboxGrant.keyedAsksCapability],
+                projects: [PhoneOutboxProject(id: "project/2", key: "PRJ2", name: "Observatory")!],
+                contactAtMs: 3_000
+            ),
+            boardFresh: true,
+            sessionToken: token
+        )
+        let refusedP1Live = try #require(coordinator.pending.first(where: { $0.id == askP1.id }))
+        let refusedP2Live = try #require(coordinator.pending.first(where: { $0.id == askP2.id }))
+        #expect(coordinator.isProjectVerifiedMissing(for: refusedP1Live))
+        #expect(!coordinator.isProjectVerifiedMissing(for: refusedP2Live))
+
+        let resolvedMissing = try await coordinator.recoverRefusedAskToDraft(askID: askP1.id)
+        #expect(resolvedMissing.targetProjectID == nil)
+        #expect(resolvedMissing.redirectedToAllProjects)
+        #expect(resolvedMissing.text == "Fix removed project")
+        // Pending refusal remains until explicit Discard.
+        #expect(coordinator.pending.contains(where: { $0.id == askP1.id }))
+
+        let resolvedKept = try await coordinator.recoverRefusedAskToDraft(askID: askP2.id)
+        #expect(resolvedKept.targetProjectID == "project/2")
+        #expect(!resolvedKept.redirectedToAllProjects)
+    }
+
+    @Test func normalRefusedRecoveryPreservesGlobalVsAllProjectsDistinctionAndPurgeBlocksLateCalls() async throws {
+        final class TransportToken {}
+        let store = CoordinatorMemoryStore()
+        let outbox = PhoneOutbox(store: store)
+        let coordinator = PhoneOutboxSessionCoordinator(identity: identityA, outbox: outbox)
+        let state = TransportToken()
+        let token = ObjectIdentifier(state)
+        coordinator.bindTransport(
+            token: token,
+            inReach: { false },
+            boardFresh: { false },
+            pairingID: { "pair-1" },
+            hasBoard: { false },
+            sendAsk: { _, _, _ in PhoneAnswer(ok: true, text: nil) }
+        )
+        await coordinator.restore()
+        await coordinator.handleVerifiedGrant(makeGrant(pairingID: "pair-1", fullAccess: true), boardFresh: true, sessionToken: token)
+
+        let askAll = try await coordinator.enqueue(text: "From all", scope: .allProjects, nowMs: 1_000)
+        let askGlobal = try await coordinator.enqueue(text: "From global", scope: .global, nowMs: 1_001)
+        await coordinator.handleVerifiedGrant(makeGrant(pairingID: "pair-1", fullAccess: false), boardFresh: true, sessionToken: token)
+
+        let recoveredAll = try await coordinator.recoverRefusedAskToDraft(askID: askAll.id)
+        #expect(recoveredAll.targetProjectID == nil)
+        #expect(!recoveredAll.redirectedToAllProjects)
+
+        let recoveredGlobal = try await coordinator.recoverRefusedAskToDraft(askID: askGlobal.id)
+        #expect(recoveredGlobal.targetProjectID == "global")
+        #expect(!recoveredGlobal.redirectedToAllProjects)
+
+        await coordinator.purge()
+        #expect(coordinator.isPurged)
+        #expect(coordinator.pending.isEmpty)
+
+        await #expect(throws: PhoneOutboxError.purged) {
+            _ = try await coordinator.recoverRefusedAskToDraft(askID: askAll.id)
+        }
+        await #expect(throws: PhoneOutboxError.purged) {
+            try await coordinator.discard(askID: askAll.id)
+        }
+        await #expect(throws: PhoneOutboxError.purged) {
+            _ = try await coordinator.enqueue(text: "late", scope: .global, nowMs: 2_000)
+        }
+    }
 }
 
 #if os(macOS) && DEBUG
@@ -534,4 +688,3 @@ struct PhoneOutboxSessionIntegrationTests {
     }
 }
 #endif
-

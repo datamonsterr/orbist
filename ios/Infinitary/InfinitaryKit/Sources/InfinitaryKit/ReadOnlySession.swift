@@ -1701,7 +1701,7 @@ import Observation
             if let previousPairingId, previousPairingId != workspace.orbistPairingId {
                 conversationCache.clear()
             }
-            if let grant = buildOutboxGrant(capabilities: homeChanges) {
+            if let grant = buildOutboxGrant(capabilities: Set(homeChanges)) {
                 onOutboxGrant?(grant, false)
             }
             homeTakesWithdrawals = homeChanges.contains(PhoneContract.phonePushWithdraw)

@@ -139,7 +139,7 @@ struct PhoneConversationSheet: View {
     /// The strip round pressed to open it, brought into view once read.
     let landing: String?
     let openCard: (String) -> Void
-    var onCopyToDraft: ((PhoneOutboxDraftRecovery) -> Void)? = nil
+    var onCopyToDraft: ((PhoneOutboxSessionCoordinator.ResolvedDraftRecovery) -> Void)? = nil
     @Environment(\.phoneOutbox) private var outbox
     @Environment(\.dismiss) private var dismiss
     @Environment(\.verticalSizeClass) private var verticalSize
@@ -222,6 +222,7 @@ struct PhoneConversationSheet: View {
                 discardConfirmAsk = nil
                 Task { try? await outbox?.discard(askID: id) }
             }
+            .accessibilityIdentifier("discard-ask-confirm")
             Button(String(localized: "outboxDiscardConfirmKeep", table: "Workspace"), role: .cancel) {
                 discardConfirmAsk = nil
             }
@@ -432,9 +433,10 @@ struct PhoneConversationSheet: View {
                 .font(PhoneFont.callout)
                 .foregroundStyle(PhoneTheme.text)
                 .textSelection(.enabled)
-            Text(pendingExplanation(ask.status))
+            Text(pendingExplanation(ask))
                 .font(PhoneFont.caption)
                 .foregroundStyle(PhoneTheme.secondary)
+                .accessibilityIdentifier("pending-ask-reason")
             HStack(spacing: PhoneTheme.space2) {
                 Spacer(minLength: 0)
                 if ask.status == .uncertain && session.contact == "in-reach" && outbox?.canQueueOffline == true {
@@ -460,7 +462,9 @@ struct PhoneConversationSheet: View {
                 if case .refused = ask.status, onCopyToDraft != nil {
                     Button {
                         Task {
-                            if let recovery = try? await outbox?.recoverTextToDraft(askID: ask.id) {
+                            if let outbox, !outbox.isPurged,
+                               let recovery = try? await outbox.recoverRefusedAskToDraft(askID: ask.id),
+                               !outbox.isPurged {
                                 onCopyToDraft?(recovery)
                             }
                         }
@@ -526,26 +530,42 @@ struct PhoneConversationSheet: View {
         }
     }
 
-    private func pendingExplanation(_ status: PhoneOutboxAskStatus) -> String {
-        switch status {
+    private func pendingExplanation(_ ask: PhoneOutboxAsk) -> String {
+        let base: String = switch ask.status {
         case .queued:
-            return String(format: String(localized: "outboxQueuedHint", table: "Workspace"), session.mac.name)
+            String(format: String(localized: "outboxQueuedHint", table: "Workspace"), session.mac.name)
         case .uncertain:
-            return String(localized: "outboxUncertainHint", table: "Workspace")
+            String(localized: "outboxUncertainHint", table: "Workspace")
         case .refused(.expired):
-            return String(localized: "outboxRefusedExpired", table: "Workspace")
+            String(localized: "outboxRefusedExpired", table: "Workspace")
         case .refused(.revoked):
-            return String(localized: "outboxRefusedRevoked", table: "Workspace")
+            String(localized: "outboxRefusedRevoked", table: "Workspace")
         case .refused(.homeChanged):
-            return String(format: String(localized: "outboxRefusedHomeChanged", table: "Workspace"), session.mac.name)
+            String(format: String(localized: "outboxRefusedHomeChanged", table: "Workspace"), session.mac.name)
         case .refused(.superseded):
-            return String(localized: "outboxRefusedSuperseded", table: "Workspace")
+            String(localized: "outboxRefusedSuperseded", table: "Workspace")
         case .refused(.invalid):
-            return String(localized: "outboxRefusedInvalid", table: "Workspace")
+            String(localized: "outboxRefusedInvalid", table: "Workspace")
         case .refused(.projectVanished):
-            return String(format: String(localized: "outboxRefusedProjectVanished", table: "Workspace"), session.mac.name)
+            String(format: String(localized: "outboxRefusedProjectVanished", table: "Workspace"), session.mac.name)
         case .refused(.safeCode(let code)):
-            return String(format: String(localized: "outboxRefusedCode", table: "Workspace"), code)
+            String(format: String(localized: "outboxRefusedCode", table: "Workspace"), code)
+        }
+        guard case .refused = ask.status else { return base }
+        return "\(base) \(copyDestinationHint(for: ask))"
+    }
+
+    private func copyDestinationHint(for ask: PhoneOutboxAsk) -> String {
+        if outbox?.isProjectVerifiedMissing(for: ask) == true || ask.scope == .allProjects {
+            return String(localized: "outboxCopyDestinationAllProjects", table: "Workspace")
+        }
+        switch ask.scope {
+        case .allProjects:
+            return String(localized: "outboxCopyDestinationAllProjects", table: "Workspace")
+        case .global:
+            return String(localized: "outboxCopyDestinationGlobal", table: "Workspace")
+        case .project:
+            return String(format: String(localized: "outboxCopyDestinationProject", table: "Workspace"), pendingScopeTitle(ask.scope))
         }
     }
 

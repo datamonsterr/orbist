@@ -10,7 +10,6 @@ struct MessageComposer: View {
     @Environment(\.phoneOutbox) private var outbox
     @State private var selection: [PhotosPickerItem] = []
     @State private var sent = 0
-    @State private var queueing = false
     @FocusState private var focused: Bool
     @Environment(\.verticalSizeClass) private var verticalSize
     @Environment(\.scenePhase) private var phase
@@ -38,6 +37,7 @@ struct MessageComposer: View {
     private var loading: Bool { currentDraft.isLoading }
     private var problem: String? { currentDraft.problem }
     private var replacing: String? { currentDraft.replacing }
+    private var queueing: Bool { currentDraft.isQueueing }
 
     private var textBinding: Binding<String> {
         let key = draftKey
@@ -62,20 +62,19 @@ struct MessageComposer: View {
     }
 
     private var canSend: Bool {
-        session.canMessage && !loading && !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty)
-            && (session.canChange || photos.isEmpty)
-            && PhoneComposerDrafts<PhonePhoto>.allowsSend(canChange: session.canChange, projectId: session.projectFocus)
+        draftOwner.store.allowsSend(for: draftKey, canMessage: session.canMessage, canChange: session.canChange)
     }
 
-    private var pendingCount: Int { outbox?.pending.count ?? 0 }
+    private var pendingCount: Int {
+        outbox?.pendingCount(for: session.conversationFocus) ?? 0
+    }
 
     private var showQueueButton: Bool {
         !session.isSample && session.contact != "in-reach" && outbox?.canQueueOffline == true
     }
 
     private var canQueueAsk: Bool {
-        showQueueButton && !queueing && !loading && replaces == nil
-            && !text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        draftOwner.store.allowsQueue(for: draftKey, showQueueButton: showQueueButton, replaces: replaces)
     }
 
     private struct TurnReading: Equatable {
@@ -563,39 +562,33 @@ struct MessageComposer: View {
             return
         }
         let scope = PhoneOutboxScope.focused(key.projectId)
-        queueing = true
+        guard let ticket = draftOwner.store.beginQueue(for: key) else { return }
         Task { @MainActor in
-            defer { queueing = false }
             do {
                 _ = try await outbox.enqueue(text: rawText, scope: scope)
-                if draftOwner.store.draft(for: key).text == rawText {
-                    draftOwner.store.setText("", for: key)
-                }
-                draftOwner.store.setProblem(nil, for: key)
+                guard !outbox.isPurged, draftOwner.store.finishQueue(ticket, succeeded: true) else { return }
                 focused = false
                 sent += 1
+            } catch PhoneOutboxError.purged {
+                _ = draftOwner.store.finishQueue(ticket, succeeded: false, problem: nil)
             } catch PhoneOutboxError.queueFull {
-                draftOwner.store.setProblem(String(localized: "outboxQueueFull", table: "Workspace"), for: key)
+                _ = draftOwner.store.finishQueue(ticket, succeeded: false, problem: String(localized: "outboxQueueFull", table: "Workspace"))
             } catch PhoneOutboxError.textTooLong {
-                draftOwner.store.setProblem(String(localized: "outboxTextTooLong", table: "Workspace"), for: key)
+                _ = draftOwner.store.finishQueue(ticket, succeeded: false, problem: String(localized: "outboxTextTooLong", table: "Workspace"))
             } catch {
-                draftOwner.store.setProblem(String(localized: "outboxSaveFailed", table: "Workspace"), for: key)
+                _ = draftOwner.store.finishQueue(ticket, succeeded: false, problem: String(localized: "outboxSaveFailed", table: "Workspace"))
             }
         }
     }
 
-    private func copyToDraft(_ recovery: PhoneOutboxDraftRecovery) {
-        let targetProjectId: String? = switch recovery.scope {
-        case .allProjects: nil
-        case .global: "global"
-        case .project(let id): id
-        }
+    private func copyToDraft(_ recovery: PhoneOutboxSessionCoordinator.ResolvedDraftRecovery) {
+        guard outbox?.isPurged != true else { return }
+        let targetProjectId = recovery.targetProjectID
         if session.projectFocus != targetProjectId {
             session.savedProjectFocus = targetProjectId
         }
         let targetKey = PhoneComposerDraftKey(homeId: homeId, projectId: targetProjectId)
-        let existing = draftOwner.store.draft(for: targetKey).text
-        draftOwner.store.setText(existing.isEmpty ? recovery.text : existing + "\n" + recovery.text, for: targetKey)
+        draftOwner.store.recoverText(recovery.text, to: targetKey)
         conversationOpen = nil
         focused = true
     }

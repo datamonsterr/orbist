@@ -42,6 +42,3 @@ English
 Español
 High
 orbist --headless request-desktop {key}
-Pure presentation helper; the probe thread records state changes
-Render only; the probe thread records state changes
-Render only; device actions and probes record state changes

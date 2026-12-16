@@ -6,7 +6,7 @@ public enum PhoneOutboxLimits {
     public static let maxPendingCount = 50
     public static let maxPendingTotalUTF8Bytes = 256 * 1024
     public static let maxCachedRoundsPerScope = 60
-    public static let maxCachedScopes = 32
+    public static let maxCachedRoundsTotal = 120
     public static let maxIdentifierUTF8Bytes = 256
     public static let maxProjectKeyUTF8Bytes = 64
     public static let maxProjectNameUTF8Bytes = 512
@@ -280,6 +280,10 @@ public actor PhoneOutbox {
         let raw: Data?
         do {
             raw = try store.load()
+        } catch let error as PhoneOutboxError {
+            loadState = .failed(error)
+            activeDispatch = nil
+            throw error
         } catch {
             loadState = .failed(.storageUnavailable)
             activeDispatch = nil
@@ -576,9 +580,32 @@ public actor PhoneOutbox {
         )
 
         record.history.removeAll { $0.scope == scope }
-        record.history.insert(ScopeHistoryEntry(scope: scope, rounds: sorted), at: 0)
-        if record.history.count > PhoneOutboxLimits.maxCachedScopes {
-            record.history = Array(record.history.prefix(PhoneOutboxLimits.maxCachedScopes))
+        if !sorted.isEmpty {
+            record.history.insert(ScopeHistoryEntry(scope: scope, rounds: sorted), at: 0)
+        }
+        let totalCount = record.history.reduce(0) { $0 + $1.rounds.count }
+        if totalCount > PhoneOutboxLimits.maxCachedRoundsTotal {
+            var ranked: [(scopeIndex: Int, round: PhoneOutboxCachedRound)] = []
+            ranked.reserveCapacity(totalCount)
+            for (scopeIndex, entry) in record.history.enumerated() {
+                for round in entry.rounds {
+                    ranked.append((scopeIndex, round))
+                }
+            }
+            ranked.sort { a, b in
+                if a.round.atMs != b.round.atMs { return a.round.atMs > b.round.atMs }
+                if a.round.id != b.round.id { return a.round.id > b.round.id }
+                return a.scopeIndex < b.scopeIndex
+            }
+            var keptByScope: [Int: Set<String>] = [:]
+            for item in ranked.prefix(PhoneOutboxLimits.maxCachedRoundsTotal) {
+                keptByScope[item.scopeIndex, default: []].insert(item.round.id)
+            }
+            record.history = record.history.enumerated().compactMap { scopeIndex, entry in
+                guard let kept = keptByScope[scopeIndex] else { return nil }
+                let filtered = entry.rounds.filter { kept.contains($0.id) }
+                return filtered.isEmpty ? nil : ScopeHistoryEntry(scope: entry.scope, rounds: filtered)
+            }
         }
         try persist(record)
     }
@@ -704,6 +731,13 @@ public actor PhoneOutbox {
 
     private func applyRePair(grant: PhoneOutboxGrant, previousEpoch: UInt64) throws -> Record {
         activeDispatch = nil
+        do {
+            try store.erase()
+        } catch {
+            securityLockout = true
+            loadState = .failed(.storageUnavailable)
+            throw PhoneOutboxError.storageUnavailable
+        }
         var fresh = Record.empty(epoch: previousEpoch &+ 1)
         fresh.identity = grant.identity
         fresh.pairingID = grant.normalizedPairingID

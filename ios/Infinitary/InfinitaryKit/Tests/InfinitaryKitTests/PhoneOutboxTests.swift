@@ -634,8 +634,8 @@ struct PhoneOutboxTests {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-staging-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let layoutA = PhoneOutboxStoreLayout.forPairing(folder: dir, identity: identityA, installID: "install-1")
-        let layoutB = PhoneOutboxStoreLayout.forPairing(folder: dir, identity: identityB, installID: "install-1")
+        let layoutA = PhoneOutboxStoreLayout.forPairing(folder: dir, digest: "digest-alpha", installID: "install-1")
+        let layoutB = PhoneOutboxStoreLayout.forPairing(folder: dir, digest: "digest-beta", installID: "install-1")
 
         #expect(layoutA.fileURL != layoutB.fileURL)
         #expect(layoutA.stagingURL != layoutB.stagingURL)
@@ -672,8 +672,8 @@ struct PhoneOutboxTests {
         #expect(install1 == install1Again)
         #expect(install1 != install2)
 
-        let layout1 = PhoneOutboxStoreLayout.forPairing(folder: dir1, identity: identityA, installID: install1)
-        let layout2 = PhoneOutboxStoreLayout.forPairing(folder: dir2, identity: identityA, installID: install2)
+        let layout1 = PhoneOutboxStoreLayout.forPairing(folder: dir1, digest: "digest-alpha", installID: install1)
+        let layout2 = PhoneOutboxStoreLayout.forPairing(folder: dir2, digest: "digest-alpha", installID: install2)
         #expect(layout1.keyAccount != layout2.keyAccount)
 
         // Load on missing file must NOT create a key.
@@ -698,6 +698,135 @@ struct PhoneOutboxTests {
             _ = try store.load()
         }
         #expect(sealer.createKeyCalls == 1)
+    }
+
+    @Test func loadOrCreateInstallIDThrowsOnCorruptOrDeniedAndHandlesConcurrentCalls() async throws {
+        // 1. Corrupt (empty/whitespace) install ID must throw and never overwrite.
+        let corruptDir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-id-corrupt-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: corruptDir) }
+        try FileManager.default.createDirectory(at: corruptDir, withIntermediateDirectories: true)
+        let installFile = corruptDir.appendingPathComponent(".outbox-install-id")
+        try Data("   \n".utf8).write(to: installFile)
+        #expect(throws: PhoneOutboxError.storageCorrupt) {
+            _ = try PhoneOutboxStoreLayout.loadOrCreateInstallID(in: corruptDir)
+        }
+        #expect(try Data(contentsOf: installFile) == Data("   \n".utf8))
+
+        // 2. Denied / unreadable install ID (e.g. directory at .outbox-install-id) must throw and never overwrite.
+        let deniedDir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-id-denied-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: deniedDir) }
+        try FileManager.default.createDirectory(at: deniedDir.appendingPathComponent(".outbox-install-id"), withIntermediateDirectories: true)
+        #expect(throws: PhoneOutboxError.storageUnavailable) {
+            _ = try PhoneOutboxStoreLayout.loadOrCreateInstallID(in: deniedDir)
+        }
+
+        // 3. Concurrent loadOrCreateInstallID calls converge on one identical ID.
+        let raceDir = FileManager.default.temporaryDirectory.appendingPathComponent("outbox-id-race-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: raceDir) }
+        let ids = try await withThrowingTaskGroup(of: String.self) { group in
+            for _ in 0..<8 {
+                group.addTask {
+                    try PhoneOutboxStoreLayout.loadOrCreateInstallID(in: raceDir)
+                }
+            }
+            var collected: [String] = []
+            for try await id in group {
+                collected.append(id)
+            }
+            return collected
+        }
+        #expect(Set(ids).count == 1)
+    }
+
+    @Test func rawStoreLoadDeniedDoesNotReportEmptyAndEraseEnforcesStagingAndKeyCleanup() async throws {
+        let fm = FileManager.default
+        let baseDir = fm.temporaryDirectory.appendingPathComponent("outbox-raw-perm-\(UUID().uuidString)")
+        let lockedFolder = baseDir.appendingPathComponent("locked", isDirectory: true)
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedFolder.path)
+            try? fm.removeItem(at: baseDir)
+        }
+        try fm.createDirectory(at: lockedFolder, withIntermediateDirectories: true)
+
+        let layout = PhoneOutboxStoreLayout.forPairing(folder: lockedFolder, digest: "digest-perm", installID: "install-1")
+        let sealer = MockOutboxSealer()
+        let rawStore = PhoneOutboxRawStore(layout: layout, sealer: sealer)
+        try rawStore.save(Data("{\"version\":1}".utf8))
+
+        // Make parent folder unreadable/unsearchable (0o000): load() must throw, NEVER report empty (nil)!
+        try fm.setAttributes([.posixPermissions: 0o000], ofItemAtPath: lockedFolder.path)
+        #expect(throws: PhoneOutboxError.storageUnavailable) {
+            _ = try rawStore.load()
+        }
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: lockedFolder.path)
+
+        // Interrupted staging cleanup: make staging directory read-only (0o555) with a file inside so removeItem fails.
+        let stagingChild = layout.stagingURL.appendingPathComponent("leftover.sealed")
+        try fm.createDirectory(at: layout.stagingURL, withIntermediateDirectories: true)
+        try Data("leftover".utf8).write(to: stagingChild)
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: layout.stagingURL.path)
+        defer { try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: layout.stagingURL.path) }
+
+        #expect(throws: PhoneOutboxError.storageUnavailable) {
+            try rawStore.erase()
+        }
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: layout.stagingURL.path)
+        try rawStore.erase()
+        #expect(!fm.fileExists(atPath: layout.fileURL.path))
+        #expect(!fm.fileExists(atPath: layout.stagingURL.path))
+        #expect(!sealer.hasKey)
+
+        // Failed erase during rePair must throw and lock down prior state.
+        let memStore = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: memStore)
+        _ = try await outbox.restore()
+        _ = try await outbox.recordVerifiedSession(makeGrant(pairingID: "pair-1"))
+        _ = try await outbox.enqueue(text: "Keep safe", scope: .global, nowMs: 14_000)
+
+        memStore.eraseError = SimulatedStoreError.eraseInterrupted
+        await #expect(throws: PhoneOutboxError.storageUnavailable) {
+            _ = try await outbox.rePair(with: makeGrant(pairingID: "pair-2"))
+        }
+        memStore.eraseError = nil
+        await #expect(throws: PhoneOutboxError.self) {
+            _ = try await outbox.snapshot()
+        }
+    }
+
+    @Test func aggregateCacheCapBoundsTotalRoundsAcrossManyScopesWithoutEvictingPendingAsks() async throws {
+        let store = MemoryOutboxStore()
+        let outbox = PhoneOutbox(store: store)
+        _ = try await outbox.restore()
+        _ = try await outbox.recordVerifiedSession(makeGrant())
+
+        // Pending ask must NEVER be evicted to make room for cached rounds.
+        let pendingAsk = try await outbox.enqueue(text: "Pending ask survives cache", scope: .global, nowMs: 15_000)
+
+        // Cache 10 rounds in each of 40 scopes (400 rounds total).
+        for s in 0..<40 {
+            let scope: PhoneOutboxScope = s == 0 ? .global : (s == 1 ? .allProjects : .project(id: "project/\(s)"))
+            let rounds = (0..<10).map { r in
+                let ts = Int64(s * 100 + r)
+                return PhoneOutboxCachedRound(id: "s\(s)-r\(r)", atMs: ts, you: "you-\(s)-\(r)", reply: "reply-\(s)-\(r)")!
+            }
+            try await outbox.cacheRounds(rounds, for: scope)
+        }
+
+        // Count total cached rounds across all 40 scopes.
+        var total = 0
+        for s in 0..<40 {
+            let scope: PhoneOutboxScope = s == 0 ? .global : (s == 1 ? .allProjects : .project(id: "project/\(s)"))
+            total += try await outbox.cachedRounds(for: scope).count
+        }
+        #expect(total == PhoneOutboxLimits.maxCachedRoundsTotal)
+        #expect(total == 120)
+        // Oldest scopes (0..27) were evicted; newest scopes (28..39, 12 * 10 = 120 rounds) remain.
+        #expect(try await outbox.cachedRounds(for: .global).isEmpty)
+        #expect(try await outbox.cachedRounds(for: .project(id: "project/39")).count == 10)
+
+        // Pending ask is still intact!
+        let snap = try await outbox.snapshot()
+        #expect(snap.pending.map(\.id) == [pendingAsk.id])
     }
 
     #if canImport(CryptoKit) && canImport(Security)

@@ -13,6 +13,8 @@ public protocol PhoneOutboxSealer: Sendable {
 
 /// Per-home, per-pairing file and staging layout for `PhoneOutbox`.
 public struct PhoneOutboxStoreLayout: Equatable, Sendable {
+    private static let installIDLock = NSLock()
+
     public let folder: URL
     public let fileURL: URL
     public let stagingURL: URL
@@ -25,94 +27,112 @@ public struct PhoneOutboxStoreLayout: Equatable, Sendable {
         self.keyAccount = keyAccount
     }
 
-    /// Returns a distinct file, per-home staging directory, and key account for `(identity, installID)`.
+    /// Returns a distinct file, per-home staging directory, and key account for a precomputed pairing digest and `installID`.
     public static func forPairing(
         folder: URL,
-        identity: PhoneOutboxIdentity,
+        digest: String,
         installID: String
     ) -> PhoneOutboxStoreLayout {
-        let canonical = "\(identity.hostPin)\n\(identity.phonePin)"
-        let digest = sha256Hex(Data(canonical.utf8))
+        let sanitized = digest.trimmingCharacters(in: .whitespacesAndNewlines)
         return PhoneOutboxStoreLayout(
             folder: folder,
-            fileName: "outbox-\(digest.prefix(32)).sealed",
-            keyAccount: "install-\(installID):pair-\(digest)"
+            fileName: "outbox-\(sanitized.prefix(32)).sealed",
+            keyAccount: "install-\(installID):pair-\(sanitized)"
         )
     }
 
     /// Loads or creates a per-install, backup-excluded identifier inside `folder`.
     /// Uninstalling the app removes `folder`, ensuring a fresh install never reuses prior Keychain keys.
     public static func loadOrCreateInstallID(in folder: URL) throws -> String {
-        let fm = FileManager.default
-        try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        var installFile = folder.appendingPathComponent(".outbox-install-id")
-        if let existing = try? String(contentsOf: installFile, encoding: .utf8)
-            .trimmingCharacters(in: .whitespacesAndNewlines),
-           !existing.isEmpty {
-            return existing
+        try installIDLock.withLock {
+            let fm = FileManager.default
+            do {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            } catch {
+                throw PhoneOutboxError.storageUnavailable
+            }
+
+            var installFile = folder.appendingPathComponent(".outbox-install-id")
+            if let existing = try readExistingInstallID(from: &installFile) {
+                return existing
+            }
+
+            let fresh = UUID().uuidString.lowercased()
+            #if os(iOS)
+            let options: Data.WritingOptions = [.withoutOverwriting, .completeFileProtection]
+            #else
+            let options: Data.WritingOptions = [.withoutOverwriting]
+            #endif
+            do {
+                try Data(fresh.utf8).write(to: installFile, options: options)
+            } catch let error as CocoaError where error.code == .fileWriteFileExists {
+                if let raced = try readExistingInstallID(from: &installFile) {
+                    return raced
+                }
+                throw PhoneOutboxError.storageUnavailable
+            } catch {
+                throw PhoneOutboxError.writeFailed
+            }
+
+            do {
+                try enforceBackupExclusion(on: &installFile)
+            } catch {
+                try? fm.removeItem(at: installFile)
+                throw error
+            }
+            return fresh
         }
-        let fresh = UUID().uuidString.lowercased()
-        #if os(iOS)
-        let options: Data.WritingOptions = [.atomic, .completeFileProtection]
-        #else
-        let options: Data.WritingOptions = [.atomic]
-        #endif
-        try Data(fresh.utf8).write(to: installFile, options: options)
-        var excluded = URLResourceValues()
-        excluded.isExcludedFromBackup = true
-        try? installFile.setResourceValues(excluded)
-        return fresh
     }
 
-    static func sha256Hex(_ data: Data) -> String {
-        let k: [UInt32] = [
-            0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
-            0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
-            0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
-            0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
-            0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
-            0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
-            0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
-            0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
-        ]
-        var h: [UInt32] = [
-            0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
-            0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
-        ]
-        var bytes = [UInt8](data)
-        let bitLen = UInt64(bytes.count) * 8
-        bytes.append(0x80)
-        while bytes.count % 64 != 56 { bytes.append(0) }
-        for shift in stride(from: 56, through: 0, by: -8) {
-            bytes.append(UInt8((bitLen >> shift) & 0xff))
+    private static func readExistingInstallID(from installFile: inout URL) throws -> String? {
+        let raw: Data
+        do {
+            raw = try Data(contentsOf: installFile)
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile {
+            return nil
+        } catch {
+            if isNoSuchFileError(error) {
+                return nil
+            }
+            throw PhoneOutboxError.storageUnavailable
         }
-        var w = [UInt32](repeating: 0, count: 64)
-        for chunk in stride(from: 0, to: bytes.count, by: 64) {
-            for i in 0..<16 {
-                let b = chunk + i * 4
-                w[i] = (UInt32(bytes[b]) << 24) | (UInt32(bytes[b + 1]) << 16)
-                    | (UInt32(bytes[b + 2]) << 8) | UInt32(bytes[b + 3])
-            }
-            for i in 16..<64 {
-                let s0 = (w[i - 15] >> 7 | w[i - 15] << 25) ^ (w[i - 15] >> 18 | w[i - 15] << 14) ^ (w[i - 15] >> 3)
-                let s1 = (w[i - 2] >> 17 | w[i - 2] << 15) ^ (w[i - 2] >> 19 | w[i - 2] << 13) ^ (w[i - 2] >> 10)
-                w[i] = w[i - 16] &+ s0 &+ w[i - 7] &+ s1
-            }
-            var a = h[0], b = h[1], c = h[2], d = h[3], e = h[4], f = h[5], g = h[6], hh = h[7]
-            for i in 0..<64 {
-                let S1 = (e >> 6 | e << 26) ^ (e >> 11 | e << 21) ^ (e >> 25 | e << 7)
-                let ch = (e & f) ^ ((~e) & g)
-                let temp1 = hh &+ S1 &+ ch &+ k[i] &+ w[i]
-                let S0 = (a >> 2 | a << 30) ^ (a >> 13 | a << 19) ^ (a >> 22 | a << 10)
-                let maj = (a & b) ^ (a & c) ^ (b & c)
-                let temp2 = S0 &+ maj
-                hh = g; g = f; f = e; e = d &+ temp1; d = c; c = b; b = a; a = temp1 &+ temp2
-            }
-            h[0] = h[0] &+ a; h[1] = h[1] &+ b; h[2] = h[2] &+ c; h[3] = h[3] &+ d
-            h[4] = h[4] &+ e; h[5] = h[5] &+ f; h[6] = h[6] &+ g; h[7] = h[7] &+ hh
+
+        guard let decoded = String(data: raw, encoding: .utf8)?
+            .trimmingCharacters(in: .whitespacesAndNewlines),
+            !decoded.isEmpty
+        else {
+            throw PhoneOutboxError.storageCorrupt
         }
-        return h.map { String(format: "%08x", $0) }.joined()
+        try enforceBackupExclusion(on: &installFile)
+        return decoded
     }
+}
+
+private func isNoSuchFileError(_ error: Error) -> Bool {
+    let nsError = error as NSError
+    if nsError.domain == NSCocoaErrorDomain &&
+        (nsError.code == NSFileReadNoSuchFileError || nsError.code == NSFileNoSuchFileError) {
+        return true
+    }
+    if nsError.domain == NSPOSIXErrorDomain && nsError.code == ENOENT {
+        return true
+    }
+    if let underlying = nsError.userInfo[NSUnderlyingErrorKey] as? Error {
+        return isNoSuchFileError(underlying)
+    }
+    return false
+}
+
+private func enforceBackupExclusion(on url: inout URL) throws {
+    #if canImport(Darwin)
+    var excluded = URLResourceValues()
+    excluded.isExcludedFromBackup = true
+    do {
+        try url.setResourceValues(excluded)
+    } catch {
+        throw PhoneOutboxError.writeFailed
+    }
+    #endif
 }
 
 /// Atomic, per-home-staged, backup-excluded file backing store parameterized by `PhoneOutboxSealer`.
@@ -131,13 +151,13 @@ public struct PhoneOutboxRawStore: PhoneOutboxBackingStore, Sendable {
     }
 
     public func load() throws -> Data? {
-        guard FileManager.default.fileExists(atPath: layout.fileURL.path) else {
-            return nil
-        }
         let raw: Data
         do {
             raw = try Data(contentsOf: layout.fileURL)
         } catch {
+            if isNoSuchFileError(error) {
+                return nil
+            }
             throw PhoneOutboxError.storageUnavailable
         }
 
@@ -160,9 +180,7 @@ public struct PhoneOutboxRawStore: PhoneOutboxBackingStore, Sendable {
 
         var stages = layout.stagingURL
         try FileManager.default.createDirectory(at: stages, withIntermediateDirectories: true)
-        var excluded = URLResourceValues()
-        excluded.isExcludedFromBackup = true
-        try? stages.setResourceValues(excluded)
+        try enforceBackupExclusion(on: &stages)
 
         for leftover in (try? FileManager.default.contentsOfDirectory(at: stages, includingPropertiesForKeys: nil)) ?? [] {
             try? FileManager.default.removeItem(at: leftover)
@@ -176,7 +194,7 @@ public struct PhoneOutboxRawStore: PhoneOutboxBackingStore, Sendable {
             let options: Data.WritingOptions = [.withoutOverwriting]
             #endif
             try encoded.write(to: staged, options: options)
-            try? staged.setResourceValues(excluded)
+            try enforceBackupExclusion(on: &staged)
             guard rename(staged.path, layout.fileURL.path) == 0 else {
                 throw PhoneOutboxError.writeFailed
             }
@@ -187,18 +205,38 @@ public struct PhoneOutboxRawStore: PhoneOutboxBackingStore, Sendable {
     }
 
     public func erase() throws {
-        let fm = FileManager.default
-        if fm.fileExists(atPath: layout.fileURL.path) {
-            try fm.removeItem(at: layout.fileURL)
-        }
-        if fm.fileExists(atPath: layout.stagingURL.path) {
-            try? fm.removeItem(at: layout.stagingURL)
-        }
+        try removeIfPresent(layout.fileURL)
+        try removeIfPresent(layout.stagingURL)
         try sealer.deleteKey()
+    }
+
+    private func removeIfPresent(_ url: URL) throws {
+        do {
+            try FileManager.default.removeItem(at: url)
+        } catch {
+            if !isNoSuchFileError(error) {
+                throw PhoneOutboxError.storageUnavailable
+            }
+        }
     }
 }
 
 #if canImport(CryptoKit) && canImport(Security)
+extension PhoneOutboxStoreLayout {
+    /// Returns a distinct file, per-home staging directory, and key account for `(identity, installID)` using CryptoKit SHA256.
+    public static func forPairing(
+        folder: URL,
+        identity: PhoneOutboxIdentity,
+        installID: String
+    ) -> PhoneOutboxStoreLayout {
+        let canonical = "\(identity.hostPin)\n\(identity.phonePin)"
+        let digest = SHA256.hash(data: Data(canonical.utf8))
+            .map { String(format: "%02x", $0) }
+            .joined()
+        return forPairing(folder: folder, digest: digest, installID: installID)
+    }
+}
+
 /// Provides the 256-bit AES-GCM key protecting `PhoneOutboxStore`.
 public protocol PhoneOutboxKeyProvider: Sendable {
     func loadKey() throws -> SymmetricKey?
@@ -326,15 +364,6 @@ public struct PhoneOutboxStore: PhoneOutboxBackingStore, Sendable {
         self.rawStore = PhoneOutboxRawStore(
             layout: layout,
             sealer: PhoneOutboxAESGCMSealer(keyProvider: PhoneOutboxKeychainKeyProvider(account: layout.keyAccount))
-        )
-    }
-
-    public init(folder: URL, appIdentity: String) {
-        let digest = PhoneOutboxStoreLayout.sha256Hex(Data(appIdentity.utf8))
-        self.init(
-            folder: folder,
-            fileName: "outbox-\(digest.prefix(32)).sealed",
-            keyProvider: PhoneOutboxKeychainKeyProvider(account: appIdentity)
         )
     }
 

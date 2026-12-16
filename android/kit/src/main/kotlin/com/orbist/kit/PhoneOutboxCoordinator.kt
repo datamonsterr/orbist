@@ -43,8 +43,20 @@ class PhoneOutboxCoordinator(
     )
     val state: StateFlow<OutboxState> = _state.asStateFlow()
 
+    private data class BoundSession(
+        val job: Job,
+        val listener: () -> Unit,
+        val previousListener: (() -> Unit)?,
+        var active: Boolean = true,
+    )
+
+    private data class VerifiedConnection(
+        val socket: PhoneSocket,
+        val authority: VerifiedAuthority,
+    )
+
     private val sendMutex = Mutex()
-    private val sessionJobs = HashMap<PhoneSession, Job>()
+    private val boundSessions = HashMap<PhoneSession, BoundSession>()
 
     init {
         scope.launch { refreshState() }
@@ -58,26 +70,35 @@ class PhoneOutboxCoordinator(
 
     fun bind(session: PhoneSession) {
         if (session.isSample) return
-        if (sessionJobs.containsKey(session)) return
+        if (boundSessions.containsKey(session)) return
 
         val previousIdentity = session.onIdentityChanged
-        session.onIdentityChanged = {
+        lateinit var bound: BoundSession
+        val listener: () -> Unit = {
             previousIdentity?.invoke()
-            scope.launch { onIdentityChanged() }
+            if (bound.active) {
+                scope.launch { onIdentityChanged() }
+            }
         }
+        session.onIdentityChanged = listener
 
         val job = scope.launch {
             combine(
-                session.boardFresh,
-                session.orbistPairingId,
-                session.homeHasWorkspaceV1,
-                session.homeHasKeyedAsksV1,
-                session.access,
-            ) { boardFresh, pairingId, hasWorkspace, hasKeyedAsks, access ->
-                SessionSnapshot(boardFresh, pairingId, hasWorkspace, hasKeyedAsks, access)
-            }.collect { snap ->
+                combine(
+                    session.boardFresh,
+                    session.orbistPairingId,
+                    session.homeHasWorkspaceV1,
+                    session.homeHasKeyedAsksV1,
+                    session.access,
+                ) { boardFresh, pairingId, hasWorkspace, hasKeyedAsks, access ->
+                    SessionSnapshot(boardFresh, pairingId, hasWorkspace, hasKeyedAsks, access)
+                },
+                session.taskBoard,
+            ) { snap, board ->
+                snap to board
+            }.collect { (snap, board) ->
                 if (!snap.boardFresh) return@collect
-                val authority = buildAuthority(session, snap)
+                val authority = buildAuthority(session, snap, board)
                 val updated = outbox.recordVerifiedSession(authority)
                 _state.value = updated
                 if (authority.supportsKeyedAsks &&
@@ -85,38 +106,40 @@ class PhoneOutboxCoordinator(
                     !updated.lockedOrCorrupt &&
                     updated.pending.any { it.status == OutboxEntryStatus.Queued }
                 ) {
-                    drainOnce(session, authority)
+                    drainOnce(session)
                 }
             }
         }
-        sessionJobs[session] = job
+        bound = BoundSession(job = job, listener = listener, previousListener = previousIdentity)
+        boundSessions[session] = bound
+    }
+
+    fun unbind(session: PhoneSession) {
+        val bound = boundSessions.remove(session) ?: return
+        bound.active = false
+        bound.job.cancel()
+        if (session.onIdentityChanged === bound.listener) {
+            session.onIdentityChanged = bound.previousListener
+        }
     }
 
     suspend fun enqueue(text: String, scope: OutboxScope): EnqueueResult {
         val result = outbox.enqueue(text, scope)
         refreshState()
+        if (result is EnqueueResult.Queued) {
+            this.scope.launch { drainBoundSessions() }
+        }
         return result
     }
 
     suspend fun retry(entryId: String, session: PhoneSession): BeginSendResult {
-        if (!session.boardFresh.value) {
-            return BeginSendResult.NotAllowed("not_ready")
-        }
-        val authority = buildAuthority(
-            session,
-            SessionSnapshot(
-                boardFresh = true,
-                pairingId = session.orbistPairingId.value,
-                hasWorkspace = session.homeHasWorkspaceV1.value,
-                hasKeyedAsks = session.homeHasKeyedAsksV1.value,
-                access = session.access.value,
-            ),
-        )
         return sendMutex.withLock {
-            val begin = outbox.beginRetry(entryId, authority)
+            val conn = currentVerifiedConnection(session)
+                ?: return@withLock BeginSendResult.NotAllowed("not_ready")
+            val begin = outbox.beginRetry(entryId, conn.authority)
             refreshState()
             if (begin is BeginSendResult.Ready) {
-                deliverAndFinish(session, begin.dispatch)
+                deliverAndFinish(session, begin.dispatch, conn)
             }
             begin
         }
@@ -137,6 +160,9 @@ class PhoneOutboxCoordinator(
     }
 
     suspend fun purge(): OutboxState {
+        for (session in boundSessions.keys.toList()) {
+            unbind(session)
+        }
         val updated = outbox.purge()
         _state.value = updated
         return updated
@@ -156,26 +182,53 @@ class PhoneOutboxCoordinator(
 
     suspend fun cachedRounds(scope: OutboxScope): List<CachedConversationRound> = outbox.cachedRounds(scope)
 
-    private suspend fun drainOnce(session: PhoneSession, authority: VerifiedAuthority) {
+    private suspend fun drainBoundSessions() {
+        for (session in boundSessions.keys.toList()) {
+            if (currentVerifiedConnection(session) != null) {
+                drainOnce(session)
+            }
+        }
+    }
+
+    private suspend fun drainOnce(session: PhoneSession) {
         sendMutex.withLock {
-            while (session.boardFresh.value) {
-                val begin = outbox.beginNextSend(authority)
+            while (true) {
+                val conn = currentVerifiedConnection(session) ?: break
+                val begin = outbox.beginNextSend(conn.authority)
                 refreshState()
                 if (begin !is BeginSendResult.Ready) break
-                val outcome = deliverAndFinish(session, begin.dispatch)
+                val outcome = deliverAndFinish(session, begin.dispatch, conn)
                 if (outcome is DispatchOutcome.TransportLost) break
             }
         }
     }
 
-    private suspend fun deliverAndFinish(session: PhoneSession, dispatch: OutboxDispatch): DispatchOutcome {
+    private suspend fun deliverAndFinish(
+        session: PhoneSession,
+        dispatch: OutboxDispatch,
+        conn: VerifiedConnection,
+    ): DispatchOutcome {
         val outcome = try {
             val payload = PhoneJson.obj(
                 "text" to JsonPrimitive(dispatch.entry.text),
                 "focusedProjectId" to (dispatch.entry.scope as? OutboxScope.Project)?.projectId?.let(::JsonPrimitive),
                 "key" to JsonPrimitive(dispatch.entry.id),
             )
-            val result = session.change(PhoneRequest.`converse`, listOf(payload))
+            // Last non-suspending guard before forwarding onto the exact verified socket.
+            val currentPairing = session.orbistPairingId.value.orEmpty()
+            if (session.mac.value.pin != outbox.hostPin || currentPairing != conn.authority.pairingId) {
+                onIdentityChanged()
+                return DispatchOutcome.Refused(OutboxRefusalReason.HomeChanged)
+            }
+            val scope = dispatch.entry.scope
+            if (scope is OutboxScope.Project && session.taskBoard.value?.projects?.none { it.id == scope.projectId } == true) {
+                outbox.finishDispatch(dispatch.token, DispatchOutcome.Refused(OutboxRefusalReason.ProjectMissing))
+                refreshState()
+                return DispatchOutcome.Refused(OutboxRefusalReason.ProjectMissing)
+            }
+            val result = session.sendGuarded(conn.socket, PhoneRequest.`converse`, listOf(payload)) {
+                isLiveAuthorityStillValid(session, dispatch.entry.scope, conn.authority)
+            }
             if (result["ok"].flag) {
                 DispatchOutcome.Confirmed
             } else {
@@ -204,18 +257,50 @@ class PhoneOutboxCoordinator(
         val finishResult = outbox.finishDispatch(dispatch.token, outcome)
         refreshState()
         if (outcome is DispatchOutcome.Confirmed && finishResult is FinishResult.Applied) {
-            session.clearConversationCache()
-            session.refreshWorkspace()
+            if (session.activeVerifiedSocket() === conn.socket) {
+                session.clearConversationCache()
+                session.refreshWorkspace()
+            }
         }
         return outcome
     }
 
-    private fun buildAuthority(session: PhoneSession, snap: SessionSnapshot): VerifiedAuthority {
+    private fun currentVerifiedConnection(session: PhoneSession): VerifiedConnection? {
+        val socket = session.activeVerifiedSocket() ?: return null
+        if (session.mac.value.pin != outbox.hostPin) return null
+        val snap = SessionSnapshot(
+            boardFresh = session.boardFresh.value,
+            pairingId = session.orbistPairingId.value,
+            hasWorkspace = session.homeHasWorkspaceV1.value,
+            hasKeyedAsks = session.homeHasKeyedAsksV1.value,
+            access = session.access.value,
+        )
+        val authority = buildAuthority(session, snap, session.taskBoard.value)
+        if (!authority.supportsKeyedAsks) return null
+        return VerifiedConnection(socket, authority)
+    }
+
+    private fun isLiveAuthorityStillValid(
+        session: PhoneSession,
+        scope: OutboxScope,
+        expected: VerifiedAuthority,
+    ): Boolean {
+        if (session.mac.value.pin != outbox.hostPin) return false
+        if (session.orbistPairingId.value.orEmpty() != expected.pairingId) return false
+        if (session.access.value != "full") return false
+        if (!session.homeHasWorkspaceV1.value || !session.homeHasKeyedAsksV1.value) return false
+        if (scope is OutboxScope.Project && session.taskBoard.value?.projects?.none { it.id == scope.projectId } == true) {
+            return false
+        }
+        return true
+    }
+
+    private fun buildAuthority(session: PhoneSession, snap: SessionSnapshot, board: PhoneBoard?): VerifiedAuthority {
         val caps = buildSet {
             if (snap.hasWorkspace) add(PhoneOutbox.CAPABILITY_WORKSPACE)
             if (snap.hasKeyedAsks) add(PhoneOutbox.CAPABILITY_KEYED_ASKS)
         }
-        val projects = session.taskBoard.value?.projects?.map {
+        val projects = board?.projects?.map {
             OutboxProject(id = it.id, key = it.key ?: "", name = it.name)
         }.orEmpty()
         return VerifiedAuthority(

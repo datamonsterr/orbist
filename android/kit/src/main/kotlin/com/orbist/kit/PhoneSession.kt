@@ -997,12 +997,16 @@ class PhoneSession(
                     }
                 }
                 channel == "inf:tasks" && payload != null -> {
+                    val prevBoard = syncedBoard
                     val board = decoded.board()
                     syncedBoard = board
                     if (holding) { held?.deltas?.clear(); held?.boardSeq = board.seq }
                     saw(PhoneSnapshot.Board(board), show = !holding)
                     if (!replayed && !holding) supersede(PhoneRequest.`board`.raw)
-                    if (!holding) reconcileProjectFocusWithBoard(board, socket)
+                    if (!holding) {
+                        reconcileProjectFocusWithBoard(board, socket)
+                        refreshOnMeaningfulBoardChange(prevBoard, board, socket)
+                    }
                 }
                 // A delta folds onto the board held, as on the Mac; a full read is the contract's resync path for a delta
                 // with no base to apply to.
@@ -1027,6 +1031,8 @@ class PhoneSession(
                         else if (next.seq != base.seq) {
                             syncedBoard = next; saw(PhoneSnapshot.Board(next))
                             if (!replayed) supersede(PhoneRequest.`board`.raw)
+                            reconcileProjectFocusWithBoard(next, socket)
+                            refreshOnMeaningfulBoardChange(base, next, socket)
                         }
                     }
                 }
@@ -1066,10 +1072,28 @@ class PhoneSession(
         val type = event["type"].text ?: return
         if (type == "firstmate_state") event["busy"].bool?.let { busy ->
             val eventScope = event["projectId"].text
-            val matchesFocus = !_homeHasWorkspaceV1.value || eventScope == _projectFocus.value
-            if (matchesFocus) {
+            if (!_homeHasWorkspaceV1.value) {
                 if (holding) held?.busy = busy else { _firstmateBusy.value = busy; _firstmateObserved.value = true }
                 if (sceneObservations) supersede(PhoneRequest.`conversationState`.raw)
+            } else {
+                val focus = _projectFocus.value
+                when {
+                    focus != null -> if (eventScope == focus) {
+                        if (holding) held?.busy = busy else { _firstmateBusy.value = busy; _firstmateObserved.value = true }
+                        if (sceneObservations) supersedeScoped(PhoneRequest.`conversationState`.raw, focus)
+                    }
+                    eventScope == null -> {
+                        if (holding) held?.busy = busy else { _firstmateBusy.value = busy; _firstmateObserved.value = true }
+                        if (sceneObservations) supersedeScoped(PhoneRequest.`conversationState`.raw, null)
+                    }
+                    busy -> {
+                        if (holding) held?.busy = true else { _firstmateBusy.value = true; _firstmateObserved.value = true }
+                        if (sceneObservations) supersedeScoped(PhoneRequest.`conversationState`.raw, null)
+                    }
+                    else -> {
+                        if (sceneObservations && !holding) refresh(PhoneRequest.`conversationState`.raw, socket)
+                    }
+                }
             }
         }
         if (contact == PhoneReach.InReach && !replayed) {
@@ -1078,7 +1102,8 @@ class PhoneSession(
         }
         if (type == "user_turn" || type == "firstmate_reply") {
             val eventScope = event["projectId"].text
-            if (!_homeHasWorkspaceV1.value || eventScope == null || eventScope == _projectFocus.value) {
+            val focus = _projectFocus.value
+            if (!_homeHasWorkspaceV1.value || focus == null || eventScope == null || eventScope == focus) {
                 refresh(PhoneRequest.`lastTurn`.raw, socket)
             }
         }
@@ -1184,6 +1209,33 @@ class PhoneSession(
         }
         if (sceneObservations && (focusCleared || (PhoneRequest.`conversationState`.raw !in ready && PhoneRequest.`conversationState`.raw !in pending.values))) {
             refresh(PhoneRequest.`conversationState`.raw, socket)
+        }
+    }
+
+    private suspend fun refreshOnMeaningfulBoardChange(prev: PhoneBoard?, next: PhoneBoard, socket: PhoneSocket) {
+        if (!_homeHasWorkspaceV1.value || prev == null) return
+        val focus = _projectFocus.value
+        val projectsChanged = prev.projects != next.projects
+        val tasksChanged = if (focus == null) {
+            prev.tasks != next.tasks
+        } else {
+            prev.tasks.filter { it.projectId == focus } != next.tasks.filter { it.projectId == focus }
+        }
+        if (!projectsChanged && !tasksChanged) return
+        if (PhoneRequest.`lastTurn`.raw !in pending.values) {
+            refresh(PhoneRequest.`lastTurn`.raw, socket)
+        }
+        if (sceneObservations && PhoneRequest.`conversationState`.raw !in pending.values) {
+            refresh(PhoneRequest.`conversationState`.raw, socket)
+        }
+    }
+
+    private fun supersedeScoped(channel: String, expectedScope: String?) {
+        pending.entries.firstOrNull { (id, ch) ->
+            ch == channel && pendingScopes[id] == expectedScope
+        }?.key?.let {
+            pending.remove(it); waitingSince.remove(it); pendingScopes.remove(it)
+            markReady(channel)
         }
     }
 
@@ -1490,6 +1542,21 @@ class PhoneSession(
     private fun readTurn() {
         val live = socket ?: return
         scope.launch { runCatching { refresh(PhoneRequest.`lastTurn`.raw, live) }.onFailure { if (it is CancellationException) throw it } }
+    }
+
+    internal fun activeVerifiedSocket(): PhoneSocket? =
+        socket?.takeIf { contact == PhoneReach.InReach && _boardFresh.value }
+
+    internal suspend fun sendGuarded(
+        expectedSocket: PhoneSocket,
+        channel: PhoneRequest,
+        args: List<JsonElement>,
+        guard: () -> Boolean,
+    ): JsonElement {
+        if (socket !== expectedSocket || contact != PhoneReach.InReach || !_boardFresh.value || !guard()) {
+            throw PhoneError.Unavailable
+        }
+        return invoke(channel.raw, changes = true, args)
     }
 
     /** Refreshes the board and last turn on the current in-reach socket (used after outbox delivery). */

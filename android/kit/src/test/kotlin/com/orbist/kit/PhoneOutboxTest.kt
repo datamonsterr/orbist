@@ -595,4 +595,19 @@ class PhoneOutboxTest {
         assertFalse(cached.replyText!!.last().isHighSurrogate())
         assertEquals(PhoneOutbox.MAX_ROUND_TEXT_LENGTH - 1, cached.userText.length)
     }
+
+    @Test fun authDowngradeWriteFailureDoesNotLeaveOfflineQueueAllowed() = runTest {
+        val storage = FakeOutboxStorage()
+        val outbox = PhoneOutbox(hostPin, phonePin, storage, ioDispatcher = StandardTestDispatcher(testScheduler))
+        outbox.recordVerifiedSession(authority())
+        assertTrue(outbox.state().offlineQueueAllowed)
+
+        // Downgrade to read-only / no keyed-asks while storage write fails.
+        storage.failWriteMessage = "disk full"
+        val downgraded = outbox.recordVerifiedSession(authority(fullAccess = false, capabilities = emptySet()))
+        assertFalse(downgraded.offlineQueueAllowed)
+        assertFalse(outbox.state().offlineQueueAllowed)
+        val enq = outbox.enqueue("Should be rejected", OutboxScope.Global)
+        assertTrue(enq is EnqueueResult.Rejected)
+    }
 }

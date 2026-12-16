@@ -1,5 +1,6 @@
 package com.orbist.kit
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.StandardTestDispatcher
@@ -30,9 +31,14 @@ class PhoneOutboxCoordinatorTest {
 
     private class MemoryStorage : OutboxStorage {
         private val map = HashMap<Pair<String, String>, OutboxSnapshot>()
+        var writeGate: CompletableDeferred<Unit>? = null
+        var gateOnUncertainWrite = false
         override suspend fun read(hostPin: String, phonePin: String): OutboxReadResult =
             map[hostPin to phonePin]?.let { OutboxReadResult.Loaded(it) } ?: OutboxReadResult.Missing
         override suspend fun write(hostPin: String, phonePin: String, snapshot: OutboxSnapshot) {
+            if (!gateOnUncertainWrite || snapshot.pending.any { it.status == OutboxEntryStatus.Uncertain }) {
+                writeGate?.await()
+            }
             map[hostPin to phonePin] = snapshot
         }
         override suspend fun delete(hostPin: String, phonePin: String) {
@@ -261,5 +267,187 @@ class PhoneOutboxCoordinatorTest {
         runCurrent()
 
         assertEquals(OutboxEntryStatus.Refused(OutboxRefusalReason.Invalid), h.coordinator.state.value.pending.single().status)
+    }
+
+    @Test fun delayedStoreDuringBeginNextSendDoesNotSendOverNewSocketB() = runTest {
+        val storage = MemoryStorage()
+        val h = Harness(this, storage)
+        val c1 = h.computer()
+        h.session.start()
+        runCurrent()
+        h.connectFull(c1)
+        c1.cancel(1001)
+        runCurrent()
+
+        h.coordinator.enqueue("Ask A", OutboxScope.Global)
+        runCurrent()
+
+        // Gate store write when beginNextSend persists Uncertain.
+        val gate = CompletableDeferred<Unit>()
+        storage.gateOnUncertainWrite = true
+        storage.writeGate = gate
+
+        val c2 = h.computer()
+        advanceTimeBy(5_000)
+        runCurrent()
+        h.connectFull(c2)
+
+        // c2 has NOT sent inf:converse yet because beginNextSend is suspended on store IO.
+        assertTrue(c2.invokes.none { it["channel"].text == PhoneRequest.`converse`.raw })
+
+        // Socket A drops and socket B connects with read-only access while store IO is still suspended!
+        c2.cancel(1001)
+        runCurrent()
+        val c3 = h.computer()
+        advanceTimeBy(5_000)
+        runCurrent()
+        h.connectFull(c3, access = "read")
+
+        // Release store IO gate: drainOnce for c2 MUST NOT forward A's text over c3!
+        storage.writeGate = null
+        gate.complete(Unit)
+        runCurrent()
+
+        assertTrue(c2.invokes.none { it["channel"].text == PhoneRequest.`converse`.raw })
+        assertTrue(c3.invokes.none { it["channel"].text == PhoneRequest.`converse`.raw })
+    }
+
+    @Test fun boardOnlyPushRemovingProjectUpdatesAuthorityAndRefusesQueuedAsk() = runTest {
+        val storage = MemoryStorage()
+        val h = Harness(this, storage)
+        val c1 = h.computer()
+        h.session.start()
+        runCurrent()
+        h.connectFull(c1)
+        c1.cancel(1001)
+        runCurrent()
+
+        h.coordinator.enqueue("First global", OutboxScope.Global)
+        h.coordinator.enqueue("For removed project", OutboxScope.Project("project/1"))
+        runCurrent()
+
+        val gate = CompletableDeferred<Unit>()
+        storage.gateOnUncertainWrite = true
+        storage.writeGate = gate
+
+        val c2 = h.computer()
+        advanceTimeBy(5_000)
+        runCurrent()
+        h.connectFull(c2)
+
+        // While beginNextSend is suspended on Global item, host pushes board-only update removing project/1!
+        c2.frame(
+            "t" to "push",
+            "seq" to 1,
+            "channel" to "inf:tasks",
+            "payload" to boardJson(projects = listOf("global" to "Global")),
+        )
+        runCurrent()
+
+        // Release store IO and answer Global send.
+        storage.writeGate = null
+        gate.complete(Unit)
+        runCurrent()
+
+        val sends = c2.invokes.filter { it["channel"].text == PhoneRequest.`converse`.raw }
+        assertEquals(1, sends.size)
+        assertEquals("First global", sends.single()["args"].list.first()["text"].text)
+        c2.frame("t" to "result", "id" to sends.single()["id"].whole, "ok" to true, "value" to PhoneJson.obj("ok" to JsonPrimitive(true)))
+        runCurrent()
+
+        // Removed project item must be refused (ProjectMissing), never sent, and authority projects updated.
+        val remaining = h.coordinator.state.value.pending.single()
+        assertEquals("For removed project", remaining.text)
+        assertEquals(OutboxEntryStatus.Refused(OutboxRefusalReason.ProjectMissing), remaining.status)
+        assertEquals(listOf("global"), h.coordinator.state.value.projects.map { it.id })
+    }
+
+    @Test fun networkReturningWhileEnqueueSuspendsDrainsWithoutAnotherReconnect() = runTest {
+        val storage = MemoryStorage()
+        val h = Harness(this, storage)
+        val c1 = h.computer()
+        h.session.start()
+        runCurrent()
+        h.connectFull(c1)
+        c1.cancel(1001)
+        runCurrent()
+
+        val gate = CompletableDeferred<Unit>()
+        storage.writeGate = gate
+        val enqJob = launch { h.coordinator.enqueue("While reconnecting", OutboxScope.Global) }
+        runCurrent()
+
+        // Network returns and board becomes fresh BEFORE enqueue finishes writing!
+        val c2 = h.computer()
+        advanceTimeBy(5_000)
+        runCurrent()
+        h.connectFull(c2)
+        assertTrue(c2.invokes.none { it["channel"].text == PhoneRequest.`converse`.raw })
+
+        // Now enqueue finishes; coordinator must drain immediately without needing another disconnect/reconnect.
+        storage.writeGate = null
+        gate.complete(Unit)
+        runCurrent()
+        enqJob.join()
+
+        val sends = c2.invokes.filter { it["channel"].text == PhoneRequest.`converse`.raw }
+        assertEquals(1, sends.size)
+        assertEquals("While reconnecting", sends.single()["args"].list.first()["text"].text)
+    }
+
+    @Test fun unbindAndPurgeDoNotRetainOldSessionCallbacks() = runTest {
+        val h = Harness(this)
+        val c1 = h.computer()
+        h.session.start()
+        runCurrent()
+        h.connectFull(c1)
+
+        h.coordinator.unbind(h.session)
+        h.session.onIdentityChanged?.invoke()
+        runCurrent()
+        assertFalse(h.coordinator.state.value.identityBlocked)
+
+        // Re-bind then purge must also detach callbacks.
+        h.coordinator.bind(h.session)
+        h.coordinator.purge()
+        runCurrent()
+        h.session.onIdentityChanged?.invoke()
+        runCurrent()
+        assertFalse(h.coordinator.state.value.identityBlocked)
+    }
+
+    @Test fun retryRecomputesAuthorityAfterAcquiringSendMutex() = runTest {
+        val storage = MemoryStorage()
+        val h = Harness(this, storage)
+        val c1 = h.computer()
+        h.session.start()
+        runCurrent()
+        h.connectFull(c1)
+        c1.cancel(1001)
+        runCurrent()
+
+        val queued = (h.coordinator.enqueue("First ask", OutboxScope.Global) as EnqueueResult.Queued).entry
+        runCurrent()
+
+        val c2 = h.computer()
+        advanceTimeBy(5_000)
+        runCurrent()
+        h.connectFull(c2)
+        val firstSend = c2.invokes.single { it["channel"].text == PhoneRequest.`converse`.raw }
+
+        // While sendMutex is held by firstSend, enqueue/prepare an uncertain item? Better: disconnect while retry waits on sendMutex!
+        // Start retry while boardFresh is true; retry will wait on sendMutex.
+        var retryResult: BeginSendResult? = null
+        val retryJob = launch {
+            retryResult = h.coordinator.retry(queued.id, h.session)
+        }
+        runCurrent()
+
+        // Now c2 disconnects (boardFresh becomes false) BEFORE sendMutex is released!
+        c2.cancel(1001)
+        runCurrent()
+        retryJob.join()
+
+        assertTrue("Expected NotAllowed after disconnect, got $retryResult", retryResult is BeginSendResult.NotAllowed)
     }
 }

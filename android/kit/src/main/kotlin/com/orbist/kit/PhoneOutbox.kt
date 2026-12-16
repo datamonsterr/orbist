@@ -266,7 +266,10 @@ class PhoneOutbox(
             projects = sanitizeProjects(authority.projects),
             identityBlocked = false,
         )
-        commit(next)
+        if (commit(next) != null && !authority.supportsKeyedAsks) {
+            // Fail closed on auth downgrade even if disk write fails.
+            snapshot = next
+        }
         snapshot.toState()
     }
 

@@ -35,6 +35,7 @@ struct PhoneTaskRecord: View {
     @Environment(\.verticalSizeClass) private var verticalSize
     @State private var detailFailedMissing = false
     @State private var wasOnBoard = false
+    @State private var recordActive = false
     @State private var busy = false
     @State private var pressed: String?
     @State private var problem: String?
@@ -115,8 +116,12 @@ struct PhoneTaskRecord: View {
             // INF-589 item 12: a soft tap once the computer accepts a change from the record.
             .sensoryFeedback(.phone, trigger: sent)
             .onAppear {
+                recordActive = true
                 messageContext.taskID = initial.id
                 if boardTask != nil { wasOnBoard = true }
+            }
+            .onDisappear {
+                recordActive = false
             }
             .onChange(of: boardTask != nil) { _, present in
                 if present { wasOnBoard = true }
@@ -1028,13 +1033,24 @@ struct PhoneTaskRecord: View {
             return
         }
         let words = draft
+        let sentTaskID = initial.id
+        let sentPairingID = session.orbistPairingId
+        let sentCoordinator = isCoordinator
         busy = true; pressed = control; problem = nil
         if clearDraft { draft = ""; steerPhotos.removeAll { photo in photos.contains { $0.id == photo.id } } }
         let box = $draft, shelf = $steerPhotos, sets = session.homeTakesPictureSets
         var restore: (@MainActor () -> Void)?
         if clearDraft {
             restore = { @MainActor in
-                if box.wrappedValue.isEmpty { box.wrappedValue = words }
+                if sentCoordinator {
+                    guard recordActive,
+                          messageContext.taskID == sentTaskID,
+                          !session.removed,
+                          session.orbistPairingId == sentPairingID else { return }
+                    box.wrappedValue = PhoneRecord.mergeRefusedCoordinatorSteerDraft(failed: words, current: box.wrappedValue)
+                } else {
+                    if box.wrappedValue.isEmpty { box.wrappedValue = words }
+                }
                 // A refusal puts the photos back in front of any added since, as the message box does.
                 if !photos.isEmpty { shelf.wrappedValue = PhonePictureBudget.kept(photos + shelf.wrappedValue, sets: sets) { $0.data.count } }
             }

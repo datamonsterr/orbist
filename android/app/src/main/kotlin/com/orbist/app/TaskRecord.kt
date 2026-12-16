@@ -189,6 +189,10 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
     }
     val currentBoard by rememberUpdatedState(board)
     val currentListed by rememberUpdatedState(listed)
+    val currentOpened by rememberUpdatedState(opened)
+    val currentSession by rememberUpdatedState(session)
+    var recordActive by remember { mutableStateOf(true) }
+    DisposableEffect(Unit) { onDispose { recordActive = false } }
     LaunchedEffect(isCoordinator, boardLoaded, listed, readProblem) {
         if (isCoordinator && boardLoaded && listed == null) removed = true
         else if (listed != null) removed = false
@@ -239,7 +243,7 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
     }
 
     fun change(kind: PhoneIntent.Kind, args: List<JsonElement>, control: String, channel: PhoneRequest = PhoneRequest.`run`, restore: (() -> Unit)? = null) {
-        if (busy != null || !session.canChange) return
+        if (busy != null || !session.canChange) { restore?.invoke(); return }
         busy = control; problem = null
         scope.launch {
             try {
@@ -394,6 +398,11 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
                             restore()
                         }
                     }
+                    val canRestoreSteer: (String, PhoneSession, String?) -> Boolean = { id, owner, pairing ->
+                        recordActive && currentOpened == id && currentSession === owner &&
+                            currentSession.orbistPairingId.value == pairing &&
+                            currentSession.reach.value != PhoneReach.Removed
+                    }
                     if (compactLandscape && state != PhoneRecord.CrewState.closed) {
                         Row(
                             Modifier.fillMaxWidth(),
@@ -408,7 +417,8 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
                             SteerBox(
                                 session, controlsActive, isCoordinator, canSteerTask,
                                 steerReason, task, transcript, state == PhoneRecord.CrewState.working, busy != null,
-                                { steerFocused = it }, modifier = Modifier.weight(1f), compact = true, send = steerAction,
+                                { steerFocused = it }, modifier = Modifier.weight(1f), compact = true,
+                                canRestoreSteer = canRestoreSteer, send = steerAction,
                             )
                         }
                     } else {
@@ -422,7 +432,7 @@ fun TaskRecord(session: PhoneSession, id: String, focus: ProjectFocus, onClose: 
                         } else SteerBox(
                             session, controlsActive, isCoordinator, canSteerTask,
                             steerReason, task, transcript, state == PhoneRecord.CrewState.working, busy != null,
-                            { steerFocused = it }, send = steerAction,
+                            { steerFocused = it }, canRestoreSteer = canRestoreSteer, send = steerAction,
                         )
                     }
                 } else if (bar != null && showsBar) {
@@ -870,6 +880,7 @@ private fun SteerBox(
     focused: (Boolean) -> Unit,
     modifier: Modifier = Modifier,
     compact: Boolean = false,
+    canRestoreSteer: (String, PhoneSession, String?) -> Boolean = { _, _, _ -> true },
     send: (PhoneIntent.Kind, List<JsonElement>, () -> Unit) -> Unit,
 ) {
     val palette = LocalPalette.current
@@ -906,9 +917,14 @@ private fun SteerBox(
             }
             val before = PhoneIntentLedger.captainSteers(crew)
             val args = listOf<JsonElement>(JsonPrimitive(task.id), JsonPrimitive(trimmed))
+            val sentTaskId = task.id
+            val sentSession = session
+            val sentPairingId = session.orbistPairingId.value
             draft = ""; problem = null
             send(PhoneIntent.Kind.Steer(task.id, trimmed, before), args) {
-                if (draft.isEmpty()) draft = trimmed
+                if (canRestoreSteer(sentTaskId, sentSession, sentPairingId)) {
+                    draft = PhoneRecord.mergeRefusedCoordinatorSteerDraft(trimmed, draft)
+                }
             }
             return
         }

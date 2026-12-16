@@ -20,6 +20,12 @@ Both ends prove possession of a P-256 key over TLS 1.3. The phone checks the SHA
 
 On a tailnet the coordinator records the joining node ID from `whois` and rejects another known node. A LAN connection without a node identity still needs the paired private key. The coordinator checks the current grant on upgrade, invocation and delivery. `RemovePhone` and `leave` revoke access, including open sessions.
 
+Phones treat HTTP 401 during upgrade and WebSocket close code 4401 as evidence of removal. Reserve those responses for a rejected pairing. If the coordinator cannot read its grants or is shutting down, refuse new work and end the connection as temporarily unavailable. A phone must retain its pairing and pending text through an ordinary restart. It can resume delivery only after a new authenticated welcome and a fresh board.
+
+## Large replies
+
+When the phone lists `frame-parts` in its hello, the computer can divide a large result or push into text messages. Send a `{"t":"parts","bytes":N}` header with the UTF-8 byte count of the complete JSON frame, then its pieces in order. End each piece on a character boundary. Finish one frame before starting the next. Both [Android](../../android/kit/src/main/kotlin/com/orbist/kit/PhoneFrame.kt) and [iOS](../../ios/Infinitary/InfinitaryKit/Sources/InfinitaryKit/PhoneFrame.swift) count the pieces as progress and reject a declared frame over 64 MiB. Other clients continue to receive one text message per frame.
+
 ## Scope and offline delivery
 
 Use the [protocol 16 extensions](../mobile-plan.md#connecting-the-engine) only when the authenticated welcome advertises them. A protocol version, a computer name or an address cannot establish support. Keep the companion's conversation shared. For a scoped coordinator, reject malformed IDs. A saved project can disappear before the next board arrives. Return idle state and no last turn for that project so the phone can finish reconnecting. Refuse requests for its history and writes. Never widen a read or redirect work to Global.

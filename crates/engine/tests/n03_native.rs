@@ -239,7 +239,7 @@ fn drive_recorded_pi_turn() -> Result<(), DriveError> {
 }
 
 #[test]
-fn required_acp_instructions_need_explicit_append_support() {
+fn required_acp_instructions_need_explicit_append_support() -> Result<(), DriveError> {
     for resume in [None, Some("existing-session")] {
         for capability in [
             None,
@@ -253,18 +253,28 @@ fn required_acp_instructions_need_explicit_append_support() {
                     ["append"] = capability;
             }
             let opening = Opening {
-                instructions: Some("scoped rules"),
                 resume,
                 ..Opening::in_directory(Path::new("/fixture/work"))
             };
-            assert!(matches!(
-                converse(Harness::Antigravity, &mut wire, &opening, "hi"),
-                Err(DriveError::Refused(message)) if message.contains("required system prompt instructions")
-            ));
+            let mut plain = Recorded {
+                replies: wire.replies.clone(),
+                ..Recorded::default()
+            };
+            converse(Harness::Antigravity, &mut plain, &opening, "hi")?;
+            assert!(plain.sent[1]["params"].get("_meta").is_none());
+            let required = Opening {
+                instructions: Some("scoped rules"),
+                ..opening
+            };
+            let outcome = converse(Harness::Antigravity, &mut wire, &required, "hi");
+            assert!(
+                matches!(outcome, Err(DriveError::Refused(message)) if message.contains("systemPrompt.append"))
+            );
             assert_eq!(wire.sent.len(), 1);
             assert_eq!(wire.sent[0]["method"], "initialize");
         }
     }
+    Ok(())
 }
 
 #[test]
@@ -273,24 +283,46 @@ fn append_instructions_to_the_stock_acp_prompt() -> Result<(), DriveError> {
         (None, "session/new"),
         (Some("existing-session"), "session/load"),
     ] {
-        let mut wire = Recorded::new(AGY);
-        wire.replies[0]["result"]["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]["append"] =
-            json!(true);
-        let opening = Opening {
-            instructions: Some("scoped rules"),
-            resume,
-            ..Opening::in_directory(Path::new("/fixture/work"))
-        };
-        converse(Harness::Antigravity, &mut wire, &opening, "hi")?;
-        let session = wire.sent.iter().find(|sent| sent["method"] == method);
-        assert_eq!(
-            session.map(
-                |sent| sent["params"]["_meta"]["antigravity"]["systemPrompt"]["append"].clone()
-            ),
-            Some(json!("scoped rules"))
-        );
+        for instructions in [None, Some("scoped rules")] {
+            let mut wire = Recorded::new(AGY);
+            wire.replies[0]["result"]["agentCapabilities"]["_meta"]["antigravity"]["systemPrompt"]
+                ["append"] = json!(true);
+            let opening = Opening {
+                instructions,
+                resume,
+                ..Opening::in_directory(Path::new("/fixture/work"))
+            };
+            converse(Harness::Antigravity, &mut wire, &opening, "hi")?;
+            assert_eq!(
+                wire.sent[0]["params"]["clientInfo"],
+                json!({"name":"orbist","version":env!("CARGO_PKG_VERSION")})
+            );
+            assert_eq!(wire.sent[1]["method"], method);
+            assert_eq!(
+                wire.sent[1]["params"]["_meta"]["antigravity"]["systemPrompt"].get("append"),
+                instructions.map(Value::from).as_ref()
+            );
+            assert_eq!(wire.sent[2]["method"], "session/prompt");
+        }
     }
     Ok(())
+}
+
+#[test]
+fn acp_suspension_takes_precedence_over_recoverable_errors() {
+    for error in [
+        json!({"code":429,"message":"Your account has been suspended"}),
+        json!({"code":-32000,"message":"Authentication required","data":{"reason":"ACCESS_SUSPENDED"}}),
+    ] {
+        let mut wire = Recorded::new(AGY);
+        wire.replies[0] = json!({"id":1,"error":error});
+        let opening = Opening::in_directory(Path::new("/fixture/work"));
+        assert!(matches!(
+            converse(Harness::Antigravity, &mut wire, &opening, "hi"),
+            Err(DriveError::Suspended)
+        ));
+        assert_eq!(wire.sent.len(), 1);
+    }
 }
 
 #[test]

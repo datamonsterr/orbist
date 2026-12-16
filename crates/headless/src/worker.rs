@@ -896,8 +896,8 @@ fn classify_outcome(
                 turn.tokens,
             )
         }
-        Err(DriveError::CutOff(signal)) => {
-            let reason = signal.to_string();
+        Err(error @ (DriveError::CutOff(_) | DriveError::Suspended)) => {
+            let reason = error.to_string();
             (
                 AttemptState::Failed {
                     reason: reason.clone(),

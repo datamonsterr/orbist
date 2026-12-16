@@ -453,6 +453,8 @@ pub enum DriveError {
     CutOff(CutOff),
     #[error("{0}")]
     Other(String),
+    #[error("Antigravity access suspended. Resolve the suspension with Google before resuming.")]
+    Suspended,
     #[error("the account is signed out")]
     SignedOut,
     #[error("provider rate limit reached")]
@@ -689,6 +691,8 @@ pub enum Cause {
     Quota,
     #[error("rate limit reached")]
     RateLimit,
+    #[error("Antigravity access suspended. Resolve the suspension with Google before resuming.")]
+    Suspended,
     #[error("the account is signed out")]
     Auth,
 }
@@ -705,6 +709,30 @@ fn failure(harness: Harness, error: &Value) -> DriveError {
     orbist_trace::skip!(
         "Pure classification of a provider error payload; the raw payload is not traced"
     );
+    if harness == Harness::Antigravity
+        && [
+            error,
+            &error["message"],
+            &error["status"],
+            &error["reason"],
+            &error["code"],
+            &error["data"]["message"],
+            &error["data"]["status"],
+            &error["data"]["reason"],
+            &error["data"]["code"],
+        ]
+        .into_iter()
+        .filter_map(Value::as_str)
+        .any(|text| {
+            let text = text.to_ascii_lowercase().replace(['_', '-'], " ");
+            let normalized = text.replace(" has been ", " ").replace(" is ", " ");
+            normalized.contains("account suspended")
+                || normalized.contains("access suspended")
+                || matches!(text.as_str(), "account suspension" | "access suspension")
+        })
+    {
+        return DriveError::Suspended;
+    }
     let mut signed_out = false;
     for value in [
         error,
@@ -1014,7 +1042,11 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
         wire,
         1,
         "initialize",
-        &json!({ "protocolVersion": 1, "clientCapabilities": {} }),
+        &json!({
+            "protocolVersion": 1,
+            "clientCapabilities": {},
+            "clientInfo": { "name": "orbist", "version": env!("CARGO_PKG_VERSION") }
+        }),
     )?;
     let initialized = answer(wire, 1, Harness::Antigravity)?;
     if opening.instructions.is_some()
@@ -1022,7 +1054,7 @@ fn acp(wire: &mut impl Wire, opening: &Opening<'_>, text: &str) -> Result<Turn, 
             != true
     {
         return Err(DriveError::Refused(
-            "Antigravity ACP does not support required system prompt instructions".to_owned(),
+            "Antigravity ACP does not support required system prompt instructions. Update agy to a version that advertises systemPrompt.append.".to_owned(),
         ));
     }
     let mut params = opening.acp_params();
@@ -1137,7 +1169,7 @@ fn drive_prompts(
                     if !open.is_empty() {
                         cancel(wire, &session)?;
                     }
-                } else if !cancelled {
+                } else if !cancelled || matches!(reason, DriveError::Suspended) {
                     return Err(reason);
                 }
             } else {

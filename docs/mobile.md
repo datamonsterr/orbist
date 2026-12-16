@@ -100,19 +100,29 @@ The [live Android journey](../scripts/test-android-workspace) starts a private c
 
 The journey steers, stops and continues a confined test program. It then queues another ask, closes the app and revokes the phone. The phone must return to Join. Even after a fresh pairing to the same computer, the revoked ask must never arrive. A final online revocation checks that an open session also loses access. The journey opens invitation links directly, so camera scanning needs a separate check.
 
-For the project and pairing edge cases, keep the same disposable emulator and installed APK. **Each command clears Orbist’s app data** and starts private coordinators on loopback.
+For project, pairing and network edge cases, keep the same disposable emulator and installed APK. **Each command clears Orbist’s app data** and starts private coordinators on loopback.
 
 ```bash
 scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario paging
 scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario removed-project
 scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario paired-homes
 scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario identity-change
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario slow-read --timeout 120
 ```
 
 - **Paging** starts with 32 asks in one project and a similar search result in a second. The first page should show the most recent asks. A search for the oldest ask must keep its query through **Load earlier**, find just that ask and return to the newest messages on Clear. Sending from **All projects** must reach only Global.
 - **Removed project** deletes a queued ask’s project while the app is closed. Reopening must connect, show the refusal under **All projects** and offer no Retry. **Copy to draft** must append the words to the existing draft without sending. Confirming **Discard** must leave that draft intact. A fresh ask to the remaining project must still arrive exactly once.
 - **Paired homes** gives two computers matching project names and IDs. Only the selected computer’s messages and draft should appear, even after an update from the other computer. Switching back restores its draft.
 - **Identity change** starts a different coordinator at the original address while an ask is pending. The phone must pause sending and offer local recovery. Reconnecting to the original computer allows new asks. The old one must never arrive at either computer.
+- **Slow read** sends a large Conversation through a loopback relay at 6 KiB/s. The same connection should finish loading the page despite more than 40 seconds of transfer. When the relay stops passing bytes, the phone should show the last contact time. Once the relay resumes, the phone must reconnect and deliver a new ask exactly once.
+
+For the keyboard check, use a disposable Android 11 or newer emulator set to **720 × 1280 pixels, 320 dpi and 1.35 font scale** in portrait. The runner checks these settings before clearing Orbist. It rotates the phone, uses the on-screen keyboard and restores the original rotation settings on exit. Steer and Stop must each have a 48 dp target above the keyboard. The coordinator must receive the instruction once, stop the task, continue it and stop it again.
+
+```bash
+scripts/test-android-workspace --serial "${ANDROID_SERIAL:?}" --disposable-phone --scenario crew-landscape
+```
+
+Run `python3 -B -m unittest scripts/android_workspace_tools_test.py` to check relay timing and screen measurements without an emulator.
 
 ## Open journeys
 

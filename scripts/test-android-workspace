@@ -29,12 +29,26 @@ forwards nothing, pairs again with a fresh invitation that holds nothing pending
                    never invited): the ask is held for the identity change through relaunches, Queue is unavailable,
                    nothing reaches B; A back verifies, offline is plain again, the held ask is only copied or
                    discarded by hand, and a fresh message reaches A once.
+  slow-read        (I07-E19) seeds 30 Moonrise asks of about 12 KB and a sentinel into a second private coordinator
+                   behind a loopback relay (adb reverse --no-rebind to the relay; TLS passes through unread). Once
+                   ready (In reach, sentinel shown, Filter loaded, one connection standing 5 s that answered a ping,
+                   then 3 s quiet), the relay paces the computer's bytes at 6 KiB/s while Conversation reads over
+                   320 KiB: the phone stays In reach on that connection and shows the sentinel. It then holds every
+                   byte until Out of reach names the last contact, releases, and the same pairing reconnects with
+                   nothing repeated and one new All projects message in Global. Without frame-parts on the
+                   computer the phone cuts the quiet read at its 40 s answer wait, so this fails at the slow read.
+  crew-landscape   steers and stops a working crewmate in landscape with the keyboard up, then Continue and Stop
+                   with it closed: two identical reads of real bounds and dumpsys window insets put steer box, send
+                   and Stop inside the record, on the display, clear of the bars and above the IME, at full size.
+                   Needs API 30+ and the emulator already at wm size 720x1280, wm density 320 and font_scale 1.35
+                   (checked, never changed). Rotation settings are saved, set to landscape and restored on any exit.
+                   With --artifacts, success also keeps screenshots and geometry of safe task-record screens only.
 
 It never builds or installs anything. Install the APK first, then run:
 
     scripts/test-android-workspace --serial emulator-5554 --disposable-phone \
         --headless target/debug/orbist-headless \
-        [--scenario workspace|paging|removed-project|paired-homes|identity-change]
+        [--scenario workspace|paging|removed-project|paired-homes|identity-change|slow-read|crew-landscape]
 
 --disposable-phone confirms the emulator may lose its Orbist app data (pm clear dev.orbist.android).
 Physical devices are refused. Nothing else on the device or the computer is touched.
@@ -65,6 +79,9 @@ sys.path.insert(0, str(ROOT / ".agents/skills/mobile-test/scripts"))
 from lib.config import ANDROID_ACTIVITY, ANDROID_PACKAGE, find_adb, redact  # noqa: E402
 from lib.driver import Snapshot, SnapshotNode, escape_adb_text, parse_uiautomator_xml  # noqa: E402
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import android_workspace_tools as tools  # noqa: E402
+
 SERIAL = re.compile(r"emulator-\d+")
 JOIN_TAGS = ("open-sample", "join-paste-field", "join-nearby", "get-orbist", "join-by-address")
 SECRETS: list[str] = []
@@ -74,6 +91,15 @@ PAGE_ASKS = 32  # Moonrise asks in the paging scenario: two more than one 30-rou
 JOIN_WORDS = {"join", "invite", "invitation", "pair", "pairing", "pin", "key", "code", "qr", "link", "scan"}
 PINS = re.compile(r"(?<![A-Za-z0-9_-])[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-])")  # unpadded base64url SHA-256: a pin
 NAMED = re.compile(r"(?i)\b(pin|key|code)(\W{1,3})([A-Za-z0-9_+/=-]{6,})")
+# slow-read: 30 asks of 12 KB (under the phone's 16 KiB message limit) make a 30-round page over 320 KiB; at 6 KiB/s a
+# 64 KiB frame-part takes about 11 s and the page about 60 s, so the read must span over 40 s with no 5 s pause.
+SLOW_FILLERS, SLOW_BYTES, SLOW_RATE, SLOW_FLOOR, SLOW_SPAN, SLOW_GAP = 30, 12_000, 6 * 1024, 320 * 1024, 40.0, 5.0
+CLOCK = re.compile(r"\d{1,2}[:.]\d{2}")
+# crew-landscape: 360x640 dp in portrait at font scale 1.35; minimum (width, height) dp for each control after
+# clipping (steer-task is size(48.dp); PhoneButton is sizeIn(min 48.dp)).
+LANDSCAPE = (720, 1280, 320)
+FONT_SCALE = 1.35
+TARGETS = {"steer-box": (44, 44), "steer-task": (48, 48), "crew-stop": (48, 48)}
 
 
 class Refusal(Exception):
@@ -287,14 +313,7 @@ def seed(host: Host, targets: dict, w: dict, nonce: str) -> None:
     """Oldest first, one LocalRequest::Submit(Command::Ask) at a time, each with a fixed request id, so a resend
     after a lost reply names the same task; checks the coordinator kept them in order and the crew settled."""
     def ask(request: str, project: str, text: str) -> str:
-        body = {"request": request, "target": targets[project], "capture": {"type": "typed", "body": text}}
-        for attempt in range(3):
-            try:
-                return host.done("submit", type="ask", body=body)["body"]["task"]
-            except OSError:
-                if attempt == 2:
-                    raise
-                time.sleep(1)
+        return submit(host, request, targets[project], text)
 
     tasks = [ask(f"paging-{nonce}-m{n:02d}", "Moonrise", text) for n, text in enumerate([w["oldest"], *w["fillers"]])]
     tasks.append(ask(f"paging-{nonce}-h00", "Harbor", w["harbor"]))
@@ -304,8 +323,36 @@ def seed(host: Host, targets: dict, w: dict, nonce: str) -> None:
     if history.get("Moonrise") != [w["oldest"], *w["fillers"]] or history.get("Harbor") != [w["harbor"]] \
             or history.get("Global"):
         raise Failure(f"the seeded histories are not Moonrise's {PAGE_ASKS} asks in order and Harbor's one")
+    crew_settled(host)
+
+
+def submit(host: Host, request: str, target: object, text: str) -> str:
+    """One typed ask with a fixed request id, sent again after a lost reply: the same id names the same task."""
+    body = {"request": request, "target": target, "capture": {"type": "typed", "body": text}}
+    for attempt in range(3):
+        try:
+            return host.done("submit", type="ask", body=body)["body"]["task"]
+        except OSError:
+            if attempt == 2:
+                raise
+            time.sleep(1)
+
+
+def crew_settled(host: Host, timeout: float = 60) -> None:
     until("the seeded crew to settle",
-          lambda: not any(c["status"] == "working" for m in host.mates() for c in m["crew"]), 60)
+          lambda: not any(c["status"] == "working" for m in host.mates() for c in m["crew"]), timeout)
+
+
+def slow_texts(nonce: str) -> dict:
+    """slow-read's asks: hex fillers (never pin-shaped) of about 12 KB, a readable sentinel and one later message."""
+    tag = f"slowread{nonce}"
+
+    def filler(n: int) -> str:
+        head = f"{tag} filler {n:02d} "
+        return head + " ".join(tokens.token_hex(4) for _ in range((SLOW_BYTES - len(head)) // 9))
+
+    return {"tag": tag, "fillers": [filler(n) for n in range(1, SLOW_FILLERS + 1)],
+            "sentinel": f"{tag} sentinel: the slow answer arrived whole", "after": f"{tag} sent after the reconnect"}
 
 
 def tag_of(node: SnapshotNode) -> str:
@@ -345,12 +392,13 @@ IDENTITY_REASON = "identity changed"  # pending_reason_home_changed
 IDENTITY_PAUSED = "until the original connection is verified"  # identity_changed_banner_body
 
 
-def add_reverse(device: Device, port: int) -> None:
-    """Reverses tcp:port to the same loopback port, refusing to reuse or replace a reverse anyone else holds."""
+def add_reverse(device: Device, port: int, to: int | None = None) -> None:
+    """Reverses tcp:port to the same loopback port (or to `to`), refusing to reuse or replace a reverse anyone else
+    holds."""
     if f"tcp:{port}" in device.run("reverse", "--list", timeout=10).split():
         raise Refusal(f"tcp:{port} is already reversed on {device.serial}; refusing to reuse it")
     try:  # --no-rebind: adb refuses atomically if another reverse took the port since the list above
-        device.run("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{port}", timeout=10)
+        device.run("reverse", "--no-rebind", f"tcp:{port}", f"tcp:{to or port}", timeout=10)
     except Failure:
         raise Refusal(f"could not reverse tcp:{port} on {device.serial} without replacing one; refusing") from None
 
@@ -423,6 +471,10 @@ class Journey:
         self.seen_tags: set[str] = set()
         self.density: int | None = None
         self.size: tuple[int, int] | None = None
+        self.artifacts: Path | None = None  # --artifacts: crew-landscape also keeps safe success screens there
+        self.relay: tools.Relay | None = None
+        self.rotation_saved: dict[str, str] | None = None
+        self.shots = 0
 
     # Screen helpers -------------------------------------------------------------------------------------
 
@@ -703,7 +755,8 @@ class Journey:
     def run(self, scenario: str = "workspace", crew: bool = True) -> None:
         try:
             {"workspace": lambda: self.workspace(crew), "paging": self.paging, "removed-project": self.removed_project,
-             "paired-homes": self.paired_homes, "identity-change": self.identity_change}[scenario]()
+             "paired-homes": self.paired_homes, "identity-change": self.identity_change, "slow-read": self.slow_read,
+             "crew-landscape": lambda: self.crew_landscape(crew)}[scenario]()
         finally:
             while self.cleanups:
                 try:
@@ -716,16 +769,17 @@ class Journey:
             host.done("add_project", folder=str(host.root / "work" / name), goal=goal)
         return {m["name"]: m["target"] for m in host.mates()}
 
-    def second_host(self, folder: str, port: int | None = None) -> Host:
+    def second_host(self, folder: str, port: int | None = None, via: int | None = None) -> Host:
         """Another private coordinator under the run's folder, with its own state and pin; on its own port, reversed
-        with --no-rebind, unless given one. Stopped, and its reverse removed, however the scenario ends."""
+        with --no-rebind (to `via`, a relay in front of it, when given), unless given a port and no relay. Stopped,
+        and its reverse removed, however the scenario ends."""
         own = port is None
         while own and port in (None, self.host.port):
             port = free_port()
         host = Host(self.host.binary, self.host.root / folder, port)
         self.cleanups.append(host.stop)
-        if own:
-            add_reverse(self.device, port)
+        if own or via:
+            add_reverse(self.device, port, via)
             self.cleanups.append(lambda: self.device.run("reverse", "--remove", f"tcp:{port}", timeout=10, check=False))
         return host
 
@@ -843,17 +897,11 @@ class Journey:
         host, device = self.host, self.device
         title, steer = f"crew check {nonce}", f"keep it short {nonce}"
 
-        def status(want: str, what: str) -> str:
-            def reached():
-                shown = host.crew(title)
-                return shown and shown[1] == want and shown[0]
-            return until(what, reached, self.timeout)
-
         step("find a working task by search and open its Crewmate tab")
         host.hold.touch()
         self.write("message-input", title)
         self.tap("send-button")
-        task = status("working", "the crewmate to work")
+        task = self.crew_status(title, "working")
         self.open_tab("tab-tasks")
         self.tap("tasks-search-open")
         self.write("tasks-search", nonce)
@@ -866,25 +914,31 @@ class Journey:
         self.tap("steer-task")
         until("the steer to reach the task's mail", lambda: host.steered(steer), self.timeout)
 
-        def once() -> None:
-            # The coordinator may consume the mail later, so a repeat or a stray task fails, a removal does not.
-            delivered = host.steered(steer)
-            if set(delivered) - {task} or any(n > 1 for n in delivered.values()):
-                raise Failure(f"expected one steer for the shown task, found {sum(delivered.values())} "
-                              f"across {len(delivered)} task(s), shown task included: {task in delivered}")
-
-        once()
-        self.steady(once)
+        self.steer_once(steer, task)
+        self.steady(lambda: self.steer_once(steer, task))
 
         for turn, (control, want) in enumerate((("crew-stop", "failed"), ("continue-task", "working"),
                                                 ("crew-stop", "failed")), 1):
             step(f"{control} ({turn} of 3)")
             self.hide_keyboard()
             self.tap(control)
-            status(want, f"the crewmate to be {want}")
+            self.crew_status(title, want)
         host.hold.unlink(missing_ok=True)
         self.back_until("the task record to close", lambda s: s.by_id("task-record") is None)
         self.open_tab("tab-home")
+
+    def crew_status(self, title: str, want: str) -> str:
+        def reached():
+            shown = self.host.crew(title)
+            return shown and shown[1] == want and shown[0]
+        return until(f"the crewmate to be {want}", reached, self.timeout)
+
+    def steer_once(self, steer: str, task: str) -> None:
+        # The coordinator may consume the mail later, so a repeat or a stray task fails, a removal does not.
+        delivered = self.host.steered(steer)
+        if set(delivered) - {task} or any(n > 1 for n in delivered.values()):
+            raise Failure(f"expected one steer for the shown task, found {sum(delivered.values())} "
+                          f"across {len(delivered)} task(s), shown task included: {task in delivered}")
 
     # Paging: Conversation reads earlier pages for real, stays in scope, and All projects sends to Global ----------
 
@@ -1399,6 +1453,314 @@ class Journey:
 
         self.steady(counted)
 
+    # Slow read (I07-E19): a large answer arrives slowly while bytes keep coming, then the link goes silent ---------
+
+    def slow_read(self) -> None:
+        """A second private coordinator on port P behind a loopback relay R in this process:
+        emulator 127.0.0.1:P --adb reverse --no-rebind--> relay 127.0.0.1:R --> coordinator 127.0.0.1:P.
+        The relay drains the coordinator at once (its own timeouts stay as they are) and paces or holds only what it
+        hands to the phone. Only the connection standing when the phone is ready is measured."""
+        port = free_port()
+        while port == self.host.port:
+            port = free_port()
+        relay = self.relay = tools.Relay(port)
+        self.cleanups.append(relay.close)
+        shared, slow = self.host, self.second_host("slow", port, via=relay.port)
+
+        def hand_over_log() -> None:  # --artifacts keeps the run coordinator's log; this one served the journey
+            slow.stop()
+            if slow.log.exists():
+                shared.log.write_bytes(slow.log.read_bytes())
+
+        self.cleanups += [hand_over_log, lambda: setattr(self, "host", shared)]
+        self.host = slow
+        t = slow_texts(tokens.token_hex(3))
+        seeded = {"Global": [], "Moonrise": [*t["fillers"], t["sentinel"]], "Harbor": []}
+
+        targets = self.start_workspace()
+        step(f"seed {SLOW_FILLERS} asks of about {SLOW_BYTES // 1000} KB and a sentinel in Moonrise")
+        tasks = {submit(slow, f"{t['tag']}-{n:02d}", targets["Moonrise"], text) for n, text in enumerate(seeded["Moonrise"])}
+        if len(tasks) != SLOW_FILLERS + 1 or slow.histories().get("Moonrise") != seeded["Moonrise"]:
+            raise Failure("the seeded Moonrise history is not the fillers then the sentinel, once each")
+        crew_settled(slow, max(60, self.timeout))  # 31 crews run one at a time
+
+        step("pair at full speed through the relay")
+        self.pair()
+        pins = slow.phones()
+        SECRETS.extend(pins)
+        conn = self.slow_ready(t["sentinel"])
+
+        step(f"pace the computer's bytes at {SLOW_RATE // 1024} KiB/s and open Conversation: a read over 320 KiB")
+        relay.pace(SLOW_RATE)
+        connections, start = relay.accepted, time.monotonic()
+        told = [start]
+        self.hide_keyboard()
+        self.open_conversation()
+
+        def whole() -> bool:
+            snap = self.look()
+            if time.monotonic() - told[0] >= 10:
+                told[0] = time.monotonic()
+                sent, _, gap = relay.progress(start, conn)
+                say(f"slow read +{told[0] - start:.0f}s: {sent // 1024} KiB to the phone, longest pause {gap:.1f}s, "
+                    f"{len(relay.live())} connection(s) open")
+            if snap.nodes and tools.reach_words(snap) is not None:
+                raise Failure("the phone left In reach while the slow answer was still arriving")
+            if relay.accepted != connections:
+                raise Failure("the phone opened a new connection while the slow answer was still arriving")
+            sent, _, _ = relay.progress(start, conn)
+            return sent >= SLOW_FLOOR and relay.drained() and snap.by_id("conversation-sheet") and snap.by_text(
+                t["sentinel"], exact=True)
+
+        try:
+            until("the sentinel after the whole slow read", whole, max(self.timeout, 3 * SLOW_FLOOR / SLOW_RATE), poll=1)
+        except Failure as failure:
+            sent, span, gap = relay.progress(start, conn)
+            self.say_relay()
+            raise Failure(f"{failure} ({sent // 1024} KiB over {span:.0f}s on connection {conn}, "
+                          f"longest pause {gap:.1f}s, measured from +{start - relay.born:.1f}s)") from None
+        sent, span, gap = relay.progress(start, conn)
+        if span < SLOW_SPAN or gap > SLOW_GAP:
+            raise Failure(f"the slow read took {span:.0f}s with a {gap:.1f}s pause; expected over {SLOW_SPAN:.0f}s "
+                          "of steady bytes")
+        say(f"slow read: {sent // 1024} KiB over {span:.0f}s on one connection, longest pause {gap:.1f}s")
+        self.same_phone(pins, "after the slow read")
+        relay.pace(None)
+        self.close_conversation()
+
+        step("silence the link both ways until the phone says Out of reach with its last contact")
+        relay.silence()
+        silent = time.monotonic()
+        self.see("Out of reach with the time of last contact",
+                 lambda s: (line := tools.reach_words(s)) and CLOCK.search(line), self.timeout * 2)
+        self.say_relay()
+        if relay.progress(silent)[0]:
+            raise Failure("bytes reached the phone while the link was silenced")
+
+        step("release the link: the same pairing reconnects and nothing repeats")
+        relay.release()
+        self.in_reach()
+        if relay.accepted == connections:
+            raise Failure("the phone came back without a new connection")
+        self.same_phone(pins, "after the reconnect")
+        self.open_conversation()
+        self.see("the sentinel exactly once after the reconnect",
+                 lambda s: (sheet := s.by_id("conversation-sheet")) and self.within(s, sheet, t["sentinel"]) == 1)
+        self.close_conversation()
+        self.write("message-input", t["after"])
+        self.tap("send-button")
+        want = {**seeded, "Global": [t["after"]]}
+        until("the new message in Global", lambda: slow.histories() == want, self.timeout)
+
+        def once() -> None:
+            seen = slow.histories()
+            if seen != want:
+                raise Failure(f"histories changed after the reconnect: {({k: len(v) for k, v in seen.items()})}")
+            self.same_phone(pins, "after the new message")
+
+        self.steady(once)
+        self.say_relay()
+
+    def slow_ready(self, sentinel: str) -> int:
+        """Before any pacing: in reach, the latest turn (the sentinel) shown, the board loaded (Filter lists Moonrise,
+        then All projects is kept), and one connection that has stood for a while, answered a ping (OkHttp pings every
+        10 s), holds nothing for the phone and has been quiet. Returns that connection's number."""
+        relay = self.relay
+        self.in_reach()
+        self.see("the latest turn, the sentinel, in All projects", lambda s: s.by_text(sentinel), self.timeout * 2)
+        self.open_filter()
+        if "Moonrise" not in self.filter_names():
+            raise Failure("the board loaded without Moonrise in Filter")
+        self.pick_all()
+        self.in_reach()
+
+        def one() -> dict | None:
+            live = relay.live()
+            return live[0] if len(live) == 1 and time.monotonic() - live[0]["opened"] > 5 else None
+
+        conn = until("one connection standing for 5 s", one, self.timeout)
+        heard = conn["down"]
+        until("a ping answered on that connection", lambda: (now := one()) and now["id"] == conn["id"]
+              and now["down"] > heard, 30)
+        until("the link to go quiet", lambda: relay.drained() and not relay.progress(time.monotonic() - 3)[0],
+              self.timeout)
+        if [c["id"] for c in relay.live()] != [conn["id"]] or self.look().by_id("reach-line"):
+            raise Failure("the connection changed or the phone left In reach while settling")
+        say(f"ready: in reach on relay connection {conn['id']} of {relay.accepted}, nothing held for the phone")
+        return conn["id"]
+
+    def same_phone(self, pins: list[str], why: str) -> None:
+        now = self.host.phones()
+        SECRETS.extend(now)
+        if now != pins:
+            raise Failure(f"{why}: the coordinator lists {len(now)} phone(s), not the one first pairing")
+
+    def say_relay(self) -> None:
+        for line in self.relay.report():
+            say(line)
+
+    # Crew landscape: steer and Stop a working crewmate in landscape at font scale 1.35 with the keyboard up -------
+
+    def crew_landscape(self, crew: bool) -> None:
+        if not crew:
+            raise Refusal("--no-crew leaves nothing for crew-landscape to check")
+        nonce = tokens.token_hex(3)
+        title, steer = f"crew landscape {nonce}", f"steer landscape {nonce}"
+        host, device = self.host, self.device
+        self.start_workspace()
+
+        step("pair by a one-use link and send one searchable task to Moonrise")
+        self.pair()
+        self.focus("Moonrise")
+        host.hold.touch()
+        self.write("message-input", title)
+        self.tap("send-button")
+        task = self.crew_status(title, "working")
+
+        step("find it by Tasks search and open its Crewmate tab")
+        self.open_tab("tab-tasks")
+        self.tap("tasks-search-open")
+        self.write("tasks-search", nonce)
+        device.tap(self.see("the task found by search", lambda s: s.by_text(title)))
+        self.tag("task-record")
+        self.tap("record-tab-crewmate")
+        self.tag("steer-box")
+
+        step("close the keyboard, then rotate to landscape")
+        self.closed_keyboard()
+        self.rotate()
+        width, height, density = LANDSCAPE[1], LANDSCAPE[0], LANDSCAPE[2]
+
+        step("focus the steer box, type, and check steer, send and Stop above a real keyboard")
+        self.tap("steer-box")
+        device.type(steer)
+        seen = self.evidence(width, height, density, TARGETS, keyboard=True,
+                             ready=lambda s: tools.field_focused(s, "steer-box") and s.by_text(steer))
+        self.shot("steer-keyboard", seen)
+
+        step("send the steer once with the keyboard up")
+        device.tap(self.last.by_id("steer-task"))
+        until("the steer to reach the task's mail exactly once", lambda: host.steered(steer) == {task: 1}, self.timeout)
+        self.steady(lambda: self.steer_once(steer, task))
+
+        step("Stop with the keyboard up")
+        if not self.keyboard_shown():
+            self.tap("steer-box")
+        self.evidence(width, height, density, {k: TARGETS[k] for k in ("steer-box", "crew-stop")}, keyboard=True,
+                      ready=lambda s: tools.field_focused(s, "steer-box"))
+        device.tap(self.last.by_id("crew-stop"))
+        self.crew_status(title, "failed")
+        self.shot("stopped", None)
+
+        for control, want in (("continue-task", "working"), ("crew-stop", "failed")):
+            step(f"{control} in landscape, keyboard closed")
+            self.closed_keyboard()
+            self.evidence(width, height, density, {control: (48, 48)}, keyboard=False, ready=lambda s: True)
+            device.tap(self.last.by_id(control))
+            self.crew_status(title, want)
+        self.steer_once(steer, task)
+        host.hold.unlink(missing_ok=True)
+        self.back_until("the task record to close", lambda s: s.by_id("task-record") is None)
+        self.restore_rotation(failing=False)
+
+    def keyboard_shown(self) -> bool:
+        return "mInputShown=true" in self.device.shell("dumpsys", "input_method", check=False)
+
+    def closed_keyboard(self) -> None:
+        self.hide_keyboard()
+        until("the keyboard to close", lambda: not self.keyboard_shown(), 10)
+
+    def evidence(self, width: int, height: int, density: int, targets: dict, keyboard: bool, ready) -> dict:
+        """Two identical reads in a row of real bounds and insets that pass every check, with a genuine IME."""
+        state = {"last": None, "error": "no read yet"}
+
+        def read():
+            snap = self.look()
+            if not (snap.by_id("task-record") and tools.rotation(snap.raw_xml) in (1, 3) and ready(snap)):
+                state["error"], state["last"] = "the landscape record with the expected focus", None
+                return None
+            if keyboard and not self.keyboard_shown():
+                state["error"], state["last"] = "dumpsys input_method mInputShown=true", None
+                return None
+            try:
+                seen = tools.measure(snap, self.device.shell("dumpsys", "window", timeout=30), width, height, density,
+                                     targets, keyboard, serial=self.device.serial)
+            except tools.Geometry as problem:
+                state["error"], state["last"] = str(problem), None
+                if isinstance(problem, tools.NoInsets):  # no waiting can fix a phone without window insets
+                    raise Failure(str(problem)) from None
+                return None
+            stable, state["last"] = seen == state["last"], seen
+            return stable and seen
+
+        try:
+            return until("two identical passing geometry reads", read, self.timeout, poll=0.7)
+        except Failure:
+            raise Failure(f"geometry: {state['error']}") from None
+
+    def rotate(self) -> None:
+        """Saves the emulator's rotation settings, restored on any exit, then sets landscape. Size, density and font
+        scale are never changed."""
+        device = self.device
+        if not SERIAL.fullmatch(device.serial):
+            raise Refusal("rotation settings are changed on an emulator only")
+        saved = {k: device.shell("settings", "get", "system", k, timeout=10).strip()
+                 for k in ("accelerometer_rotation", "user_rotation")}
+        if not all(re.fullmatch(r"\d|null", v) for v in saved.values()):
+            raise Failure(f"unexpected rotation settings {saved}; left untouched")
+        self.rotation_saved = saved
+        self.cleanups.append(lambda: self.restore_rotation(failing=True))
+        device.shell("settings", "put", "system", "accelerometer_rotation", "0", timeout=10)
+        device.shell("settings", "put", "system", "user_rotation", "1", timeout=10)
+        self.see("the task record in landscape", lambda s: tools.rotation(s.raw_xml) in (1, 3)
+                 and s.by_id("task-record") and s.by_id("steer-box"), self.timeout)
+
+    def restore_rotation(self, failing: bool) -> None:
+        saved, self.rotation_saved = self.rotation_saved, None
+        if not saved:
+            return
+        problems = []
+        for key in ("user_rotation", "accelerometer_rotation"):
+            value = saved[key]
+            args = ("delete", "system", key) if value == "null" else ("put", "system", key, value)
+            try:
+                self.device.shell("settings", *args, timeout=10)
+                if self.device.shell("settings", "get", "system", key, timeout=10).strip() != value:
+                    problems.append(key)
+            except Exception as error:  # noqa: BLE001 - restore every key
+                problems.append(f"{key} ({type(error).__name__})")
+        if problems:
+            text = f"could not restore {', '.join(problems)} to {saved}; restore by hand on {self.device.serial}"
+            if not failing:
+                raise Failure(text)
+            say(text)
+        else:
+            say(f"rotation settings restored to {saved}")
+
+    def shot(self, name: str, seen: dict | None) -> None:
+        """With --artifacts, a success screenshot (and geometry) of the synthetic task record only, under keep()'s
+        rules: an Orbist-only screen with no Join, invitation, link, key, code or pin, checked again after the picture."""
+        if not self.artifacts:
+            return
+
+        def safe() -> bool:
+            xml = self.device.run("exec-out", "uiautomator", "dump", "/dev/tty", timeout=20, check=False)
+            return unsafe(xml) is None and parse_uiautomator_xml(xml).by_id("task-record") is not None
+
+        self.artifacts.mkdir(parents=True, exist_ok=True, mode=0o700)
+        self.shots += 1
+        stem = self.artifacts / f"landscape-{self.shots:02d}-{name}"
+        picture = stem.with_suffix(".png")
+        if safe():
+            self.device.screenshot(picture)
+            if safe():
+                if seen:
+                    stem.with_suffix(".json").write_text(scrub(json.dumps(seen)))
+                say(f"kept {stem.name}")
+                return
+            picture.unlink(missing_ok=True)
+        say(f"skipped screenshot {name}: not a plain task record")
+
 
 def step(text: str) -> None:
     say(f"-- {text}")
@@ -1429,7 +1791,26 @@ def preflight(args: argparse.Namespace) -> tuple[Device, Path]:
         raise Refusal(f"{args.serial} does not report the emulator property; refusing")
     if "package:" not in device.shell("pm", "path", ANDROID_PACKAGE, timeout=15, check=False):
         raise Refusal(f"{ANDROID_PACKAGE} is not installed on {args.serial}; install the APK first")
+    if args.scenario == "crew-landscape":
+        landscape_ready(device, args.serial)
     return device, binary
+
+
+def landscape_ready(device: Device, serial: str) -> None:
+    """crew-landscape reads only, never sets: API 30+ for window insets, 720x1280 at 320 dpi, font scale 1.35."""
+    sdk = device.shell("getprop", "ro.build.version.sdk", timeout=10, check=False).strip()
+    if not sdk.isdigit() or int(sdk) < 30:
+        raise Refusal(f"{serial} reports API {sdk or '?'}; InsetsSource evidence needs Android 11+ (API 30)")
+    shown = tools.display(device.shell("wm", "size", timeout=10, check=False),
+                          device.shell("wm", "density", timeout=10, check=False))
+    if shown != LANDSCAPE:
+        raise Refusal(f"{serial} is {shown or 'unreadable'}, not {LANDSCAPE[0]}x{LANDSCAPE[1]} at {LANDSCAPE[2]} dpi; "
+                      f"configure it first: adb -s {serial} shell wm size {LANDSCAPE[0]}x{LANDSCAPE[1]} && "
+                      f"adb -s {serial} shell wm density {LANDSCAPE[2]}")
+    scale = device.shell("settings", "get", "system", "font_scale", timeout=10, check=False).strip()
+    if not re.fullmatch(r"\d+(\.\d+)?", scale) or abs(float(scale) - FONT_SCALE) > 0.001:
+        raise Refusal(f"font_scale is {scale or '?'}, not {FONT_SCALE}; configure it first: adb -s {serial} shell "
+                      f"settings put system font_scale {FONT_SCALE}")
 
 
 def main() -> int:
@@ -1444,10 +1825,12 @@ def main() -> int:
     parser.add_argument("--timeout", type=float, default=120, help="seconds for each wait (rejoin waits double)")
     parser.add_argument("--settle", type=float, default=8, help="seconds to watch for repeats after each reconnect")
     parser.add_argument("--scenario", default="workspace",
-                        choices=("workspace", "paging", "removed-project", "paired-homes", "identity-change"),
+                        choices=("workspace", "paging", "removed-project", "paired-homes", "identity-change",
+                                 "slow-read", "crew-landscape"),
                         help="journey to run (default: workspace)")
     parser.add_argument("--no-crew", action="store_true",
-                        help="workspace: exclude the task search and crewmate steer, Stop and Continue steps")
+                        help="workspace: exclude the task search and crewmate steer, Stop and Continue steps "
+                             "(refused by crew-landscape)")
     parser.add_argument("--artifacts", type=Path, help="folder for a redacted log, UI dump and screenshot on failure")
     args = parser.parse_args()
 
@@ -1471,7 +1854,9 @@ def main() -> int:
         host = Host(binary, root, port)
         add_reverse(device, port)
         reversed_port = port
-        Journey(device, host, args.timeout, args.settle).run(args.scenario, crew=not args.no_crew)
+        journey = Journey(device, host, args.timeout, args.settle)
+        journey.artifacts = args.artifacts
+        journey.run(args.scenario, crew=not args.no_crew)
         say(f"PASS: installed Android {args.scenario} journey")
         return 0
     except Refusal as refusal:

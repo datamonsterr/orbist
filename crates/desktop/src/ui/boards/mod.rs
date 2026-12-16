@@ -103,6 +103,7 @@ pub fn act(
             | Intent::Fleet(_)
             | Intent::SavingsSource(_)
             | Intent::Cloud(_)
+            | Intent::ReviewConfiguration(..)
             | Intent::Configuration(..)
             | Intent::Open(
                 SettingsTab::PersonalCloud

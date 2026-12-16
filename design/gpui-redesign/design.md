@@ -160,13 +160,13 @@ On a running task show provider start, progress and attempt history. Keep Stop r
 
 Separate what a machine may access from how much work it accepts. Show Dedicated, Balanced, Background and Paused with the recommended preset first. Keep build and agent concurrency, resource limits, power rules and operating hours under advanced controls.
 For each setting, show the effective tool, skill, environment reference or MCP revision, its source and where it runs. Mark pending changes while offline. Resolve conflicts with a comparison before applying either version.
-On the local coordinator, open **Health and history → Configuration** to compare desired and applied revisions per managed account for the selected project. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Recheck after each action. Never show local recovery actions on a remote device.
+On the local coordinator, open **Health and history → Configuration** to compare desired and applied revisions per managed account for the selected project. List each effective value with its winning module and layer under the target computer and account. Show drift and interrupted deployments separately. Offer Repair for missing managed files, Apply for a pending revision and Roll back when a previous snapshot exists. Leave edited files for review. Show the selected operation and its effect before confirmation. Cancel returns to inspection. Recheck after each action. Never show local recovery actions on a remote device.
 
 In the device detail show the active coordinator, standby readiness, last confirmed checkpoint and any voting-only witness. If no current standby can safely take over, show what is waiting and how to restore authority. Successful failover is quiet.
 
 ## Stage views and functions
 
-On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate.
+On first launch offer GitHub and Google for an Orbist account. Explain encrypted sync and workspace recovery before the choice. Give **Skip and work locally** equal keyboard access. Skip goes straight to the fresh workspace without a reminder. Cancellation or failure keeps Skip available. Sign-in can be revisited in Devices and leaves Local selected until a cloud is chosen. Agent logins stay separate. Offer read-only Git and local migration preview commands. Warn about secrets and private instructions before copying. Never scan or import a home on first run.
 
 | View | What the redesign decides |
 | --- | --- |

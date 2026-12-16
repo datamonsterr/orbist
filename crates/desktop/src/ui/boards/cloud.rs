@@ -800,8 +800,37 @@ fn session_row(
         .into_any_element()
 }
 
-fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option<AnyElement> {
+fn confirm_configuration(
+    line: gpui::Stateful<gpui::Div>,
+    account: &str,
+    op: crate::configuration::Operation,
+    index: usize,
+    cx: &mut Context<Shell>,
+) -> gpui::Stateful<gpui::Div> {
     use crate::configuration::Operation;
+    orbist_trace::skip!("The review is read-only until the user confirms a change");
+    let warning = match op {
+        Operation::Rollback => {
+            tr!("Restore previous managed files. Git history stays unchanged.")
+        }
+        _ => tr!("Update managed files on this computer. Local edits block replacement."),
+    };
+    line.child(titled(op.label(), warning))
+        .child(outline(
+            tr!("Cancel"),
+            tr!("Cancel"),
+            Intent::Open(SettingsTab::DeviceHealth(index)),
+            cx,
+        ))
+        .child(outline(
+            format!("{} · {account}", tr!("Confirm change")),
+            tr!("Confirm change"),
+            Intent::Configuration(account.to_owned(), op),
+            cx,
+        ))
+}
+
+fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option<AnyElement> {
     orbist_trace::skip!("Render only health for the connected local coordinator");
     let state = &shell.configuration;
     let local = shell.sources().local_configuration()?;
@@ -820,7 +849,7 @@ fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option
                     continue;
                 };
                 let status = if reading.failed {
-                    tr!("Change failed. Check local edits.")
+                    tr!("Change failed. Review revisions and local edits.")
                 } else {
                     report.status()
                 };
@@ -835,23 +864,34 @@ fn configuration(shell: &Shell, index: usize, cx: &mut Context<Shell>) -> Option
                     desired = desired,
                     applied = applied
                 );
-                let title = format!("{account} · {status}");
+                let title = format!("{} · {account} · {status}", local.device);
                 let mut line =
                     row(format!("{title} · {revisions}")).child(titled(title, revisions));
-                for op in report.actions() {
-                    let label = match op {
-                        Operation::Apply => tr!("Apply"),
-                        Operation::Repair => tr!("Repair"),
-                        Operation::Rollback => tr!("Roll back"),
-                    };
-                    line = line.child(outline(
-                        format!("{label} · {account}"),
-                        label,
-                        Intent::Configuration(account.clone(), op),
-                        cx,
-                    ));
+                let review = state.review.as_ref().filter(|(name, _)| name == account);
+                if let Some((_, op)) = review {
+                    line = confirm_configuration(line, account, *op, index, cx);
+                } else if state.review.is_none() && reading.settings.is_some() {
+                    for op in report.actions() {
+                        line = line.child(outline(
+                            format!("{} · {account}", op.label()),
+                            op.label(),
+                            Intent::ReviewConfiguration(account.clone(), op),
+                            cx,
+                        ));
+                    }
                 }
                 rows.push(line.into_any_element());
+                if let Some(settings) = &reading.settings {
+                    for (value, source) in settings {
+                        rows.push(
+                            row(format!("{account} · {value} · {source}"))
+                                .child(titled(value.clone(), source.clone()))
+                                .into_any_element(),
+                        );
+                    }
+                } else {
+                    rows.push(text(tr!("Could not inspect {account}", account = account)));
+                }
             }
         }
         let hint = if state.local.as_ref() == Some(&local) && rows.is_empty() {

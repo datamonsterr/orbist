@@ -131,7 +131,8 @@ struct PhoneView: View {
                 }
                 // INF-2820 piece 2, the captain's "Filter button": Filter takes the computer button's place, which Your
                 // computer in Settings replaced (piece 1); with one project or none to pick the slot stays empty.
-                if let session = model.shown, !model.removed, session.projectFilterShown {
+                if let session = model.shown, !model.removed,
+                   PhoneHomeFilter.isOffered(projectFilterShown: session.projectFilterShown, isSample: session.isSample, otherKeptCount: model.kept.others.count) {
                     ToolbarItem(placement: .topBarTrailing) {
                         PhoneFilterButton(session: session) { filtering = true }
                     }
@@ -145,11 +146,13 @@ struct PhoneView: View {
                 }
             }
             .focusedSceneValue(\.phoneProjectFilter, model.shown.flatMap { session in
-                model.removed ? nil : PhoneProjectFilterActions(offered: session.projectFilterShown, focused: session.projectFocus != nil,
-                                                               open: { filtering = true }, clear: { session.savedProjectFocus = nil })
+                model.removed ? nil : PhoneProjectFilterActions(
+                    offered: PhoneHomeFilter.isOffered(projectFilterShown: session.projectFilterShown, isSample: session.isSample, otherKeptCount: model.kept.others.count),
+                    focused: session.projectFocus != nil,
+                    open: { filtering = true }, clear: { session.savedProjectFocus = nil })
             })
             .sheet(isPresented: $filtering) {
-                if let session = model.shown { PhoneFilterSheet(session: session) }
+                if let session = model.shown { PhoneFilterSheet(session: session, model: model) }
             }
             .sheet(item: $settings, onDismiss: openAddWay) { opening in
                 if let session = model.shown {

@@ -1,0 +1,6 @@
+"phoneFilterPairedHome" = "Paired home";
+"phoneFilterAsksGoToGlobal" = "Asks go to Global";
+"phoneFilterCapTasksAndQueue" = "Task actions and queued text";
+"phoneFilterCapTasksOnly" = "Task actions · queued text unsupported";
+"phoneFilterCapReadOnly" = "Read-only · task actions and queued text off";
+"phoneFilterCapLegacy" = "Legacy host · task actions and queued text unsupported";

@@ -733,6 +733,11 @@ fn failure(harness: Harness, error: &Value) -> DriveError {
     {
         return DriveError::Suspended;
     }
+    classify_failure(harness, error)
+}
+
+fn classify_failure(harness: Harness, error: &Value) -> DriveError {
+    orbist_trace::skip!("Pure provider error classification without logging raw errors");
     let mut signed_out = false;
     for value in [
         error,

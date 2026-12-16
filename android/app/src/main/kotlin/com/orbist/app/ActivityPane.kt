@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -106,7 +107,7 @@ fun ActivityPane(session: PhoneSession, focus: ProjectFocus, frosted: Boolean, o
         LazyColumn(Modifier.fillMaxWidth().widthIn(max = 720.dp), state = state, contentPadding = PaddingValues(PhoneTheme.space4)) {
             itemsIndexed(lines) { index, line ->
                 Row(
-                    Modifier.fillMaxWidth().clickable(role = Role.Button) { summary = line }.padding(vertical = 6.dp).testTag("activity-line-$index"),
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("activity-line-$index").clickable(role = Role.Button) { summary = line },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
                 ) {
                     Box(Modifier.size(6.dp).background(tone(line.kind), CircleShape))

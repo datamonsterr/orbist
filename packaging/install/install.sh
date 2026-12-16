@@ -31,7 +31,7 @@ Usage: install.sh [--channel stable|alpha] [--version vX.Y.Z] [--headless]
 Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
 Alpha requires --version vX.Y.Z or vX.Y.Z-alpha.N.
 Use a releases base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
-Requires curl, Python 3 and sha256sum or shasum. --yes skips confirmation.
+Requires curl, tar, awk and sha256sum or shasum. --yes skips confirmation.
 EOF
             exit ;;
         *) fail "Unknown option $1. Try --help." ;;
@@ -90,13 +90,14 @@ if ! "$yes"; then
     if [ -t 0 ]; then
         prompt || fail "Cancelled"
     else
-        [ -r /dev/tty ] && [ -w /dev/tty ] && prompt 2>/dev/null </dev/tty >/dev/tty ||
+        if [ ! -r /dev/tty ] || [ ! -w /dev/tty ] || ! prompt 2>/dev/null </dev/tty >/dev/tty; then
             fail "Run with --yes to install non-interactively."
+        fi
     fi
     case $answer in y|Y|yes|YES) ;; *) fail "Cancelled" ;; esac
 fi
 
-if ! command -v python3 >/dev/null; then
+need_python() {
     hint="Use your package manager."
     if [ "$os" = macos ]; then
         hint="On macOS, run: brew install python"
@@ -115,7 +116,7 @@ if ! command -v python3 >/dev/null; then
     fi
     fail "Install Python 3 to read the manifest and archive. $hint
 Then rerun the installer."
-fi
+}
 command -v curl >/dev/null || fail "Install curl to download Orbist."
 work=$(mktemp -d)
 stage=
@@ -137,8 +138,10 @@ fetch() {
     esac
 }
 guidance="Foundation has no published binary yet. Run git clone https://github.com/datamonsterr/orbist.git then cd orbist && cargo build --workspace to build the Rust libraries."
-fetch "$manifest" "$work/manifest" || fail "Manifest unavailable. $guidance"
-python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" "$headless" > "$work/artifact" <<'PY' || fail "$guidance"
+if command -v python3 >/dev/null; then
+    python=true
+    fetch "$manifest" "$work/manifest" || fail "Manifest unavailable. $guidance"
+    python3 - "$work/manifest" "$channel" "$version" "$os" "$arch" "$headless" > "$work/artifact" <<'PY' || fail "$guidance"
 import json, re, sys
 
 path, channel, version, system, arch, headless = sys.argv[1:]
@@ -162,6 +165,54 @@ if not re.fullmatch(r"[0-9a-fA-F]{64}", artifact.get("sha256", "")) or not re.fu
 print(artifact["sha256"].lower())
 print(artifact["url"])
 PY
+else
+    python=false
+    command -v awk >/dev/null || fail "Install awk to read the manifest."
+    command -v tar >/dev/null || fail "Install tar to extract Orbist."
+    command -v sha256sum >/dev/null || command -v shasum >/dev/null ||
+        fail "Install sha256sum or shasum to verify Orbist."
+    case $manifest in
+        *.json) fetch "${manifest%.json}.txt" "$work/manifest" || need_python ;;
+        *) need_python ;;
+    esac
+    kind=desktop
+    if "$headless"; then kind=headless; fi
+    local_url=false
+    case $manifest in file://*) local_url=true ;; esac
+    export LC_ALL=C
+    tr '\000' '\r' < "$work/manifest" > "$work/text"
+    awk -v channel="$channel" -v pin="$version" -v os="$os" -v arch="$arch" \
+        -v kind="$kind" -v local_url="$local_url" -v lines="$(wc -l < "$work/text")" '
+        function reject(message) { failed = 1; print message; exit 1 }
+        BEGIN { schema = "Unexpected manifest schema, channel or version" }
+        /[^ -~]|^ |  | $/ { reject(schema) }
+        NR == 1 {
+            if (NF != 4 || $1 != "orbist-manifest" || $2 !~ /^1$/ || $3 != channel ||
+                $4 !~ /^v[0-9]+\.[0-9]+\.[0-9]+(-alpha\.[0-9]+)?$/ ||
+                (channel == "stable" && $4 ~ /-/) || (pin != "" && $4 != pin)) reject(schema)
+            next
+        }
+        {
+            if (NF != 5 || $1 !~ /^(linux|macos|windows)$/ || $2 !~ /^(x86_64|arm64)$/ ||
+                $3 !~ /^(desktop|headless)$/) reject(schema)
+            if (length($4) != 64 || $4 ~ /[^0-9a-fA-F]/ ||
+                (index($5, "https://") != 1 && !(local_url == "true" && index($5, "file://") == 1)))
+                reject("Invalid SHA256 or URL")
+            if ($1 == os && $2 == arch && $3 == kind) {
+                matches++
+                sha = tolower($4)
+                url = $5
+            }
+        }
+        END {
+            if (failed) exit 1
+            if (!NR || NR != lines) reject(schema)
+            if (matches != 1) reject("Expected exactly one matching artifact for " kind)
+            print sha
+            print url
+        }
+    ' "$work/text" > "$work/artifact" || fail "$(cat "$work/artifact")"
+fi
 {
     read -r expected
     IFS= read -r url
@@ -176,8 +227,10 @@ else
 fi
 [ "${digest%% *}" = "$expected" ] || fail "SHA256 mismatch. Refusing to extract."
 
-# Stream only the executable. Never unpack archive paths or links.
-python3 - "$work/archive" > "$work/orbist" <<'PY'
+binary=$work/orbist
+if "$python"; then
+    # Stream only the executable. Never unpack archive paths or links.
+    python3 - "$work/archive" > "$work/orbist" <<'PY'
 import shutil, sys, tarfile, zipfile
 
 path = sys.argv[1]
@@ -198,11 +251,26 @@ else:
             sys.exit("Expected a regular orbist file")
         shutil.copyfileobj(archive.extractfile(entry), sys.stdout.buffer)
 PY
-[ -s "$work/orbist" ] || fail "Empty executable"
+else
+    unset TAR_OPTIONS
+    if ! tar -tzf "$work/archive" > "$work/list" 2> "$work/warnings" ||
+        [ -s "$work/warnings" ] || [ "$(wc -l < "$work/list")" -ne 1 ]; then
+        fail "Expected a single archive entry"
+    fi
+    if [ "$(cat "$work/list")" != orbist ] || ! tar -tvzf "$work/archive" > "$work/list" ||
+        ! awk '/^-/ && !/ -> / { regular = 1 } END { exit !(NR == 1 && regular) }' "$work/list"; then
+        fail "Expected a regular orbist file"
+    fi
+    mkdir -m 700 "$work/x"
+    tar -xzf "$work/archive" -C "$work/x" orbist || fail "Expected a regular orbist file"
+    binary=$work/x/orbist
+    if [ ! -f "$binary" ] || [ -L "$binary" ]; then fail "Expected a regular orbist file"; fi
+fi
+[ -s "$binary" ] || fail "Empty executable"
 mkdir -p "$prefix/bin"
 [ ! -d "$target" ] || fail "Destination is a directory"
 stage=$(mktemp "$prefix/bin/.orbist.XXXXXX")
-cat "$work/orbist" > "$stage"
+cat "$binary" > "$stage"
 chmod 755 "$stage"
 mv -f "$stage" "$target"
 bytes=$(wc -c < "$target")

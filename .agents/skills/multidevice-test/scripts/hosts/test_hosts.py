@@ -543,6 +543,12 @@ class TestEndToEndLocalJsonShapes(unittest.TestCase):
         manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         self.assertEqual({a["kind"] for a in manifest["artifacts"]}, {"desktop", "headless"})
 
+        self.assertEqual(
+            manifest_path.with_suffix(".txt").read_text().splitlines(),
+            [f"orbist-manifest 1 {manifest['channel']} {manifest['version']}"]
+            + [" ".join(a[k] for k in ("os", "arch", "kind", "sha256", "url")) for a in manifest["artifacts"]],
+        )
+
         # Verify install.sh selects desktop without --headless and headless with --headless
         if install_src.is_file() and "--headless" in install_src.read_text(encoding="utf-8"):
             rc_d, inst_d = self._run("install", "thinkbook", serve_data["manifest_url"])

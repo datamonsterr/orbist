@@ -14,7 +14,7 @@
       "id": "install-s1-debian12",
       "action": "install",
       "host": "s1",
-      "description": "Run real install.sh one-liner on debian:12-slim with documented prerequisites: curl, ca-certificates, python3."
+      "description": "Run real install.sh one-liner on debian:12-slim with curl and CA certificates, without Python."
     },
     {
       "id": "verify-s1-orbist-version",
@@ -54,7 +54,7 @@
       "id": "install-s2-ubuntu2204",
       "action": "install",
       "host": "s2",
-      "description": "Run real install.sh one-liner on ubuntu:22.04 with documented prerequisites: curl, ca-certificates, python3."
+      "description": "Run real install.sh one-liner on ubuntu:22.04 with curl and CA certificates, without Python."
     },
     {
       "id": "verify-s2-orbist-version",

@@ -310,6 +310,7 @@
   <div class="sim-group sim-collapsible" role="group" aria-label="Connection state">
     <button class="sim-btn" id="conn-online" aria-pressed="true" type="button">Connected</button>
     <button class="sim-btn" id="conn-offline" aria-pressed="false" type="button">Offline (trusted)</button>
+    <button class="sim-btn" id="conn-readonly" aria-pressed="false" type="button">Read only</button>
     <button class="sim-btn" id="conn-untrusted" aria-pressed="false" type="button">Untrusted</button>
     <button class="sim-btn" id="conn-revoked" aria-pressed="false" type="button">Revoked</button>
   </div>
@@ -465,7 +466,7 @@
   }
 
   const REFUSAL_REASONS = {
-    expired_grant: "Grant expired before delivery. Copy to draft or discard.",
+    expired_grant: "Grant expired before delivery. Copy to draft adds these words to your Star chart draft. Nothing is sent.",
     revoked: "Phone access was revoked. Copy to draft or discard.",
     home_changed: "The computer’s identity changed. This ask won’t be sent again.",
     superseded: "Superseded by a newer decision or state on Northstar.",
@@ -480,6 +481,8 @@
           name: "Northstar",
           lastContact: "14:32",
           offlineAt: "14:18",
+          conn: "online",
+          readOnly: false,
           orbistPairingId: "original",
           protocolVersion: "16.0.0",
           welcomeChanges: ["orbist-workspace-v1", "orbist-keyed-asks-v1"]
@@ -489,6 +492,8 @@
           name: "Beacon",
           lastContact: "13:05",
           offlineAt: "13:05",
+          conn: "online",
+          readOnly: false,
           protocolVersion: "16.0.0",
           welcomeChanges: []
         }
@@ -524,7 +529,8 @@
       ],
       pending: [
         { id: "q2", reqKey: "req-3c91", home: "northstar", project: "moonrise", status: "uncertain", time: "14:21", text: "Check header contrast in light mode", note: "Connection dropped mid-send. Retry sends this ask once when online." },
-        { id: "q3", reqKey: "req-4b1c", home: "northstar", project: "starchart", status: "refused", reasonKind: "expired_grant", time: "14:19", text: "Export dark sky SVG bundle", note: REFUSAL_REASONS.expired_grant }
+        { id: "q3", reqKey: "req-4b1c", home: "northstar", project: "starchart", status: "refused", reasonKind: "expired_grant", time: "14:19", text: "Export dark sky SVG bundle", note: REFUSAL_REASONS.expired_grant },
+        { id: "q4", reqKey: "req-8d2e", home: "northstar", project: "harbor", projectLabel: "Harbor", status: "refused", reasonKind: "project_removed", time: "14:10", text: "Check the welcome screen on a small phone", note: "Harbor was removed. Copy to draft adds these words to your All projects draft. Nothing is sent. Once you can send again, messages from there go to Global." }
       ],
       tasks: [
         {
@@ -589,6 +595,8 @@
           name: "Northstar",
           lastContact: "Now",
           offlineAt: "Now",
+          conn: "online",
+          readOnly: false,
           orbistPairingId: "new",
           protocolVersion: "16.0.0",
           welcomeChanges: ["orbist-workspace-v1", "orbist-keyed-asks-v1"]
@@ -645,6 +653,9 @@
 
   const projectName = pid => pid ? (state.projects.find(p => p.id === pid)?.name || pid) : "Global";
   const currentHome = () => state.homes.find(h => h.id === state.homeId) || state.homes[0];
+  const currentConn = () => (!state.paired && !state.sampleMode) ? "revoked" : (currentHome()?.conn || state.conn || "online");
+  const projectExists = (homeId, pid) => !!pid && state.projects.some(p => p.home === homeId && p.id === pid);
+  const copyDestLabel = (homeId, pid) => projectExists(homeId, pid) ? projectName(pid) : "All projects";
   const hasChange = (home, change) => Array.isArray(home?.welcomeChanges) && home.welcomeChanges.includes(change);
 
   const scopedCards = () => state.cards.filter(c => c.home === state.homeId && (!state.projectId || c.project === state.projectId));
@@ -662,7 +673,28 @@
           ...item,
           status: "refused",
           reasonKind: "home_changed",
-          note: REFUSAL_REASONS.home_changed
+          wasUncertain: item.status === "uncertain",
+          note: `${REFUSAL_REASONS.home_changed} Copy to draft adds these words to your ${copyDestLabel(homeId, item.project)} draft.`
+        };
+      }
+      return item;
+    });
+  }
+
+  function markReadOnlyForHome(homeId) {
+    const homeName = state.homes.find(h => h.id === homeId)?.name || "your computer";
+    state.pending = state.pending.map(item => {
+      if (item.home === homeId && (item.status === "queued" || item.status === "uncertain")) {
+        const dest = copyDestLabel(homeId, item.project);
+        const wasUncertain = item.status === "uncertain";
+        return {
+          ...item,
+          status: "refused",
+          reasonKind: "readonly",
+          wasUncertain,
+          note: wasUncertain
+            ? `Access changed to read-only on ${homeName}; delivery wasn’t confirmed. Copy to draft adds these words to your ${dest} draft. Check whether work started before sending again.`
+            : `Access changed to read-only on ${homeName}. Copy to draft adds these words to your ${dest} draft. Nothing is sent.`
         };
       }
       return item;
@@ -670,8 +702,9 @@
   }
 
   function drainQueuedForHome(homeId) {
-    if (state.conn !== "online") return;
-    const homeName = state.homes.find(h => h.id === homeId)?.name || "your computer";
+    const home = state.homes.find(h => h.id === homeId);
+    if (!home || home.conn !== "online" || home.readOnly) return;
+    const homeName = home.name || "your computer";
     const remaining = [];
     for (const item of state.pending) {
       if (item.home === homeId && item.status === "queued" && item.reasonKind !== "home_changed") {
@@ -767,17 +800,19 @@
   }
 
   function syncSimButtons() {
+    const conn = currentConn();
     [["portrait", "vp-portrait"], ["landscape", "vp-landscape"]].forEach(([v, id]) => {
       $(id).setAttribute("aria-pressed", String(state.vp === v));
     });
     $("vp-large").setAttribute("aria-pressed", String(state.largeText));
-    [["online", "conn-online"], ["offline", "conn-offline"], ["untrusted", "conn-untrusted"], ["revoked", "conn-revoked"]].forEach(([c, id]) => {
-      $(id).setAttribute("aria-pressed", String(state.conn === c));
+    [["online", "conn-online"], ["offline", "conn-offline"], ["readonly", "conn-readonly"], ["untrusted", "conn-untrusted"], ["revoked", "conn-revoked"]].forEach(([c, id]) => {
+      $(id).setAttribute("aria-pressed", String(conn === c));
     });
     $("kb-toggle").setAttribute("aria-pressed", String(state.kbOpen));
   }
 
   function render() {
+    const conn = currentConn();
     syncSimButtons();
     const phone = $("phone");
     phone.dataset.theme = state.theme;
@@ -786,7 +821,7 @@
     phone.classList.toggle("kb-up", state.kbOpen);
     $("soft-kb").hidden = !state.kbOpen;
 
-    const revoked = state.conn === "revoked" || (!state.paired && !state.sampleMode);
+    const revoked = conn === "revoked" || (!state.paired && !state.sampleMode);
     $("workspace-shell").hidden = revoked;
     $("join-screen").hidden = !revoked;
     if (revoked) return;
@@ -798,12 +833,14 @@
     $("scope-label").innerHTML = `<span class="scope-dot"></span>${esc(scopeText)}`;
     $("contact-label").textContent = state.sampleMode
       ? "Local sample"
-      : state.conn === "online"
+      : conn === "online"
         ? `Connected ${home.lastContact}`
-        : state.conn === "untrusted"
-          ? "Identity mismatch"
-          : `Last contact ${home.offlineAt}`;
-    $("scope-line").className = `scope-line ${state.conn === "online" ? "" : state.conn === "untrusted" ? "untrusted" : "offline"}`;
+        : conn === "readonly"
+          ? `Read-only ${home.lastContact}`
+          : conn === "untrusted"
+            ? "Identity mismatch"
+            : `Last contact ${home.offlineAt}`;
+    $("scope-line").className = `scope-line ${conn === "online" ? "" : conn === "untrusted" ? "untrusted" : "offline"}`;
 
     ["home", "tasks", "activity"].forEach(t => {
       $(`tab-${t}`).setAttribute("aria-selected", String(state.tab === t));
@@ -822,20 +859,25 @@
   function renderHome() {
     const el = $("view-home");
     const home = currentHome();
+    const conn = currentConn();
     const waiting = waitingCards();
     if (state.cardIndex >= waiting.length) state.cardIndex = 0;
     const card = waiting[state.cardIndex];
     const rounds = scopedRounds();
 
     let html = "";
-    if (state.conn === "offline") {
-      const offlineDetail = canQueueOffline()
-        ? "You can read saved history and queue text. Reconnect to send photos or answer a card."
-        : (state.sampleMode
-          ? "You can read saved history. The sample can’t queue asks."
-          : `You can read saved history. ${esc(home.name)} doesn’t support queued asks. Reconnect to send or reply.`);
+    if (conn === "readonly") {
+      html += `<div class="banner"><strong>You have read-only access</strong><span class="sec">You can still read conversations and copy text. Pending asks won’t be sent, even if you get write access back.</span></div>`;
+    } else if (conn === "offline") {
+      const offlineDetail = home.readOnly
+        ? "You can read saved history and copy text. Queueing is unavailable with read-only access."
+        : canQueueOffline()
+          ? "You can read saved history and queue text. Reconnect to send photos or answer a card."
+          : (state.sampleMode
+            ? "You can read saved history. The sample can’t queue asks."
+            : `You can read saved history. ${esc(home.name)} doesn’t support queued asks. Reconnect to send or reply.`);
       html += `<div class="banner"><strong>${esc(home.name)} is out of reach</strong><span class="sec">${offlineDetail}</span></div>`;
-    } else if (state.conn === "untrusted") {
+    } else if (conn === "untrusted") {
       html += `<div class="banner danger">
         <strong>${esc(home.name)}’s identity changed</strong>
         <span class="sec">Your pending asks won’t be sent again. Reconnect to the original computer or choose Add a phone on your computer to pair again.</span>
@@ -847,7 +889,12 @@
     }
 
     if (card) {
-      const choicesDisabled = state.conn !== "online";
+      const choicesDisabled = conn !== "online";
+      const choiceDisabledReason = conn === "untrusted"
+        ? "Unavailable · coordinator identity unverified."
+        : conn === "readonly"
+          ? "Unavailable · you have read-only access."
+          : "Unavailable offline · decisions require a live connection.";
       html += `<article class="card" aria-label="Decision card">
         <div class="card-head">
           <h2 class="card-title">${esc(card.title)}</h2>
@@ -858,7 +905,7 @@
         <div class="choices">
           ${card.choices.map((ch, i) => `<button class="choice ${i === card.choices.length - 1 ? "primary" : ""}" type="button" data-choose="${esc(card.id)}:${i}" ${choicesDisabled ? "disabled" : ""}>${esc(ch)}</button>`).join("")}
         </div>
-        ${choicesDisabled ? `<div class="mono muted">${state.conn === "untrusted" ? "Unavailable · coordinator identity unverified." : "Unavailable offline · decisions require a live connection."}</div>` : ""}
+        ${choicesDisabled ? `<div class="mono muted">${choiceDisabledReason}</div>` : ""}
       </article>
       <div class="pager">
         <button class="pager-btn" type="button" data-page="-1" aria-label="Previous card">‹</button>
@@ -879,7 +926,7 @@
 
     el.innerHTML = html;
     el.querySelectorAll("[data-choose]").forEach(b => b.onclick = () => {
-      if (state.conn !== "online") return;
+      if (currentConn() !== "online") return;
       const [cid, idx] = b.dataset.choose.split(":");
       const c = state.cards.find(x => x.id === cid);
       if (c) {
@@ -902,7 +949,7 @@
       render();
     });
     el.querySelectorAll("[data-open-task]").forEach(b => b.onclick = () => {
-      const t = state.tasks.find(x => x.key === b.dataset.openTask);
+      const t = state.tasks.find(x => x.home === state.homeId && x.key === b.dataset.openTask);
       if (t) openRecord(t.id, b);
     });
     const ltb = $("last-turn-btn");
@@ -915,7 +962,7 @@
 
   const canQueueOffline = () => {
     const home = currentHome();
-    return state.paired && !state.sampleMode && state.conn === "offline" && !!home.orbistPairingId
+    return state.paired && !state.sampleMode && currentConn() === "offline" && !home.readOnly && !!home.orbistPairingId
       && hasChange(home, "orbist-workspace-v1") && hasChange(home, "orbist-keyed-asks-v1");
   };
 
@@ -923,19 +970,24 @@
     const draft = getDraft();
     const input = $("composer-input");
     if (input.value !== draft.text) input.value = draft.text;
-    const offline = state.conn === "offline";
-    const untrusted = state.conn === "untrusted";
+    const home = currentHome();
+    const conn = currentConn();
+    const offline = conn === "offline";
+    const readonly = conn === "readonly";
+    const untrusted = conn === "untrusted";
     const queueAllowed = canQueueOffline();
 
     input.disabled = untrusted;
     input.placeholder = untrusted
       ? "Messaging disabled · identity unverified"
-      : offline
-        ? (queueAllowed
-          ? (state.projectId ? `Queue text for ${projectName(state.projectId)} (draft stays unsent)` : "Queue text for Global (draft stays unsent)")
-          : "Offline · queueing unavailable here")
-        : (state.projectId ? `Ask first mate in ${projectName(state.projectId)}` : "Ask Global first mate");
-    $("attach-photo").disabled = offline || untrusted;
+      : readonly
+        ? "Read-only access · edit local draft"
+        : offline
+          ? (queueAllowed
+            ? (state.projectId ? `Queue text for ${projectName(state.projectId)} (draft stays unsent)` : "Queue text for Global (draft stays unsent)")
+            : (home.readOnly ? "Offline · read-only access" : "Offline · queueing unavailable here"))
+          : (state.projectId ? `Ask first mate in ${projectName(state.projectId)}` : "Ask Global first mate");
+    $("attach-photo").disabled = conn !== "online";
 
     const pendCount = scopedPending().length;
     const pb = $("pending-badge");
@@ -944,22 +996,27 @@
 
     const hasText = draft.text.trim().length > 0;
     const hasPhotos = draft.photos.length > 0;
-    const sendReady = state.conn === "online" && (hasText || hasPhotos);
-    $("composer-send").hidden = offline || untrusted;
+    const sendReady = conn === "online" && (hasText || hasPhotos);
+    $("composer-send").hidden = conn !== "online";
     $("composer-send").disabled = !sendReady;
     $("send-circle").className = `send-circle ${sendReady ? "ready" : ""}`;
 
     const qBtn = $("composer-queue");
-    // Queue is ONLY available for a trusted, paired, non-sample offline coordinator with keyed asks support
+    // Queue is ONLY available for a trusted, paired, non-sample, write-capable offline coordinator with keyed asks support
     qBtn.hidden = !queueAllowed;
     qBtn.disabled = !queueAllowed || !hasText;
 
     const hint = $("composer-hint");
-    if (offline && !queueAllowed) {
+    if (readonly) {
+      hint.hidden = false;
+      hint.textContent = "Read-only access · sending and photos are disabled.";
+    } else if (offline && !queueAllowed) {
       hint.hidden = false;
       hint.textContent = state.sampleMode
         ? "Offline queueing is unavailable in the local sample."
-        : "This computer doesn’t support queued asks.";
+        : home.readOnly
+          ? "Offline with read-only access · queueing is unavailable."
+          : "This computer doesn’t support queued asks.";
     } else if (offline && hasPhotos) {
       hint.hidden = false;
       hint.textContent = hasText
@@ -1029,7 +1086,7 @@
       <div class="filter-col">
         <div class="sec-lbl">Paired home</div>
         <div class="row-list">${state.homes.map(h => `<button class="row-btn" type="button" data-pick-home="${esc(h.id)}">
-          <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · ${hasChange(h, "orbist-keyed-asks-v1") ? "Tasks &amp; queued asks" : "Live connection only (queued asks unsupported)"}</small></div>
+          <div><strong>${esc(h.name)}</strong><small>Last contact ${esc(h.lastContact)} · ${hasChange(h, "orbist-keyed-asks-v1") ? "Tasks &amp; queued asks" : "Read tasks &amp; live send (task actions &amp; queued asks unsupported)"}</small></div>
           ${state.homeId === h.id ? `<span style="color:var(--accent);font-weight:600">✓</span>` : ""}
         </button>`).join("")}</div>
       </div>
@@ -1126,19 +1183,22 @@
     }
 
     const pend = scopedPending();
+    const conn = currentConn();
     if (pend.length) {
       html += `<div class="sec-lbl">Pending &amp; failed asks · ${pend.length}</div>`;
       html += pend.map(p => {
         const isRefused = p.status === "refused";
         const isUncertain = p.status === "uncertain";
-        const canRetry = isUncertain && state.conn === "online";
-        const retryDisabledReason = isUncertain && state.conn !== "online"
-          ? (state.conn === "untrusted" ? "Retry blocked · coordinator identity unverified." : "Retry unavailable offline.")
+        const canRetry = isUncertain && conn === "online";
+        const retryDisabledReason = isUncertain && conn !== "online"
+          ? (conn === "untrusted" ? "Retry blocked · coordinator identity unverified." : conn === "readonly" ? "Retry blocked · you have read-only access." : "Retry unavailable offline.")
           : "";
-        const statusLabel = isRefused ? "NOT SENT" : isUncertain ? "NEEDS RETRY" : "WAITING";
+        const statusLabel = isRefused
+          ? (p.reasonKind === "project_removed" ? "NOT ACCEPTED" : p.wasUncertain ? "WON’T RESEND" : "NOT SENT")
+          : isUncertain ? "NEEDS RETRY" : "WAITING";
         return `<div class="q-item ${isRefused ? "danger" : ""}">
           <div class="mono" style="display:flex;justify-content:space-between;gap:8px;color:${isRefused ? "var(--danger)" : "var(--warn)"}">
-            <span>${statusLabel} · ${esc(projectName(p.project))}</span><span>${esc(p.time)}</span>
+            <span>${statusLabel} · ${esc(p.projectLabel || projectName(p.project))}</span><span>${esc(p.time)}</span>
           </div>
           <div>${esc(p.text)}</div>
           <div class="sec" style="font-size:12px">${esc(p.note)}</div>
@@ -1170,19 +1230,20 @@
     body.querySelectorAll("[data-copy-draft]").forEach(b => b.onclick = () => {
       const item = state.pending.find(x => x.id === b.dataset.copyDraft);
       if (!item) return;
-      const key = `${item.home}:${item.project || "all"}`;
+      const destProject = projectExists(item.home, item.project) ? item.project : null;
+      const key = `${item.home}:${destProject || "all"}`;
       const prev = state.drafts[key] || { text: "", photos: [] };
       const existing = prev.text || "";
       const nextText = existing.includes(item.text) ? existing : [existing, item.text].filter(Boolean).join(" — ");
       state.drafts[key] = { text: nextText, photos: [...(prev.photos || [])] };
       resetConversation();
       state.homeId = item.home;
-      state.projectId = item.project;
+      state.projectId = destProject;
       closeAllSheets(true);
       render();
     });
     body.querySelectorAll("[data-retry]").forEach(b => b.onclick = () => {
-      if (state.conn !== "online") return;
+      if (currentConn() !== "online") return;
       const item = state.pending.find(x => x.id === b.dataset.retry);
       if (!item || item.status !== "uncertain") return;
       state.rounds.unshift({
@@ -1269,7 +1330,13 @@
       };
     });
 
-    const unavailable = state.conn !== "online";
+    const conn = currentConn();
+    const unavailable = conn !== "online";
+    const unavailableMsg = conn === "untrusted"
+      ? "Actions disabled · coordinator identity unverified."
+      : conn === "readonly"
+        ? "Actions disabled · you have read-only access."
+        : "Actions unavailable while offline.";
     const actionUnavailable = unavailable || !workspaceCaps;
     const foot = $("record-foot");
     if (state.recordTab === "crewmate") {
@@ -1283,7 +1350,7 @@
           <input class="comp-input" id="steer-input" type="text" placeholder="${!steerDisabled ? "Steer crewmate (text only)…" : "Steer unavailable"}" aria-label="Steer crewmate" ${steerDisabled ? "disabled" : ""}>
           <button class="comp-btn" id="rec-steer" type="submit" aria-label="Steer" ${steerDisabled ? "disabled" : ""}><span class="send-circle ${steerDisabled ? "" : "ready"}">↑</span></button>
         </form>
-        ${!workspaceCaps ? `<div class="mono muted">This computer doesn’t support phone steer.</div>` : (unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`))}
+        ${!workspaceCaps ? `<div class="mono muted">This computer doesn’t support phone steer.</div>` : (unavailable ? `<div class="mono muted">${unavailableMsg}</div>` : (!t.steerSupported ? `<div class="mono muted">${esc(t.steerReason)}</div>` : `<div class="mono muted">Coordinator accepts text steers only.</div>`))}
       `;
       const input = $("steer-input");
       input.value = t.steerDraft || "";
@@ -1317,7 +1384,7 @@
         ${t.continueSupported ? `<button class="btn primary" id="rec-cont" type="button" ${actionUnavailable ? "disabled" : ""}>Continue</button>` : ""}
       </div>
       <div class="mono muted" id="drop-reason">Drop task unavailable · ${workspaceCaps ? "this computer supports Steer, Stop, and Continue." : "this computer doesn’t support phone task actions."}</div>
-      ${unavailable ? `<div class="mono muted">${state.conn === "untrusted" ? "Actions disabled · coordinator identity unverified." : "Actions unavailable while offline."}</div>` : ""}`;
+      ${unavailable ? `<div class="mono muted">${unavailableMsg}</div>` : ""}`;
       const contBtn = $("rec-cont");
       if (contBtn) contBtn.onclick = () => {
         if (actionUnavailable) return;
@@ -1344,7 +1411,7 @@
     state.largeText = !state.largeText;
     render();
   };
-  [["online", "conn-online"], ["offline", "conn-offline"], ["untrusted", "conn-untrusted"], ["revoked", "conn-revoked"]].forEach(([c, id]) => {
+  [["online", "conn-online"], ["offline", "conn-offline"], ["readonly", "conn-readonly"], ["untrusted", "conn-untrusted"], ["revoked", "conn-revoked"]].forEach(([c, id]) => {
     $(id).onclick = () => {
       if (c === "revoked") {
         state.conn = "revoked";
@@ -1353,11 +1420,19 @@
         // After revoke, stay on Join until a simulated new pairing or local sample
         state.conn = "revoked";
       } else {
+        const home = currentHome();
         state.conn = c;
-        if (c === "untrusted" && state.paired && !state.sampleMode) {
-          markIdentityChangedForHome(state.homeId);
-        } else if (c === "online" && state.paired && !state.sampleMode) {
-          drainQueuedForHome(state.homeId);
+        if (home) {
+          home.conn = c;
+          if (c === "readonly") {
+            home.readOnly = true;
+            if (state.paired && !state.sampleMode) markReadOnlyForHome(home.id);
+          } else if (c === "online") {
+            home.readOnly = false;
+            if (state.paired && !state.sampleMode) drainQueuedForHome(home.id);
+          } else if (c === "untrusted") {
+            if (state.paired && !state.sampleMode) markIdentityChangedForHome(home.id);
+          }
         }
       }
       render();
@@ -1399,18 +1474,19 @@
 
   $("composer-input").oninput = e => { setDraft({ text: e.target.value }); renderComposer(); };
   $("attach-photo").onclick = () => {
-    if (state.conn !== "online") return;
+    if (currentConn() !== "online") return;
     const d = getDraft();
     setDraft({ photos: [...d.photos, `IMG_0${413 + d.photos.length}.jpg`] });
     renderComposer();
   };
   $("composer-form").onsubmit = e => {
     e.preventDefault();
-    if ((!state.paired && !state.sampleMode) || state.conn === "untrusted" || state.conn === "revoked") return;
+    const conn = currentConn();
+    if ((!state.paired && !state.sampleMode) || conn === "untrusted" || conn === "revoked" || conn === "readonly") return;
     const d = getDraft();
     const text = d.text.trim();
     const targetProject = state.projectId || null; // All projects sends to Global (null)
-    if (state.conn === "offline") {
+    if (conn === "offline") {
       if (!canQueueOffline() || !text) return;
       const reqKey = crypto.randomUUID();
       state.pending.push({

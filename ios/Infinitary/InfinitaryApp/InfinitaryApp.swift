@@ -410,6 +410,10 @@ struct PhoneView: View {
             .environment(\.phoneTailscaleJoinRing, tailscaleRing)
         return workspace
             .environment(model.secrets)
+            .environment(model.drafts)
+            .onChange(of: session.orbistPairingId, initial: true) { _, pairingId in
+                if !session.isSample { model.notePairingId(pairingId, for: session.mac.pin) }
+            }
             .environment(\.phoneOpenSettings) { place in openSettings(.place(place)) }
             .environment(\.phoneOpenComputer) { openSettings(.computer) }
             .environment(\.phoneOpenFilter) { filtering = true }

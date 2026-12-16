@@ -123,3 +123,16 @@ public struct PhoneConversationHistory: Sendable, Equatable {
         PhoneConversationCache.Entry(rounds: rounds, more: more, read: read, partial: partial, readAt: readAt)
     }
 }
+
+/// Formats localized conversation match counts using exact string-catalog keys.
+public enum PhoneConversationMatchFormat {
+    public static func format(matched: Int, loaded: Int, lookup: (String) -> String) -> String {
+        let matchedPart = matched == 1
+            ? lookup("conversationMatchRound")
+            : String.localizedStringWithFormat(lookup("conversationMatchRounds"), Int64(matched))
+        let loadedPart = loaded == 1
+            ? lookup("conversationLoadedRound")
+            : String.localizedStringWithFormat(lookup("conversationLoadedRounds"), Int64(loaded))
+        return String.localizedStringWithFormat(lookup("conversationMatchCount"), matchedPart, loadedPart)
+    }
+}

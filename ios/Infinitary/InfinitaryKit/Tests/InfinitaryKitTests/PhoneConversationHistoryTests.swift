@@ -111,4 +111,20 @@ struct PhoneConversationHistoryTests {
         #expect(history.partial)
         #expect(!history.canLoadEarlier)
     }
+
+    @Test func formatsEnglishMatchCountForZeroOneTwoUsingExactXcstringsKeys() {
+        let strings: [String: String] = [
+            "conversationMatchRound": "1 matching round",
+            "conversationMatchRounds": "%lld matching rounds",
+            "conversationLoadedRound": "1 loaded round",
+            "conversationLoadedRounds": "%lld loaded rounds",
+            "conversationMatchCount": "%1$@ in %2$@",
+        ]
+        let lookup: (String) -> String = { key in strings[key] ?? "MISSING:\(key)" }
+
+        #expect(PhoneConversationMatchFormat.format(matched: 0, loaded: 2, lookup: lookup) == "0 matching rounds in 2 loaded rounds")
+        #expect(PhoneConversationMatchFormat.format(matched: 1, loaded: 2, lookup: lookup) == "1 matching round in 2 loaded rounds")
+        #expect(PhoneConversationMatchFormat.format(matched: 2, loaded: 2, lookup: lookup) == "2 matching rounds in 2 loaded rounds")
+        #expect(PhoneConversationMatchFormat.format(matched: 1, loaded: 1, lookup: lookup) == "1 matching round in 1 loaded round")
+    }
 }

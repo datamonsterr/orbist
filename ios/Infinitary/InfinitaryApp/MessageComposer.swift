@@ -3,15 +3,10 @@ import InfinitaryKit
 import PhotosUI
 import SwiftUI
 
-@MainActor @Observable
-private final class MessageComposerDraftOwner {
-    var store = PhoneComposerDrafts<PhonePhoto>()
-}
-
 struct MessageComposer: View {
     let session: ReadOnlySession
     @Environment(PhoneMessageContext.self) private var messageContext
-    @State private var draftOwner = MessageComposerDraftOwner()
+    @Environment(PhoneDraftOwner.self) private var draftOwner
     @State private var selection: [PhotosPickerItem] = []
     @State private var sent = 0
     @FocusState private var focused: Bool
@@ -33,7 +28,7 @@ struct MessageComposer: View {
     /// The Mac's `READING_MS` (src/renderer/src/app/lastTurnFade.ts): the captain's choice.
     private static let readingTime = Duration.seconds(15)
 
-    private var homeId: String { "\(session.mac.pin)::\(session.orbistPairingId ?? "")" }
+    private var homeId: String { session.isSample ? PhoneModel.sampleHomeId : session.mac.pin }
     private var draftKey: PhoneComposerDraftKey { PhoneComposerDraftKey(homeId: homeId, projectId: session.projectFocus) }
     private var currentDraft: PhoneComposerDraft<PhonePhoto> { draftOwner.store.draft(for: draftKey) }
     private var text: String { currentDraft.text }
@@ -67,6 +62,7 @@ struct MessageComposer: View {
     private var canSend: Bool {
         session.canMessage && !loading && !(text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && photos.isEmpty)
             && (session.canChange || photos.isEmpty)
+            && PhoneComposerDrafts<PhonePhoto>.allowsSend(canChange: session.canChange, projectId: session.projectFocus)
     }
 
     private struct TurnReading: Equatable {
@@ -125,6 +121,8 @@ struct MessageComposer: View {
                 // the words 52 points in, and send a 32-point circle 8 points from the end, each in a 44-point touch area.
                 HStack(alignment: .bottom, spacing: 0) {
                     Button {
+                        conversation.show = .everything
+                        conversation.unavailableCard = nil
                         conversation.syncScope(session)
                         conversation.history.searchQuery = ""
                         conversationOpen = ConversationOpening(landing: nil)
@@ -195,8 +193,7 @@ struct MessageComposer: View {
                 if focused { messageContext.replyTucked = false }
             }
             .onChange(of: turnReading) { messageContext.replyTucked = false }
-            .onChange(of: homeId) { oldHome, _ in
-                draftOwner.store.purgeHome(oldHome)
+            .onChange(of: homeId) { _, _ in
                 selection = []
                 conversationOpen = nil
             }
@@ -275,6 +272,8 @@ struct MessageComposer: View {
         // A press opens the Conversation afresh (docs/composer.md, "The conversation"): only the return after a tile's
         // card keeps the reading. A round the phone made itself is on no page, so the Conversation lands on the newest.
         let open = {
+            conversation.show = .everything
+            conversation.unavailableCard = nil
             conversation.syncScope(session)
             conversation.history.searchQuery = ""
             conversationOpen = ConversationOpening(landing: PhoneConversation.heldOnPhone(round) ? nil : round.id)
@@ -433,18 +432,20 @@ struct MessageComposer: View {
         // delivered before that draw, such as a key repeat, still arrives here with the box empty.
         guard canSend else { return }
         let key = draftKey
+        guard PhoneComposerDrafts<PhonePhoto>.allowsSend(canChange: session.canChange, projectId: key.projectId) else { return }
         // Reading only, words alone go, as one plain string: no photos and no hints (`messages-while-reading`).
         let plain = !session.canChange
+        let validatedReplaces = plain ? nil : replaces
         guard text.utf16.count <= PhoneLimits.text else {
             draftOwner.store.setProblem(PhoneMessages.phoneComposerTooLong(), for: key)
             return
         }
-        guard let pending = draftOwner.store.beginSend(for: key) else { return }
+        guard let pending = draftOwner.store.beginSend(for: key, validatedReplaces: validatedReplaces) else { return }
         let payload = PhoneComposerDrafts<PhonePhoto>.conversePayload(
             text: pending.text,
             images: pending.photos.map(\.wire),
             focusedProjectId: key.projectId,
-            replaces: plain ? nil : pending.replacing,
+            replaces: pending.replacing,
             extraFields: messageContext.fields
         )
         let args: [Any] = plain ? [pending.text] : [payload]
@@ -459,7 +460,7 @@ struct MessageComposer: View {
                         PhonePictureBudget.kept(restored + existing, sets: sets) { $0.data.count }
                     }
                 }
-                if let replaces = pending.replacing, !plain {
+                if let replaces = pending.replacing {
                     try await session.replace(replaces, with: intent, args: args, restore: restore)
                 } else {
                     try await session.change(intent, .converse, args: args, restore: restore)
@@ -472,15 +473,18 @@ struct MessageComposer: View {
     private func loadPhotos() async {
         guard !selection.isEmpty else { return }
         let items = selection
-        selection = []
         let ticket = draftOwner.store.beginPhotoLoad(for: draftKey)
         let ticketPhotos = Binding<[PhonePhoto]>(
             get: { draftOwner.store.photos(for: ticket) },
             set: { draftOwner.store.updatePhotos(for: ticket, $0) }
         )
-        let words = await addPickedPhotos(items, to: ticketPhotos, sets: session.homeTakesPictureSets,
-                                          failed: PhoneMessages.phoneComposerPhotoFailed())
-        draftOwner.store.finishPhotoLoad(ticket, problem: words)
+        var words: String?
+        defer {
+            draftOwner.store.finishPhotoLoad(ticket, problem: words)
+            if selection == items { selection = [] }
+        }
+        words = await addPickedPhotos(items, to: ticketPhotos, sets: session.homeTakesPictureSets,
+                                      failed: PhoneMessages.phoneComposerPhotoFailed())
     }
 
     private func pastePhotos(_ pictures: [Data]) async {

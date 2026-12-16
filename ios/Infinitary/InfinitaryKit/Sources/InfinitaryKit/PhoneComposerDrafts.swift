@@ -76,6 +76,11 @@ public struct PhoneComposerDrafts<Photo: Sendable>: Sendable {
 
     public mutating func beginSend(for key: PhoneComposerDraftKey) -> PendingSend? {
         let entry = drafts[key] ?? PhoneComposerDraft<Photo>()
+        return beginSend(for: key, validatedReplaces: entry.replacing)
+    }
+
+    public mutating func beginSend(for key: PhoneComposerDraftKey, validatedReplaces: String?) -> PendingSend? {
+        let entry = drafts[key] ?? PhoneComposerDraft<Photo>()
         guard !entry.text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || !entry.photos.isEmpty else {
             return nil
         }
@@ -83,7 +88,7 @@ public struct PhoneComposerDrafts<Photo: Sendable>: Sendable {
             key: key,
             text: entry.text,
             photos: entry.photos,
-            replacing: entry.replacing,
+            replacing: validatedReplaces,
             homeGeneration: generation(for: key.homeId)
         )
         var cleared = entry
@@ -154,6 +159,11 @@ public struct PhoneComposerDrafts<Photo: Sendable>: Sendable {
 
     private func generation(for homeId: String) -> Int {
         homeGenerations[homeId, default: 0]
+    }
+
+    /// A read-only host cannot accept a scoped payload; never degrade a scoped send into raw unscoped Global text.
+    public static func allowsSend(canChange: Bool, projectId: String?) -> Bool {
+        canChange || projectId == nil
     }
 
     /// Builds `inf:converse` payload using `"images"` (never `"pictures"`), omitting `focusedProjectId` when nil,

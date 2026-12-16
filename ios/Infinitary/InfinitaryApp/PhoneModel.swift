@@ -24,7 +24,14 @@ struct AddressJoin: Equatable {
     let attempt = UUID()
 }
 
+@MainActor @Observable final class PhoneDraftOwner {
+    var store = PhoneComposerDrafts<PhonePhoto>()
+}
+
 @MainActor @Observable final class PhoneModel {
+    static let sampleHomeId = "sample" // i18n-exempt: internal draft scope key
+    let drafts = PhoneDraftOwner()
+    private var knownPairingIds: [String: String] = [:]
     var connection: ReadOnlySession?
     /// The made-up computer the first screen offers (docs/ios.md, "The sample"), while it shows. It keeps nothing: no
     /// kept computer, key, push or Secrets approval belongs to it, and a joined computer always shows in its place.
@@ -291,6 +298,8 @@ struct AddressJoin: Equatable {
                 var next = kept; next.joined(mac)
                 try files.save(next)
                 kept = next
+                drafts.store.purgeHome(mac.pin)
+                knownPairingIds.removeValue(forKey: mac.pin)
                 keptPushes()
                 proposal = nil; removed = false; failedTailscaleJoinLink = nil; CharacterCues.greetOnNextSight(); showKept()
                 connection?.noteUsage(.ftueJoined)
@@ -474,6 +483,8 @@ struct AddressJoin: Equatable {
                 return
             }
             kept = next
+            drafts.store.purgeHome(pin)
+            knownPairingIds.removeValue(forKey: pin)
             forgotPushes(pin)
             glance.forgot(computer: pin)
             lookAtOthers()
@@ -483,6 +494,10 @@ struct AddressJoin: Equatable {
         do {
             try forget()
             close()
+            if let pin {
+                drafts.store.purgeHome(pin)
+                knownPairingIds.removeValue(forKey: pin)
+            }
             forgotPushes(pin)
             glance.none()
             removed = false; proposal = nil; problem = nil
@@ -617,6 +632,15 @@ struct AddressJoin: Equatable {
     func leaveSample() {
         sample?.stop()
         sample = nil
+        drafts.store.purgeHome(Self.sampleHomeId)
+    }
+
+    func notePairingId(_ pairingId: String?, for pin: String) {
+        guard let pairingId, !pairingId.isEmpty else { return }
+        if let previous = knownPairingIds[pin], previous != pairingId {
+            drafts.store.purgeHome(pin)
+        }
+        knownPairingIds[pin] = pairingId
     }
 
     private func connect(_ mac: JoinedMac) {
@@ -645,6 +669,8 @@ struct AddressJoin: Equatable {
         session.onRemoved = { [weak self, weak session] in
             guard let self, let session, connection === session, leavingSession !== session else { return }
             let pin = session.mac.pin
+            drafts.store.purgeHome(pin)
+            knownPairingIds.removeValue(forKey: pin)
             LiveCardAlerts.disable(pin)
             do { try forget(); glance.none() } catch {
                 // Not forgotten: the removed screen stays on this computer, and its Forget tries again.

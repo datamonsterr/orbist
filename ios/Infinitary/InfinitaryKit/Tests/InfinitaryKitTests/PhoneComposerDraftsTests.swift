@@ -125,4 +125,52 @@ struct PhoneComposerDraftsTests {
         #expect(scopedPayload["replaces"] as? String == "ask-2")
         #expect(scopedPayload["pictures"] == nil)
     }
+
+    @Test func preservesDormantDraftsAcrossComputerSwitchAndPurgesOnlyTargetHome() {
+        var store = PhoneComposerDrafts<StubPhoto>()
+        let homeA = PhoneComposerDraftKey(homeId: "pin-a", projectId: "p-sample")
+        let homeB = PhoneComposerDraftKey(homeId: "pin-b", projectId: "p-sample")
+
+        store.setText("draft on A", for: homeA)
+        store.setPhotos([StubPhoto(id: "a1", bytes: 40)], for: homeA)
+
+        // Switch to B: B sees empty, types its own draft.
+        #expect(store.draft(for: homeB).text.isEmpty)
+        store.setText("draft on B", for: homeB)
+
+        // Switch back to A: A's dormant draft and photos are preserved.
+        #expect(store.draft(for: homeA).text == "draft on A")
+        #expect(store.draft(for: homeA).photos == [StubPhoto(id: "a1", bytes: 40)])
+
+        // Purge A (forget/leave/revocation/new grant): A is cleared, B is untouched.
+        store.purgeHome("pin-a")
+        #expect(store.draft(for: homeA).text.isEmpty)
+        #expect(store.draft(for: homeA).photos.isEmpty)
+        #expect(store.draft(for: homeB).text == "draft on B")
+    }
+
+    @Test func sendUsesValidatedReplacesOnlyAndBlocksScopedReadOnlyDegrade() {
+        var store = PhoneComposerDrafts<StubPhoto>()
+        let sample = PhoneComposerDraftKey(homeId: "pin-a", projectId: "p-sample")
+        store.setText("updated text", for: sample)
+        store.setReplacing("stale-ask", for: sample)
+
+        // When validation rejects replacing (e.g. newest changed or host lost take-back), pending.replacing must be nil.
+        let pending = store.beginSend(for: sample, validatedReplaces: nil)
+        #expect(pending?.replacing == nil)
+        let payload = PhoneComposerDrafts<StubPhoto>.conversePayload(
+            text: pending?.text ?? "",
+            images: [],
+            focusedProjectId: sample.projectId,
+            replaces: pending?.replacing,
+            extraFields: [:]
+        )
+        #expect(payload["replaces"] == nil)
+
+        // Read-only host must never degrade a scoped send to raw unscoped Global text,
+        // while preserving legacy plain read-only sends when projectId is nil.
+        #expect(!PhoneComposerDrafts<StubPhoto>.allowsSend(canChange: false, projectId: "p-sample"))
+        #expect(PhoneComposerDrafts<StubPhoto>.allowsSend(canChange: false, projectId: nil))
+        #expect(PhoneComposerDrafts<StubPhoto>.allowsSend(canChange: true, projectId: "p-sample"))
+    }
 }

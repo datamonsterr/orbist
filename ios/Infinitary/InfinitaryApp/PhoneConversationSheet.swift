@@ -125,18 +125,27 @@ struct PhoneConversationSheet: View {
     let landing: String?
     let openCard: (String) -> Void
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.verticalSizeClass) private var verticalSize
     @State private var position: String?
     @State private var pending: String?
+
+    private var compact: Bool { verticalSize == .compact }
+
+    private var showPicker: some View {
+        Picker(PhoneMessages.shellConversationShow(), selection: $model.show) {
+            Text(PhoneMessages.shellConversationEverything()).tag(PhoneConversationModel.Show.everything)
+            Text(PhoneMessages.shellConversationCards()).tag(PhoneConversationModel.Show.cards)
+        }.pickerStyle(.segmented).labelsHidden()
+            .accessibilityIdentifier("conversation-show")
+    }
 
     var body: some View {
         NavigationStack {
             VStack(spacing: 0) {
-                Picker(PhoneMessages.shellConversationShow(), selection: $model.show) {
-                    Text(PhoneMessages.shellConversationEverything()).tag(PhoneConversationModel.Show.everything)
-                    Text(PhoneMessages.shellConversationCards()).tag(PhoneConversationModel.Show.cards)
-                }.pickerStyle(.segmented).labelsHidden()
-                    .padding(.horizontal, PhoneTheme.space4).padding(.bottom, PhoneTheme.space2)
-                    .accessibilityIdentifier("conversation-show")
+                if !compact {
+                    showPicker
+                        .padding(.horizontal, PhoneTheme.space4).padding(.bottom, PhoneTheme.space2)
+                }
                 if model.show == .everything {
                     searchBar
                 }
@@ -145,11 +154,18 @@ struct PhoneConversationSheet: View {
                 case .cards: cards.frame(maxHeight: .infinity)
                 }
             }
-            .phoneTitle(PhoneMessages.shellConversationHeading())
+            .phoneTitle(compact ? "" : PhoneMessages.shellConversationHeading())
             .navigationBarTitleDisplayMode(.inline)
-            .toolbar { ToolbarItem(placement: .confirmationAction) {
-                Button(PhoneMessages.phoneCommonDone()) { dismiss() }.accessibilityIdentifier("close-conversation")
-            } }
+            .toolbar {
+                if compact {
+                    ToolbarItem(placement: .principal) {
+                        showPicker.frame(maxWidth: 220)
+                    }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button(PhoneMessages.phoneCommonDone()) { dismiss() }.accessibilityIdentifier("close-conversation")
+                }
+            }
         }
         .font(PhoneFont.body).foregroundStyle(PhoneTheme.text).tint(PhoneTheme.accent)
         .presentationDetents([.medium, .large]).presentationDragIndicator(.visible)
@@ -221,17 +237,26 @@ struct PhoneConversationSheet: View {
             }
         }
         .padding(.horizontal, PhoneTheme.space4)
-        .padding(.bottom, PhoneTheme.space2)
+        .padding(.bottom, compact ? PhoneTheme.space1 : PhoneTheme.space2)
     }
 
     private func matchCountText(matched: Int, loaded: Int) -> String {
-        let matchedPart = matched == 1
-            ? String(localized: "conversationMatchRound", table: "Workspace")
-            : String(localized: "conversationMatchRounds \(matched)", table: "Workspace")
-        let loadedPart = loaded == 1
-            ? String(localized: "conversationLoadedRound", table: "Workspace")
-            : String(localized: "conversationLoadedRounds \(loaded)", table: "Workspace")
-        return String(localized: "conversationMatchCount \(matchedPart) \(loadedPart)", table: "Workspace")
+        PhoneConversationMatchFormat.format(matched: matched, loaded: loaded) { key in
+            switch key {
+            case "conversationMatchRound":
+                String(localized: "conversationMatchRound", defaultValue: "1 matching round", table: "Workspace")
+            case "conversationMatchRounds":
+                String(localized: "conversationMatchRounds", defaultValue: "%lld matching rounds", table: "Workspace")
+            case "conversationLoadedRound":
+                String(localized: "conversationLoadedRound", defaultValue: "1 loaded round", table: "Workspace")
+            case "conversationLoadedRounds":
+                String(localized: "conversationLoadedRounds", defaultValue: "%lld loaded rounds", table: "Workspace")
+            case "conversationMatchCount":
+                String(localized: "conversationMatchCount", defaultValue: "%1$@ in %2$@", table: "Workspace")
+            default:
+                key
+            }
+        }
     }
 
     private var everything: some View {

@@ -28,6 +28,22 @@ Install the app first. A store QR code opens an install link and grants no acces
 
 For a terminal without QR display, append `--link-file PATH` to the startup command. Choose a new file in a private directory. Paste the single-use `orbist://join` link into the app, confirm the computer and delete the file. Skip `pair` because it would replace the link.
 
+## Pick up work on your phone
+
+Use **Filter** to choose a project on the coordinator. **All projects** combines conversations. Sending from there starts a Global ask. To give work to one project, pick it before you write. Switching projects or tabs keeps text and photos with the original draft. Closing the app can clear unsent drafts.
+
+Open **Conversation** beside the message box, even before the first send. **Everything** searches the rounds loaded on the phone. Choose **Load earlier** to include older rounds, then clear the search to see them all. In **Cards**, pick a waiting question to open it on Home. Recording an answer never grants permission to run a command.
+
+In **Tasks**, search for the title and open the record. Read the original request in **Info** and check progress in **Crewmate**. On a supported coordinator, send text with **Steer** or choose **Stop** while work is running. For interrupted work, check **Info** for **Continue**.
+
+### When the computer is out of reach
+
+With full access to a supported coordinator, choose **Queue** to send your words later. Photos stay in the draft. Only an explicit tap queues text. Keep the app open or return to it when the computer is reachable. The phone checks the connection, access and destination again before sending.
+
+Open **Conversation → Everything** to check pending requests. If the connection dropped before confirmation, the computer might already have started the task. **Retry** reuses the original request key. For a refused request, check the reason and use **Copy to draft** to recover the text. Check the destination before sending a new request. **Discard** removes a local entry and cannot cancel work already running.
+
+If the computer’s identity changes, the phone stops sending those requests, even after the original computer reconnects. Check the computer and recover any text you need before pairing again. Use **Add a phone** for a new invitation. Removing the phone or pairing again clears the old connection’s local history and pending requests. A computer that lacks queue support, including the standalone companion, still accepts ordinary online messages.
+
 ## Privacy
 
 Sample data stays local. Pairing uses iOS Keychain or Android Keystore for device identity. Discovery and tailnet membership alone grant no access. Protect the companion’s state directory (default `~/.orbist-mobile`), terminal output and invitations. Forgetting a computer on the phone cannot revoke access remotely. Review the destination and grants before sharing private content or decisions.

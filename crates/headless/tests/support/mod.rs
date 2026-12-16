@@ -17,6 +17,12 @@ const PATIENCE: Duration = Duration::from_secs(300);
 
 pub struct Running(Child);
 
+impl From<Child> for Running {
+    fn from(child: Child) -> Self {
+        Self(child)
+    }
+}
+
 impl Drop for Running {
     fn drop(&mut self) {
         self.0.kill().ok();

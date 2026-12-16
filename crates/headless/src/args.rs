@@ -107,6 +107,17 @@ pub(crate) enum Command {
         #[arg(allow_hyphen_values = true)]
         fingerprint: String,
     },
+    #[command(about = "Show each fleet member's health as seen by the running coordinator")]
+    Status {
+        #[arg(
+            help = "State directory (default: orbist/coordinator under $XDG_STATE_HOME, ~/.local/state or %LOCALAPPDATA%)"
+        )]
+        #[arg(long)]
+        state: Option<PathBuf>,
+        #[arg(help = "Print machine-readable JSON instead of text")]
+        #[arg(long)]
+        json: bool,
+    },
     #[command(about = "Print this computer's remote key fingerprint")]
     RemoteKey {
         #[arg(help = "Directory that holds the remote key and home link")]

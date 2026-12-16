@@ -1,0 +1,108 @@
+name: Android device
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'android/**'
+      - '.github/workflows/android-device.yml'
+  schedule:
+    - cron: '23 2 * * *'
+  workflow_dispatch:
+  pull_request:
+    types: [opened, reopened, synchronize, labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  build-apks:
+    if: >-
+      github.event_name != 'pull_request' ||
+      (github.event.pull_request.head.repo.full_name == github.repository &&
+       contains(github.event.pull_request.labels.*.name, 'device-test'))
+    runs-on: ${{ vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880
+        with:
+          distribution: temurin
+          java-version: '21'
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5
+        with:
+          go-version-file: android/tailscale/go.mod
+          cache-dependency-path: android/tailscale/go.sum
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c
+        with:
+          cache-read-only: ${{ github.event_name != 'push' || github.ref != 'refs/heads/main' }}
+      - name: Install Android platform and pinned NDK
+        run: |
+          ndk="$(scripts/build-android-tailscale.sh --print-ndk-version)"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --install "platforms;android-37.2" "ndk;$ndk"
+      - name: Build debug and instrumentation APKs
+        working-directory: android
+        env:
+          ORBIST_ANDROID_REQUEST_MIRROR: "true"
+        run: ./gradlew --stacktrace :app:assembleDebug :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: android-device-apks
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            android/app/build/outputs/apk/debug/app-debug.apk
+            android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+
+  device:
+    # A skipped or failed build also skips this job.
+    needs: build-apks
+    runs-on: [self-hosted, linux, android-phone]
+    concurrency:
+      group: android-phone
+      cancel-in-progress: false
+    timeout-minutes: 30
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: android-device-apks
+          path: ${{ runner.temp }}/apks
+      - name: Check USB phone
+        run: |
+          timeout 90s adb wait-for-device
+          echo "Model $(adb shell getprop ro.product.model)"
+          echo "API $(adb shell getprop ro.build.version.sdk)"
+          adb shell dumpsys battery | grep 'level:'
+      - name: Install and run AndroidJUnitRunner
+        timeout-minutes: 23
+        shell: bash
+        working-directory: ${{ runner.temp }}/apks
+        run: |
+          adb install -r -t debug/app-debug.apk
+          adb install -r -t androidTest/debug/app-debug-androidTest.apk
+          # am instrument can exit zero even on test failures.
+          adb shell am instrument -w -r dev.orbist.android.test/androidx.test.runner.AndroidJUnitRunner |
+            tr -d '\r' | tee results.txt
+          if grep -Eq 'INSTRUMENTATION_(FAILED|ABORTED)|INSTRUMENTATION_STATUS_CODE: -[12]$|FAILURES!!!|Process crashed' results.txt; then
+            exit 1
+          fi
+          grep -Eq '^OK \([1-9][0-9]* tests?\)$' results.txt
+          grep -Fx 'INSTRUMENTATION_CODE: -1' results.txt
+      - name: Collect logcat
+        if: always()
+        run: timeout 30s adb logcat -d > "$RUNNER_TEMP/logcat.txt"
+      - name: Remove both APKs
+        if: always()
+        run: |
+          status=0
+          timeout 30s adb uninstall dev.orbist.android.test || status=1
+          timeout 30s adb uninstall dev.orbist.android || status=1
+          exit "$status"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: always()
+        with:
+          name: android-device-logcat
+          retention-days: 3
+          path: ${{ runner.temp }}/logcat.txt

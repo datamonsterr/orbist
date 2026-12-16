@@ -643,6 +643,22 @@ fn lan_enrollment_pins_both_keys_before_spending_the_offer() -> anyhow::Result<(
     Ok(())
 }
 
+#[test]
+fn a_worker_the_coordinator_has_not_pinned_is_told_how_to_get_pinned() -> anyhow::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let (_home, token) = keyed_home(dir.path())?;
+    let stranger = dir.path().join("stranger");
+    let refused = keyed_worker(&stranger, "lan", &token).output()?;
+    assert!(!refused.status.success());
+    let said = String::from_utf8_lossy(&refused.stderr).into_owned()
+        + &String::from_utf8_lossy(&refused.stdout);
+    assert!(!said.contains("connection closed"), "{said}");
+    assert!(said.contains("not pinned or trusted"), "{said}");
+    assert!(said.contains("--pin"), "{said}");
+    assert!(said.contains("remote-key"), "{said}");
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn ssh_enrollment_checks_the_host_key_before_pairing() -> anyhow::Result<()> {

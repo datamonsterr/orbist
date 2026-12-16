@@ -111,6 +111,7 @@ pub(crate) fn begin(caller: &Caller, mut request: &Request) -> Option<Pending> {
             | Request::DeviceHistory(..)
             | Request::ReadSystem1 { .. }
             | Request::View
+            | Request::Status
             | Request::Watch
             | Request::Records { .. }
             | Request::Tools { .. } => {
@@ -212,6 +213,7 @@ pub(crate) fn finish(op: Option<Pending>, reply: Option<&Reply>) {
         | Reply::System1Page(_)
         | Reply::Done
         | Reply::View(_)
+        | Reply::Status(_)
         | Reply::Tools(_)
         | Reply::Output(_)
         | Reply::Records { .. }

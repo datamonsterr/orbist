@@ -1,0 +1,26 @@
+#!/usr/bin/env bash
+# Exercise the workflow's result checks without a phone.
+set -euo pipefail
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+sed -n '/^          adb install /,/^          grep -Fx /p' \
+  "$(dirname "$0")/../.github/workflows/android-device.yml" > "$tmp/run"
+cd "$tmp"
+cat > adb <<'ADB'
+#!/usr/bin/env bash
+if [[ $1 == shell ]]; then
+  printf '%s\n' "$TRANSCRIPT"
+  exit "${ADB_STATUS:-0}"
+fi
+ADB
+chmod +x adb
+export PATH="$tmp:$PATH"
+success=$'OK (2 tests)\r\n\r\nINSTRUMENTATION_CODE: -1\r'
+TRANSCRIPT="$success" bash -eo pipefail run
+for failure in 'INSTRUMENTATION_FAILED' 'Process crashed.' 'FAILURES!!!' \
+  'INSTRUMENTATION_STATUS_CODE: -1' 'INSTRUMENTATION_STATUS_CODE: -2'; do
+  if TRANSCRIPT="$failure"$'\n'"$success" bash -eo pipefail run; then exit 1; fi
+done
+if TRANSCRIPT='OK (1 test)' bash -eo pipefail run; then exit 1; fi
+if TRANSCRIPT="${success/2 tests/0 tests}" bash -eo pipefail run; then exit 1; fi
+if TRANSCRIPT="$success" ADB_STATUS=1 bash -eo pipefail run; then exit 1; fi

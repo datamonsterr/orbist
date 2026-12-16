@@ -1,3 +1,5 @@
+#[cfg(unix)]
+mod credentials;
 mod moves;
 
 use std::{

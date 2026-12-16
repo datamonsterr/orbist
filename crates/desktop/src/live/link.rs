@@ -74,8 +74,10 @@ const TAILSCALE_TIMEOUT: Duration = Duration::from_secs(2);
 pub(crate) enum TailscaleProbe {
     Up(String),
     SignedOut,
-    #[default]
     Missing,
+    Unreadable,
+    #[default]
+    Pending,
 }
 
 pub(crate) fn probe_from_status(
@@ -84,19 +86,41 @@ pub(crate) fn probe_from_status(
     orbist_trace::skip!("Pure mapping; the probe thread records state changes");
     match result {
         Ok(status) => TailscaleProbe::Up(status.address.to_string()),
-        Err(
-            orbist_net::LocalApiError::NoAddress
-            | orbist_net::LocalApiError::NoTailnet
-            | orbist_net::LocalApiError::Decode(_),
-        ) => TailscaleProbe::SignedOut,
-        Err(_) => TailscaleProbe::Missing,
+        Err(orbist_net::LocalApiError::NoAddress | orbist_net::LocalApiError::NoTailnet) => {
+            TailscaleProbe::SignedOut
+        }
+        Err(orbist_net::LocalApiError::Io(error))
+            if matches!(
+                error.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused
+            ) =>
+        {
+            TailscaleProbe::Missing
+        }
+        Err(_) => TailscaleProbe::Unreadable,
     }
+}
+
+#[cfg(target_os = "macos")]
+fn gui_state_present() -> bool {
+    orbist_trace::skip!("Filesystem check inside the polled probe");
+    std::path::Path::new("/Library/Tailscale").is_dir()
+}
+
+#[cfg(not(target_os = "macos"))]
+fn gui_state_present() -> bool {
+    orbist_trace::skip!("Only macOS GUI builds keep LocalAPI credentials outside a socket");
+    false
 }
 
 fn probe_system_tailscale(runtime: &tokio::runtime::Runtime) -> TailscaleProbe {
     orbist_trace::skip!("Polled every 5s; spawn_tailscale_probe records state changes");
     let Some(socket) = orbist_net::system_socket() else {
-        return TailscaleProbe::Missing;
+        return if gui_state_present() {
+            TailscaleProbe::Unreadable
+        } else {
+            TailscaleProbe::Missing
+        };
     };
     let api = orbist_net::LocalApi::new(socket);
     runtime.block_on(async {
@@ -124,6 +148,8 @@ fn spawn_tailscale_probe(mirror: Arc<Mutex<Mirror>>, stop: Receiver<()>) {
                         TailscaleProbe::Up(_) => "up",
                         TailscaleProbe::SignedOut => "signed_out",
                         TailscaleProbe::Missing => "missing",
+                        TailscaleProbe::Unreadable => "unreadable",
+                        TailscaleProbe::Pending => "pending",
                     };
                     orbist_trace::event!("desktop.tailscale_probe", "state": state);
                     guard.tailscale = probe;

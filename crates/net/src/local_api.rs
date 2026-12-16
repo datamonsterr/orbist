@@ -142,20 +142,29 @@ impl LocalApi {
     }
 
     async fn get<T: DeserializeOwned>(&self, path: &str) -> Result<T, LocalApiError> {
+        orbist_trace::skip!("Polled by the desktop probe; callers record Tailscale status changes");
         let stream = connect(&self.socket).await?;
         let (mut sender, connection) = http1::handshake(TokioIo::new(stream)).await?;
-        let driver = tokio::spawn(connection);
+        let _driver = AbortOnDrop(tokio::spawn(connection));
         let request = Request::get(path)
             .header(header::HOST, LOCAL_HOST)
             .body(Empty::<Bytes>::new())?;
         let response = sender.send_request(request).await?;
         let status = response.status();
         let body = response.into_body().collect().await?.to_bytes();
-        driver.abort();
         if !status.is_success() {
             return Err(LocalApiError::Status(status.as_u16()));
         }
         Ok(serde_json::from_slice(&body)?)
+    }
+}
+
+struct AbortOnDrop(tokio::task::JoinHandle<Result<(), hyper::Error>>);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        orbist_trace::skip!("Releases the connection task when a request ends or is cancelled");
+        self.0.abort();
     }
 }
 

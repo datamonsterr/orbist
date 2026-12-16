@@ -618,6 +618,8 @@ pub fn tailscale_presentation(state: &TailscaleState) -> (&'static str, &str, bo
         ),
         TailscaleState::SignedOut => (tr!("Tailscale is not signed in"), "", false),
         TailscaleState::Missing => (tr!("Tailscale is not running on this computer"), "", false),
+        TailscaleState::Unreadable => (tr!("Cannot read Tailscale status"), "", false),
+        TailscaleState::Pending => (tr!("Checking Tailscale…"), "", false),
     }
 }
 
@@ -824,6 +826,14 @@ mod tests {
         assert_eq!(
             tailscale_presentation(&TailscaleState::Missing),
             ("Tailscale is not running on this computer", "", false)
+        );
+        assert_eq!(
+            tailscale_presentation(&TailscaleState::Unreadable),
+            ("Cannot read Tailscale status", "", false)
+        );
+        assert_eq!(
+            tailscale_presentation(&TailscaleState::Pending),
+            ("Checking Tailscale…", "", false)
         );
     }
 }

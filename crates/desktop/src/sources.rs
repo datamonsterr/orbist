@@ -148,6 +148,8 @@ pub enum TailscaleState {
     Unused(String),
     SignedOut,
     Missing,
+    Unreadable,
+    Pending,
 }
 
 #[derive(Clone, Debug)]

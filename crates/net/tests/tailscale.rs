@@ -37,6 +37,30 @@ fn serve_local_api(name: &str, status: &'static str, body: &'static str) -> Path
     path
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_hung_daemon_times_out_and_the_connection_is_released() {
+    let path = std::env::temp_dir().join(format!("orbist-hung-{}.sock", std::process::id()));
+    std::fs::remove_file(&path).ok();
+    let listener = UnixListener::bind(&path).unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buffer = [0; 1024];
+        loop {
+            if stream.read(&mut buffer).await.unwrap() == 0 {
+                return;
+            }
+        }
+    });
+    let api = LocalApi::new(path);
+    let result = tokio::time::timeout(std::time::Duration::from_millis(200), api.status()).await;
+    assert!(result.is_err());
+    tokio::time::timeout(std::time::Duration::from_secs(5), server)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
 fn identity(name: &str, tailnet: &str) -> PeerIdentity {
     PeerIdentity {
         node_key: NodeKey(format!("node-{name}")),

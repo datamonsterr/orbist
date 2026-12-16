@@ -37,7 +37,7 @@ image = { version = "0.25", default-features = false, features = ["png"] }
 qrcodegen = "1.8"
 rust-i18n = "4"
 resvg = { version = "0.49", default-features = false }
-tokio = { version = "1", features = ["rt", "time"] }
+tokio = { version = "1", features = ["net", "rt", "time"] }
 tray-icon = { version = "0.28", default-features = false, features = ["ksni"] }
 
 [dev-dependencies]

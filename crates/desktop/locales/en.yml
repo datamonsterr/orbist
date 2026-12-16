@@ -644,6 +644,8 @@ _version: 1
 "Tag {tag}": "Tag {tag}"
 "Tag: {tag}": "Tag: {tag}"
 "Tags": "Tags"
+"Cannot read Tailscale status": "Cannot read Tailscale status"
+"Checking Tailscale…": "Checking Tailscale…"
 "Tailscale is not running on this computer": "Tailscale is not running on this computer"
 "Tailscale is not signed in": "Tailscale is not signed in"
 "Tailscale is running, but Orbist has not joined": "Tailscale is running, but Orbist has not joined"

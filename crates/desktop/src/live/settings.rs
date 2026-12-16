@@ -1548,6 +1548,8 @@ pub(crate) fn tailscale_state(probe: &TailscaleProbe, fallback: Option<&str>) ->
         TailscaleProbe::Up(address) => TailscaleState::Unused(address.clone()),
         TailscaleProbe::SignedOut => TailscaleState::SignedOut,
         TailscaleProbe::Missing => TailscaleState::Missing,
+        TailscaleProbe::Unreadable => TailscaleState::Unreadable,
+        TailscaleProbe::Pending => TailscaleState::Pending,
     }
 }
 
@@ -1586,6 +1588,14 @@ mod tests {
             tailscale_state(&TailscaleProbe::Missing, None),
             TailscaleState::Missing
         );
+        assert_eq!(
+            tailscale_state(&TailscaleProbe::Unreadable, None),
+            TailscaleState::Unreadable
+        );
+        assert_eq!(
+            tailscale_state(&TailscaleProbe::default(), None),
+            TailscaleState::Pending
+        );
     }
 
     #[test]
@@ -1615,6 +1625,29 @@ mod tests {
                 io::ErrorKind::NotFound,
             )))),
             TailscaleProbe::Missing
+        );
+        assert_eq!(
+            probe_from_status(Err(LocalApiError::Io(io::Error::from(
+                io::ErrorKind::ConnectionRefused,
+            )))),
+            TailscaleProbe::Missing
+        );
+        assert_eq!(
+            probe_from_status(Err(LocalApiError::Io(io::Error::from(
+                io::ErrorKind::PermissionDenied,
+            )))),
+            TailscaleProbe::Unreadable
+        );
+        assert_eq!(
+            probe_from_status(Err(LocalApiError::Status(403))),
+            TailscaleProbe::Unreadable
+        );
+        let Err(decode) = serde_json::from_str::<u8>("x") else {
+            return;
+        };
+        assert_eq!(
+            probe_from_status(Err(LocalApiError::Decode(decode))),
+            TailscaleProbe::Unreadable
         );
     }
 }

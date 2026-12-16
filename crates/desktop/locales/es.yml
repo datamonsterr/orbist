@@ -330,3 +330,5 @@ _version: 1
 "Tailscale is running, but Orbist has not joined": "Tailscale está en ejecución, pero Orbist no se ha unido"
 "Tailscale is not signed in": "Tailscale no ha iniciado sesión"
 "Tailscale is not running on this computer": "Tailscale no se está ejecutando en este equipo"
+"Cannot read Tailscale status": "No se puede leer el estado de Tailscale"
+"Checking Tailscale…": "Comprobando Tailscale…"

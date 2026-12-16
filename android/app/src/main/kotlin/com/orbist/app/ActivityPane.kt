@@ -12,8 +12,10 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -106,18 +108,29 @@ fun ActivityPane(session: PhoneSession, focus: ProjectFocus, frosted: Boolean, o
         LazyColumn(Modifier.fillMaxWidth().widthIn(max = 720.dp), state = state, contentPadding = PaddingValues(PhoneTheme.space4)) {
             itemsIndexed(lines) { index, line ->
                 Row(
-                    Modifier.fillMaxWidth().clickable(role = Role.Button) { summary = line }.padding(vertical = 6.dp).testTag("activity-line-$index"),
+                    Modifier.fillMaxWidth().heightIn(min = 48.dp).testTag("activity-line-$index").clickable(role = Role.Button) { summary = line },
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(PhoneTheme.space2),
                 ) {
                     Box(Modifier.size(6.dp).background(tone(line.kind), CircleShape))
                     line.taskKey?.let { key ->
                         val opens = taskOf(key) != null || board?.closedLeftOut != null
-                        Text(
-                            key, style = PhoneFonts.micro.copy(textDecoration = if (opens) TextDecoration.Underline else null),
-                            color = palette.muted,
-                            modifier = if (opens) Modifier.clickable(role = Role.Button) { openKey(key) }
-                                .semantics { stateDescription = PhoneMessages.`phoneActivityOpenTaskHint`() }.testTag("activity-key") else Modifier,
-                        )
+                        if (opens) {
+                            Box(
+                                Modifier.sizeIn(minWidth = 48.dp, minHeight = 48.dp)
+                                    .testTag("activity-key")
+                                    .clickable(role = Role.Button) { openKey(key) }
+                                    .semantics { stateDescription = PhoneMessages.`phoneActivityOpenTaskHint`() },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    key,
+                                    style = PhoneFonts.micro.copy(textDecoration = TextDecoration.Underline),
+                                    color = palette.muted,
+                                )
+                            }
+                        } else {
+                            Text(key, style = PhoneFonts.micro, color = palette.muted)
+                        }
                     }
                     Text(line.text, style = PhoneFonts.callout, color = palette.secondary, maxLines = 1, overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f).testTag("activity-text"))

@@ -130,6 +130,7 @@ pub enum LocalRequest {
         arguments: Value,
     },
     View,
+    Status,
     Watch,
     Shutdown,
     Keyed {
@@ -271,6 +272,7 @@ pub enum LocalReply {
     Done,
     Accepted { task: String },
     View(Box<LocalView>),
+    Status(StatusView),
     Tools(Vec<String>),
     Output(Value),
     Refused { reason: String },
@@ -293,6 +295,30 @@ pub struct LocalView {
     pub decisions: Vec<DecisionView>,
     pub logins: Vec<LoginView>,
     pub machines: Vec<MachineView>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemberHealth {
+    Connected,
+    Unreachable,
+    Retired,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MemberHealthView {
+    pub name: String,
+    pub role: Role,
+    pub health: MemberHealth,
+    pub last_contact_ms: Option<u64>,
+    pub last_failure: Option<String>,
+    pub last_failure_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StatusView {
+    pub now_ms: u64,
+    pub members: Vec<MemberHealthView>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

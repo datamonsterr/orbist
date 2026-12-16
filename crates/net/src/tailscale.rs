@@ -37,6 +37,7 @@ pub struct SystemNode {
 
 impl SystemNode {
     pub async fn bind(api: LocalApi, port: u16) -> Result<Self, NetError> {
+        orbist_trace::skip!("The caller records node.bind_failed with the address and error kind");
         let status = api.status().await?;
         let address = SocketAddr::new(status.address, port);
         let listener = TcpListener::bind(address)

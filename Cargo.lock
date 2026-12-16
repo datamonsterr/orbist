@@ -6277,6 +6277,7 @@ dependencies = [
  "hyper-util",
  "orbist-fleet",
  "orbist-protocol",
+ "orbist-trace",
  "rand 0.10.5",
  "rcgen",
  "russh",

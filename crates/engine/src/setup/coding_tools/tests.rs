@@ -73,4 +73,11 @@ fn vendor_artifact_must_match_approved_release() {
     }
     release.url = "https://unapproved.example/agy.exe".into();
     assert!(release.verify("latest", b"valid").is_err());
+    for url in [
+        "https://storage.googleapis.com/antigravity-public/antigravity-cli/../other/agy.exe",
+        "https://storage.googleapis.com/antigravity-public/antigravity-cli/..\\agy.exe",
+    ] {
+        release.url = url.into();
+        assert!(release.verify("latest", b"valid").is_err(), "{url}");
+    }
 }

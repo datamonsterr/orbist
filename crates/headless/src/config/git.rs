@@ -160,6 +160,17 @@ pub(super) fn propose(repo: &Path, revision: &str, inputs: &Files) -> Result<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn clone_from_a_disallowed_protocol_is_refused() -> Result<(), String> {
+        let tree = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let marker = tree.path().join("ran");
+        let url = format!("ext::sh -c touch% {}", marker.display());
+        assert!(checkout(tree.path(), &url).is_err());
+        assert!(!marker.exists());
+        Ok(())
+    }
+
     #[test]
     fn follow_rejects_unapproved_transport_before_connecting() -> Result<(), String> {
         let tree = tempfile::tempdir().map_err(|e| e.to_string())?;

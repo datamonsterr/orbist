@@ -2,6 +2,7 @@ use super::{deployment, home};
 use std::{collections::BTreeMap, fs, path::Path};
 
 const APPROVED: &str = "approved-home";
+const ANCESTORS: &str = ".orbist/approved-ancestors.json";
 const RECIPIENTS: &str = ".orbist/authorized-recipients.json";
 
 pub fn approve(
@@ -11,7 +12,29 @@ pub fn approve(
     recipients: &[String],
 ) -> Result<serde_json::Value, String> {
     orbist_trace::event!("home.approve");
+    let _lock = deployment::approval_lock(&data.join("deployments")).map_err(|e| e.to_string())?;
+    let mut ancestors = Vec::new();
+    if let Some((_, mut previous)) = approved(data, None)? {
+        ancestors = take_ancestors(&mut previous)?;
+        let parent = deployment::input_revision(&previous)?;
+        if previous != *files {
+            ancestors.push(parent);
+            let next = deployment::input_revision(files)?;
+            if let Some(index) = ancestors.iter().position(|id| id == &next) {
+                ancestors.truncate(index);
+            }
+        }
+    }
     let mut snapshot = files.clone();
+    if snapshot
+        .insert(
+            ANCESTORS.into(),
+            serde_json::to_vec(&ancestors).map_err(|e| e.to_string())?,
+        )
+        .is_some()
+    {
+        return Err("reserved home path".into());
+    }
     if snapshot
         .insert(
             RECIPIENTS.into(),
@@ -73,18 +96,32 @@ pub fn receive<T>(
     data: &Path,
     peer: &str,
     snapshot: Shared,
-    apply: impl FnOnce(&Path) -> Result<T, String>,
+    apply: impl FnOnce(&Path, Vec<String>) -> Result<T, String>,
 ) -> Result<T, String> {
     orbist_trace::skip!("Refuse replay before evaluating tools or changing managed accounts");
     let _guard = deployment::accept(data, peer, &snapshot).map_err(|e| e.to_string())?;
-    let root = materialize(
+    let (root, ancestors) = unpack(
         snapshot
             .files
             .into_iter()
             .map(|(name, text)| (name, text.into_bytes()))
             .collect(),
     )?;
-    apply(root.path())
+    apply(root.path(), ancestors)
+}
+
+fn take_ancestors(files: &mut home::Files) -> Result<Vec<String>, String> {
+    orbist_trace::skip!("Legacy snapshots have no approval history");
+    match files.remove(ANCESTORS) {
+        Some(bytes) => serde_json::from_slice(&bytes).map_err(|_| "invalid home history".into()),
+        None => Ok(Vec::new()),
+    }
+}
+
+pub fn unpack(mut files: home::Files) -> Result<(tempfile::TempDir, Vec<String>), String> {
+    orbist_trace::skip!("Extract approval history before materializing private inputs");
+    let ancestors = take_ancestors(&mut files)?;
+    Ok((materialize(files)?, ancestors))
 }
 
 pub fn materialize(inputs: home::Files) -> Result<tempfile::TempDir, String> {
@@ -108,9 +145,10 @@ pub fn inspect(
     action: &str,
 ) -> Result<Option<serde_json::Value>, String> {
     orbist_trace::skip!("Only configured homes generate a deployment event");
-    let Some((_, inputs)) = approved(data, None)? else {
+    let Some((_, mut inputs)) = approved(data, None)? else {
         return Ok(None);
     };
+    inputs.remove(ANCESTORS);
     let root = materialize(inputs)?;
     let plan = home::load(root.path(), target)?;
     let files = home::render(&plan, harness)?;

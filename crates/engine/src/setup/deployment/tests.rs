@@ -224,7 +224,7 @@ fn sync_refuses_downgrades_and_equivocation_before_provisioning() {
     let new = publish("next");
     assert!(new.sequence > old.sequence);
     assert_eq!(publish("next"), new);
-    let apply = |path: &Path| {
+    let apply = |path: &Path, _: Vec<String>| {
         fs::read_to_string(path.join(".orbist/config.toml")).map_err(|e| e.to_string())
     };
     assert!(
@@ -233,7 +233,7 @@ fn sync_refuses_downgrades_and_equivocation_before_provisioning() {
             .contains("next")
     );
     let called = std::cell::Cell::new(false);
-    let denied = |_: &Path| {
+    let denied = |_: &Path, _: Vec<String>| {
         called.set(true);
         Ok(())
     };

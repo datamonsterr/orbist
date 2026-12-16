@@ -637,6 +637,17 @@ object PhoneRecord {
         if (coordinator) task.status == "active" && task.activity == "running" && (task.startedAt ?: 0.0) > 0.0
         else task.status != "done" && task.status != "dropped"
 
+    /**
+     * Merges a refused coordinator steer draft back into the active steer box without losing either
+     * the failed words or any new text typed while waiting.
+     */
+    fun mergeRefusedCoordinatorSteerDraft(failed: String, current: String): String = when {
+        failed.isEmpty() -> current
+        current.isEmpty() -> failed
+        current == failed -> failed
+        else -> "$failed\n$current"
+    }
+
     /** Whether Crew Stop (interrupt) is allowed on this task (coordinator: active Working with startedAt > 0). */
     fun canStop(task: PhoneTask, live: PhoneCrewLive? = null, coordinator: Boolean = false): Boolean =
         if (coordinator) task.status == "active" && task.activity == "running" && (task.startedAt ?: 0.0) > 0.0

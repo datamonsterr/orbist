@@ -403,6 +403,22 @@ struct PhoneCoordinatorTaskControlsTests {
             canChange: true
         )
         #expect(!noBoard.enabled)
+        #expect(noBoard.reason == PhoneMessages.phoneCardsSwipeStillLoading())
+        #expect(noBoard.reason != PhoneRecord.controlWord("taskControlTaskRemoved", fallback: "This task is no longer on the board."))
+
+        let genuinelyMissingPreBoard = PhoneRecord.authorizeAction(
+            .run("continue-task"),
+            boardTask: nil,
+            boardLoaded: false,
+            wasOnBoard: false,
+            detail: staleDetail,
+            detailFailedMissing: true,
+            initial: staleDetail,
+            coordinator: true,
+            canChange: true
+        )
+        #expect(!genuinelyMissingPreBoard.enabled)
+        #expect(genuinelyMissingPreBoard.reason == PhoneRecord.controlWord("taskControlTaskRemoved", fallback: "This task is no longer on the board."))
 
         let wrongMove = PhoneRecord.authorizeAction(
             .run("start-task"),
@@ -534,9 +550,26 @@ struct PhoneCoordinatorTaskControlsTests {
         #expect(source.contains("ViewThatFits"))
         #expect(source.contains("authorizeLive"))
         #expect(source.contains("restore?()"))
+        #expect(source.contains("mergeRefusedCoordinatorSteerDraft"))
+        #expect(source.contains("orbistPairingId"))
+        #expect(source.contains("messageContext.taskID == sentTaskID"))
 
         let tasksPath = recordPath.deletingLastPathComponent().appendingPathComponent("PhoneTasks.swift")
         let tasksSource = try String(contentsOf: tasksPath, encoding: .utf8)
         #expect(tasksSource.contains("authorizeCoordinatorListMove"))
+    }
+
+    @Test func coordinatorSteerDraftMergePreservesFailedAndNewTypedWithoutTruncation() {
+        #expect(PhoneRecord.mergeRefusedCoordinatorSteerDraft(failed: "First steer", current: "") == "First steer")
+        #expect(PhoneRecord.mergeRefusedCoordinatorSteerDraft(failed: "First steer", current: "New typed") == "First steer\nNew typed")
+        #expect(PhoneRecord.mergeRefusedCoordinatorSteerDraft(failed: "First steer", current: "First steer") == "First steer")
+        #expect(PhoneRecord.mergeRefusedCoordinatorSteerDraft(failed: "", current: "New typed") == "New typed")
+
+        let largeFailed = String(repeating: "a", count: 10_000)
+        let largeCurrent = String(repeating: "b", count: 10_000)
+        #expect(
+            PhoneRecord.mergeRefusedCoordinatorSteerDraft(failed: largeFailed, current: largeCurrent)
+                == "\(largeFailed)\n\(largeCurrent)"
+        )
     }
 }

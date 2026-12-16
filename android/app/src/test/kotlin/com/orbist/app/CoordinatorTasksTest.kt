@@ -13,6 +13,7 @@ import androidx.compose.ui.test.assertHeightIsAtLeast
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsEnabled
 import androidx.compose.ui.test.assertIsNotEnabled
+import androidx.compose.ui.test.assertTextEquals
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -36,6 +37,7 @@ import com.orbist.kit.PhoneWords
 import com.orbist.kit.StandInComputer
 import com.orbist.kit.list
 import com.orbist.kit.text
+import com.orbist.kit.whole
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -510,5 +512,123 @@ class CoordinatorTasksTest {
         served[PhoneRequest.`board`.raw] = boardJson(listOf(working))
         computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(working)))
         until { computer.answer(); compose.onAllNodesWithTag("continue-task").fetchSemanticsNodes().isEmpty() }
+    }
+
+    @Test fun coordinatorSteerRefusalPreservesFailedAndNewTypedDraftWithoutAutoSend() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val crew = StandInComputer.json(mapOf(
+            "taskId" to "t1", "earlier" to 0, "revision" to "t1:1",
+            "lines" to listOf(mapOf("id" to "brief", "kind" to "brief", "text" to "Garden club hero photo")),
+        ))
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+            PhoneRequest.`crew`.raw to crew,
+            PhoneRequest.`live`.raw to StandInComputer.json(mapOf("text" to "", "since" to 1_700_000_000_000L)),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag("steer-box").performTextInput("First steer")
+        compose.onNodeWithTag("steer-task").assertIsEnabled().performClick()
+        until { computer.invokes.any { it["channel"].text == PhoneRequest.`steer`.raw } }
+
+        // User types new text while the first steer is still in flight.
+        compose.onNodeWithTag("steer-box").assertTextEquals("").performTextInput("New typed")
+        val steerInvoke = computer.invokes.last { it["channel"].text == PhoneRequest.`steer`.raw }
+        val steerCountBeforeRefusal = computer.invokes.count { it["channel"].text == PhoneRequest.`steer`.raw }
+        computer.frame("t" to "result", "id" to steerInvoke["id"].whole, "ok" to false, "error" to "Steer refused")
+        until {
+            computer.answer()
+            compose.onAllNodesWithTag("task-change-notice").fetchSemanticsNodes().isNotEmpty()
+        }
+
+        // Failed words come first, separated by one newline from new typed words, and never auto-sent.
+        compose.onNodeWithTag("steer-box").assertTextEquals("First steer\nNew typed")
+        assertEquals(steerCountBeforeRefusal, computer.invokes.count { it["channel"].text == PhoneRequest.`steer`.raw })
+    }
+
+    @Test fun coordinatorSteerRefusalDoesNotDuplicateIdenticalAndKeepsDisabledState() {
+        val working = taskJson(id = "t1", status = "active", activity = "running")
+        val interrupted = taskJson(id = "t1", status = "active", activity = "interrupted", continueOk = true)
+        val crew = StandInComputer.json(mapOf(
+            "taskId" to "t1", "earlier" to 0, "revision" to "t1:1",
+            "lines" to listOf(mapOf("id" to "brief", "kind" to "brief", "text" to "Garden club hero photo")),
+        ))
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(working)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(working),
+            PhoneRequest.`crew`.raw to crew,
+            PhoneRequest.`live`.raw to StandInComputer.json(mapOf("text" to "", "since" to 1_700_000_000_000L)),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag("steer-box").performTextInput("Same steer")
+        compose.onNodeWithTag("steer-task").assertIsEnabled().performClick()
+        until { computer.invokes.any { it["channel"].text == PhoneRequest.`steer`.raw } }
+
+        // User retypes identical words and task transitions to non-steerable before refusal arrives.
+        compose.onNodeWithTag("steer-box").performTextInput("Same steer")
+        served[PhoneRequest.`board`.raw] = boardJson(listOf(interrupted))
+        computer.frame("t" to "push", "seq" to 1, "channel" to "inf:tasks", "payload" to boardJson(listOf(interrupted)))
+        until { runCatching { compose.onNodeWithTag("steer-task").assertIsNotEnabled() }.isSuccess }
+
+        val steerInvoke = computer.invokes.last { it["channel"].text == PhoneRequest.`steer`.raw }
+        val steerCountBeforeRefusal = computer.invokes.count { it["channel"].text == PhoneRequest.`steer`.raw }
+        computer.frame("t" to "result", "id" to steerInvoke["id"].whole, "ok" to false, "error" to "Steer refused")
+        until { compose.onAllNodesWithTag("task-change-notice").fetchSemanticsNodes().isNotEmpty() }
+
+        // Identical words are not duplicated, disabled state stays, and nothing is auto-sent.
+        compose.onNodeWithTag("steer-box").assertTextEquals("Same steer")
+        compose.onNodeWithTag("steer-task").assertIsNotEnabled()
+        assertEquals(steerCountBeforeRefusal, computer.invokes.count { it["channel"].text == PhoneRequest.`steer`.raw })
+    }
+
+    @Test fun coordinatorSteerRefusalDoesNotRestoreIntoAnotherTask() {
+        val t1 = taskJson(id = "t1", status = "active", activity = "running")
+        val t2 = taskJson(id = "t2", status = "active", activity = "running")
+        val crew1 = StandInComputer.json(mapOf("taskId" to "t1", "earlier" to 0, "revision" to "t1:1", "lines" to emptyList<Any>()))
+        val served = mutableMapOf(
+            PhoneRequest.`board`.raw to boardJson(listOf(t1, t2)),
+            PhoneRequest.`detail`.raw to StandInComputer.json(t1),
+            PhoneRequest.`crew`.raw to crew1,
+            PhoneRequest.`live`.raw to StandInComputer.json(mapOf("text" to "", "since" to 1_700_000_000_000L)),
+        )
+        val (computer, _) = startCoordinator(served)
+
+        compose.onNodeWithTag("tab-tasks").performClick()
+        compose.onNodeWithTag("task-t1").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until { computer.answer(); compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+
+        compose.onNodeWithTag("steer-box").performTextInput("Steer for t1")
+        compose.onNodeWithTag("steer-task").assertIsEnabled().performClick()
+        until { computer.invokes.any { it["channel"].text == PhoneRequest.`steer`.raw } }
+
+        // Close t1 and open t2 while t1's steer is still in flight.
+        compose.onNodeWithTag("record-back").performClick()
+        served[PhoneRequest.`detail`.raw] = StandInComputer.json(t2)
+        served[PhoneRequest.`crew`.raw] = StandInComputer.json(mapOf("taskId" to "t2", "earlier" to 0, "revision" to "t2:1", "lines" to emptyList<Any>()))
+        compose.onNodeWithTag("task-t2").performClick()
+        compose.onNodeWithTag("record-tab-crewmate").performClick()
+        until { compose.onAllNodesWithTag("steer-box").fetchSemanticsNodes().isNotEmpty() }
+        compose.onNodeWithTag("steer-box").performTextInput("Draft on t2")
+
+        val steerInvoke = computer.invokes.last { it["channel"].text == PhoneRequest.`steer`.raw }
+        computer.frame("t" to "result", "id" to steerInvoke["id"].whole, "ok" to false, "error" to "Steer refused")
+        ShadowLooper.idleMainLooper(500, TimeUnit.MILLISECONDS)
+        compose.waitForIdle()
+
+        // t2's draft must remain untouched.
+        compose.onNodeWithTag("steer-box").assertTextEquals("Draft on t2")
     }
 }

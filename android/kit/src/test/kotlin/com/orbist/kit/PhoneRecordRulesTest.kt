@@ -281,4 +281,18 @@ class PhoneRecordRulesTest {
         assertTrue(PhoneRecord.canSteer(asking, coordinator = false))
         assertTrue(PhoneRecord.canSteer(inactiveIdle, coordinator = false))
     }
+
+    @Test fun coordinatorSteerDraftMergePreservesFailedAndNewTypedWithoutTruncation() {
+        assertEquals("First steer", PhoneRecord.mergeRefusedCoordinatorSteerDraft("First steer", ""))
+        assertEquals("First steer\nNew typed", PhoneRecord.mergeRefusedCoordinatorSteerDraft("First steer", "New typed"))
+        assertEquals("First steer", PhoneRecord.mergeRefusedCoordinatorSteerDraft("First steer", "First steer"))
+        assertEquals("New typed", PhoneRecord.mergeRefusedCoordinatorSteerDraft("", "New typed"))
+
+        val largeFailed = "a".repeat(10_000)
+        val largeCurrent = "b".repeat(10_000)
+        assertEquals(
+            "$largeFailed\n$largeCurrent",
+            PhoneRecord.mergeRefusedCoordinatorSteerDraft(largeFailed, largeCurrent),
+        )
+    }
 }

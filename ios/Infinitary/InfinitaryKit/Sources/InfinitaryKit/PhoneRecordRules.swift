@@ -653,6 +653,15 @@ public enum PhoneRecord {
         return text.utf16.count <= PhoneLimits.steer
     }
 
+    /// Merges a refused coordinator steer draft back into the active steer box without losing either
+    /// the failed words or any new text typed while waiting.
+    public static func mergeRefusedCoordinatorSteerDraft(failed: String, current: String) -> String {
+        if failed.isEmpty { return current }
+        if current.isEmpty { return failed }
+        if current == failed { return failed }
+        return "\(failed)\n\(current)"
+    }
+
     /// Action availability and user-facing disabled reasons for a task record.
     /// Coordinator hosts (`orbist-workspace-v1` and not sample) allow text-only Steer and Stop only on active running
     /// work (`startedAt > 0`), Continue only on eligible interrupted active work, and never Drop task or unsupported
@@ -884,17 +893,17 @@ public enum PhoneRecord {
             coordinator: coordinator
         )
         let actions = recordActions(resolved.task, coordinator: coordinator, canChange: canChange, removed: resolved.removed)
-        if coordinator && !boardLoaded {
-            let reason = canChange
-                ? controlWord("taskControlTaskRemoved", fallback: "This task is no longer on the board.")
-                : controlWord("taskControlReadOnly", fallback: "Changes are off on this connection.")
-            return ActionState(enabled: false, reason: reason)
-        }
         if resolved.removed {
             return ActionState(
                 enabled: false,
                 reason: controlWord("taskControlTaskRemoved", fallback: "This task is no longer on the board.")
             )
+        }
+        if coordinator && !boardLoaded {
+            let reason = canChange
+                ? PhoneMessages.phoneCardsSwipeStillLoading()
+                : controlWord("taskControlReadOnly", fallback: "Changes are off on this connection.")
+            return ActionState(enabled: false, reason: reason)
         }
         switch request {
         case .steer:

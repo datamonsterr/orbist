@@ -82,6 +82,7 @@ object PhoneIcons {
     val clock = lucide("clock", "M22 12a10 10 0 1 1-20 0a10 10 0 1 1 20 0z", "M12 6v6l4 2")
     val chart = lucide("chart-column", "M3 3v16a2 2 0 0 0 2 2h16", "M18 17V9", "M13 17V5", "M8 17v-3")
     val dot = lucide("dot", "M13 12a1 1 0 1 1-2 0a1 1 0 1 1 2 0z")
+    val messageSquare = lucide("message-square", "M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z")
 
     /** A panel's header button's icon, the one nearest each desktop icon (`PhonePanelWords.headerIcons`). */
     fun panelHeader(icon: String) = when (icon) {

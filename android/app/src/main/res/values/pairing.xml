@@ -10,4 +10,17 @@
     <string name="live_alerts_disable">Turn off live alerts</string>
     <string name="live_alerts_system">In-app and system notifications</string>
     <string name="live_alerts_in_app">In-app only</string>
+    <string name="scope_connected">Connected</string>
+    <string name="scope_connected_at">Connected %1$s</string>
+    <string name="scope_last_contact">Last contact %1$s</string>
+    <string name="open_conversation">Open Conversation</string>
+    <string name="conversation_search_hint">Search loaded rounds</string>
+    <string name="conversation_clear_search">Clear search</string>
+    <string name="conversation_load_earlier">Load earlier</string>
+    <string name="conversation_no_matches_title">No matches in loaded rounds</string>
+    <string name="conversation_no_matches_body">Search checked the %1$d rounds loaded on this phone. Clear search to return to them.</string>
+    <plurals name="conversation_match_count">
+        <item quantity="one">%1$d matching round in %2$d loaded rounds</item>
+        <item quantity="other">%1$d matching rounds in %2$d loaded rounds</item>
+    </plurals>
 </resources>

@@ -81,10 +81,16 @@ fun rememberProjectFocus(session: PhoneSession): ProjectFocus {
     val saved: PhoneSaved = remember { PreferencesSaved(context) }
     val board by session.taskBoard.collectAsState()
     val mac by session.mac.collectAsState()
+    val workspaceV1 by session.homeHasWorkspaceV1.collectAsState()
     var picked by remember(mac.pin) { mutableStateOf(PhoneProjectFocus.saved(mac.pin, saved)) }
     var through by remember(mac.pin) { mutableStateOf(PhoneProjectFocus.LetThrough()) }
-    val pills = remember(board) { board?.let(PhoneProjectFocus::pills) ?: PhoneProjectFocus.Pills.none }
-    val focus = PhoneProjectFocus.held(picked, board)
+    val pills = remember(board, workspaceV1) {
+        board?.let { PhoneProjectFocus.pills(it, acceptEmptyProjects = workspaceV1) } ?: PhoneProjectFocus.Pills.none
+    }
+    val focus = PhoneProjectFocus.held(picked, board, acceptEmptyProjects = workspaceV1)
+    LaunchedEffect(focus, workspaceV1) {
+        session.setProjectFocus(focus)
+    }
     return ProjectFocus(
         board, pills, focus, through,
         pick = { project ->

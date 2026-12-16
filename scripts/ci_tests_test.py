@@ -1,7 +1,10 @@
 import unittest
 from unittest.mock import patch
 
-from scripts import ci_tests
+if __package__:
+    from . import ci_tests
+else:
+    import ci_tests
 
 
 class Shards(unittest.TestCase):
@@ -36,3 +39,7 @@ class Shards(unittest.TestCase):
                              [t[4:] for t in targets if t.startswith("bin:")])
             self.assertEqual([args[i + 1] for i, arg in enumerate(args) if arg == "--test"],
                              [t for t in targets if ":" not in t])
+
+
+if __name__ == "__main__":
+    unittest.main()

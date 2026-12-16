@@ -28,6 +28,7 @@ concurrency:
 
 jobs:
   host:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: xcode-27
     timeout-minutes: 60
     env: &xcode
@@ -75,7 +76,7 @@ jobs:
           key: ${{ steps.swiftpm.outputs.cache-primary-key }}
 
   device:
-    if: github.event_name != 'workflow_dispatch' && github.ref_type != 'tag'
+    if: (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository) || (github.event_name == 'push' && github.ref_type == 'branch')
     runs-on: xcode-27
     timeout-minutes: 60
     env: *xcode
@@ -167,9 +168,9 @@ jobs:
     steps: *device
 
   ios:
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
     needs: [host, device, device-after-host]
-    runs-on: ubuntu-24.04
+    runs-on: ${{ (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && vars.ORBIST_RUNNER_LINUX || 'ubuntu-24.04' }}
     steps:
       - run: |
           test "${{ needs.host.result }}" = success

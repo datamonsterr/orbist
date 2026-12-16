@@ -43,7 +43,7 @@ SUITES = {
     },
     "headless-enrollment": {
         "orbist-headless": """
-            enrollment inherited_home n02_enrollment n02_personal_cloud remote
+            enrollment fleet_status inherited_home n02_enrollment n02_personal_cloud remote
         """,
     },
     "headless-service": {
@@ -152,9 +152,11 @@ def command(suite, linux):
 
 
 if __name__ == "__main__":
-    if sys.argv[1:] == ["--matrix"]:
+    if sys.argv[1:] in ([], ["--matrix"]):
         metadata = subprocess.check_output(["cargo", "metadata", "--locked", "--no-deps", "--format-version", "1"])
         check(json.loads(metadata)["packages"])
+        if len(sys.argv) == 1:
+            sys.exit(0)
         platform = [name for name, suite in SUITES.items() if PLATFORM.intersection(suite)]
         print("linux=" + json.dumps(["docs", *SUITES]))
         print("platform=" + json.dumps(["docs", *platform]))

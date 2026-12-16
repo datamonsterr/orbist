@@ -380,6 +380,7 @@ mod tests {
 
     fn empty_view() -> LocalView {
         LocalView {
+            fleet: orbist_protocol::fleet::View::default(),
             cloud: None,
             selected: NavigationTarget::Global,
             mates: Vec::new(),

@@ -187,6 +187,16 @@ class PhoneSession(
     /** The computer's last turn, with each message this phone is taking back marked taken back at the tap. */
     val lastTurn: StateFlow<JsonElement?> = _lastTurn.asStateFlow()
     private var syncedTurn: JsonElement? = null
+    private val _homeHasWorkspaceV1 = MutableStateFlow(false)
+    val homeHasWorkspaceV1: StateFlow<Boolean> = _homeHasWorkspaceV1.asStateFlow()
+    private val _homeHasKeyedAsksV1 = MutableStateFlow(false)
+    val homeHasKeyedAsksV1: StateFlow<Boolean> = _homeHasKeyedAsksV1.asStateFlow()
+    private val _orbistPairingId = MutableStateFlow<String?>(null)
+    val orbistPairingId: StateFlow<String?> = _orbistPairingId.asStateFlow()
+    private val _projectFocus = MutableStateFlow<String?>(null)
+    val projectFocus: StateFlow<String?> = _projectFocus.asStateFlow()
+    private val pendingScopes = HashMap<Int, String?>()
+    private val scopedIds = HashSet<Int>()
     private val _pastCards = MutableStateFlow<List<PhoneCard>>(emptyList())
     /** Closed cards the computer opened again, newest first, each as its last read gave it (the iPhone's `pastCards`). */
     val pastCards: StateFlow<List<PhoneCard>> = _pastCards.asStateFlow()
@@ -869,6 +879,9 @@ class PhoneSession(
         // A home lists the names an older build may know in `changes` and every later one in `laterChanges`
         // (docs/contract.md, "Two lists of names"); a feature waiting for a name finds it in either.
         val changes = (frame["changes"].list + frame["laterChanges"].list).mapNotNull { it.text }.toSet()
+        _homeHasWorkspaceV1.value = WORKSPACE_V1_CHANGE in changes
+        _homeHasKeyedAsksV1.value = KEYED_ASKS_V1_CHANGE in changes
+        _orbistPairingId.value = frame["orbistPairingId"].text?.takeIf { it.isNotEmpty() }
         val major = frame["protocolVersion"].text?.substringBefore('.')?.toIntOrNull() ?: 0
         olderComputer = major in 1 until (PhoneContract.version.substringBefore('.').toIntOrNull() ?: 0)
         refreshChangesOff()
@@ -1050,9 +1063,12 @@ class PhoneSession(
             return
         }
         val channel = pending.remove(id) ?: return
+        val requestScope = pendingScopes.remove(id)
+        val hasScope = id in scopedIds.also { it.remove(id) }
         waitingSince.remove(id)
         val value = frame["value"]
         if (!frame["ok"].flag || value == null) throw PhoneError.InvalidReply
+        val staleScope = hasScope && _homeHasWorkspaceV1.value && requestScope != _projectFocus.value
         when (channel) {
             PhoneContract.cards -> {
                 syncedCards = decoded.cards()
@@ -1062,17 +1078,43 @@ class PhoneSession(
             }
             PhoneContract.feed -> _feed.value = value
             PhoneRequest.`board`.raw -> { val board = decoded.board(); syncedBoard = board; saw(PhoneSnapshot.Board(board)) }
-            PhoneRequest.`conversationState`.raw -> value["busy"].bool?.let { _firstmateBusy.value = it; _firstmateObserved.value = true }
+            PhoneRequest.`conversationState`.raw -> if (!staleScope) value["busy"].bool?.let { _firstmateBusy.value = it; _firstmateObserved.value = true }
             PhoneRequest.`computers`.raw -> PhoneComputerPresence.list(value)?.let { _computers.value = it }
-            PhoneRequest.`lastTurn`.raw -> { syncedTurn = value.takeUnless { it is JsonNull }; saw(PhoneSnapshot.Turn(syncedTurn)) }
+            PhoneRequest.`lastTurn`.raw -> if (!staleScope) { syncedTurn = value.takeUnless { it is JsonNull }; saw(PhoneSnapshot.Turn(syncedTurn)) }
         }
         markReady(channel)
         if (dirty.remove(channel)) refresh(channel, socket)
     }
 
     private fun supersede(channel: String) {
-        pending.entries.firstOrNull { it.value == channel }?.key?.let { pending.remove(it); waitingSince.remove(it) }
+        pending.entries.firstOrNull { it.value == channel }?.key?.let {
+            pending.remove(it); waitingSince.remove(it); pendingScopes.remove(it); scopedIds.remove(it)
+        }
         markReady(channel)
+    }
+
+    /** Updates the current project focus; on a scoped coordinator, clears other scopes' last turn and busy state and reloads. */
+    fun setProjectFocus(focus: String?) {
+        if (_projectFocus.value == focus) return
+        _projectFocus.value = focus
+        if (!_homeHasWorkspaceV1.value) return
+        syncedTurn = null
+        _lastTurn.value = null
+        _firstmateBusy.value = false
+        _firstmateObserved.value = false
+        val dropChannels = setOf(PhoneRequest.`lastTurn`.raw, PhoneRequest.`conversationState`.raw)
+        pending.entries.filter { it.value in dropChannels }.map { it.key }.forEach {
+            pending.remove(it); waitingSince.remove(it); pendingScopes.remove(it); scopedIds.remove(it)
+        }
+        dirty.removeAll(dropChannels)
+        val live = socket ?: return
+        if (contact != PhoneReach.InReach) return
+        scope.launch {
+            runCatching {
+                refresh(PhoneRequest.`lastTurn`.raw, live)
+                refresh(PhoneRequest.`conversationState`.raw, live)
+            }.onFailure { if (it is CancellationException) throw it }
+        }
     }
 
     private fun markReady(channel: String) {
@@ -1153,10 +1195,19 @@ class PhoneSession(
         if (channel in pending.values) { dirty += channel; return }
         nextId += 1
         pending[nextId] = channel; waitingSince[nextId] = now()
-        // The board leaves out its closed rows until Tasks shows Done, a search or a tag.
-        val args = if (channel == PhoneRequest.`board`.raw && homeLeavesClosed && !closedRowsWanted) {
-            JsonArray(listOf(PhoneJson.obj("closed" to JsonPrimitive(false))))
-        } else JsonArray(emptyList())
+        val scopedChannel = _homeHasWorkspaceV1.value &&
+            (channel == PhoneRequest.`lastTurn`.raw || channel == PhoneRequest.`conversationState`.raw)
+        val args = when {
+            channel == PhoneRequest.`board`.raw && homeLeavesClosed && !closedRowsWanted ->
+                JsonArray(listOf(PhoneJson.obj("closed" to JsonPrimitive(false))))
+            scopedChannel -> {
+                val scopeFocus = _projectFocus.value
+                pendingScopes[nextId] = scopeFocus
+                scopedIds += nextId
+                if (scopeFocus != null) JsonArray(listOf(PhoneJson.obj("projectId" to JsonPrimitive(scopeFocus)))) else JsonArray(emptyList())
+            }
+            else -> JsonArray(emptyList())
+        }
         send(PhoneJson.obj("t" to JsonPrimitive("invoke"), "id" to JsonPrimitive(nextId), "channel" to JsonPrimitive(channel), "args" to args), socket)
     }
 
@@ -1683,6 +1734,8 @@ class PhoneSession(
         const val LEAVE_WAIT_MS = 15_000L
         /** How long a session the app left keeps its connection: about the background time iOS gives the iPhone app. */
         const val AWAY_KEEP_MS = 30_000L
+        const val WORKSPACE_V1_CHANGE = "orbist-workspace-v1"
+        const val KEYED_ASKS_V1_CHANGE = "orbist-keyed-asks-v1"
 
         /** The contract changes this phone understands, which the computer reads in its hello. */
         val HELLO_CHANGES = listOf(

@@ -140,4 +140,20 @@ class PhoneProjectFocusTest {
         assertNull(PhoneProjectFocus.saved("pin-a", saved))
         assertEquals("p-inf", PhoneProjectFocus.saved("pin-b", saved))
     }
+
+    @Test fun filterAcceptsEmptyCoordinatorProjectsWhenRequested() {
+        val coordinatorBoard = PhoneBoard(
+            seq = 1,
+            tasks = emptyList(),
+            projects = listOf(
+                PhoneBoard.Project(id = "global", name = "Global"),
+                PhoneBoard.Project(id = "project/1", name = "Observatory"),
+                PhoneBoard.Project(id = "project/2", name = "Archived", archived = true),
+            ),
+        )
+        assertFalse(PhoneProjectFocus.pills(coordinatorBoard).shown)
+        val scoped = PhoneProjectFocus.pills(coordinatorBoard, acceptEmptyProjects = true)
+        assertTrue(scoped.shown)
+        assertEquals(listOf("global", "project/1"), scoped.projects.map { it.id })
+    }
 }

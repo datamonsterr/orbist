@@ -614,6 +614,83 @@ class PhoneSessionTest {
         assertEquals(14_000, PhoneSession.wait(40, 1.25))
     }
 
+    @Test fun welcomeReadsWorkspaceCapabilitiesAndPairingIdWithoutInferringFromMajor() = runTest {
+        val h = harness()
+        val legacy = h.computer()
+        h.session.start()
+        runCurrent()
+        legacy.welcome(seq = 0, catchUp = "reload")
+        runCurrent()
+        h.answer(legacy)
+        assertFalse(h.session.homeHasWorkspaceV1.value)
+        assertFalse(h.session.homeHasKeyedAsksV1.value)
+        assertNull(h.session.orbistPairingId.value)
+
+        // New grant / reconnect with workspace capabilities and opaque orbistPairingId.
+        val scoped = h.computer()
+        legacy.cancel(1001)
+        advanceTimeBy(PhoneSession.wait(1, 1.0) + 1)
+        runCurrent()
+        scoped.welcome(
+            seq = 0,
+            catchUp = "reload",
+            changes = listOf("orbist-workspace-v1", "orbist-keyed-asks-v1"),
+            orbistPairingId = "pair-grant-1",
+        )
+        runCurrent()
+        h.answer(scoped)
+        assertTrue(h.session.homeHasWorkspaceV1.value)
+        assertTrue(h.session.homeHasKeyedAsksV1.value)
+        assertEquals("pair-grant-1", h.session.orbistPairingId.value)
+    }
+
+    @Test fun scopedCoordinatorPassesProjectIdToLastTurnAndStateAndIsolatesFocusSwitches() = runTest {
+        val h = harness()
+        val computer = h.computer()
+        h.session.start()
+        runCurrent()
+        computer.welcome(
+            seq = 0,
+            catchUp = "reload",
+            changes = listOf("orbist-workspace-v1", "orbist-keyed-asks-v1"),
+            orbistPairingId = "pair-1",
+        )
+        runCurrent()
+        h.answer(computer)
+
+        // All projects: projectId is omitted.
+        val initialLastTurn = computer.invokes.last { it["channel"].text == PhoneRequest.`lastTurn`.raw }
+        assertTrue(initialLastTurn["args"].list.isEmpty())
+
+        // Switch to project/1: immediately clears prior lastTurn & busy, requests scoped last-turn and state.
+        h.session.setProjectFocus("project/1")
+        runCurrent()
+        assertNull(h.session.lastTurn.value)
+        assertFalse(h.session.firstmateBusy.value)
+        val p1TurnInvoke = computer.invokes.last { it["channel"].text == PhoneRequest.`lastTurn`.raw }
+        val p1StateInvoke = computer.invokes.last { it["channel"].text == PhoneRequest.`conversationState`.raw }
+        assertEquals("project/1", p1TurnInvoke["args"].list.firstOrNull()?.get("projectId").text)
+        assertEquals("project/1", p1StateInvoke["args"].list.firstOrNull()?.get("projectId").text)
+
+        // Switch to project/2 BEFORE project/1 answers: project/1's late response must be ignored!
+        h.session.setProjectFocus("project/2")
+        runCurrent()
+        computer.frame("t" to "result", "id" to p1TurnInvoke["id"].whole, "ok" to true, "value" to PhoneJson.obj("you" to JsonPrimitive("stale p1")))
+        computer.frame("t" to "result", "id" to p1StateInvoke["id"].whole, "ok" to true, "value" to PhoneJson.obj("busy" to JsonPrimitive(true)))
+        runCurrent()
+        assertNull("Stale p1 lastTurn must not leak into p2", h.session.lastTurn.value)
+        assertFalse("Stale p1 busy must not leak into p2", h.session.firstmateBusy.value)
+
+        // Answer project/2's reads.
+        val p2TurnInvoke = computer.invokes.last { it["channel"].text == PhoneRequest.`lastTurn`.raw }
+        val p2StateInvoke = computer.invokes.last { it["channel"].text == PhoneRequest.`conversationState`.raw }
+        computer.frame("t" to "result", "id" to p2TurnInvoke["id"].whole, "ok" to true, "value" to PhoneJson.obj("you" to JsonPrimitive("hello p2")))
+        computer.frame("t" to "result", "id" to p2StateInvoke["id"].whole, "ok" to true, "value" to PhoneJson.obj("busy" to JsonPrimitive(true)))
+        runCurrent()
+        assertEquals("hello p2", h.session.lastTurn.value["you"].text)
+        assertTrue(h.session.firstmateBusy.value)
+    }
+
     private companion object {
         /** A card picture's minted name, as the computer's `cardPictures.ts` mints it. */
         const val PICTURE = "8e3f395c-0f9a1c2e4b6d8f00a1b2c3d4e5f60718.png"

@@ -49,7 +49,15 @@ fn tray() -> anyhow::Result<TrayIcon> {
     Ok(builder.build()?)
 }
 
-const USAGE: &str = "Usage: orbist [--debug] [--headless [ARGS...]] | --version | --snapshot <state> <output.png> <width> <height> | --help";
+const USAGE: &str = "Usage: orbist [--debug] [--headless [ARGS...]] | --version | --snapshot <state> <output.png> <width> <height> | --help
+
+Options:
+  --debug      Write a local debug trace
+  --headless   Run without the window as a coordinator, worker or other node
+               (run `orbist --headless --help` for the subcommands)
+  --version    Print the version
+  --snapshot   Render a state to a PNG: --snapshot <state> <output.png> <width> <height>
+  --help       Print this help";
 
 fn run_window(home: Rc<Home>) {
     gpui_platform::application().with_assets(Assets).run(|cx| {

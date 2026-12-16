@@ -46,6 +46,9 @@ fn help_advertises_debug_and_headless() {
     assert!(ran.status.success(), "{ran:?}");
     assert!(text.contains("--debug"), "{text}");
     assert!(text.contains("--headless"), "{text}");
+    assert!(text.contains("--version"), "{text}");
+    assert!(text.contains("--snapshot"), "{text}");
+    assert!(text.contains("orbist --headless --help"), "{text}");
 }
 
 #[test]

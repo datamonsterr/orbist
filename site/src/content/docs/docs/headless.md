@@ -3,7 +3,23 @@ title: Headless
 description: Plan a coordinator or worker that stays online when the laptop closes.
 ---
 
-A headless machine runs without the desktop window. `orbist --headless` requires a subcommand (`coordinator`, `worker`, `standby`, `witness`, or `service-unit`) and its flags.
+A headless machine runs without the desktop window. Run `orbist --headless <SUBCOMMAND>` and name the subcommand. A bare `orbist --headless` prints a notice on stderr and starts the `coordinator`, so name it to avoid surprises. Run `orbist --headless --help` for the full list and `orbist --headless <SUBCOMMAND> --help` for its flags. Installers ship only the `orbist` binary. `orbist-headless` exists only when you build from source, and takes the same subcommands.
+
+| Subcommand | What it does |
+| --- | --- |
+| `coordinator` | Run the coordinator that issues pairing offers and assigns work. |
+| `worker` | Run a worker that joins a coordinator with `--join PAIRING_TOKEN`. |
+| `standby` | Run a standby replica that follows the home coordinator. |
+| `witness` | Run a witness replica that follows the home coordinator. |
+| `service-unit` | Print a service unit that starts a headless command at boot. |
+| `mcp` | Serve Orbist actions to a coding agent over MCP on stdio. |
+| `request-desktop` | Queue a desktop key and role for approval on this computer and print a link. |
+| `allow-desktop` | Allow a desktop key and role on this computer and print a link. |
+| `forget-desktop` | Remove an allowed desktop by key fingerprint. |
+| `remote-key` | Print this computer's remote key fingerprint. |
+| `remote-join` | Save a home link so this computer can reach its home computer. |
+| `remote-leave` | Forget the saved home link. |
+| `remote` | Proxy the home computer's local API over the saved link. |
 
 ## Choose the machine that stays awake
 

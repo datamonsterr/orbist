@@ -20,7 +20,7 @@ The gate checks the product and design references, runs tests once and reports i
 
 ### Debug a run
 
-Start `orbist --debug` for the desktop or `orbist --headless --debug coordinator` for a coordinator. With the standalone binary, run `orbist-headless --debug coordinator`. Keep your usual node arguments. Set `TRACE_ID` to the 32-character ID printed to stderr. Use `--summary` to check errors, gaps and unanswered requests without displaying messages.
+Start `orbist --debug` for the desktop or `orbist --headless --debug coordinator` for a coordinator. When built from source, `orbist-headless --debug coordinator` does the same. Installers ship only `orbist`. Keep your usual node arguments. Set `TRACE_ID` to the 32-character ID printed to stderr. Use `--summary` to check errors, gaps and unanswered requests without displaying messages.
 
 ```sh
 scripts/debug-trace --list

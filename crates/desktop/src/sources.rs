@@ -176,6 +176,10 @@ pub struct PhoneInvite {
 }
 
 pub trait DeviceSource {
+    fn local_configuration(&self) -> Option<crate::configuration::Local> {
+        orbist_trace::skip!("Fixtures and non-local views have no coordinator filesystem");
+        None
+    }
     fn fleet(&self) -> orbist_protocol::fleet::View;
     fn fleet_action(&self, action: &orbist_protocol::fleet::Action) -> Result<(), String>;
     fn cloud(&self) -> Option<orbist_protocol::cloud::CloudView>;

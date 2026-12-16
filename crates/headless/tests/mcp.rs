@@ -60,6 +60,12 @@ impl Actions {
             }),
         );
         assert!(greeted["result"]["capabilities"]["tools"].is_object());
+        assert!(
+            greeted["result"]["instructions"]
+                .as_str()
+                .unwrap()
+                .contains("orbist-config")
+        );
         actions.write(&json!({ "jsonrpc": "2.0", "method": "notifications/initialized" }));
         actions
     }

@@ -1,4 +1,5 @@
 name: Desktop and source release
+run-name: ${{ inputs.dry_run && 'Desktop and source release (dry run)' || 'Desktop and source release' }}
 
 on:
   push:

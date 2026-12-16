@@ -3,6 +3,9 @@ set -eu
 
 fail() { printf '%s\n' "$*" >&2; exit 1; }
 
+trusted_home=
+enroll_home=
+pin=
 channel=stable
 version=
 prefix=${HOME}/.local
@@ -12,12 +15,15 @@ dry=false
 yes=false
 while [ "$#" -gt 0 ]; do
     case $1 in
-        --channel|--version|--prefix|--base-url)
+        --channel|--version|--prefix|--base-url|--trusted-home|--enroll-home|--pin)
             case ${2-} in ''|--*) fail "Missing value for $1" ;; esac
             case $1 in
                 --channel) channel=$2 ;;
                 --version) version=$2 ;;
                 --prefix) prefix=$2 ;;
+                --trusted-home) trusted_home=$2 ;;
+                --enroll-home) enroll_home=$2 ;;
+                --pin) pin=$2 ;;
                 --base-url) base=${2%/} ;;
             esac
             shift ;;
@@ -28,6 +34,8 @@ while [ "$#" -gt 0 ]; do
             cat <<'EOF'
 Usage: install.sh [--channel stable|alpha] [--version vX.Y.Z] [--headless]
                   [--prefix DIR] [--base-url URL] [--dry-run] [--yes] [--help]
+                  [--trusted-home REPO] [--enroll-home ADDRESS --pin FINGERPRINT]
+--trusted-home authorizes account inheritance, executable hooks and coding tool installs.
 Installs to DIR/bin/orbist (default ~/.local/bin/orbist).
 Alpha requires --version vX.Y.Z or vX.Y.Z-alpha.N.
 Use a releases base URL or set ORBIST_MANIFEST_URL to a trusted manifest.
@@ -38,6 +46,9 @@ EOF
     esac
     shift
 done
+if { [ -n "$enroll_home" ] && [ -z "$pin" ]; } || { [ -z "$enroll_home" ] && [ -n "$pin" ]; }; then
+    fail "Supply --enroll-home and --pin together"
+fi
 
 case $channel in
     stable) ;;
@@ -278,4 +289,11 @@ bytes=$(wc -c < "$target")
 tenths=$(( (bytes * 10 + 524288) / 1048576 ))
 printf 'Installed %s (%s.%s MB)\n' "$target" "$(( tenths / 10 ))" "$(( tenths % 10 ))"
 printf 'Add %s to PATH to run orbist from your shell.\n' "$prefix/bin"
-headless_help
+if [ -n "$trusted_home" ]; then
+    "$target" --headless config apply --repo "$trusted_home" --trust --inherit --install-tools
+fi
+if [ -n "$enroll_home" ]; then
+    "$target" --headless enroll --home "$enroll_home" --pin "$pin"
+else
+    headless_help
+fi

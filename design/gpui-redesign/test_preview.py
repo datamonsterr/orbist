@@ -46,6 +46,23 @@ def legacy(page):
     expect(page.locator("#smart-wake, #smart-sleep")).to_have_count(0)
 
 
+def configuration(page):
+    page.click("#open-devices")
+    page.click('#device-detail [data-action="health"]')
+    expect(page.locator("#home-configuration")).to_have_count(0)
+    page.keyboard.press("Escape")
+    page.click('#device-list [data-device="studio"]')
+    page.click('#device-detail [data-action="health"]')
+    card = page.locator("#home-configuration")
+    expect(card).to_contain_text("Drift detected")
+    page.click('[data-action="home-repair"]')
+    expect(card).to_contain_text("Up to date")
+    expect(card).to_contain_text("Desired 18 · Applied 18")
+    page.click('[data-action="home-rollback"]')
+    expect(card).to_contain_text("Desired 18 · Applied 17")
+    expect(card).to_contain_text("Update pending")
+
+
 def preferences(page):
     settings(page)
     expect(page.locator("#learning")).not_to_be_checked()
@@ -203,7 +220,7 @@ def participation(page):
 if __name__ == "__main__":
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(executable_path=which("chromium"))
-        for journey in (legacy, preferences, move, stop, devices, approval, participation):
+        for journey in (legacy, configuration, preferences, move, stop, devices, approval, participation):
             errors = []
             page = start(browser, errors)
             try:

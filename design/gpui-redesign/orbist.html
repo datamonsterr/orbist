@@ -1408,6 +1408,25 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
   }
   const setting = (mark, title, hint, control) => `<div class="list-row">${icon(mark)}
     <span class="grow"><strong>${title}</strong><br><span class="small quiet">${hint}</span></span>${control}</div>`;
+  let homeRevision = 18, homeDrift = true;
+  function homeConfiguration() {
+    const pending = homeRevision !== 18;
+    const status = pending ? "Update pending" : homeDrift ? "Drift detected" : "Up to date";
+    const buttons = [
+      pending || homeDrift ? `<button class="button" data-action="home-repair" type="button">${pending ? "Apply" : "Repair"}</button>` : "",
+      !pending ? '<button class="button" data-action="home-rollback" type="button">Roll back</button>' : ""
+    ].join("");
+    return `<h3>Configuration</h3><div class="panel" id="home-configuration">
+      ${setting("code", "Codex · " + status, "Desired 18 · Applied " + homeRevision, buttons)}
+      ${setting("pulse", "Current project", "Managed accounts", '<button class="button" data-action="health" type="button">Check configuration</button>')}
+    </div>`;
+  }
+  function updateHome(revision) {
+    homeRevision = revision;
+    homeDrift = false;
+    openHealth();
+    $("home-configuration").querySelector("button").focus();
+  }
   function openHealth() {
     const id = deviceId;
     const item = deviceInfo(id);
@@ -1423,6 +1442,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
           setting("check", "Configuration applied", item.revision < 18 ? "Revision 18 pending" : "Matches workspace template",
             `<span class="mono">rev ${item.revision}</span>`)}
       </div>
+      ${id === "studio" && !item.offline ? homeConfiguration() : ""}
       <h3>History</h3>
       <div class="panel">
         ${id !== "cedar" ? setting("history", item.offline ? "Last contact" : "Connected", item.name, '<time class="mono">14:31</time>') : ""}
@@ -1899,6 +1919,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
     "unsent-copy": () => navigator.clipboard?.writeText(unsentWords),
     "unsent-discard": () => showService(""),
     close: () => overlay.close(), setup: openSetup, health: openHealth,
+    "home-repair": () => updateHome(18), "home-rollback": () => updateHome(17),
     add: openAdd, board: openBoard, history: openHistory, settings: openSettings,
     devices: () => { const opener = inSettings ? previousSettingsFocus : returnFocus; showSettings(opener); focusAfterClose($("settings-title")); },
     switch: button => goToMate(button.dataset.id),
